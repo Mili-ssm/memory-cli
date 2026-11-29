@@ -23,6 +23,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -35,7 +36,7 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --group dev --python ${{ matrix.python }}
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+      - run: uv run --group dev pytest tests -v -n auto -p no:cacheprovider -o faulthandler_timeout=240
 
   lint:
     runs-on: ubuntu-latest
