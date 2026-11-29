@@ -163,20 +163,25 @@ def test_engine_modules_import_no_cycle():
     assert not cycles, "import cycles among engine modules:\n" + "\n".join(cycles)
 
 
-def _dynamic_import(node: ast.AST) -> str | None:
+LAZY_METADATA_MODULE = "core.protocol"  # the one module allowed to read `importlib.metadata`
+
+
+def _dynamic_import(node: ast.AST, module: str = "") -> str | None:
     """Text of an `importlib` import or of a call named `import_module` or `__import__`, any argument.
 
     Banning `importlib` itself also catches an aliased `import_module`. `importlib.metadata` only reads installed
-    package data (`core.protocol` takes the version from it), so it is the one exception.
+    package data, and only `LAZY_METADATA_MODULE` (it takes the version from it) may import it.
     """
     if isinstance(node, ast.Import) and any(
-        a.name.split(".")[0] == "importlib" and a.name != "importlib.metadata" for a in node.names
+        a.name.split(".")[0] == "importlib"
+        and not (a.name == "importlib.metadata" and module == LAZY_METADATA_MODULE)
+        for a in node.names
     ):
         return "import importlib"
     if (
         isinstance(node, ast.ImportFrom)
         and (node.module or "").split(".")[0] == "importlib"
-        and node.module != "importlib.metadata"
+        and not (node.module == "importlib.metadata" and module == LAZY_METADATA_MODULE)
     ):
         return f"from {node.module} import ..."
     if not isinstance(node, ast.Call):
@@ -192,7 +197,7 @@ def test_engine_modules_use_no_dynamic_import():
         f"{name}.py:{getattr(node, 'lineno', 0)} {call}"
         for name, tree in _trees().items()
         for node in ast.walk(tree)
-        if (call := _dynamic_import(node))
+        if (call := _dynamic_import(node, name))
     ]
     assert not dynamic, "dynamic imports in engine modules:\n" + "\n".join(dynamic)
 
@@ -369,3 +374,12 @@ def test_package_docstring_maps_every_module():
             f"{init.parent.name}: entry for missing {name}" for name in sorted(listed - files)
         ]
     assert not problems, problems
+
+
+@pytest.mark.parametrize(
+    "source", ["import importlib.metadata", "from importlib.metadata import version"]
+)
+def test_importlib_metadata_is_allowed_only_in_its_one_module(source):
+    node = ast.parse(source).body[0]
+    assert _dynamic_import(node, LAZY_METADATA_MODULE) is None
+    assert _dynamic_import(node, "core.jobs")

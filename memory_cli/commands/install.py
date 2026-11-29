@@ -63,8 +63,9 @@ def _is_ours(path: Path) -> bool:
     return len(lines) > 1 and lines[1] == MARKER
 
 
-def _remove_one(bin_dir: Path, name: str) -> None:
-    """Delete the launcher `name` when it is ours; a file that is not ours stays, with a note on stderr."""
+def _remove_one(bin_dir: Path, name: str) -> bool:
+    """Delete the launcher `name` when it is ours; a file that is not ours stays, with a note on stderr.
+    False when the removal failed."""
     target = bin_dir / name
     exists = target.exists() or target.is_symlink()
     if exists and not _is_ours(target):
@@ -72,10 +73,15 @@ def _remove_one(bin_dir: Path, name: str) -> None:
             f"mem: {target} exists and is not an agent-memory launcher; left untouched",
             file=sys.stderr,
         )
-        return
-    if exists:
-        target.unlink()
+        return True
+    try:
+        if exists:
+            target.unlink()
+    except OSError as exc:
+        print(f"mem: could not remove {target}: {exc.strerror or exc}", file=sys.stderr)
+        return False
     print(f"removed {target}" if exists else f"nothing to remove at {target}")
+    return True
 
 
 def cmd_install_command(args: argparse.Namespace) -> int:
@@ -86,9 +92,8 @@ def cmd_install_command(args: argparse.Namespace) -> int:
         )
         return 2
     bin_dir = Path(args.bin_dir).expanduser() if args.bin_dir else default_bin_dir()
-    for name in LAUNCHERS:
-        _remove_one(bin_dir, name)
-    return 0
+    results = [_remove_one(bin_dir, name) for name in LAUNCHERS]  # every launcher is tried
+    return 0 if all(results) else 1
 
 
 def add_parser(sub: Any) -> None:

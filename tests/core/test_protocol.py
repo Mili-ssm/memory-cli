@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib.metadata import PackageNotFoundError
 
 import pytest
 from memory_cli import mem
@@ -33,9 +34,9 @@ def test_protocol_prints_one_json_line_without_a_store(monkeypatch, capsys):
 
 def test_the_version_is_unknown_without_package_metadata(monkeypatch):
     def missing(_name):
-        raise protocol.PackageNotFoundError
+        raise PackageNotFoundError
 
-    monkeypatch.setattr(protocol, "version", missing)
+    monkeypatch.setattr("importlib.metadata.version", missing)
     assert protocol.package_version() == "unknown"
 
 
@@ -157,3 +158,10 @@ def test_protocol_works_with_an_absent_store_and_writes_nothing(tmp_path, monkey
     assert mem.main(["protocol"]) == 0
     assert json.loads(capsys.readouterr().out)["protocols"] == [1]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.slow
+def test_the_valid_path_does_not_import_importlib_metadata():
+    code = "import sys; from memory_cli.core import protocol; protocol.require(); assert 'importlib.metadata' not in sys.modules"
+    done = _process([sys.executable, "-c", code], MEM_REQUIRE_PROTOCOL="1")
+    assert done.returncode == 0, done.stderr

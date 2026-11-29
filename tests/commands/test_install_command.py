@@ -68,6 +68,26 @@ def test_remove_deletes_only_launchers_that_carry_the_marker(tmp_path, home, cap
     assert foreign.read_text() == "#!/bin/sh\necho mine\n"
 
 
+def test_a_failed_removal_is_reported_and_the_others_still_go(tmp_path, home, monkeypatch, capsys):
+    bin_dir = tmp_path / "bin"
+    for name in install.LAUNCHERS:
+        _launcher(bin_dir, name)
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "mem-research":
+            raise PermissionError(13, "Permission denied")
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert _install(bin_dir, "--remove") == 1
+    assert (
+        f"mem: could not remove {bin_dir / 'mem-research'}: Permission denied\n"
+        in capsys.readouterr().err
+    )
+    assert [p.name for p in bin_dir.iterdir()] == ["mem-research"]
+
+
 def test_remove_is_idempotent(tmp_path, home):
     _launcher(tmp_path / "bin", "mem")
     assert _install(tmp_path / "bin", "--remove") == 0

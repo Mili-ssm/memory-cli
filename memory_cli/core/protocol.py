@@ -6,7 +6,6 @@ entry point; an entry that does not speak N refuses with exit 78 (EX_CONFIG) ins
 
 import os
 import sys
-from importlib.metadata import PackageNotFoundError, version
 
 PROTOCOLS = (1,)
 REQUIRE_ENV = "MEM_REQUIRE_PROTOCOL"
@@ -15,7 +14,11 @@ _DIST = "memory-cli"
 
 
 def package_version() -> str:
-    """The installed `memory-cli` version, `unknown` when the package metadata is absent."""
+    """The installed `memory-cli` version, `unknown` when the package metadata is absent.
+
+    Imported here, not at the top: every entry point loads this module, and the valid path never needs the version."""
+    from importlib.metadata import PackageNotFoundError, version  # ruff: ignore[import-outside-top-level]
+
     try:
         return version(_DIST)
     except PackageNotFoundError:
