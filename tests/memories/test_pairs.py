@@ -413,3 +413,14 @@ def test_pairs_by_matches_the_all_pairs_definition_at_any_floor(tmp_path):
         assert [(a.handle, b.handle, s) for a, b, s in got] == _brute_pairs(ms, floor)
     zero = records.pairs_by(ms, TODAY, records.tokenize, records.PairSearch(floor=0.0))
     assert len(zero) == len(_brute_pairs(ms, 0.0))
+
+
+def test_tokenize_ascii_shortcut_agrees_with_the_normalizing_path():
+    assert records.tokenize("García Café café, ABC-123") == [
+        "garcia",
+        "cafe",
+        "cafe",
+        "abc",
+        "a",
+    ]
+    assert records.tokenize("Plain ASCII, Tokens-42!") == ["plain", "ascii", "tokens", "42"]

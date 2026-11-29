@@ -165,6 +165,8 @@ _TOKEN = re.compile(r"[a-z0-9]+")
 
 def tokenize(text: str) -> list[str]:
     """Lowercase [a-z0-9]+ tokens after NFKD with combining marks removed (García -> garcia)."""
+    if text.isascii():  # NFKD leaves ASCII unchanged and ASCII has no combining mark
+        return _TOKEN.findall(text.lower())
     decomposed = unicodedata.normalize("NFKD", text)
     return _TOKEN.findall("".join(c for c in decomposed if not unicodedata.combining(c)).lower())
 
