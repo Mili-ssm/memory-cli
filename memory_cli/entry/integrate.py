@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from memory_cli.core import auto_state, codex_pass, headless, jobs, resources, runner
+from memory_cli.core import auto_state, codex_pass, headless, jobs, protocol, resources, runner
 from memory_cli.core.file_journal import FileJournal
 from memory_cli.entry import integrate_self_check
 from memory_cli.integrate import answers, plan
@@ -665,6 +665,7 @@ def _dispatch(args: argparse.Namespace, store: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    protocol.require()
     parser = _parser()
     args = parser.parse_args(argv)
     if args.self_check:

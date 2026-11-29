@@ -3,8 +3,8 @@
 Three kinds of lookup, so a caller names its need and never counts `parents[N]`:
 
 - package data (`TEMPLATES`, the `*_BRIEFS` folders) ships inside the wheel and is always there;
-- the plugin folder (`plugin_root`) exists only while the engine runs from the plugin's source tree (`engine/..`
-  holding `hooks/`); an installed `memory-cli` has none;
+- the plugin folder (`plugin_root`): `MEM_PLUGIN_ROOT`, else the plugin's source tree (`engine/..`), else the folder the
+  state record names, each only when it holds `hooks/`; an installed `memory-cli` that no plugin ever ran has none;
 - a child entry point (`mem_command`, `child_env`) always starts from the running installation: its interpreter and
   `-m memory_cli`, never a `mem` found on `PATH`, which may be an older copy.
 """
@@ -15,18 +15,42 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from memory_cli.core import jobs
+
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 TEMPLATES = PACKAGE_DIR / "templates"
 MEM_PY = PACKAGE_DIR / "mem.py"  # `mem stats` counts this file by name
 INTEGRATE_BRIEFS = PACKAGE_DIR / "integrate" / "briefs"
 SPLIT_BRIEFS = PACKAGE_DIR / "split" / "briefs"
 SYNTHESIZE_BRIEFS = PACKAGE_DIR / "synthesize" / "briefs"
+PLUGIN_RECORD = "plugin-root"  # file in the state dir; `mem session-index --hook` writes it
+
+
+def _holds_hooks(root: Path) -> bool:
+    return (root / "hooks").is_dir()
+
+
+def _recorded_root() -> Path | None:
+    """The folder `<state dir>/plugin-root` names (the session-start hook refreshes it), when it exists."""
+    try:
+        line = (jobs.state_dir() / PLUGIN_RECORD).read_text(encoding="utf-8").splitlines()[0]
+    except (OSError, UnicodeDecodeError, IndexError):
+        return None
+    return Path(line) if line else None
 
 
 def plugin_root() -> Path | None:
-    """The plugin folder this source tree sits in (`engine/..` when it holds `hooks/`), else None."""
-    root = PACKAGE_DIR.parent.parent
-    return root if (root / "hooks").is_dir() else None
+    """The plugin folder, first that holds `hooks/`: `MEM_PLUGIN_ROOT` (a plugin adapter starting an installed CLI),
+    the source tree's own (`engine/..`), the folder the state record names (a bare installed `mem` run by an agent),
+    else None."""
+    for candidate in (
+        Path(given) if (given := os.environ.get("MEM_PLUGIN_ROOT")) else None,
+        PACKAGE_DIR.parent.parent,
+        _recorded_root(),
+    ):
+        if candidate is not None and _holds_hooks(candidate):
+            return candidate
+    return None
 
 
 def mem_command(entry: str | None = None) -> list[str]:

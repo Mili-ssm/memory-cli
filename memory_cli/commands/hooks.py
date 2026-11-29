@@ -537,8 +537,7 @@ def cmd_session_index(args: argparse.Namespace) -> int:
     if _host() == "codex" and install.launcher_missing():
         mem = shlex.quote(resources.shell_mem())
         text += f"\nmemory: mem is not installed as a command; run it as {mem}"
-        if resources.plugin_root() is not None:  # only a plugin copy can install its launchers
-            text += f", or install it once: {mem} install-command"
+        text += ", or install the CLI once: uv tool install memory-cli"
     print(text)
     if args.hook:
         source = data.get("source")

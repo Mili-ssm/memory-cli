@@ -4,6 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+Host contract for plugin adapters.
+
+- `MEM_PLUGIN_ROOT`: a plugin adapter names its folder (it must hold `hooks/`) for an installed `mem`; without it, `mem` falls back to its source tree, then to the folder the session-start hook recorded in `<state dir>/plugin-root`.
+- `mem protocol` prints one JSON line `{"version": ..., "protocols": [1]}`; it reads no store and writes nothing. Protocol revision 1 starts here: 0.1.0 has no such command, which is how an adapter rejects it.
+- `MEM_REQUIRE_PROTOCOL=<N>`: every entry point (`mem`, the seven `mem-*`, `python -m memory_cli`) exits 78 with one stderr line when it does not speak revision N. Unset or empty: no check.
+- Breaking: `mem install-command` no longer creates launchers and exits 2; install the CLI with `uv tool install memory-cli`. `--remove` still deletes launchers an older plugin wrote, keeps files it does not own with a note on stderr, and exits 0. Migration: `uvx --from memory-cli mem install-command --remove && uv tool install memory-cli`.
+
 ## [0.1.0] - 2026-11-29
 
 First release on PyPI: `uv tool install memory-cli`.

@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from memory_cli.core import auto_state as au
-from memory_cli.core import codex_pass, jobs, resources
+from memory_cli.core import codex_pass, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.entry import integrate, split_auto
 from memory_cli.synthesize import pipeline as sp
@@ -621,6 +621,7 @@ def _dispatch(args: argparse.Namespace, store: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    protocol.require()
     parser = argparse.ArgumentParser(
         prog="mem-auto", description=(__doc__ or "mem-auto").splitlines()[0]
     )

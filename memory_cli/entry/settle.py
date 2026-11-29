@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
-from memory_cli.core import codex_pass, headless, jobs, resources
+from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.settle import state as ss
 from memory_cli.synthesize import pipeline as sp
@@ -599,6 +599,7 @@ def _run(store: Path, args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    protocol.require()
     parser = _parser()
     args = parser.parse_args(argv)
     if args.self_check:

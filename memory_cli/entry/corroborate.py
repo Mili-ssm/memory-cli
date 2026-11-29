@@ -36,6 +36,7 @@ import sys
 import time
 
 from memory_cli.capture import state as cs
+from memory_cli.core import protocol
 from memory_cli.core import runner as runners
 from memory_cli.corroborate import state as corroborate_state
 
@@ -87,7 +88,8 @@ def _command(name: str, without_engine=_no_engine):
     return without_engine if corroborate_cli is None else getattr(corroborate_cli, name)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # ruff: ignore[too-many-statements]  # one parser, built in place
+    protocol.require()
     parser = argparse.ArgumentParser(
         prog="mem-corroborate", description=(__doc__ or "").splitlines()[0]
     )

@@ -11,8 +11,8 @@ Modules:
 `memory`: `remember`, `confirm` (and `observe`), `refute`, `forget`, `triage`, `supersede`, `merge`, `distinct`, `restore`, `promote`, `memories`, `rules`, `memory` (edit) and `settle`
 `curate`: `curate`, and the session-start curation decisions (passes, marks, pair and note queues)
 `hooks`: `session-index`, `compact-log` and `signal`, with the session start text and the logic only they use
-`diagnostics`: read-only report of local plugin, store, roles and hooks
-`install`: `install-command`, which puts a `mem` launcher on PATH, and the plugin-root record the launcher follows
+`diagnostics`: `diagnostics` (read-only report of local plugin, store, roles and hooks) and `protocol` (version and protocol revisions a host plugin probes)
+`install`: `install-command --remove` (removes the launchers an older plugin wrote) and the plugin-root record they followed
 `synthesis`: `synthesis` (list, new, add, append, edit, attach, rename, remove, detach, topics, refs) and `project-synthesis`, with the logic only they use
 `split`: CLI for split proposals, preview, apply, status, recovery and undo
 `split_plan`: read-only synthesis split proposals and previews

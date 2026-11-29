@@ -39,7 +39,7 @@ from typing import Any
 from memory_cli.capture import codex_rollout
 from memory_cli.capture import extract as capture
 from memory_cli.capture import state as cs
-from memory_cli.core import codex_pass, headless, jobs, resources
+from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
 from memory_cli.synthesize import pipeline as sp
@@ -1317,6 +1317,7 @@ def cmd_exclude(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    protocol.require()
     parser = argparse.ArgumentParser(
         prog="mem-capture", description=(__doc__ or "").splitlines()[0]
     )
