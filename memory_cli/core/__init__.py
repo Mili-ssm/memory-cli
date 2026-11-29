@@ -3,6 +3,7 @@
 `auto_state`: `mem-auto` state, run lock, failure line
 `config`: store resolution for every entry point
 `headless`: spec and runner of `claude -p` sessions
+`protocol`: the protocol revisions a host plugin may require (`MEM_REQUIRE_PROTOCOL`) and the check that refuses an unsupported one
 `resources`: package data, the plugin folder when there is one, and the command that starts a child entry point
 `runner`: the `claude` or `codex` runner of a pass: resolution, Codex argv and environment, one `Outcome`
 `codex_pass`: one Codex session of a pass in the shape the builders read, the token cap, the refusal text

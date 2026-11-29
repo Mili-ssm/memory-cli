@@ -30,6 +30,8 @@ COMMANDS = [
     "mem-synthesize",
 ]
 EXIT_USAGE = 2
+EXIT_UNSUPPORTED = 78
+VERSION = "0.2.0"
 EXIT_FAKE_MEM = 99
 OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 
@@ -135,10 +137,24 @@ def test_init_remember_and_search_work_outside_the_checkout(venv, clean, tmp_pat
     assert "m:wheel-installs-keep-the-packaged-templates" in found.stdout
 
 
-def test_install_command_refuses_without_the_plugin(venv, clean, tmp_path):
+def test_install_command_no_longer_creates_launchers(venv, clean, tmp_path):
     done = _run([str(_scripts(venv) / "mem"), "install-command"], env=clean, cwd=tmp_path)
     assert done.returncode == EXIT_USAGE
-    assert "requires the plugin launchers" in done.stderr
+    assert "uv tool install memory-cli" in done.stderr
+
+
+def test_the_installed_mem_reports_its_version_and_protocols(venv, clean, tmp_path):
+    done = _run([str(_scripts(venv) / "mem"), "protocol"], env=clean, cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"version": VERSION, "protocols": [1]}
+
+
+def test_an_installed_entry_point_refuses_an_unsupported_protocol(venv, clean, tmp_path):
+    env = {**clean, "MEM_REQUIRE_PROTOCOL": "2"}
+    done = _run([str(_scripts(venv) / "mem-settle"), "--help"], env=env, cwd=tmp_path)
+    assert done.returncode == EXIT_UNSUPPORTED
+    assert "the plugin needs 2;" in done.stderr
+    assert not done.stdout
 
 
 def test_a_child_entry_point_uses_the_installed_package_not_a_mem_on_path(venv, clean, tmp_path):

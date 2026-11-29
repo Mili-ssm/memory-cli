@@ -15,8 +15,10 @@ Usage: mem-synthesize [--topic T]... [--budget USD (3)] [--no-references] [--dry
        mem-synthesize --backfill [s:<handle> ...] [--budget USD] [--dry-run] [--store PATH] [--claude PATH]
 """
 
+from memory_cli.core import protocol
 from memory_cli.synthesize import cli
 
 
 def main(argv: list[str] | None = None) -> int:
+    protocol.require()
     return cli.main(__doc__ or "", argv)

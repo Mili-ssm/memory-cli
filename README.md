@@ -28,8 +28,11 @@ this engine until it switches to this package.
 | A checkout | `uv tool install .` |
 
 If `uv tool install` refuses because `~/.local/bin/mem*` already exists, those files are launchers an older plugin wrote.
-Remove them with `mem install-command --remove` (from the plugin's `mem`), or delete the `~/.local/bin/mem*` files whose
-second line is `# agent-memory launcher (mem install-command)`, then install again.
+Remove them (files with another second line are kept) and install again:
+
+```
+uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
+```
 
 ## Commands
 
@@ -45,6 +48,16 @@ second line is `# agent-memory launcher (mem install-command)`, then install aga
 | `mem-synthesize` | write syntheses for topics that have none, quietly, one headless session per step |
 
 `<command> --help` lists the options. The background commands run a headless `claude` or `codex` session (`--runner`).
+
+## Use from a host plugin
+
+A plugin adapter starts the installed CLI and can pin what it needs:
+
+| Variable or command | Meaning |
+|---|---|
+| `mem protocol` | one JSON line `{"version": "0.2.0", "protocols": [1]}`; no store access, no writes; 0.1.0 lacks it |
+| `MEM_REQUIRE_PROTOCOL=N` | every entry point exits 78 with one stderr line unless it speaks revision N; unset or empty skips the check |
+| `MEM_PLUGIN_ROOT=DIR` | the plugin folder (must hold `hooks/`) for the synthesize skill, diagnostics and hooks; else the source tree, else the folder in `<state dir>/plugin-root` |
 
 ## Development
 

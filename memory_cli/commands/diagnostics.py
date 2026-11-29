@@ -1,4 +1,5 @@
-"""Read-only report of local memory configuration and observed hook delivery."""
+"""Read-only reports: local memory configuration and observed hook delivery (`diagnostics`), and the version and
+protocol revisions a host plugin probes (`protocol`, no store access)."""
 
 from __future__ import annotations
 
@@ -8,10 +9,13 @@ import shutil
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from memory_cli.commands import common
-from memory_cli.core import config, resources, runner
+from memory_cli.core import config, protocol, resources, runner
+
+if TYPE_CHECKING:
+    import argparse
 
 PLUGIN = resources.plugin_root()  # None when the engine runs outside the plugin
 ROLES = (
@@ -114,7 +118,17 @@ def cmd_diagnostics(args: Any) -> int:
     return 0
 
 
+def cmd_protocol(_args: argparse.Namespace) -> int:
+    print(
+        json.dumps({"version": protocol.package_version(), "protocols": list(protocol.PROTOCOLS)})
+    )
+    return 0
+
+
 def add_parser(sub: Any) -> None:
+    sub.add_parser(
+        "protocol", help="print the memory-cli version and the protocols it speaks as JSON"
+    ).set_defaults(func=cmd_protocol)
     parser = sub.add_parser(
         "diagnostics", help="report local host configuration and observed hook delivery"
     )

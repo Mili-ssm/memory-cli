@@ -27,7 +27,7 @@ from memory_cli.commands import (
 )
 from memory_cli.commands.diagnostics import add_parser as _parser_add_diagnostics
 from memory_cli.commands.install import add_parser as _parser_add_install
-from memory_cli.core import config, safe_io
+from memory_cli.core import config, protocol, safe_io
 from memory_cli.memories import records, rules
 from memory_cli.notes import due as due_queries
 from memory_cli.notes.fields import (
@@ -79,7 +79,6 @@ _NO_STORE_NEEDED = (
     "signal",
     "projects",
     "project-synthesis",
-    "install-command",
 )
 
 
@@ -1090,6 +1089,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    protocol.require()
     try:
         return _dispatch(argv)
     except safe_io.UnsafePath as exc:  # a symlink where a command refuses one
@@ -1139,7 +1139,7 @@ def _store_refusal(args: argparse.Namespace, root: Path | None) -> str | None:
 
 def _dispatch_store(args: argparse.Namespace) -> int | None:
     """Resolve the store into `args.root`; the exit code of a refusal, or None to run the command."""
-    if args.command in {"init", "diagnostics", "terms", "history"}:
+    if args.command in {"init", "diagnostics", "terms", "history", "protocol", "install-command"}:
         return None
     if (
         args.command in _NO_STORE_NEEDED
