@@ -121,8 +121,8 @@ jobs:
             set -euo pipefail
             command -v mem
             mem init "$STORE"
-            mem remember --global --kind decision --claim "Rehearsal notes survive an uninstall."
-            mem --root "$STORE" search survive | tee search.out
+            MEM_MEMORIES="$STORE/memories" mem remember --global --kind decision --claim "Rehearsal notes survive an uninstall."
+            MEM_MEMORIES="$STORE/memories" mem --root "$STORE" search survive | tee search.out
             grep -q "m:rehearsal-notes-survive-an-uninstall" search.out
           '
 
