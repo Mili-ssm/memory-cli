@@ -116,6 +116,7 @@ jobs:
 
           # A new login shell, as after opening a terminal: only PATH from `uv tool dir --bin` is added.
           store="$sandbox/store"
+          export STORE="$store"
           PATH="$bin_dir:/usr/bin:/bin" bash -lc '
             set -euo pipefail
             command -v mem
@@ -123,8 +124,7 @@ jobs:
             mem remember --global --kind decision --claim "Rehearsal notes survive an uninstall."
             mem --root "$STORE" search survive | tee search.out
             grep -q "m:rehearsal-notes-survive-an-uninstall" search.out
-          ' STORE="$store" || { echo "login shell check failed"; exit 1; }
-          PATH="$bin_dir:/usr/bin:/bin" STORE="$store" bash -lc 'mem --root "$STORE" search survive | grep -q rehearsal'
+          '
 
           # Stands in for an upgrade until a previous release exists: reinstall over the installed tool.
           "$uv_bin" tool install --reinstall "$wheel"
@@ -132,7 +132,6 @@ jobs:
 
           "$uv_bin" tool uninstall memory-cli
           [ ! -e "$bin_dir/mem" ]
-          ls "$store"/memories/*.md "$HOME"/.local/share/memory/memories/*.md 2>/dev/null || find "$sandbox" -name '*.md' -path '*memories*'
           grep -rl "Rehearsal notes survive" "$sandbox" --include='*.md'
 
           # The collision `mem install-command` can leave: a plugin launcher owns the name, so uv must refuse.
