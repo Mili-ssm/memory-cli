@@ -20,7 +20,7 @@ class MemFields(TypedDict, total=False):
 def test_update_keeps_unknown_keys_and_body_and_removes_none(tmp_path):
     path = put(
         tmp_path,
-        "a",
+        "123",
         "Alpha beta gamma.",
         body="Body text.\n",
         extra="reviewed: '2026-01-01'\nold: x\n",
@@ -421,6 +421,6 @@ def test_tokenize_ascii_shortcut_agrees_with_the_normalizing_path():
         "cafe",
         "cafe",
         "abc",
-        "a",
+        "123",
     ]
     assert records.tokenize("Plain ASCII, Tokens-42!") == ["plain", "ascii", "tokens", "42"]
