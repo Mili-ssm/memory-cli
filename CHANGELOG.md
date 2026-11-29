@@ -4,8 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- Faster session start and duplicate detection: memory pairs are matched through an inverted index instead of comparing every pair (same output; `session-index --hook` about 20-25% faster on a store of 400 memories).
-- Faster search: ASCII text skips the Unicode normalization when tokenizing (same tokens).
+- Faster session start and duplicate detection: an inverted index skips scoring the memory pairs that cannot reach the similarity floor (same output; the pair loop still counts every pair for the budget). Measured on a copy of a 1,132-note, 406-memory store: `session-index --hook` p50 264 to 198 ms.
+- Faster search: ASCII text skips the Unicode normalization when tokenizing (same tokens); `search` p50 303 to 255 ms on the same store.
 
 ## [0.2.0] - 2026-11-30
 

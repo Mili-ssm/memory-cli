@@ -415,7 +415,7 @@ def test_pairs_by_matches_the_all_pairs_definition_at_any_floor(tmp_path):
     assert len(zero) == len(_brute_pairs(ms, 0.0))
 
 
-def test_tokenize_ascii_shortcut_agrees_with_the_normalizing_path():
+def test_tokenize_gives_the_same_tokens_for_ascii_and_accented_text():
     assert records.tokenize("García Café café, ABC-123") == [
         "garcia",
         "cafe",
