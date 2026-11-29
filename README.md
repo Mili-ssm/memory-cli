@@ -1,5 +1,7 @@
 # memory-cli
 
+[![CI](https://github.com/Mili-ssm/memory-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/Mili-ssm/memory-cli/actions/workflows/ci.yml)
+
 The `mem` memory engine: a store of notes and lessons you search, curate and keep in git, plus the background commands that
 settle, capture, corroborate, integrate, research and synthesize it. It is the engine of the
 [Agent-Skills](https://github.com/Mili-ssm/Agent-Skills) `memory` plugin for Claude Code and Codex, and works from a terminal on its own.

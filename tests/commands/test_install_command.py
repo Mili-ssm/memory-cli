@@ -60,7 +60,7 @@ def _run_launcher(launcher: Path, home: Path, tmp_path: Path):
 def _run_guarded(launcher: Path, home: Path, tmp_path: Path):
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "MEM_DATA": str(tmp_path / "data")}
     return subprocess.run(
-        ["timeout", "5", BASH, str(launcher)], env=env, capture_output=True, text=True, check=False
+        [BASH, str(launcher)], env=env, capture_output=True, text=True, check=False, timeout=5
     )
 
 

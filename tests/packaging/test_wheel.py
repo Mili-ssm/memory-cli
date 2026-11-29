@@ -1,13 +1,17 @@
 """The `memory-cli` wheel: it holds only `memory_cli`, and its eight commands work installed, outside the checkout."""
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
+from support import installed_jobs
+from support.capture import SPEC, lines_for
 from support.paths import ENGINE
 
 pytestmark = [
@@ -27,6 +31,7 @@ COMMANDS = [
 ]
 EXIT_USAGE = 2
 EXIT_FAKE_MEM = 99
+OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 
 
 def _run(argv, **kw) -> subprocess.CompletedProcess[str]:
@@ -150,3 +155,138 @@ def test_a_child_entry_point_uses_the_installed_package_not_a_mem_on_path(venv, 
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "0"  # the fake `mem` would have answered 99
+
+
+# ---- the background jobs, started from the installed console scripts ----------------------------------------------
+
+
+def _jobs_env(clean, tmp_path, **extra: str) -> tuple[dict[str, str], installed_jobs.Fake]:
+    fake = installed_jobs.Fake(tmp_path)
+    return {**clean, **fake.env, **extra}, fake
+
+
+def _site_packages(venv: Path) -> str:
+    """The venv folder that holds the installed `memory_cli`, resolved (macOS maps /var to /private/var)."""
+    code = "import memory_cli, pathlib; print(pathlib.Path(memory_cli.__file__).resolve().parent.parent)"
+    done = _run([str(_python(venv)), "-P", "-c", code])
+    assert done.returncode == 0, done.stderr
+    return os.path.realpath(done.stdout.strip())
+
+
+def _started_from_the_installed_package(venv: Path, pythonpaths: list[str]) -> None:
+    """A detached child starts with `resources.child_env()`: the folder of its own `memory_cli` first on `PYTHONPATH`.
+    Each session of the child inherited it, so the first entry must be the venv's installed package folder."""
+    assert pythonpaths
+    for value in pythonpaths:
+        assert os.path.realpath(value.split(os.pathsep)[0]) == _site_packages(venv), value
+
+
+def test_settle_runs_from_the_installed_scripts(venv, clean, tmp_path):
+    env, fake = _jobs_env(clean, tmp_path)
+    env.pop("MEM_MEMORIES")
+    scripts, store = _scripts(venv), tmp_path / "store"
+    assert _run([str(scripts / "mem"), "init", str(store)], env=env, cwd=tmp_path).returncode == 0
+    installed_jobs.put_note(store / "memories", "old-one", installed_jobs.OLD, "2026-11-01")
+    first = _run([str(scripts / "mem"), "--root", str(store), "settle", "log"], env=env)
+    assert first.returncode == 0, first.stderr
+    installed_jobs.put_note(store / "memories", "new-one", installed_jobs.NEW, "2026-11-16")
+    fake.claude.plan(installed_jobs.step(py=installed_jobs.SUPERSEDE_ALL, result="2"))
+    done = _run(
+        [str(scripts / "mem-settle"), "run", "--store", str(store), "--claude", fake.binary],
+        env=env,
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr
+    status = json.loads((installed_jobs.settle_state_dir(env, store) / "status.json").read_text())
+    assert status["state"] == "ok", status
+    assert len(fake.claude.calls) == 1
+    assert "status: superseded" in (store / "memories" / "old-one.md").read_text()
+
+
+def test_corroborate_runs_from_the_installed_scripts(venv, clean, tmp_path):
+    env, fake = _jobs_env(clean, tmp_path, MEM_COUNT_TEMP_PROJECTS="1")
+    installed_jobs.project_lessons(env, tmp_path)
+    fake.claude.plan(
+        installed_jobs.step(py=installed_jobs.GROUP_ALL),
+        installed_jobs.step(py=installed_jobs.APPROVE_ALL),
+    )
+    done = _run(
+        [str(_scripts(venv) / "mem-corroborate"), "run", "--claude", fake.binary],
+        env=env,
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr
+    cdir = installed_jobs.corroborate_state_dir(env)
+    assert json.loads((cdir / "status.json").read_text())["state"] == "ok"
+    (line,) = [json.loads(x) for x in (cdir / "log.jsonl").read_text().splitlines()]
+    assert (line["written"], line["links"], line["failed"]) == (1, 2, None)
+    assert len(fake.claude.calls) == 2
+
+
+def _wait_for(path: Path, seconds: float = 60) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if path.is_file():
+            return True
+        time.sleep(0.1)
+    return path.is_file()
+
+
+def test_capture_starts_the_detached_corroboration_from_the_installed_package(
+    venv, clean, tmp_path
+):
+    env, fake = _jobs_env(
+        clean,
+        tmp_path,
+        MEM_COUNT_TEMP_PROJECTS="1",
+        MEM_CAPTURE_DELAY="0",
+        CLAUDE_CONFIG_DIR=str(tmp_path / "cfg"),
+    )
+    env[OPTION] = "true"
+    scripts, project = _scripts(venv), tmp_path / "project"
+    project.mkdir()
+    assert _run(["git", "init", "-q", str(project)]).returncode == 0
+    installed_jobs.project_lessons(env, tmp_path)  # two other sessions' lessons the pass can join
+    here = {**env, "MEM_PROJECT": str(project)}
+    claim = "Always run the validator before a commit."
+    remembered = _run(
+        [str(scripts / "mem"), "remember", "--kind", "lesson", "--claim", claim],
+        env=here,
+        cwd=project,
+    )
+    assert remembered.returncode == 0, remembered.stderr
+    transcript = tmp_path / "sessions" / "abc.jsonl"
+    transcript.parent.mkdir()
+    transcript.write_text(lines_for(SPEC), encoding="utf-8")
+    fake.claude.plan(
+        installed_jobs.step(**installed_jobs.CANDIDATES),
+        installed_jobs.step(py=installed_jobs.GROUP_ALL),
+        installed_jobs.step(py=installed_jobs.APPROVE_ALL),
+    )
+    hook = json.dumps({"transcript_path": str(transcript), "cwd": str(project)})
+    done = subprocess.run(
+        [str(scripts / "mem-capture"), "auto", "--trigger", "session-end", "--claude", fake.binary],
+        input=hook,
+        env=here,
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr
+    state = installed_jobs.capture_state_dir(env)
+    status = json.loads((state / "status.json").read_text())
+    assert status["state"] == "ok", status
+    # the detached pass: a process of its own, so wait for its log line
+    log = installed_jobs.corroborate_state_dir(env) / "log.jsonl"
+    assert _wait_for(log), "the corroboration pass never started"
+    pass_line = json.loads(log.read_text().splitlines()[0])
+    # the pass saw the two seeded lessons and the one capture wrote, and wrote the one general record
+    assert (pass_line["lessons"], pass_line["written"], pass_line["links"]) == (3, 1, 2)
+    assert pass_line["failed"] is None
+    paths = (
+        fake.pythonpaths
+    )  # [the capture's own session, then the pass's proposing and verifying sessions]
+    assert len(paths) == len(fake.claude.calls) == 3
+    _started_from_the_installed_package(venv, paths[1:])

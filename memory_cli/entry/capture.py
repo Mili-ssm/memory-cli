@@ -234,7 +234,9 @@ def session_cmd(
 ) -> list[str]:
     """One session. Only the Read and Write tools exist (`--tools`, no MCP server), allowed inside `work` only (`//` is
     an absolute path in a permission rule; a new file needs the Edit rule beside Write); no Bash, no web, hooks disabled
-    by `settings`."""
+    by `settings`. `work` is resolved so the prompt and the rules name the path the session sees (macOS /var is a link
+    to /private/var)."""
+    work = work.resolve()
     return headless.command(
         headless.Session(
             claude=claude,
