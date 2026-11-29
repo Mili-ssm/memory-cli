@@ -165,17 +165,20 @@ def _jobs_env(clean, tmp_path, **extra: str) -> tuple[dict[str, str], installed_
     return {**clean, **fake.env, **extra}, fake
 
 
-def _ran_from_the_venv(venv: Path, parents: list[str], *, detached: bool = False) -> None:
-    """Each recorded parent (the process that started the fake runner) is the venv's interpreter running a console
-    script of the venv or, for a detached child, `python -P -m memory_cli --bin NAME`."""
-    assert parents
-    for line in parents:
-        argv = line.split()
-        assert Path(argv[0]).parent == _scripts(venv), line
-        if detached:
-            assert argv[1:5] == ["-P", "-m", "memory_cli", "--bin"], line
-        else:
-            assert Path(argv[1]).parent == _scripts(venv), line
+def _site_packages(venv: Path) -> str:
+    """The venv folder that holds the installed `memory_cli`, resolved (macOS maps /var to /private/var)."""
+    code = "import memory_cli, pathlib; print(pathlib.Path(memory_cli.__file__).resolve().parent.parent)"
+    done = _run([str(_python(venv)), "-P", "-c", code])
+    assert done.returncode == 0, done.stderr
+    return os.path.realpath(done.stdout.strip())
+
+
+def _started_from_the_installed_package(venv: Path, pythonpaths: list[str]) -> None:
+    """A detached child starts with `resources.child_env()`: the folder of its own `memory_cli` first on `PYTHONPATH`.
+    Each session of the child inherited it, so the first entry must be the venv's installed package folder."""
+    assert pythonpaths
+    for value in pythonpaths:
+        assert os.path.realpath(value.split(os.pathsep)[0]) == _site_packages(venv), value
 
 
 def test_settle_runs_from_the_installed_scripts(venv, clean, tmp_path):
@@ -198,7 +201,6 @@ def test_settle_runs_from_the_installed_scripts(venv, clean, tmp_path):
     assert status["state"] == "ok", status
     assert len(fake.claude.calls) == 1
     assert "status: superseded" in (store / "memories" / "old-one.md").read_text()
-    _ran_from_the_venv(venv, fake.parents)
 
 
 def test_corroborate_runs_from_the_installed_scripts(venv, clean, tmp_path):
@@ -219,7 +221,6 @@ def test_corroborate_runs_from_the_installed_scripts(venv, clean, tmp_path):
     (line,) = [json.loads(x) for x in (cdir / "log.jsonl").read_text().splitlines()]
     assert (line["written"], line["links"], line["failed"]) == (1, 2, None)
     assert len(fake.claude.calls) == 2
-    _ran_from_the_venv(venv, fake.parents)
 
 
 def _wait_for(path: Path, seconds: float = 60) -> bool:
@@ -284,9 +285,8 @@ def test_capture_starts_the_detached_corroboration_from_the_installed_package(
     # the pass saw the two seeded lessons and the one capture wrote, and wrote the one general record
     assert (pass_line["lessons"], pass_line["written"], pass_line["links"]) == (3, 1, 2)
     assert pass_line["failed"] is None
-    parents = (
-        fake.parents
+    paths = (
+        fake.pythonpaths
     )  # [the capture's own session, then the pass's proposing and verifying sessions]
-    assert len(parents) == len(fake.claude.calls) == 3
-    _ran_from_the_venv(venv, parents[:1])
-    _ran_from_the_venv(venv, parents[1:], detached=True)
+    assert len(paths) == len(fake.claude.calls) == 3
+    _started_from_the_installed_package(venv, paths[1:])

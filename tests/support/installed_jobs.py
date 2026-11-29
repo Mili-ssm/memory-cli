@@ -14,12 +14,11 @@ from support.capture import GOOD
 from support.fakes.claude import FakeClaude
 
 TODAY = datetime.date.today()
-PARENT_LOG = "parents.log"
-RECORD_PARENT = (  # a step's `py`: who started this fake (the job's own interpreter and arguments)
-    "import pathlib, subprocess\n"
-    "line = subprocess.run(['ps', '-o', 'command=', '-p', str(os.getppid())], capture_output=True, text=True).stdout.strip()\n"
-    "with open(pathlib.Path(os.environ['FAKE_CLAUDE_LOG']).with_name('parents.log'), 'a') as f:\n"
-    "    f.write(line + '\\n')\n"
+PYTHONPATH_LOG = "pythonpaths.log"
+RECORD_PYTHONPATH = (  # a step's `py`: the `PYTHONPATH` this session inherited from the job that started it
+    "import pathlib\n"
+    "with open(pathlib.Path(os.environ['FAKE_CLAUDE_LOG']).with_name('pythonpaths.log'), 'a') as f:\n"
+    "    f.write(os.environ.get('PYTHONPATH', '') + '\\n')\n"
 )
 OLD = "Use the build cache for every release build."
 NEW = "Use the build cache for every release build today."
@@ -41,22 +40,22 @@ class Fake:
             "FAKE_CLAUDE_COUNT": str(self.claude.count_file),
             "FAKE_CLAUDE_LOG": str(self.claude.log_file),
         }
-        self.parents_file = folder / PARENT_LOG
+        self.pythonpaths_file = folder / PYTHONPATH_LOG
 
     @property
     def binary(self) -> str:
         return str(self.claude.binary)
 
     @property
-    def parents(self) -> list[str]:
-        if not self.parents_file.exists():
+    def pythonpaths(self) -> list[str]:
+        if not self.pythonpaths_file.exists():
             return []
-        return self.parents_file.read_text(encoding="utf-8").splitlines()
+        return self.pythonpaths_file.read_text(encoding="utf-8").splitlines()
 
 
 def step(**fields) -> dict:
-    """A plan step that also records its parent process."""
-    return {**fields, "py": RECORD_PARENT + fields.get("py", "")}
+    """A plan step that also records its inherited PYTHONPATH."""
+    return {**fields, "py": RECORD_PYTHONPATH + fields.get("py", "")}
 
 
 def put_note(folder: Path, handle: str, claim: str, created: str) -> None:
