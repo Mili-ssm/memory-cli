@@ -173,7 +173,9 @@ def test_the_session_gets_no_bash_and_no_hooks(mem_world):
     assert {"Bash", "WebSearch", "WebFetch"} <= set(disallowed)
     allowed = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert [t.split("(")[0] for t in allowed] == ["Read", "Write", "Edit"] and all(
-        work in t for t in allowed
+        # the rule names the work folder as the engine built it; the fake reports its canonical cwd (macOS /var -> /private/var)
+        os.path.realpath(t.split("(", 1)[1][1:-3]) == os.path.realpath(work)
+        for t in allowed
     )
     assert json.loads(first["settings"])["disableAllHooks"] is True
     assert (
@@ -340,7 +342,9 @@ def test_a_bad_budget_is_a_usage_error(mem_world, value):
 
 def test_unprocessable_lines_are_counted(mem_world):
     with mem_world.transcript.open("a", encoding="utf-8") as f:
-        f.write("[" * 100_000 + "\n")
+        f.write(
+            "1" * 5000 + "\n"
+        )  # json.loads raises a ValueError (int digit limit), not a JSONDecodeError
     assert run(mem_world).returncode == 0
     assert result(mem_world)["extract"]["skipped"] == 1
 

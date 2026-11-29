@@ -1329,7 +1329,7 @@ def test_a_failed_case_call_still_counts_the_sighting(w):
     broken = fake_plugin(
         w,
         f'if [ "$1" = confirm ]; then echo x >> {n}; '
-        f'if [ "$(wc -l < {n})" = 2 ]; then echo boom >&2; exit 2; fi; fi',
+        f'if [ "$(wc -l < {n})" -eq 2 ]; then echo boom >&2; exit 2; fi; fi',
     )
     assert run(w, corr=broken).returncode == 0
     line = log_lines(w)[-1]

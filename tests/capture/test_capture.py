@@ -439,7 +439,8 @@ def test_a_queued_command_is_the_owner_only_with_a_human_origin(tmp_path):
 
 
 def test_lines_that_fail_for_another_reason_than_json_are_counted(tmp_path):
-    p = write(tmp_path, ["not json", "[" * 100000, user("fine")])
+    # an over-long integer makes json.loads raise a ValueError that is not a JSONDecodeError, on every interpreter
+    p = write(tmp_path, ["not json", "1" * 5000, user("fine")])
     assert capture_extract.extract(p)[0] == "[3] OWNER: fine" and capture_extract.last_skipped == 1
     assert (
         capture_extract.extract(write(tmp_path, [user("fine")]))[0] == "[1] OWNER: fine"
