@@ -8,11 +8,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from memory_cli.core import resources
 from memory_cli.entry import auto, settle, synthesize
 from support.launch import mem_run, run_entry
-from support.paths import PLUGIN
 
-BIN = PLUGIN / "bin"
 A = "../knowledge/computing/attention-replaces-recurrence.md"
 B = "../literature/computing/2017-vaswani-attention.md"
 ALPHA = (
@@ -130,10 +129,8 @@ def _env(**extra: str) -> dict[str, str]:
 
 
 def _command(script: str) -> list[str]:
-    """The uv launchers run through `engine/run.py` under the test Python instead."""
-    if script in {"mem-synthesize", "mem-auto", "mem-settle"}:
-        return [sys.executable, str(PLUGIN / "engine" / "run.py"), "--bin", script]
-    return [sys.executable, str(BIN / script)]
+    """The console entry `script` as a process of the test Python."""
+    return resources.mem_command(script)
 
 
 MAINS = {"mem-synthesize": synthesize.main, "mem-auto": auto.main, "mem-settle": settle.main}
@@ -142,7 +139,9 @@ MAINS = {"mem-synthesize": synthesize.main, "mem-auto": auto.main, "mem-settle":
 def _run(script: str, *args: str, env: dict[str, str] | None = None):
     """The command in process (`run_entry` checks that it leaves the environment and the folder as it found them)."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(sys, "argv", [script])  # argparse's `prog`, as `engine/run.py` gives it
+        patch.setattr(
+            sys, "argv", [script]
+        )  # argparse's `prog`, as `python -m memory_cli --bin` gives it
         return run_entry(MAINS[script], list(args), env=env or _env())
 
 

@@ -305,15 +305,8 @@ def test_append_text_closes_the_fd_when_fdopen_fails(tmp_path, monkeypatch):
 
 
 def test_no_predictable_temp_names_remain():
-    root = Path(__file__).resolve().parents[3]
-    files = [
-        *(
-            p
-            for p in root.joinpath("engine").rglob("*.py")
-            if "tests" not in p.relative_to(root).parts
-        ),
-        *(p for p in root.joinpath("bin").iterdir() if p.is_file()),
-    ]
+    root = Path(__file__).resolve().parents[2]
+    files = list(root.joinpath("memory_cli").rglob("*.py"))
     assert files
     bad = [
         f"{f.name}: {needle}"

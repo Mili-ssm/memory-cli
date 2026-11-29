@@ -562,14 +562,12 @@ def test_a_heading_needs_one_verdict_and_every_verdict_fitting():
 
 # --- printing the digest and the index (Task 3) ---
 
-import os
 import subprocess
 
 import pytest
 from memory_cli import mem
 from memory_cli.memories import rules
 from support.lessons import pad
-from support.paths import PLUGIN
 
 
 def _full(lessons, topic="a", heading="when doing x", texts=None):
@@ -842,94 +840,6 @@ def test_a_broken_digest_file_leaves_the_grouped_block(tmp_path, monkeypatch, ca
     assert _run(capsys, "session-index") == grouped
     monkeypatch.setattr(digest_lessons, "topics_of", lambda *a: 1 / 0)
     assert _run(capsys, "session-index") == grouped
-
-
-@pytest.mark.slow
-def test_the_hooks_pass_the_digest_value(tmp_path):
-    home, store, proj, data = (
-        tmp_path / "home",
-        tmp_path / "store",
-        tmp_path / "work" / "proj",
-        tmp_path / "data",
-    )
-    for d in (home, store, proj):
-        d.mkdir(parents=True)
-    (store / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(proj), "init", "-q"], check=True)
-    env = {
-        "HOME": str(home),
-        "PATH": os.environ["PATH"],
-        "MEM_STORE": str(store),
-        "MEM_DATA": str(data),
-    }
-    for i in range(2):
-        r = subprocess.run(
-            [
-                str(PLUGIN / "bin" / "mem"),
-                "remember",
-                "--global",
-                "--kind",
-                "lesson",
-                "--claim",
-                f"Hook lesson {i}.",
-                "--origin",
-                "transcript",
-                "--reach",
-                "general",
-                "--short",
-                f"Hook rule {i}.",
-                "--topic",
-                "a",
-                "--source",
-                f"session a project {K}",
-                "--source",
-                "session b project ba9876543210",
-            ],
-            cwd=proj,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert r.returncode == 0, r.stderr
-    lessons = records.load_memories(store / "memories", "global")
-    for m in lessons:
-        subprocess.run(
-            [str(PLUGIN / "bin" / "mem"), "confirm", f"m:{m.handle}", "--global", "--by-owner"],
-            cwd=proj,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    digest_lessons.write(data, _full(lessons, heading="when doing x"))
-    run = lambda layout: subprocess.run(
-        [str(PLUGIN / "hooks" / "session-index.sh")],
-        input=json.dumps({"cwd": str(proj), "source": "startup"}),
-        env={**env, "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT": layout},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert "a: when doing x\n- text " in run("digest").stdout
-    assert "a:\n- Hook rule" in run("grouped").stdout
-    envfile = tmp_path / "envfile"
-    envfile.write_text("")
-    done = subprocess.run(
-        [str(PLUGIN / "hooks" / "session-env.sh")],
-        env={
-            **env,
-            "CLAUDE_ENV_FILE": str(envfile),
-            "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT": "digest",
-            "XDG_CONFIG_HOME": str(tmp_path / "c"),
-            "XDG_DATA_HOME": str(tmp_path / "d"),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0
-    assert "export MEM_RULES_LAYOUT=digest" in envfile.read_text().splitlines()
 
 
 @pytest.mark.slow

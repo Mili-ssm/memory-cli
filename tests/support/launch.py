@@ -108,7 +108,8 @@ def dispatch_mem(real_run, run_mem=mem_run):
     (a fake `claude`) to `real_run`."""
 
     def dispatch(command, *a, **kw):
-        if list(command[: len(MEM)]) == MEM:
+        # a `--bin NAME` entry is a process of its own, not a `mem` call
+        if list(command[: len(MEM)]) == MEM and command[len(MEM) : len(MEM) + 1] != ["--bin"]:
             done = run_mem(
                 *command[len(MEM) :], env=kw.get("env"), cwd=kw.get("cwd"), stdin=kw.get("input")
             )

@@ -6,9 +6,28 @@ build-backend = "hatchling.build"
 name = "memory-cli"
 version = "0.1.0.dev0"
 description = "The memory engine: the `mem` command and its background entries"
+readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Mili-ssm" }]
 requires-python = ">=3.12,<3.15"
 dependencies = ["pyyaml"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+[project.urls]
+Repository = "https://github.com/Mili-ssm/memory-cli"
 
 [project.scripts]
 mem = "memory_cli.mem:main"
@@ -20,10 +39,28 @@ mem-research = "memory_cli.entry.research:main"
 mem-settle = "memory_cli.entry.settle:main"
 mem-synthesize = "memory_cli.entry.synthesize:main"
 
+[dependency-groups]
+dev = ["pytest", "pytest-xdist", "ruff", "basedpyright"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["memory_cli"]
 exclude = ["**/__pycache__"]
 
 [tool.hatch.build.targets.sdist]
-include = ["memory_cli", "tests", "pyproject.toml"]
+include = ["memory_cli", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
 exclude = ["**/__pycache__"]
+
+[tool.basedpyright]
+include = ["memory_cli", "tests"]
+exclude = ["**/__pycache__", "**/.venv", "dist", "build"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+extraPaths = ["."]
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests"
+extraPaths = [".", "tests"]
+
+[[tool.basedpyright.executionEnvironments]]
+root = "."
+extraPaths = ["."]

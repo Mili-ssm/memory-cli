@@ -1,19 +1,16 @@
-"""`bin/mem-synthesize --self-check`: the offline trial with a fake `claude` must keep passing."""
+"""`mem-synthesize --self-check`: the offline trial with a fake `claude` must keep passing."""
 
 import subprocess
-import sys
 
 import pytest
-from support.paths import ENGINE
+from memory_cli.core import resources
 
 pytestmark = pytest.mark.slow
-
-RUN = ENGINE / "run.py"
 
 
 def test_self_check_passes():
     done = subprocess.run(
-        [sys.executable, str(RUN), "--bin", "mem-synthesize", "--self-check"],
+        [*resources.mem_command("mem-synthesize"), "--self-check"],
         capture_output=True,
         text=True,
         check=False,

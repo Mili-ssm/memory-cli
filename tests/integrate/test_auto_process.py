@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,7 +16,7 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     store_with_part,
     world,
 )
-from memory_cli.core import auto_state, jobs
+from memory_cli.core import auto_state, jobs, resources
 from memory_cli.integrate import state as run_state
 from support.paths import ENGINE
 
@@ -26,7 +25,7 @@ pytestmark = pytest.mark.slow
 if TYPE_CHECKING:
     from integrate_world import World
 
-AUTO = [sys.executable, str(ENGINE / "run.py"), "--bin", "mem-auto"]
+AUTO = resources.mem_command("mem-auto")
 WAIT = 60  # seconds for the intent file to appear
 
 

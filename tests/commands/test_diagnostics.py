@@ -6,25 +6,6 @@ from memory_cli import mem
 from memory_cli.commands import diagnostics
 
 
-def test_diagnostics_reports_missing_roles_and_unknown_delivery(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
-    monkeypatch.setenv("PATH", "")
-    monkeypatch.setenv("MEM_HOST", "codex")
-    assert mem.main(["diagnostics"]) == 0
-    report = json.loads(capsys.readouterr().out)
-    assert report["host"] == "codex"
-    assert Path(report["plugin_path"]).is_dir()
-    assert Path(report["hooks"]["manifest"]).is_file()
-    assert report["hooks"]["configured"]["SessionStart"] is True
-    assert report["hooks"]["last_observed"] is None
-    assert report["roles"]["installed"]["memory-researcher"] is False
-    assert report["roles"]["session_visibility"] == "unknown"
-    assert report["dependencies"]["claude"] is None
-    assert report["store"]["path"] is None
-    assert not (tmp_path / "mem-data").exists()
-
-
 def test_diagnostics_reads_store_and_sanitizes_hook_log(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))

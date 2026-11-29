@@ -13,7 +13,6 @@ from memory_cli.settle import state as settle_state
 from memory_cli.settle import verdicts as settle_verdicts
 from settle_world import (
     NEW,
-    OLD,
     calls,
     on,
     put,
@@ -28,12 +27,9 @@ from settle_world import (
     world,
 )
 from support.markers import needs_uv
-from support.paths import PLUGIN
 
 __all__ = ["on", "world"]  # re-exported: pytest finds these fixtures in this module by their names
 
-SESSION_ENV = PLUGIN / "hooks" / "session-env.sh"
-SESSION_END = PLUGIN / "hooks" / "session-end.sh"
 # Negative waits: how long to wait before concluding that a trigger did NOT start a detached run. Measured 2026-11-25
 # (20 samples, shared uv cache, serial and under `-n auto` load): write or hook to first fake-claude call 0.33-0.40 s
 # serial, 0.34-0.45 s under load. Kept at the original 1.5 s: a cold uv cache (a fresh clone or machine) adds about
@@ -284,83 +280,3 @@ def test_a_recent_apply_keeps_the_trigger_quiet(world, on):
     assert remember(world) == 0
     time.sleep(NEGATIVE_WINDOW)
     assert calls(world) == 0
-
-
-# ---- the hooks ----
-
-
-def hook_env(w, **extra):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_")}
-    return {
-        **env,
-        "CLAUDE_PLUGIN_OPTION_STORE": str(w.store),
-        "CLAUDE_CODE_EXECPATH": str(w.fake),
-        **extra,
-    }
-
-
-@slow_process
-def test_session_start_hook_exports_the_variables_and_initializes_the_state_only_when_on(world):
-    put(world.folder, "old-one", OLD, "2026-11-01")
-    off = world.tmp / "env-off"
-    subprocess.run(
-        [str(SESSION_ENV)],
-        env=hook_env(world, CLAUDE_ENV_FILE=str(off)),
-        input="{}",
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert "MEM_SETTLE" not in (off.read_text() if off.exists() else "")
-    assert not (world.folder / settle_verdicts.STATE_NAME).exists()
-    on_file = world.tmp / "env-on"
-    done = subprocess.run(
-        [str(SESSION_ENV)],
-        env=hook_env(
-            world,
-            CLAUDE_ENV_FILE=str(on_file),
-            CLAUDE_PLUGIN_OPTION_AUTO_SETTLE="true",
-            CLAUDE_PLUGIN_OPTION_AUTO_SETTLE_MINUTES="12",
-        ),
-        input="{}",
-        text=True,
-        capture_output=True,
-        timeout=20,
-        check=False,
-    )
-    text = on_file.read_text()
-    assert done.returncode == 0 and not done.stdout and "export MEM_SETTLE_AUTO=1" in text
-    assert "MEM_SETTLE_MINUTES=12" in text and f"MEM_SETTLE_CLAUDE={world.fake}" in text
-    assert (
-        "old-one" in json.loads((world.folder / settle_verdicts.STATE_NAME).read_text())["judged"]
-    )
-
-
-@slow_process
-def test_session_end_hook_starts_the_run_only_when_the_option_is_true(world):
-    seed(world)
-    for value in ("false", ""):
-        done = subprocess.run(
-            [str(SESSION_END)],
-            env=hook_env(world, CLAUDE_PLUGIN_OPTION_AUTO_SETTLE=value),
-            input="{}",
-            text=True,
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-        assert done.returncode == 0 and not done.stdout and not done.stderr
-    time.sleep(NEGATIVE_WINDOW)
-    assert calls(world) == 0
-    started = time.time()
-    done = subprocess.run(
-        [str(SESSION_END)],
-        env=hook_env(world, CLAUDE_PLUGIN_OPTION_AUTO_SETTLE="true"),
-        input="{}",
-        text=True,
-        capture_output=True,
-        timeout=20,
-        check=False,
-    )
-    assert done.returncode == 0 and time.time() - started < RETURN_LIMIT
-    assert wait_status(world) and status(world)["state"] == "ok" and calls(world) == 1

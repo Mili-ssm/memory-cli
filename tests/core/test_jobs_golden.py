@@ -4,12 +4,9 @@ checks that the copies agree on the same inputs: that cross-check is Task 2 scaf
 function a golden calls, never an expected value."""
 
 import importlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import stat
-import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -20,7 +17,6 @@ from memory_cli.corroborate import state as corroborate_state
 from memory_cli.research import pipeline as research_pipeline
 from memory_cli.settle import state as settle_state
 from memory_cli.synthesize import run as sr
-from support.paths import PLUGIN
 
 DAY = 86400
 NOW = 1_700_100_000.0
@@ -37,22 +33,11 @@ ENTRIES = {
     "mem-auto": "memory_cli.entry.auto",
     "mem-capture": "memory_cli.entry.capture",
     "mem-settle": "memory_cli.entry.settle",
-}  # launchers: the module they run lives in `engine/entry`
+}  # the module each console entry runs
 
 
 def load_bin(name: str) -> ModuleType:
-    if name in ENTRIES:
-        return importlib.import_module(ENTRIES[name])
-    path = PLUGIN / "bin" / name
-    loader = importlib.machinery.SourceFileLoader(
-        f"jobs_golden_{name.replace('-', '_')}", str(path)
-    )
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    loader.exec_module(module)
-    return module
+    return importlib.import_module(ENTRIES[name])
 
 
 @pytest.fixture(scope="module")

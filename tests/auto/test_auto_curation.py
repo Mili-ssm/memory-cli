@@ -5,7 +5,6 @@ import json
 import os
 import stat
 import subprocess
-import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,18 +12,16 @@ from types import SimpleNamespace
 import pytest
 from memory_cli import mem
 from memory_cli.commands import hooks
-from memory_cli.core import auto_state, jobs
+from memory_cli.core import auto_state, jobs, resources
 from memory_cli.entry import auto as auto_entry
 from memory_cli.synthesize import pipeline as sp
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
 from support.markers import needs_uv
-from support.paths import PLUGIN
 
 PRIVATE_MODE = 0o700
 RETRY_CALLS = 2  # the failed run's integration, then the retry
 RETURN_LIMIT = 5  # seconds a hook may take to return: the run must be detached
-AUTO = [sys.executable, str(PLUGIN / "engine" / "run.py"), "--bin", "mem-auto"]
-SESSION_END = PLUGIN / "hooks" / "session-end.sh"
+AUTO = resources.mem_command("mem-auto")
 
 
 FAKE = """#!/bin/sh
@@ -343,128 +340,6 @@ def test_curate_new_since_counts_memories_and_notes_and_honours_the_last_pass(
     capsys.readouterr()
     assert mem.main(["--root", str(world.store), "curate", "--new-since", "0"]) == 0
     assert capsys.readouterr().out.strip() == "0"
-
-
-# ---- the SessionEnd hook launches it ----
-
-
-def hook(w, **env):
-    e = {
-        **w.env,
-        "CLAUDE_PLUGIN_OPTION_STORE": str(w.store),
-        "CLAUDE_CODE_EXECPATH": str(w.fake),
-        "CLAUDE_PLUGIN_OPTION_AUTO_CURATION_THRESHOLD": "3",
-        **env,
-    }
-    return subprocess.run(
-        [str(SESSION_END)],
-        input="{}",
-        env=e,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-
-
-def wait_status(w, seconds=20):
-    end = time.time() + seconds
-    while time.time() < end:
-        if (w.state / "status.json").exists() and status(w).get("state") in {"ok", "failed"}:
-            return True
-        time.sleep(0.2)
-    return False
-
-
-@pytest.mark.slow
-@needs_uv
-def test_session_end_hook_starts_the_run_detached_only_when_the_option_is_true(world):
-    memories(world, 3)
-    for value in ("false", ""):
-        r = hook(world, CLAUDE_PLUGIN_OPTION_AUTO_CURATION=value)
-        assert r.returncode == 0 and not r.stdout and not r.stderr
-    time.sleep(1.5)
-    assert calls(world) == 0 and not (world.state / "status.json").exists()
-    started = time.time()
-    r = hook(world)
-    assert (
-        r.returncode == 0 and not r.stdout and time.time() - started < RETURN_LIMIT
-    )  # it returns: the run is detached
-    assert wait_status(world) and status(world)["state"] == "ok" and calls(world) == 1
-
-
-@pytest.mark.slow
-@needs_uv
-def test_session_end_hook_below_the_threshold_starts_no_model(world):
-    memories(world, 1)
-    hook(world)
-    time.sleep(2)
-    assert calls(world) == 0
-
-
-def _session_end_done(w):
-    path = w.data / "hooks" / "log.jsonl"
-    if not path.exists():
-        return []
-    recs = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
-    return [r for r in recs if r.get("hook") == "session-end" and r.get("phase") == "done"]
-
-
-@pytest.mark.slow
-@needs_uv
-def test_session_end_commit_skips_while_a_run_holds_the_lock(world):
-    env = {**world.env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
-    init = subprocess.run(
-        [str(PLUGIN / "bin" / "mem"), "history", "init"],
-        env={**env, "MEM_STORE": str(world.store)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert init.returncode == 0, init.stderr
-    (world.store / "scratch-x.txt").write_text(
-        "x\n"
-    )  # a valid change: an invalid note would be held back
-    held = jobs.take_run_lock(world.state)
-    assert held is not None
-    try:
-        hook(
-            world,
-            CLAUDE_PLUGIN_OPTION_AUTO_CURATION="false",
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_CONFIG_SYSTEM=os.devnull,
-        )
-        # the commit is detached: keep the lock until its run has logged that it looked and did not commit
-        end = time.time() + 10
-        while time.time() < end and not _session_end_done(world):
-            time.sleep(0.1)
-        done = _session_end_done(world)
-        assert done and done[-1]["committed"] is False
-    finally:
-        os.close(held)
-    log = subprocess.run(
-        ["git", "-C", str(world.store), "log", "--format=%s"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
-    assert "session end" not in log
-    hook(
-        world,
-        CLAUDE_PLUGIN_OPTION_AUTO_CURATION="false",
-        GIT_CONFIG_GLOBAL=os.devnull,
-        GIT_CONFIG_SYSTEM=os.devnull,
-    )
-    deadline = time.time() + 5
-    while time.time() < deadline and "session end" not in log:
-        time.sleep(0.1)
-        log = subprocess.run(
-            ["git", "-C", str(world.store), "log", "--format=%s"],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
-    assert "session end" in log
 
 
 # ---- unknown and partial spend, per-step caps ----

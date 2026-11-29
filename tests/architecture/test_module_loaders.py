@@ -4,18 +4,14 @@ import re
 from pathlib import Path
 
 import pytest
-from support.paths import PLUGIN
+from support.paths import ENGINE
 
-ROOT = PLUGIN
-ENGINE = ROOT / "engine"
+ROOT = ENGINE
 
 
 def _loaders() -> list[Path]:
-    """Every file that may run a module by `exec_module`: the engine tests and the eval harnesses."""
-    return [
-        *sorted((ENGINE / "tests").rglob("*.py")),
-        *sorted((ROOT / "evals").rglob("*.py")),
-    ]
+    """Every file that may run a module by `exec_module`: the tests."""
+    return sorted((ENGINE / "tests").rglob("*.py"))
 
 
 REGISTERED = re.compile(r"sys\.modules\[|setitem\(\s*sys\.modules")

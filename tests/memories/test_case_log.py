@@ -7,7 +7,7 @@ import pytest
 from memory_cli import mem
 from memory_cli.capture import extract as capture_extract
 from memory_cli.commands import hooks
-from memory_cli.core import safe_io
+from memory_cli.core import resources, safe_io
 from memory_cli.memories import records, rules
 from support.lessons import (
     CATEGORY,
@@ -24,7 +24,6 @@ from support.lessons import (
     worse_lesson,
     write,
 )
-from support.paths import PLUGIN
 from support.store import gfolder
 
 # re-exported: pytest finds the fixture in this module by its name
@@ -38,7 +37,6 @@ OBSERVED_TWICE = 2
 MIN_ROWS = 2
 ROW_FIELDS = 7
 
-MEM = PLUGIN / "bin" / "mem"
 
 D1, D2 = datetime.date(2026, 11, 20), datetime.date(2026, 11, 25)
 KEY = "0123456789ab"
@@ -478,7 +476,7 @@ def test_restore_brings_versions_back(project, capsys):
 
 def run_mem(project, *args):
     return subprocess.run(
-        [str(MEM), *args],
+        [*resources.mem_command(), *args],
         capture_output=True,
         text=True,
         cwd=project,

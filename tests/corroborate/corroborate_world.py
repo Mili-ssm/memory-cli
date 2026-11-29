@@ -1,4 +1,4 @@
-"""`bin/mem-corroborate`: the pass that matches lessons by meaning, with a fake `claude` and invented lessons."""
+"""`mem-corroborate`: the pass that matches lessons by meaning, with a fake `claude` and invented lessons."""
 
 import datetime
 import json
@@ -6,7 +6,6 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import TypedDict, Unpack
 
@@ -18,9 +17,9 @@ from memory_cli.entry import corroborate
 from memory_cli.memories import records
 from support.launch import dispatch_mem, run_entry, unique_run_folders
 from support.launch import mem_run as launch_mem_run
-from support.paths import PACKAGE, PLUGIN
+from support.paths import PACKAGE
 
-CORR = PLUGIN / "bin" / "mem-corroborate"
+CORR = resources.mem_command("mem-corroborate")
 MEM = resources.mem_command()
 TODAY = datetime.date.today()
 OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
@@ -201,15 +200,9 @@ def run(w, *args, **options: Unpack[RunOptions]):
     full = {k: v for k, v in os.environ.items() if k != "MEM_PROJECT"}
     full["FAKE_MODE"] = mode
     full.update(env or {})
-    launcher = corr or CORR
-    # `bin/mem-corroborate` is a uv launcher: the test Python runs its entry through the `engine/run.py` beside it
-    entry = [
-        sys.executable,
-        str(launcher.parent.parent / "engine" / "run.py"),
-        "--bin",
-        launcher.name,
-    ]
-    argv = [*entry, cmd, *(["--claude", str(w.fake)] if claude else []), *args]
+    if corr:  # a copy of the package (`fake_plugin`): it comes first on the path, before the installed one
+        full["PYTHONPATH"] = os.pathsep.join(filter(None, [str(corr), full.get("PYTHONPATH")]))
+    argv = [*CORR, cmd, *(["--claude", str(w.fake)] if claude else []), *args]
     return subprocess.run(argv, env=full, capture_output=True, text=True, timeout=300, check=False)
 
 
@@ -278,14 +271,12 @@ def two_projects(w):
 
 
 def fake_plugin(w, shell):
-    """A copy of the command whose `mem` calls go through a wrapper: `shell` runs first, then the real `mem` (REAL is
-    its command). The copy holds its own `memory_cli` package with `corroborate.run.MEM` pointed at the wrapper."""
+    """A copy of the engine whose `mem` calls go through a wrapper: `shell` runs first, then the real `mem` (REAL is
+    its command). The copy holds its own `memory_cli` package with `corroborate.run.MEM` pointed at the wrapper; it is
+    the `corr` folder of `run`, which puts it first on `PYTHONPATH`."""
     plug = w.tmp / "plug"
     (plug / "bin").mkdir(parents=True)
-    shutil.copy(CORR, plug / "bin" / "mem-corroborate")
-    (plug / "engine").mkdir()
-    shutil.copy(PLUGIN / "engine" / "run.py", plug / "engine" / "run.py")
-    package = plug / "engine" / "memory_cli"
+    package = plug / "memory_cli"
     shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("__pycache__"))
     real = shlex.join(MEM)
     wrapper = plug / "bin" / "mem"
@@ -298,8 +289,7 @@ def fake_plugin(w, shell):
         text.replace("\nMEM = resources.mem_command()\n", f"\nMEM = [{str(wrapper)!r}]\n"),
         encoding="utf-8",
     )
-    (plug / "bin" / "mem-corroborate").chmod(0o755)
-    return plug / "bin" / "mem-corroborate"
+    return plug
 
 
 # ---- fill_auto: the pass writes and checks short forms by itself ---------------------------------------------------

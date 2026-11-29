@@ -1,4 +1,4 @@
-"""`bin/mem-corroborate`: the run, journal, undo and status of the pass."""
+"""`mem-corroborate`: the run, journal, undo and status of the pass."""
 
 import datetime
 import json
@@ -11,7 +11,6 @@ from corroborate_world import (
     BRIEF,
     BRIEF2,
     OPTION,
-    PLUGIN,
     TODAY,
     calls,
     fake_plugin,
@@ -643,12 +642,16 @@ def test_a_failure_stays_until_ack(w):
 def test_the_session_has_only_read_and_write_and_no_mem(w):
     a, b = two_projects(w)
     model(w, [group(a, b)])
-    path = f"{PLUGIN / 'bin'}:{os.environ['PATH']}"
-    assert run(w, env={"PATH": path, "CLAUDE_PLUGIN_ROOT": str(PLUGIN)}).returncode == 0
+    plugin_bin = w.tmp / "plugin" / "bin"  # a `mem` on PATH, as a plugin's launchers put one there
+    plugin_bin.mkdir(parents=True)
+    (plugin_bin / "mem").write_text("#!/bin/sh\nexit 0\n")
+    (plugin_bin / "mem").chmod(0o755)
+    path = f"{plugin_bin}:{os.environ['PATH']}"
+    assert run(w, env={"PATH": path, "CLAUDE_PLUGIN_ROOT": str(plugin_bin.parent)}).returncode == 0
     for row in map(json.loads, w.calls_file.read_text().splitlines()):
         argv = row["args"]
         assert argv[argv.index("--tools") + 1] == "Read,Write" and "--strict-mcp-config" in argv
-        assert row["mem_vars"] == [] and str(PLUGIN / "bin") not in row["path"].split(os.pathsep)
+        assert row["mem_vars"] == [] and str(plugin_bin) not in row["path"].split(os.pathsep)
 
 
 def test_dry_run_out_inside_a_repository_is_refused(w):

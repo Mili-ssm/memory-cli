@@ -1,18 +1,15 @@
-"""`bin/mem-corroborate`: the commands, the automatic run's options and an engine that cannot load."""
+"""`mem-corroborate`: the commands, the automatic run's options and an engine that cannot load."""
 
 import argparse
 import json
-import shutil
 import sys
 
 import pytest
 from corroborate_world import (
-    CORR,
     NARROW,
     NEW_WORDING,
     OLD_WORDING,
     OPTION,
-    PLUGIN,
     by_claim,
     calls,
     log_lines,
@@ -156,13 +153,6 @@ def test_auto_without_the_layout_is_as_before(w, monkeypatch):
     assert by_claim(w, NARROW).short == store and not (w.data / "rules-digest.json").exists()
 
 
-def test_plugin_json_has_the_option_off():
-    config = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())["userConfig"]
-    assert (
-        config["auto_reword"]["type"] == "boolean" and config["auto_reword"].get("default") is False
-    )
-
-
 def test_reword_sheet_is_refused_inside_a_repository(w, monkeypatch):
     worse_one(w)
     reword_answers(w, monkeypatch)
@@ -256,16 +246,11 @@ ENGINE_LOG_KEYS = [
 
 
 def test_auto_with_an_engine_that_cannot_load_writes_its_failed_status(w):
-    plug = w.tmp / "plug-no-yaml"
-    (plug / "bin").mkdir(parents=True)
-    launcher = plug / "bin" / "mem-corroborate"
-    shutil.copy(CORR, launcher)
-    (plug / "engine").symlink_to(PLUGIN / "engine")
     stub = w.tmp / "stub"
     stub.mkdir()
     (stub / "yaml.py").write_text('raise ImportError("no yaml in this test")\n')
     env = {"PYTHONPATH": str(stub), OPTION: "true"}
-    done = run(w, cmd="auto", env=env, corr=launcher)
+    done = run(w, cmd="auto", env=env)
     assert done.returncode == 0 and not done.stdout and not done.stderr
     status = jobs.read_json(w.cdir / "status.json")
     assert status["state"] == "failed" and status["failure"]["reason"] == "engine import error"
@@ -275,10 +260,10 @@ def test_auto_with_an_engine_that_cannot_load_writes_its_failed_status(w):
         and list(log[0]) == ENGINE_LOG_KEYS
         and log[0]["failed"] == "engine import error"
     )
-    shown = run(w, cmd="status", claude=False, env=env, corr=launcher)
+    shown = run(w, cmd="status", claude=False, env=env)
     assert shown.returncode == 0 and "unacknowledged failure: engine import error" in shown.stdout
-    assert run(w, cmd="ack", claude=False, env=env, corr=launcher).returncode == 0
-    shown = run(w, cmd="status", claude=False, env=env, corr=launcher)
+    assert run(w, cmd="ack", claude=False, env=env).returncode == 0
+    shown = run(w, cmd="status", claude=False, env=env)
     assert shown.returncode == 0 and "unacknowledged" not in shown.stdout
-    refused = run(w, "--dry-run", "--out", str(w.tmp / "o.json"), env=env, corr=launcher)
+    refused = run(w, "--dry-run", "--out", str(w.tmp / "o.json"), env=env)
     assert refused.returncode == 1 and "cannot load the engine" in refused.stderr

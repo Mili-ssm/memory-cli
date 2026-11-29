@@ -1,4 +1,4 @@
-"""`bin/mem-corroborate`: reword_auto: lessons reworded."""
+"""`mem-corroborate`: reword_auto: lessons reworded."""
 
 import datetime
 import json

@@ -2,10 +2,9 @@ import ast
 
 import pytest
 from memory_cli.memories import records
-from support.paths import PLUGIN
+from support.paths import ENGINE
 
-MEMORY = PLUGIN
-ROOTS = (MEMORY / "engine", MEMORY / "bin", MEMORY / "evals")
+ROOTS = (ENGINE / "memory_cli", ENGINE / "tests")
 
 
 def _sources():
@@ -13,7 +12,7 @@ def _sources():
         for path in sorted(root.rglob("*")):
             if "__pycache__" in path.parts or not path.is_file():
                 continue
-            if path.suffix == ".py" or (not path.suffix and root.name == "bin"):
+            if path.suffix == ".py":
                 yield path
 
 

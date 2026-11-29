@@ -4,20 +4,18 @@ import datetime
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from memory_cli.core import resources
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
 from support.launch import dispatch_mem, mem_run, run_entry
 from support.markers import needs_uv
-from support.paths import PLUGIN
 
-CAPTURE = [sys.executable, str(PLUGIN / "engine" / "run.py"), "--bin", "mem-capture"]
-MEM = PLUGIN / "bin" / "mem"
+CAPTURE = resources.mem_command("mem-capture")
 MODE_FILE = 0o600
 MODE_DIR = 0o700
 USAGE_EXIT = 2

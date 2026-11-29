@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from support.paths import ENGINE, PACKAGE
 
-SCANNED = [ENGINE / "tests", ENGINE.parent / "evals"]
+SCANNED = [ENGINE / "tests"]
 MEM = "mem"
 MEM_MODULE = "memory_cli.mem"
 

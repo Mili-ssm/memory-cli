@@ -4,21 +4,20 @@
 import json
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from memory_cli import mem
+from memory_cli.core import resources
 from memory_cli.entry import settle
 from memory_cli.settle import state as settle_state
 from memory_cli.synthesize import pipeline
 from support.fakes import claude as claude_fake
 from support.launch import inprocess_mem, run_entry, unique_run_folders
-from support.paths import PLUGIN
 
-SETTLE = [sys.executable, str(PLUGIN / "engine" / "run.py"), "--bin", "mem-settle"]
+SETTLE = resources.mem_command("mem-settle")
 OLD, NEW = (
     "Use the build cache for every release build.",
     "Use the build cache for every release build today.",

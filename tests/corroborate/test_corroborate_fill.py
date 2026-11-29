@@ -1,4 +1,4 @@
-"""`bin/mem-corroborate`: fill and fill_auto: short forms."""
+"""`mem-corroborate`: fill and fill_auto: short forms."""
 
 import argparse
 import hashlib

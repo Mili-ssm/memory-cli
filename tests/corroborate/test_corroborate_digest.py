@@ -1,4 +1,4 @@
-"""`bin/mem-corroborate`: digest_auto: the digest written for the session start."""
+"""`mem-corroborate`: digest_auto: the digest written for the session start."""
 
 import json
 import os

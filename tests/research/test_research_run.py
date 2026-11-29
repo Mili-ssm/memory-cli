@@ -4,20 +4,18 @@ import http.server
 import json
 import os
 import subprocess
-import sys
 import threading
 from pathlib import Path
 
 import pytest
+from memory_cli.core import resources
 from memory_cli.entry import research
 from memory_cli.memories import records
 from memory_cli.research import pipeline as rp
 from support.launch import dispatch_mem, run_entry
 from support.markers import needs_uv
-from support.paths import PLUGIN
 
-# `bin/mem-research` is a uv launcher: the test Python runs its entry through `engine/run.py`
-RESEARCH = [sys.executable, str(PLUGIN / "engine" / "run.py"), "--bin", "mem-research"]
+RESEARCH = resources.mem_command("mem-research")
 HANDLE = "attention-replaces-recurrence"
 CLAIM = "Self-attention can replace recurrence for sequence transduction"
 QUOTE = "Self-attention can replace recurrence for sequence transduction, as the authors state"

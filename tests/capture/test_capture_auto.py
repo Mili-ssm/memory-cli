@@ -28,10 +28,6 @@ from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs
 from support.capture import GOOD, SPEC, entry, hook, lines_for, mem
 from support.markers import needs_uv
-from support.paths import PLUGIN
-
-MEM = PLUGIN / "bin" / "mem"
-
 
 SECOND = {
     **GOOD,

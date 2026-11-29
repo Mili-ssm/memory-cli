@@ -4,19 +4,17 @@ import datetime
 import json
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 import pytest
 from memory_cli.capture import state as capture_state
-from memory_cli.core import jobs
+from memory_cli.core import jobs, resources
 from memory_cli.entry import capture as capture_entry
 from support.capture import SPEC, hook
 from support.launch import dispatch_mem, mem_run, run_entry
-from support.paths import PLUGIN
 
-CAPTURE = [sys.executable, str(PLUGIN / "engine" / "run.py"), "--bin", "mem-capture"]
+CAPTURE = resources.mem_command("mem-capture")
 DAY = 86400
 
 

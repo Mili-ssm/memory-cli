@@ -3,11 +3,8 @@ plan base (A2). Every expected value is a literal written from the builders' out
 test: a refactor that moves the builders must leave these untouched, except where its plan lists a flag addition."""
 
 import importlib
-import importlib.machinery
-import importlib.util
 import os
 import subprocess
-import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -19,7 +16,6 @@ from memory_cli.research import pipeline as research_pipeline
 from memory_cli.synthesize import pipeline as synth_pipeline
 from memory_cli.synthesize import references as backfill
 from memory_cli.synthesize import run as sr
-from support.paths import PLUGIN
 
 BUDGET = 0.25
 PROMPT = "the prompt"
@@ -63,20 +59,11 @@ def flag_map(argv: list[str]) -> dict[str, tuple[str, ...]]:
 ENTRIES = {
     "mem-capture": "memory_cli.entry.capture",
     "mem-settle": "memory_cli.entry.settle",
-}  # launchers: the module they run lives in `engine/entry`
+}  # the module each console entry runs
 
 
 def load_bin(name: str) -> ModuleType:
-    if name in ENTRIES:
-        return importlib.import_module(ENTRIES[name])
-    path = PLUGIN / "bin" / name
-    loader = importlib.machinery.SourceFileLoader(f"golden_{name.replace('-', '_')}", str(path))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    loader.exec_module(module)
-    return module
+    return importlib.import_module(ENTRIES[name])
 
 
 @pytest.fixture(scope="module")
@@ -118,6 +105,15 @@ def run(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     recorder = Recorder()
     monkeypatch.setattr(subprocess, "run", recorder)
     return recorder
+
+
+@pytest.fixture
+def plugin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A plugin folder the synthesis pipeline runs from: it adds `--plugin-dir` and reads of the skill folder."""
+    root = tmp_path / "plugin"
+    monkeypatch.setattr(synth_pipeline, "PLUGIN", root)
+    monkeypatch.setattr(synth_pipeline, "SKILL", root / "skills" / "memory-synthesis" / "SKILL.md")
+    return root
 
 
 def raising(exc: BaseException):
@@ -227,7 +223,7 @@ def test_background_sessions_list_unread_short_forms_and_no_entry_names_read() -
     assert not any(sub == "rules" or "--read" in sub for sub in allowed)
 
 
-def test_synthesis_command_line_minimal(run: Recorder, tmp_path: Path) -> None:
+def test_synthesis_command_line_minimal(run: Recorder, plugin: Path, tmp_path: Path) -> None:
     work, settings, store = tmp_path / "work", tmp_path / "settings.json", tmp_path / "store"
     synth_pipeline.run_session(
         CLAUDE,
@@ -239,11 +235,11 @@ def test_synthesis_command_line_minimal(run: Recorder, tmp_path: Path) -> None:
         log=tmp_path / "log",
         read_roots=[store],
     )
-    skill_dir = PLUGIN / "skills" / "memory-synthesis"
+    skill_dir = plugin / "skills" / "memory-synthesis"
     assert run.cmd[:3] == ["claude", "-p", "the prompt"]
     assert flag_map(run.cmd[3:]) == {
         "--model": ("haiku",),
-        "--plugin-dir": (str(PLUGIN),),
+        "--plugin-dir": (str(plugin),),
         "--settings": (str(settings),),
         "--setting-sources": ("project",),
         "--strict-mcp-config": (),
@@ -265,7 +261,9 @@ def test_synthesis_command_line_minimal(run: Recorder, tmp_path: Path) -> None:
     }
 
 
-def test_synthesis_command_line_with_effort_budget_and_agent(run: Recorder, tmp_path: Path) -> None:
+def test_synthesis_command_line_with_effort_budget_and_agent(
+    run: Recorder, plugin: Path, tmp_path: Path
+) -> None:
     work, settings = tmp_path / "work", tmp_path / "settings.json"
     synth_pipeline.run_session(
         CLAUDE,
@@ -279,11 +277,11 @@ def test_synthesis_command_line_with_effort_budget_and_agent(run: Recorder, tmp_
         agent="curator",
         max_budget=BUDGET,
     )
-    skill_dir = PLUGIN / "skills" / "memory-synthesis"
+    skill_dir = plugin / "skills" / "memory-synthesis"
     assert run.cmd[:3] == ["claude", "-p", "the prompt"]
     assert flag_map(run.cmd[3:]) == {
         "--model": ("sonnet",),
-        "--plugin-dir": (str(PLUGIN),),
+        "--plugin-dir": (str(plugin),),
         "--settings": (str(settings),),
         "--setting-sources": ("project",),
         "--strict-mcp-config": (),
