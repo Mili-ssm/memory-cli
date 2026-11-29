@@ -8,15 +8,15 @@ settle, capture, corroborate, integrate, research and synthesize it. It is the e
 
 ## Status
 
-Pre-release (`0.1.0.dev0`): not yet on PyPI. The plugin still bundles its own frozen copy of this engine until it switches to
-this package.
+Alpha (`0.1.0`), on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory plugin still bundles its own frozen copy of
+this engine until it switches to this package.
 
 ## Requirements
 
 | Need | Detail |
 |---|---|
 | [uv](https://docs.astral.sh/uv/) | installs the commands in an isolated environment |
-| Python | 3.12 to 3.14 |
+| Python | 3.12 to 3.15 |
 | OS | Linux or macOS (Windows is not supported yet) |
 | git | the store keeps its history in git |
 
@@ -24,7 +24,7 @@ this package.
 
 | From | Command |
 |---|---|
-| PyPI (planned) | `uv tool install memory-cli` |
+| PyPI | `uv tool install memory-cli` |
 | A checkout | `uv tool install .` |
 
 If `uv tool install` refuses because `~/.local/bin/mem*` already exists, those files are launchers an older plugin wrote.
