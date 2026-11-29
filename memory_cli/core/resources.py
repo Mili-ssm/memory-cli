@@ -1,0 +1,57 @@
+"""The only module that derives a path from `__file__`: package data, the plugin folder and the child-process command.
+
+Three kinds of lookup, so a caller names its need and never counts `parents[N]`:
+
+- package data (`TEMPLATES`, the `*_BRIEFS` folders) ships inside the wheel and is always there;
+- the plugin folder (`plugin_root`) exists only while the engine runs from the plugin's source tree (`engine/..`
+  holding `hooks/`); an installed `memory-cli` has none;
+- a child entry point (`mem_command`, `child_env`) always starts from the running installation: its interpreter and
+  `-m memory_cli`, never a `mem` found on `PATH`, which may be an older copy.
+"""
+
+import os
+import shutil
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+PACKAGE_DIR = Path(__file__).resolve().parents[1]
+TEMPLATES = PACKAGE_DIR / "templates"
+MEM_PY = PACKAGE_DIR / "mem.py"  # `mem stats` counts this file by name
+INTEGRATE_BRIEFS = PACKAGE_DIR / "integrate" / "briefs"
+SPLIT_BRIEFS = PACKAGE_DIR / "split" / "briefs"
+SYNTHESIZE_BRIEFS = PACKAGE_DIR / "synthesize" / "briefs"
+
+
+def plugin_root() -> Path | None:
+    """The plugin folder this source tree sits in (`engine/..` when it holds `hooks/`), else None."""
+    root = PACKAGE_DIR.parent.parent
+    return root if (root / "hooks").is_dir() else None
+
+
+def mem_command(entry: str | None = None) -> list[str]:
+    """argv prefix that runs `mem`, or the console script `entry` (`mem-settle`, ...), from this installation.
+
+    `-P` keeps the working folder (a project or store) off `sys.path`, so a stray `yaml.py` there cannot shadow
+    a dependency."""
+    return [sys.executable, "-P", "-m", "memory_cli", *(["--bin", entry] if entry else [])]
+
+
+def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """`env` (the current one when None) with the folder that holds `memory_cli` first on `PYTHONPATH`.
+
+    Harmless once installed; it is what lets `-m memory_cli` find the package when the plugin runs from source."""
+    result = dict(os.environ if env is None else env)
+    parts = [str(PACKAGE_DIR.parent), *filter(None, result.get("PYTHONPATH", "").split(os.pathsep))]
+    result["PYTHONPATH"] = os.pathsep.join(parts)
+    return result
+
+
+def shell_mem() -> str:
+    """The `mem` a host agent or a shell should run: the plugin's `bin/mem`, else the console script that sits next
+    to the running interpreter, else the bare name."""
+    root = plugin_root()
+    if root is not None:
+        return str(root / "bin" / "mem")
+    beside = Path(sys.executable).parent / "mem"
+    return str(beside) if beside.is_file() else shutil.which("mem") or "mem"
