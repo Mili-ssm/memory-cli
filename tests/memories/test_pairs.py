@@ -1,4 +1,5 @@
 import datetime
+import random
 from typing import TypedDict, Unpack
 
 from memory_cli.memories import records
@@ -376,3 +377,39 @@ def test_state_memory_without_valid_until_expires_after_30_days(tmp_path):
 
 def d(n):
     return TODAY - datetime.timedelta(days=n)
+
+
+def _brute_pairs(ms, floor):
+    """The definition of `pairs_by`: every pair of live memories scored by containment in both directions."""
+    live = sorted(ms, key=lambda m: m.handle)
+    found = []
+    for i, a in enumerate(live):
+        for b in live[i + 1 :]:
+            if b.handle in a.distinct_from or a.handle in b.distinct_from:
+                continue
+            score = max(
+                records.containment(records.tokenize(a.claim), records.tokenize(b.claim)),
+                records.containment(records.tokenize(b.claim), records.tokenize(a.claim)),
+            )
+            if score >= floor:
+                found.append((a.handle, b.handle, score))
+    return sorted(found, key=lambda t: (-t[2], t[0], t[1]))
+
+
+def test_pairs_by_matches_the_all_pairs_definition_at_any_floor(tmp_path):
+    rng = random.Random(7)
+    vocab = [f"w{n}" for n in range(14)] + [
+        "the",
+        "of",
+        "2026",
+    ]  # stop words and digits are no terms
+    ms = [
+        _mem(tmp_path, f"m{n:02d}", " ".join(rng.choices(vocab, k=rng.randint(1, 7))))
+        for n in range(40)
+    ]
+    ms[3].distinct_from = [ms[4].handle]
+    for floor in (0.01, 0.34, 0.5, 0.6, 0.67, 1.0, 1.5):
+        got = records.pairs_by(ms, TODAY, records.tokenize, records.PairSearch(floor=floor))
+        assert [(a.handle, b.handle, s) for a, b, s in got] == _brute_pairs(ms, floor)
+    zero = records.pairs_by(ms, TODAY, records.tokenize, records.PairSearch(floor=0.0))
+    assert len(zero) == len(_brute_pairs(ms, 0.0))

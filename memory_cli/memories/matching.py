@@ -234,6 +234,15 @@ class Budget:
         return True
 
 
+def _pair_order(
+    live: Sequence[Memory], index: Mapping[str, int], among: Sequence[str] | None
+) -> Iterator[tuple[int, int]]:
+    """Every index pair once, or those with an `among` memory."""
+    if among is None:
+        return ((i, j) for i in range(len(live)) for j in range(i + 1, len(live)))
+    return _among_order(live, index, among)
+
+
 def _among_order(
     live: Sequence[Memory], index: Mapping[str, int], among: Sequence[str]
 ) -> Iterator[tuple[int, int]]:
@@ -276,6 +285,37 @@ def pairs(
     return pairs_by(memories, today, tokenize, PairSearch(among=among, budget=budget))
 
 
+def _needed(size: int, floor: float) -> int:
+    """The fewest shared terms out of `size` that reach `floor`, by the same division `_containment_of_terms` uses."""
+    count = max(1, int(floor * size))
+    while count / size < floor:
+        count += 1
+    while count > 1 and (count - 1) / size >= floor:
+        count -= 1
+    return count
+
+
+def _candidates(
+    tokens: Sequence[set[str]], terms: Sequence[frozenset[str]], floor: float
+) -> set[tuple[int, int]]:
+    """Every pair `(i, j)`, `i < j`, that may reach `floor` (above 0) in either direction; a pair left out cannot.
+
+    A claim of `n` terms needs `c` of them in the other claim, so one of its `n - c + 1` rarest terms must be in it
+    (prefix filter): only the claims holding one of those terms are candidates, instead of every claim."""
+    postings: dict[str, list[int]] = {}
+    for j, claim_tokens in enumerate(tokens):
+        for token in claim_tokens:
+            postings.setdefault(token, []).append(j)
+    found: set[tuple[int, int]] = set()
+    for i, claim_terms in enumerate(terms):
+        if len(claim_terms) < MIN_TERMS:
+            continue
+        rarest = sorted(claim_terms, key=lambda t: (len(postings.get(t, ())), t))
+        for term in rarest[: len(claim_terms) - _needed(len(claim_terms), floor) + 1]:
+            found.update((i, j) if i < j else (j, i) for j in postings.get(term, ()) if j != i)
+    return found
+
+
 def pairs_by(
     memories: Sequence[Memory],
     today: datetime.date,
@@ -287,10 +327,8 @@ def pairs_by(
     index = {m.handle: i for i, m in enumerate(live)}
     tokens = [set(tokenize(m.claim)) for m in live]
     terms = [_terms(t) for t in tokens]
-    if how.among is None:
-        order = ((i, j) for i in range(len(live)) for j in range(i + 1, len(live)))
-    else:
-        order = _among_order(live, index, how.among)
+    candidates = _candidates(tokens, terms, how.floor) if how.floor > 0 else None
+    order = _pair_order(live, index, how.among)
     found = []
     for i, j in order:
         a, b = live[i], live[j]
@@ -298,6 +336,8 @@ def pairs_by(
             continue
         if how.budget is not None and not how.budget.spend():
             break
+        if candidates is not None and (i, j) not in candidates:
+            continue  # cannot reach the floor; the budget was spent above
         score = max(
             _containment_of_terms(terms[i], tokens[j]), _containment_of_terms(terms[j], tokens[i])
         )

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Faster session start and duplicate detection: memory pairs are matched through an inverted index instead of comparing every pair (same output; `session-index --hook` about 20-25% faster on a store of 400 memories).
+
 ## [0.2.0] - 2026-11-30
 
 Host contract for plugin adapters.
