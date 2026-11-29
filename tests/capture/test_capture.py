@@ -438,6 +438,19 @@ def test_a_queued_command_is_the_owner_only_with_a_human_origin(tmp_path):
     ]
 
 
+def test_a_line_that_overflows_the_recursion_limit_is_counted(tmp_path, monkeypatch):
+    # deep nesting raises RecursionError on some interpreter builds and JSONDecodeError on others: force the former
+    def deep(raw, *args):
+        if raw.startswith("[[["):
+            raise RecursionError
+        return real(raw, *args)
+
+    real = capture_extract._decode
+    monkeypatch.setattr(capture_extract, "_decode", deep)
+    p = write(tmp_path, ["[[[", user("fine")])
+    assert capture_extract.extract(p)[0] == "[2] OWNER: fine" and capture_extract.last_skipped == 1
+
+
 def test_lines_that_fail_for_another_reason_than_json_are_counted(tmp_path):
     # an over-long integer makes json.loads raise a ValueError that is not a JSONDecodeError, on every interpreter
     p = write(tmp_path, ["not json", "1" * 5000, user("fine")])

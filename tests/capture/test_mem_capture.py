@@ -173,8 +173,8 @@ def test_the_session_gets_no_bash_and_no_hooks(mem_world):
     assert {"Bash", "WebSearch", "WebFetch"} <= set(disallowed)
     allowed = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert [t.split("(")[0] for t in allowed] == ["Read", "Write", "Edit"] and all(
-        # the rule names the work folder as the engine built it; the fake reports its canonical cwd (macOS /var -> /private/var)
-        os.path.realpath(t.split("(", 1)[1][1:-3]) == os.path.realpath(work)
+        # the engine resolves the work folder (macOS /var -> /private/var), the path the fake reports as its cwd
+        t.split("(", 1)[1][1:-4] == os.path.realpath(work)
         for t in allowed
     )
     assert json.loads(first["settings"])["disableAllHooks"] is True
