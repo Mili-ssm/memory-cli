@@ -43,14 +43,15 @@ this package.
 ## Development
 
 ```sh
-uv sync --group dev
+uv sync --group dev                       # pinned Ruff and basedpyright, pytest
+uv tool install pre-commit && pre-commit install   # once per clone: commit checks lint and types, push runs the suite
 uv run pytest tests -q -n auto            # full suite; `-m "not slow"` skips the tests that spawn processes
 uv run ruff check . && uv run ruff format --check .
 uv run basedpyright
 uv build                                  # sdist, then the wheel from it
 ```
 
-The package is flat (`memory_cli/` at the root) so a fix ports one to one between this repository and the plugin's copy.
+The repository carries its own tool configuration (`ruff.toml`, `pyrightconfig.json`, `tests/pytest.ini`, `.pre-commit-config.yaml`), so it works the same nested in an Agent-Skills checkout or on its own. The package is flat (`memory_cli/` at the root) so a fix ports one to one between this repository and the plugin's copy.
 
 ## License
 

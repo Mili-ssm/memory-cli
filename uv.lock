@@ -62,10 +62,10 @@ requires-dist = [{ name = "pyyaml" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "basedpyright" },
+    { name = "basedpyright", specifier = "==1.40.2" },
     { name = "pytest" },
     { name = "pytest-xdist" },
-    { name = "ruff" },
+    { name = "ruff", specifier = "==0.17.6" },
 ]
 
 [[package]]

@@ -1,0 +1,29 @@
+# Install once per clone: uv tool install pre-commit && pre-commit install
+# A commit checks its staged Python files (Ruff fix and format, basedpyright); a push runs the full test suite.
+# A touched file must be fully clean: no Ruff finding, no basedpyright error or warning.
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      # Python only: the default types include Markdown, and rewriting code blocks in docs changes their text.
+      - id: ruff-check
+        args: [--fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
+  - repo: local
+    hooks:
+      - id: basedpyright
+        name: basedpyright (warnings fail)
+        entry: basedpyright --warnings
+        language: python
+        additional_dependencies: [basedpyright==1.40.2, pyyaml, pytest]
+        types: [python]
+      - id: tests
+        name: full test suite
+        entry: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
