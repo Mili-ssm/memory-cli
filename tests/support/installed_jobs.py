@@ -16,8 +16,8 @@ from support.fakes.claude import FakeClaude
 TODAY = datetime.date.today()
 PARENT_LOG = "parents.log"
 RECORD_PARENT = (  # a step's `py`: who started this fake (the job's own interpreter and arguments)
-    "import pathlib\n"
-    "line = open(f'/proc/{os.getppid()}/cmdline', 'rb').read().replace(b'\\0', b' ').decode()\n"
+    "import pathlib, subprocess\n"
+    "line = subprocess.run(['ps', '-o', 'command=', '-p', str(os.getppid())], capture_output=True, text=True).stdout.strip()\n"
     "with open(pathlib.Path(os.environ['FAKE_CLAUDE_LOG']).with_name('parents.log'), 'a') as f:\n"
     "    f.write(line + '\\n')\n"
 )
