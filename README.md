@@ -27,6 +27,10 @@ this package.
 | PyPI (planned) | `uv tool install memory-cli` |
 | A checkout | `uv tool install .` |
 
+If `uv tool install` refuses because `~/.local/bin/mem*` already exists, those files are launchers an older plugin wrote.
+Remove them with `mem install-command --remove` (from the plugin's `mem`), or delete the `~/.local/bin/mem*` files whose
+second line is `# agent-memory launcher (mem install-command)`, then install again.
+
 ## Commands
 
 | Command | Does |
@@ -54,6 +58,20 @@ uv build                                  # sdist, then the wheel from it
 ```
 
 The repository carries its own tool configuration (`ruff.toml`, `pyrightconfig.json`, `tests/pytest.ini`, `.pre-commit-config.yaml`), so it works the same nested in an Agent-Skills checkout or on its own. The package is flat (`memory_cli/` at the root) so a fix ports one to one between this repository and the plugin's copy.
+
+## Release
+
+Maintainers. The workflow `.github/workflows/release.yml` builds once, tests that wheel on Linux and macOS, rehearses an
+install, and publishes through PyPI Trusted Publishing (environments `pypi` and `testpypi`; no tokens).
+
+1. Rehearse: set `version` in `pyproject.toml` to a pre-release (`X.Y.ZrcN` or `X.Y.Z.devN`; an index accepts a version
+   only once), merge to `main`, then run the workflow from `main` with `workflow_dispatch` (`target: testpypi`).
+2. Release: set `version` to `X.Y.Z` and the `CHANGELOG.md` heading to `## [X.Y.Z] - YYYY-MM-DD`; merge to `main`.
+3. Tag `vX.Y.Z` on that `main` commit (it must equal the `pyproject.toml` version) and push the tag. After the tests the
+   `publish-pypi` job waits for the owner's approval of the `pypi` environment, then publishes. PyPI is reachable only
+   from a `v*` tag.
+
+A pull request that touches the workflow, `pyproject.toml` or `tests/packaging/` runs everything except publishing.
 
 ## License
 

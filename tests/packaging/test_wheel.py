@@ -40,6 +40,12 @@ def _run(argv, **kw) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="module")
 def wheel(tmp_path_factory) -> Path:
+    """The wheel under test: `MEM_TEST_WHEEL` names a prebuilt one (CI tests the artifact it will release), else build."""
+    given = os.environ.get("MEM_TEST_WHEEL")
+    if given:
+        path = Path(given)
+        assert path.is_file(), f"MEM_TEST_WHEEL names a missing file: {given}"
+        return path
     out = tmp_path_factory.mktemp("dist")
     built = _run(["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)])
     assert built.returncode == 0, built.stderr

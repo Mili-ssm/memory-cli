@@ -1,0 +1,179 @@
+name: Release
+
+# Builds the distribution once, tests that exact artifact on Linux and macOS, rehearses an install, and publishes through
+# PyPI Trusted Publishing (OIDC, no tokens). Publishing runs only on a pushed `v*` tag (PyPI, after the owner approves
+# the `pypi` environment, which deploys only from `v*` tags) or a manual dispatch (TestPyPI rehearsal, `testpypi`
+# environment, `main` only); a pull request runs everything except publishing.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Index to publish to (PyPI only from a pushed v* tag)
+        type: choice
+        options: [testpypi]
+        default: testpypi
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - pyproject.toml
+      - tests/packaging/**
+
+permissions:
+  contents: read
+
+env:
+  GIT_AUTHOR_NAME: CI
+  GIT_AUTHOR_EMAIL: ci@example.invalid
+  GIT_COMMITTER_NAME: CI
+  GIT_COMMITTER_EMAIL: ci@example.invalid
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Tag matches the version in pyproject.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version"
+            exit 1
+          fi
+      - run: uv build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  test-artifact:
+    name: test-artifact (${{ matrix.os }}, py${{ matrix.python }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - run: uv sync --group dev --python ${{ matrix.python }}
+      - name: Packaging tests against the released wheel
+        run: |
+          wheel=$(ls "$PWD"/dist/memory_cli-*.whl)
+          MEM_TEST_WHEEL="$wheel" uv run --group dev pytest tests/packaging/test_wheel.py -q -p no:cacheprovider
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+
+  rehearsal:
+    name: rehearsal (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Install, use, reinstall and uninstall as a user would
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel=$(ls "$PWD"/dist/memory_cli-*.whl)
+          uv_bin=$(command -v uv)
+          sandbox=$(mktemp -d)
+          export HOME="$sandbox/home"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+          export UV_TOOL_DIR="$sandbox/uv-tools" UV_TOOL_BIN_DIR="$sandbox/bin"
+          mkdir -p "$HOME" "$UV_TOOL_BIN_DIR"
+          unset MEM_MEMORIES MEM_PROJECT
+
+          "$uv_bin" tool install "$wheel"
+          bin_dir=$("$uv_bin" tool dir --bin)
+          [ "$bin_dir" = "$UV_TOOL_BIN_DIR" ]
+
+          # A new login shell, as after opening a terminal: only PATH from `uv tool dir --bin` is added.
+          store="$sandbox/store"
+          export STORE="$store"
+          PATH="$bin_dir:/usr/bin:/bin" bash -lc '
+            set -euo pipefail
+            command -v mem
+            mem init "$STORE"
+            MEM_MEMORIES="$STORE/memories" mem remember --global --kind decision --claim "Rehearsal notes survive an uninstall."
+            MEM_MEMORIES="$STORE/memories" mem --root "$STORE" search survive | tee search.out
+            grep -q "m:rehearsal-notes-survive-an-uninstall" search.out
+          '
+
+          # Stands in for an upgrade until a previous release exists: reinstall over the installed tool.
+          "$uv_bin" tool install --reinstall "$wheel"
+          PATH="$bin_dir:/usr/bin:/bin" bash -lc 'mem --help >/dev/null'
+
+          "$uv_bin" tool uninstall memory-cli
+          [ ! -e "$bin_dir/mem" ]
+          grep -rl "Rehearsal notes survive" "$store" --include='*.md'
+
+          # The collision `mem install-command` can leave: a plugin launcher owns the name, so uv must refuse.
+          printf '#!/bin/sh\n# agent-memory launcher (mem install-command)\nexit 0\n' > "$bin_dir/mem"
+          chmod +x "$bin_dir/mem"
+          if "$uv_bin" tool install "$wheel" 2> refusal.txt; then
+            echo "::error::uv tool install overwrote a foreign launcher without --force"
+            exit 1
+          fi
+          echo "uv refusal message:"; cat refusal.txt
+          grep -q "already exists" refusal.txt  # refused because of the launcher, not for another reason
+          grep -q "agent-memory launcher" "$bin_dir/mem"
+
+  publish-testpypi:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    needs: [build, test-artifact, rehearsal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, test-artifact, rehearsal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
