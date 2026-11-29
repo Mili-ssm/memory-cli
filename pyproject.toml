@@ -49,18 +49,3 @@ exclude = ["**/__pycache__"]
 [tool.hatch.build.targets.sdist]
 include = ["memory_cli", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
 exclude = ["**/__pycache__"]
-
-[tool.basedpyright]
-include = ["memory_cli", "tests"]
-exclude = ["**/__pycache__", "**/.venv", "dist", "build"]
-pythonVersion = "3.12"
-typeCheckingMode = "standard"
-extraPaths = ["."]
-
-[[tool.basedpyright.executionEnvironments]]
-root = "tests"
-extraPaths = [".", "tests"]
-
-[[tool.basedpyright.executionEnvironments]]
-root = "."
-extraPaths = ["."]

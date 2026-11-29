@@ -1,0 +1,32 @@
+{
+  "include": [
+    "memory_cli",
+    "tests"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "**/.venv",
+    "dist",
+    "build"
+  ],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "standard",
+  "extraPaths": [
+    "."
+  ],
+  "executionEnvironments": [
+    {
+      "root": "tests",
+      "extraPaths": [
+        ".",
+        "tests"
+      ]
+    },
+    {
+      "root": ".",
+      "extraPaths": [
+        "."
+      ]
+    }
+  ]
+}
