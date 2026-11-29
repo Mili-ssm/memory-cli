@@ -1,8 +1,9 @@
 name: Release
 
 # Builds the distribution once, tests that exact artifact on Linux and macOS, rehearses an install, and publishes through
-# PyPI Trusted Publishing (OIDC, no tokens). Publishing runs only on a pushed `v*` tag (PyPI) or a manual dispatch
-# (TestPyPI rehearsal); a pull request runs everything except publishing.
+# PyPI Trusted Publishing (OIDC, no tokens). Publishing runs only on a pushed `v*` tag (PyPI, after the owner approves
+# the `pypi` environment, which deploys only from `v*` tags) or a manual dispatch (TestPyPI rehearsal, `testpypi`
+# environment, `main` only); a pull request runs everything except publishing.
 
 on:
   push:
@@ -10,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Index to publish to
+        description: Index to publish to (PyPI only from a pushed v* tag)
         type: choice
-        options: [testpypi, pypi]
+        options: [testpypi]
         default: testpypi
   pull_request:
     paths:
@@ -132,7 +133,7 @@ jobs:
 
           "$uv_bin" tool uninstall memory-cli
           [ ! -e "$bin_dir/mem" ]
-          grep -rl "Rehearsal notes survive" "$sandbox" --include='*.md'
+          grep -rl "Rehearsal notes survive" "$store" --include='*.md'
 
           # The collision `mem install-command` can leave: a plugin launcher owns the name, so uv must refuse.
           printf '#!/bin/sh\n# agent-memory launcher (mem install-command)\nexit 0\n' > "$bin_dir/mem"
@@ -142,6 +143,7 @@ jobs:
             exit 1
           fi
           echo "uv refusal message:"; cat refusal.txt
+          grep -q "already exists" refusal.txt  # refused because of the launcher, not for another reason
           grep -q "agent-memory launcher" "$bin_dir/mem"
 
   publish-testpypi:
@@ -162,7 +164,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   publish-pypi:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, test-artifact, rehearsal]
     runs-on: ubuntu-latest
     timeout-minutes: 10

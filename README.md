@@ -64,10 +64,12 @@ The repository carries its own tool configuration (`ruff.toml`, `pyrightconfig.j
 Maintainers. The workflow `.github/workflows/release.yml` builds once, tests that wheel on Linux and macOS, rehearses an
 install, and publishes through PyPI Trusted Publishing (environments `pypi` and `testpypi`; no tokens).
 
-1. Bump `version` in `pyproject.toml` and the `CHANGELOG.md` heading; merge to `main`.
-2. Rehearse: run the workflow with `workflow_dispatch`, `target: testpypi`. An index accepts a version only once, so rehearse
-   with `X.Y.ZrcN` or `.devN`.
-3. Tag `vX.Y.Z` (it must equal the `pyproject.toml` version) and push the tag: the workflow publishes to PyPI after the tests.
+1. Rehearse: set `version` in `pyproject.toml` to a pre-release (`X.Y.ZrcN` or `X.Y.Z.devN`; an index accepts a version
+   only once), merge to `main`, then run the workflow from `main` with `workflow_dispatch` (`target: testpypi`).
+2. Release: set `version` to `X.Y.Z` and the `CHANGELOG.md` heading to `## [X.Y.Z] - YYYY-MM-DD`; merge to `main`.
+3. Tag `vX.Y.Z` on that `main` commit (it must equal the `pyproject.toml` version) and push the tag. After the tests the
+   `publish-pypi` job waits for the owner's approval of the `pypi` environment, then publishes. PyPI is reachable only
+   from a `v*` tag.
 
 A pull request that touches the workflow, `pyproject.toml` or `tests/packaging/` runs everything except publishing.
 
