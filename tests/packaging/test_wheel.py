@@ -32,7 +32,9 @@ COMMANDS = [
 ]
 EXIT_USAGE = 2
 EXIT_UNSUPPORTED = 78
-VERSION = tomllib.loads((ENGINE / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+VERSION = tomllib.loads((ENGINE / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+    "version"
+]
 EXIT_FAKE_MEM = 99
 OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 
