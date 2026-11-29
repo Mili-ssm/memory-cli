@@ -100,5 +100,13 @@ def test_a_file_journal_takes_run_lock_in_its_folder(tmp_path, folder):
 
 
 def test_split_status_reads_under_a_shared_flock_on_the_same_file(tmp_path):
+    folder = tmp_path / ".split-recovery"
+    folder.mkdir()
+    fd = os.open(folder / "run.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)  # another reader: a shared lock does not block a shared read
+        assert split_status(tmp_path) == (False, [])
+    finally:
+        os.close(fd)
     with FileJournal(tmp_path, ".split-recovery").locked(), pytest.raises(BlockingIOError):
-        split_status(tmp_path)
+        split_status(tmp_path)  # a writer holds it exclusively: the read is refused, not waited for

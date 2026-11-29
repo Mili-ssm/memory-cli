@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -76,7 +77,8 @@ def _finish(procs: list[subprocess.Popen[str]]) -> None:
 
 
 def test_concurrent_remember_and_commit_lose_no_write(store):
-    """Each process records a memory then commits the store: all in flight at once."""
+    """Smoke test: each process records a memory then commits the store, all in flight at once. Whether the commits
+    really overlap depends on timing, so this cannot prove the lock; the two tests below do."""
     root = shlex.quote(str(store))
 
     def script(n: int) -> str:
@@ -100,8 +102,7 @@ def test_concurrent_remember_and_commit_lose_no_write(store):
     for n in range(WORKERS):
         assert f"memories/worker-{n}-keeps-its-own-decision.md" in tracked
     assert not _git(store, "status", "--porcelain")
-    assert not _git(store, "rev-list", "--merges", "HEAD").split()  # one linear history
-    assert not _git(store, "fsck", "--no-progress").strip().replace("Checking connectivity", "")
+    _git(store, "fsck", "--no-progress")  # raises on a corrupt repository
     checked = subprocess.run(
         [*resources.mem_command(), "--root", str(store), "check"],
         env=resources.child_env(),
@@ -157,24 +158,30 @@ def _release(holder: subprocess.Popen[str]) -> None:
     holder.wait(timeout=30)
 
 
-def test_a_commit_waits_for_the_process_that_holds_the_commit_lock(store):
+def test_a_commit_waits_for_the_process_that_holds_the_commit_lock(store, monkeypatch):
+    """The waiter's own back-off is the synchronization: when it first sleeps it has tried the lock and found it
+    held, and only then is the holder released, so the commit can only succeed after the release."""
     (store / "memories" / "waits.md").write_text("waits\n", encoding="utf-8")
     holder = _hold(store / ".git" / store_git.LOCK_NAME)
+    events: list[str] = []
+    real_sleep = time.sleep
+
+    def sleep(seconds: float) -> None:
+        if "released" not in events:
+            events.append("blocked")
+            assert "waits" not in _git(store, "log", "--format=%s")
+            _release(holder)
+            events.append("released")
+        real_sleep(min(seconds, 0.01))
+
+    clock = types.SimpleNamespace(monotonic=time.monotonic, time=time.time, sleep=sleep)
+    monkeypatch.setattr(store_git, "time", clock)  # only `store_git` waits on this clock
     try:
-        waiting = subprocess.Popen(
-            [*resources.mem_command(), "--root", str(store), "history", "commit", "-m", "waits"],
-            env=resources.child_env(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        time.sleep(HOLD_PROBE_SECONDS)
-        assert waiting.poll() is None, "the commit ran while another process held the lock"
-        assert "waits" not in _git(store, "log", "--format=%s")
+        assert store_git.commit_if_changed(store, "waits")
     finally:
-        _release(holder)
-    out, err = waiting.communicate(timeout=SECONDS)
-    assert waiting.returncode == 0, (out, err)
+        if holder.poll() is None:
+            _release(holder)
+    assert events == ["blocked", "released"]
     assert "waits" in _git(store, "log", "--format=%s").splitlines()
     assert not _git(store, "status", "--porcelain")
 

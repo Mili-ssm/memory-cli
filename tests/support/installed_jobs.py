@@ -84,8 +84,8 @@ SUPERSEDE_ALL = (
     "json.dump([{'a': p['a'], 'b': p['b'], 'decision': 'supersede', 'reason': 'the newer one corrects it'}"
     " for p in pairs], open('verdicts.json', 'w'))\n"
 )
-GROUP_ALL = (  # the proposing session: one group with every lesson it is shown
-    "ids = [ln.split('\\t')[0] for ln in open('lessons.txt').read().splitlines() if ln]\n"
+GROUP_ALL = (  # the proposing session: one group with the lessons about the acceptance check
+    "ids = [ln.split('\\t')[0] for ln in open('lessons.txt').read().splitlines() if 'acceptance check' in ln]\n"
     f"json.dump({{'groups': [{{'ids': ids, 'claim': {CLAIM!r}, 'context': 'when briefing a subagent'}}]}},"
     " open('groups.json', 'w'))\n"
 )

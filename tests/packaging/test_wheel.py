@@ -245,6 +245,7 @@ def test_capture_starts_the_detached_corroboration_from_the_installed_package(
     scripts, project = _scripts(venv), tmp_path / "project"
     project.mkdir()
     assert _run(["git", "init", "-q", str(project)]).returncode == 0
+    installed_jobs.project_lessons(env, tmp_path)  # two other sessions' lessons the pass can join
     here = {**env, "MEM_PROJECT": str(project)}
     claim = "Always run the validator before a commit."
     remembered = _run(
@@ -280,8 +281,12 @@ def test_capture_starts_the_detached_corroboration_from_the_installed_package(
     log = installed_jobs.corroborate_state_dir(env) / "log.jsonl"
     assert _wait_for(log), "the corroboration pass never started"
     pass_line = json.loads(log.read_text().splitlines()[0])
-    assert (pass_line["lessons"], pass_line["failed"]) == (1, None)
-    parents = fake.parents  # [the capture's own session, the detached pass's session]
-    assert len(parents) == len(fake.claude.calls) == 2
+    # the pass saw the two seeded lessons and the one capture wrote, and wrote the one general record
+    assert (pass_line["lessons"], pass_line["written"], pass_line["links"]) == (3, 1, 2)
+    assert pass_line["failed"] is None
+    parents = (
+        fake.parents
+    )  # [the capture's own session, then the pass's proposing and verifying sessions]
+    assert len(parents) == len(fake.claude.calls) == 3
     _ran_from_the_venv(venv, parents[:1])
     _ran_from_the_venv(venv, parents[1:], detached=True)
