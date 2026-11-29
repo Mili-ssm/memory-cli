@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "memory-cli"
-version = "0.2.0"
+version = "0.2.1"
 description = "The memory engine: the `mem` command and its background entries"
 readme = "README.md"
 license = "MIT"
