@@ -183,7 +183,10 @@ def test_the_session_gets_no_bash_and_no_hooks(mem_world):
         and args[args.index("--max-budget-usd") + 1] == "0.2500"
     )
     prompt = args[args.index("-p") + 1]
-    assert f"Files in {work}:" in prompt and WORK_PLACEHOLDER not in prompt
+    prompt_work = prompt.split("Files in ", 1)[1].split(":", 1)[0]
+    assert (
+        os.path.realpath(prompt_work) == os.path.realpath(work) and WORK_PLACEHOLDER not in prompt
+    )
     assert second["args"][second["args"].index("--model") + 1] == "sonnet"
     assert second["args"][second["args"].index("--max-budget-usd") + 1] == "0.7500"
     assert result(mem_world)["model"] == "sonnet"
