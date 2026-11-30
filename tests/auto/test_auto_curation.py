@@ -1,5 +1,6 @@
 """The automatic curation run: `bin/mem-auto`, its launch from the SessionEnd hook and the failure line."""
 
+import datetime
 import importlib
 import json
 import os
@@ -321,8 +322,10 @@ def test_a_run_over_its_budget_is_a_failure(world):
 
 
 def test_curate_new_since_counts_memories_and_notes_and_honours_the_last_pass(
-    world, monkeypatch, capsys
+    world, monkeypatch, capsys, today_is
 ):
+    # the pass day is compared with file times, which are the real clock's: follow it, not the pinned day
+    today_is(datetime.date.fromtimestamp(time.time()))
     for k, v in world.env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("MEM_PROJECT", raising=False)

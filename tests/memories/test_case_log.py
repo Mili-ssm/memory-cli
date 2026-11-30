@@ -1,6 +1,7 @@
 import datetime
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -1067,9 +1068,15 @@ def test_remember_needs_source_for_outcome_and_day(project):
     assert records.load_memories(project / ".memory", "project") == []
 
 
+def real_today() -> datetime.date:
+    """The real clock's day, as a spawned engine sees it (`date.today()` is pinned in this process)."""
+    return datetime.date.fromtimestamp(time.time())
+
+
 @pytest.mark.slow
 def test_a_case_cannot_be_dated_in_the_future(project):
-    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    # the spawned engine reads the real clock, not the pinned one
+    tomorrow = (real_today() + datetime.timedelta(days=1)).isoformat()
     m = transcript(project)
     before = m.path.read_bytes()
     done = run_mem(
@@ -1107,7 +1114,7 @@ def test_a_case_cannot_be_dated_in_the_future(project):
         and "--seen-on" in done.stderr
         and m.path.read_bytes() == before
     )
-    today = datetime.date.today().isoformat()
+    today = real_today().isoformat()
     assert (
         run_mem(
             project, "confirm", f"m:{m.handle}", "--source", "session s2", "--seen-on", today

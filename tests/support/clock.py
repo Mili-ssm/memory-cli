@@ -1,0 +1,34 @@
+"""The day the in-process product code sees as "today".
+
+The product reads `datetime.date.today()` in many places and the tests compare its dates with their own `TODAY`,
+computed at import. A run that crosses midnight (or one that starts a minute before it) made the two disagree, so
+`date.today()` is pinned for the whole session to the day the session started; `today_is` moves it for one test.
+Only the in-process clock is pinned: a spawned engine still reads the real one.
+"""
+
+import datetime
+
+_REAL_DATE = datetime.date
+_day: datetime.date = _REAL_DATE.today()
+
+
+class _SameAsRealDate(type(_REAL_DATE)):
+    """Keeps `isinstance(real_date, datetime.date)` true once `datetime.date` is replaced by the pinned class."""
+
+    def __instancecheck__(cls, instance):
+        return isinstance(instance, _REAL_DATE)
+
+
+class _PinnedDate(_REAL_DATE, metaclass=_SameAsRealDate):
+    """Every instance it makes is a real `date`, because exact-type users (PyYAML's representers) reject a subclass."""
+
+    def __new__(cls, *args, **kwargs):
+        return _REAL_DATE(*args, **kwargs)
+
+    @classmethod
+    def today(cls):
+        return _REAL_DATE(_day.year, _day.month, _day.day)
+
+
+def pin_today() -> None:
+    datetime.date = _PinnedDate  # type: ignore[misc]
