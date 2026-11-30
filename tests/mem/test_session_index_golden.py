@@ -6,11 +6,12 @@ literal and stays unchanged across the moves."""
 import json
 from pathlib import Path
 
+import pytest
 from memory_cli import mem
 from memory_cli.settle import state as settle_state
 from memory_cli.settle import verdicts as settle_verdicts
 
-FAILED_AT = 1_700_049_600  # 2023-11-15 12:00 UTC: the same date in every time zone
+FAILED_AT = 1_700_049_600  # 2023-11-15 12:00 UTC; the test runs in UTC (`utc_zone`): the line shows the local date
 
 EXPECTED = (
     "memory: the mem command searches notes and memories (skill: memory). Store: 1 notes. Global memories: 1.\n"
@@ -31,6 +32,7 @@ def _write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+@pytest.mark.usefixtures("utc_zone")
 def test_session_index_with_job_notices(tmp_path, monkeypatch, capsys):
     store = tmp_path / "store"
     (store / "knowledge" / "d").mkdir(parents=True)

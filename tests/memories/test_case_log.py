@@ -1069,7 +1069,8 @@ def test_remember_needs_source_for_outcome_and_day(project):
 
 @pytest.mark.slow
 def test_a_case_cannot_be_dated_in_the_future(project):
-    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    # two days: the spawned engine reads the real clock, which may be a day ahead of the pinned one
+    tomorrow = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
     m = transcript(project)
     before = m.path.read_bytes()
     done = run_mem(

@@ -18,9 +18,11 @@ from memory_cli.research import pipeline as research_pipeline
 from memory_cli.settle import state as settle_state
 from memory_cli.synthesize import run as sr
 
+pytestmark = pytest.mark.usefixtures("utc_zone")
+
 DAY = 86400
 NOW = 1_700_100_000.0
-FAILED_AT = 1_700_049_600  # 2023-11-15 12:00 UTC: the same date in every time zone
+FAILED_AT = 1_700_049_600  # 2023-11-15 12:00 UTC; the tests below run in UTC (`utc_zone`): the line shows the local date
 FAILED_DATE = "2023-11-15"
 STALE_AGE = jobs.STALE_RUNNING_SECONDS + 1
 LOG_MODE = 0o600

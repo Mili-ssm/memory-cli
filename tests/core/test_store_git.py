@@ -306,7 +306,9 @@ def test_history_lists_the_last_commits(repo, capsys):
         and lines[0].endswith(" mem c")
         and lines[1].endswith(" mem b")
     )
-    assert datetime.date.today().isoformat() in lines[0]
+    datetime.date.fromisoformat(
+        lines[0].split()[1]
+    )  # git's own commit date, not the pinned clock's
 
 
 def test_history_without_a_repository_is_an_error(store, capsys):

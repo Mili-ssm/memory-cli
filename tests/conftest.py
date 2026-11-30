@@ -2,6 +2,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,10 @@ from support.paths import ENGINE, FIXTURE, PACKAGE
 # the package and plugin folders from its own `__file__`.
 sys.path.insert(0, str(ENGINE))
 
+from support import clock
 from support.isolation import drop_inherited_env
+
+clock.pin_today()  # before any test module computes its TODAY at import
 
 # `bin/mem` runs `uv run --script`: the slow tier needs a uv cache that no other session shares (two suites at
 # once from two worktrees raced on the user's real one) and that survives the test HOME. The pytest controller
@@ -32,6 +36,30 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 _CACHE_KEY = pytest.StashKey[str]()
+
+
+@pytest.fixture
+def today_is(monkeypatch):
+    """Move the in-process "today" to a given day for one test."""
+
+    def move(day):
+        monkeypatch.setattr(clock, "_day", day)
+
+    return move
+
+
+@pytest.fixture
+def utc_zone():
+    """Run in UTC: a golden date derived from a fixed timestamp reads the same on any host zone."""
+    before = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    time.tzset()
+    yield
+    if before is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = before
+    time.tzset()
 
 
 @pytest.fixture

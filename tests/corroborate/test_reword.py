@@ -1,3 +1,4 @@
+import datetime
 import os
 from pathlib import Path
 
@@ -44,6 +45,17 @@ def test_reworded_marks_the_lesson(project, gfolder):
     got = reload(m)
     assert got.reworded == TODAY and got.short_by == "model" and got.short == "Second text."
     assert len(got.versions) == VERSIONS_AFTER_REWORD
+
+
+def test_reword_stamps_the_day_the_clock_shows_not_the_one_the_run_started_on(
+    project, gfolder, today_is
+):
+    # a run that crosses midnight UTC: the day of the stamp is the clock's, never the import-time TODAY
+    midnight_after = datetime.date(2030, 1, 1)
+    today_is(midnight_after)
+    m = global_lesson("Failing lesson.", versions=[(10, "First text.")])
+    assert edit(f"m:{m.handle}", "--short", "Second text.", "--reworded") == 0
+    assert reload(m).reworded == midnight_after != TODAY
 
 
 def test_a_short_form_written_by_hand_keeps_the_mark(project, gfolder):
