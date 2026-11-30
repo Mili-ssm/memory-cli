@@ -306,9 +306,13 @@ def test_history_lists_the_last_commits(repo, capsys):
         and lines[0].endswith(" mem c")
         and lines[1].endswith(" mem b")
     )
-    datetime.date.fromisoformat(
-        lines[0].split()[1]
-    )  # git's own commit date, not the pinned clock's
+    committed = subprocess.run(
+        ["git", "-C", str(repo), "log", "-1", "--format=%cs"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert lines[0].split()[1] == committed  # git's own commit date, not the pinned clock's
 
 
 def test_history_without_a_repository_is_an_error(store, capsys):

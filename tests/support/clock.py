@@ -20,9 +20,14 @@ class _SameAsRealDate(type(_REAL_DATE)):
 
 
 class _PinnedDate(_REAL_DATE, metaclass=_SameAsRealDate):
+    """Every instance it makes is a real `date`, because exact-type users (PyYAML's representers) reject a subclass."""
+
+    def __new__(cls, *args, **kwargs):
+        return _REAL_DATE(*args, **kwargs)
+
     @classmethod
     def today(cls):
-        return cls(_day.year, _day.month, _day.day)
+        return _REAL_DATE(_day.year, _day.month, _day.day)
 
 
 def pin_today() -> None:
