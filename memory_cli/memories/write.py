@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from dataclasses import replace
 from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 
@@ -22,6 +23,7 @@ from memory_cli.memories.model import (
     valid_short,
     valid_topic,
 )
+from memory_cli.memories.parents import edge_entries
 from memory_cli.memories.parse import _parse, _split
 from memory_cli.memories.sightings import (
     case_entry,
@@ -181,6 +183,8 @@ def write_memory(folder: Path, scope: str, **options: Unpack[WriteOptions]) -> M
     claim, body = options["claim"].strip(), options["body"]
     sources = normalized_sources(options.get("sources", ()))
     origin, weight = options.get("origin"), options.get("weight")
+    if origin == "transcript":  # before the standing is computed
+        sources = [*sources, *edge_entries(sources, os.environ)]
     draft = Memory(
         scope,
         folder,
@@ -352,6 +356,8 @@ def add_sighting(
         sources = [*memory.sources, sighting_entry(key, project)]
         changes.update({"observed": memory.observed + 1, "last_observed": today})
         changes.update(_noted_body(memory, note))
+    if memory.origin == "transcript":
+        sources = [*sources, *edge_entries(sources, os.environ)]  # before the standing is computed
     changes["sources"] = sources
     if memory.origin == "transcript":
         changes.update(standing_changes(memory, replace(memory, sources=sources), today))

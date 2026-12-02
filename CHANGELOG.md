@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- A project and the project above it (a parent folder with its own `.memory/`) now count as one when a general lesson needs two projects to be established; siblings still count as two. The engine records the relation as an extra `project <child> under <parent>` source entry; older engines ignore it, and the session entries keep their format.
 - The usage log of `mem show` records the memories it opened (`memories`, as `mem search` does), not only notes. Local log only; older entries keep their shape.
 
 ## [0.2.1] - 2026-11-30

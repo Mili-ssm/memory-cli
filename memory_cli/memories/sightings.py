@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 MAX_SESSION_ID = 200  # characters of the id after "session "; longer is not a session
 _PROJECT_PART = re.compile(r"(session \S.*?) project (\S+)")
 _PROJECT_KEY = re.compile(rf"[0-9a-f]{{{PROJECT_KEY_LEN}}}")
+EDGE_PREFIX = "project "
+_EDGE = re.compile(rf"project ({_PROJECT_KEY.pattern}) under ({_PROJECT_KEY.pattern})")
 
 
 def sighting(source: str) -> tuple[str, str | None] | None:
@@ -47,6 +49,18 @@ def sighting(source: str) -> tuple[str, str | None] | None:
 
 def sighting_entry(session: str, key: str | None) -> str:
     return f"{session} project {key}" if key else session
+
+
+def edge_entry(child: str, ancestor: str) -> str:
+    """The source entry that records `child` as a project under `ancestor` (both project keys). A separate entry,
+    not a suffix of the sighting: an older engine drops a keyed sighting it cannot parse, and ignores this one."""
+    return f"{EDGE_PREFIX}{child} under {ancestor}"
+
+
+def edge(source: str) -> tuple[str, str] | None:
+    """(child key, ancestor key) of an edge entry, else None."""
+    found = _EDGE.fullmatch(" ".join(source.split()).lower())
+    return (found.group(1), found.group(2)) if found else None
 
 
 def session_key(source: str) -> str | None:
@@ -86,12 +100,16 @@ def sessions(memory: Memory) -> list[str]:
 
 def projects(memory: Memory) -> list[str]:
     """The distinct project keys of the sighting entries, in order: one per session, its first keyed entry, so a
-    file that holds one session under two keys still counts one project."""
+    file that holds one session under two keys still counts one project. A key that an edge entry of this
+    memory names as the ancestor of another key present is left out: a project and the project below it
+    count as one (siblings still count as two)."""
     first: dict[str, str] = {}
     for found in map(sighting, memory.sources):
         if found and found[1]:
             first.setdefault(found[0], found[1])
-    return list(dict.fromkeys(first.values()))
+    keys = list(dict.fromkeys(first.values()))
+    ancestors = {a for c, a in filter(None, map(edge, memory.sources)) if c in keys and a != c}
+    return [k for k in keys if k not in ancestors]
 
 
 def standing(memory: Memory) -> str | None:

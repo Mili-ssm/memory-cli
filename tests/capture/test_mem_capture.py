@@ -801,6 +801,32 @@ def test_a_sighting_is_added_to_a_global_record_with_the_project_key_and_no_evid
     ]
 
 
+def test_a_sighting_from_a_child_of_the_recorded_project_adds_the_edge_and_no_project(mem_world):
+    parent = mem_world.tmp / "home" / "ws"
+    child = parent / "child"
+    for folder in (parent, child):
+        (folder / ".memory").mkdir(parents=True)
+    mem_world.project = child
+    data = Path(os.environ["MEM_DATA"])
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "projects.json").write_text(
+        json.dumps({"ws": {"path": str(parent), "seen": "2026-12-02"}})
+    )
+    g = global_lesson(sources=(f"session s1 project {records.project_key(parent)}",))
+    done = go(
+        mem_world,
+        [{**GOOD, "same_as": f"g:{g.handle}"}],
+        env={"MEM_COUNT_TEMP_PROJECTS": "1"},
+    )
+    assert done.returncode == 0, done.stderr
+    after = records.load_memories(Path(os.environ["MEM_MEMORIES"]), "global")[0]
+    assert f"session abc project {records.project_key(child)}" in after.sources
+    assert (
+        f"project {records.project_key(child)} under {records.project_key(parent)}" in after.sources
+    )
+    assert len(records.projects(after)) == 1 and records.standing(after) == "unconfirmed"
+
+
 def test_a_temporary_project_adds_no_sighting_to_a_global_record(mem_world, monkeypatch):
     monkeypatch.delenv("MEM_COUNT_TEMP_PROJECTS", raising=False)
     g = global_lesson()

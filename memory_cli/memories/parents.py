@@ -10,13 +10,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from memory_cli.memories.locations import _main_worktree, project_root
+from memory_cli.memories.locations import (
+    _main_worktree,
+    project_key,
+    project_root,
+    read_registry,
+)
 from memory_cli.memories.model import PROJECT_DIR
+from memory_cli.memories.sightings import edge_entry, sighting
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 WORKSPACE_FILE = "workspace.toml"
+NESTED_MIN_KEYS = 2  # an edge joins two project keys
 GIT_TIMEOUT = 2.0  # seconds, per git call: the session start text has a hard limit
 
 
@@ -97,3 +104,44 @@ def find_parents(cwd: Path, env: Mapping[str, str]) -> Parents:
         if not goes_on:
             break
     return Parents(tuple(found), tuple(messages))
+
+
+def _data_dir(env: Mapping[str, str]) -> Path | None:
+    """The folder that holds the registry: the same rule as `commands.common.data_dir`, which this layer cannot import."""
+    if env.get("MEM_DATA"):
+        return Path(env["MEM_DATA"])
+    if env.get("XDG_STATE_HOME"):
+        return Path(env["XDG_STATE_HOME"]) / "agent-memory"
+    return Path(env["HOME"]) / ".local" / "state" / "agent-memory" if env.get("HOME") else None
+
+
+def _known_projects(env: Mapping[str, str]) -> dict[str, Path]:
+    """project key -> folder, for the registered projects and the current one."""
+    try:
+        paths = [Path(v["path"]) for v in read_registry(_data_dir(env)).values()]
+    except ValueError:
+        paths = []
+    current = project_root(Path.cwd(), env, GIT_TIMEOUT)
+    return {project_key(p): p for p in [*paths, *([current] if current else [])]}
+
+
+def edge_entries(sources: Iterable[str], env: Mapping[str, str]) -> list[str]:
+    """The edge entries `sources` lack: for each project key the sightings name, the parents of its folder (found
+    through the registry and the current project) that are also named. Position and `parents = false` decide, never
+    a file cap or the time budget. Nothing in a sandbox or without a second key."""
+    held = list(sources)
+    keys = list(dict.fromkeys(f[1] for f in map(sighting, held) if f and f[1]))
+    if len(keys) < NESTED_MIN_KEYS or env.get("MEM_SANDBOX") == "1":
+        return []
+    known = _known_projects(env)
+    out: list[str] = []
+    for key in keys:
+        folder = known.get(key)
+        if folder is None:
+            continue
+        for parent in find_parents(folder, {**env, "MEM_PROJECT": str(folder)}).paths:
+            ancestor = project_key(parent)
+            entry = edge_entry(key, ancestor)
+            if ancestor in keys and ancestor != key and entry not in held and entry not in out:
+                out.append(entry)
+    return out
