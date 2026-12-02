@@ -38,7 +38,7 @@ def _git_common_dir(cwd: Path) -> Path | None:
     return Path(line)
 
 
-def _main_worktree(cwd: Path) -> Path | None:
+def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
@@ -46,7 +46,7 @@ def _main_worktree(cwd: Path) -> Path | None:
             text=True,
             check=False,
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
         return None
@@ -56,29 +56,30 @@ def _main_worktree(cwd: Path) -> Path | None:
             # A submodule lists its git directory (under .git/modules), not its folder: ask for the folder.
             if (first / ".git").exists():
                 return first
-            return _toplevel(cwd)
+            return _toplevel(cwd, timeout)
     return None
 
 
-def _toplevel(cwd: Path) -> Path | None:
+def _toplevel(cwd: Path, timeout: float | None = None) -> Path | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            timeout=timeout,
             check=False,
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     line = out.stdout.strip()
     return Path(line) if out.returncode == 0 and line else None
 
 
-def project_root(cwd: Path, env: Mapping[str, str]) -> Path | None:
+def project_root(cwd: Path, env: Mapping[str, str], timeout: float | None = None) -> Path | None:
     override = env.get("MEM_PROJECT")
     if override:
         return Path(override).expanduser().resolve()
-    return _main_worktree(cwd)
+    return _main_worktree(cwd, timeout)
 
 
 def project_dir(project: Path) -> Path:
