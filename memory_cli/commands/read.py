@@ -908,7 +908,7 @@ class _QueryHits:
 
     result: list[tuple[note_files.Note, float]]
     linked: list[tuple[note_files.Note, float]]
-    printed: list[str]
+    printed: list[tuple[str, str]]  # (handle, scope kind: project, parent or global)
     sections: list[tuple[document.Synthesis, document.Section]]
 
 
@@ -1041,10 +1041,15 @@ def _search_print_memory_hits(ctx: _SearchContext, scope: str, hits: list[record
         print("\n".join(_memory_line(m, ctx.today) for m in hits))
 
 
-def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[str], bool]:
-    """Print the memories matching `query`: their handles (this project and global), and whether any
-    came from another project."""
-    printed: list[str] = []
+def _scope_kind(scope: str) -> str:
+    """`project`, `parent` or `global` for a printed scope label: never a folder name, the usage log names none."""
+    return "parent" if scope.startswith("parent:") else "global" if scope == "global" else "project"
+
+
+def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str, str]], bool]:
+    """Print the memories matching `query`: their handles with the kind of scope (this project, its parents and
+    global), and whether any came from another project."""
+    printed: list[tuple[str, str]] = []
     from_others = False
     for scope, loaded in [*ctx.memories, *ctx.other_memories]:
         hits = records.match_memories(
@@ -1061,7 +1066,7 @@ def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[str], boo
         if scope.startswith("project:"):
             from_others = True
         else:
-            printed += [f"m:{m.handle}" for m in hits]
+            printed += [(f"m:{m.handle}", _scope_kind(scope)) for m in hits]
     return printed, from_others
 
 
@@ -1090,7 +1095,8 @@ def _search_log(ctx: _SearchContext, query: str, hits: _QueryHits) -> None:
     args = ctx.args
     extra = {"links": True, "linked": [note.rel for note, _ in hits.linked]} if args.links else {}
     if hits.printed:
-        extra["memories"] = hits.printed
+        extra["memories"] = [handle for handle, _ in hits.printed]
+        extra["scopes"] = [kind for _, kind in hits.printed]
     if args.project or args.all_projects:
         extra["projects"] = len(ctx.other_memories)
     if hits.sections:
@@ -1106,6 +1112,7 @@ def _search_log(ctx: _SearchContext, query: str, hits: _QueryHits) -> None:
             "detail": args.detail,
             "filters": ctx.filters,
             "results": [note.rel for note, _ in hits.result],
+            "parents": sum(kind == "parent" for _, kind in hits.printed),
             **extra,
         },
     )

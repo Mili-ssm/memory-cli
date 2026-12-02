@@ -15,6 +15,7 @@ TODAY = datetime.date(2026, 12, 2)
 CLAIM = "Retries need idempotency keys."
 OWN = "Retries of own jobs need backoff."
 GLOBAL = "Retries in global tools need jitter."
+EXPECTED_PARENTS = 2
 
 
 def write(folder: Path, scope: str, claim: str) -> records.Memory:
@@ -130,6 +131,43 @@ def test_the_search_logs_parent_handles_as_printed(world, capsys, monkeypatch):
     )
     run(capsys, "search", "--scope", "memories", "retries")
     assert f"m:{world.near.handle}" in logged[0]["memories"]
+
+
+def capture_log(monkeypatch):
+    logged = []
+    monkeypatch.setattr(
+        "memory_cli.commands.read.common.log_usage", lambda _root, entry: logged.append(entry)
+    )
+    return logged
+
+
+def test_the_search_log_counts_parents_and_names_scopes_never_folders(world, capsys, monkeypatch):
+    logged = capture_log(monkeypatch)
+    run(capsys, "search", "--scope", "memories", "retries")
+    (entry,) = logged
+    handles = [f"m:{m.handle}" for m in (world.own, world.near, world.far, world.glob)]
+    assert entry["memories"] == handles
+    assert entry["scopes"] == ["project", "parent", "parent", "global"]
+    assert entry["parents"] == EXPECTED_PARENTS
+    assert "ws" not in json.dumps(entry["scopes"]) and "org" not in json.dumps(entry["scopes"])
+
+
+def test_the_search_log_counts_zero_parents_beside_the_old_keys(world, capsys, monkeypatch):
+    (world.child / ".memory" / "workspace.toml").write_text("parents = false\n", encoding="utf-8")
+    logged = capture_log(monkeypatch)
+    run(capsys, "search", "--scope", "memories", "retries")
+    assert logged[0]["parents"] == 0
+    assert logged[0]["scopes"] == ["project", "global"]
+    run(
+        capsys, "search", "--scope", "memories", "zzzqqq"
+    )  # nothing found: still counted, no memories
+    assert logged[1]["parents"] == 0 and "memories" not in logged[1] and "scopes" not in logged[1]
+
+
+def test_the_show_log_lists_a_parent_handle(world, capsys, monkeypatch):
+    logged = capture_log(monkeypatch)
+    run(capsys, "show", f"m:{world.near.handle}")
+    assert logged[0]["memories"] == [f"m:{world.near.handle}"]
 
 
 def test_show_opens_the_project_then_the_nearest_parent_then_global(world, capsys):
