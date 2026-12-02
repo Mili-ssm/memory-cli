@@ -2,9 +2,10 @@ import json
 from typing import TypedDict, Unpack
 
 import pytest
+from commands_world import NOTE, REL
 from memory_cli import mem
 from memory_cli.memories import records
-from support.store import usage_log_path
+from support.store import usage_log_path, write_note
 
 PER_SCOPE_LIMIT = 3
 MEMORY_SECTION_LINES = 2
@@ -195,6 +196,16 @@ def test_show_memory(hub_root, project, gfolder, capsys):
     )
     _, out, _ = run(capsys, "--root", str(hub_root), "show", f"m:{slug}", "--section", "conclusion")
     assert out.rstrip("\n").endswith("Attention needs care") and "Body text" not in out
+
+
+def test_show_logs_the_memories_it_opened_beside_the_notes(hub_root, project, capsys):
+    slug = put(project, "Attention needs care")
+    write_note(hub_root, REL, NOTE)
+    code, _, _ = run(capsys, "--root", str(hub_root), "show", f"m:{slug}", REL, f"m:{slug}")
+    assert code == 0
+    entry = json.loads(usage_log_path().read_text().splitlines()[-1])
+    assert entry["cmd"] == "show"
+    assert entry["paths"] == [REL] and entry["memories"] == [f"m:{slug}"]
 
 
 def test_show_mixed_and_unknown(hub_root, project, capsys):

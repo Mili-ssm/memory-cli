@@ -642,12 +642,13 @@ def _project_synthesis_block(ref: str, memory_dir: Path, tree: Path) -> str:
 
 @dataclasses.dataclass(frozen=True)
 class _ShowPart:
-    """What showing one argument produced: its blocks, the paths shown, and whether it went well."""
+    """What showing one argument produced: its blocks, the note paths and memory handles shown, and whether it went well."""
 
     blocks: list[str]
     shown: list[str]
     ok: bool
     refused: bool = False
+    memories: list[str] = dataclasses.field(default_factory=list)
 
 
 def _show_refused_options(args: argparse.Namespace) -> bool:
@@ -689,7 +690,10 @@ def _show_memory_handle(args: argparse.Namespace, arg: str) -> _ShowPart:
     if found.error is not None:
         print(f"mem: skipped {found.path}: {found.error}", file=sys.stderr)
         return _ShowPart([], [], ok=False)
-    return _ShowPart([_memory_block(found, args.section)], [], ok=True)
+    block = _memory_block(found, args.section)
+    # another project's handle is not logged, as in search: it could name a different memory here
+    opened = [] if args.project else [f"m:{found.handle}"]
+    return _ShowPart([block], [], ok=True, memories=opened)
 
 
 def _show_one_arg(args: argparse.Namespace, arg: str) -> _ShowPart | None:
@@ -710,6 +714,7 @@ def _show_mixed(args: argparse.Namespace) -> _ShowPart | None:
     """A call with handles among its arguments, shown one by one; None when it must stop with exit 2."""
     blocks: list[str] = []
     shown: list[str] = []
+    memories: list[str] = []
     ok, refused = True, False
     for arg in args.paths:
         part = _show_one_arg(args, arg)
@@ -717,9 +722,10 @@ def _show_mixed(args: argparse.Namespace) -> _ShowPart | None:
             return None
         blocks += part.blocks
         shown += part.shown
+        memories += part.memories
         ok = ok and part.ok
         refused = refused or part.refused
-    return _ShowPart(blocks, shown, ok, refused)
+    return _ShowPart(blocks, shown, ok, refused, memories)
 
 
 def cmd_show(args: argparse.Namespace) -> int:
@@ -746,6 +752,7 @@ def cmd_show(args: argparse.Namespace) -> int:
             {
                 "cmd": "show",
                 "paths": list(dict.fromkeys(part.shown)),
+                "memories": list(dict.fromkeys(part.memories)),
                 "sections": args.section or [],
                 "outline": bool(args.outline),
             },
