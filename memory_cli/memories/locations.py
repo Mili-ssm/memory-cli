@@ -216,9 +216,12 @@ def under_temp(path: Path) -> bool:
     return any(resolved == r or r in resolved.parents for r in roots)
 
 
-def tracked_memories(project: Path) -> frozenset[str] | None:
+def tracked_memories(
+    project: Path, failed: frozenset[str] | None = frozenset()
+) -> frozenset[str] | None:
     """Handles of the `.memory/*.md` files git tracks in `project`; None when `.memory` holds its own `.git` or is
-    listed as a gitlink (every handle counts as tracked); empty when git is missing, fails or times out."""
+    listed as a gitlink (every handle counts as tracked); `failed` (empty by default) when git is missing, fails or
+    times out: a caller that must not fail open passes None."""
     folder = project / PROJECT_DIR
     try:
         if (folder / ".git").exists():
@@ -239,9 +242,9 @@ def tracked_memories(project: Path) -> frozenset[str] | None:
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return frozenset()
+        return failed
     if run.returncode != 0:
-        return frozenset()
+        return failed
     names = [Path(n.decode("utf-8", "replace")) for n in run.stdout.split(b"\0") if n]
     if any(n.as_posix() == PROJECT_DIR for n in names):  # a gitlink lists as the folder itself
         return None

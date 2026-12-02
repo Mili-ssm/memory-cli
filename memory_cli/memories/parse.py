@@ -28,7 +28,7 @@ from memory_cli.memories.sightings import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 
@@ -220,18 +220,45 @@ def _parse(path: Path, scope: str) -> Memory:
         return replace(base, error=f"{name}: {e}".splitlines()[0])
 
 
+def _memory_paths(paths: list[Path], scope: str) -> list[Path]:
+    return [
+        p
+        for p in sorted(paths, key=lambda p: p.stem)
+        if p.is_file() and not (scope == "project" and p.is_symlink())
+    ]
+
+
+def _loadable(folder: Path, scope: str) -> bool:
+    if not folder.is_dir():
+        return False
+    # a cloned repository's planted link; global folders may be synced links
+    return not (scope == "project" and folder.is_symlink())
+
+
 def load_memories(folder: Path | None, scope: str) -> list[Memory]:
     try:
-        if folder is None or not folder.is_dir():
+        if folder is None or not _loadable(folder, scope):
             return []
-        if (
-            scope == "project" and folder.is_symlink()
-        ):  # a cloned repository's planted link; global folders may be synced links
-            return []
-        return [
-            _parse(p, scope)
-            for p in sorted(folder.glob("*.md"), key=lambda p: p.stem)
-            if p.is_file() and not (scope == "project" and p.is_symlink())
-        ]
+        return [_parse(p, scope) for p in _memory_paths(list(folder.glob("*.md")), scope)]
     except OSError:
         return []
+
+
+def load_memories_within(
+    folder: Path, scope: str, max_files: int, out_of_time: Callable[[], bool]
+) -> list[Memory] | None:
+    """Like `load_memories`, but None (nothing loaded) when the folder holds more than `max_files` `*.md` files,
+    counted before any is parsed, or when `out_of_time()` says so between two files."""
+    try:
+        names = list(folder.glob("*.md")) if _loadable(folder, scope) else []
+        paths = _memory_paths(names, scope) if len(names) <= max_files else None
+    except OSError:
+        return []
+    if paths is None:
+        return None
+    found: list[Memory] = []
+    for p in paths:
+        if out_of_time():
+            return None
+        found.append(_parse(p, scope))
+    return found

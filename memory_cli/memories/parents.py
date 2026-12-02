@@ -5,6 +5,8 @@ Resolution only, nothing is loaded here (workspaces design, § Resolution rules 
 from __future__ import annotations
 
 import os
+import sys
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,19 +14,30 @@ from typing import TYPE_CHECKING
 
 from memory_cli.memories.locations import (
     _main_worktree,
+    mark_repository,
     project_key,
     project_root,
     read_registry,
+    tracked_memories,
 )
 from memory_cli.memories.model import PROJECT_DIR
+from memory_cli.memories.parse import load_memories_within
 from memory_cli.memories.sightings import edge_entry, sighting
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from memory_cli.memories.model import Memory
+
 WORKSPACE_FILE = "workspace.toml"
 NESTED_MIN_KEYS = 2  # an edge joins two project keys
 GIT_TIMEOUT = 2.0  # seconds, per git call: the session start text has a hard limit
+MAX_PARENT_FILES = (
+    2000  # `*.md` files per parent, counted before any is parsed (about 0.07 ms a file)
+)
+PARENT_BUDGET_SECONDS = (
+    0.25  # for all parents together, checked between files (stage 1b keeps 100 ms)
+)
 
 
 @dataclass(frozen=True)
@@ -145,3 +158,66 @@ def edge_entries(sources: Iterable[str], env: Mapping[str, str]) -> list[str]:
             if ancestor in keys and ancestor != key and entry not in held and entry not in out:
                 out.append(entry)
     return out
+
+
+@dataclass(frozen=True)
+class ParentMemories:
+    """The memories of one parent, loaded with scope "project", under the label that names it in output."""
+
+    label: str
+    memories: list[Memory]
+
+
+def parent_labels(paths: Iterable[Path]) -> list[str]:
+    """`parent: <folder name>` for each path; two paths with the same name get the shortest path tail that tells
+    them apart (`parent: a/ws`)."""
+    folders = list(paths)
+    depth = [1] * len(folders)
+    for i, folder in enumerate(folders):
+        for n in range(1, len(folder.parts) + 1):
+            tails = {
+                f.parts[-n:] for j, f in enumerate(folders) if j != i and f.name == folder.name
+            }
+            depth[i] = n
+            if folder.parts[-n:] not in tails:
+                break
+    return [f"parent: {'/'.join(f.parts[-n:])}" for f, n in zip(folders, depth, strict=True)]
+
+
+def _git_above(folder: Path) -> bool:
+    return any((p / ".git").exists() for p in (folder, *folder.parents))
+
+
+def _marked(folder: Path, memories: list[Memory]) -> list[Memory]:
+    """The records git tracks in `folder` marked `from repository`. No `.git` above: nothing is tracked. `.git`
+    present and git failing or timing out: everything counts as tracked."""
+    if not _git_above(folder):
+        return memories
+    return mark_repository(memories, tracked_memories(folder, failed=None))
+
+
+def load_parent_memories(
+    cwd: Path, env: Mapping[str, str]
+) -> tuple[list[ParentMemories], tuple[str, ...]]:
+    """The memories of the parents of the project at `cwd`, nearest first, and the resolver's messages. A parent
+    with more than MAX_PARENT_FILES files, or one that does not load within PARENT_BUDGET_SECONDS (shared by all),
+    is dropped whole with one line on stderr naming its folder."""
+    found = find_parents(cwd, env)
+    started = time.monotonic()
+
+    def out_of_time() -> bool:
+        return time.monotonic() - started > PARENT_BUDGET_SECONDS
+
+    loaded: list[ParentMemories] = []
+    for folder, label in zip(found.paths, parent_labels(found.paths), strict=True):
+        memories = load_memories_within(
+            folder / PROJECT_DIR, "project", MAX_PARENT_FILES, out_of_time
+        )
+        if memories is None:
+            print(
+                f"mem: the parent {folder} is not loaded: over {MAX_PARENT_FILES} files or {PARENT_BUDGET_SECONDS * 1000:.0f} ms",
+                file=sys.stderr,
+            )
+            continue
+        loaded.append(ParentMemories(label, _marked(folder, memories)))
+    return loaded, found.messages
