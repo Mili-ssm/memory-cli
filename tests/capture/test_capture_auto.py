@@ -166,7 +166,7 @@ def test_stops_after_five_new_records(world):
     assert line["written"]["remembered"] == MAX_NEW and line["more"] is True
 
 
-def test_full_window_without_owner_lines_advances(world):
+def test_full_window_without_owner_lines_is_read_and_advances(world):
     text = "".join(
         json.dumps(entry("assistant", [{"type": "text", "text": f"{i} " + "y" * 1900}])) + "\n"
         for i in range(QUIET)
@@ -178,7 +178,8 @@ def test_full_window_without_owner_lines_advances(world):
         f.write(lines_for("OAOAOA", QUIET))
     set_cands(world, [])
     assert auto(world).returncode == 0
-    assert len(world.calls()) == 1 and window(world, 2)["lines"][0] == first + 1
+    # a full window of autonomous work is long enough to read (ADR 0049 of Agent-Skills)
+    assert len(world.calls()) == 2 and window(world, 2)["lines"][0] == first + 1
 
 
 def test_failure_leaves_a_line_and_keeps_offset(world):
