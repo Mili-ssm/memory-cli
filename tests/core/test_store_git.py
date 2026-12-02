@@ -10,6 +10,7 @@ import pytest
 from memory_cli import mem
 from memory_cli.core import auto_state, jobs, store_git
 from memory_cli.notes import check as check_rules
+from support.push import add_remote, list_store
 from support.store import FULL_TAIL, NOTE
 
 REAL_RUN = subprocess.run
@@ -178,16 +179,34 @@ def test_an_oversized_ignored_file_does_not_break_the_commit(repo, monkeypatch):
         ["signal"],
     ],
 )
-def test_no_command_runs_git_by_itself(repo, monkeypatch, argv):
+def test_no_command_runs_git_by_itself(repo, tmp_path, monkeypatch, argv):
+    """Also for a store its user listed whose branch is ahead of its remote: only a commit point pushes."""
+    remote = add_remote(repo, tmp_path / "remote.git")
+    list_store(os.environ, str(repo.resolve()))
+    (repo / "knowledge" / "ahead.md").write_text("ahead\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "ahead")
+    ahead = git(repo, "rev-parse", "HEAD")
+
     def refuse(cmd, *a, **k):
         if cmd and cmd[0] == "git":
             raise AssertionError(f"git was run: {cmd}")
         return REAL_RUN(cmd, *a, **k)
 
+    real_popen = subprocess.Popen
+
+    def refuse_popen(cmd, *a, **k):  # run() starts a Popen too
+        if cmd and cmd[0] == "git":
+            raise AssertionError(f"git was run: {cmd}")
+        return real_popen(cmd, *a, **k)
+
     monkeypatch.setattr(subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "Popen", refuse_popen)
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(""))
     mem.main(argv)
-    assert git(repo, "log", "--format=%s").splitlines() == ["mem history init"]
+    monkeypatch.setattr(subprocess, "Popen", real_popen)
+    assert git(repo, "log", "--format=%s").splitlines() == ["ahead", "mem history init"]
+    assert git(remote, "rev-parse", "HEAD") != ahead
 
 
 def test_a_git_failure_is_reported_not_raised(repo, monkeypatch):
@@ -200,18 +219,28 @@ def test_a_git_failure_is_reported_not_raised(repo, monkeypatch):
     assert reasons and "git" in reasons[0]
 
 
-def test_every_call_disables_signing_and_hooks(repo, monkeypatch):
+def test_every_call_disables_signing_and_hooks(repo, tmp_path, monkeypatch):
+    add_remote(repo, tmp_path / "remote.git")
+    list_store(os.environ, str(repo.resolve()))
     seen = []
+    real_popen = subprocess.Popen
 
     def spy(cmd, *a, **k):
         if cmd and cmd[0] == "git":
             seen.append(cmd)
         return REAL_RUN(cmd, *a, **k)
 
+    def spy_popen(cmd, *a, **k):
+        if cmd and cmd[0] == "git":
+            seen.append(cmd)
+        return real_popen(cmd, *a, **k)
+
     monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "Popen", spy_popen)
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     store_git.commit_if_changed(repo, "mem a")
-    assert seen
+    assert store_git.push_if_ahead(repo) == store_git.PUSHED
+    assert any("push" in cmd for cmd in seen)
     for cmd in seen:
         assert "commit.gpgsign=false" in cmd and "core.hooksPath=" in cmd
 

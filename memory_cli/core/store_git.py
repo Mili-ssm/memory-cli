@@ -1,28 +1,32 @@
 """A store that is a git repository: `mem` commits at the end of a curation pass, at session end and by hand
-(plan 2026-11-17-memory-store-git); no other command runs git.
+(plan 2026-11-17-memory-store-git); no other command runs git. A store its user listed in the `push` config file
+also gets its commits pushed after a commit point (`push_if_ahead`, ADR 0048 of Agent-Skills).
 
 A git failure never fails a command: `commit_if_changed` reports one line and returns None.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
 import fnmatch
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, Unpack
+from typing import TYPE_CHECKING, NamedTuple, TypedDict, Unpack
 
-from memory_cli.core import safe_io
+from memory_cli.core import config, safe_io
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator, Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -405,3 +409,235 @@ def trim_logs_locked(store: Path) -> int:
         return trim_logs(store)
     finally:
         os.close(fd)
+
+
+PUSH_FILE = "push"  # config file: one absolute store path per line
+PUSH_TIMEOUT = 15
+PUSH_LOCK_NAME = "mem-push.lock"
+PENDING_NAME = "mem-push-pending"
+PENDING_SECONDS = (
+    60  # the session start line waits this long, so a push still running does not show it
+)
+PUSHED = "pushed"
+# Words for a failed push: git's own text can hold a URL or a credential, so it never leaves this module.
+_FAILURE_PHRASES = (
+    ("rejected", ("rejected", "non-fast-forward", "fetch first")),
+    (
+        "auth",
+        (
+            "authentication failed",
+            "permission denied",
+            "could not read username",
+            "could not read password",
+            "terminal prompts disabled",
+            "host key verification failed",
+            "error: 403",
+            "returned error: 40",
+        ),
+    ),
+    (
+        "network",
+        (
+            "could not resolve host",
+            "connection refused",
+            "connection timed out",
+            "connection reset",
+            "connection closed",
+            "network is unreachable",
+            "no route to host",
+            "unable to access",
+            "could not read from remote repository",
+        ),
+    ),
+)
+
+
+class _Target(NamedTuple):
+    remote: str
+    ref: str
+
+
+def push_listed(store: Path, env: Mapping[str, str] | None = None) -> bool:
+    """Whether a line of the `push` config file, stripped, equals the store's resolved path.
+
+    The line is never resolved, so a relative, blank or `~` line cannot match, nor can a symlink that was
+    re-pointed; the file is per user, so a copy of the store elsewhere does not match either. Never in a sandbox."""
+    env = os.environ if env is None else env
+    if env.get(safe_io.SANDBOX) == "1":
+        return False
+    here = str(Path(store).resolve())
+    return any(line.strip() == here for line in config.config_lines(env, PUSH_FILE))
+
+
+def _pending_path(store: Path) -> Path:
+    return Path(store) / ".git" / PENDING_NAME
+
+
+def _mark_pending(store: Path) -> None:
+    """Create the marker when it is absent: an older one keeps its time, so a push that keeps failing ages it."""
+    with contextlib.suppress(OSError):
+        path = _pending_path(store)
+        if not path.exists():
+            path.touch()
+
+
+def _clear_pending(store: Path) -> None:
+    with contextlib.suppress(OSError):
+        _pending_path(store).unlink(missing_ok=True)
+
+
+def push_pending(
+    store: Path, now: float | None = None, env: Mapping[str, str] | None = None
+) -> bool:
+    """Whether a listed store has commits not pushed since an attempt over PENDING_SECONDS ago. File reads only."""
+    try:
+        age = (time.time() if now is None else now) - _pending_path(store).stat().st_mtime
+    except OSError:
+        return False
+    return age > PENDING_SECONDS and push_listed(store, env)
+
+
+def _plan(store: Path) -> tuple[_Target, int] | None:
+    """The upstream's remote and branch, and how many commits the branch is ahead of it; None without a usable one.
+
+    Reads the local tracking ref: there is no fetch. A detached HEAD, a missing upstream and an upstream in
+    this repository (remote `.`) give None."""
+    try:
+        branch = _git(store, "symbolic-ref", "-q", "--short", "HEAD").strip()
+        remote = _git(store, "config", "--get", f"branch.{branch}.remote").strip()
+        ref = _git(store, "config", "--get", f"branch.{branch}.merge").strip()
+        ahead = int(_git(store, "rev-list", "--count", "@{u}..HEAD").strip())
+    except (GitError, ValueError):
+        return None
+    if not remote or remote == "." or not ref.startswith("refs/heads/"):
+        return None
+    return _Target(remote, ref), ahead
+
+
+def _kill_group(proc: subprocess.Popen[str]) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def _group_dies_with_us(proc: subprocess.Popen[str]) -> Generator[None]:
+    """SIGTERM and SIGINT to `mem` kill the push's whole process group before they take effect; any other exit
+    leaves none running either. Handlers can only be set from the main thread."""
+    previous: dict[int, object] = {}
+
+    def handler(signum: int, frame: object) -> None:
+        _kill_group(proc)  # no reaping here: this runs inside the main thread's own wait
+        signal.signal(signum, previous[signum])  # pyright: ignore[reportArgumentType]
+        os.kill(os.getpid(), signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous[signum] = signal.signal(signum, handler) or signal.SIG_DFL
+    try:
+        yield
+    finally:
+        for signum, old in previous.items():
+            signal.signal(signum, old)  # pyright: ignore[reportArgumentType]
+        if proc.poll() is None:
+            _kill_group(proc)
+            with contextlib.suppress(subprocess.SubprocessError, OSError):
+                proc.wait(timeout=PUSH_TIMEOUT)
+
+
+def _failure_word(stderr: str) -> str:
+    text = stderr.lower()
+    for word, phrases in _FAILURE_PHRASES:
+        if any(phrase in text for phrase in phrases):
+            return word
+    return "other"
+
+
+def _push_env() -> dict[str, str]:
+    """Never prompts, never reads the user's locale (git's text is matched in English), never sets the ssh command."""
+    return {
+        **_env(),
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "",
+        "SSH_ASKPASS_REQUIRE": "never",
+        "LC_ALL": "C",
+    }
+
+
+def _run_push(store: Path, target: _Target) -> str:
+    """`PUSHED` or a failure word. Never forced, no fetch, no standard input, its own process group."""
+    cmd = [
+        "git",
+        "-C",
+        str(store),
+        *_GIT_FLAGS,
+        "push",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        "--",
+        target.remote,
+        f"HEAD:{target.ref}",
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            env=_push_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError:
+        return "other"
+    with _group_dies_with_us(proc):
+        try:
+            _, stderr = proc.communicate(timeout=PUSH_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            with contextlib.suppress(subprocess.SubprocessError, OSError):
+                proc.communicate(timeout=PUSH_TIMEOUT)
+            return "timeout"
+    return PUSHED if proc.returncode == 0 else _failure_word(stderr)
+
+
+def _push_locked(store: Path, target: _Target) -> str | None:
+    """`_run_push` under a push lock of its own; None (skipped) when another push holds it."""
+    try:
+        fd = os.open(store / ".git" / PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        return "other"
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        except OSError:
+            return "other"
+        return _run_push(store, target)
+    finally:
+        os.close(fd)
+
+
+def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | None:
+    """Push the current branch to its upstream when the store is listed and the branch is ahead.
+
+    None: nothing was done (not listed, not ahead, or another push was running); `PUSHED`; or one failure word
+    (`rejected`, `timeout`, `auth`, `network`, `no-upstream`, `other`). Never raises, never changes the commit.
+    Call it after the commit lock is released."""
+    store = Path(store)
+    if not is_repo(store) or not push_listed(store, env):
+        return None
+    plan = _plan(store)
+    if plan is None:
+        _mark_pending(store)
+        return "no-upstream"
+    target, ahead = plan
+    if not ahead:
+        _clear_pending(store)
+        return None
+    _mark_pending(store)
+    result = _push_locked(store, target)
+    if result == PUSHED:
+        _clear_pending(store)
+    return result

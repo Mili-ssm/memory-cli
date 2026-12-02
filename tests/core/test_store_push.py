@@ -1,0 +1,386 @@
+"""The opt-in push of a store's history (ADR 0048 of Agent-Skills): local bare repositories as remotes, no network."""
+
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from memory_cli import mem
+from memory_cli.core import store_git
+from support.paths import ENGINE
+from support.push import add_remote, git, head, list_store
+from support.store import FULL_TAIL, NOTE
+
+CONFLICT_WORDS = ("non-fast-forward", "fetch first", "failed to push", "remote.git")
+
+
+@pytest.fixture(autouse=True)
+def isolated_git(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (tmp_path / "gitconfig").write_text("", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "store"
+    monkeypatch.setenv("MEM_STORE", str(folder))
+    assert mem.main(["init", str(folder)]) == 0
+    store_git.init(folder)
+    capsys.readouterr()
+    return folder
+
+
+@pytest.fixture
+def remote(store, tmp_path):
+    return add_remote(store, tmp_path / "remote.git")
+
+
+def edit(store, text="a"):
+    note = NOTE.format(claim=f"Note {text}", tail=FULL_TAIL)
+    (store / "knowledge" / "notes").mkdir(exist_ok=True)
+    (store / "knowledge" / "notes" / "a.md").write_text(note, encoding="utf-8")
+
+
+def commit_by_hand(store, capsys):
+    edit(store, f"x{time.monotonic_ns()}")
+    code = mem.main(["history", "commit", "-m", "mem test"])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def pending(store):
+    return (store / ".git" / store_git.PENDING_NAME).exists()
+
+
+def usage_entries(tmp_path):
+    return [
+        json.loads(line)
+        for path in (tmp_path / "mem-data").rglob("*")
+        if path.is_file()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if '"history"' in line
+    ]
+
+
+def listed(store):
+    list_store(os.environ, str(store.resolve()))
+
+
+def test_a_listed_store_pushes_a_manual_commit(store, remote, capsys):
+    listed(store)
+    code, out, err = commit_by_hand(store, capsys)
+    assert code == 0 and out.strip() == git(store, "rev-parse", "--short", "HEAD").strip()
+    assert "mem: history: pushed" in err
+    assert head(remote) == head(store)
+    assert not pending(store)
+
+
+def test_the_session_end_hook_pushes_silently(store, remote, capsys, monkeypatch):
+    listed(store)
+    edit(store)
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("{}"))
+    assert mem.main(["history", "commit", "--hook"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert head(remote) == head(store)
+
+
+def test_a_curation_pass_pushes(store, remote, capsys, monkeypatch):
+    listed(store)
+    edit(store)
+    monkeypatch.chdir(store)
+    assert mem.main(["curate", "--done"]) == 0
+    assert head(remote) == head(store)
+    assert git(store, "log", "-1", "--format=%s").startswith("curation pass")
+
+
+def test_nothing_to_commit_but_ahead_still_pushes(store, remote, capsys):
+    listed(store)
+    edit(store)
+    git(store, "add", "-A")
+    git(store, "commit", "-q", "-m", "by hand")
+    assert head(remote) != head(store)
+    assert mem.main(["history", "commit"]) == 0
+    out, err = capsys.readouterr()
+    assert out.strip() == "nothing to commit" and "pushed" in err
+    assert head(remote) == head(store)
+
+
+def test_nothing_to_push_when_not_ahead(store, remote, capsys):
+    listed(store)
+    assert mem.main(["history", "commit"]) == 0
+    assert capsys.readouterr() == ("nothing to commit\n", "")
+
+
+def _unlisted(store, tmp_path, monkeypatch):
+    pass
+
+
+def _copy_of_a_listed_store(store, tmp_path, monkeypatch):
+    listed(store)
+    copy = tmp_path / "copy"
+    subprocess.run(["cp", "-a", str(store), str(copy)], check=True)
+    monkeypatch.setenv("MEM_STORE", str(copy))
+    return copy
+
+
+def _blank_line(store, tmp_path, monkeypatch):
+    list_store(os.environ, "", "   ")
+    monkeypatch.chdir(store)
+
+
+def _relative_line(store, tmp_path, monkeypatch):
+    list_store(os.environ, ".", store.name)
+    monkeypatch.chdir(store)
+    list_store(os.environ, ".", f"../{store.name}", store.name)
+
+
+def _tilde_line(store, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    list_store(os.environ, f"~/{store.name}")
+
+
+def _repointed_symlink(store, tmp_path, monkeypatch):
+    link = tmp_path / "link"
+    link.symlink_to(store)
+    list_store(os.environ, str(link))
+    monkeypatch.setenv("MEM_STORE", str(link))
+
+
+def _sandbox(store, tmp_path, monkeypatch):
+    listed(store)
+    monkeypatch.setenv("MEM_SANDBOX", "1")
+
+
+NEVER = [
+    _unlisted,
+    _copy_of_a_listed_store,
+    _blank_line,
+    _relative_line,
+    _tilde_line,
+    _repointed_symlink,
+    _sandbox,
+]
+
+
+@pytest.mark.parametrize("arrange", NEVER, ids=lambda f: f.__name__.strip("_"))
+@pytest.mark.parametrize("point", ["history", "curate"])
+@pytest.mark.usefixtures("remote")
+def test_these_stores_commit_but_never_push(arrange, point, store, tmp_path, monkeypatch):
+    remote = Path(git(store, "remote", "get-url", "origin").strip())
+    where = arrange(store, tmp_path, monkeypatch) or store
+    before, pushed = head(remote), head(where)
+    edit(where)
+    argv = ["history", "commit", "-m", "mem test"] if point == "history" else ["curate", "--done"]
+    if point == "curate":
+        monkeypatch.chdir(where)
+    assert mem.main(argv) == 0
+    assert head(where) != pushed
+    assert head(remote) == before
+    assert not pending(where)
+
+
+def make_ahead_of_remote(store, remote, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True, capture_output=True)
+    git(
+        other,
+        "-c",
+        "user.name=o",
+        "-c",
+        "user.email=o@x",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "o",
+    )
+    git(other, "push", "-q", "origin", "HEAD")
+
+
+def test_a_rejected_push_keeps_the_commit_the_exit_code_and_a_marker(
+    store, remote, tmp_path, capsys
+):
+    listed(store)
+    make_ahead_of_remote(store, remote, tmp_path)
+    remote_head = head(remote)
+    code, _, err = commit_by_hand(store, capsys)
+    assert code == 0
+    assert git(store, "log", "-1", "--format=%s").strip() == "mem test"
+    assert head(remote) == remote_head and pending(store)
+    assert "push rejected" in err
+    assert not any(word in err for word in CONFLICT_WORDS)
+    entries = [e for e in usage_entries(tmp_path) if "push" in str(e.get("warning", ""))]
+    assert [e["warning"] for e in entries] == ["push rejected"]
+    assert "error" not in entries[0]
+
+
+def test_the_marker_clears_after_a_push_by_hand(store, remote, tmp_path, capsys):
+    listed(store)
+    make_ahead_of_remote(store, remote, tmp_path)
+    commit_by_hand(store, capsys)
+    assert pending(store)
+    git(store, "push", "-q", "--force", "origin", "HEAD")
+    assert mem.main(["history", "commit"]) == 0
+    assert not pending(store)
+    assert "pushed" not in capsys.readouterr().err
+
+
+def test_no_upstream_keeps_the_marker_and_says_so(store, tmp_path, capsys):
+    git(store, "remote", "add", "origin", str(tmp_path / "nowhere.git"))
+    listed(store)
+    code, _, err = commit_by_hand(store, capsys)
+    assert code == 0 and "push no-upstream" in err and pending(store)
+
+
+def test_a_detached_head_keeps_the_marker(store, remote, capsys):
+    listed(store)
+    git(store, "checkout", "-q", "--detach")
+    code, _, err = commit_by_hand(store, capsys)
+    assert code == 0 and "push no-upstream" in err and pending(store)
+
+
+def test_an_upstream_in_the_same_repository_is_refused(store, capsys):
+    git(store, "branch", "side")
+    git(store, "branch", "--set-upstream-to=side")
+    listed(store)
+    code, _, err = commit_by_hand(store, capsys)
+    assert code == 0 and "push no-upstream" in err
+
+
+def test_a_busy_push_lock_skips_the_push(store, remote, capsys):
+    listed(store)
+    fd = os.open(store / ".git" / store_git.PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        code, _, err = commit_by_hand(store, capsys)
+    finally:
+        os.close(fd)
+    assert code == 0 and "push" not in err
+    assert head(remote) != head(store) and pending(store)
+
+
+HANG = """#!/bin/sh
+sleep 300 &
+echo $! > "{pidfile}"
+wait
+"""
+
+
+@pytest.fixture
+def hanging_remote(store, remote, tmp_path):
+    pidfile = tmp_path / "child.pid"
+    script = tmp_path / "ssh-hang"
+    script.write_text(HANG.format(pidfile=pidfile), encoding="utf-8")
+    script.chmod(0o755)
+    git(store, "config", "remote.origin.url", "ssh://example.invalid/x.git")
+    git(store, "config", "core.sshCommand", str(script))
+    return pidfile
+
+
+def wait_for(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.slow
+def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
+    store, hanging_remote, capsys, monkeypatch
+):
+    listed(store)
+    monkeypatch.setattr(store_git, "PUSH_TIMEOUT", 1)
+    started = time.monotonic()
+    code, _, err = commit_by_hand(store, capsys)
+    assert code == 0 and "push timeout" in err and pending(store)
+    assert time.monotonic() - started < 8
+    child = int(hanging_remote.read_text(encoding="utf-8"))
+    assert wait_for(lambda: not alive(child))
+
+
+@pytest.mark.slow
+def test_sigterm_to_mem_leaves_no_push_process(store, hanging_remote):
+    listed(store)
+    edit(store)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "memory_cli", "history", "commit", "-m", "mem test"],
+        cwd=ENGINE,
+        env=os.environ.copy(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert wait_for(lambda: hanging_remote.exists() and hanging_remote.read_text().strip())
+        child = int(hanging_remote.read_text(encoding="utf-8"))
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=10) == -signal.SIGTERM
+        assert wait_for(lambda: not alive(child))
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_the_push_is_never_forced_never_prompts_and_keeps_the_user_ssh_command(
+    store, remote, capsys, monkeypatch
+):
+    listed(store)
+    monkeypatch.setenv("GIT_SSH_COMMAND", "evil")
+    seen = []
+    real = subprocess.Popen
+
+    def spy(cmd, *a, **k):
+        seen.append((cmd, k))
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    commit_by_hand(store, capsys)
+    [(cmd, kwargs)] = [(c, k) for c, k in seen if "push" in c]
+    assert "--force" not in cmd and "-f" not in cmd and "--no-follow-tags" in cmd
+    assert "--recurse-submodules=no" in cmd and cmd[-2:] == ["origin", f"HEAD:{_branch(store)}"]
+    env = kwargs["env"]
+    assert "GIT_SSH_COMMAND" not in env and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert not env["GIT_ASKPASS"] and env["SSH_ASKPASS_REQUIRE"] == "never"
+    assert env["LC_ALL"] == "C"
+    assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["start_new_session"] is True
+
+
+def _branch(store):
+    return "refs/heads/" + git(store, "branch", "--show-current").strip()
+
+
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [
+        (" ! [rejected] main -> main (fetch first)", "rejected"),
+        (
+            "git@host: Permission denied (publickey).\nfatal: Could not read from remote repository",
+            "auth",
+        ),
+        ("fatal: could not read Username for 'https://h': terminal prompts disabled", "auth"),
+        ("ssh: Could not resolve hostname h", "network"),
+        ("fatal: unable to access 'https://h/x.git/': Connection refused", "network"),
+        ("something git never said", "other"),
+        ("", "other"),
+    ],
+)
+def test_git_text_maps_to_one_fixed_word(text, word):
+    assert store_git._failure_word(text) == word

@@ -124,6 +124,13 @@ def _history_message(args: argparse.Namespace, hook: bool) -> str | Callable[[in
     return lambda n: f"{label} {now:%Y-%m-%d %H:%M}: {n} files"
 
 
+def _print_commit_notes(held: list[str], pushed: list[str], failed: bool) -> None:
+    if pushed:
+        print("mem: history: pushed", file=sys.stderr)
+    for path in [] if failed else held:
+        print(f"held back: {path}", file=sys.stderr)
+
+
 def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: float) -> int:
     detached = hook and args.detached
     if detached:
@@ -140,8 +147,9 @@ def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: 
         return 0  # an automatic run holds the store: it commits its own work
     message = _history_message(args, hook)
     held: list[str] = []
+    pushed: list[str] = []
     commit, failed = common._commit_points(
-        store, message, quiet=hook, held=held
+        store, message, quiet=hook, held=held, pushed=pushed
     )  # the hook is silent; a failure is in the usage log
     if hook:
         common._log_hook({
@@ -153,8 +161,7 @@ def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: 
         })
         return 0
     print(commit or "nothing to commit")
-    for path in [] if failed else held:
-        print(f"held back: {path}", file=sys.stderr)
+    _print_commit_notes(held, pushed, failed)
     return 1 if failed else 0
 
 

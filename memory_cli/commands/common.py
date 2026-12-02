@@ -324,16 +324,30 @@ def _refuse_secret(texts: Sequence[str]) -> bool:
 _TEMPLATES = resources.TEMPLATES
 
 
+def _push_after(store: Path, pushed: list[str] | None, warn: Callable[[str], None]) -> None:
+    """Push a listed store whose branch is ahead; a failure is one word through `warn`, never a git failure."""
+    outcome = store_git.push_if_ahead(store)
+    if outcome == store_git.PUSHED:
+        if pushed is not None:
+            pushed.append(outcome)
+    elif outcome is not None:
+        warn(f"push {outcome}")
+
+
 def _commit_points(
     store: Path,
     message: str | Callable[[int], str],
     *,
     quiet: bool = False,
     held: list[str] | None = None,
+    pushed: list[str] | None = None,
 ) -> tuple[str | None, bool]:
     """Commit the store; (commit id or None, whether git failed). The failure is reported and logged.
 
-    `held` receives the paths this run held back, so a caller never reads an older run's list."""
+    `held` receives the paths this run held back, so a caller never reads an older run's list. A store listed in
+    the `push` config file is then pushed when its branch is ahead (also when there was nothing to commit): a
+    push that failed is one fixed word on stderr and in the usage log, never a failure of the commit; `pushed`
+    receives `pushed` after a push."""
     failed: list[str] = []
 
     def report(reason: str) -> None:
@@ -357,6 +371,7 @@ def _commit_points(
         validate=check_rules.invalid_changed(store),
         on_held=lambda paths: held.extend(paths) if held is not None else None,
     )
+    _push_after(store, pushed, warn)
     return commit, bool(failed)
 
 

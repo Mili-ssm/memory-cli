@@ -81,6 +81,15 @@ def cached_due_counts(
     return counts
 
 
+def _unpushed_line(store: Path) -> list[str]:
+    try:
+        pending = store_git.push_pending(store)
+    except Exception:
+        logger.debug("push marker check failed", exc_info=True)
+        return []
+    return ["History: commits not pushed since the last attempt: run mem history commit."] * pending
+
+
 def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -> list[str]:
     """Lines for notes held back from the last history commit and for notes past their review date; none at zero.
 
@@ -97,6 +106,7 @@ def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -
             f"History: {held} changed {'note' if held == 1 else 'notes'} held back from the last "
             "commit: run mem check."
         )
+    lines += _unpushed_line(store)
     try:
         retests, rereads = cached_due_counts(store, today, cache_dir)
     except Exception:
