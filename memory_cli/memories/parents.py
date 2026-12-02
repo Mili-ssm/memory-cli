@@ -89,7 +89,7 @@ def find_parents(cwd: Path, env: Mapping[str, str]) -> Parents:
             break
         mapped = _through_main_worktree(folder)
         # a linked worktree can map to the project itself, or to a main worktree outside home
-        if mapped in (project, *found) or home not in mapped.parents or not _usable_memory(mapped):
+        if mapped in {project, *found} or home not in mapped.parents or not _usable_memory(mapped):
             continue
         found.append(mapped)
         goes_on, message = _walks_up(mapped)
