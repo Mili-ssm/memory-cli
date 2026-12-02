@@ -961,15 +961,8 @@ def _search_load_memories(
     """The memories of this project and the global ones, then those of the other projects asked for."""
     own, global_ = common._memory_folders(args)
     parent_lists = common._parent_memories(args)
-    marked = {m.path.resolve(): m for p in parent_lists for m in p.memories}
     # a parent that was asked for by name prints once, as that project, with the marks of the parent
-    asked = [
-        (
-            f"project: {n}",
-            [marked.get(m.path.resolve(), m) for m in records.load_memories(f, "project")],
-        )
-        for n, f in others
-    ]
+    asked = [(f"project: {n}", common._named_memories(f)) for n, f in others]
     asked_paths = {m.path.resolve() for _, loaded in asked for m in loaded}
     parents = [
         (p.label, [m for m in p.memories if m.path.resolve() not in asked_paths])

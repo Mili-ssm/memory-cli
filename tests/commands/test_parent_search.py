@@ -259,6 +259,17 @@ def test_a_parent_asked_for_by_name_keeps_its_mark(world, capsys, monkeypatch):
     assert "from repository" in rows(out)[1]
 
 
+def test_a_parent_over_the_cap_asked_for_by_name_keeps_its_mark(world, capsys, monkeypatch):
+    register(world, monkeypatch, wsname=world.ws)
+    git(world.ws, "init", "-q")
+    git(world.ws, "add", f".memory/{world.near.handle}.md")
+    monkeypatch.setattr(parents_module, "MAX_PARENT_FILES", 0)
+    _, out, err = run(
+        capsys, "show", f"m:{world.near.handle}", f"m:{world.near.handle}", "--project", "wsname"
+    )
+    assert out.count("from repository") == EXPECTED_PARENTS and not err
+
+
 def test_no_git_above_means_no_mark(world, capsys):
     _, out, _ = run(capsys, "search", "--scope", "memories", "retries")
     assert "from repository" not in out

@@ -196,6 +196,15 @@ def _marked(folder: Path, memories: list[Memory]) -> list[Memory]:
     return mark_repository(memories, tracked_memories(folder, failed=None))
 
 
+def mark_if_parent(
+    memories: list[Memory], project: Path, cwd: Path, env: Mapping[str, str]
+) -> list[Memory]:
+    """The records of `project`, named by the caller, marked as in a parent list when it is a parent of the project
+    at `cwd`, loaded there or dropped over a limit: a tracked parent record shows its mark however it is asked for."""
+    folder = project.resolve()
+    return _marked(folder, memories) if folder in find_parents(cwd, env).paths else memories
+
+
 def load_parent_memories(
     cwd: Path, env: Mapping[str, str]
 ) -> tuple[list[ParentMemories], tuple[str, ...]]:

@@ -19,7 +19,7 @@ import yaml
 from memory_cli.core import config, jobs, resources, safe_io, store_git
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import records
-from memory_cli.memories.parents import load_parent_memories
+from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
 from memory_cli.syntheses import document
@@ -442,7 +442,7 @@ _LISTS_CACHE = "_memory_lists_cache"
 
 def _parent_memories(args: argparse.Namespace) -> list[ParentMemories]:
     """The parents' memories of the project here, nearest first; the resolver's messages and the lines about
-    dropped parents are printed on the first load. Memoized on `args` by `_memory_lists`, so once per call."""
+    dropped parents are printed on the first load. `_memory_lists` memoizes them on `args`."""
     try:
         loaded, messages = load_parent_memories(Path.cwd(), os.environ)
     except OSError:
@@ -474,13 +474,14 @@ def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memo
     return cached
 
 
-def _with_parent_marks(
-    args: argparse.Namespace, memories: list[records.Memory]
-) -> list[records.Memory]:
-    """`memories` of a project named by the caller, each replaced by its parent-marked copy when that project is also
-    a parent: a tracked parent record shows its mark however it was asked for (ADR 0047)."""
-    marked = {m.path.resolve(): m for p in _parent_memories(args) for m in p.memories}
-    return [marked.get(m.path.resolve(), m) for m in memories]
+def _named_memories(folder: Path | None) -> list[records.Memory]:
+    """The records of a project named by the caller; those of a parent keep the parent's marks (ADR 0047)."""
+    loaded = records.load_memories(folder, "project")
+    return (
+        mark_if_parent(loaded, folder.parent, Path.cwd(), os.environ)
+        if folder is not None and loaded
+        else loaded
+    )
 
 
 def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
@@ -489,13 +490,7 @@ def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.
     named = getattr(args, "project", None)
     if named:  # an explicit, read-only look at another project
         found = next(
-            (
-                m
-                for m in _with_parent_marks(
-                    args, records.load_memories(_named_folder(named), "project")
-                )
-                if m.handle == handle
-            ),
+            (m for m in _named_memories(_named_folder(named)) if m.handle == handle),
             None,
         )
         return ("project", found) if found else None
