@@ -22,6 +22,7 @@ from memory_cli.commands import common
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import model, records, rules
+from memory_cli.memories.parents import edge_entries
 from memory_cli.notes import index as index_files
 from memory_cli.notes import links as link_rules
 from memory_cli.notes import note as note_files
@@ -1266,6 +1267,8 @@ def _merge_session_changes(
 ) -> dict[str, Any]:
     """The `sources` of a merge, and the standing that goes with them when the kept record came from a session."""
     sources = records.normalized_sources([*keep.sources, *drop.sources])
+    if keep.origin == "transcript":  # the merged keys may be a project and one of its parents
+        sources = [*sources, *edge_entries(sources, os.environ)]
     changes: dict[str, Any] = {"sources": sources}
     if keep.origin == "transcript":
         after = dataclasses.replace(keep, sources=sources)

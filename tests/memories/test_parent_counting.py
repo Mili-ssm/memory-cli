@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from memory_cli import mem
 from memory_cli.memories import records
 from memory_cli.memories.parents import edge_entries
 
@@ -89,9 +90,30 @@ def test_the_sighting_entry_keeps_its_format_and_the_edge_is_no_sighting(tree):
     assert records.normalized_sources(m.sources) == m.sources
 
 
-def test_a_merge_keeps_the_edge(tree):
-    m = tree.write("P", "A")
-    assert tree.edge("A", "P") in records.normalized_sources([*m.sources, *m.sources])
+def test_a_merge_of_a_parent_and_a_child_record_counts_one_project(tree, monkeypatch):
+    keep = tree.write("P")
+    drop = records.write_memory(
+        tree.home / "mem-global",
+        "global",
+        kind="lesson",
+        claim="Retries must carry an idempotency key.",
+        body="",
+        today=TODAY,
+        origin="transcript",
+        reach="general",
+        weight="light",
+        sources=[f"session s9 project {tree.key('A')}"],
+    )
+    monkeypatch.setenv("MEM_MEMORIES", str(tree.home / "mem-global"))
+    argv = ["merge", f"m:{keep.handle}", f"m:{drop.handle}", "--global", "--force"]
+    assert mem.main(argv) == 0
+    merged = next(
+        m
+        for m in records.load_memories(tree.home / "mem-global", "global")
+        if m.handle == keep.handle
+    )
+    assert tree.edge("A", "P") in merged.sources
+    assert len(records.projects(merged)) == 1 and records.standing(merged) == "unconfirmed"
 
 
 def test_without_edges_nested_keys_count_two_as_before(tree):
