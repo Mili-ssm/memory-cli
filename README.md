@@ -55,6 +55,24 @@ first, up to but not including the home folder: a repository nested in another s
 on a parent. To opt out, put `parents = false` in the project's `.memory/workspace.toml`; a parent's own `parents = false` ends the
 walk there. A file that cannot be read fails closed. Session start does not load parents yet.
 
+## Push the history to a remote
+
+Off by default. The store's history stays local until you list the store: put its absolute path on its own line in
+`~/.config/agent-memory/push` (`$XDG_CONFIG_HOME/agent-memory/push`), and give its branch an upstream
+(`git push -u <remote> <branch>` once, by hand). After each commit point (`mem history commit`, the session-end hook, `mem curate --done`
+and the background passes) a branch that is ahead of its upstream is pushed, also when there was nothing to commit.
+
+- A line counts only if it is absolute and equals the store's resolved path, so a blank, relative or `~` line, a copy of the store
+  and a symlink that was re-pointed do not match. `MEM_SANDBOX=1` never pushes.
+- Check it: `mem history commit` prints `mem: history: pushed` on stderr after a push. A push that fails leaves the commit and the exit code
+  alone and prints one word (`rejected`, `timeout`, `auth`, `network`, `no-upstream`, `other`; also in the usage log, never git's text).
+  Until a commit point finds nothing left to push, session start shows `History: commits not pushed since the last attempt: run mem history commit.`
+  (after a push by hand, that command clears it).
+- It does not: force a push, fetch or merge (a remote that moved ahead rejects the push, and you reconcile by hand), prompt for a
+  password, run git hooks (no `pre-push` secret scan), or honour `GIT_SSH_COMMAND` (use `core.sshCommand`). A push takes 15 seconds at
+  most, so a commit can take that much longer without a network. A SIGKILL of `mem` can leave the push running. A mistyped path in the
+  file gives no signal. Notes and memories leave the machine at each commit point. A project's `.memory/` is outside the store and is not pushed.
+
 ## Use from a host plugin
 
 A plugin adapter starts the installed CLI and can pin what it needs:

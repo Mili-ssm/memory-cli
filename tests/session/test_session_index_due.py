@@ -1,11 +1,16 @@
 import datetime
 import json
+import os
+import time
 from pathlib import Path
 
+import pytest
 from memory_cli.commands import hooks
+from memory_cli.core import store_git
 from memory_cli.memories import records
 from memory_cli.notes import due
 from memory_cli.session import notices as session_notices
+from support.push import list_store
 
 TODAY = datetime.date(2026, 11, 23)
 HELD = "History: 1 changed note held back from the last commit: run mem check."
@@ -35,6 +40,34 @@ def test_index_reports_held_back(hub_root):
     assert "History: 2 changed notes held back from the last commit: run mem check." in index(
         hub_root
     )
+
+
+UNPUSHED = "History: commits not pushed since the last attempt: run mem history commit."
+
+
+def mark_unpushed(store: Path, age: float) -> None:
+    (store / ".git").mkdir(exist_ok=True)
+    marker = store / ".git" / store_git.PENDING_NAME
+    marker.write_text("", encoding="utf-8")
+    then = time.time() - age
+    os.utime(marker, (then, then))
+
+
+@pytest.mark.parametrize(
+    ("listed", "age", "shown"),
+    [(True, 120, True), (True, 30, False), (False, 120, False)],
+    ids=["listed and old", "listed and recent", "not listed"],
+)
+def test_index_reports_unpushed_commits_only_for_a_listed_store(hub_root, listed, age, shown):
+    if listed:
+        list_store(os.environ, str(hub_root.resolve()))
+    mark_unpushed(hub_root, age)
+    assert (UNPUSHED in index(hub_root).splitlines()) is shown
+
+
+def test_index_reports_nothing_unpushed_without_a_marker(hub_root):
+    list_store(os.environ, str(hub_root.resolve()))
+    assert UNPUSHED not in index(hub_root).splitlines()
 
 
 def test_index_reports_due_rereads(hub_root):
