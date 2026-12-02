@@ -387,6 +387,17 @@ def _overlap(claim: str, other: str) -> float:
     return max(records.containment(a, set(b)), records.containment(b, set(a)))
 
 
+def _echo_reason(item: dict, parents: Sequence[str]) -> str:
+    """A claim that a parent's claim contains or that contains it is what the session read there, not a finding.
+    The bar is STRONG, the one that makes two records duplicates; SAME_AS_MIN would drop a claim on the same topic."""
+    claim = item["claim"]
+    return (
+        "echo of a parent record"
+        if any(_overlap(claim, p) >= records.STRONG for p in parents)
+        else ""
+    )
+
+
 def _bodies(extract_text: str) -> list[tuple[str, str]]:
     bodies = []
     for line in extract_text.split("\n"):
@@ -433,10 +444,15 @@ def _kept_entry(item: dict) -> dict:
 
 
 def validate(
-    candidates: object, extract_text: str, recorded: Sequence[str], handles: Mapping[str, str] = {}
+    candidates: object,
+    extract_text: str,
+    recorded: Sequence[str],
+    handles: Mapping[str, str] = {},
+    parents: Sequence[str] = (),
 ) -> tuple[list[dict], list[dict]]:
     """Split candidates into kept and dropped ({"candidate", "reason"}). `handles` maps "m:<handle>" to the claim
-    of a memory of this project that a candidate may name in `same_as` as one more sighting."""
+    of a memory of this project that a candidate may name in `same_as` as one more sighting; `parents` are the
+    claims the parent folders hold, which no candidate may repeat (dropped, nothing counted)."""
     if not isinstance(candidates, list):
         return [], [{"candidate": candidates, "reason": "not a list"}]
     bodies = _bodies(extract_text)
@@ -448,7 +464,11 @@ def validate(
     for candidate in candidates:
         item = _link_identical(candidate, by_claim)
         over = len(kept) >= MAX_CANDIDATES
-        reason = "over the limit" if over else _reason(item, bodies, done, handles, sighted)
+        reason = (
+            "over the limit"
+            if over
+            else _reason(item, bodies, done, handles, sighted) or _echo_reason(item, parents)
+        )
         if reason:
             dropped.append({"candidate": item, "reason": reason})
             continue

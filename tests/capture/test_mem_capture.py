@@ -1180,3 +1180,125 @@ def test_capture_records_a_case_on_a_general_lesson(mem_world):
     [got] = records.load_memories(records.global_memories_root(os.environ), "global")
     assert records.cases(got)[-1].outcome == "worked"
     assert got.log == ["2026-11-20 session abc worked"] and "session abc" in " ".join(got.sources)
+
+
+# --- parents: a claim a folder above the project already holds is known, not a finding ---
+
+PARENT_ECHO = "Do not mock the database in this project's tests: a mock hid a broken migration."
+PARENT_PARAPHRASE = "Never mock the database in tests, because a mock hid a broken migration."
+PARENT_OTHER = "Pin the tool version in the lockfile before a release."
+
+
+@pytest.fixture
+def parented(mem_world):
+    """The world's project moved below a parent that holds a `.memory/` (both under HOME)."""
+    parent = mem_world.tmp / "home" / "ws"
+    mem_world.parent = parent
+    mem_world.project = parent / "project"
+    mem_world.project.mkdir(parents=True)
+    (mem_world.project / ".git").mkdir()
+    records.project_dir(parent).mkdir(mode=0o700)
+    return mem_world
+
+
+def parent_remember(w, claim):
+    done = mem_run(
+        "remember",
+        "--kind",
+        "lesson",
+        "--claim",
+        claim,
+        env={**os.environ, "MEM_PROJECT": str(w.parent)},
+        cwd=w.parent,
+    )
+    assert done.returncode == 0, done.stderr
+    return next(x for x in done.stdout.split() if x.startswith("m:")).strip(".,;:")
+
+
+def project_files(w):
+    return sorted(records.project_dir(w.project).glob("*.md"))
+
+
+def test_a_verbatim_echo_of_a_parent_claim_is_dropped_and_writes_nothing(parented):
+    parent_remember(parented, GOOD["claim"])
+    assert run(parented, "--write").returncode == 0
+    r = result(parented)
+    assert r["candidates"] == [] and r["written"] == []
+    assert r["dropped"][0]["reason"] == "echo of a parent record"
+    assert project_files(parented) == []
+
+
+def test_a_paraphrase_that_overlaps_a_parent_claim_is_dropped_and_counts_no_sighting(parented):
+    handle = parent_remember(parented, PARENT_PARAPHRASE)
+    parent_file = next(records.project_dir(parented.parent).glob("*.md"))
+    before = parent_file.read_bytes()
+    assert run(parented, "--write").returncode == 0
+    r = result(parented)
+    assert r["candidates"] == [] and r["written"] == []
+    assert r["dropped"][0]["reason"] == "echo of a parent record"
+    assert project_files(parented) == [] and parent_file.read_bytes() == before, handle
+
+
+def test_a_claim_on_another_topic_is_kept_beside_a_parent_claim(parented):
+    parent_remember(parented, PARENT_OTHER)
+    assert run(parented).returncode == 0
+    assert result(parented)["candidates"] == [GOOD]
+
+
+def test_parent_lines_carry_no_handle_and_come_after_the_others(parented):
+    parent_remember(parented, PARENT_OTHER)
+    remember(parented, claim="Always run the validator before a commit.")
+    lines = recorded_of(parented).splitlines()
+    assert lines[-1] == f"(parent)\t{PARENT_OTHER}"
+    assert lines[0].startswith("m:") and len(lines) == 2
+
+
+def test_a_parent_handle_as_same_as_is_refused(parented):
+    handle = parent_remember(parented, PARENT_OTHER)
+    parented.cands.write_text(json.dumps([{**GOOD, "same_as": handle}]))
+    assert run(parented, "--write").returncode == 0
+    r = result(parented)
+    assert r["candidates"] == [] and r["dropped"][0]["reason"] == "same_as"
+    assert project_files(parented) == []
+
+
+def test_without_parents_or_with_the_opt_out_the_recorded_lines_are_unchanged(parented):
+    remember(parented, claim="Always run the validator before a commit.")
+    base = recorded_of(parented)
+    parent_remember(parented, PARENT_OTHER)
+    assert recorded_of(parented) == base + f"(parent)\t{PARENT_OTHER}\n"
+    (records.project_dir(parented.project) / "workspace.toml").write_text("parents = false\n")
+    assert recorded_of(parented) == base
+    (records.project_dir(parented.project) / "workspace.toml").unlink()
+    assert recorded_of(parented, env={"MEM_SANDBOX": "1"}) == base
+    lone = parented.tmp / "home" / "lone"
+    (lone / ".git").mkdir(parents=True)
+    parented.project = lone
+    assert not recorded_of(parented)
+
+
+def test_a_retired_parent_record_is_not_listed(parented):
+    parent_remember(parented, PARENT_OTHER)
+    gone = parent_remember(parented, PARENT_ECHO)
+    done = mem_run(
+        "forget",
+        gone,
+        env={**os.environ, "MEM_PROJECT": str(parented.parent)},
+        cwd=parented.parent,
+    )
+    assert done.returncode == 0, done.stderr
+    text = recorded_of(parented)
+    assert PARENT_OTHER in text and PARENT_ECHO not in text
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root reads any file")
+def test_an_unreadable_parent_record_is_skipped_silently(parented):
+    parent_remember(parented, PARENT_OTHER)
+    file = next(records.project_dir(parented.parent).glob("*.md"))
+    file.chmod(0)
+    try:
+        assert run(parented).returncode == 0
+        assert not recorded_of(parented)
+        assert result(parented)["candidates"] == [GOOD]
+    finally:
+        file.chmod(0o600)

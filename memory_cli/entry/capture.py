@@ -42,6 +42,7 @@ from memory_cli.capture import state as cs
 from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
+from memory_cli.memories.parents import find_parents
 from memory_cli.synthesize import pipeline as sp
 
 LOCK_POLL_SECONDS = 5.0
@@ -76,11 +77,12 @@ SESSION_VARS = (
 )
 
 WORK_PLACEHOLDER = "{work}"
+PARENT_LINE = "(parent)\t"  # a recorded.txt line of a parent folder's claim: known, with no handle
 BRIEF = """You read the record of one coding session and find what a later session should not have to learn again.
 
 Files in {work}:
 - extract-1.txt, extract-2.txt, ...: the session in order, one event per line. Read every one of them before you write. OWNER is the human, OWNER ANSWER the human's answer to a question, AGENT the assistant, REPORT a message from a subagent or another agent (not the human), TOOL lines the assistant's tool calls, TOOL ERROR a call that failed, TOOL OK the same tool succeeding after an error. The bracket and the label at the start of a line are positions, not content.
-- recorded.txt: what the memory already holds, one per line. A line starting with m: is a memory of this project, with its handle; a line starting with g: is a general lesson recorded from other sessions, with its handle; a line starting with (general) holds in every project.
+- recorded.txt: what the memory already holds, one per line. A line starting with m: is a memory of this project, with its handle; a line starting with g: is a general lesson recorded from other sessions, with its handle; a line starting with (general) holds in every project; a line starting with (parent) is a claim that a folder above this project already holds, with no handle: it is already known, so do not list it again and never give it as same_as.
 - rules.txt: the standing instructions the owner already wrote for the agent.
 
 Write {work}/candidates.json: a JSON list of at most 5 objects, or [] when nothing qualifies. Most sessions hold one or two things worth keeping, many hold none; five is a ceiling, not a target. Order what you found by how much a later session would lose without it, and keep only the ones you would defend to the owner.
@@ -114,7 +116,7 @@ Each object has these keys:
 - "evidence": a passage copied character for character from inside one line of an extract file, without the bracket and label, 15 to 300 characters, that shows the signal. A paraphrase, or a passage that spans two lines, is rejected by a program.
 - "same_as": only when a line of recorded.txt starting with m: or g: already says this: its handle, exactly as written (for example "m:some-handle" or "g:some-handle"). Then this session is one more sighting of it; still give the other keys.
 
-Leave out: what a (general) line of recorded.txt or rules.txt already says; what the code, the git history or the project's documents already state; secrets, tokens, names of people or clients.
+Leave out: what a (general) or (parent) line of recorded.txt or rules.txt already says; what the code, the git history or the project's documents already state; secrets, tokens, names of people or clients.
 A candidate that states the same lesson as a line starting with m: or g: is not left out for that reason: give it, with "same_as" set to that handle.
 """
 
@@ -170,9 +172,24 @@ def _lapsed(m, today: datetime.date) -> bool:
     )
 
 
+def parent_claims(project: Path) -> list[str]:
+    """The live claims of the folders above `project` that hold a `.memory/`, nearest first. A parent is read
+    whatever its size or the time it takes: an echo recorded as new would count as independent evidence."""
+    env = {**os.environ, "MEM_PROJECT": str(project)}
+    today = datetime.date.today()
+    claims: list[str] = []
+    for parent in find_parents(project, env).paths:
+        for m in records.load_memories(records.project_dir(parent), "project"):
+            claim = _one_line(m.claim)
+            if claim and records.is_live(m, today):
+                claims.append(claim)
+    return claims
+
+
 def recorded_lines(project: Path) -> tuple[list[str], dict[str, str]]:
     r"""The lines of recorded.txt, and the claims by handle: the project's memories ("m:<handle>") and the global
-    records of origin transcript ("g:<handle>").
+    records of origin transcript ("g:<handle>"); the parents' claims follow as `(parent)\t<claim>`, with no
+    handle, because a parent record is never confirmed, merged or counted from the project.
 
     Project: live memories, and unconfirmed transcript memories lapsed for at most LAPSED_DAYS (a new sighting
     revives them); a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
@@ -190,6 +207,7 @@ def recorded_lines(project: Path) -> tuple[list[str], dict[str, str]]:
         claim = _one_line(m.claim)
         if claim:
             _global_line(m, claim, today, lines, handles)
+    lines.extend(f"{PARENT_LINE}{claim}" for claim in parent_claims(project))
     return lines, handles
 
 
@@ -583,7 +601,11 @@ def _in_work_folder(root: Path, trial: Trial, claude: str, text: str) -> int:
     if out["reason"]:
         return 1
     out["candidates"], out["dropped"] = capture.validate(
-        rows, text, [c.split("\t", 1)[1] for c in recorded], handles
+        rows,
+        text,
+        [c.split("\t", 1)[1] for c in recorded if not c.startswith(PARENT_LINE)],
+        handles,
+        [c.split("\t", 1)[1] for c in recorded if c.startswith(PARENT_LINE)],
     )
     if opts.write:
         out["written"] = apply_all(out["candidates"], trial.transcript, trial.project)
