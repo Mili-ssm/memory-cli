@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The usage log of `mem show` records the memories it opened (`memories`, as `mem search` does), not only notes. Local log only; older entries keep their shape.
+
 ## [0.2.1] - 2026-11-30
 
 - Faster session start and duplicate detection: an inverted index skips scoring the memory pairs that cannot reach the similarity floor (same output; the pair loop still counts every pair for the budget). Measured on a copy of a 1,132-note, 406-memory store: `session-index --hook` p50 264 to 198 ms.

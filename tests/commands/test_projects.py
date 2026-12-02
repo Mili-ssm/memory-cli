@@ -220,6 +220,8 @@ def test_show_and_memories_read_a_named_project_only_on_request(two, capsys):
     handle = records.load_memories(beta / ".memory", "project")[0].handle
     code, out, _ = run(capsys, "show", f"m:{handle}", "--project", "beta")
     assert code == 0 and "slow cooling ramp" in out
+    text = usage_log_path().read_text()
+    assert json.loads(text.splitlines()[-1])["memories"] == [] and handle not in text
     assert run(capsys, "show", f"m:{handle}")[0] == 1
     code, out, _ = run(capsys, "memories", "--project", "beta")
     assert code == 0 and "slow cooling ramp" in out and "cracks in alpha" not in out
