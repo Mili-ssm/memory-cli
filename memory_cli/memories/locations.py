@@ -44,6 +44,7 @@ def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
             ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
+            timeout=timeout,
             check=False,
         )
     except (OSError, ValueError, subprocess.SubprocessError):
