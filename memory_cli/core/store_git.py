@@ -519,10 +519,17 @@ def _kill_group(proc: subprocess.Popen[str]) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
 
 
+def _catchable_signals() -> list[signal.Signals]:
+    if threading.current_thread() is not threading.main_thread():
+        return []
+    wanted = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    return [signum for signum in wanted if signal.getsignal(signum) != signal.SIG_IGN]
+
+
 @contextlib.contextmanager
 def _group_dies_with_us(proc: subprocess.Popen[str]) -> Generator[None]:
-    """SIGTERM and SIGINT to `mem` kill the push's whole process group before they take effect; any other exit
-    leaves none running either. Handlers can only be set from the main thread."""
+    """SIGTERM, SIGINT and SIGHUP to `mem` kill the push's whole process group before they take effect (one that is
+    ignored stays ignored); any exit but SIGKILL leaves none running. Handlers can only be set from the main thread."""
     previous: dict[int, object] = {}
 
     def handler(signum: int, frame: object) -> None:
@@ -530,9 +537,8 @@ def _group_dies_with_us(proc: subprocess.Popen[str]) -> Generator[None]:
         signal.signal(signum, previous[signum])  # pyright: ignore[reportArgumentType]
         os.kill(os.getpid(), signum)
 
-    if threading.current_thread() is threading.main_thread():
-        for signum in (signal.SIGTERM, signal.SIGINT):
-            previous[signum] = signal.signal(signum, handler) or signal.SIG_DFL
+    for signum in _catchable_signals():
+        previous[signum] = signal.signal(signum, handler) or signal.SIG_DFL
     try:
         yield
     finally:
@@ -639,5 +645,7 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
     _mark_pending(store)
     result = _push_locked(store, target)
     if result == PUSHED:
-        _clear_pending(store)
+        after = _plan(store)
+        if after is not None and not after[1]:  # another session may have committed during the push
+            _clear_pending(store)
     return result

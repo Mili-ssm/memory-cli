@@ -268,6 +268,20 @@ def test_a_busy_push_lock_skips_the_push(store, remote, capsys):
     assert head(remote) != head(store) and pending(store)
 
 
+def test_a_commit_made_during_the_push_keeps_the_marker(store, remote, capsys, monkeypatch):
+    listed(store)
+    real = store_git._run_push
+
+    def push_then_another_commit(folder, target):
+        outcome = real(folder, target)
+        git(folder, "commit", "-q", "--allow-empty", "-m", "another session")
+        return outcome
+
+    monkeypatch.setattr(store_git, "_run_push", push_then_another_commit)
+    _, _, err = commit_by_hand(store, capsys)
+    assert "mem: history: pushed" in err and pending(store)
+
+
 HANG = """#!/bin/sh
 sleep 300 &
 echo $! > "{pidfile}"
@@ -318,7 +332,8 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
 
 
 @pytest.mark.slow
-def test_sigterm_to_mem_leaves_no_push_process(store, hanging_remote):
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_signal_to_mem_leaves_no_push_process(store, hanging_remote, signum):
     listed(store)
     edit(store)
     proc = subprocess.Popen(
@@ -331,8 +346,8 @@ def test_sigterm_to_mem_leaves_no_push_process(store, hanging_remote):
     try:
         assert wait_for(lambda: hanging_remote.exists() and hanging_remote.read_text().strip())
         child = int(hanging_remote.read_text(encoding="utf-8"))
-        proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=10) == -signal.SIGTERM
+        proc.send_signal(signum)
+        assert proc.wait(timeout=10) == -signum
         assert wait_for(lambda: not alive(child))
     finally:
         proc.kill()

@@ -66,7 +66,8 @@ and the background passes) a branch that is ahead of its upstream is pushed, als
   and a symlink that was re-pointed do not match. `MEM_SANDBOX=1` never pushes.
 - Check it: `mem history commit` prints `mem: history: pushed` on stderr after a push. A push that fails leaves the commit and the exit code
   alone and prints one word (`rejected`, `timeout`, `auth`, `network`, `no-upstream`, `other`; also in the usage log, never git's text).
-  Until the commits are pushed, session start shows `History: commits not pushed since the last attempt: run mem history commit.`
+  Until a commit point finds nothing left to push, session start shows `History: commits not pushed since the last attempt: run mem history commit.`
+  (after a push by hand, that command clears it).
 - It does not: force a push, fetch or merge (a remote that moved ahead rejects the push, and you reconcile by hand), prompt for a
   password, run git hooks (no `pre-push` secret scan), or honour `GIT_SSH_COMMAND` (use `core.sshCommand`). A push takes 15 seconds at
   most, so a commit can take that much longer without a network. A SIGKILL of `mem` can leave the push running. A mistyped path in the
