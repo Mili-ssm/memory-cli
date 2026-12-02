@@ -960,12 +960,20 @@ def _search_load_memories(
 ) -> tuple[list[tuple[str, list[records.Memory]]], list[tuple[str, list[records.Memory]]]]:
     """The memories of this project and the global ones, then those of the other projects asked for."""
     own, global_ = common._memory_folders(args)
-    asked = [(f"project: {n}", records.load_memories(f, "project")) for n, f in others]
-    # a parent that was asked for by name prints once, as that project
+    parent_lists = common._parent_memories(args)
+    marked = {m.path.resolve(): m for p in parent_lists for m in p.memories}
+    # a parent that was asked for by name prints once, as that project, with the marks of the parent
+    asked = [
+        (
+            f"project: {n}",
+            [marked.get(m.path.resolve(), m) for m in records.load_memories(f, "project")],
+        )
+        for n, f in others
+    ]
     asked_paths = {m.path.resolve() for _, loaded in asked for m in loaded}
     parents = [
         (p.label, [m for m in p.memories if m.path.resolve() not in asked_paths])
-        for p in common._parent_memories(args)
+        for p in parent_lists
     ]
     scoped = [
         (own[0], records.load_memories(own[1], "project")),

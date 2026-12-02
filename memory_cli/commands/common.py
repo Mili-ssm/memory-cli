@@ -474,6 +474,15 @@ def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memo
     return cached
 
 
+def _with_parent_marks(
+    args: argparse.Namespace, memories: list[records.Memory]
+) -> list[records.Memory]:
+    """`memories` of a project named by the caller, each replaced by its parent-marked copy when that project is also
+    a parent: a tracked parent record shows its mark however it was asked for (ADR 0047)."""
+    marked = {m.path.resolve(): m for p in _parent_memories(args) for m in p.memories}
+    return [marked.get(m.path.resolve(), m) for m in memories]
+
+
 def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
     """An exact handle and the list it was found in (`project`, `parent: <folder>` or `global`): the project
     scope wins, then the parents nearest first, then the global one. `--project` looks at that project only."""
@@ -482,7 +491,9 @@ def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.
         found = next(
             (
                 m
-                for m in records.load_memories(_named_folder(named), "project")
+                for m in _with_parent_marks(
+                    args, records.load_memories(_named_folder(named), "project")
+                )
                 if m.handle == handle
             ),
             None,

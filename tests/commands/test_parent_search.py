@@ -249,6 +249,16 @@ def test_a_record_git_tracks_in_a_parent_is_marked_everywhere(world, capsys):
     assert "from repository" not in out
 
 
+def test_a_parent_asked_for_by_name_keeps_its_mark(world, capsys, monkeypatch):
+    register(world, monkeypatch, wsname=world.ws)
+    git(world.ws, "init", "-q")
+    git(world.ws, "add", f".memory/{world.near.handle}.md")
+    _, out, _ = run(capsys, "search", "--scope", "memories", "--project", "wsname", "retries")
+    assert out.count(f"m:{world.near.handle}\t") == 1 and "from repository" in out
+    _, out, _ = run(capsys, "show", f"m:{world.near.handle}", "--project", "wsname")
+    assert "from repository" in rows(out)[1]
+
+
 def test_no_git_above_means_no_mark(world, capsys):
     _, out, _ = run(capsys, "search", "--scope", "memories", "retries")
     assert "from repository" not in out
