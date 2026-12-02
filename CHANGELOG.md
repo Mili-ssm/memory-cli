@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- A write command (`confirm`, `observe`, `refute`, `forget`, `triage`, `supersede`, `merge`, `distinct`, `restore`, `promote`, `memory edit`, `rules --read`, `curate apply`) given a handle that exists only in a parent folder now stops with `mem: m:<handle> belongs to the parent <folder>: change it from there` and exit 2, instead of "no memory named"; a global record the parent also holds needs `--global`. Nothing changes without parents or with `parents = false`.
 - `mem-capture` no longer records as new a claim that a parent folder's `.memory/` already holds (a session that read it there would count as independent evidence): the model sees the parents' live claims as `(parent)` lines without a handle, and a candidate that contains or is contained by one (at least 60% of the terms) is dropped with the reason `echo of a parent record`. Nothing changes without parents, in a sandbox or with `parents = false`.
 - A project and the project above it (a parent folder with its own `.memory/`) now count as one when a general lesson needs two projects to be established; siblings still count as two. The engine records the relation as an extra `project <child> under <parent>` source entry; older engines ignore it, and the session entries keep their format.
 - The usage log of `mem show` records the memories it opened (`memories`, as `mem search` does), not only notes. Local log only; older entries keep their shape.

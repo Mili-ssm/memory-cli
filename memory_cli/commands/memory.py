@@ -22,7 +22,7 @@ from memory_cli.commands import common
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import model, records, rules
-from memory_cli.memories.parents import edge_entries
+from memory_cli.memories.parents import edge_entries, find_parents
 from memory_cli.notes import index as index_files
 from memory_cli.notes import links as link_rules
 from memory_cli.notes import note as note_files
@@ -486,6 +486,36 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     }
 
 
+def _parent_holding(handle: str) -> str | None:
+    """The folder name of the nearest parent whose memories hold `handle`, for a refusal; nothing is written."""
+    name = handle.removeprefix("m:")
+    for parent in find_parents(Path.cwd(), os.environ).paths:
+        if any(
+            m.handle == name for m in records.load_memories(records.project_dir(parent), "project")
+        ):
+            return parent.name
+    return None
+
+
+def _parent_refused(
+    loaded: dict[str, dict[str, records.Memory]], is_global: bool, handles: Sequence[str]
+) -> bool:
+    """True, after a message on stderr, when a write names a handle that sits in a parent folder: a child never
+    changes a parent. The project's own handle wins over the parent's; the global one needs --global."""
+    for handle in handles:
+        name = handle.removeprefix("m:")
+        if name in loaded["project" if not is_global else "global"]:
+            continue
+        owner = _parent_holding(handle)
+        if owner is not None:
+            print(
+                f"mem: m:{name} belongs to the parent {owner}: change it from there",
+                file=sys.stderr,
+            )
+            return True
+    return False
+
+
 def _memory_missing(
     loaded: dict[str, dict[str, records.Memory]], order: Sequence[str], handles: Sequence[str]
 ) -> str | None:
@@ -537,6 +567,8 @@ def _memory_of(args: argparse.Namespace, handles: Sequence[str]) -> list[records
     one that holds all of them, and handles that exist only in different scopes are refused."""
     loaded = _memory_scopes(args)
     order = ("global",) if args.is_global else ("project", "global")
+    if _parent_refused(loaded, args.is_global, handles):
+        return None
     found = _memory_pick(loaded, order, handles)
     if found is None or _memory_refused(found, common._optional_store(args)):
         return None
@@ -1851,6 +1883,13 @@ def _rules_read_targets(
         hit = next(
             (m for m in pool if m.handle == name), None
         )  # project first: the order of the scopes
+        owner = None if hit is not None and hit.scope == "project" else _parent_holding(name)
+        if owner is not None:
+            print(
+                f"mem: m:{name} belongs to the parent {owner}: change it from there",
+                file=sys.stderr,
+            )
+            return None
         if hit is None:
             print(f"mem: no live memory named {raw}", file=sys.stderr)
             return None
