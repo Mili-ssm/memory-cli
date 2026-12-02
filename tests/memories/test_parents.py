@@ -1,6 +1,7 @@
 """Parents of a project: the folders above it that hold a `.memory/`, nearest first (workspaces design, § Resolution)."""
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -108,6 +109,28 @@ def test_linked_worktree_ancestor_maps_to_its_main_worktree_and_dedupes(home, en
     assert found(project, env) == [main]
     # the main worktree is also an ancestor by position: still one entry
     assert found(repo(home / "main" / "q"), env) == [main]
+
+
+def test_an_ancestor_that_is_a_worktree_of_the_project_is_not_its_parent(home, env):
+    main = memory(repo(home / "m"))
+    git(main, "worktree", "add", "-q", str(home / "wt"))
+    moved = Path(shutil.move(main, home / "wt" / "main"))
+    git(moved, "worktree", "repair", str(home / "wt"))
+    assert found(moved, env) == []
+
+
+def test_an_ancestor_whose_main_worktree_is_outside_home_is_skipped(tmp_path, home, env):
+    main = memory(repo(tmp_path / "outside"))
+    git(main, "worktree", "add", "-q", str(home / "wt"))
+    assert found(repo(home / "wt" / "p"), env) == []
+
+
+def test_home_given_through_a_link_is_the_same_boundary(tmp_path, home, env):
+    memory(home)
+    outer = memory(repo(home / "outer"))
+    link = tmp_path / "link"
+    link.symlink_to(home)
+    assert found(repo(home / "outer" / "p"), {"HOME": str(link)}) == [outer]
 
 
 def test_submodule_is_its_own_project_with_the_superproject_as_parent(home, env):
