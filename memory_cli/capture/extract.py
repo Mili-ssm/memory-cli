@@ -61,6 +61,9 @@ def outcome(signal: str) -> str:
 
 REACHES = records.REACHES
 FORMS: tuple[str, ...] = ("suggestion", "recommendation")
+ECHO_LONG_PARENT_TERMS = (
+    10  # a parent claim this long, found inside a new claim, makes that claim an echo
+)
 SAME_AS_MIN = 0.3  # the larger share of one claim's terms found in the other, in either direction
 KINDS: tuple[str, ...] = ("lesson", "pitfall", "decision")
 EXTRACT_LIMIT = 80_000
@@ -387,6 +390,26 @@ def _overlap(claim: str, other: str) -> float:
     return max(records.containment(a, set(b)), records.containment(b, set(a)))
 
 
+def _terms(text: str) -> set[str]:
+    """The distinct terms `records.containment` counts: no all-digit token, no stop word."""
+    return {t for t in records.tokenize(text) if not t.isdigit()} - records.STOPWORDS
+
+
+def _echo_reason(item: dict, parents: Sequence[str]) -> str:
+    """A claim a parent's claim contains, or one that contains a LONG parent claim, is what the session read there,
+    not a finding. The bar is STRONG, the one that makes two records duplicates; SAME_AS_MIN would drop a claim on the
+    same topic. A short parent claim inside a longer new finding is no echo: the finding adds to it."""
+    claim = _terms(item["claim"])
+    for parent in parents:
+        terms = _terms(parent)
+        if records.containment(claim, terms) >= records.STRONG or (
+            len(terms) >= ECHO_LONG_PARENT_TERMS
+            and records.containment(terms, claim) >= records.STRONG
+        ):
+            return "echo of a parent record"
+    return ""
+
+
 def _bodies(extract_text: str) -> list[tuple[str, str]]:
     bodies = []
     for line in extract_text.split("\n"):
@@ -433,10 +456,15 @@ def _kept_entry(item: dict) -> dict:
 
 
 def validate(
-    candidates: object, extract_text: str, recorded: Sequence[str], handles: Mapping[str, str] = {}
+    candidates: object,
+    extract_text: str,
+    recorded: Sequence[str],
+    handles: Mapping[str, str] = {},
+    parents: Sequence[str] = (),
 ) -> tuple[list[dict], list[dict]]:
     """Split candidates into kept and dropped ({"candidate", "reason"}). `handles` maps "m:<handle>" to the claim
-    of a memory of this project that a candidate may name in `same_as` as one more sighting."""
+    of a memory of this project that a candidate may name in `same_as` as one more sighting; `parents` are the
+    claims the parent folders hold, which no candidate may repeat (dropped, nothing counted)."""
     if not isinstance(candidates, list):
         return [], [{"candidate": candidates, "reason": "not a list"}]
     bodies = _bodies(extract_text)
@@ -448,7 +476,11 @@ def validate(
     for candidate in candidates:
         item = _link_identical(candidate, by_claim)
         over = len(kept) >= MAX_CANDIDATES
-        reason = "over the limit" if over else _reason(item, bodies, done, handles, sighted)
+        reason = (
+            "over the limit"
+            if over
+            else _reason(item, bodies, done, handles, sighted) or _echo_reason(item, parents)
+        )
         if reason:
             dropped.append({"candidate": item, "reason": reason})
             continue

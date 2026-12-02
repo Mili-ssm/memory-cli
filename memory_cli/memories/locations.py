@@ -38,15 +38,16 @@ def _git_common_dir(cwd: Path) -> Path | None:
     return Path(line)
 
 
-def _main_worktree(cwd: Path) -> Path | None:
+def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
+            timeout=timeout,
             check=False,
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
         return None
@@ -56,29 +57,30 @@ def _main_worktree(cwd: Path) -> Path | None:
             # A submodule lists its git directory (under .git/modules), not its folder: ask for the folder.
             if (first / ".git").exists():
                 return first
-            return _toplevel(cwd)
+            return _toplevel(cwd, timeout)
     return None
 
 
-def _toplevel(cwd: Path) -> Path | None:
+def _toplevel(cwd: Path, timeout: float | None = None) -> Path | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            timeout=timeout,
             check=False,
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     line = out.stdout.strip()
     return Path(line) if out.returncode == 0 and line else None
 
 
-def project_root(cwd: Path, env: Mapping[str, str]) -> Path | None:
+def project_root(cwd: Path, env: Mapping[str, str], timeout: float | None = None) -> Path | None:
     override = env.get("MEM_PROJECT")
     if override:
         return Path(override).expanduser().resolve()
-    return _main_worktree(cwd)
+    return _main_worktree(cwd, timeout)
 
 
 def project_dir(project: Path) -> Path:
@@ -214,9 +216,12 @@ def under_temp(path: Path) -> bool:
     return any(resolved == r or r in resolved.parents for r in roots)
 
 
-def tracked_memories(project: Path) -> frozenset[str] | None:
+def tracked_memories(
+    project: Path, failed: frozenset[str] | None = frozenset()
+) -> frozenset[str] | None:
     """Handles of the `.memory/*.md` files git tracks in `project`; None when `.memory` holds its own `.git` or is
-    listed as a gitlink (every handle counts as tracked); empty when git is missing, fails or times out."""
+    listed as a gitlink (every handle counts as tracked); `failed` (empty by default) when git is missing, fails or
+    times out: a caller that must not fail open passes None."""
     folder = project / PROJECT_DIR
     try:
         if (folder / ".git").exists():
@@ -237,9 +242,9 @@ def tracked_memories(project: Path) -> frozenset[str] | None:
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return frozenset()
+        return failed
     if run.returncode != 0:
-        return frozenset()
+        return failed
     names = [Path(n.decode("utf-8", "replace")) for n in run.stdout.split(b"\0") if n]
     if any(n.as_posix() == PROJECT_DIR for n in names):  # a gitlink lists as the folder itself
         return None

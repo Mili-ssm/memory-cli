@@ -497,13 +497,18 @@ def cmd_topics(args: argparse.Namespace) -> int:
     return 0
 
 
+FROM_REPOSITORY = (
+    "from repository"  # git tracks the record in a parent folder: its author is not the reader
+)
+
+
 def _memory_line(m: records.Memory, today: datetime.date) -> str:
     dead = common._memory_status(m, today)
     created = m.created.isoformat() if m.created else "undated"
     claim = " ".join(m.claim.split())  # a hand-edited tab or newline must not add a column
     return (
         f"m:{m.handle}\t[memory: {m.kind}, observed {m.observed}, {created}{common._unconfirmed(m)}"
-        f"{', ' + dead if dead else ''}]\t{claim}"
+        f"{', ' + dead if dead else ''}{', ' + FROM_REPOSITORY if m.from_repository else ''}]\t{claim}"
     )
 
 
@@ -513,6 +518,8 @@ def _memory_facts(m: records.Memory) -> str:
         facts += f" \u00b7 valid until {m.valid_until.isoformat()}"
     if m.context:
         facts += f" \u00b7 context: {m.context}"
+    if m.from_repository:
+        facts += f" \u00b7 {FROM_REPOSITORY}"
     return facts
 
 
@@ -547,8 +554,8 @@ def _memory_claim_lines(m: records.Memory, sections: list[str] | None) -> list[s
     return out
 
 
-def _memory_block(m: records.Memory, sections: list[str] | None) -> str:
-    out = [f"== m:{m.handle} ({m.scope})", _memory_facts(m), *_memory_source_lines(m)]
+def _memory_block(m: records.Memory, sections: list[str] | None, label: str | None = None) -> str:
+    out = [f"== m:{m.handle} ({label or m.scope})", _memory_facts(m), *_memory_source_lines(m)]
     found = records.tallies(m)
     ends = [t.since for t in found[1:]] + [datetime.date.today()]
     out += [common._tally_line(t, end) for t, end in zip(found, ends, strict=False)]
@@ -683,14 +690,15 @@ def _show_project_handle(args: argparse.Namespace, arg: str) -> _ShowPart | None
 
 
 def _show_memory_handle(args: argparse.Namespace, arg: str) -> _ShowPart:
-    found = common._find_memory(args, arg.removeprefix("m:"))
-    if found is None:
+    located = common._locate_memory(args, arg.removeprefix("m:"))
+    if located is None:
         print(f"mem: no memory {arg}", file=sys.stderr)
         return _ShowPart([f"== {arg}\n(not found)"], [], ok=False)
+    label, found = located
     if found.error is not None:
         print(f"mem: skipped {found.path}: {found.error}", file=sys.stderr)
         return _ShowPart([], [], ok=False)
-    block = _memory_block(found, args.section)
+    block = _memory_block(found, args.section, label if label.startswith("parent:") else None)
     # another project's handle is not logged, as in search: it could name a different memory here
     opened = [] if args.project else [f"m:{found.handle}"]
     return _ShowPart([block], [], ok=True, memories=opened)
@@ -900,7 +908,7 @@ class _QueryHits:
 
     result: list[tuple[note_files.Note, float]]
     linked: list[tuple[note_files.Note, float]]
-    printed: list[str]
+    printed: list[tuple[str, str]]  # (handle, scope kind: project, parent or global)
     sections: list[tuple[document.Synthesis, document.Section]]
 
 
@@ -951,18 +959,29 @@ def _search_load_memories(
     args: argparse.Namespace, others: list[tuple[str, Path]]
 ) -> tuple[list[tuple[str, list[records.Memory]]], list[tuple[str, list[records.Memory]]]]:
     """The memories of this project and the global ones, then those of the other projects asked for."""
+    own, global_ = common._memory_folders(args)
+    parent_lists = common._parent_memories(args)
+    # a parent that was asked for by name prints once, as that project, with the marks of the parent
+    asked = [(f"project: {n}", common._named_memories(f)) for n, f in others]
+    asked_paths = {m.path.resolve() for _, loaded in asked for m in loaded}
+    parents = [
+        (p.label, [m for m in p.memories if m.path.resolve() not in asked_paths])
+        for p in parent_lists
+    ]
+    scoped = [
+        (own[0], records.load_memories(own[1], "project")),
+        *parents,
+        (global_[0], records.load_memories(global_[1], "global")),
+        *asked,
+    ]
     memories: list[tuple[str, list[records.Memory]]] = []
     other_memories: list[tuple[str, list[records.Memory]]] = []
-    for scope, folder in [
-        *common._memory_folders(args),
-        *((f"project: {n}", f) for n, f in others),
-    ]:
-        loaded = records.load_memories(folder, scope.split(":")[0])
-        for m in loaded:
+    for scope, found in scoped:
+        for m in found:
             if m.error is not None:
                 print(f"mem: skipped {m.path}: {m.error}", file=sys.stderr)
-        loaded = [m for m in loaded if not records.quarantined(m)]
-        (other_memories if ":" in scope else memories).append((scope, loaded))
+        kept = [m for m in found if not records.quarantined(m)]
+        (other_memories if scope.startswith("project:") else memories).append((scope, kept))
     return memories, other_memories
 
 
@@ -1012,16 +1031,26 @@ def _search_context(
 
 def _search_print_memory_hits(ctx: _SearchContext, scope: str, hits: list[records.Memory]) -> None:
     if ctx.args.detail == "paths":
-        print("\n".join(f"m:{m.handle}" for m in hits))
+        print(
+            "\n".join(
+                f"m:{m.handle}\t{FROM_REPOSITORY}" if m.from_repository else f"m:{m.handle}"
+                for m in hits
+            )
+        )
     else:
         print(f"-- memories ({scope}) --")
         print("\n".join(_memory_line(m, ctx.today) for m in hits))
 
 
-def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[str], bool]:
-    """Print the memories matching `query`: their handles (this project and global), and whether any
-    came from another project."""
-    printed: list[str] = []
+def _scope_kind(scope: str) -> str:
+    """`project`, `parent` or `global` for a printed scope label: never a folder name, the usage log names none."""
+    return "parent" if scope.startswith("parent:") else "global" if scope == "global" else "project"
+
+
+def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str, str]], bool]:
+    """Print the memories matching `query`: their handles with the kind of scope (this project, its parents and
+    global), and whether any came from another project."""
+    printed: list[tuple[str, str]] = []
     from_others = False
     for scope, loaded in [*ctx.memories, *ctx.other_memories]:
         hits = records.match_memories(
@@ -1035,10 +1064,10 @@ def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[str], boo
         if not hits:
             continue
         _search_print_memory_hits(ctx, scope, hits)
-        if ":" in scope:
+        if scope.startswith("project:"):
             from_others = True
         else:
-            printed += [f"m:{m.handle}" for m in hits]
+            printed += [(f"m:{m.handle}", _scope_kind(scope)) for m in hits]
     return printed, from_others
 
 
@@ -1067,7 +1096,8 @@ def _search_log(ctx: _SearchContext, query: str, hits: _QueryHits) -> None:
     args = ctx.args
     extra = {"links": True, "linked": [note.rel for note, _ in hits.linked]} if args.links else {}
     if hits.printed:
-        extra["memories"] = hits.printed
+        extra["memories"] = [handle for handle, _ in hits.printed]
+        extra["scopes"] = [kind for _, kind in hits.printed]
     if args.project or args.all_projects:
         extra["projects"] = len(ctx.other_memories)
     if hits.sections:
@@ -1083,6 +1113,7 @@ def _search_log(ctx: _SearchContext, query: str, hits: _QueryHits) -> None:
             "detail": args.detail,
             "filters": ctx.filters,
             "results": [note.rel for note, _ in hits.result],
+            "parents": sum(kind == "parent" for _, kind in hits.printed),
             **extra,
         },
     )

@@ -8,8 +8,7 @@ settle, capture, corroborate, integrate, research and synthesize it. It is the e
 
 ## Status
 
-Alpha (`0.1.0`), on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory plugin still bundles its own frozen copy of
-this engine until it switches to this package.
+Alpha, on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory plugin (0.24.0 and later) requires this package.
 
 ## Requirements
 
@@ -48,6 +47,13 @@ uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 | `mem-synthesize` | write syntheses for topics that have none, quietly, one headless session per step |
 
 `<command> --help` lists the options. The background commands run a headless `claude` or `codex` session (`--runner`).
+
+## Memories of parent folders
+
+A project is the git root (or `MEM_PROJECT`). `mem search` and `mem show` also read the `.memory/` of the folders above it, nearest
+first, up to but not including the home folder: a repository nested in another sees the outer one's memories. Writing is never done
+on a parent. To opt out, put `parents = false` in the project's `.memory/workspace.toml`; a parent's own `parents = false` ends the
+walk there. A file that cannot be read fails closed. Session start does not load parents yet.
 
 ## Use from a host plugin
 

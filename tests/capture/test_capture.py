@@ -276,6 +276,36 @@ def test_validate_drops_a_recorded_claim_and_extra_keys():
     assert kept == [GOOD]
 
 
+SHORT_PARENT = "Pin the tool version in the lockfile before a release."
+LONG_PARENT = (
+    "Run the validator before every commit, because a stale generated file broke the "
+    "release pipeline twice in this project."
+)
+
+
+def echo_reasons(claim, parent):
+    kept, dropped = capture_extract.validate([{**GOOD, "claim": claim}], EXTRACT, [], {}, [parent])
+    return [d["reason"] for d in dropped], len(kept)
+
+
+def test_a_claim_inside_a_parent_claim_is_an_echo():
+    claim = "Run the validator before every commit in this project, a stale generated file broke it"
+    assert echo_reasons(claim, LONG_PARENT + " Also tag it.") == (["echo of a parent record"], 0)
+
+
+def test_a_new_finding_that_contains_a_short_parent_claim_is_kept():
+    claim = (
+        "In one session, pinning the tool version was skipped before a release, so the build "
+        "broke; consider a release check."
+    )
+    assert echo_reasons(claim, SHORT_PARENT) == ([], 1)
+
+
+def test_a_claim_that_contains_a_long_parent_claim_is_an_echo():
+    claim = f"In one session: {LONG_PARENT} Consider doing it in a hook too."
+    assert echo_reasons(claim, LONG_PARENT) == (["echo of a parent record"], 0)
+
+
 def test_validate_caps_the_kept_and_rejects_a_non_list():
     many = [{**GOOD, "claim": GOOD["claim"] + f" ({i})"} for i in range(7)]
     kept, dropped = capture_extract.validate(many, EXTRACT, [])

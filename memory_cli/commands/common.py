@@ -19,6 +19,7 @@ import yaml
 from memory_cli.core import config, jobs, resources, safe_io, store_git
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import records
+from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
 from memory_cli.syntheses import document
@@ -27,6 +28,8 @@ from memory_cli.syntheses import project as project_syntheses
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable, Mapping, Sequence
+
+    from memory_cli.memories.parents import ParentMemories
 
 
 logger = logging.getLogger(__name__)
@@ -434,28 +437,77 @@ def _tally_line(tally: records.Tally, until: datetime.date) -> str:
     )
 
 
-def _find_memory(args: argparse.Namespace, handle: str) -> records.Memory | None:
-    """An exact handle: the project scope wins over the global one."""
+_LISTS_CACHE = "_memory_lists_cache"
+
+
+def _parent_memories(args: argparse.Namespace) -> list[ParentMemories]:
+    """The parents' memories of the project here, nearest first; the resolver's messages and the lines about
+    dropped parents are printed on the first load. `_memory_lists` memoizes them on `args`."""
+    try:
+        loaded, messages = load_parent_memories(Path.cwd(), os.environ)
+    except OSError:
+        loaded, messages = [], ()
+    for message in messages:
+        print(f"mem: {message}", file=sys.stderr)
+    return loaded
+
+
+def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memory]]]:
+    """Own project, parents (nearest first, labelled `parent: <folder>`), global: each loaded once per call."""
+    cached = getattr(args, _LISTS_CACHE, None)
+    if cached is None:
+        project = records.project_root(Path.cwd(), os.environ)
+        cached = [
+            (
+                "project",
+                records.load_memories(records.project_dir(project) if project else None, "project"),
+            ),
+            *((p.label, p.memories) for p in _parent_memories(args)),
+            (
+                "global",
+                records.load_memories(
+                    records.memories_root(os.environ, _optional_store(args)), "global"
+                ),
+            ),
+        ]
+        setattr(args, _LISTS_CACHE, cached)
+    return cached
+
+
+def _named_memories(folder: Path | None) -> list[records.Memory]:
+    """The records of a project named by the caller; those of a parent keep the parent's marks (ADR 0047)."""
+    loaded = records.load_memories(folder, "project")
+    return (
+        mark_if_parent(loaded, folder.parent, Path.cwd(), os.environ)
+        if folder is not None and loaded
+        else loaded
+    )
+
+
+def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
+    """An exact handle and the list it was found in (`project`, `parent: <folder>` or `global`): the project
+    scope wins, then the parents nearest first, then the global one. `--project` looks at that project only."""
     named = getattr(args, "project", None)
     if named:  # an explicit, read-only look at another project
-        return next(
-            (
-                m
-                for m in records.load_memories(_named_folder(named), "project")
-                if m.handle == handle
-            ),
+        found = next(
+            (m for m in _named_memories(_named_folder(named)) if m.handle == handle),
             None,
         )
-    project = records.project_root(Path.cwd(), os.environ)
-    folders = [
-        ("project", records.project_dir(project) if project else None),
-        ("global", records.memories_root(os.environ, _optional_store(args))),
-    ]
-    for scope, folder in folders:
-        for m in records.load_memories(folder, scope):
-            if m.handle == handle:
-                return m
-    return None
+        return ("project", found) if found else None
+    return next(
+        (
+            (label, m)
+            for label, memories in _memory_lists(args)
+            for m in memories
+            if m.handle == handle
+        ),
+        None,
+    )
+
+
+def _find_memory(args: argparse.Namespace, handle: str) -> records.Memory | None:
+    located = _locate_memory(args, handle)
+    return located[1] if located else None
 
 
 class NewNoteError(Exception):

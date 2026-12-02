@@ -215,6 +215,16 @@ def test_the_usage_log_counts_projects_and_never_names_them(two, hub_root, capsy
     assert "projects" not in json.loads(usage_log_path().read_text().splitlines()[-1])
 
 
+def test_a_search_log_holds_no_handle_of_another_project(two, hub_root, capsys):
+    _, beta = two
+    theirs = records.load_memories(beta / ".memory", "project")[0].handle
+    run(capsys, "--root", str(hub_root), "search", "pottery glaze", "--project", "beta")
+    entry = json.loads(usage_log_path().read_text().splitlines()[-1])
+    assert theirs not in usage_log_path().read_text()
+    assert len(entry["memories"]) == len(entry["scopes"]) and entry["parents"] == 0
+    assert set(entry["scopes"]) <= {"project", "global"}
+
+
 def test_show_and_memories_read_a_named_project_only_on_request(two, capsys):
     _, beta = two
     handle = records.load_memories(beta / ".memory", "project")[0].handle

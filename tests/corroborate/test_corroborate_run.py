@@ -83,6 +83,24 @@ def test_two_projects_make_one_established_global_record(w):
     assert calls(w) == CALLS_PER_PASS
 
 
+def test_a_parent_and_its_child_do_not_make_an_established_global_record(w):
+    home = w.tmp / "home"
+    w.pa, w.pb = home / "ws", home / "ws" / "child"
+    for p in (w.pa, w.pb):
+        records.project_dir(p).mkdir(parents=True)
+    (w.data / "projects.json").write_text(
+        json.dumps({p.name: {"path": str(p), "seen": TODAY.isoformat()} for p in (w.pa, w.pb)})
+    )
+    a, b = two_projects(w)
+    model(w, [group(a, b)])
+    done = run_main(w)
+    assert done.returncode == 0, done.stderr
+    (g,) = globals_(w)
+    key_a, key_b = records.project_key(w.pa), records.project_key(w.pb)
+    assert f"project {key_b} under {key_a}" in g.sources
+    assert len(records.projects(g)) == 1 and records.standing(g) == "unconfirmed"
+
+
 def test_one_project_makes_a_quarantined_record(w):
     lesson(w, w.pa, BRIEF, ("s1",))
     a = ident(w, "Brief the subagent")
