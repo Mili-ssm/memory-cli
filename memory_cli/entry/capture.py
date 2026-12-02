@@ -78,11 +78,12 @@ SESSION_VARS = (
 
 WORK_PLACEHOLDER = "{work}"
 PARENT_LINE = "(parent)\t"  # a recorded.txt line of a parent folder's claim: known, with no handle
+MAX_PARENT_LINES = 100  # parent lines in recorded.txt: the prompt must not grow with the parents
 BRIEF = """You read the record of one coding session and find what a later session should not have to learn again.
 
 Files in {work}:
 - extract-1.txt, extract-2.txt, ...: the session in order, one event per line. Read every one of them before you write. OWNER is the human, OWNER ANSWER the human's answer to a question, AGENT the assistant, REPORT a message from a subagent or another agent (not the human), TOOL lines the assistant's tool calls, TOOL ERROR a call that failed, TOOL OK the same tool succeeding after an error. The bracket and the label at the start of a line are positions, not content.
-- recorded.txt: what the memory already holds, one per line. A line starting with m: is a memory of this project, with its handle; a line starting with g: is a general lesson recorded from other sessions, with its handle; a line starting with (general) holds in every project; a line starting with (parent) is a claim that a folder above this project already holds, with no handle: it is already known, so do not list it again and never give it as same_as.
+- recorded.txt: what the memory already holds, one per line. A line starting with m: is a memory of this project, with its handle; a line starting with g: is a general lesson recorded from other sessions, with its handle; a line starting with (general) holds in every project; a line starting with (parent) is a claim that a folder above this project already holds, with no handle: it is already known, so do not list it again and never give it as same_as; a (parent) line that says \"... N more parent claims are known\" stands for N claims that are not listed, so a claim of yours may still repeat one of them and is checked afterwards.
 - rules.txt: the standing instructions the owner already wrote for the agent.
 
 Write {work}/candidates.json: a JSON list of at most 5 objects, or [] when nothing qualifies. Most sessions hold one or two things worth keeping, many hold none; five is a ceiling, not a target. Order what you found by how much a later session would lose without it, and keep only the ones you would defend to the owner.
@@ -116,7 +117,7 @@ Each object has these keys:
 - "evidence": a passage copied character for character from inside one line of an extract file, without the bracket and label, 15 to 300 characters, that shows the signal. A paraphrase, or a passage that spans two lines, is rejected by a program.
 - "same_as": only when a line of recorded.txt starting with m: or g: already says this: its handle, exactly as written (for example "m:some-handle" or "g:some-handle"). Then this session is one more sighting of it; still give the other keys.
 
-Leave out: what a (general) or (parent) line of recorded.txt or rules.txt already says; what the code, the git history or the project's documents already state; secrets, tokens, names of people or clients.
+Leave out: what a (general) or (parent) line of recorded.txt or rules.txt already says, and what the \"... N more parent claims are known\" line may hide; what the code, the git history or the project's documents already state; secrets, tokens, names of people or clients.
 A candidate that states the same lesson as a line starting with m: or g: is not left out for that reason: give it, with "same_as" set to that handle.
 """
 
@@ -179,11 +180,27 @@ def parent_claims(project: Path) -> list[str]:
     today = datetime.date.today()
     claims: list[str] = []
     for parent in find_parents(project, env).paths:
-        for m in records.load_memories(records.project_dir(parent), "project"):
-            claim = _one_line(m.claim)
-            if claim and records.is_live(m, today):
-                claims.append(claim)
+        live = [
+            m
+            for m in records.load_memories(records.project_dir(parent), "project")
+            if records.is_live(m, today)
+        ]
+        live.sort(key=lambda m: (-(m.created or datetime.date.min).toordinal(), m.handle))
+        claims.extend(claim for m in live if (claim := _one_line(m.claim)))
     return claims
+
+
+def _listed(recorded: list[str]) -> list[str]:
+    """The lines recorded.txt shows: the first MAX_PARENT_LINES parent lines (nearest folder first, newest first
+    inside one), then one line that counts the rest. The deterministic drop keeps using every parent claim."""
+    left = sum(c.startswith(PARENT_LINE) for c in recorded) - MAX_PARENT_LINES
+    if left <= 0:
+        return recorded
+    # the parent lines come last
+    return [
+        *recorded[: len(recorded) - left],
+        f"{PARENT_LINE}... {left} more parent claims are known",
+    ]
 
 
 def recorded_lines(project: Path) -> tuple[list[str], dict[str, str]]:
@@ -578,7 +595,7 @@ def _write_work(work: Path, text: str, trial: Trial) -> tuple[list[str], dict[st
     for number, piece in enumerate(capture.parts(text), 1):
         write_private(work / f"extract-{number}.txt", piece + "\n")
     recorded, handles = recorded_lines(trial.project)
-    write_private(work / "recorded.txt", "".join(f"{c}\n" for c in recorded))
+    write_private(work / "recorded.txt", "".join(f"{c}\n" for c in _listed(recorded)))
     rules, rules_cut = ("", False) if trial.opts.no_rules else rules_text(trial.project)
     write_private(work / "rules.txt", rules)
     trial.out["extract"]["rules_chars"], trial.out["extract"]["rules_cut"] = len(rules), rules_cut

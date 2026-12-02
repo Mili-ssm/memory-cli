@@ -486,30 +486,55 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     }
 
 
-def _parent_holding(handle: str) -> str | None:
-    """The folder name of the nearest parent whose memories hold `handle`, for a refusal; nothing is written."""
-    name = handle.removeprefix("m:")
+def _parent_holders() -> dict[str, str]:
+    """The folder name of the nearest parent whose memories hold each handle, read once per command; nothing is written."""
+    holders: dict[str, str] = {}
     for parent in find_parents(Path.cwd(), os.environ).paths:
-        if any(
-            m.handle == name for m in records.load_memories(records.project_dir(parent), "project")
-        ):
-            return parent.name
-    return None
+        for m in records.load_memories(records.project_dir(parent), "project"):
+            holders.setdefault(m.handle, parent.name)
+    return holders
+
+
+def _parent_message(name: str, owner: str, in_global: bool = False) -> str:
+    """The refusal for a handle that sits in a parent folder; `in_global` adds the way to reach the global record."""
+    text = f"mem: m:{name} belongs to the parent {owner}: change it from there"
+    return text + "; to change the global record, pass --global" if in_global else text
+
+
+# the commands whose own --global picks the global record of a handle that exists in both scopes
+_GLOBAL_FLAG_COMMANDS = frozenset({
+    "confirm",
+    "observe",
+    "refute",
+    "forget",
+    "supersede",
+    "merge",
+    "distinct",
+    "restore",
+    "memory",
+})
 
 
 def _parent_refused(
-    loaded: dict[str, dict[str, records.Memory]], is_global: bool, handles: Sequence[str]
+    loaded: dict[str, dict[str, records.Memory]],
+    is_global: bool,
+    handles: Sequence[str],
+    global_hint: bool = False,
 ) -> bool:
     """True, after a message on stderr, when a write names a handle that sits in a parent folder: a child never
-    changes a parent. The project's own handle wins over the parent's; the global one needs --global."""
+    changes a parent. The project's own handle wins over the parent's; the global one needs --global
+    (`global_hint`: the command takes it, so the message says so)."""
+    holders: dict[str, str] | None = None
     for handle in handles:
         name = handle.removeprefix("m:")
         if name in loaded["project" if not is_global else "global"]:
             continue
-        owner = _parent_holding(handle)
+        if holders is None:
+            holders = _parent_holders()
+        owner = holders.get(name)
         if owner is not None:
             print(
-                f"mem: m:{name} belongs to the parent {owner}: change it from there",
+                _parent_message(name, owner, global_hint and name in loaded["global"]),
                 file=sys.stderr,
             )
             return True
@@ -567,7 +592,9 @@ def _memory_of(args: argparse.Namespace, handles: Sequence[str]) -> list[records
     one that holds all of them, and handles that exist only in different scopes are refused."""
     loaded = _memory_scopes(args)
     order = ("global",) if args.is_global else ("project", "global")
-    if _parent_refused(loaded, args.is_global, handles):
+    if _parent_refused(
+        loaded, args.is_global, handles, getattr(args, "command", None) in _GLOBAL_FLAG_COMMANDS
+    ):
         return None
     found = _memory_pick(loaded, order, handles)
     if found is None or _memory_refused(found, common._optional_store(args)):
@@ -1877,18 +1904,19 @@ def _rules_read_targets(
     """The memories `--read` names (`all` is every unread short form); None, with the error printed, when one is not live."""
     if args.read == ["all"]:
         return unread
+    names = [raw.removeprefix("m:") for raw in args.read]
+    mine = {
+        m.handle for m in pool if m.scope == "project"
+    }  # the project's own handle wins over a parent's
+    holders = _parent_holders() if any(n not in mine for n in names) else {}
     targets = []
-    for raw in args.read:
-        name = raw.removeprefix("m:")
+    for raw, name in zip(args.read, names, strict=True):
         hit = next(
             (m for m in pool if m.handle == name), None
         )  # project first: the order of the scopes
-        owner = None if hit is not None and hit.scope == "project" else _parent_holding(name)
+        owner = None if name in mine else holders.get(name)
         if owner is not None:
-            print(
-                f"mem: m:{name} belongs to the parent {owner}: change it from there",
-                file=sys.stderr,
-            )
+            print(_parent_message(name, owner), file=sys.stderr)
             return None
         if hit is None:
             print(f"mem: no live memory named {raw}", file=sys.stderr)

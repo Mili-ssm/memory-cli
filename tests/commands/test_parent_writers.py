@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
+from memory_cli.commands import memory as commands
 from memory_cli.memories import records
 
 TODAY = datetime.date(2026, 12, 2)
@@ -90,12 +91,35 @@ def test_a_global_handle_shadowed_by_the_parent_needs_global(world, name, capsys
     assert f"m:{shadowed.handle}" == world.h
     before, mine = snapshot(world.parent), snapshot(world.gfolder)
     assert mem.main(world.argv(name)) == RC_UNKNOWN
-    assert "belongs to the parent ws" in capsys.readouterr().err
+    assert (
+        f"mem: {world.h} belongs to the parent ws: change it from there; "
+        "to change the global record, pass --global"
+    ) in capsys.readouterr().err
     assert snapshot(world.gfolder) == mine
     argv = world.argv(name)
     assert mem.main([argv[0], "--global", *argv[1:]]) == 0
     assert snapshot(world.gfolder) != mine
     assert snapshot(world.parent) == before
+
+
+def test_the_global_hint_is_left_out_where_the_command_has_no_global_flag(world, capsys):
+    write(world.gfolder, "global", CLAIM)
+    assert mem.main(world.argv("promote-draft")) == RC_UNKNOWN
+    err = capsys.readouterr().err
+    assert "belongs to the parent ws: change it from there" in err and "--global" not in err
+
+
+def test_the_hint_needs_the_handle_in_the_global_scope(world, capsys):
+    assert mem.main(world.argv("confirm")) == RC_UNKNOWN
+    assert "--global" not in capsys.readouterr().err
+
+
+def test_the_parents_are_read_once_for_several_handles(world, monkeypatch):
+    calls = []
+    real = commands.find_parents
+    monkeypatch.setattr(commands, "find_parents", lambda *a: calls.append(1) or real(*a))
+    mem.main(["merge", "m:nope", "m:nada", "--force"])
+    assert len(calls) == 1
 
 
 def test_a_project_handle_wins_over_the_parent_and_the_global_one(world):

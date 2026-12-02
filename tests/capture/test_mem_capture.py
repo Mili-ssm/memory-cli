@@ -1302,3 +1302,21 @@ def test_an_unreadable_parent_record_is_skipped_silently(parented):
         assert result(parented)["candidates"] == [GOOD]
     finally:
         file.chmod(0o600)
+
+
+def test_recorded_txt_lists_at_most_100_parent_lines_and_counts_the_rest(parented, monkeypatch):
+    monkeypatch.setattr(capture_entry, "MAX_PARENT_LINES", 2)
+    for claim in (PARENT_OTHER, PARENT_ECHO, PARENT_PARAPHRASE):
+        parent_remember(parented, claim)
+    parent_lines = [x for x in recorded_of(parented).splitlines() if x.startswith("(parent)")]
+    assert len(parent_lines) == 3
+    assert parent_lines[-1] == "(parent)\t... 1 more parent claims are known"
+    assert capture_entry.BRIEF.count("more parent claims are known") == 2
+
+
+def test_the_drop_checks_every_parent_claim_beyond_the_listed_ones(parented, monkeypatch):
+    monkeypatch.setattr(capture_entry, "MAX_PARENT_LINES", 0)
+    parent_remember(parented, GOOD["claim"])
+    assert run(parented).returncode == 0
+    r = result(parented)
+    assert r["candidates"] == [] and r["dropped"][0]["reason"] == "echo of a parent record"
