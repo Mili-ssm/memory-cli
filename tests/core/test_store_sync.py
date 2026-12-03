@@ -101,6 +101,19 @@ def test_a_claim_changed_on_both_sides_is_diverged_and_nothing_is_applied(pair):
     assert not store_git.diverged(b)
 
 
+def test_a_store_brought_in_step_by_hand_loses_the_diverged_marker(pair):
+    a, b, remote = pair
+    observe(a, "2026-11-11", "Claim of A")
+    assert store_git.sync(a) == store_git.PUSHED
+    observe(b, "2026-11-12", "Claim of B")
+    assert store_git.sync(b) == "diverged" and store_git.diverged(b)
+    git(b, "fetch", "-q", "origin")
+    git(b, "merge", "-q", "-s", "ours", "-m", "by hand", "origin/main")  # the owner resolves it
+    assert store_git.sync(b) == store_git.PUSHED
+    assert not store_git.diverged(b)
+    assert head(remote) == head(b)
+
+
 def test_a_memory_deleted_on_one_side_and_observed_on_the_other_is_diverged(pair):
     a, b, _ = pair
     git(a, "rm", "-q", "memories/lesson.md")
@@ -135,6 +148,7 @@ def test_local_changes_in_the_way_are_busy_and_untouched(pair, monkeypatch):
     before = head(b)
     assert store_git.sync(b) == "busy"
     assert text(b) == mine and head(b) == before
+    assert not git(b, "diff", "--cached")  # the index is untouched too
     assert pending(b) and not (b / ".git" / store_git.MERGING_NAME).exists()
 
 
@@ -288,3 +302,86 @@ def test_a_busy_sync_prints_the_held_back_paths(pair, monkeypatch, capsys):
         "push busy",
         "held back: memories/odd.md",
     ]
+
+
+def test_an_unreadable_count_is_other_and_never_raises(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    real = store_git._git
+
+    def garbled(store, *args):
+        return (
+            "x\n"
+            if args[:2] == ("rev-list", "--count") and "HEAD..@{u}" in args
+            else real(store, *args)
+        )
+
+    monkeypatch.setattr(store_git, "_git", garbled)
+    assert store_git.sync(b) == "other"
+
+
+class Clock:
+    """A fake `store_git._clock`: time moves only when a test says so."""
+
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        monkeypatch.setattr(store_git, "_clock", lambda: self.now)
+
+    def slow(self, monkeypatch, step: str, seconds: float) -> None:
+        """Make `step` (a `store_git` function) take `seconds` of the fake time."""
+        real = getattr(store_git, step)
+
+        def slowed(*args):
+            self.now += seconds
+            return real(*args)
+
+        monkeypatch.setattr(store_git, step, slowed)
+
+
+def record_step_timeouts(monkeypatch) -> list[tuple[float, float]]:
+    real = store_git._step_timeout
+    seen: list[tuple[float, float]] = []
+
+    def recorder(own):
+        seen.append((own, got := real(own)))
+        return got
+
+    monkeypatch.setattr(store_git, "_step_timeout", recorder)
+    return seen
+
+
+def test_a_slow_fetch_leaves_the_merge_its_reduced_time(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    clock = Clock(monkeypatch)
+    clock.slow(monkeypatch, "_run_fetch", 20)
+    seen = record_step_timeouts(monkeypatch)
+    assert store_git.sync(b) == store_git.PUSHED
+    assert (store_git.MERGE_TIMEOUT, 5.0) in seen  # 25 - 20 left, of the 15 the merge may take
+
+
+def test_with_no_time_left_nothing_is_merged_and_it_is_a_timeout(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    old = head(b)
+    clock = Clock(monkeypatch)
+    clock.slow(monkeypatch, "_run_fetch", 24)  # 1 s left, under the 2 a step needs
+    assert store_git.sync(b) == "timeout"
+    assert head(b) == old and pending(b) and not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert not git(b, "diff", "--cached")
+
+
+def test_with_no_time_left_the_push_is_skipped(pair, monkeypatch):
+    _, b, remote = pair
+    observe(b, "2026-11-12")
+    clock = Clock(monkeypatch)
+    clock.slow(monkeypatch, "_run_fetch", 24)
+    assert store_git.sync(b) == "timeout"
+    assert head(remote) != head(b) and pending(b)
+
+
+def test_the_budget_ends_with_the_sync(pair, monkeypatch):
+    _, b, _ = pair
+    Clock(monkeypatch)
+    assert store_git.sync(b) is None
+    assert store_git._DEADLINE.get() is None

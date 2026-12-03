@@ -1,5 +1,6 @@
 """The git merge driver for memory files: `mem history merge-file` and its registration in a store."""
 
+import argparse
 import os
 import shlex
 import subprocess
@@ -7,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from memory_cli.commands import admin
 from memory_cli.core import store_git
 from support.store import put
 
@@ -170,21 +172,24 @@ def _run_driver(tmp_path, base, ours, theirs):
     )
 
 
-def test_a_deeply_nested_front_matter_falls_back_to_markers(tmp_path):
-    # 500 levels with only the counters differing: the merge recurses into the value and raises RecursionError
-    deep = "[" * 500 + "]" * 500
+def test_any_exception_of_the_merge_falls_back_to_markers(tmp_path, monkeypatch, capsys):
     base, ours, theirs = (tmp_path / n for n in ("base", "ours", "theirs"))
     for path, observed in ((base, 1), (ours, 2), (theirs, 3)):
+        put(tmp_path, path.name, "Same claim", observed=observed)
         path.write_text(
-            f"---\nname: a\nobserved: {observed}\nkey: {deep}\n---\nline\n", encoding="utf-8"
+            (tmp_path / f"{path.name}.md").read_text(encoding="utf-8"), encoding="utf-8"
         )
-    done = _run_driver(tmp_path, str(base), str(ours), str(theirs))
-    assert done.returncode != 0
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(admin.merge3, "merge_texts", broken)
+    monkeypatch.setattr(subprocess, "run", REAL_RUN)
+    namespace = argparse.Namespace(base=str(base), ours=str(ours), theirs=str(theirs))
+    assert admin._merge_file(namespace) != 0
     text = ours.read_text(encoding="utf-8")
-    assert "<<<<<<<" in text
-    assert "observed: 2" in text
-    assert "observed: 3" in text
-    assert "RecursionError" in done.stderr
+    assert "<<<<<<<" in text and "observed: 2" in text and "observed: 3" in text
+    assert "RuntimeError: boom" in capsys.readouterr().err
 
 
 def test_a_missing_theirs_fails_with_a_reason_and_leaves_ours(tmp_path):

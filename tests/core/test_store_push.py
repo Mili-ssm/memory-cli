@@ -345,6 +345,26 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
 
 
 @pytest.mark.slow
+def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
+    store, remote, capsys, monkeypatch
+):
+    pidfile = remote.parent / "hook.pid"
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text(f'#!/bin/sh\nsleep 300 &\necho $! > "{pidfile}"\nwait\n', encoding="utf-8")
+    hook.chmod(0o755)
+    listed(store)
+    monkeypatch.setattr(store_git, "PUSH_TIMEOUT", 1)
+    started = time.monotonic()
+    code, _, err = commit_by_hand(store, capsys)
+    assert code == 0 and "push timeout" in err and pending(store)
+    assert time.monotonic() - started < 8
+    assert head(remote) != head(store)  # the commit stays local
+    assert git(store, "log", "-1", "--format=%s").strip() == "mem test"
+    assert wait_for(pidfile.exists), "the hook never ran: the push did not reach the remote"
+    assert wait_for(lambda: not alive(int(pidfile.read_text(encoding="utf-8"))))
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
 def test_a_signal_to_mem_leaves_no_push_process(store, hanging_remote, signum):
     listed(store)

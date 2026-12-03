@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, Unpack
 
@@ -73,6 +74,27 @@ class GitTimeoutError(GitError):
     """A git call killed at its timeout: it may have written part of what it was doing."""
 
 
+SYNC_BUDGET = 25  # seconds for a whole sync: the detached commit that runs it has 30
+MIN_STEP = 2  # a step is not started with less time left than this
+_clock: Callable[[], float] = time.monotonic  # patchable, so tests need no sleep
+_DEADLINE: ContextVar[float | None] = ContextVar("mem_sync_deadline", default=None)
+
+
+def _time_left() -> float | None:
+    deadline = _DEADLINE.get()
+    return None if deadline is None else deadline - _clock()
+
+
+def _step_timeout(own: float) -> float:
+    """The smaller of `own` and the time left in a running sync; raises GitTimeoutError when under MIN_STEP is left."""
+    left = _time_left()
+    if left is None:
+        return own
+    if left < MIN_STEP:
+        raise GitTimeoutError("the sync time budget is spent")
+    return min(own, left)
+
+
 def _env() -> dict[str, str]:
     """The environment without any GIT_* variable that could redirect the repository, index or work tree."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -87,13 +109,14 @@ def _env() -> dict[str, str]:
 
 
 def _git(store: Path, *args: str) -> str:
+    timeout = _step_timeout(TIMEOUT)
     try:
         done = subprocess.run(
             ["git", "-C", str(store), *_GIT_FLAGS, *args],
             capture_output=True,
             text=True,
             check=False,
-            timeout=TIMEOUT,
+            timeout=timeout,
             env=_env(),
         )
     except subprocess.TimeoutExpired as exc:
@@ -156,9 +179,9 @@ def integration_in_progress(store: Path) -> bool:
     )  # a GitError propagates: never commit blind
 
 
-def _lock(store: Path):
+def _lock(store: Path, wait: float = LOCK_WAIT):
     fd = os.open(store / ".git" / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
-    deadline = time.monotonic() + LOCK_WAIT
+    deadline = time.monotonic() + wait
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -584,6 +607,8 @@ def _plan(store: Path) -> tuple[_Target, int] | None:
         remote = _git(store, "config", "--get", f"branch.{branch}.remote").strip()
         ref = _git(store, "config", "--get", f"branch.{branch}.merge").strip()
         ahead = int(_git(store, "rev-list", "--count", "@{u}..HEAD").strip())
+    except GitTimeoutError:
+        raise
     except (GitError, ValueError):
         return None
     if not remote or remote == "." or not ref.startswith("refs/heads/"):
@@ -655,6 +680,7 @@ def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
     """One git call in its own process group, with no prompt and no standard input; None when it timed out (the
     group is killed). A git that cannot start gives code -1."""
     cmd = ["git", "-C", str(store), *_GIT_FLAGS, *args]
+    timeout = _step_timeout(timeout)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -775,7 +801,10 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
         return None
     if _integration_unsafe(store):
         return "other"
-    return _push_step(store, _push_locked)
+    try:
+        return _push_step(store, _push_locked)
+    except GitTimeoutError:  # `_plan` ran a git call that hung
+        return "timeout"
 
 
 def diverged(store: Path) -> bool:
@@ -824,8 +853,11 @@ def _rev(store: Path, rev: str) -> str:
     return _git(store, "rev-parse", "--verify", rev).strip()
 
 
-def _incoming(store: Path) -> int:
-    return int(_git(store, "rev-list", "--count", "HEAD..@{u}").strip())
+def _count(store: Path, span: str) -> int:
+    try:
+        return int(_git(store, "rev-list", "--count", span).strip())
+    except ValueError:
+        raise GitError("rev-list: unreadable count") from None
 
 
 def _merge_commit(store: Path, target: _Target) -> str:
@@ -850,7 +882,7 @@ def _merge_commit(store: Path, target: _Target) -> str:
 def _compute(store: Path, target: _Target) -> _Merge | str:
     """Step 1 of a sync, with no lock and nothing touched: the commit to move HEAD to, or a failure word."""
     old = _rev(store, "HEAD")
-    if int(_git(store, "rev-list", "--count", "@{u}..HEAD").strip()) == 0:
+    if _count(store, "@{u}..HEAD") == 0:
         return _Merge(old, _rev(store, "@{u}"))  # fast-forward
     new = _merge_commit(store, target)
     return _Merge(old, new) if re.fullmatch(r"[0-9a-f]{40,64}", new) else new
@@ -882,25 +914,34 @@ def _apply_merge(store: Path, merge: _Merge) -> str | None:
 
 
 def _apply_locked(store: Path, merge: _Merge) -> str | None:
+    left = _time_left()
     try:
-        fd = _lock(store)
+        fd = _lock(store) if left is None else _lock(store, max(0, min(LOCK_WAIT, left - MIN_STEP)))
     except (OSError, GitError):
         return "busy"
+    token = _DEADLINE.set(
+        None
+    )  # a started apply is finished: stopping inside it is what the marker recovers
     try:
         return _apply_merge(store, merge)
     except (OSError, GitError):
         return "other"
     finally:
+        _DEADLINE.reset(token)
         os.close(fd)
 
 
 def _integrate(store: Path, target: _Target) -> str | None:
     """Merge a fetched upstream that holds commits HEAD lacks; None when applied or when there was nothing to take."""
-    if _incoming(store) == 0:
+    if _count(store, "HEAD..@{u}") == 0:
+        (store / ".git" / DIVERGED_NAME).unlink(
+            missing_ok=True
+        )  # in step again, however it came about
         return None
     merge = _compute(store, target)
     if isinstance(merge, str):
         return merge
+    _step_timeout(MIN_STEP)  # no time left: apply nothing
     return _apply_locked(store, merge)
 
 
@@ -910,15 +951,7 @@ def _sync_locked(store: Path, target: _Target) -> str | None:
     return _push_step(store, _run_push) if outcome is None else outcome
 
 
-def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
-    """Fetch the upstream of a listed store, merge it, then push (`push_if_ahead`'s contract, plus `diverged` and `busy`).
-
-    `diverged`: the upstream cannot be merged, nothing was applied. `busy`: local changes or a commit in the way, the
-    next commit point retries. Holds the push lock for the whole run (one sync at a time), the commit lock only while
-    the merge is applied. Never raises. Call it after the commit lock is released."""
-    store = Path(store)
-    if not is_repo(store) or not push_listed(store, env):
-        return None
+def _sync_checked(store: Path) -> str | None:
     if _integration_unsafe(store):
         return "other"
     plan = _plan(store)
@@ -927,7 +960,24 @@ def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
         return "no-upstream"
     if plan[1]:
         _mark_pending(store)  # commits wait for a sync that works, also when another one runs now
+    return _under_push_lock(store, lambda: _sync_locked(store, plan[0]))
+
+
+def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
+    """Fetch the upstream of a listed store, merge it, then push (`push_if_ahead`'s contract, plus `diverged` and `busy`).
+
+    `timeout` also when SYNC_BUDGET is spent. `diverged`: the upstream cannot be merged, nothing was applied. `busy`: local changes or a commit in the way, the
+    next commit point retries. Holds the push lock for the whole run (one sync at a time), the commit lock only while
+    the merge is applied. Never raises. Call it after the commit lock is released."""
+    store = Path(store)
+    if not is_repo(store) or not push_listed(store, env):
+        return None
+    token = _DEADLINE.set(_clock() + SYNC_BUDGET)
     try:
-        return _under_push_lock(store, lambda: _sync_locked(store, plan[0]))
+        return _sync_checked(store)
+    except GitTimeoutError:
+        return "timeout"
     except (OSError, GitError):
         return "other"
+    finally:
+        _DEADLINE.reset(token)
