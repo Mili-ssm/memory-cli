@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.memories.lifetimes import read_small_file
 from memory_cli.memories.locations import (
     LinkUnreachableError,
     _main_worktree,
@@ -60,11 +61,14 @@ def _walks_up(folder: Path, env: Mapping[str, str]) -> tuple[bool, str | None]:
         file = memory_folder(folder, env) / WORKSPACE_FILE
     except LinkUnreachableError as exc:  # fails closed: the walk stops and the owner is told
         return False, f"its parents are not loaded: {exc}"
-    try:
-        data = tomllib.loads(file.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    text, problem = read_small_file(file)  # the file may come from a cloned repository
+    if problem is not None:
+        return False, f"{file} cannot be read, so its parents are not loaded: {problem}"
+    if text is None:
         return True, None
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
         return False, f"{file} cannot be read, so its parents are not loaded: {exc}"
     flag = data.get("parents", True)
     if isinstance(flag, bool):

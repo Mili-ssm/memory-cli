@@ -20,7 +20,7 @@ import yaml
 
 from memory_cli.core import safe_io
 from memory_cli.core.yaml_load import safe_load
-from memory_cli.memories.lifetimes import PROJECT_FILE, _read
+from memory_cli.memories.lifetimes import PROJECT_FILE, read_small_file
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -136,7 +136,7 @@ def _link_of(slug: str, folder: Path, mapping: dict) -> tuple[Link, str | None]:
 
 def _document(path: Path) -> tuple[dict | None, str | None]:
     """(the YAML mapping, a problem); a missing file is neither."""
-    text, problem = _read(path)
+    text, problem = read_small_file(path)
     if text is None:
         return None, problem
     try:

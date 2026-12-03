@@ -6,6 +6,7 @@ decides, and a problem string names the file and the key."""
 from __future__ import annotations
 
 import datetime
+import stat
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -138,11 +139,24 @@ def settings_paths(
     return paths
 
 
-def _read(path: Path) -> tuple[str | None, str | None]:
-    """(text, problem); a missing file is neither."""
-    if not path.is_file():  # a directory, a FIFO or a device would block or fail: never opened
-        missing = not path.exists() and not path.is_symlink()
-        return None, None if missing else f"{path}: not a regular file, not read"
+def _refusal(path: Path) -> tuple[bool, str | None]:
+    """(missing, problem) before a file is opened: only a regular file, not a symlink, may be read."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return True, None
+    except OSError as error:
+        return False, f"{path}: unreadable ({type(error).__name__})"
+    # a symlink, a directory, a FIFO or a device would block, exhaust memory or leave the repository
+    return False, None if stat.S_ISREG(mode) else f"{path}: not a regular file, not read"
+
+
+def read_small_file(path: Path) -> tuple[str | None, str | None]:
+    """(text, problem); a missing file is neither. A file from a cloned repository is read only when it is a
+    regular file, not a symlink, of at most `MAX_BYTES`."""
+    missing, problem = _refusal(path)
+    if missing or problem:
+        return None, problem
     try:
         with path.open("rb") as handle:
             raw = handle.read(MAX_BYTES + 1)
@@ -160,7 +174,7 @@ def load(env: Mapping[str, str], store: Path | None, folder: Path | None, scope:
     layers: list[tuple[str, str | None]] = []
     problems: list[str] = []
     for _, path in settings_paths(env, store, folder, scope):
-        text, problem = _read(path)
+        text, problem = read_small_file(path)
         if problem:
             problems.append(problem)
         layers.append((str(path), text))

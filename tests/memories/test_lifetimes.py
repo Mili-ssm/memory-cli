@@ -174,3 +174,16 @@ def test_a_settings_path_that_is_not_a_regular_file_is_a_problem_and_is_never_op
 
     assert result.days == dict(lifetimes.BUILTIN)
     assert sum("not a regular file" in problem for problem in result.problems) == 2
+
+
+def test_a_settings_path_that_is_a_symlink_to_a_regular_file_is_a_problem_and_is_not_read(tmp_path):
+    real = tmp_path / "real.yaml"
+    real.write_text("lifetimes: {finding: 3}\n", encoding="utf-8")
+    link = tmp_path / "project" / ".memory" / "mem-project.yaml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+
+    result = lifetimes.load({}, None, tmp_path / "project" / ".memory", "project")
+
+    assert result.of("finding") == 90
+    assert any("not a regular file" in problem for problem in result.problems)
