@@ -8,6 +8,7 @@ import pytest
 from memory_cli import mem
 from memory_cli.commands import curate
 from memory_cli.memories import records
+from memory_cli.memories.lifetimes import Lifetimes
 
 EXIT_USAGE = 2
 EXIT_DUPLICATE = 3
@@ -102,7 +103,7 @@ def test_a_lapsed_one_is_revived_by_a_new_session(project):
     assert records.is_live(m, days(45)) and m.valid_until == days(75)
 
 
-def test_other_origins_have_no_standing_and_keep_their_dates(project):
+def test_other_origins_have_no_standing_and_follow_the_lifetime_of_their_kind(project):
     session = records.write_memory(
         project, "project", kind="state", claim="Plain state.", body="", today=D
     )
@@ -120,7 +121,9 @@ def test_other_origins_have_no_standing_and_keep_their_dates(project):
         assert records.standing(m) is None
         after = records.observe(m, days(1))
         after, _ = records.add_sighting(after, "session z", days(2))
-        assert after.valid_until == m.valid_until
+        assert after.valid_until == Lifetimes.builtin().end(
+            m.kind, days(2)
+        )  # renewed (D7), no standing
 
 
 def test_unknown_values(project):

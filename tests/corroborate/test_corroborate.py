@@ -92,6 +92,15 @@ def test_collect_filters_and_names(tmp_path):
     )
 
 
+def test_collect_reads_the_lapsed_lifetime_of_the_settings(tmp_path):
+    p = project(tmp_path, "one")
+    f = records.project_dir(p)
+    put(f, "project", "ten days lapsed", valid_until=TODAY - datetime.timedelta(days=10))
+    assert len(lessons_of([p])) == 1
+    (f / "mem-project.yaml").write_text("lifetimes: {lapsed: 5}\n")
+    assert lessons_of([p]) == []
+
+
 def test_collect_lapsed_and_cut(tmp_path, monkeypatch):
     p = project(tmp_path, "one")
     f = records.project_dir(p)

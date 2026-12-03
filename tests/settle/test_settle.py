@@ -460,8 +460,8 @@ def test_a_failure_after_a_file_changed_is_logged_as_partial_and_can_be_undone(
     before = snapshot(gfolder)
     real = memory._merge_pair
 
-    def broken(keep, drop, today):
-        real(keep, drop, today)
+    def broken(keep, drop, today, *_):
+        real(keep, drop, today, *_)
         raise OSError("disk went away")
 
     monkeypatch.setattr(memory, "_merge_pair", broken)
@@ -582,8 +582,8 @@ def test_a_programming_error_still_logs_the_changed_record_then_propagates(
     before = snapshot(gfolder)
     real = memory._merge_pair
 
-    def broken(keep, drop, today):
-        real(keep, drop, today)
+    def broken(keep, drop, today, *_):
+        real(keep, drop, today, *_)
         raise KeyError("bug")
 
     monkeypatch.setattr(memory, "_merge_pair", broken)

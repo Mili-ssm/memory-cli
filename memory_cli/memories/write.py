@@ -295,8 +295,24 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
     return _parse(memory.path, memory.scope)
 
 
-def observe(memory: Memory, today: datetime.date) -> Memory:
-    return update(memory, today, observed=memory.observed + 1, last_observed=today)
+def renewed(memory: Memory, today: datetime.date, lifetimes: Lifetimes) -> dict:
+    """The `valid_until` change when the memory is seen again (D7), empty when nothing changes: the later of its
+    date and `today` plus the lifetime of its kind; a record without a date gains one when its kind has a lifetime.
+    A date or a "no date" chosen by hand (the manual mark) and a transcript record (its standing rule,
+    `standing_changes`) are never renewed by the kind."""
+    end = lifetimes.end(memory.kind, today)
+    if memory.valid_until_set == MANUAL or memory.origin == "transcript" or end is None:
+        return {}
+    current = memory.valid_until
+    if current is not None and current >= end:
+        return {}
+    return {"valid_until": end}
+
+
+def observe(memory: Memory, today: datetime.date, lifetimes: Lifetimes | None = None) -> Memory:
+    """One more observation, with the renewal of its end date by `lifetimes` (the built-in table when None)."""
+    changes = renewed(memory, today, lifetimes or Lifetimes.builtin())
+    return update(memory, today, observed=memory.observed + 1, last_observed=today, **changes)
 
 
 def _log_with(memory: Memory, key: str, on: datetime.date, outcome: str) -> list[str] | None:
@@ -361,7 +377,8 @@ def add_sighting(
     Not a session entry: ValueError. Already counted (under any spelling, with its project when given): the memory
     unchanged and False, with no write. A session counted without a project that now comes with one gains the
     project (True, `observed` unchanged). Else the normalized entry is added, `observed` raised as `observe`
-    does and the note appended to the body; a transcript memory also gets `standing_changes`.
+    does and the note appended to the body; a transcript memory also gets `standing_changes`, any other
+    its `renewed` end date.
 
     The case (`outcome`, dated `on` or today) goes to the log in the same write, unless the log already holds it;
     a counted session whose case is new still writes, and the flag stays False."""
@@ -379,6 +396,7 @@ def add_sighting(
     else:
         sources = [*memory.sources, sighting_entry(key, project)]
         changes.update({"observed": memory.observed + 1, "last_observed": today})
+        changes.update(renewed(memory, today, options.get("lifetimes") or Lifetimes.builtin()))
         changes.update(_noted_body(memory, note))
     if memory.origin == "transcript":
         sources = [*sources, *edge_entries(sources, os.environ)]  # before the standing is computed

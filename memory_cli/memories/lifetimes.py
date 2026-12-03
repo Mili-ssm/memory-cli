@@ -164,3 +164,9 @@ def load(env: Mapping[str, str], store: Path | None, project: Path | None, scope
         layers.append((str(path), text))
     result = merged(layers)
     return Lifetimes(result.days, result.sources, (*problems, *result.problems))
+
+
+def load_background(env: Mapping[str, str], project: Path | None, scope: str) -> Lifetimes:
+    """`load` for a background run, which has no `--root`: the store is the one `MEM_STORE` or the config names."""
+    store = config.resolve_store(None, env)
+    return load(env, store if store is not None and store.is_dir() else None, project, scope)

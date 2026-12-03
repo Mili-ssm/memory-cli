@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -15,10 +16,12 @@ from typing import TYPE_CHECKING
 
 from memory_cli.capture import extract as capture_extract
 from memory_cli.memories import model, records, rules
-from memory_cli.memories.lifetimes import Lifetimes
+from memory_cli.memories.lifetimes import load_background
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
+
+    from memory_cli.memories.lifetimes import Lifetimes
 
 MAX_LESSONS = 150
 MAX_GROUPS = 30
@@ -91,18 +94,21 @@ def collect(
     """Active transcript lessons, live or unconfirmed and lapsed for at most the `lapsed` lifetime (60 days
     built-in); a project record with `promote: no` or already linked to a global record is left out. Newest
     first, cut at MAX_LESSONS."""
-    lifetimes = lifetimes or Lifetimes.builtin()
+    global_lifetimes = lifetimes or load_background(os.environ, None, "global")
     out: list[Lesson] = []
     for n, project in enumerate(projects, start=1):
+        own = lifetimes or load_background(
+            os.environ, project, "project"
+        )  # a project's file is its own
         out.extend(
             Lesson(f"p{n}:{m.handle}", "project", project, m)
             for m in project_memories(project)
-            if _readable(m, today, lifetimes) and m.promote != "no" and not m.general
+            if _readable(m, today, own) and m.promote != "no" and not m.general
         )
     out.extend(
         Lesson(f"g:{m.handle}", "global", None, m)
         for m in records.load_memories(global_folder, "global")
-        if _readable(m, today, lifetimes)
+        if _readable(m, today, global_lifetimes)
     )
     return _newest_first(out)[:MAX_LESSONS]
 

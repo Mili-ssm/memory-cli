@@ -34,7 +34,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from memory_cli.capture import codex_rollout
 from memory_cli.capture import extract as capture
@@ -42,9 +42,12 @@ from memory_cli.capture import state as cs
 from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
-from memory_cli.memories.lifetimes import Lifetimes
+from memory_cli.memories.lifetimes import load_background
 from memory_cli.memories.parents import find_parents
 from memory_cli.synthesize import pipeline as sp
+
+if TYPE_CHECKING:
+    from memory_cli.memories.lifetimes import Lifetimes
 
 LOCK_POLL_SECONDS = 5.0
 MIN_LOCK_POLL_SECONDS = 0.01
@@ -210,22 +213,24 @@ def recorded_lines(
     handle, because a parent record is never confirmed, merged or counted from the project.
 
     Project: live memories, and unconfirmed transcript memories lapsed for at most the `lapsed` lifetime (60 days
-    built-in; a new sighting revives them); a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
+    built-in; a new sighting revives them), the settings of `lifetimes` when given, else the ones in force; a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
     quarantine too, as `g:<handle>\t<claim>`; the other live ones as `(general)\t<claim>`, with no handle."""
     today = datetime.date.today()
-    lifetimes = lifetimes or Lifetimes.builtin()
+    # a project's own settings apply to its memories only; the global ones read the store and user settings
+    project_lifetimes = lifetimes or load_background(os.environ, project, "project")
+    global_lifetimes = lifetimes or load_background(os.environ, None, "global")
     lines: list[str] = []
     handles: dict[str, str] = {}
     for m in records.load_memories(records.project_dir(project), "project"):
         claim = _one_line(m.claim)
-        lapsed = m.origin == "transcript" and _lapsed(m, today, lifetimes)
+        lapsed = m.origin == "transcript" and _lapsed(m, today, project_lifetimes)
         if claim and (records.is_live(m, today) or lapsed):
             lines.append(f"m:{m.handle}\t{claim}")
             handles[f"m:{m.handle}"] = claim
     for m in records.load_memories(records.global_memories_root(os.environ), "global"):
         claim = _one_line(m.claim)
         if claim:
-            _global_line(m, claim, _lapsed(m, today, lifetimes), lines, handles)
+            _global_line(m, claim, _lapsed(m, today, global_lifetimes), lines, handles)
     lines.extend(f"{PARENT_LINE}{claim}" for claim in parent_claims(project))
     return lines, handles
 

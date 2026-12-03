@@ -139,6 +139,7 @@ from memory_cli.memories.write import (
     add_case,
     add_sighting,
     observe,
+    renewed,
     update,
     write_memory,
 )
@@ -237,6 +238,7 @@ __all__ = [
     "refuted_pairs",
     "register_project",
     "related_records",
+    "renewed",
     "replace",
     "restore",
     "reword_note",

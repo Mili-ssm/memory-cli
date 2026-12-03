@@ -880,17 +880,20 @@ class _ConfirmOptions:
     note: str | None
     outcome: str | None
     seen_on: datetime.date | None
+    lifetimes: Lifetimes
 
 
 def _confirm_options(
     args: argparse.Namespace, today: datetime.date, m: records.Memory
 ) -> _ConfirmOptions:
-    lifetimes = (
-        common.lifetimes_for(args, m.scope)
-        if getattr(args, "for_days", None) == "default"
-        else None
-    )
+    lifetimes = common.lifetimes_for(args, m.scope)
     end = _end_choice(args, m.kind, today, lifetimes)
+    if m.origin == "transcript" and getattr(args, "for_days", None) == "default":
+        # a transcript record's standing rule, not the lifetime of its kind, gives the end that `default` means
+        standing = records.standing_changes(
+            m, dataclasses.replace(m, valid_until_set=None), today, lifetimes
+        )
+        end = _End(True, standing["valid_until"], None)
     source = getattr(args, "source", None)
     if source is None and getattr(args, "note", None):
         raise ValueError("--note needs --source")
@@ -904,6 +907,7 @@ def _confirm_options(
         getattr(args, "note", None),
         getattr(args, "outcome", None),
         getattr(args, "seen_on", None),
+        lifetimes,
     )
 
 
@@ -924,7 +928,12 @@ def _confirm_by_owner(
         return [f"m:{m.handle}\talready confirmed by the owner: nothing changed"], True
     records.log_before(m, "confirm")
     after = dataclasses.replace(m, owner_confirmed=today)
-    records.update(m, today, owner_confirmed=today, **records.standing_changes(m, after, today))
+    records.update(
+        m,
+        today,
+        owner_confirmed=today,
+        **records.standing_changes(m, after, today, options.lifetimes),
+    )
     return [f"m:{m.handle}\tconfirmed by the owner"], False
 
 
@@ -954,6 +963,20 @@ def _confirm_is_counted(options: _ConfirmOptions, m: records.Memory) -> bool:
     return (records.session_key(source) or source.strip()) in seen
 
 
+def _manual_end_note(
+    options: _ConfirmOptions, m: records.Memory, today: datetime.date
+) -> list[str]:
+    """One line saying why a memory stays hidden: its past end date is manual, so no renewal moves it (D11)."""
+    end = m.valid_until
+    if m.valid_until_set != model.MANUAL or options.end.chosen or end is None or end >= today:
+        return []
+    note = (
+        f"m:{m.handle}\tits end date {end.isoformat()} is manual, so it stays past: "
+        "set a new one with --for or --until"
+    )
+    return [note]
+
+
 def _confirm_add_case(
     options: _ConfirmOptions, source: str, found: list[records.Memory], today: datetime.date
 ) -> list[str]:
@@ -962,7 +985,10 @@ def _confirm_add_case(
     records.log_before(found[0], "confirm")
     found[0], _ = records.add_case(found[0], source, options.seen_on or today, outcome, today)
     if not options.end.chosen:
-        return [f"m:{found[0].handle}\tcase {outcome} added"]
+        return [
+            f"m:{found[0].handle}\tcase {outcome} added",
+            *_manual_end_note(options, found[0], today),
+        ]
     records.update(found[0], today, **_end_changes(options.end))
     return [f"m:{found[0].handle}\tcase {outcome} added; {_end_text(options.end)}"]
 
@@ -984,7 +1010,10 @@ def _confirm_counted(
     ):
         return _confirm_add_case(options, source, found, today), False
     if not options.end.chosen:
-        return [f"m:{m.handle}\t{source} is already a source: nothing changed"], True
+        return [
+            f"m:{m.handle}\t{source} is already a source: nothing changed",
+            *_manual_end_note(options, m, today),
+        ], True
     records.log_before(m, "confirm")  # the source is not counted again; the date is still set
     records.update(m, today, **_end_changes(options.end))
     return [f"m:{m.handle}\t{source} is already a source; {_end_text(options.end)}"], True
@@ -998,15 +1027,24 @@ def _confirm_observe(
     records.log_before(m, "confirm")
     if source is not None and m.origin == "transcript":
         updated, _ = records.add_sighting(
-            m, source, today, options.note, outcome=options.outcome or "seen", on=options.seen_on
+            m,
+            source,
+            today,
+            options.note,
+            outcome=options.outcome or "seen",
+            on=options.seen_on,
+            lifetimes=options.lifetimes,
         )
     else:
-        updated = records.observe(m, today)
+        updated = records.observe(m, today, options.lifetimes)
         if source is not None:
             updated = _add_plain_source(updated, source.strip(), today, options.note)
     if options.end.chosen:
         updated = records.update(updated, today, **_end_changes(options.end))
-    return [f"m:{updated.handle}\tobserved {updated.observed}"]
+    return [
+        f"m:{updated.handle}\tobserved {updated.observed}",
+        *_manual_end_note(options, m, today),
+    ]
 
 
 def _confirm_apply(
@@ -1531,7 +1569,10 @@ def cmd_memory(args: argparse.Namespace) -> int:
 
 
 def _merge_session_changes(
-    keep: records.Memory, drop: records.Memory, today: datetime.date
+    keep: records.Memory,
+    drop: records.Memory,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
 ) -> dict[str, Any]:
     """The `sources` of a merge, and the standing that goes with them when the kept record came from a session."""
     sources = records.normalized_sources([*keep.sources, *drop.sources])
@@ -1540,7 +1581,7 @@ def _merge_session_changes(
     changes: dict[str, Any] = {"sources": sources}
     if keep.origin == "transcript":
         after = dataclasses.replace(keep, sources=sources)
-        standing_changes = records.standing_changes(keep, after, today)
+        standing_changes = records.standing_changes(keep, after, today, lifetimes)
         if records.standing(after) == "established" or len(records.sessions(after)) > len(
             records.sessions(keep)
         ):
@@ -1550,7 +1591,12 @@ def _merge_session_changes(
     return changes
 
 
-def _merge_pair(keep: records.Memory, drop: records.Memory, today: datetime.date) -> list[str]:
+def _merge_pair(
+    keep: records.Memory,
+    drop: records.Memory,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
+) -> list[str]:
     records.log_before(keep, "merge")
     records.log_before(drop, "merge")
     records.update(drop, today, status="superseded", superseded_by=keep.handle)
@@ -1563,7 +1609,7 @@ def _merge_pair(keep: records.Memory, drop: records.Memory, today: datetime.date
         keep.origin,
         drop.origin,
     }:  # a session must survive the merge, whichever record holds it
-        changes.update(_merge_session_changes(keep, drop, today))
+        changes.update(_merge_session_changes(keep, drop, today, lifetimes))
     log = records.merged_log(keep, drop)
     if log != keep.log:
         changes["log"] = log
@@ -1583,7 +1629,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
                 f"these claims differ in {', '.join(flagged)}: they may be opposites or different "
                 "versions; use --force to merge anyway."
             )
-        return _merge_pair(keep, drop, today)
+        return _merge_pair(keep, drop, today, common.lifetimes_for(args, keep.scope))
 
     return _two(args, args.keep, args.drop, "merge", apply)
 
@@ -2309,8 +2355,11 @@ def cmd_rules(args: argparse.Namespace) -> int:
     return _rules_print(args, choice, global_, today, unready)
 
 
-def _settle_actions() -> settle_verdicts.Actions:
-    return settle_verdicts.Actions(_merge_pair, _supersede_pair, _distinct_pair)
+def _settle_actions(lifetimes: Lifetimes) -> settle_verdicts.Actions:
+    def merge(keep: records.Memory, drop: records.Memory, today: datetime.date) -> list[str]:
+        return _merge_pair(keep, drop, today, lifetimes)
+
+    return settle_verdicts.Actions(merge, _supersede_pair, _distinct_pair)
 
 
 def _settle_reason_ok(reason: str) -> bool:
@@ -2370,7 +2419,7 @@ def _settle_apply(args: argparse.Namespace, folder: Path, today: datetime.date) 
                 rows,
                 today,
                 time.time(),
-                actions=_settle_actions(),
+                actions=_settle_actions(common.lifetimes_for(args, "global")),
                 reason_ok=_settle_reason_ok,
                 tokenize=records.tokenize,
             )
