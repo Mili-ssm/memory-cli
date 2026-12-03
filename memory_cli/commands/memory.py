@@ -169,8 +169,9 @@ def parser_add_memory_marks(sub: Any) -> None:
 
 
 def register_project(project: Path | None) -> None:
-    """Record the project in the local registry; never fails or prints, the command it follows has succeeded."""
-    if project is None:
+    """Record the project in the local registry; never fails or prints, the command it follows has succeeded.
+    A sandboxed session writes no registry."""
+    if project is None or safe_io.sandbox_active(os.environ):
         return
     try:
         records.register_project(common.data_dir(os.environ), project, datetime.date.today())

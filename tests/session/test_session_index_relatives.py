@@ -122,3 +122,11 @@ def test_a_session_start_registers_the_project_so_its_parent_finds_it(home, caps
     assert lines_about(start(capsys, parent, monkeypatch), *CHILDREN) == [
         "Child projects: app (2 memories); mem search --children <query> reads them."
     ]
+
+
+def test_a_sandboxed_session_start_does_not_write_the_registry(home, capsys, monkeypatch):
+    project = home / "ws"
+    put(project / ".memory", "Own rule")
+    monkeypatch.setenv("MEM_SANDBOX", "1")
+    start(capsys, project, monkeypatch)
+    assert not (Path(os.environ["MEM_DATA"]) / "projects.json").exists()

@@ -368,24 +368,28 @@ def _linked_record(
     return link, current is not None
 
 
-def _print_settings(report: project_move.MoveReport) -> None:
+def _move_notices(report: project_move.MoveReport) -> list[str]:
+    """The lines a move owes on standard error: files left behind with their reason, settings keys and values dropped."""
+    notices = []
+    for rel in report.left:
+        why = report.why.get(rel, project_move.DIFFERS)
+        notices.append(f"mem: left behind: {rel} {why}; yours stays in .memory/.")
+    notices.extend(
+        f"mem: left behind: {rel} is not a file a project folder holds; yours stays in .memory/."
+        for rel in report.ignored
+    )
     for rel, keys in report.unknown_keys.items():
-        print(
+        notices.append(
             f"mem: {rel}: only {', '.join(sorted(project_move.KNOWN_KEYS))} is read from a repository's "
-            f"settings; dropped: {', '.join(keys)}.",
-            file=sys.stderr,
+            f"settings; dropped: {', '.join(keys)}."
         )
     for merge in report.merged:
-        print(
-            f"merged\t{merge.rel}\tkept from the store: {', '.join(merge.kept) or '-'}; "
-            f"added from yours: {', '.join(merge.added) or '-'}"
-        )
         for key, (lost, kept) in merge.dropped.items():
-            print(
+            notices.append(
                 f"mem: {merge.rel}: your value of {key} was dropped: {json.dumps(lost, default=str)} "
-                f"(the store's {json.dumps(kept, default=str)} was kept).",
-                file=sys.stderr,
+                f"(the store's {json.dumps(kept, default=str)} was kept)."
             )
+    return notices
 
 
 def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
@@ -395,15 +399,13 @@ def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
     )
     for before, after in report.renamed:
         print(f"renamed\t{before}\t{after}")
-    for rel in report.left:
-        why = report.why.get(rel, project_move.DIFFERS)
-        print(f"mem: left behind: {rel} {why}; yours stays in .memory/.", file=sys.stderr)
-    for rel in report.ignored:
+    for merge in report.merged:
         print(
-            f"mem: left behind: {rel} is not a file a project folder holds; yours stays in .memory/.",
-            file=sys.stderr,
+            f"merged\t{merge.rel}\tkept from the store: {', '.join(merge.kept) or '-'}; "
+            f"added from yours: {', '.join(merge.added) or '-'}"
         )
-    _print_settings(report)
+    for notice in _move_notices(report):
+        print(notice, file=sys.stderr)
 
 
 def link_current(
@@ -462,10 +464,11 @@ def _projects_link(args: argparse.Namespace, _data: Path) -> int:
     return 0
 
 
-def link_here(root: str | None) -> None:
+def link_here(root: str | None) -> list[str]:
     """`mem projects link` for the current project with its defaults and no output: the automatic link of a
-    first write. Any refusal raises ValueError or OSError; nothing is changed then."""
-    link_current(_store_for_projects(root), _current_project())
+    first write. Returns the notices of the move (files left behind, settings dropped) for the caller to print on
+    standard error. Any refusal raises ValueError or OSError; nothing is changed then."""
+    return _move_notices(link_current(_store_for_projects(root), _current_project())[2])
 
 
 def _link_to_leave(project: Path, store: Path) -> project_links.Link:

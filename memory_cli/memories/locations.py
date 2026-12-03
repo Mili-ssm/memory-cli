@@ -670,34 +670,36 @@ def _link_now(
     env: Mapping[str, str],
     store: Path,
     slug: str,
-    link_project: Callable[[], None],
-) -> project_links.Link | None:
-    """Run the caller's linking for `slug`; None, with the local `.memory/` kept, when it is refused."""
+    link_project: Callable[[], Sequence[str] | None],
+) -> tuple[project_links.Link | None, Sequence[str]]:
+    """Run the caller's linking for `slug`: the new link and the caller's notices; no link, with the local `.memory/`
+    kept, when it is refused."""
     if (store / project_links.PROJECTS_DIR / slug).exists():
         print(
             f"mem: the store already has a project folder named {slug}; to link this one, run "
             "mem projects link --name <other>. Writing in .memory/.",
             file=sys.stderr,
         )
-        return None
+        return None, ()
     try:
-        link_project()
+        notices = link_project() or ()
         forget_resolution()
-        return linked(project, env, store)
+        return linked(project, env, store), notices
     except (ValueError, OSError, RuntimeError):
         forget_resolution()
-        return None
+        return None, ()
 
 
 def auto_link(
     project: Path,
     env: Mapping[str, str],
     store: Path | None,
-    link_project: Callable[[], None] | None = None,
+    link_project: Callable[[], Sequence[str] | None] | None = None,
 ) -> project_links.Link | None:
     """Link `project` to the store when the owner's `link-remotes` file says so (plan D8); the new link, or None
     and nothing changed. `link_project` is the caller's linking (`mem projects link`: this layer cannot import
-    commands); without it nothing is linked. The caller must be a foreground write: it is never called by a
+    commands), which may return notices to print after the line that announces the link; without it nothing is
+    linked. The caller must be a foreground write: it is never called by a
     hook, a detached run or with MEM_PROJECT set. A refusal of the link itself leaves the local `.memory/`."""
     if link_project is None or env.get("MEM_PROJECT"):
         return None
@@ -710,11 +712,15 @@ def auto_link(
         )
     except LinkUnreachableError:
         return None
-    link = _link_now(project, env, *found, link_project) if found is not None else None
+    link, notices = (
+        _link_now(project, env, *found, link_project) if found is not None else (None, ())
+    )
     if link is not None:
         print(
             f"mem: linked this project to the store as {link.slug} (its remote matches link-remotes); "
             "undo with mem projects unlink",
             file=sys.stderr,
         )
+        for notice in notices:
+            print(notice, file=sys.stderr)
     return link

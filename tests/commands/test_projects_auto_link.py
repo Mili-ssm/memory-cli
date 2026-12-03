@@ -96,6 +96,21 @@ def test_existing_local_memories_move_with_the_link(world, capsys):
     assert (world.folder / "older.md").is_file()
 
 
+def test_the_automatic_link_prints_the_notices_of_the_move_after_its_line(world, capsys):
+    (world.project / ".memory").mkdir()
+    (world.project / ".memory" / "scratch.bin").write_text("x", encoding="utf-8")
+    (world.project / ".memory" / "mem-project.yaml").write_text(
+        "lifetimes: {state: 5}\nbogus: 1\n", encoding="utf-8"
+    )
+    code, err = world.remember(capsys)
+    assert code == 0
+    lines = err.splitlines()
+    assert LINE in lines
+    after = lines[lines.index(LINE) + 1 :]
+    assert any("left behind: scratch.bin" in x for x in after)
+    assert any("bogus" in x and "dropped" in x for x in after)
+
+
 def test_no_file_no_link(world, capsys):
     (world.tmp / "config" / "agent-memory" / "link-remotes").unlink()
     assert_local(world, world.remember(capsys)[1])
