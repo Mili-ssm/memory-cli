@@ -127,7 +127,7 @@
  "help history merge-file": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem history merge-file [-h] base ours theirs\n\npositional arguments:\n  base\n  ours\n  theirs\n\noptions:\n  -h, --help  show this help message and exit\n"
+  "stdout": "usage: mem history merge-file [-h] base ours theirs [path]\n\npositional arguments:\n  base\n  ours\n  theirs\n  path\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
  "help import": {
   "code": 0,

@@ -28,17 +28,20 @@ SYNC_BUDGET = 25  # seconds for a whole sync: the detached commit that runs it h
 
 MERGE_DRIVER = "mem-memory"
 MERGE_ATTRIBUTE = f"memories/*.md merge={MERGE_DRIVER}"
+PROJECTS_ATTRIBUTE = (
+    f"projects/*/*.md merge={MERGE_DRIVER}"  # top level only: `syntheses/` keeps git's text merge
+)
 
 
 def merge_driver_line(interpreter: str) -> str:
     """The driver string git runs through a shell: the interpreter is quoted, and its `%` is written `%%` because
     git expands `%O`, `%A`, `%B` in the string first."""
     command = shlex.join([interpreter, "-I", "-m", "memory_cli.mem", "history", "merge-file"])
-    return f"{command.replace('%', '%%')} %O %A %B"
+    return f"{command.replace('%', '%%')} %O %A %B %P"  # %P: the path in the tree, for the scope
 
 
 def ensure_merge_driver(store: Path) -> None:
-    """Register `mem history merge-file` as the git merge driver of the store's global memories.
+    """Register `mem history merge-file` as the git merge driver of the store's global and linked projects' memories.
 
     Both places are local to a clone (`.git/config`, `.git/info/attributes`), so every sync rewrites them. `-I` keeps
     the store folder, where git runs the driver, off the import path."""
@@ -47,11 +50,23 @@ def ensure_merge_driver(store: Path) -> None:
     git_run._git(store, "config", f"merge.{MERGE_DRIVER}.driver", merge_driver_line(sys.executable))
     attributes = store / ".git" / "info" / "attributes"
     have = attributes.read_text(encoding="utf-8").splitlines() if attributes.exists() else []
-    if MERGE_ATTRIBUTE not in have:
+    missing = [ln for ln in (MERGE_ATTRIBUTE, PROJECTS_ATTRIBUTE) if ln not in have]
+    if missing:
         attributes.parent.mkdir(parents=True, exist_ok=True)
         safe_io.replace_file(
-            attributes, "".join(ln + "\n" for ln in [*have, MERGE_ATTRIBUTE]).encode("utf-8")
+            attributes, "".join(ln + "\n" for ln in [*have, *missing]).encode("utf-8")
         )
+
+
+def covers_projects(store: Path) -> bool:
+    """Whether this clone's attributes file routes `projects/*/*.md` to the merge driver."""
+    try:
+        lines = (
+            (Path(store) / ".git" / "info" / "attributes").read_text(encoding="utf-8").splitlines()
+        )
+    except OSError:
+        return False
+    return PROJECTS_ATTRIBUTE in lines
 
 
 PUSH_FILE = "push"  # config file: one absolute store path per line

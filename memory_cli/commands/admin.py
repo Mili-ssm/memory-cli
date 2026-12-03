@@ -252,12 +252,19 @@ def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     )  # git's merge driver; no `help=`, so it is not listed
     for name in ("base", "ours", "theirs"):
         merge_file.add_argument(name)
+    merge_file.add_argument(
+        "path", nargs="?"
+    )  # git's %P; a clone set up by an older version passes none
     history_parser.set_defaults(func=cmd_history)
 
 
 GIT_MERGE_FILE_MAX_CONFLICTS = (
     127  # `git merge-file` exits with the conflict count, capped here; more is a failure
 )
+
+
+def _is_project_path(path: str | None) -> bool:
+    return path is not None and path.replace("\\", "/").startswith("projects/")
 
 
 def _merge_file(args: argparse.Namespace) -> int:
@@ -272,7 +279,7 @@ def _merge_file(args: argparse.Namespace) -> int:
             ours.read_bytes().decode("utf-8"),
             Path(args.theirs).read_bytes().decode("utf-8"),
             datetime.date.today(),
-            "global",
+            "project" if _is_project_path(getattr(args, "path", None)) else "global",
         )
         if merged is not None:
             ours.write_bytes(merged.encode("utf-8"))

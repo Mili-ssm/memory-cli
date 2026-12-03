@@ -92,6 +92,7 @@ def _markdown_files(root: Path) -> list[Path]:
             if not d.startswith(".")
             and not (len(rel) == _RESEARCH_FOLDER_DEPTH and rel[0] == "research" and d == "code")
             and not (rel == ("tools", "tests") and d == "fixtures")
+            and not (rel == () and d == "projects")  # linked projects' memories are not notes
         )
         found += [
             Path(dirpath) / f
