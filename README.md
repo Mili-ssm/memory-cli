@@ -55,6 +55,100 @@ first, up to but not including the home folder: a repository nested in another s
 on a parent. To opt out, put `parents = false` in the project's `.memory/workspace.toml`; a parent's own `parents = false` ends the
 walk there. A file that cannot be read fails closed. Session start does not load parents yet.
 
+## Lifetimes and end dates
+
+A memory can carry an end date (`valid_until`). A lifetime is a number of days; the end date is today plus the lifetime of the
+memory's kind, written when the memory is written or renewed. By default only `finding` (90 days) and `state` (30 days) get one.
+
+### Settings
+
+Three files hold a top-level `lifetimes:` mapping, the same shape in each:
+
+```yaml
+lifetimes:
+  finding: 180
+  decision: none
+  forget_after: 120
+```
+
+| Key | Value |
+|---|---|
+| `decision`, `constraint`, `pitfall`, `lesson`, `finding`, `document`, `state` | days (whole number, 1 to 36500) or `none` (no end date) |
+| `unconfirmed` | days an unconfirmed transcript memory lasts from its last sighting (a number only) |
+| `lapsed` | days after its end date that capture and corroboration still read an unconfirmed transcript memory (a number only) |
+| `forget_after` | days a memory stays cold after its end date; `none` keeps it cold for ever |
+
+| File | Path | Applies to |
+|---|---|---|
+| Project | `<project>/.memory/mem-project.yaml` | that project's memories only |
+| User | `~/.config/agent-memory/settings.yaml` (`$XDG_CONFIG_HOME/agent-memory/settings.yaml`) | this machine |
+| Store | `mem-store.yaml` in the store root (synced with it) | every machine of the store |
+
+Each key is decided on its own, highest file first, then the built-in value:
+
+| Memory | Order |
+|---|---|
+| Project | project file, user file, store file, built-in |
+| Global | user file, store file, built-in (a project file never applies) |
+
+Built-in table (`mem lifetimes` prints the effective one, with the file each value comes from, for the current project and for global
+memories):
+
+| Key | Days |
+|---|---|
+| `finding` | 90 |
+| `state` | 30 |
+| `decision`, `constraint`, `pitfall`, `lesson`, `document` | `none` |
+| `unconfirmed` | 30 |
+| `lapsed` | 60 |
+| `forget_after` | 60 |
+
+- A setting decides a date only when one is written. Changing it never recalculates a stored date: that date holds until a
+  renewal or a manual date replaces it.
+- A file of more than 4 KiB, one that is not a regular file or valid YAML, an unknown key, or a value out of range (a bool, a float,
+  a string other than `none`, or `none` for `unconfirmed` or `lapsed`) is skipped: the next file down decides, and `mem lifetimes`
+  lists the problem. A write is never blocked. `mem lifetimes` also warns when `forget_after` is below `lapsed`.
+
+### Manual dates
+
+| Command | Sets the end date |
+|---|---|
+| `mem remember`, `mem observe`, `mem confirm` with `--until YYYY-MM-DD` | that date (`mem remember --valid-until` is the same flag) |
+| the same with `--for <N>d` | N days from today |
+| the same with `--for none` | no end date |
+| the same with `--for default` | the date the settings give the kind, and the mark is removed |
+
+`--until` and `--for` together are refused; `mem remember` also refuses an end date on a record from a transcript (its life follows `unconfirmed`).
+A date or a "no date" set this way carries `valid_until_set: manual` in the front matter, and no automatic rule overwrites it, on
+write or on a merge between machines (a side with the mark wins over one without).
+
+### Renewal
+
+`mem observe` (also with `--source`, a new sighting) and `mem confirm` move the end date to the later of the current one and today
+plus the lifetime of the kind. A memory without a date gains one when its kind has a lifetime. A manual date is not renewed.
+A transcript memory keeps its own rule: an unconfirmed one ends `unconfirmed` days after its last sighting, an established one
+has no date.
+
+### Stages
+
+The stage is computed whenever a memory is read, from its end date, today and the settings. Nothing is written when a memory
+changes stage, so a settings change moves it at once.
+
+| Stage | Memory | Search | Session start | `mem memories --dead` | `mem curate` |
+|---|---|---|---|---|---|
+| live | active; no end date, or not past | listed first | loaded | not listed | handled as before |
+| cold | active; ended at most `forget_after` days ago | listed after the live matches, within the limit, as `cold, ended <date>` | not loaded | listed with its stage | counted in one summary line |
+| forgotten by date | active; ended more than `forget_after` days ago | hidden; one line `N forgotten memories match: add --all-memories` | not loaded | listed with its stage | counted in the same summary line |
+
+- `mem search --all-memories` also matches cold and forgotten memories (and refuted and superseded ones).
+- `mem curate` prints one line (`N cold and M forgotten by date: ...`) instead of one item per ended memory, and they no longer make
+  curation due. A memory forgotten by an explicit act (`mem forget`, status `forgotten`) stays silent in search, as before.
+- Bring one back with `mem observe m:<handle>` or `mem confirm m:<handle>`, which renew the end date. When the date is manual,
+  those commands change nothing and say so: set a new one with `--for` or `--until`.
+- Nothing is deleted and no status is set to `forgotten` automatically; `mem forget` and `mem restore` stay explicit acts.
+
+Every machine that syncs a store should run this version: an older one does not know the mark and renews nothing.
+
 <a id="push-the-history-to-a-remote"></a>
 
 ## Sync the history with a remote
@@ -72,7 +166,8 @@ it fetches the upstream, merges what is new, and pushes.
   a merge cut while it is applied is finished, or undone, before the next commit. Never a rebase, never a forced push.
 - Two machines that changed the same memory are merged by field: `observed` adds both increments; `sources` and logs are joined;
   `created` keeps the earlier date and the other dates the later one; `valid_until` takes the side that changed it, and when both
-  did, no end date wins over a date and the later date over the earlier; notes that both appended to the body are both kept.
+  did, no end date wins over a date and the later date over the earlier, except that a side carrying the manual mark
+  (see "Lifetimes and end dates") wins over one that does not; notes that both appended to the body are both kept.
   Text reworded differently on both machines, a memory retired on one and changed on the other, a deleted file changed
   elsewhere, and the same lines of a note changed twice are conflicts (`diverged`): nothing is applied, your commits stay, and
   session start shows `History: this store and its remote changed the same file in ways mem cannot merge: merge by hand in the store folder (git merge), then run mem history commit.`

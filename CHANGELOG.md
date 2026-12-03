@@ -4,6 +4,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Lifetimes settings: a `lifetimes:` mapping in `mem-store.yaml` (store, synced), `~/.config/agent-memory/settings.yaml` (user) and `<project>/.memory/mem-project.yaml` (that project's memories only). Keys: the seven kinds, `unconfirmed`, `lapsed`, `forget_after`; values 1 to 36500 days or `none`. Each key is decided on its own: project, user, store, built-in (global memories skip the project file). A bad entry is skipped, never blocks a write, and is listed by the new `mem lifetimes`, which prints the effective table and the file of each value. Defaults are unchanged: `finding` 90, `state` 30, `unconfirmed` 30, `lapsed` 60, `forget_after` 60. A setting never recalculates a stored date.
+- `--until YYYY-MM-DD` on `mem remember` (same as `--valid-until`), and `--for <N>d | none | default` on `mem remember`, `mem observe` and `mem confirm`. A date set by hand carries `valid_until_set: manual`, and no automatic rule or merge between machines overwrites it; `--for default` takes the date from the settings and removes the mark.
+- Stages computed when a memory is read, never written: live, cold (ended at most `forget_after` days ago) and forgotten by date. `mem memories --dead` names the stage.
+
+### Changed
+
+- `mem observe`, a new sighting and `mem confirm` now move the end date to the later of the current one and today plus the lifetime of the kind (a manual date is left alone), so a finding seen again lives on. A memory without a date gains one when its kind has a lifetime.
+- A memory past its end date shows in `mem search` as `cold, ended <date>`, after the live matches, for `forget_after` days (60 by default); then it is hidden behind one line, `N forgotten memories match: add --all-memories`. Session start still loads live memories only. Nothing is deleted and no status is changed: `mem observe` or `mem confirm` brings one back (a manual date needs `--for` or `--until`).
+- `mem curate` shows one summary line for ended memories instead of an item for each, and they no longer make curation due. The wording "expired" is replaced by cold and forgotten.
+- The merge between machines keeps a side that carries the manual mark over one that does not.
+
+### Migration
+
+- Dates set by hand before this version carry no mark, so a renewal may extend them: set them again with `--until` to mark them.
+- Upgrade every machine that syncs the store: an older version does not know the mark and renews nothing.
+
 ## [0.6.0] - 2026-12-03
 
 - A store listed in the `push` file now syncs both ways, where it only pushed: at each commit point it fetches its upstream, merges what is new and pushes. If your store is listed, it starts to fetch and merge with this version; remove its line from the file to stop. The merge is computed away from the working tree and applied in one short step; a merge cut while it is applied is finished, or undone, before the next commit. A commit point and its sync share 25 seconds; the short step that applies a merge is never cut. Details and limits: README, "Sync the history with a remote".
