@@ -597,6 +597,16 @@ def test_files_with_conflict_markers_are_held_back(repo):
     assert sorted(store_git.held_back(repo)) == held
 
 
+def test_an_unparsable_memory_without_markers_is_held_back(repo):
+    good = note(repo, "good")
+    memories = repo / "memories"
+    memories.mkdir(exist_ok=True)
+    (memories / "broken.md").write_text("no front matter here\n", encoding="utf-8")
+    assert store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert good in tracked(repo) and "memories/broken.md" not in tracked(repo)
+    assert store_git.held_back(repo) == ["memories/broken.md"]
+
+
 def test_deleted_note_is_not_held_back(repo):
     gone = note(repo, "gone")
     store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))

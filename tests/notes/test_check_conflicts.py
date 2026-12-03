@@ -39,6 +39,14 @@ def test_memory_with_markers_in_the_front_matter(hub_root):
     assert NOTE_MARKERS in problems[0].message
 
 
+def test_any_text_file_with_markers_is_reported_and_a_binary_one_is_not(hub_root):
+    (hub_root / "extra.json").write_text(MARKED, encoding="utf-8")
+    (hub_root / "extra.txt").write_text(MARKED, encoding="utf-8")
+    (hub_root / "blob.bin").write_bytes(b"\xff\xfe" + MARKED.encode())
+    problems = [p for p in check_rules.check(hub_root) if NOTE_MARKERS in p.message]
+    assert sorted(p.path for p in problems) == ["extra.json", "extra.txt"]
+
+
 def test_unparsable_memory_is_reported(hub_root):
     rel = memory(hub_root, "broken", "no front matter here\n")
     assert has(check_rules.check(hub_root), rel, "memory does not parse: ValueError")
