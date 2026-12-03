@@ -6,7 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Lifetimes settings: a `lifetimes:` mapping in `mem-store.yaml` (store, synced), `~/.config/agent-memory/settings.yaml` (user) and `<project>/.memory/mem-project.yaml` (that project's memories only). Keys: the seven kinds, `unconfirmed`, `lapsed`, `forget_after`; values 1 to 36500 days or `none`. Each key is decided on its own: project, user, store, built-in (global memories skip the project file). A bad entry is skipped, never blocks a write, and is listed by the new `mem lifetimes`, which prints the effective table and the file of each value. Defaults are unchanged: `finding` 90, `state` 30, `unconfirmed` 30, `lapsed` 60, `forget_after` 60. A setting never recalculates a stored date.
+- Linked projects: a project's memories can live in the store, in `projects/<slug>/`, so one project follows the store across machines and dev containers. The link is a `link:` mapping (`remotes`, `aliases`, `name`, `unlinked`) in that folder's `mem-project.yaml`. Identity: `MEM_PROJECT_ID` (only when the repository has no remote or shares one with the link), the registry flag of the machine, then the repository's remotes, `origin` first, in a normalized `host/path` form with no credentials. A project that is not linked keeps `.memory/`.
+- `mem projects link [--name SLUG] [--alias ALIAS] [--add-remote URL]` moves `.memory/` into the store (identical files skipped, a differing memory kept as `-2`, other differing files left behind and listed, `mem-project.yaml` merged with the store's keys winning); `mem projects unlink` copies it back and marks the link unlinked without deleting anything in the store; `mem projects unlink --drop SLUG` deletes the folder of an unlinked link. `mem projects list` now shows the link and remotes of each project and the files left in `.memory/` of a linked one.
+- Automatic linking: the new file `~/.config/agent-memory/link-remotes` (patterns over the normalized remote, `!` excludes) lets the first foreground `mem remember` in a project link it when every remote matches and nothing doubtful applies; it prints `mem: linked this project to the store as <slug> ...` on stderr. Without the file nothing links by itself.
+- `--project` on `mem search`, `mem show` and `mem memories` accepts the slug or an alias of a linked project besides the registry name, also on a machine with no folder for it.
+- Session start names files left behind in a linked project's `.memory/` (a fresh machine writes there before the store is cloned).
+
+ settings: a `lifetimes:` mapping in `mem-store.yaml` (store, synced), `~/.config/agent-memory/settings.yaml` (user) and `<project>/.memory/mem-project.yaml` (that project's memories only). Keys: the seven kinds, `unconfirmed`, `lapsed`, `forget_after`; values 1 to 36500 days or `none`. Each key is decided on its own: project, user, store, built-in (global memories skip the project file). A bad entry is skipped, never blocks a write, and is listed by the new `mem lifetimes`, which prints the effective table and the file of each value. Defaults are unchanged: `finding` 90, `state` 30, `unconfirmed` 30, `lapsed` 60, `forget_after` 60. A setting never recalculates a stored date.
 - `--until YYYY-MM-DD` on `mem remember` (same as `--valid-until`), and `--for <N>d | none | default` on `mem remember`, `mem observe` and `mem confirm`. `mem remember` refuses `--until` and `--for` (as it did `--valid-until`) on an unconfirmed record from a transcript. A date set by hand carries `valid_until_set: manual`, and no automatic rule or merge between machines overwrites it; `--for default` takes the date from the settings and removes the mark.
 - Stages computed when a memory is read, never written: live, cold (ended at most `forget_after` days ago) and forgotten by date. `mem memories --dead` names the stage.
 
@@ -19,6 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Migration
 
+- Upgrade every machine that syncs the store to this version before you link a project: an older version does not know `projects/` and would not merge its memories by field. Linking refuses until the store's clone routes `projects/*/*.md` to the merge driver (`mem history sync`).
 - Dates set by hand before this version carry no mark, so a renewal may extend them: set them again with `--until` to mark them.
 - Upgrade every machine that syncs the store: an older version does not know the mark and renews nothing.
 
