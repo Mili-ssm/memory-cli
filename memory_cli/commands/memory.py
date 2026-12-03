@@ -22,6 +22,7 @@ from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import locations, model, records, rules
+from memory_cli.memories.children import find_children, load_child_memories
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
 from memory_cli.notes import index as index_files
@@ -731,9 +732,24 @@ def _parent_holders() -> dict[str, str]:
     return holders
 
 
-def _parent_message(name: str, owner: str, in_global: bool = False) -> str:
-    """The refusal for a handle that sits in a parent folder; `in_global` adds the way to reach the global record."""
-    text = f"mem: m:{name} belongs to the parent {owner}: change it from there"
+def _child_holders() -> dict[str, str]:
+    """The name of the child project whose memories hold each handle; read only for a handle no scope holds."""
+    holders: dict[str, str] = {}
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        return holders
+    for label, found in load_child_memories(find_children(project, os.environ)):
+        for m in found:
+            holders.setdefault(m.handle, label.removeprefix("child: "))
+    return holders
+
+
+def _parent_message(
+    name: str, owner: str, in_global: bool = False, relation: str = "parent"
+) -> str:
+    """The refusal for a handle that sits in a parent or child folder; `in_global` adds the way to reach the global
+    record."""
+    text = f"mem: m:{name} belongs to the {relation} {owner}: change it from there"
     return text + "; to change the global record, pass --global" if in_global else text
 
 
@@ -773,6 +789,9 @@ def _parent_refused(
                 _parent_message(name, owner, global_hint and name in loaded["global"]),
                 file=sys.stderr,
             )
+            return True
+        if name not in loaded["global"] and (owner := _child_holders().get(name)):
+            print(_parent_message(name, owner, relation="child"), file=sys.stderr)
             return True
     return False
 

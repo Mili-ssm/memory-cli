@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
 from memory_cli.core import resources
+from memory_cli.memories import children as child_projects
 from memory_cli.memories import records, stages
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
@@ -961,6 +962,47 @@ def _search_rank(
     return corpus, ranks, linkeds
 
 
+def add_project_arguments(parser: argparse.ArgumentParser) -> None:
+    """The flags of `mem search` that reach the memories of other projects."""
+    parser.add_argument(
+        "--project",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="also search this registered project's memories (repeatable; see mem projects list)",
+    )
+    parser.add_argument(
+        "--all-projects",
+        action="store_true",
+        help="also search the memories of every registered project but the current one",
+    )
+    parser.add_argument(
+        "--children",
+        action="store_true",
+        help="also search the memories of the projects inside this one (see mem projects children)",
+    )
+
+
+def _child_memories(
+    args: argparse.Namespace, asked_paths: set[Path]
+) -> list[tuple[str, list[records.Memory]]]:
+    """The memories of every child of the current project, labelled `child: <name>`; none unless asked for."""
+    if not args.children:
+        return []
+    try:
+        project = records.project_root(Path.cwd(), os.environ)
+    except OSError:
+        return []
+    if project is None:
+        return []
+    loaded = child_projects.load_child_memories(child_projects.find_children(project, os.environ))
+    # a child asked for by name prints once, as that project
+    return [
+        (label, [m for m in found if m.path.resolve() not in asked_paths])
+        for label, found in loaded
+    ]
+
+
 def _search_load_memories(
     args: argparse.Namespace, others: list[tuple[str, Path]]
 ) -> tuple[list[tuple[str, list[records.Memory]]], list[tuple[str, list[records.Memory]]]]:
@@ -977,6 +1019,7 @@ def _search_load_memories(
     scoped = [
         (own[0], records.load_memories(own[1], "project")),
         *parents,
+        *_child_memories(args, asked_paths),
         (global_[0], records.load_memories(global_[1], "global")),
         *asked,
     ]
@@ -1055,7 +1098,9 @@ def _search_print_memory_hits(
 
 def _scope_kind(scope: str) -> str:
     """`project`, `parent` or `global` for a printed scope label: never a folder name, the usage log names none."""
-    return "parent" if scope.startswith("parent:") else "global" if scope == "global" else "project"
+    if scope.startswith(("parent:", "child:")):
+        return scope.split(":", maxsplit=1)[0]
+    return "global" if scope == "global" else "project"
 
 
 def _forgotten_matches(
@@ -1150,6 +1195,8 @@ def _search_log(ctx: _SearchContext, query: str, hits: _QueryHits) -> None:
         extra["syntheses"] = [f"s:{syn.handle}#{sec.handle}" for syn, sec in hits.sections]
     if args.deep:
         extra["deep"] = True
+    if args.children:
+        extra["children"] = sum(kind == "child" for _, kind in hits.printed)
     common.log_usage(
         args.root,
         {
