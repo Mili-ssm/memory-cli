@@ -81,13 +81,26 @@ def cached_due_counts(
     return counts
 
 
+DIVERGED_LINE = (
+    "History: this store and its remote changed the same text: merge by hand in the store folder "
+    "(git merge), then run mem history commit."
+)
+UNPUSHED_LINE = (
+    "History: the store is not in step with its remote since the last attempt: "
+    "run mem history commit, it prints the cause."
+)
+
+
 def _unpushed_line(store: Path) -> list[str]:
+    """The sync line of a store listed for sync: diverged, else not in step with its remote. File checks only."""
     try:
+        if store_git.diverged(store) and store_git.push_listed(store):
+            return [DIVERGED_LINE]
         pending = store_git.push_pending(store)
     except Exception:
-        logger.debug("push marker check failed", exc_info=True)
+        logger.debug("sync marker check failed", exc_info=True)
         return []
-    return ["History: commits not pushed since the last attempt: run mem history commit."] * pending
+    return [UNPUSHED_LINE] * pending
 
 
 def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -> list[str]:
@@ -103,7 +116,7 @@ def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -
         held = 0
     if held:
         lines.append(
-            f"History: {held} changed {'note' if held == 1 else 'notes'} held back from the last "
+            f"History: {held} changed {'file' if held == 1 else 'files'} held back from the last "
             "commit: run mem check."
         )
     lines += _unpushed_line(store)

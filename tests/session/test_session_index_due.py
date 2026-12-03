@@ -13,7 +13,7 @@ from memory_cli.session import notices as session_notices
 from support.push import list_store
 
 TODAY = datetime.date(2026, 11, 23)
-HELD = "History: 1 changed note held back from the last commit: run mem check."
+HELD = "History: 1 changed file held back from the last commit: run mem check."
 REREAD = "Re-read due: 1 note is past its review date: mem review."
 
 
@@ -37,12 +37,19 @@ def test_index_reports_held_back(hub_root):
     hold(hub_root, "knowledge/a.md")
     assert HELD in index(hub_root).splitlines()
     hold(hub_root, "knowledge/a.md", "knowledge/b.md")
-    assert "History: 2 changed notes held back from the last commit: run mem check." in index(
+    assert "History: 2 changed files held back from the last commit: run mem check." in index(
         hub_root
     )
 
 
-UNPUSHED = "History: commits not pushed since the last attempt: run mem history commit."
+UNPUSHED = (
+    "History: the store is not in step with its remote since the last attempt: "
+    "run mem history commit, it prints the cause."
+)
+DIVERGED = (
+    "History: this store and its remote changed the same text: merge by hand in the store folder "
+    "(git merge), then run mem history commit."
+)
 
 
 def mark_unpushed(store: Path, age: float) -> None:
@@ -63,6 +70,17 @@ def test_index_reports_unpushed_commits_only_for_a_listed_store(hub_root, listed
         list_store(os.environ, str(hub_root.resolve()))
     mark_unpushed(hub_root, age)
     assert (UNPUSHED in index(hub_root).splitlines()) is shown
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not listed"])
+def test_index_reports_a_diverged_store_instead_of_the_pending_line(hub_root, listed):
+    if listed:
+        list_store(os.environ, str(hub_root.resolve()))
+    mark_unpushed(hub_root, 120)
+    (hub_root / ".git" / store_git.DIVERGED_NAME).write_text("", encoding="utf-8")
+    lines = index(hub_root).splitlines()
+    assert (DIVERGED in lines) is listed
+    assert UNPUSHED not in lines
 
 
 def test_index_reports_nothing_unpushed_without_a_marker(hub_root):
