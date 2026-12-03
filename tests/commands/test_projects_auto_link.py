@@ -2,6 +2,7 @@
 a linked project in corroboration."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,45 @@ def test_a_tracked_memory_blocks_the_link(world, capsys):
     (world.project / ".memory" / "team.md").write_text("---\nkind: lesson\n---\n# T\n")
     git(world.project, "add", "-f", ".memory/team.md")
     assert_local(world, world.remember(capsys)[1])
+
+
+def test_a_remote_that_is_not_a_hosted_url_blocks_the_link(world, capsys):
+    git(world.project, "remote", "add", "upstream", "/tmp/x")
+    assert_local(world, world.remember(capsys)[1])
+
+
+def test_a_file_url_remote_blocks_the_link(world, capsys):
+    git(world.project, "remote", "add", "upstream", "file:///tmp/x")
+    assert_local(world, world.remember(capsys)[1])
+
+
+def test_a_file_tracked_anywhere_under_memory_blocks_the_link(world, capsys, monkeypatch):
+    (world.project / ".memory" / "notes").mkdir(parents=True)
+    (world.project / ".memory" / "notes" / "team.txt").write_text("x\n")
+    git(world.project, "add", "-f", ".memory/notes/team.txt")
+    monkeypatch.setattr(locations, "_link_now", lambda *a, **k: pytest.fail("linked"))
+    assert locations.auto_link(world.project, os.environ, world.store, lambda: None) is None
+    assert_local(world, world.remember(capsys)[1])
+
+
+def test_a_problem_in_a_link_file_blocks_the_link(world, monkeypatch):
+    broken = world.store / "projects" / "broken"
+    broken.mkdir(parents=True)
+    (broken / "mem-project.yaml").write_text("link: [not a mapping]\n")
+    monkeypatch.setattr(locations, "_link_now", lambda *a, **k: pytest.fail("linked"))
+    assert locations.auto_link(world.project, os.environ, world.store, lambda: None) is None
+
+
+@pytest.mark.parametrize("lines", [[], ["# only a comment"], ["!github.com/mili-ssm/*"]])
+def test_a_file_without_a_plain_pattern_does_not_link(world, capsys, lines):
+    world.patterns(*lines)
+    assert_local(world, world.remember(capsys)[1])
+
+
+def test_a_refused_remember_does_not_link(world, capsys):
+    code, err = world.remember(capsys, "--seen-on", "2020-01-01")  # needs --source: refused
+    assert code == 2 and "linked this project" not in err
+    assert not (world.store / "projects").exists()
 
 
 @pytest.mark.parametrize("variable", ["MEM_PROJECT", "MEM_SANDBOX"])

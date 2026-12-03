@@ -334,15 +334,29 @@ def _remember_project_target(args: argparse.Namespace, store: Path | None) -> _R
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
-    if (
-        getattr(args, "origin", None) is None
-    ):  # a typed `mem remember`; the pipelines and capture name an origin
-        locations.auto_link(project, os.environ, store, lambda: admin.link_here(args.root))
     folder = records.memory_folder(project, os.environ)
     if common._read_only_store(store, project) or common._read_only_store(store, folder.resolve()):
         print(common._READ_ONLY_PROJECT, file=sys.stderr)
         raise _RememberRefusalError(2)
     return _RememberTarget("project", folder, project)
+
+
+def _remember_auto_link(
+    args: argparse.Namespace, store: Path | None, target: _RememberTarget
+) -> _RememberTarget:
+    """Link the project to the store when the owner's `link-remotes` says so, and answer the target again. Runs
+    after the options are validated: a refused command links nothing."""
+    if (
+        target.project is None
+        or getattr(args, "origin", None)
+        is not None  # a typed `mem remember`; pipelines and capture name one
+        or locations.auto_link(
+            target.project, os.environ, store, lambda: admin.link_here(args.root)
+        )
+        is None
+    ):
+        return target
+    return _remember_project_target(args, store)
 
 
 def _remember_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
@@ -670,6 +684,7 @@ def _remember(args: argparse.Namespace) -> None:
     body = _remember_body(args)
     _remember_check_text(args, body)
     _remember_check_sessions(args)
+    target = _remember_auto_link(args, store, target)
     end = _remember_check_end(args, target, today)
     existing = records.load_memories(target.folder, target.scope)
     live = [m for m in existing if records.is_live(m, today)]

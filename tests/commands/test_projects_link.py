@@ -469,10 +469,46 @@ def test_an_interrupted_link_prints_no_result_line_and_a_second_run_finishes(
     (world.folder / ".c.md.zzzz.mem-move.tmp").write_text("junk", encoding="utf-8")
     code, out, err = run(capsys, "projects", "link")
     assert code == 0, err
-    assert out.startswith("updated acme-app")
+    assert out.startswith("linked acme-app")  # the first run left no link: this one makes it
     assert world.files(world.folder).keys() >= {"a.md", "b.md", "mem-project.yaml"}
     assert not list(world.folder.rglob("*.mem-move.tmp"))
     assert not (world.project / ".memory").exists()
+
+
+def test_a_failed_move_leaves_the_project_unlinked_until_a_run_finishes_it(
+    world, capsys, monkeypatch
+):
+    world.local("a.md", "a\n")
+    world.local("b.md", "b\n")
+    real = project_move.shutil.copyfile
+
+    def fail_on_b(source, target, *args, **kwargs):
+        if Path(source).name == "b.md":
+            raise PermissionError(13, "Permission denied", str(target))
+        return real(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(project_move.shutil, "copyfile", fail_on_b)
+    assert run(capsys, "projects", "link")[0] != 0
+    assert not (
+        world.folder / "mem-project.yaml"
+    ).exists()  # nothing in the store claims the project
+    assert not (world.data / "projects.json").exists()
+    monkeypatch.setattr(project_move.shutil, "copyfile", real)
+    locations.forget_resolution()
+    code, _out, err = run(capsys, "projects", "link")
+    assert code == 0, err
+    assert world.files(world.folder).keys() >= {"a.md", "b.md", "mem-project.yaml"}
+    assert not (world.store / "projects" / "acme-app-2").exists()
+    assert not (world.project / ".memory").exists()
+
+
+def test_a_file_tracked_in_a_subfolder_of_memory_refuses_the_link(world, capsys):
+    world.local("a.md", "a\n")
+    world.local("notes/team.txt", "t\n")
+    git(world.project, "add", "-f", ".memory/notes/team.txt")
+    code, _, err = run(capsys, "projects", "link")
+    assert code != 0 and "tracked" in err
+    assert not (world.store / "projects").exists()
 
 
 def test_session_start_names_the_files_left_behind_by_a_linked_project(world, capsys):

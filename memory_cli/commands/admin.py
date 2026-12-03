@@ -565,13 +565,13 @@ def _store_links(store: Path) -> list[project_links.Link]:
 def _tracked_guard(project: Path, local: Path) -> None:
     if not local.exists():
         return
-    tracked = records.tracked_memories(project, failed=None)
-    if tracked is None:
+    tracked = locations.tracked_state(project)
+    if tracked == "unknown":
         raise _RefusedError(
             ".memory/ holds files the repository may track, or git could not say whether it does "
             "(tracked files are not moved); nothing was moved."
         )
-    if tracked:
+    if tracked == "tracked":
         raise _RefusedError(".memory/ holds files tracked by the repository; untrack them first.")
 
 
@@ -600,13 +600,19 @@ def _extra_remotes(urls: Sequence[str]) -> list[str]:
     return out
 
 
+def _taken(folder: Path) -> bool:
+    """A folder with a project file is another project's; a folder without one is what an interrupted move left
+    behind, and the next run finishes into it."""
+    return (folder / project_links.PROJECT_FILE).exists()
+
+
 def _new_slug(args: argparse.Namespace, project: Path, remotes: Sequence[str], store: Path) -> str:
     if args.name:
         base = project_links.slug_from(None, re.sub(r"[\s_]+", "-", args.name.strip()))
     else:
         base = project_links.slug_from(remotes[0] if remotes else None, project.resolve().name)
     slug, n = base, 2
-    while (store / project_links.PROJECTS_DIR / slug).exists():
+    while _taken(store / project_links.PROJECTS_DIR / slug):
         slug, n = f"{base}-{n}", n + 1
     return slug
 
@@ -687,13 +693,6 @@ def _projects_link(args: argparse.Namespace, data: Path) -> int:
     link, was_linked = _linked_record(args, project, store, _repository_remotes(project))
     project_move.refuse_unsafe(link.folder)
     link.folder.mkdir(parents=True, exist_ok=True)
-    project_links.write_link(link.folder, link)
-    locations._set_registry_link(os.environ, project, link.slug)
-    if locations.flagged_slug(project, os.environ) != link.slug:
-        raise _RefusedError(
-            "this machine's registry of projects cannot be written, so the link is not kept."
-        )
-    locations.forget_resolution()
     try:
         report = project_move.into_store(local, link.folder)
     except project_move.MoveInterruptedError as exc:
@@ -701,6 +700,14 @@ def _projects_link(args: argparse.Namespace, data: Path) -> int:
             f"could not move {exc.rel} into the store ({exc.reason}); "
             "run mem projects link again to finish the move."
         ) from exc
+    # The claim comes last: a failed move leaves the project unlinked, and a second run finishes it.
+    project_links.write_link(link.folder, link)
+    locations._set_registry_link(os.environ, project, link.slug)
+    locations.forget_resolution()
+    if locations.flagged_slug(project, os.environ) != link.slug:
+        raise _RefusedError(
+            "this machine's registry of projects cannot be written, so the link is not kept."
+        )
     print(f"{'updated' if was_linked else 'linked'} {link.slug}\t{link.folder}")
     _print_move(report)
     return 0

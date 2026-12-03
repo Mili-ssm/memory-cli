@@ -11,7 +11,7 @@ import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from memory_cli.core import config
 from memory_cli.memories import project_links
@@ -219,20 +219,13 @@ def under_temp(path: Path) -> bool:
     return any(resolved == r or r in resolved.parents for r in roots)
 
 
-def tracked_memories(
-    project: Path, failed: frozenset[str] | None = frozenset()
-) -> frozenset[str] | None:
-    """Handles of the `.memory/*.md` files git tracks in `project`; None when `.memory` holds its own `.git` or is
-    listed as a gitlink (every handle counts as tracked); `failed` (empty by default) when git is missing, fails or
-    times out: a caller that must not fail open passes None. Empty for a linked project."""
+def _tracked_names(project: Path) -> list[Path] | Literal["gitlink", "unknown"]:
+    """Every path git tracks under `project/.memory/`; "gitlink" when `.memory` holds its own `.git` or is listed
+    as a gitlink, "unknown" when git is missing, fails or times out."""
     folder = project / PROJECT_DIR
-    if (
-        memory_folder(project, os.environ) != folder
-    ):  # a linked project's memories are not in the repository
-        return frozenset()
     try:
         if (folder / ".git").exists():
-            return None
+            return "gitlink"
         run = subprocess.run(
             [
                 "git",
@@ -249,15 +242,47 @@ def tracked_memories(
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return failed
+        return "unknown"
     if run.returncode != 0:
-        return failed
+        return "unknown"
     names = [Path(n.decode("utf-8", "replace")) for n in run.stdout.split(b"\0") if n]
     if any(n.as_posix() == PROJECT_DIR for n in names):  # a gitlink lists as the folder itself
+        return "gitlink"
+    return names
+
+
+def _in_repository(project: Path) -> bool:
+    """False for a linked project: its memories are not in the repository."""
+    return memory_folder(project, os.environ) == project / PROJECT_DIR
+
+
+def tracked_memories(
+    project: Path, failed: frozenset[str] | None = frozenset()
+) -> frozenset[str] | None:
+    """Handles of the `.memory/*.md` files git tracks in `project`; None when `.memory` holds its own `.git` or is
+    listed as a gitlink (every handle counts as tracked); `failed` (empty by default) when git is missing, fails or
+    times out: a caller that must not fail open passes None. Empty for a linked project."""
+    if not _in_repository(project):
+        return frozenset()
+    names = _tracked_names(project)
+    if names == "gitlink":
         return None
+    if names == "unknown":
+        return failed
     return frozenset(
         n.stem for n in names if n.suffix == ".md" and n.parent.as_posix() == PROJECT_DIR
     )
+
+
+def tracked_state(project: Path) -> Literal["none", "tracked", "unknown"]:
+    """Whether git tracks any file at all under `.memory/` (not only `*.md` at its top): "unknown" when git cannot
+    say or `.memory` is a gitlink. "none" for a linked project."""
+    if not _in_repository(project):
+        return "none"
+    names = _tracked_names(project)
+    if isinstance(names, str):
+        return "unknown"
+    return "tracked" if names else "none"
 
 
 def mark_repository(memories: Sequence[Memory], tracked: frozenset[str] | None) -> list[Memory]:
@@ -337,11 +362,14 @@ def _git_urls(project: Path, env: Mapping[str, str]) -> list[str] | None:
     return out.stdout.splitlines() if out.returncode == 0 else None
 
 
-def _remotes(project: Path, env: Mapping[str, str]) -> tuple[str, ...] | None:
+def _remotes(
+    project: Path, env: Mapping[str, str], *, all_or_none: bool = False
+) -> tuple[str, ...] | None:
     """The normalized remotes of the repository at `project`, `origin` first, then the others by name; empty when
     it has none or is no repository; None when git fails or times out (the answer is unknown). Only the
     configuration is read (a linked worktree shares it); git's output other than the URLs is dropped, because
-    stderr can hold a credential."""
+    stderr can hold a credential. A remote that does not normalize (a local path, `file://`) is dropped, or with
+    `all_or_none` makes the answer empty: the caller must not decide on a part of the remotes."""
     lines = _git_urls(project, env) if project.is_dir() else []
     if lines is None:
         return None
@@ -352,6 +380,8 @@ def _remotes(project: Path, env: Mapping[str, str]) -> tuple[str, ...] | None:
         norm = project_links.normalize_remote(url)
         if norm is not None:
             found.setdefault(name, []).append(norm)
+        elif all_or_none:
+            return ()
     names = sorted(found, key=lambda n: (n != "origin", n))
     return tuple(dict.fromkeys(r for n in names for r in found[n]))
 
@@ -570,25 +600,28 @@ def _is_submodule(project: Path, env: Mapping[str, str]) -> bool:
     return out.returncode != 0 or bool(out.stdout.strip())
 
 
+def _store_allows(store: Path, remotes: Sequence[str]) -> bool:
+    """False when the store holds a damaged link file (it could hide an unlinked mark) or a mark the owner left
+    by undoing a link for one of the remotes."""
+    links, problems = project_links.read_links(store)
+    return not problems and not any(project_links.find_by_remote(links, r) for r in remotes)
+
+
 def _link_candidate(
     project: Path, env: Mapping[str, str], store: Path | None
 ) -> tuple[Path, str] | None:
     """(store, slug the link would get) when `project` may be linked by its remotes; None when any condition of
-    the owner's `link-remotes` consent fails. Reads only; the caller decides foreground."""
+    the owner's `link-remotes` consent fails: any doubt refuses, because the store is pushed to the owner's
+    private remote. Reads only; the caller decides foreground."""
     patterns = config.config_lines(env, project_links.LINK_REMOTES_FILE)
     if store is None or not store.is_dir() or env.get("MEM_SANDBOX") == "1" or not patterns:
         return None
-    remotes = _remotes(project, env)
+    remotes = _remotes(project, env, all_or_none=True)
     if not remotes or not all(project_links.matches_pattern(r, patterns) for r in remotes):
         return None
-    links, _ = project_links.read_links(store)
-    if any(
-        project_links.find_by_remote(links, r) for r in remotes
-    ):  # an unlinked mark: the owner undid it
+    if not _store_allows(store, remotes) or _is_submodule(project, env):
         return None
-    if _is_submodule(project, env):
-        return None
-    if (project / PROJECT_DIR).exists() and tracked_memories(project, failed=None) != frozenset():
+    if (project / PROJECT_DIR).exists() and tracked_state(project) != "none":
         return None
     return store, project_links.slug_from(remotes[0], project.resolve().name)
 
