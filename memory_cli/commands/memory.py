@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from memory_cli.commands import common
+from memory_cli.commands import common, parser_args
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import model, records, rules
@@ -39,6 +39,108 @@ logger = logging.getLogger(__name__)
 
 
 _CLAIM_PREVIEW_CHARS = 160  # a claim longer than this is cut in a listing
+
+
+def parser_add_remember(sub: Any) -> None:
+    remember_parser = sub.add_parser(
+        "remember", help="write a memory in the project or, with --global, in the global folder"
+    )
+    remember_parser.add_argument("--kind", required=True, choices=records.KINDS)
+    remember_parser.add_argument("--claim", required=True)
+    remember_parser.add_argument(
+        "--body-file", metavar="PATH", help="text (or - for standard input); may be empty"
+    )
+    remember_parser.add_argument("--context")
+    remember_parser.add_argument(
+        "--short",
+        metavar="TEXT",
+        help="the claim as one line of at most 120 characters, loaded at session start",
+    )
+    remember_parser.add_argument("--user-read", action="store_true", help=parser_args.USER_READ)
+    remember_parser.add_argument(
+        "--topic", metavar="TEXT", help="one or two lowercase words that group rules"
+    )
+    remember_parser.add_argument(
+        "--valid-until", type=parser_args.date_arg, default=None, metavar="YYYY-MM-DD"
+    )
+    remember_parser.add_argument("--source", action="append", default=[], metavar="URL_OR_PATH")
+    remember_parser.add_argument(
+        "--origin",
+        choices=records.ORIGINS,
+        help="where the claim came from when not a session: web (a finding), pipeline (a pipeline's write) "
+        "or transcript (a lesson captured from a session transcript)",
+    )
+    remember_parser.add_argument(
+        "--reach", choices=records.REACHES, help="how far the lesson reaches"
+    )
+    remember_parser.add_argument(
+        "--weight",
+        choices=records.WEIGHTS,
+        help="how much it weighs: light needs 1 session to be established, medium 2, strong 3",
+    )
+    remember_parser.add_argument(
+        "--outcome",
+        choices=records.OUTCOMES,
+        help="what the session showed about the lesson; recorded as a case of its log",
+    )
+    remember_parser.add_argument(
+        "--seen-on",
+        type=parser_args.date_arg,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="the day of the session, when it is not today",
+    )
+    remember_parser.add_argument("--global", dest="is_global", action="store_true")
+    remember_parser.add_argument(
+        "--force", action="store_true", help="write even when a memory has the same claim"
+    )
+    remember_parser.add_argument(
+        "--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED
+    )
+    remember_parser.set_defaults(func=cmd_remember)
+
+
+def parser_add_memory_marks(sub: Any) -> None:
+    for name, text in (
+        ("confirm", "count one more observation of a memory"),
+        ("observe", "alias of confirm"),
+    ):
+        confirm_parser = parser_args.memory_command(sub, name, text, "handle")
+        confirm_parser.add_argument(
+            "--until", metavar="YYYY-MM-DD", help="also set valid_until to this date"
+        )
+        confirm_parser.add_argument(
+            "--source",
+            metavar="'session ID'",
+            help="another session shows it: add it as a source (exit 3 when already one)",
+        )
+        confirm_parser.add_argument(
+            "--note", metavar="TEXT", help="with --source: a line added to the body"
+        )
+        confirm_parser.add_argument(
+            "--outcome",
+            choices=records.OUTCOMES,
+            help="with --source: what that session showed about the lesson (default seen)",
+        )
+        confirm_parser.add_argument(
+            "--seen-on",
+            type=parser_args.date_arg,
+            default=None,
+            metavar="YYYY-MM-DD",
+            help="with --source: the day of that session (default today)",
+        )
+        confirm_parser.add_argument(
+            "--by-owner",
+            action="store_true",
+            help="the owner vouches for a transcript lesson: it is established (exit 3 when already)",
+        )
+        confirm_parser.set_defaults(func=cmd_confirm)
+    parser_args.memory_command(
+        sub, "refute", "mark a memory refuted", "handle", because=True
+    ).set_defaults(func=cmd_refute)
+    parser_args.memory_command(
+        sub, "forget", "mark a memory forgotten", "handle", because=True
+    ).set_defaults(func=cmd_forget)
 
 
 def _register_project(project: Path | None) -> None:

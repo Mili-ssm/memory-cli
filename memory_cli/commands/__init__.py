@@ -9,6 +9,7 @@ Modules:
 `edit`: `new`, `note` (edit and marks), `rename`, `unify`; `new_note` and the attach-to-section helpers
 `import_recovery`: write-ahead rollback journal for interrupted imports
 `sources`: `fetch-sources` and `import`; download, HTML and PDF text extraction, and the store import
+`parser_args`: argument helpers shared by the parsers of the memory commands (`date_arg`, `memory_command`, the shared help texts)
 `memory`: `remember`, `confirm` (and `observe`), `refute`, `forget`, `triage`, `supersede`, `merge`, `distinct`, `restore`, `promote`, `memories`, `rules`, `memory` (edit) and `settle`
 `curate`: `curate`, and the session-start curation decisions (passes, marks, pair and note queues)
 `hooks`: `session-index`, `compact-log` and `signal`, with the session start text and the logic only they use
