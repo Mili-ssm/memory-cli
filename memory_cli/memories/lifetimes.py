@@ -32,7 +32,10 @@ BUILTIN_SOURCE = "built-in"
 USER_FILE = "settings.yaml"
 PROJECT_FILE = "mem-project.yaml"
 MAX_DAYS = 36500
-MAX_BYTES = 64 * 1024  # a project file comes from a cloned repository: a larger one is not parsed
+MAX_BYTES = (
+    4 * 1024
+)  # a project file comes from a cloned repository: a larger one is not parsed (YAML merge keys
+# make parsing time grow fast with size)
 _NEEDS_NUMBER = ("unconfirmed", "lapsed")
 
 
@@ -135,6 +138,9 @@ def settings_paths(
 
 def _read(path: Path) -> tuple[str | None, str | None]:
     """(text, problem); a missing file is neither."""
+    if not path.is_file():  # a directory, a FIFO or a device would block or fail: never opened
+        missing = not path.exists() and not path.is_symlink()
+        return None, None if missing else f"{path}: not a regular file, not read"
     try:
         with path.open("rb") as handle:
             raw = handle.read(MAX_BYTES + 1)
