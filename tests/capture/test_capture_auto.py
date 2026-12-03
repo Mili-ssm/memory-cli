@@ -451,10 +451,15 @@ def test_budget_option_reaches_the_session(world):
 
 
 def wait_for(path, seconds=10):
+    """Whether `path` exists with content: the detached process creates the file before it writes to it."""
+
+    def written():
+        return path.exists() and path.stat().st_size > 0
+
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and not path.exists():
+    while time.monotonic() < deadline and not written():
         time.sleep(0.05)
-    return path.exists()
+    return written()
 
 
 @pytest.mark.slow
