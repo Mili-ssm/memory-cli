@@ -68,21 +68,29 @@ it fetches the upstream, merges what is new, and pushes.
 
 - A line counts only if it is absolute and equals the store's resolved path, so a blank, relative or `~` line, a copy of the store
   and a symlink that was re-pointed do not match. `MEM_SANDBOX=1` never fetches or pushes.
-- The merge is computed away from the working tree and applied in one short step, so a conflict or a kill leaves the files as they
-  were; a merge cut while it is applied is finished, or undone, before the next commit. Never a rebase, never a forced push.
-- Two machines that changed the same memory are merged by field: `observed` adds both increments, `sources` and logs are joined,
-  dates follow the rule of their field. Text reworded differently on both machines, a memory retired on one and changed on the
-  other, a deleted file changed elsewhere, and the same lines of a note changed twice are conflicts: nothing is applied, your
-  commits stay, and session start shows `History: this store and its remote changed the same file in ways mem cannot merge: merge by hand in the store folder (git merge), then run mem history commit.`
+- The merge is computed away from the working tree and applied in one short step, so a conflict leaves the files as they were;
+  a merge cut while it is applied is finished, or undone, before the next commit. Never a rebase, never a forced push.
+- Two machines that changed the same memory are merged by field: `observed` adds both increments; `sources` and logs are joined;
+  `created` keeps the earlier date and the other dates the later one; `valid_until` takes the side that changed it, and when both
+  did, no end date wins over a date and the later date over the earlier; notes that both appended to the body are both kept.
+  Text reworded differently on both machines, a memory retired on one and changed on the other, a deleted file changed
+  elsewhere, and the same lines of a note changed twice are conflicts (`diverged`): nothing is applied, your commits stay, and
+  session start shows `History: this store and its remote changed the same file in ways mem cannot merge: merge by hand in the store folder (git merge), then run mem history commit.`
+- The field merge is a git merge driver that each sync of a listed store registers in the clone (`.git/config`,
+  `.git/info/attributes`). A merge by hand in a clone that never synced uses git's text merge.
 - Check it: `mem history commit` prints `mem: history: pushed` on stderr after a push. A sync that fails leaves the commit and the
   exit code alone and prints one word (`rejected`, `diverged`, `busy`, `timeout`, `auth`, `network`, `no-upstream`, `other`; also in
-  the usage log, never git's text). `busy` means a file changed locally is in the merge's way (a file held back from the commit is
-  named); the next commit point tries again. Until a commit point finds the store in step, session start shows
+  the usage log, never git's text). `busy` means the merge could not be applied now: a file changed locally is in its way (a file
+  held back from the commit is named), another commit landed meanwhile, or the commit lock was taken; the next commit point tries
+  again. After a sync that failed, until a commit point finds the store in step, session start shows
   `History: the store is not in step with its remote since the last attempt: run mem history commit, it prints the cause.`
-- While a merge or rebase is stopped in the store, `mem history commit` commits and pushes nothing. A file with conflict markers
-  and a memory file that does not parse are held back from the commit and reported by `mem check`.
-- Limits: one sync takes 25 seconds at most (a step with under 2 seconds left is skipped and reported as `timeout`), so a commit can
-  take that much longer without a network. A memory written at the exact moment a merge is applied or undone can be lost: writers
+- While a merge or rebase is stopped in the store, `mem history commit` commits and pushes nothing, and session start shows
+  `History: a merge or rebase is stopped in the store: finish or abort it there (git status), then run mem history commit.`
+  A file with conflict markers and a memory file that does not parse are held back from the commit, like any file `mem check`
+  rejects, and `mem check` reports them. With `--hook`, nothing is committed or synced while an automatic run holds the store.
+- Limits: a commit point gives its sync what is left of 25 seconds from its own start (fetch 8, merge 15 and push 15 seconds at
+  most each; a step with under 2 seconds left is skipped and reported as `timeout`); only the short step that applies a merge is
+  never cut. So a commit can take that much longer without a network. A memory written at the exact moment a merge is applied or undone can be lost: writers
   take no lock. What the remote holds enters your sessions: whoever can push there can add a memory. It does not prompt for a
   password, run git hooks (no `pre-push` secret scan), or honour `GIT_SSH_COMMAND` (use `core.sshCommand`). A SIGKILL of `mem` can
   leave a push running. A mistyped path in the file gives no signal. Notes and memories leave the machine at each commit point. A
