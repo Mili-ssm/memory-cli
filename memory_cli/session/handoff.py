@@ -28,7 +28,10 @@ _UNRECORDED = "not yet recorded:"
 _PLAN_TOKEN = re.compile(r"[^\s'\"`\[\]()<>,;*]+\.md(?!\w)", re.IGNORECASE)
 _NO_BLOCK = "The summary has no handoff block: state the task, its state and the next step before you continue."
 _MAX_VALUE = 500  # bounds the regex work on hostile text
-_NONE = re.compile(r"^[\s*`(\[]*(?:none|nothing)\b[\s*`.:;,!)\]]*(?:\(.*)?$", re.IGNORECASE)
+_NONE = re.compile(
+    r"^[\s*`(\[]*(?:none|nothing)\b[\s*`)\]]*(?:$|[.:;,!(\-\u2013\u2014].*)", re.IGNORECASE
+)
+# "none", "none.", "none (all recorded)", "none — all recorded" say none; "none of the caches" is an item
 _MARKER_LINE = 40
 _MAX_TOKEN = 60  # keeps the whole line under 150 characters
 

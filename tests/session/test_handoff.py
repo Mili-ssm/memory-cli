@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from memory_cli.session import handoff
 
 TWO_LINES = 2
@@ -147,24 +148,26 @@ def test_a_url_names_no_plan_file(tmp_path):
     assert handoff.mismatches({"plan": "https://example.org/a/plan.md"}, tmp_path) == []
 
 
-def test_unrecorded_none_is_not_an_item():
-    for text in (
+@pytest.mark.parametrize(
+    "text",
+    [
         "not yet recorded: none",
         "not yet recorded: Nothing.",
         "- not yet recorded: **None**",
-    ):
-        assert handoff.unrecorded(text) == 0
-    assert handoff.unrecorded("not yet recorded: none of the caches expire") == 1
-
-
-def test_unrecorded_none_with_a_remark_is_not_an_item():
-    for text in (
         "not yet recorded: none (all recorded)",
         "- not yet recorded: (nothing)",
-        "not yet recorded: Nothing.",
         "**not yet recorded:** none",
-    ):
-        assert handoff.unrecorded(text) == 0
+        "not yet recorded: none — all recorded",
+        "not yet recorded: none - nothing new",
+        "not yet recorded: none. Everything was recorded.",
+    ],
+)
+def test_unrecorded_none_with_or_without_a_remark_is_not_an_item(text: str):
+    assert handoff.unrecorded(text) == 0
+
+
+def test_unrecorded_items_count():
+    assert handoff.unrecorded("not yet recorded: none of the caches expire") == 1
     assert handoff.unrecorded("not yet recorded: a\n- not yet recorded: b") == TWO_LINES
 
 
