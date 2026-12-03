@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -411,6 +412,14 @@ def _flagged(reg: dict[str, dict[str, str]], project: Path) -> str | None:
     return slug if isinstance(slug, str) and slug else None
 
 
+def flagged_slug(project: Path, env: Mapping[str, str]) -> str | None:
+    """The slug this machine's registry records for `project`; None when it records none or cannot be read."""
+    try:
+        return _flagged(read_registry(_data_dir(env)), project)
+    except ValueError:
+        return None
+
+
 def _named(
     slug: str,
     store: Path | None,
@@ -459,6 +468,12 @@ def _by_flag(
     """The registry's link, unless it is unlinked: then the stale flag goes."""
     if link.unlinked is not None:
         _set_registry_link(env, project, None)
+        # the flag goes at once, so this line is the only place the owner learns what to do
+        print(
+            f'mem: {link.slug} was unlinked on another machine; run "mem projects unlink" in this '
+            "project to copy its memories back to .memory/.",
+            file=sys.stderr,
+        )
     return _live(link)
 
 

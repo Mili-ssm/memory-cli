@@ -252,12 +252,17 @@
  "help projects": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem projects [-h] {list,add,remove} ...\n\npositional arguments:\n  {list,add,remove}\n    list             one line per project: name, live memories, path\n    add              register a project by hand\n    remove           forget a project; its files are not touched\n\noptions:\n  -h, --help         show this help message and exit\n"
+  "stdout": "usage: mem projects [-h] {list,add,remove,link,unlink} ...\n\npositional arguments:\n  {list,add,remove,link,unlink}\n    list                one line per project: name, live memories, path, link\n                        and remotes\n    add                 register a project by hand\n    remove              forget a project; its files are not touched\n    link                move this project's .memory/ into the store and link\n                        it there by its remotes\n    unlink              copy a linked project's memories back to .memory/ and\n                        mark the link unlinked\n\noptions:\n  -h, --help            show this help message and exit\n"
  },
  "help projects add": {
   "code": 0,
   "stderr": "",
   "stdout": "usage: mem projects add [-h] [--name NAME] path\n\npositional arguments:\n  path\n\noptions:\n  -h, --help   show this help message and exit\n  --name NAME\n"
+ },
+ "help projects link": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem projects link [-h] [--name NAME] [--alias ALIAS]\n                         [--add-remote ADD_REMOTE]\n\noptions:\n  -h, --help            show this help message and exit\n  --name NAME           the slug of the store folder, else from the remote\n  --alias ALIAS         a name `--project` accepts (repeatable)\n  --add-remote ADD_REMOTE\n                        a git remote to link besides this one's\n"
  },
  "help projects list": {
   "code": 0,
@@ -268,6 +273,11 @@
   "code": 0,
   "stderr": "",
   "stdout": "usage: mem projects remove [-h] name\n\npositional arguments:\n  name\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
+ "help projects unlink": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem projects unlink [-h] [--drop SLUG]\n\noptions:\n  -h, --help   show this help message and exit\n  --drop SLUG  delete the store folder of a link marked unlinked\n"
  },
  "help promote": {
   "code": 0,

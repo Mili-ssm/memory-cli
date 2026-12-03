@@ -1,0 +1,232 @@
+"""Move a project's files between its local `.memory/` and its folder in the store (plan D6, D6b).
+
+Per file: copy under a temporary name, compare bytes, rename into place, then delete the source (`into_store`; `back`
+keeps it). A source is never removed before its bytes are verified at the target, so an `OSError` part way leaves
+every file in at least one place and a second run finishes. Equal files are skipped; a differing memory (a top-level
+`*.md`) is stored under the next free name (`-2`, as the engine names clashing memories); any other differing file
+keeps the target's version and the source stays, listed as left behind. `mem-project.yaml` is merged instead: the
+target's keys win, and the repository's `link:` is never copied (a repository cannot name a link, D5)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+import yaml
+
+from memory_cli.core import safe_io
+from memory_cli.core.yaml_load import safe_load
+from memory_cli.memories.lifetimes import PROJECT_FILE
+from memory_cli.memories.locations import project_dir
+
+TEMP_SUFFIX = ".mem-move.tmp"
+_LINK_KEY = "link"
+
+
+@dataclass
+class MoveReport:
+    """What a move did, as folder-relative paths."""
+
+    moved: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)  # equal bytes at the target
+    renamed: list[tuple[str, str]] = field(default_factory=list)
+    left: list[str] = field(
+        default_factory=list
+    )  # differing, kept at the target, still at the source
+
+
+def local_folder(project: Path) -> Path:
+    """The project's own `.memory/`, whether or not it exists."""
+    return project_dir(project)
+
+
+def _entries(folder: Path) -> list[tuple[Path, bool]]:
+    """(path, is a folder) of what `folder` holds; a symlink or a special file is refused, temporary files skipped."""
+    out = []
+    with os.scandir(folder) as scan:
+        for entry in scan:
+            path = Path(entry.path)
+            if entry.is_symlink():
+                raise safe_io.UnsafePathError(f"{path} is a symlink")
+            is_dir = entry.is_dir(follow_symlinks=False)
+            if not is_dir and not entry.is_file(follow_symlinks=False):
+                raise safe_io.UnsafePathError(f"{path} is not a regular file")
+            if is_dir or not entry.name.endswith(TEMP_SUFFIX):
+                out.append((path, is_dir))
+    return out
+
+
+def _files(root: Path) -> list[Path]:
+    """The regular files under `root`, relative and sorted; a symlink or a special file anywhere is refused."""
+    found: list[Path] = []
+    stack = [root]
+    while stack:
+        for path, is_dir in _entries(stack.pop()):
+            if is_dir:
+                stack.append(path)
+            else:
+                found.append(path.relative_to(root))
+    return sorted(found)
+
+
+def refuse_unsafe(*folders: Path) -> None:
+    """Raise `UnsafePathError` for a folder that is a symlink or holds one; a missing folder is fine."""
+    for folder in folders:
+        if folder.is_symlink():
+            raise safe_io.UnsafePathError(f"{folder} is a symlink")
+        if folder.is_dir():
+            _files(folder)
+
+
+def _is_memory(rel: Path) -> bool:
+    return len(rel.parts) == 1 and rel.suffix == ".md" and not rel.name.startswith(".")
+
+
+def _copy_verified(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.name}.", suffix=TEMP_SUFFIX
+    )
+    os.close(descriptor)
+    temp = Path(name)
+    try:
+        shutil.copyfile(source, temp)
+        shutil.copymode(source, temp)
+        if temp.read_bytes() != source.read_bytes():
+            raise OSError(f"{target}: the copy differs from {source}")
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _mapping(path: Path) -> dict | None:
+    """The YAML mapping of `path`; None when it is missing, unreadable or not a mapping."""
+    try:
+        doc = safe_load(path.read_text(encoding="utf-8"))
+    except Exception:  # ruff: ignore[blind-except] - any parser or read failure means "not usable", never a crash
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _merge_project_file(source: Path, target: Path, report: MoveReport, rel: str) -> bool:
+    """Merge the repository's `mem-project.yaml` into the store's: the store's keys stay, the source adds those
+    the store lacks, never `link:`. False when a file cannot be read as a mapping (the caller keeps both)."""
+    new = _mapping(source)
+    old = _mapping(target) if target.exists() else {}
+    if new is None or old is None:
+        return False
+    merged = {**old, **{k: v for k, v in new.items() if k != _LINK_KEY and k not in old}}
+    if merged == old:
+        report.skipped.append(rel)
+        return True
+    text = yaml.safe_dump(merged, sort_keys=False, allow_unicode=True, width=10**6)
+    safe_io.replace_file(target, text.encode("utf-8"))
+    report.moved.append(rel)
+    return True
+
+
+def _next_names(rel: Path):
+    n = 2
+    while True:
+        yield rel.with_name(f"{rel.stem}-{n}{rel.suffix}")
+        n += 1
+
+
+def _clash(source: Path, target_root: Path, rel: Path, report: MoveReport) -> bool:
+    """Settle a file whose name exists at the target; True when the source may go (its bytes are held there)."""
+    key = PurePosixPath(rel).as_posix()
+    data = source.read_bytes()
+    if (target_root / rel).read_bytes() == data:
+        report.skipped.append(key)
+        return True
+    if not _is_memory(rel):
+        report.left.append(key)
+        return False
+    for name in _next_names(rel):
+        candidate = target_root / name
+        if not candidate.exists():
+            _copy_verified(source, candidate)
+            report.renamed.append((key, name.as_posix()))
+            return True
+        if candidate.read_bytes() == data:  # a run that stopped after the copy
+            report.skipped.append(key)
+            return True
+    return False  # unreachable: the generator has no end
+
+
+def _place(source_root: Path, target_root: Path, rel: Path, report: MoveReport) -> bool:
+    """Put one file at the target; True when the source may go."""
+    source, key = source_root / rel, PurePosixPath(rel).as_posix()
+    if rel.as_posix() == PROJECT_FILE:
+        return _merge_project_file(source, target_root / rel, report, key)
+    if (target_root / rel).exists():
+        return _clash(source, target_root, rel, report)
+    _copy_verified(source, target_root / rel)
+    report.moved.append(key)
+    return True
+
+
+def _remove_empty(root: Path) -> None:
+    for folder in sorted((p for p in root.rglob("*") if p.is_dir()), reverse=True):
+        try:
+            folder.rmdir()
+        except OSError:
+            continue
+    try:
+        root.rmdir()
+    except OSError:
+        return
+
+
+def into_store(local: Path, folder: Path) -> MoveReport:
+    """Move the content of `local` (a project's `.memory/`) into `folder`, created when missing. Empty source
+    folders go, and `local` itself only when nothing is left in it."""
+    report = MoveReport()
+    refuse_unsafe(local, folder)
+    if not local.is_dir():
+        return report
+    folder.mkdir(parents=True, exist_ok=True)
+    for rel in _files(local):
+        if _place(local, folder, rel, report):
+            (local / rel).unlink()
+    _remove_empty(local)
+    return report
+
+
+def _restore_project_file(folder: Path, local: Path, report: MoveReport) -> None:
+    """Copy the store's settings (not its `link:`) into a missing local `mem-project.yaml`."""
+    stored = _mapping(folder / PROJECT_FILE)
+    if stored is None or (local / PROJECT_FILE).exists():
+        return
+    kept = {k: v for k, v in stored.items() if k != _LINK_KEY}
+    if kept:
+        text = yaml.safe_dump(kept, sort_keys=False, allow_unicode=True, width=10**6)
+        local.mkdir(parents=True, exist_ok=True)
+        safe_io.replace_file(local / PROJECT_FILE, text.encode("utf-8"))
+        report.moved.append(PROJECT_FILE)
+
+
+def back(folder: Path, local: Path) -> MoveReport:
+    """Copy the content of `folder` into `local` with the same per-file rules; `folder` keeps every file."""
+    report = MoveReport()
+    refuse_unsafe(local, folder)
+    if not folder.is_dir():
+        return report
+    local.mkdir(parents=True, exist_ok=True)
+    for rel in _files(folder):
+        if rel.as_posix() != PROJECT_FILE:
+            _place(folder, local, rel, report)
+    _restore_project_file(folder, local, report)
+    report.moved.sort()
+    return report
+
+
+def leftovers(project: Path) -> int:
+    """How many files the project's `.memory/` holds (symlinks and special files do not count)."""
+    local = local_folder(project)
+    if not local.is_dir():
+        return 0
+    return sum(1 for p in local.rglob("*") if p.is_file() and not p.is_symlink())

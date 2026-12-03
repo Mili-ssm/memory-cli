@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,11 +14,13 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from memory_cli.capture import state as capture_state
 from memory_cli.commands import common
-from memory_cli.core import auto_state, safe_io
+from memory_cli.core import auto_state, jobs, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
-from memory_cli.memories import merge3, records
+from memory_cli.core.store_history import sync as history_sync
+from memory_cli.memories import locations, merge3, project_links, project_move, records
 from memory_cli.syntheses import document
 
 if TYPE_CHECKING:
@@ -205,7 +209,9 @@ def parser_add_registry(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         "projects", help="the local registry of projects whose memories can be searched"
     )
     projects_sub = projects_parser.add_subparsers(dest="projects_command", required=True)
-    projects_sub.add_parser("list", help="one line per project: name, live memories, path")
+    projects_sub.add_parser(
+        "list", help="one line per project: name, live memories, path, link and remotes"
+    )
     projects_add = projects_sub.add_parser("add", help="register a project by hand")
     projects_add.add_argument("path")
     projects_add.add_argument("--name")
@@ -213,6 +219,23 @@ def parser_add_registry(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         "remove", help="forget a project; its files are not touched"
     )
     projects_remove.add_argument("name")
+    projects_link = projects_sub.add_parser(
+        "link", help="move this project's .memory/ into the store and link it there by its remotes"
+    )
+    projects_link.add_argument("--name", help="the slug of the store folder, else from the remote")
+    projects_link.add_argument(
+        "--alias", action="append", default=[], help="a name `--project` accepts (repeatable)"
+    )
+    projects_link.add_argument(
+        "--add-remote", action="append", default=[], help="a git remote to link besides this one's"
+    )
+    projects_unlink = projects_sub.add_parser(
+        "unlink",
+        help="copy a linked project's memories back to .memory/ and mark the link unlinked",
+    )
+    projects_unlink.add_argument(
+        "--drop", metavar="SLUG", help="delete the store folder of a link marked unlinked"
+    )
     projects_parser.set_defaults(func=cmd_projects)
     init_parser = sub.add_parser(
         "init", help="make a folder a writable store (default: the default store)"
@@ -381,19 +404,77 @@ def _term_class(term: records.Term) -> str:
     return "hard" if not term.soft else f"soft[{term.kind}]" if term.kind else "soft"
 
 
-def _projects_list(_args: argparse.Namespace, data: Path) -> int:
-    today = datetime.date.today()
-    for name, entry in sorted(records.read_registry(data).items()):
-        path = Path(entry["path"])
-        if not path.is_dir():
-            print(f"{name}\tmissing\t{path}")
-            continue
+def _entry_link(
+    entry: dict, path: Path, links: Sequence[project_links.Link]
+) -> project_links.Link | None:
+    """The link a registered project belongs to: its registry flag, else its remotes against the store's links
+    (a live link first); nothing is read when the store holds no link."""
+    slug = entry.get("link")
+    if isinstance(slug, str):
+        return next((x for x in links if x.slug == slug), None)
+    if not links or not path.is_dir():
+        return None
+    remotes = locations.remotes_of(path)
+    live = [x for x in links if x.unlinked is None]
+    return next(
+        (x for pool in (live, links) if (x := _unlinked_twin(pool, remotes)) is not None), None
+    )
+
+
+def _link_cells(link: project_links.Link | None, *, named: bool) -> list[str]:
+    if link is None:
+        return []
+    state = f"unlinked {link.unlinked}" if link.unlinked else f"linked {link.slug}"
+    if named and link.unlinked:
+        state += f" {link.slug}"
+    return [state, ",".join(link.remotes)]
+
+
+def _registered_row(
+    name: str, entry: dict, link: project_links.Link | None, today: datetime.date
+) -> list[str]:
+    path = Path(entry["path"])
+    if not path.is_dir():
+        return [name, "missing", str(path), *_link_cells(link, named=True)]
+    try:
         live = [
             m
             for m in records.load_memories(records.memory_folder(path, os.environ), "project")
             if records.is_live(m, today)
         ]
-        print(f"{name}\t{len(live)} memories\t{path}")
+        status = f"{len(live)} memories"
+    except records.LinkUnreachableError:
+        status = "unreachable"
+    row = [name, status, str(path), *_link_cells(link, named=True)]
+    left = project_move.leftovers(path) if link is not None and link.unlinked is None else 0
+    return [*row, f"leftovers: {left} files in .memory/"] if left else row
+
+
+def _print_clashes(links: Sequence[project_links.Link]) -> None:
+    """A remote two live links claim: the first by slug wins in the resolver, the owner settles it."""
+    claims: dict[str, list[str]] = {}
+    for link in (x for x in links if x.unlinked is None):
+        for remote in link.remotes:
+            claims.setdefault(remote, []).append(link.slug)
+    for remote, slugs in sorted(claims.items()):
+        if len(slugs) > 1:
+            print(f"clash\t{remote}\t{','.join(slugs)}")
+
+
+def _projects_list(args: argparse.Namespace, data: Path) -> int:
+    today = datetime.date.today()
+    store = common.resolve_root(args.root, os.environ)
+    links = project_links.read_links(store)[0] if store is not None and store.is_dir() else []
+    shown: set[str] = set()
+    for name, entry in sorted(records.read_registry(data).items()):
+        link = _entry_link(entry, Path(entry["path"]), links)
+        shown.add(link.slug if link else "")
+        print("\t".join(_registered_row(name, entry, link, today)))
+    for link in links:
+        if link.slug not in shown:
+            cells = _link_cells(link, named=False)
+            print("\t".join([link.slug, "no folder on this machine", "-", *cells]))
+    _print_clashes(links)
     return 0
 
 
@@ -414,9 +495,247 @@ def _projects_remove(args: argparse.Namespace, data: Path) -> int:
     return 0
 
 
+class _RefusedError(ValueError):
+    """A project command that stops before it changes anything: the message is its one stderr line."""
+
+
+def _store_for_projects(args: argparse.Namespace) -> Path:
+    """The writable store a linking command works on; `_RefusedError` under the sandbox or without one."""
+    if os.environ.get("MEM_SANDBOX") == "1":
+        raise _RefusedError(
+            "MEM_SANDBOX=1: a sandboxed session neither links nor unlinks a project."
+        )
+    store = common.resolve_root(args.root, os.environ)
+    if store is None or not store.is_dir():
+        raise _RefusedError(f"the store {store or '(none set)'} does not exist; run mem init.")
+    if not records.store_is_writable(store):
+        raise _RefusedError(f"the store {store} is not writable: it has no mem-store.yaml.")
+    return store
+
+
+def _current_project() -> Path:
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        raise _RefusedError(
+            "not inside a project: no git repository here and MEM_PROJECT is not set."
+        )
+    return project
+
+
+def _runs_idle(data: Path, store: Path) -> None:
+    if auto_state.run_lock_held(data, store) or jobs.lock_held(capture_state.capture_dir(data)):
+        raise _RefusedError(
+            "a capture or curation run is running for this store; try again when it ends."
+        )
+
+
+def _repository_remotes(project: Path) -> tuple[str, ...]:
+    found = locations._remotes(project, os.environ)
+    if found is None:
+        raise _RefusedError("git could not report this repository's remotes; try again.")
+    return found
+
+
+def _store_links(store: Path) -> list[project_links.Link]:
+    links, problems = project_links.read_links(store)
+    if problems:  # a file that cannot be read may hold the link this project belongs to
+        raise _RefusedError(
+            f"the store's projects cannot be read, so nothing is changed: {problems[0]}"
+        )
+    return links
+
+
+def _tracked_guard(project: Path, local: Path) -> None:
+    if not local.exists():
+        return
+    tracked = records.tracked_memories(project, failed=None)
+    if tracked is None:
+        raise _RefusedError(
+            ".memory/ holds files the repository may track, or git could not say whether it does "
+            "(tracked files are not moved); nothing was moved."
+        )
+    if tracked:
+        raise _RefusedError(".memory/ holds files tracked by the repository; untrack them first.")
+
+
+def _merge_driver_ready(store: Path) -> None:
+    """The store's clone must route `projects/*/*.md` to the merge driver before a project lands in it."""
+    if not git_run.is_repo(store) or history_sync.covers_projects(store):
+        return
+    with contextlib.suppress(git_run.GitError, OSError):
+        history_sync.ensure_merge_driver(store)
+    if not history_sync.covers_projects(store):
+        raise _RefusedError(
+            f"the merge attributes of the store {store} do not cover projects/; "
+            "run mem history sync, then try again."
+        )
+
+
+def _extra_remotes(urls: Sequence[str]) -> list[str]:
+    out = []
+    for url in urls:
+        norm = project_links.normalize_remote(url)
+        if norm is None:  # the value may hold a credential: never echoed
+            raise _RefusedError(
+                "--add-remote needs a git remote URL such as https://host/owner/repo."
+            )
+        out.append(norm)
+    return out
+
+
+def _new_slug(args: argparse.Namespace, project: Path, remotes: Sequence[str], store: Path) -> str:
+    if args.name:
+        base = project_links.slug_from(None, re.sub(r"[\s_]+", "-", args.name.strip()))
+    else:
+        base = project_links.slug_from(remotes[0] if remotes else None, project.resolve().name)
+    slug, n = base, 2
+    while (store / project_links.PROJECTS_DIR / slug).exists():
+        slug, n = f"{base}-{n}", n + 1
+    return slug
+
+
+def _unlinked_twin(links: Sequence[project_links.Link], remotes: Sequence[str]):
+    """The link marked unlinked that one of `remotes` names: relinking reuses its folder."""
+    return next(
+        (x for r in remotes if (x := project_links.find_by_remote(links, r)) is not None), None
+    )
+
+
+def _joined(old: Sequence[str], new: Sequence[str], *, fold: bool = False) -> tuple[str, ...]:
+    seen: dict[str, str] = {}
+    for item in [*old, *new]:
+        seen.setdefault(item.lower() if fold else item, item)
+    return tuple(seen.values())
+
+
+def _linked_record(
+    args: argparse.Namespace,
+    project: Path,
+    store: Path,
+    remotes: Sequence[str],
+) -> tuple[project_links.Link, bool]:
+    """The link to write (a new one, or the current one with the new aliases, name and remotes) and whether the
+    project was already linked."""
+    links = _store_links(store)
+    current = locations.linked(project, os.environ, store)
+    base = current or _unlinked_twin(links, remotes)
+    extra = _extra_remotes(args.add_remote)
+    if base is None:
+        slug = _new_slug(args, project, remotes, store)
+        folder = store / project_links.PROJECTS_DIR / slug
+        base = project_links.Link(slug, folder, (), (), None)
+    link = dataclasses.replace(
+        base,
+        remotes=_joined(base.remotes, [*remotes, *extra]),
+        aliases=_joined(base.aliases, args.alias, fold=True),
+        name=args.name if args.name is not None else base.name,
+        unlinked=None,
+    )
+    return link, current is not None
+
+
+def _print_move(report: project_move.MoveReport) -> None:
+    print(
+        f"moved {len(report.moved)}, identical {len(report.skipped)}, "
+        f"renamed {len(report.renamed)}, left behind {len(report.left)}"
+    )
+    for before, after in report.renamed:
+        print(f"renamed\t{before}\t{after}")
+    for rel in report.left:
+        print(
+            f"mem: left behind: {rel} differs from the store's, which was kept; yours stays in .memory/.",
+            file=sys.stderr,
+        )
+
+
+def _projects_link(args: argparse.Namespace, data: Path) -> int:
+    store = _store_for_projects(args)
+    project = _current_project()
+    _runs_idle(data, store)
+    local = project_move.local_folder(project)
+    project_move.refuse_unsafe(local)
+    _tracked_guard(project, local)
+    _merge_driver_ready(store)
+    link, was_linked = _linked_record(args, project, store, _repository_remotes(project))
+    project_move.refuse_unsafe(link.folder)
+    link.folder.mkdir(parents=True, exist_ok=True)
+    project_links.write_link(link.folder, link)
+    locations._set_registry_link(os.environ, project, link.slug)
+    if locations.flagged_slug(project, os.environ) != link.slug:
+        raise _RefusedError(
+            "this machine's registry of projects cannot be written, so the link is not kept."
+        )
+    locations.forget_resolution()
+    print(f"{'updated' if was_linked else 'linked'} {link.slug}\t{link.folder}")
+    _print_move(project_move.into_store(local, link.folder))
+    return 0
+
+
+def _link_to_leave(project: Path, store: Path) -> project_links.Link:
+    """The link of `project` for `unlink`: the registry's flag, else its remotes (a live link first, then one
+    already marked unlinked, whose flag the resolver cleared)."""
+    links = _store_links(store)
+    slug = locations.flagged_slug(project, os.environ)
+    if slug is not None:
+        found = next((x for x in links if x.slug == slug), None)
+        if found is None:
+            raise _RefusedError(
+                f"this project is linked to {slug} but the store holds no folder for it."
+            )
+        return found
+    remotes = _repository_remotes(project)
+    live = [x for x in links if x.unlinked is None]
+    for pool in (live, links):
+        found = _unlinked_twin(pool, remotes)
+        if found is not None:
+            return found
+    raise _RefusedError("this project is not linked.")
+
+
+def _drop(args: argparse.Namespace, data: Path) -> int:
+    store = _store_for_projects(args)
+    _runs_idle(data, store)
+    link = next((x for x in _store_links(store) if x.slug == args.drop), None)
+    if link is None:
+        raise _RefusedError(f"the store holds no linked project {args.drop}.")
+    if link.unlinked is None:
+        raise _RefusedError(
+            f"{link.slug} is not marked unlinked; run mem projects unlink in its project first."
+        )
+    shutil.rmtree(link.folder)
+    print(f"dropped {link.slug}")
+    return 0
+
+
+def _projects_unlink(args: argparse.Namespace, data: Path) -> int:
+    if args.drop is not None:
+        return _drop(args, data)
+    store = _store_for_projects(args)
+    project = _current_project()
+    _runs_idle(data, store)
+    link = _link_to_leave(project, store)
+    local = project_move.local_folder(project)
+    project_move.refuse_unsafe(local, link.folder)
+    locations.ensure_excluded(
+        project
+    )  # before `.memory/` exists: it only adds the line while it is missing
+    report = project_move.back(link.folder, local)
+    if link.unlinked is None:
+        project_links.write_link(
+            link.folder, dataclasses.replace(link, unlinked=datetime.date.today())
+        )
+    locations._set_registry_link(os.environ, project, None)
+    locations.forget_resolution()
+    print(f"unlinked {link.slug}\t{local}")
+    _print_move(report)
+    return 0
+
+
 _PROJECTS_HANDLERS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
     "list": _projects_list,
     "add": _projects_add,
+    "link": _projects_link,
+    "unlink": _projects_unlink,
 }  # any other subcommand is `remove`
 
 
@@ -430,6 +749,8 @@ def cmd_projects(args: argparse.Namespace) -> int:
         return 2
     try:
         return _PROJECTS_HANDLERS.get(args.projects_command, _projects_remove)(args, data)
+    except records.LinkUnreachableError as exc:
+        return common.refusal_code(exc)
     except (ValueError, OSError) as exc:
         print(f"mem: {exc}", file=sys.stderr)
         return 2

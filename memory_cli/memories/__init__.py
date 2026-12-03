@@ -10,6 +10,7 @@
 `parents`: the folders above a project that hold a `.memory/`, nearest first (resolution only)
 `parse`: a Markdown file with YAML frontmatter becomes a `Memory`
 `project_links`: link identity of a store project: normalized remotes, slugs, the `link:` key of `mem-project.yaml`
+`project_move`: moves a project's files between `.memory/` and its store folder: copy, compare, delete, per-file clash rules
 `records`: facade re-exporting names as `records.<name>`; no logic
 `rules`: which lessons load as rules at session start, order, text
 `sightings`: sightings, cases and versions of a memory
