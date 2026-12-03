@@ -8,9 +8,12 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from memory_cli.core import safe_io
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import (
     KINDS,
+    MANUAL,
+    MAX_FILE_BYTES,
     ORIGINS,
     REACHES,
     STATUSES,
@@ -85,6 +88,13 @@ def _checked_status(meta: dict) -> str:
     return status
 
 
+def _checked_valid_until_set(meta: dict) -> str | None:
+    mark = meta.get("valid_until_set")
+    if mark is not None and mark != MANUAL:
+        raise ValueError(f"unknown valid_until_set {mark!r}")
+    return mark
+
+
 def _checked_context(meta: dict) -> str | None:
     context = meta.get("context")
     if context is not None and not isinstance(context, str):
@@ -120,6 +130,7 @@ _LENIENT_DATES = (
     "reword_failed",
     "owner_confirmed",
     "released",
+    "moved_on",
 )
 
 
@@ -148,6 +159,11 @@ def _choice(meta: dict, key: str, allowed: Sequence[str]) -> str | None:
     return value if value in allowed else None
 
 
+def _moved(meta: dict, key: str) -> str | None:
+    value = meta.get(key)
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _text_fields(meta: dict) -> dict:
     """The optional text fields; a bad value reads as absent."""
     superseded_by = meta.get("superseded_by")
@@ -162,6 +178,8 @@ def _text_fields(meta: dict) -> dict:
         "triage": triage,
         "triage_reason": reason if triage == "pending" and valid_triage_reason(reason) else None,
         "topic": meta.get("topic") if valid_topic(meta.get("topic")) else None,
+        "moved_to": _moved(meta, "moved_to"),
+        "moved_from": _moved(meta, "moved_from"),
     }
 
 
@@ -204,19 +222,31 @@ def _parse_text(base: Memory, text: str) -> Memory:
         **optional,
         created=_date(meta.get("created"), "created"),
         valid_until=_date(meta.get("valid_until"), "valid_until"),
+        valid_until_set=_checked_valid_until_set(meta),
         body=body,
     )
+
+
+def read_memory_text(path: Path, scope: str) -> str:
+    """The text of a memory file, read at most `MAX_FILE_BYTES` (a repository's file can be any size). A project
+    file is never a symlink; a global folder may hold synced links."""
+    raw = safe_io.read_bounded(path, MAX_FILE_BYTES, follow_symlinks=scope != "project")
+    return raw.decode("utf-8")
 
 
 def _parse(path: Path, scope: str) -> Memory:
     base = Memory(scope, path, path.stem, "lesson", "", None, 1, "active", None, None, [], "", None)
     try:
-        return _parse_text(base, path.read_text(encoding="utf-8"))
+        return _parse_text(base, read_memory_text(path, scope))
     except Exception as e:  # one broken file must not break the rest
         logger.debug("cannot parse %s", path, exc_info=True)
         name = (
             "ValueError" if isinstance(e, FieldTypeError) else type(e).__name__
         )  # the error text predates the subclass
+        if isinstance(e, safe_io.FileTooLargeError):
+            return replace(
+                base, error=f"{name}: larger than {MAX_FILE_BYTES // 1024} KiB, not read"
+            )
         return replace(base, error=f"{name}: {e}".splitlines()[0])
 
 

@@ -12,6 +12,7 @@ from memory_cli.core import auto_state, jobs
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
+from memory_cli.memories import journal
 from memory_cli.notes import check as check_rules
 from support.push import add_remote, list_store
 from support.store import FULL_TAIL, NOTE
@@ -290,15 +291,22 @@ import json
 
 
 def aged(path, numbers, days=40):
-    """Rewrite the `t` of the given 0-based lines of a curation log to `days` ago."""
+    """Rewrite the `t` of the given 0-based lines of a curation log to `days` ago, as if they had been written then:
+    a restore marker that names one of them by key follows the new text."""
     old = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
     lines = path.read_text(encoding="utf-8").split("\n")
     for n in numbers:
         entry = json.loads(lines[n])
+        was = journal.entry_keys(lines)[n]
         entry["t"] = old
         lines[n] = json.dumps(entry, ensure_ascii=False)
+        for m, line in enumerate(lines):
+            marker = json.loads(line) if line.strip() else {}
+            if marker.get("undone") == was:
+                marker["undone"] = journal.entry_keys(lines)[n]
+                lines[m] = json.dumps(marker, ensure_ascii=False)
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -508,6 +516,22 @@ def test_trim_leaves_a_project_log_alone(repo, tmp_path, monkeypatch):
     assert log.read_text(encoding="utf-8") == before
 
 
+def test_a_linked_projects_curation_log_is_ignored_and_trimmed(repo):
+    folder = repo / "projects" / "o-r"
+    folder.mkdir(parents=True)
+    old = {"t": "2020-01-01T00:00:00Z", "action": "x", "handle": "m:y", "before": "b"}
+    new = {**old, "t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    log = folder / ".curation-log"
+    log.write_text(json.dumps(old) + "\n" + json.dumps(new) + "\n", encoding="utf-8")
+    (folder / "lesson.md").write_text("a\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "mem project")
+    tracked = git(repo, "ls-files")
+    assert "projects/o-r/lesson.md" in tracked and ".curation-log" not in tracked
+    assert history_commit.trim_logs(repo) == 1
+    lines = log.read_text(encoding="utf-8").split("\n")
+    assert not lines[0] and json.loads(lines[1])["handle"] == "m:y"
+
+
 def test_nothing_is_trimmed_when_the_commit_fails(repo, monkeypatch):
     remember()
     mem.main(["forget", HANDLE, "--global", "--because", "x"])
@@ -544,7 +568,8 @@ def test_restore_still_works_on_the_entries_left_after_trimming(repo, capsys):
     assert "second" not in memory.read_text(encoding="utf-8") and "third" not in memory.read_text(
         encoding="utf-8"
     )
-    assert json.loads(log.read_text(encoding="utf-8").split("\n")[5])["undone"] == UNDONE_LINE
+    lines = log.read_text(encoding="utf-8").split("\n")
+    assert json.loads(lines[5])["undone"] == journal.entry_keys(lines)[UNDONE_LINE]
     assert mem.main(["restore", HANDLE, "--global"]) != 0  # nothing left to undo
 
 

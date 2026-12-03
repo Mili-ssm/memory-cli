@@ -20,6 +20,7 @@ from memory_cli.memories.journal import (
 )
 from memory_cli.memories.locations import (
     REGISTRY_FILE,
+    LinkUnreachableError,
     _main_worktree,
     default_store,
     ensure_excluded,
@@ -27,6 +28,7 @@ from memory_cli.memories.locations import (
     global_memories_root,
     mark_repository,
     memories_root,
+    memory_folder,
     project_dir,
     project_key,
     project_root,
@@ -139,6 +141,7 @@ from memory_cli.memories.write import (
     add_case,
     add_sighting,
     observe,
+    renewed,
     update,
     write_memory,
 )
@@ -179,6 +182,7 @@ __all__ = [
     "Case",
     "FieldTypeError",
     "ForbiddenListError",
+    "LinkUnreachableError",
     "Logged",
     "MatchOptions",
     "Memory",
@@ -220,6 +224,7 @@ __all__ = [
     "mark_words",
     "match_memories",
     "memories_root",
+    "memory_folder",
     "merged_log",
     "merged_versions",
     "normalized_sources",
@@ -237,6 +242,7 @@ __all__ = [
     "refuted_pairs",
     "register_project",
     "related_records",
+    "renewed",
     "replace",
     "restore",
     "reword_note",

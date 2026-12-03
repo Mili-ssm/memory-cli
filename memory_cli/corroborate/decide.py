@@ -7,6 +7,8 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import logging
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -15,9 +17,14 @@ from typing import TYPE_CHECKING
 
 from memory_cli.capture import extract as capture_extract
 from memory_cli.memories import model, records, rules
+from memory_cli.memories.lifetimes import load_background
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
+
+    from memory_cli.memories.lifetimes import Lifetimes
+
+logger = logging.getLogger(__name__)
 
 MAX_LESSONS = 150
 MAX_GROUPS = 30
@@ -27,20 +34,33 @@ FILL_ATTEMPTS = 2
 FILL_FAILURES = 3
 REWORD_CAP = 5  # lessons one automatic rewording session is asked about
 REWORD_ATTEMPTS = 2  # refused proposals for one version before the step gives up on it
-LAPSED_DAYS = 60  # an unconfirmed lesson stays readable this long after its valid_until
+
+
+def _memory_folder(path: Path) -> Path | None:
+    """The project's memory folder when it exists, else None."""
+    try:
+        folder = records.memory_folder(path, os.environ)
+    except records.LinkUnreachableError as exc:  # skipped, as a project that cannot be read
+        logger.warning("project skipped: %s", exc)
+        return None
+    return folder if folder.is_dir() else None
 
 
 def counted_projects(registry: Mapping[str, Mapping[str, str]]) -> list[Path]:
-    """Registered paths that exist, hold a memory folder and are not under a temporary folder; sorted."""
-    found = set()
-    for entry in registry.values():
-        raw = entry.get("path") if isinstance(entry, Mapping) else None
-        if not isinstance(raw, str) or not raw:
-            continue
-        path = Path(raw)
-        if path.is_dir() and records.project_dir(path).is_dir() and not records.under_temp(path):
-            found.add(path)
-    return sorted(found)
+    """Registered paths that exist, hold a memory folder and are not under a temporary folder; sorted. Clones
+    that resolve to one memory folder (a linked project) are one project: the first path in order stands."""
+    paths = {
+        Path(raw)
+        for entry in registry.values()
+        if isinstance(entry, Mapping) and isinstance(raw := entry.get("path"), str) and raw
+    }
+    found: dict[Path, Path] = {}
+    for path in sorted(paths):
+        if path.is_dir() and not records.under_temp(path):
+            folder = _memory_folder(path)
+            if folder is not None:
+                found.setdefault(folder.resolve(), path)
+    return sorted(found.values())
 
 
 def project_memories(project: Path) -> list[records.Memory]:
@@ -51,7 +71,7 @@ def project_memories(project: Path) -> list[records.Memory]:
         return []
     return [
         m
-        for m in records.load_memories(records.project_dir(project), "project")
+        for m in records.load_memories(records.memory_folder(project, os.environ), "project")
         if m.handle not in tracked
     ]
 
@@ -64,7 +84,7 @@ class Lesson:
     memory: records.Memory
 
 
-def _readable(m: records.Memory, today: datetime.date) -> bool:
+def _readable(m: records.Memory, today: datetime.date, lifetimes: Lifetimes) -> bool:
     if m.error is not None or m.status != "active" or m.origin != "transcript":
         return False
     if records.is_live(m, today):
@@ -72,7 +92,7 @@ def _readable(m: records.Memory, today: datetime.date) -> bool:
     return (
         m.valid_until is not None
         and records.standing(m) == "unconfirmed"
-        and 0 < (today - m.valid_until).days <= LAPSED_DAYS
+        and 0 < (today - m.valid_until).days <= (lifetimes.of("lapsed") or 0)
     )
 
 
@@ -83,21 +103,29 @@ def _newest_first(lessons: list[Lesson]) -> list[Lesson]:
 
 
 def collect(
-    projects: Sequence[Path], global_folder: Path | None, today: datetime.date
+    projects: Sequence[Path],
+    global_folder: Path | None,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
 ) -> list[Lesson]:
-    """Active transcript lessons, live or unconfirmed and lapsed for at most LAPSED_DAYS; a project record with
-    `promote: no` or already linked to a global record is left out. Newest first, cut at MAX_LESSONS."""
+    """Active transcript lessons, live or unconfirmed and lapsed for at most the `lapsed` lifetime (60 days
+    built-in); a project record with `promote: no` or already linked to a global record is left out. Newest
+    first, cut at MAX_LESSONS."""
+    global_lifetimes = lifetimes or load_background(os.environ, None, "global")
     out: list[Lesson] = []
     for n, project in enumerate(projects, start=1):
+        own = lifetimes or load_background(
+            os.environ, records.memory_folder(project, os.environ), "project"
+        )  # a project's file is its own
         out.extend(
             Lesson(f"p{n}:{m.handle}", "project", project, m)
             for m in project_memories(project)
-            if _readable(m, today) and m.promote != "no" and not m.general
+            if _readable(m, today, own) and m.promote != "no" and not m.general
         )
     out.extend(
         Lesson(f"g:{m.handle}", "global", None, m)
         for m in records.load_memories(global_folder, "global")
-        if _readable(m, today)
+        if _readable(m, today, global_lifetimes)
     )
     return _newest_first(out)[:MAX_LESSONS]
 
@@ -853,7 +881,10 @@ def reword_outcome(
     return out
 
 
-def _key_of(m: records.Memory) -> str:
+def _key_of(m: records.Memory, where: Mapping[str, Path | None], ident: str) -> str:
+    """The state key of a lesson: its project is `where[ident]`, else the folder above its `.memory/`."""
+    if ident in where:
+        return reword_key(where[ident], m.handle)
     return reword_key(None if m.scope == "global" else m.path.parent.parent, m.handle)
 
 
@@ -862,10 +893,11 @@ def reword_state_after(
     items: Sequence[tuple[str, records.Memory]],
     outcome: Mapping[str, str],
     today: datetime.date,
+    where: Mapping[str, Path | None] | None = None,
 ) -> tuple[dict, list[str]]:
     """The state once the step has run, and the ids to give up on (a `reword_failed` mark): `written` spends the
     version it was written from (the present one of `items`, so an undo leaves the lesson skipped and a newer
-    version of the owner's takes it once more); a refusal or a missing proposal counts an attempt against its present version (a count for another
+    version of the owner's takes it once more; `where` maps each id to its project, which a linked folder's records do not show); a refusal or a missing proposal counts an attempt against its present version (a count for another
     version starts again); `changed` and `failed_edit` change nothing. `state` is not mutated."""
     lessons = {
         k: dict(v) for k, v in (state.get("lessons") or {}).items() if isinstance(v, Mapping)
@@ -877,7 +909,7 @@ def reword_state_after(
         versions = records.version_list(m)
         if word in {"changed", "failed_edit"} or not versions:
             continue
-        key, on = _key_of(m), versions[-1][0]
+        key, on = _key_of(m, where or {}, ident), versions[-1][0]
         entry = lessons.get(key, {})
         if word == "written":
             lessons[key] = {"version": on.isoformat(), "count": _count(entry, on), "spent": True}

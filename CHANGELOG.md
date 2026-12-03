@@ -4,6 +4,53 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Linked projects: a project's memories can live in the store, in `projects/<slug>/`, so one project follows the store across machines and dev containers. The link is a `link:` mapping (`remotes`, `aliases`, `name`, `unlinked`) in that folder's `mem-project.yaml`. Identity: `MEM_PROJECT_ID` (only when the repository has no remote or shares one with the link), the registry flag of the machine, then the repository's remotes, `origin` first, in a normalized `host/path` form with no credentials. A project that is not linked keeps `.memory/`.
+- `mem projects link [--name SLUG] [--alias ALIAS] [--add-remote URL]` moves `.memory/` into the store (identical files skipped, a differing memory kept as `-2`, other differing files left behind and listed, `mem-project.yaml` merged with the store's keys winning); `mem projects unlink` copies it back and marks the link unlinked without deleting anything in the store; `mem projects unlink --drop SLUG` deletes the folder of an unlinked link. `mem projects list` now shows the link and remotes of each project and the files left in `.memory/` of a linked one.
+- Automatic linking: the new file `~/.config/agent-memory/link-remotes` (patterns over the normalized remote, `!` excludes) lets the first foreground `mem remember` in a project link it when every remote matches and nothing doubtful applies; it prints `mem: linked this project to the store as <slug> ...` on stderr. Without the file nothing links by itself.
+- `--project` on `mem search`, `mem show` and `mem memories` accepts the slug or an alias of a linked project besides the registry name, also on a machine with no folder for it.
+- Session start names files left behind in a linked project's `.memory/` (a fresh machine writes there before the store is cloned).
+- Lifetimes settings: a `lifetimes:` mapping in `mem-store.yaml` (store, synced), `~/.config/agent-memory/settings.yaml` (user) and `<project>/.memory/mem-project.yaml` (that project's memories only). Keys: the seven kinds, `unconfirmed`, `lapsed`, `forget_after`; values 1 to 36500 days or `none`. Each key is decided on its own: project, user, store, built-in (global memories skip the project file). A bad entry is skipped, never blocks a write, and is listed by the new `mem lifetimes`, which prints the effective table and the file of each value. Defaults are unchanged: `finding` 90, `state` 30, `unconfirmed` 30, `lapsed` 60, `forget_after` 60. A setting never recalculates a stored date.
+- `--until YYYY-MM-DD` on `mem remember` (same as `--valid-until`), and `--for <N>d | none | default` on `mem remember`, `mem observe` and `mem confirm`. `mem remember` refuses `--until` and `--for` (as it did `--valid-until`) on an unconfirmed record from a transcript. A date set by hand carries `valid_until_set: manual`, and no automatic rule or merge between machines overwrites it; `--for default` takes the date from the settings and removes the mark.
+- Stages computed when a memory is read, never written: live, cold (ended at most `forget_after` days ago) and forgotten by date. `mem memories --dead` names the stage.
+
+- Session start names the parent projects of the project (`Parent projects: <name> (<N> memories); mem search includes them.`) and its child projects (up to 5 by name, else a count), and registers the project so its parents find it; `parents = false` still turns the parents off.
+- `mem projects children` lists the registered projects inside the current one that have memories: path, live/cold/forgotten counts, link, newest file date.
+- `mem search --children` also searches the memories of those child projects, labelled `(child: <name>)`; writers refuse a child's memory like a parent's.
+- `mem move m:<handle> --to parent|<child path>` moves one live project memory to the nearest parent or a registered child, under the same handle. The copy carries `moved_from` and `moved_on`; the source stays superseded with `moved_to`, and a write to it refuses and names the live place. It refuses a taken name, a symlink, a target outside the parent and child set, and a linked project moving into a local folder.
+- `mem restore m:<handle>` from either side undoes the last move; it refuses after a chain of moves or a reworded copy and says what to undo first. A move and its undo are never replayed from the log.
+- `mem curate` lists a moved copy as `moved from <path>, not reviewed since <date>` until `mem confirm`, a reworded `mem supersede`, or an undo.
+- `mem compact-log --hook` (PostCompact) first prints `The summary lists N items marked "not yet recorded": record each with mem remember before you continue.` when the summary lists such items.
+
+### Fixed
+
+- Undo (`mem restore`) keeps working when `.curation-log` is larger than 1 MiB: the last 4 MiB of the log are read.
+- Undo markers in `.curation-log` name the entry by a key of its text, not by its line number, so an undo still finds its entry when the log grows past the 4 MiB read or older lines are cut. Markers written by older versions (a line number) are still read, best effort.
+- Counts say `1 memory` and `1 child`, not `1 memories` and `1 children`.
+- A "not yet recorded" line that says `none (...)` or `none — ...` is no longer counted as an unrecorded item.
+- The refusal to write to a parent or a child names where to run the command and `mem move`.
+
+### Security
+
+- A registry link flag fits only a repository that shares the link's remotes, so it cannot point another repository at a linked folder.
+- Settings, workspace and project files from a repository are read only as small regular files, and memory files are capped at 1 MiB.
+- Moving a project into the store takes only known small files.
+- The project settings file can never grow past its limit in the store.
+
+### Changed
+
+- `mem observe`, a new sighting and `mem confirm` now move the end date to the later of the current one and today plus the lifetime of the kind (a manual date is left alone), so a finding seen again lives on. A memory without a date gains one when its kind has a lifetime.
+- A memory past its end date shows in `mem search` as `cold, ended <date>`, after the live matches, for `forget_after` days (60 by default); then it is hidden behind one line, `N forgotten memories match: add --all-memories` (`1 forgotten memory matches: add --all-memories` for one). Session start still loads live memories only. Nothing is deleted and no status is changed: `mem observe` or `mem confirm` brings one back (a manual date needs `--for` or `--until`).
+- `mem curate` shows one summary line for ended memories instead of an item for each (`1 cold and 2 forgotten by date: mem memories --dead --all shows them with their stage, mem observe <handle> renews one`), and they no longer make curation due. The wording "expired" is replaced by cold and forgotten.
+- The merge between machines keeps a side that carries the manual mark over one that does not.
+
+### Migration
+
+- Upgrade every machine that syncs the store to this version before you link a project: an older version does not know `projects/` and would not merge its memories by field. Linking refuses until the store's clone routes `projects/*/*.md` to the merge driver (`mem history sync`).
+- Dates set by hand before this version carry no mark, so a renewal may extend them: set them again with `--until` to mark them.
+- Upgrade every machine that syncs the store: an older version does not know the mark and renews nothing.
+
 ## [0.6.0] - 2026-12-03
 
 - A store listed in the `push` file now syncs both ways, where it only pushed: at each commit point it fetches its upstream, merges what is new and pushes. If your store is listed, it starts to fetch and merge with this version; remove its line from the file to stop. The merge is computed away from the working tree and applied in one short step; a merge cut while it is applied is finished, or undone, before the next commit. A commit point and its sync share 25 seconds; the short step that applies a merge is never cut. Details and limits: README, "Sync the history with a remote".

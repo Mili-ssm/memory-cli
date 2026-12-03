@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 STORE_MARKER = "mem-store.yaml"
 APP_DIR = "agent-memory"
+PROJECTS_DIR = "projects"  # the store folder that holds one folder per linked project
 
 StoreSource = Literal["--root", "MEM_STORE", "config file", "default"]
 
@@ -29,6 +30,17 @@ def config_dir(env: Mapping[str, str]) -> Path | None:
         return Path(env["XDG_CONFIG_HOME"]) / APP_DIR
     if env.get("HOME"):
         return Path(env["HOME"]) / ".config" / APP_DIR
+    return None
+
+
+def data_dir(env: Mapping[str, str]) -> Path | None:
+    """The machine's data folder: MEM_DATA, else `agent-memory` under XDG_STATE_HOME, else under ~/.local/state; None without any."""
+    if env.get("MEM_DATA"):
+        return Path(env["MEM_DATA"])
+    if env.get("XDG_STATE_HOME"):
+        return Path(env["XDG_STATE_HOME"]) / APP_DIR
+    if env.get("HOME"):
+        return Path(env["HOME"]) / ".local" / "state" / APP_DIR
     return None
 
 

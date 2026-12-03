@@ -18,6 +18,10 @@ __all__ = ["gfolder"]  # re-exported: pytest finds the fixture in this module by
 EXIT_REFUSED = 2  # mem's exit code for a refused or invalid command
 EXIT_FORBIDDEN_TERM = 4  # mem's exit code when a global text holds a forbidden term
 HUB_PAIRS = 6  # pairs among the four notes of the hub block
+SUMMARY = (
+    "{c} cold and {f} forgotten by date: mem memories --dead{s} shows them with their stage, "
+    "mem observe <handle> renews one\n"
+)
 ALIVE_MEMORIES = 2  # memories still listed once the dead ones are filtered out
 TIMESTAMP_LENGTH = 20  # an ISO UTC timestamp with seconds and a trailing Z
 DEAD_MEMORIES = 5  # dead memories the curation log must not add to
@@ -165,8 +169,7 @@ def test_curate_prints_the_four_blocks(project, capsys):
         f"  m:k1  [lesson, {days_ago(1)}]  Retries need idempotency keys on payment calls",
         f"    m:k2  [lesson, {days_ago(1)}]  Retries never need idempotency keys on payment calls",
         "      differ in: never",
-        "expired (decide: mem forget <h>, or mem confirm <h> --until <date> if it still holds)",
-        f"  m:exp  valid until {days_ago(3)}  Cache warmup takes long",
+        SUMMARY.format(c=1, f=0, s=" --all").rstrip("\n"),
         "seen 3 times or more: general enough for a global lesson? (mem promote <h>)",
         "  m:often  observed 4  Zebra crossing lights flicker",
         "not confirmed in 90 days (decide: mem confirm <h> or mem forget <h>)",
@@ -293,7 +296,6 @@ def test_decisions_keys(project):
         "refuted:again|dead": "refuted again",
         "pair:k1|k2": "same or opposite",
         "state:s-old|s-new": "newer state",
-        "expired:exp": "expired",
         "seen:often": "seen often",
         "stale:stale": "not confirmed in 90 days",
     }
@@ -965,7 +967,7 @@ def test_done_on_a_mixed_store_leaves_no_line(project, gfolder, capsys):
         "Cache invalidation needs explicit versions",
         extra="origin: transcript\nweight: medium\nsources:\n- session a\n",
     )
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     put(
         project,
         "s1",
@@ -998,7 +1000,7 @@ def test_done_on_a_mixed_store_leaves_no_line(project, gfolder, capsys):
 
 
 def test_done_prints_recorded_items(project, gfolder, capsys):
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     _pair(gfolder, "g1", "g2")
     put(gfolder, "g3", "Pottery glaze firing chart")
     code, out, _ = run(capsys, "curate", "--done")
@@ -1008,11 +1010,11 @@ def test_done_prints_recorded_items(project, gfolder, capsys):
 def test_count_names_its_parts(project, gfolder, capsys):
     run(capsys, "curate", "--done")
     _pair(project, created=days_ago(0))
-    put(project, "e1", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
-    put(project, "e2", "Seat belts fastened early", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "e1", "Cache warmup takes long", created=days_ago(120))
+    put(project, "e2", "Seat belts fastened early", created=days_ago(120))
     put(project, "s", "Gizmo habits repeat often", observed=4)
     assert _first(capsys).endswith(
-        "Curation due: 4 items (1 same or opposite, 2 expired, 1 seen often) "
+        "Curation due: 4 items (1 same or opposite, 1 seen often, 2 not confirmed in 90 days) "
         "(after the current task: dispatch memory:memory-curator)."
     )
 
@@ -1057,20 +1059,20 @@ def test_marks_file_malformed_reads_as_none(tmp_path, raw):
 
 
 def test_done_global_keeps_project_marks(project, gfolder, tmp_path, capsys):
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
-    put(gfolder, "gexp", "Seat belts fastened early", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
+    put(gfolder, "gexp", "Seat belts fastened early", created=days_ago(120))
     run(capsys, "curate", "--done")
     path = tmp_path / "mem-data" / "curated-items.json"
     before = json.loads(path.read_text())
-    put(gfolder, "gexp2", "Other seat habits matter", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(gfolder, "gexp2", "Other seat habits matter", created=days_ago(120))
     run(capsys, "curate", "--global", "--done")
     after = json.loads(path.read_text())
-    assert after[str(project.resolve())] == before[str(project.resolve())] == ["expired:exp"]
-    assert after[str(gfolder.resolve())] == ["expired:gexp", "expired:gexp2"]
+    assert after[str(project.resolve())] == before[str(project.resolve())] == ["stale:exp"]
+    assert after[str(gfolder.resolve())] == ["stale:gexp", "stale:gexp2"]
 
 
 def test_curated_json_keeps_its_format(project, gfolder, tmp_path, capsys):
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     run(capsys, "curate", "--project", "--done")
     assert passes(tmp_path) == {str(project.resolve()): TODAY.isoformat()}
 
@@ -1116,14 +1118,17 @@ def test_past_the_budget_found_items_say_at_least_and_none_say_nothing(
     assert "Curation due" not in _session(project, gfolder)
     monkeypatch.setattr(hooks, "PAIR_WORK", 150_000)
     assert "Curation due: 1 item" in _session(project, gfolder)
-    put(project, "e1", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "e1", "Cache warmup takes long", created=days_ago(120))
     monkeypatch.setattr(hooks, "PAIR_WORK", 3)
-    assert "Curation due: at least 1 item (1 expired)" in _session(project, gfolder)
+    assert "Curation due: at least 1 item (1 not confirmed in 90 days)" in _session(
+        project, gfolder
+    )
 
 
 def test_count_failure_keeps_the_rules(project, gfolder, monkeypatch):
     put(project, "r1", "Always run the linter before committing", extra="reach: general\n")
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
+    put(project, "old", "Retired rollout plan", extra=f"valid_until: '{days_ago(5)}'\n")
     clean = _session(project, gfolder)
     assert "Curation due" in clean
 
@@ -1132,7 +1137,7 @@ def test_count_failure_keeps_the_rules(project, gfolder, monkeypatch):
 
     monkeypatch.setattr(curate, "_decisions", boom)
     text = _session(project, gfolder)
-    assert "Curation due" not in text and "This project: 1 memories." in text
+    assert "Curation due" not in text and "This project: 2 memories." in text
     assert text.splitlines()[1:] == clean.splitlines()[1:]
 
 
@@ -1166,8 +1171,8 @@ def test_session_index_near_the_budget_is_fast(project, gfolder):
 # fix round 1: decisions that stay decided
 
 
-def test_confirm_until_sets_valid_until_and_leaves_the_expired_block(project, capsys):
-    p = put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+def test_confirm_until_sets_valid_until_and_the_item_leaves_the_queue(project, capsys):
+    p = put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     assert "m:exp" in run(capsys, "curate")[1]
     until = (TODAY + datetime.timedelta(days=30)).isoformat()
     assert run(capsys, "confirm", "m:exp", "--until", until)[0] == 0
@@ -1206,7 +1211,7 @@ def test_promote_done_records_and_removes_from_the_frequent_block(project, capsy
 
 def test_a_folder_whose_count_failed_says_at_least(project, gfolder, monkeypatch):
     put(project, "r1", "Always run the linter before committing", extra="reach: general\n")
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     put(gfolder, "g", "General lesson about widgets", observed=4)
     real = curate._decisions
 
@@ -1218,14 +1223,15 @@ def test_a_folder_whose_count_failed_says_at_least(project, gfolder, monkeypatch
     monkeypatch.setattr(curate, "_decisions", flaky)
     text = _session(project, gfolder)
     assert (
-        "Curation due: at least 1 item (1 expired)" in text and "This project: 1 memories." in text
+        "Curation due: at least 1 item (1 not confirmed in 90 days)" in text
+        and "This project: 2 memories." in text
     )
 
 
 def test_done_that_fails_writing_marks_keeps_the_old_pass_date(
     project, gfolder, monkeypatch, capsys
 ):
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     _set_pass(project, 10)
     old = curate.read_passes(os.environ)
 
@@ -1269,12 +1275,13 @@ def test_write_marks_does_not_drop_keys_it_could_not_read(tmp_path, monkeypatch)
 
 
 def test_marks_file_not_utf8_keeps_the_session_index(project, gfolder, tmp_path, capsys):
-    put(project, "exp", "Cache warmup takes long", extra=f"valid_until: '{days_ago(3)}'\n")
+    put(project, "exp", "Cache warmup takes long", created=days_ago(120))
     (tmp_path / "mem-data").mkdir(exist_ok=True)
     (tmp_path / "mem-data" / "curated-items.json").write_bytes(b"\xff\xfe\x00bad")
     first = run(capsys, "session-index")[1].splitlines()[0]
     assert (
-        first.startswith("memory: the mem command") and "Curation due: 1 item (1 expired)" in first
+        first.startswith("memory: the mem command")
+        and "Curation due: 1 item (1 not confirmed in 90 days)" in first
     )
     assert run(capsys, "curate", "--done")[0] == 0
 
@@ -1391,3 +1398,137 @@ def test_stuck_short_form_counts_as_due_until_a_pass_marks_it(project, gfolder, 
     assert "Curation due: 1 item (1 no short form)" in _first(capsys)
     run(capsys, "curate", "--done")
     assert "Curation due" not in run(capsys, "session-index")[1]
+
+
+def test_memories_dead_names_the_stage_of_an_ended_memory(project, capsys):
+    put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
+    put(project, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
+    out = run(capsys, "memories", "--dead")[1]
+    cold = out.split("### m:cold")[1].split("###")[0]
+    gone = out.split("### m:gone")[1].split("###")[0]
+    assert cold.splitlines()[1].endswith(f" · cold, ended {days_ago(5)}")
+    assert gone.splitlines()[1].endswith(" · forgotten") and "expired" not in out
+    assert "m:cold" not in run(capsys, "memories")[1]
+
+
+# Task 6: expired memories are one summary line, not a queue
+
+
+def test_curate_summarizes_cold_and_forgotten_by_date_in_one_line(project, capsys):
+    put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
+    put(project, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
+    put(project, "gone2", "Other gone item", extra=f"valid_until: '{days_ago(80)}'\n")
+    put(project, "named", "Named forgotten item", status="forgotten")
+    code, out, _ = run(capsys, "curate")
+    assert code == 0
+    assert out.startswith(
+        SUMMARY.format(c=1, f=2, s=" --all")
+    )  # a status `forgotten` is an act, not a date
+    assert "m:cold" not in out and "decide: mem forget" not in out
+
+
+def test_no_summary_line_when_nothing_has_ended(project, capsys):
+    put(project, "live", "Live thing here", extra=f"valid_until: '{days_ago(-5)}'\n")
+    assert run(capsys, "curate") == (0, "", "")
+
+
+def test_ended_memories_alone_do_not_make_curation_due(project, gfolder, capsys):
+    run(capsys, "curate", "--done")
+    put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
+    put(gfolder, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
+    assert "Curation due" not in _session(project, gfolder)
+    put(project, "stale", "Seat belts fastened early", created=days_ago(120))
+    assert "Curation due: 1 item" in _session(project, gfolder)  # control: a stale item does
+
+
+def test_curate_summary_leaves_out_unconfirmed_global_records(project, gfolder, capsys):
+    put(
+        gfolder,
+        "gq",
+        "Gone global thing",
+        extra=f"valid_until: '{days_ago(90)}'\norigin: transcript\nweight: medium\nsources:\n- s\n",
+    )
+    assert records.quarantined(records.load_memories(gfolder, "global")[0])
+    assert run(capsys, "curate", "--global")[1].count("forgotten by date") == 0
+
+
+@pytest.mark.parametrize(
+    ("curate_args", "expected"),
+    [([], {"pc", "pg", "gc", "gg"}), (["--project"], {"pc", "pg"}), (["--global"], {"gc", "gg"})],
+)
+def test_summary_names_the_invocation_that_lists_the_counted_set(
+    project, gfolder, capsys, curate_args, expected
+):
+    for folder, tag in ((project, "p"), (gfolder, "g")):
+        put(folder, f"{tag}c", "Cold thing here " + tag, extra=f"valid_until: '{days_ago(5)}'\n")
+        put(folder, f"{tag}g", "Gone thing here " + tag, extra=f"valid_until: '{days_ago(90)}'\n")
+        put(folder, f"{tag}l", "Live thing here " + tag, extra=f"valid_until: '{days_ago(-5)}'\n")
+    line = run(capsys, "curate", *curate_args)[1].splitlines()[0]
+    assert line.startswith(f"{len(expected) // 2} cold and {len(expected) // 2} forgotten")
+    command = line.split(": ")[1].split(" shows")[0].split()
+    assert command[0] == "mem"
+    listed = run(capsys, *command[1:])[1]
+    assert (
+        "Live thing here" in listed
+    )  # the listing also holds live memories: only the staged ones count
+    ended = {
+        part.split("\n")[0]
+        for part in listed.split("### m:")[1:]
+        if " · cold, ended " in part or " · forgotten" in part
+    }
+    assert ended == expected
+
+
+def _moved_copy(project, handle="mv", **extra):
+    fields = f"moved_from: ../other/m:{handle}\nmoved_on: '{days_ago(2)}'\n"
+    return put(
+        project, handle, "Cache keys need explicit versions", extra=fields + extra.get("tail", "")
+    )
+
+
+def _moved_lines(capsys):
+    return [
+        line for line in run(capsys, "curate", "--project")[1].splitlines() if "moved from" in line
+    ]
+
+
+def test_moved_copy_is_listed_until_confirmed(project, capsys):
+    _moved_copy(project)
+    expected = f"  m:mv  moved from ../other, not reviewed since {days_ago(2)}  Cache keys need explicit versions"
+    assert _moved_lines(capsys) == [expected]
+    assert curate._decisions(_load(project), TODAY).keys() == {"moved:mv": "moved, not reviewed"}
+    assert run(capsys, "confirm", "m:mv")[0] == 0
+    assert _moved_lines(capsys) == []
+
+
+@pytest.mark.parametrize("action", [("supersede", "m:mv", "m:new"), ("forget", "m:mv")])
+def test_moved_copy_is_not_listed_once_superseded_or_forgotten(project, capsys, action):
+    _moved_copy(project)
+    put(project, "new", "Cache keys need explicit versions, reworded")
+    assert run(capsys, *action)[0] == 0
+    assert _moved_lines(capsys) == []
+
+
+def test_moved_copy_forgotten_by_an_undo_is_not_listed(project, capsys):
+    _moved_copy(
+        project,
+        tail="status: forgotten\nsuperseded_by: m:mv\nmoved_to: ../other/m:mv\n",
+    )
+    assert _moved_lines(capsys) == []
+
+
+def test_moved_unconfirmed_copy_is_listed_only_as_unconfirmed(project, capsys):
+    _moved_copy(project, tail="origin: transcript\nweight: medium\nsources:\n- session a\n")
+    assert not curate._decisions(_load(project), TODAY).moved
+
+
+def test_moved_source_is_never_listed(project, capsys):
+    put(
+        project,
+        "src",
+        "Cache keys need explicit versions",
+        status="superseded",
+        extra=f"superseded_by: m:src\nmoved_to: ../other/m:src\nmoved_on: '{days_ago(2)}'\n",
+    )
+    assert _moved_lines(capsys) == []
+    assert not curate._decisions(_load(project), TODAY).moved

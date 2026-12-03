@@ -126,7 +126,7 @@ def test_broken_and_refuted_are_skipped(proj, capsys):
     write(proj, "gone", "Gone.", status="refuted")
     (proj / "broken.md").write_text("---\nkind: nonsense\n---\n", encoding="utf-8")
     text = hooks.session_index(None, proj, None, TODAY, limit=8)
-    assert "This project: 1 memories." in text and "m:good" in text
+    assert "This project: 1 memory." in text and "m:good" in text
     assert "gone" not in text and "broken" not in text
     assert not capsys.readouterr().err
 
@@ -163,12 +163,9 @@ def test_command_writes_nothing(hub_root, proj, monkeypatch, tmp_path):
     after = sorted(p for p in tmp_path.rglob("*"))
     cache = Path(
         os.environ["MEM_DATA"]
-    )  # the one write: the day's due count (check.DUE_CACHE_NAME)
-    assert [p for p in after if p not in before] in (
-        [],
-        [cache],
-        [cache, cache / "due-counts.json"],
-    )
+    )  # the writes: the day's due count (check.DUE_CACHE_NAME) and the project's registry entry
+    written = [p for p in after if p not in before]
+    assert set(written) <= {cache, cache / "due-counts.json", cache / "projects.json"}
 
 
 def test_state_memories_come_first(proj):
@@ -202,7 +199,7 @@ def test_hook_uses_cwd_of_input_and_logs(tmp_path, monkeypatch, capsys):
         hook_run(monkeypatch, tmp_path, json.dumps({"cwd": str(other), "source": "startup"})) == 0
     )
     out = capsys.readouterr().out
-    assert "This project: 1 memories." in out and "m:here" not in out
+    assert "This project: 1 memory." in out and "m:here" not in out
     lines = (tmp_path / "data" / "hooks" / "log.jsonl").read_text().splitlines()
     assert len(lines) == 1
     rec = json.loads(lines[0])
@@ -233,7 +230,7 @@ def test_hook_cwd_selects_the_project(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     hook_run(monkeypatch, tmp_path, json.dumps({"cwd": str(repo)}))
-    assert "This project: 1 memories." in capsys.readouterr().out
+    assert "This project: 1 memory." in capsys.readouterr().out
     rec = json.loads((tmp_path / "data" / "hooks" / "log.jsonl").read_text().splitlines()[0])
     assert rec["source"] is None
 
@@ -257,7 +254,11 @@ def test_without_hook_reads_no_input_and_logs_nothing(tmp_path, monkeypatch, cap
     monkeypatch.setenv("MEM_DATA", str(tmp_path / "data"))
     monkeypatch.setattr("sys.stdin", Boom())
     assert mem.main(["session-index"]) == 0
-    assert not (tmp_path / "data").exists()
+    # no hook log: the registry entry of the project is the only file the data folder may hold
+    assert [p.name for p in (tmp_path / "data").rglob("*") if p.is_file()] in (
+        [],
+        ["projects.json"],
+    )
 
 
 def test_triage_line_counts_the_lessons_awaiting_triage(tmp_path):

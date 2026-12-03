@@ -10,8 +10,10 @@ from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 import yaml
 
 from memory_cli.core import safe_io
+from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.model import (
     KINDS,
+    MANUAL,
     ORIGINS,
     OUTCOMES,
     REACHES,
@@ -24,7 +26,7 @@ from memory_cli.memories.model import (
     valid_topic,
 )
 from memory_cli.memories.parents import edge_entries
-from memory_cli.memories.parse import _parse, _split
+from memory_cli.memories.parse import _parse, _split, read_memory_text
 from memory_cli.memories.sightings import (
     case_entry,
     counted,
@@ -51,6 +53,7 @@ _RENDER_ORDER = (
     "status",
     "context",
     "valid_until",
+    "valid_until_set",
     "sources",
     "origin",
     "reach",
@@ -103,6 +106,7 @@ class WriteOptions(TypedDict, total=False):
     today: Required[datetime.date]
     context: str | None
     valid_until: datetime.date | None
+    valid_until_set: str | None  # "manual": valid_until is used as it is, even None (no date)
     sources: Sequence[str]
     origin: str | None
     reach: str | None
@@ -112,6 +116,7 @@ class WriteOptions(TypedDict, total=False):
     short_by: str | None
     outcome: str | None
     on: datetime.date | None
+    lifetimes: Lifetimes  # the built-in table when omitted
 
 
 def _check_choice(label: str, value: str | None, allowed: Sequence[str]) -> None:
@@ -132,6 +137,7 @@ def _check_write(options: WriteOptions) -> None:
         )
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
+    _check_choice("valid_until_set", options.get("valid_until_set"), (MANUAL,))
     _check_choice("origin", options.get("origin"), ORIGINS)
     _check_choice("reach", options.get("reach"), REACHES)
     _check_choice("weight", options.get("weight"), WEIGHTS)
@@ -141,24 +147,24 @@ def _check_write(options: WriteOptions) -> None:
         raise ValueError(f"a {kind} needs at least one source")
 
 
-_DEFAULT_DAYS = {"finding": 90, "state": 30}  # how long a kind lasts when the caller names no end
-
-
 def _standing_fields(
-    template: Memory, today: datetime.date, valid_until: datetime.date | None
+    template: Memory,
+    today: datetime.date,
+    valid_until: datetime.date | None,
+    lifetimes: Lifetimes,
+    manual: bool = False,
 ) -> tuple[datetime.date | None, datetime.date | None, str | None]:
     """(valid_until, released, triage) of a new memory: a transcript memory's standing decides them, before the
-    per-kind defaults."""
+    lifetime of its kind; an end chosen by hand (`manual`) is taken as it is, even when it is no date."""
     if template.origin == "transcript":
-        changes = standing_changes(None, template, today)
+        changes = standing_changes(None, template, today, lifetimes)
         return (
-            changes["valid_until"] if valid_until is None else valid_until,
+            changes["valid_until"] if valid_until is None and not manual else valid_until,
             changes.get("released"),
             changes.get("triage"),
         )
-    days = _DEFAULT_DAYS.get(template.kind)
-    if valid_until is None and days is not None:
-        valid_until = today + datetime.timedelta(days=days)
+    if valid_until is None and not manual:
+        valid_until = lifetimes.end(template.kind, today)
     return valid_until, None, None
 
 
@@ -202,7 +208,13 @@ def write_memory(folder: Path, scope: str, **options: Unpack[WriteOptions]) -> M
         origin=origin,
         weight=weight,
     )
-    valid_until, released, triage = _standing_fields(draft, today, options.get("valid_until"))
+    valid_until, released, triage = _standing_fields(
+        draft,
+        today,
+        options.get("valid_until"),
+        options.get("lifetimes") or Lifetimes.builtin(),
+        options.get("valid_until_set") == MANUAL,
+    )
     if scope == "project":
         safe_io.refuse_symlink_chain(folder, folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -237,6 +249,7 @@ def write_memory(folder: Path, scope: str, **options: Unpack[WriteOptions]) -> M
         short=short,
         short_by=options.get("short_by") if short else None,
         topic=options.get("topic"),
+        valid_until_set=options.get("valid_until_set"),
         log=log,
         versions=[version_entry(today, short)] if short else [],
     )
@@ -249,7 +262,7 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
     The reserved name `body` replaces the body instead. Keys this module does not know and the rest of the body
     survive; the file is replaced through a temporary one. `today` is the date of the action: callers put it into
     the keys they change, as dates are written as ISO strings. Returns the memory read back from the file."""
-    meta, body = _split(memory.path.read_text(encoding="utf-8"))
+    meta, body = _split(read_memory_text(memory.path, memory.scope))
     body = changes.pop("body", body)
     new_short = changes.get("short")
     if new_short is not None:
@@ -265,6 +278,16 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
             meta.pop(key, None)
         else:
             meta[key] = value.isoformat() if isinstance(value, datetime.date) else value
+    if (
+        "valid_until_set" in meta and "valid_until" in meta
+    ):  # the mark follows the date, as `_render` writes it
+        mark = meta.pop("valid_until_set")
+        keys = list(meta)
+        meta = {
+            **{k: meta[k] for k in keys[: keys.index("valid_until") + 1]},
+            "valid_until_set": mark,
+            **{k: meta[k] for k in keys[keys.index("valid_until") + 1 :]},
+        }
     head = yaml.safe_dump(
         meta, sort_keys=False, allow_unicode=True, default_flow_style=False, width=10**6
     )
@@ -272,8 +295,24 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
     return _parse(memory.path, memory.scope)
 
 
-def observe(memory: Memory, today: datetime.date) -> Memory:
-    return update(memory, today, observed=memory.observed + 1, last_observed=today)
+def renewed(memory: Memory, today: datetime.date, lifetimes: Lifetimes) -> dict:
+    """The `valid_until` change when the memory is seen again (D7), empty when nothing changes: the later of its
+    date and `today` plus the lifetime of its kind; a record without a date gains one when its kind has a lifetime.
+    A date or a "no date" chosen by hand (the manual mark) and a transcript record (its standing rule,
+    `standing_changes`) are never renewed by the kind."""
+    end = lifetimes.end(memory.kind, today)
+    if memory.valid_until_set == MANUAL or memory.origin == "transcript" or end is None:
+        return {}
+    current = memory.valid_until
+    if current is not None and current >= end:
+        return {}
+    return {"valid_until": end}
+
+
+def observe(memory: Memory, today: datetime.date, lifetimes: Lifetimes | None = None) -> Memory:
+    """One more observation, with the renewal of its end date by `lifetimes` (the built-in table when None)."""
+    changes = renewed(memory, today, lifetimes or Lifetimes.builtin())
+    return update(memory, today, observed=memory.observed + 1, last_observed=today, **changes)
 
 
 def _log_with(memory: Memory, key: str, on: datetime.date, outcome: str) -> list[str] | None:
@@ -304,6 +343,7 @@ class SightingOptions(TypedDict, total=False):
 
     outcome: str  # "seen"
     on: datetime.date | None  # None: today
+    lifetimes: Lifetimes  # the built-in table when omitted
 
 
 def _checked_sighting(session: str, outcome: str) -> tuple[str, str | None]:
@@ -337,7 +377,8 @@ def add_sighting(
     Not a session entry: ValueError. Already counted (under any spelling, with its project when given): the memory
     unchanged and False, with no write. A session counted without a project that now comes with one gains the
     project (True, `observed` unchanged). Else the normalized entry is added, `observed` raised as `observe`
-    does and the note appended to the body; a transcript memory also gets `standing_changes`.
+    does and the note appended to the body; a transcript memory also gets `standing_changes`, any other
+    its `renewed` end date.
 
     The case (`outcome`, dated `on` or today) goes to the log in the same write, unless the log already holds it;
     a counted session whose case is new still writes, and the flag stays False."""
@@ -355,10 +396,15 @@ def add_sighting(
     else:
         sources = [*memory.sources, sighting_entry(key, project)]
         changes.update({"observed": memory.observed + 1, "last_observed": today})
+        changes.update(renewed(memory, today, options.get("lifetimes") or Lifetimes.builtin()))
         changes.update(_noted_body(memory, note))
     if memory.origin == "transcript":
         sources = [*sources, *edge_entries(sources, os.environ)]  # before the standing is computed
     changes["sources"] = sources
     if memory.origin == "transcript":
-        changes.update(standing_changes(memory, replace(memory, sources=sources), today))
+        changes.update(
+            standing_changes(
+                memory, replace(memory, sources=sources), today, options.get("lifetimes")
+            )
+        )
     return update(memory, today, **changes), True

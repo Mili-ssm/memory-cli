@@ -11,7 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
-from memory_cli.core import safe_io
+from memory_cli.core import config, safe_io
 
 STALE_RUNNING_SECONDS = 3600  # a `running` status older than this is a run that was killed
 LOCK_NAME = "run.lock"
@@ -19,11 +19,8 @@ STATUS_NAME = "status.json"
 
 
 def state_dir() -> Path:
-    """The data folder: MEM_DATA, else `$XDG_STATE_HOME/agent-memory` (default `~/.local/state`); empty values count as unset."""
-    if os.environ.get("MEM_DATA"):
-        return Path(os.environ["MEM_DATA"])
-    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(state) / "agent-memory"
+    """The data folder by `config.data_dir`; without HOME the home folder comes from the account, not the environment."""
+    return config.data_dir(os.environ) or Path.home() / ".local" / "state" / config.APP_DIR
 
 
 def private_dir(path: Path) -> None:

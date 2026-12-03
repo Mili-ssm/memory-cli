@@ -2,7 +2,7 @@
 
 import pytest
 from memory_cli import mem
-from memory_cli.commands import hooks
+from memory_cli.commands import hooks, parser_args
 from memory_cli.notes import note as note_files
 
 EXIT_USAGE = 2
@@ -312,7 +312,7 @@ def test_superseded_note_is_hidden_marked_and_not_counted(run, make, tmp_path, h
     assert "basalt-note.md) (superseded)" not in readme
     assert hooks._count_notes(hub_root) == counted - 1
     assert f"Store: {counted - 1} notes." in hooks.session_index(
-        hub_root, None, None, mem._today(TODAY)
+        hub_root, None, None, parser_args.date_arg(TODAY)
     )
 
 

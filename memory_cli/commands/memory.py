@@ -14,14 +14,16 @@ import textwrap
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
 
-from memory_cli.commands import common
+from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import model, records, rules
+from memory_cli.memories import journal, locations, model, move, records, rules
+from memory_cli.memories.children import find_children, load_child_memories
+from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
 from memory_cli.notes import index as index_files
 from memory_cli.notes import links as link_rules
@@ -41,9 +43,149 @@ logger = logging.getLogger(__name__)
 _CLAIM_PREVIEW_CHARS = 160  # a claim longer than this is cut in a listing
 
 
-def _register_project(project: Path | None) -> None:
-    """Record the project in the local registry; never fails or prints, the command it follows has succeeded."""
-    if project is None:
+def parser_add_remember(sub: Any) -> None:
+    remember_parser = sub.add_parser(
+        "remember", help="write a memory in the project or, with --global, in the global folder"
+    )
+    remember_parser.add_argument("--kind", required=True, choices=records.KINDS)
+    remember_parser.add_argument("--claim", required=True)
+    remember_parser.add_argument(
+        "--body-file", metavar="PATH", help="text (or - for standard input); may be empty"
+    )
+    remember_parser.add_argument("--context")
+    remember_parser.add_argument(
+        "--short",
+        metavar="TEXT",
+        help="the claim as one line of at most 120 characters, loaded at session start",
+    )
+    remember_parser.add_argument("--user-read", action="store_true", help=parser_args.USER_READ)
+    remember_parser.add_argument(
+        "--topic", metavar="TEXT", help="one or two lowercase words that group rules"
+    )
+    remember_parser.add_argument(
+        "--valid-until", type=parser_args.date_arg, default=None, metavar="YYYY-MM-DD"
+    )
+    remember_parser.add_argument(
+        "--until",
+        type=parser_args.date_arg,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="the same as --valid-until",
+    )
+    remember_parser.add_argument(
+        "--for",
+        dest="for_days",
+        type=parser_args.for_arg,
+        metavar="Nd|none|default",
+        help=parser_args.FOR_HELP,
+    )
+    remember_parser.add_argument("--source", action="append", default=[], metavar="URL_OR_PATH")
+    remember_parser.add_argument(
+        "--origin",
+        choices=records.ORIGINS,
+        help="where the claim came from when not a session: web (a finding), pipeline (a pipeline's write) "
+        "or transcript (a lesson captured from a session transcript)",
+    )
+    remember_parser.add_argument(
+        "--reach", choices=records.REACHES, help="how far the lesson reaches"
+    )
+    remember_parser.add_argument(
+        "--weight",
+        choices=records.WEIGHTS,
+        help="how much it weighs: light needs 1 session to be established, medium 2, strong 3",
+    )
+    remember_parser.add_argument(
+        "--outcome",
+        choices=records.OUTCOMES,
+        help="what the session showed about the lesson; recorded as a case of its log",
+    )
+    remember_parser.add_argument(
+        "--seen-on",
+        type=parser_args.date_arg,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="the day of the session, when it is not today",
+    )
+    remember_parser.add_argument("--global", dest="is_global", action="store_true")
+    remember_parser.add_argument(
+        "--force", action="store_true", help="write even when a memory has the same claim"
+    )
+    remember_parser.add_argument(
+        "--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED
+    )
+    remember_parser.set_defaults(func=cmd_remember)
+
+
+def parser_add_memory_marks(sub: Any) -> None:
+    for name, text in (
+        ("confirm", "count one more observation of a memory"),
+        ("observe", "alias of confirm"),
+    ):
+        confirm_parser = parser_args.memory_command(sub, name, text, "handle")
+        confirm_parser.add_argument(
+            "--until",
+            metavar="YYYY-MM-DD",
+            help="also set valid_until to this date, marked as chosen by hand",
+        )
+        confirm_parser.add_argument(
+            "--for",
+            dest="for_days",
+            type=parser_args.for_arg,
+            metavar="Nd|none|default",
+            help=parser_args.FOR_HELP,
+        )
+        confirm_parser.add_argument(
+            "--source",
+            metavar="'session ID'",
+            help="another session shows it: add it as a source (exit 3 when already one)",
+        )
+        confirm_parser.add_argument(
+            "--note", metavar="TEXT", help="with --source: a line added to the body"
+        )
+        confirm_parser.add_argument(
+            "--outcome",
+            choices=records.OUTCOMES,
+            help="with --source: what that session showed about the lesson (default seen)",
+        )
+        confirm_parser.add_argument(
+            "--seen-on",
+            type=parser_args.date_arg,
+            default=None,
+            metavar="YYYY-MM-DD",
+            help="with --source: the day of that session (default today)",
+        )
+        confirm_parser.add_argument(
+            "--by-owner",
+            action="store_true",
+            help="the owner vouches for a transcript lesson: it is established (exit 3 when already)",
+        )
+        confirm_parser.set_defaults(func=cmd_confirm)
+    parser_args.memory_command(
+        sub, "refute", "mark a memory refuted", "handle", because=True
+    ).set_defaults(func=cmd_refute)
+    parser_args.memory_command(
+        sub, "forget", "mark a memory forgotten", "handle", because=True
+    ).set_defaults(func=cmd_forget)
+
+
+def parser_add_move(sub: Any) -> None:
+    move_parser = sub.add_parser(
+        "move", help="move a project memory to the parent project or a child project"
+    )
+    move_parser.add_argument("handle", metavar="m:HANDLE")
+    move_parser.add_argument(
+        "--to",
+        required=True,
+        metavar="parent|CHILD_PATH",
+        help="the nearest parent project, or a registered child project by its path from here",
+    )
+    move_parser.set_defaults(func=cmd_move)
+
+
+def register_project(project: Path | None) -> None:
+    """Record the project in the local registry; never fails or prints, the command it follows has succeeded.
+    A sandboxed session writes no registry."""
+    if project is None or safe_io.sandbox_active(os.environ):
         return
     try:
         records.register_project(common.data_dir(os.environ), project, datetime.date.today())
@@ -95,6 +237,7 @@ def _add_sightings(
             today,
             outcome=getattr(args, "outcome", None) or "seen",
             on=getattr(args, "seen_on", None),
+            lifetimes=common.lifetimes_for(args, target.scope, project),
         )
         added = True
         print(f"mem: {key} added to m:{target.handle}.", file=sys.stderr)
@@ -199,7 +342,7 @@ def _remember_global_target(store: Path | None) -> _RememberTarget:
     return _RememberTarget("global", folder, None)
 
 
-def _remember_project_target(store: Path | None) -> _RememberTarget:
+def _remember_project_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
     project = records.project_root(Path.cwd(), os.environ)
     if project is None:
         print(
@@ -207,15 +350,35 @@ def _remember_project_target(store: Path | None) -> _RememberTarget:
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
-    folder = records.project_dir(project)
+    folder = records.memory_folder(project, os.environ)
     if common._read_only_store(store, project) or common._read_only_store(store, folder.resolve()):
         print(common._READ_ONLY_PROJECT, file=sys.stderr)
         raise _RememberRefusalError(2)
     return _RememberTarget("project", folder, project)
 
 
+def _remember_auto_link(
+    args: argparse.Namespace, store: Path | None, target: _RememberTarget
+) -> _RememberTarget:
+    """Link the project to the store when the owner's `link-remotes` says so, and answer the target again. Runs
+    after the options are validated: a refused command links nothing."""
+    if (
+        target.project is None
+        or getattr(args, "origin", None)
+        is not None  # a typed `mem remember`; pipelines and capture name one
+        or locations.auto_link(
+            target.project, os.environ, store, lambda: projects.link_here(args.root)
+        )
+        is None
+    ):
+        return target
+    return _remember_project_target(args, store)
+
+
 def _remember_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
-    return _remember_global_target(store) if args.is_global else _remember_project_target(store)
+    return (
+        _remember_global_target(store) if args.is_global else _remember_project_target(args, store)
+    )
 
 
 def _remember_check_options(args: argparse.Namespace, today: datetime.date) -> None:
@@ -282,11 +445,86 @@ def _remember_check_sessions(args: argparse.Namespace) -> None:
             raise _RememberRefusalError(2)
 
 
-def _remember_check_valid_until(
+class _End(NamedTuple):
+    """The end date a flag asked for: whether one was chosen, the date (None: no date) and the mark."""
+
+    chosen: bool
+    date: datetime.date | None
+    mark: str | None
+
+
+def _flag_date(flag: str, value: str | datetime.date) -> datetime.date:
+    if isinstance(value, datetime.date):
+        return value
+    try:
+        return datetime.date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{flag} needs a date as YYYY-MM-DD, not {value!r}") from None
+
+
+def _end_choice(
+    args: argparse.Namespace,
+    kind: str,
+    today: datetime.date,
+    lifetimes: Lifetimes | None,
+) -> _End:
+    """The end date that `--until` (on remember also `--valid-until`) or `--for` ask for, and the mark: a date or
+    a "no date" chosen by hand is marked manual; `--for default` is the date the settings give `kind` and no
+    mark. ValueError when both flags are given. `lifetimes` is needed only for `--for default`."""
+    given = {
+        flag: value
+        for flag, value in (
+            ("--until", getattr(args, "until", None)),
+            ("--valid-until", getattr(args, "valid_until", None)),
+        )
+        if value is not None
+    }
+    span = getattr(args, "for_days", None)
+    if len(given) > 1:
+        raise ValueError("--until and --valid-until are one flag: give only one")
+    if given and span is not None:
+        raise ValueError(f"{next(iter(given))} and --for cannot be used together")
+    if given:
+        flag, value = next(iter(given.items()))
+        return _End(True, _flag_date(flag, value), model.MANUAL)
+    return _end_of_span(span, kind, today, lifetimes)
+
+
+def _end_of_span(
+    span: str | None, kind: str, today: datetime.date, lifetimes: Lifetimes | None
+) -> _End:
+    """The end `--for` asks for: `<N>d`, `none`, `default` or (None) no end chosen."""
+    if span is None:
+        return _End(False, None, None)
+    if span == "default":
+        return _End(True, (lifetimes or Lifetimes.builtin()).end(kind, today), None)
+    if span == "none":
+        return _End(True, None, model.MANUAL)
+    return _End(True, today + datetime.timedelta(days=int(span.removesuffix("d"))), model.MANUAL)
+
+
+def _end_changes(end: _End) -> dict:
+    """The `update` keys of a chosen end: None removes the date or the mark."""
+    return {"valid_until": end.date, "valid_until_set": end.mark}
+
+
+def _end_text(end: _End) -> str:
+    return "no end date" if end.date is None else f"valid until {end.date.isoformat()}"
+
+
+def _remember_check_end(
     args: argparse.Namespace, target: _RememberTarget, today: datetime.date
-) -> None:
-    if getattr(args, "origin", None) != "transcript" or args.valid_until is None:
-        return
+) -> _End:
+    """The end date of `remember`; refused (exit 2) with both flags, or for a record from a transcript that no
+    session has established."""
+    lifetimes = common.lifetimes_for(args, target.scope, target.project)
+    try:
+        end = _end_choice(args, args.kind, today, lifetimes)
+    except ValueError as exc:
+        print(f"mem: {exc}", file=sys.stderr)
+        raise _RememberRefusalError(2) from exc
+    if getattr(args, "origin", None) != "transcript" or not end.chosen:
+        return end
     draft = records.Memory(
         target.scope,
         target.folder,
@@ -306,11 +544,12 @@ def _remember_check_valid_until(
     )
     if records.standing(draft) != "established":
         print(
-            f"mem: --valid-until is refused: the life of a record from a transcript is "
-            f"{records.UNCONFIRMED_DAYS} days from the last session that showed it.",
+            f"mem: an end date (--until, --valid-until, --for) is refused: the life of a record from a "
+            f"transcript is {lifetimes.of('unconfirmed')} days from the last session that showed it.",
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
+    return end
 
 
 def _remember_same_claim(
@@ -357,9 +596,10 @@ def _remember_check_duplicates(
     raise _RememberRefusalError(3)
 
 
-def _remember_exclude_failed(project: Path | None) -> bool:
-    """Keep `.memory/` out of git status for a project; True when that failed."""
-    if project is None:
+def _remember_exclude_failed(target: _RememberTarget) -> bool:
+    """Keep `.memory/` out of git status for a project; True when that failed. A linked folder is not in the repository."""
+    project = target.project
+    if project is None or target.folder.parent != project:
         return False
     try:
         records.ensure_excluded(project)
@@ -369,7 +609,11 @@ def _remember_exclude_failed(project: Path | None) -> bool:
 
 
 def _remember_write(
-    args: argparse.Namespace, target: _RememberTarget, body: str, today: datetime.date
+    args: argparse.Namespace,
+    target: _RememberTarget,
+    body: str,
+    today: datetime.date,
+    end: _End,
 ) -> records.Memory:
     try:
         return records.write_memory(
@@ -380,7 +624,9 @@ def _remember_write(
             body=body,
             today=today,
             context=args.context,
-            valid_until=args.valid_until,
+            valid_until=end.date,
+            valid_until_set=end.mark,
+            lifetimes=common.lifetimes_for(args, target.scope, target.project),
             sources=args.source,
             origin=getattr(args, "origin", None),
             reach=getattr(args, "reach", None),
@@ -403,8 +649,13 @@ def _remember_report(
     related: Sequence[records.Memory],
 ) -> None:
     """The handle and path on stdout; the warning and the related memories on stderr."""
-    _register_project(target.project)
-    rel = m.path.relative_to(target.project if target.project is not None else target.folder)
+    register_project(target.project)
+    if target.project is None:
+        rel = m.path.relative_to(target.folder)
+    elif target.folder.parent == target.project:
+        rel = m.path.relative_to(target.project)
+    else:  # a linked folder: the path inside the store, never the owner's home
+        rel = m.path.relative_to(target.folder.parent.parent)
     print(f"m:{m.handle}\t{rel.as_posix()}")
     if exclude_failed:
         print(
@@ -449,7 +700,8 @@ def _remember(args: argparse.Namespace) -> None:
     body = _remember_body(args)
     _remember_check_text(args, body)
     _remember_check_sessions(args)
-    _remember_check_valid_until(args, target, today)
+    target = _remember_auto_link(args, store, target)
+    end = _remember_check_end(args, target, today)
     existing = records.load_memories(target.folder, target.scope)
     live = [m for m in existing if records.is_live(m, today)]
     _remember_check_duplicates(args, target, today, existing, live)
@@ -459,8 +711,8 @@ def _remember(args: argparse.Namespace) -> None:
         today,
         tokenize=records.tokenize,
     )
-    exclude_failed = _remember_exclude_failed(target.project)
-    m = _remember_write(args, target, body, today)
+    exclude_failed = _remember_exclude_failed(target)
+    m = _remember_write(args, target, body, today, end)
     _remember_report(m, target, exclude_failed, related)
     _remember_log(args, store, target, m, today)
 
@@ -477,7 +729,7 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     """The memories of each scope by handle."""
     project = records.project_root(Path.cwd(), os.environ)
     folders = {
-        "project": records.project_dir(project) if project else None,
+        "project": records.memory_folder(project, os.environ) if project else None,
         "global": records.memories_root(os.environ, common._optional_store(args)),
     }
     return {
@@ -486,18 +738,53 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     }
 
 
-def _parent_holders() -> dict[str, str]:
-    """The folder name of the nearest parent whose memories hold each handle, read once per command; nothing is written."""
-    holders: dict[str, str] = {}
+def _parent_holders() -> dict[str, tuple[str, str]]:
+    """Where the nearest parent whose memories hold each handle is, as (`name (path from here)`, the path of this
+    project from that parent: the `--to` of the move that brings the memory here), read once per command; nothing
+    is written."""
+    holders: dict[str, tuple[str, str]] = {}
+    project = records.project_root(Path.cwd(), os.environ) or Path.cwd()
     for parent in find_parents(Path.cwd(), os.environ).paths:
-        for m in records.load_memories(records.project_dir(parent), "project"):
-            holders.setdefault(m.handle, parent.name)
+        where = (
+            f"{parent.name} ({_relative_to_here(parent)})",
+            move.relative_path(project, parent),
+        )
+        for m in records.load_memories(records.memory_folder(parent, os.environ), "project"):
+            holders.setdefault(m.handle, where)
     return holders
 
 
-def _parent_message(name: str, owner: str, in_global: bool = False) -> str:
-    """The refusal for a handle that sits in a parent folder; `in_global` adds the way to reach the global record."""
-    text = f"mem: m:{name} belongs to the parent {owner}: change it from there"
+def _relative_to_here(folder: Path) -> str:
+    """The path of a project folder from the working directory: the messages print no home path."""
+    return Path(os.path.relpath(folder, Path.cwd())).as_posix()
+
+
+def _child_holders() -> dict[str, str]:
+    """Where the child project whose memories hold each handle is, as `name (path from here)`; read only for a handle
+    no scope holds."""
+    holders: dict[str, str] = {}
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        return holders
+    found_children = find_children(project, os.environ)
+    where = {c.name: f"{c.name} ({_relative_to_here(c.path)})" for c in found_children}
+    for label, found in load_child_memories(found_children):
+        name = label.removeprefix("child: ")
+        for m in found:
+            holders.setdefault(m.handle, where[name])
+    return holders
+
+
+def _parent_message(
+    name: str, owner: str, to: str, in_global: bool = False, relation: str = "parent"
+) -> str:
+    """The refusal for a handle that sits in a parent or child project (`owner`: its name and path from here): where
+    to run the command, or the exact `mem move` that brings it here when run from there (`to`: its `--to`);
+    `in_global` adds the way to reach the global record."""
+    text = (
+        f"mem: m:{name} belongs to the {relation} project {owner}: "
+        f"run the command there, or from there move it here: mem move m:{name} --to {to}"
+    )
     return text + "; to change the global record, pass --global" if in_global else text
 
 
@@ -524,19 +811,22 @@ def _parent_refused(
     """True, after a message on stderr, when a write names a handle that sits in a parent folder: a child never
     changes a parent. The project's own handle wins over the parent's; the global one needs --global
     (`global_hint`: the command takes it, so the message says so)."""
-    holders: dict[str, str] | None = None
+    holders: dict[str, tuple[str, str]] | None = None
     for handle in handles:
         name = handle.removeprefix("m:")
         if name in loaded["project" if not is_global else "global"]:
             continue
         if holders is None:
             holders = _parent_holders()
-        owner = holders.get(name)
-        if owner is not None:
+        held = holders.get(name)
+        if held is not None:
             print(
-                _parent_message(name, owner, global_hint and name in loaded["global"]),
+                _parent_message(name, *held, in_global=global_hint and name in loaded["global"]),
                 file=sys.stderr,
             )
+            return True
+        if name not in loaded["global"] and (owner := _child_holders().get(name)):
+            print(_parent_message(name, owner, move.PARENT, relation="child"), file=sys.stderr)
             return True
     return False
 
@@ -574,7 +864,7 @@ def _memory_refused(found: Sequence[records.Memory], store: Path | None) -> bool
     """Whether a memory cannot be changed (an unreadable record, or a read-only store), after a message on stderr."""
     for m in found:
         if m.error is not None:
-            print(f"mem: {m.path}: {m.error}", file=sys.stderr)
+            print(f"mem: {common.shown_path(m.path)}: {m.error}", file=sys.stderr)
             return True
         if common._read_only_store(store, m.path.resolve()):
             print(
@@ -599,7 +889,22 @@ def _memory_of(args: argparse.Namespace, handles: Sequence[str]) -> list[records
     found = _memory_pick(loaded, order, handles)
     if found is None or _memory_refused(found, common._optional_store(args)):
         return None
+    if getattr(args, "command", None) != "restore" and _moved_refused(found):
+        return None
     return found
+
+
+def _moved_refused(found: Sequence[records.Memory]) -> bool:
+    """True, after a message on stderr, when a record is the dead source of a `mem move`: a write there would change
+    a record nobody reads, so the message names the live one."""
+    for m in found:
+        if m.moved_to is not None:
+            print(
+                f"mem: m:{m.handle} moved to {move.moved_project(m.moved_to)}: run it there",
+                file=sys.stderr,
+            )
+            return True
+    return False
 
 
 def _with_note(body: str, heading: str, text: str) -> str:
@@ -641,7 +946,7 @@ def _act(
         print(f"mem: {exc}", file=sys.stderr)
         return 2
     if found[0].scope == "project":
-        _register_project(records.project_root(Path.cwd(), os.environ))
+        register_project(records.project_root(Path.cwd(), os.environ))
     print("\n".join(lines))
     common.log_usage(
         common._optional_store(args), {"cmd": name, "scope": found[0].scope, **_approval(args)}
@@ -666,20 +971,25 @@ def _add_plain_source(
 class _ConfirmOptions:
     """The validated flags of `mem confirm`; `outcome` is None when none was given."""
 
-    until: datetime.date | None
+    end: _End
     source: str | None
     note: str | None
     outcome: str | None
     seen_on: datetime.date | None
+    lifetimes: Lifetimes
 
 
-def _confirm_options(args: argparse.Namespace, today: datetime.date) -> _ConfirmOptions:
-    until = getattr(args, "until", None)
-    if until is not None:
-        try:
-            until = datetime.date.fromisoformat(until)
-        except ValueError:
-            raise ValueError(f"--until needs a date as YYYY-MM-DD, not {until!r}") from None
+def _confirm_options(
+    args: argparse.Namespace, today: datetime.date, m: records.Memory
+) -> _ConfirmOptions:
+    lifetimes = common.lifetimes_for(args, m.scope)
+    end = _end_choice(args, m.kind, today, lifetimes)
+    if m.origin == "transcript" and getattr(args, "for_days", None) == "default":
+        # a transcript record's standing rule, not the lifetime of its kind, gives the end that `default` means
+        standing = records.standing_changes(
+            m, dataclasses.replace(m, valid_until_set=None), today, lifetimes
+        )
+        end = _End(True, standing["valid_until"], None)
     source = getattr(args, "source", None)
     if source is None and getattr(args, "note", None):
         raise ValueError("--note needs --source")
@@ -688,11 +998,12 @@ def _confirm_options(args: argparse.Namespace, today: datetime.date) -> _Confirm
     if getattr(args, "seen_on", None) is not None and args.seen_on > today:
         raise ValueError("--seen-on cannot be later than today")
     return _ConfirmOptions(
-        until,
+        end,
         source,
         getattr(args, "note", None),
         getattr(args, "outcome", None),
         getattr(args, "seen_on", None),
+        lifetimes,
     )
 
 
@@ -700,8 +1011,8 @@ def _confirm_by_owner(
     options: _ConfirmOptions, m: records.Memory, today: datetime.date
 ) -> tuple[list[str], bool]:
     """The owner confirms a lesson captured from a transcript; True in the second place when it already was."""
-    if options.source is not None or options.until is not None:
-        raise ValueError("--by-owner stands alone: it takes no --source or --until")
+    if options.source is not None or options.end.chosen:
+        raise ValueError("--by-owner stands alone: it takes no --source, --until or --for")
     if m.origin != "transcript":
         raise ValueError(
             f"m:{m.handle} is not from a transcript: the owner's confirmation applies to a "
@@ -713,8 +1024,13 @@ def _confirm_by_owner(
         return [f"m:{m.handle}\talready confirmed by the owner: nothing changed"], True
     records.log_before(m, "confirm")
     after = dataclasses.replace(m, owner_confirmed=today)
-    records.update(m, today, owner_confirmed=today, **records.standing_changes(m, after, today))
-    return [f"m:{m.handle}\tconfirmed by the owner"], False
+    records.update(
+        m,
+        today,
+        owner_confirmed=today,
+        **records.standing_changes(m, after, today, options.lifetimes),
+    )
+    return [f"m:{m.handle}\tconfirmed by the owner", *_manual_end_note(options, m, today)], False
 
 
 def _confirm_check_source(options: _ConfirmOptions, m: records.Memory) -> None:
@@ -723,10 +1039,10 @@ def _confirm_check_source(options: _ConfirmOptions, m: records.Memory) -> None:
         raise ValueError("--source is empty")
     if source is not None and m.origin == "transcript" and records.session_key(source) is None:
         raise ValueError(f"--source takes a session ('session <id>'), not {source!r}")
-    if options.until is not None and records.standing(m) == "unconfirmed":
+    if options.end.chosen and records.standing(m) == "unconfirmed":
         raise ValueError(
             "a record from a transcript is confirmed only by another session showing it: "
-            "use --source 'session <id>', not --until"
+            "use --source 'session <id>', not --until or --for"
         )
     if source is not None and m.status != "active":
         raise ValueError(f"m:{m.handle} is {m.status}: a source is added only to an active memory")
@@ -743,6 +1059,20 @@ def _confirm_is_counted(options: _ConfirmOptions, m: records.Memory) -> bool:
     return (records.session_key(source) or source.strip()) in seen
 
 
+def _manual_end_note(
+    options: _ConfirmOptions, m: records.Memory, today: datetime.date
+) -> list[str]:
+    """One line saying why a memory stays hidden: its past end date is manual, so no renewal moves it (D11)."""
+    end = m.valid_until
+    if m.valid_until_set != model.MANUAL or options.end.chosen or end is None or end >= today:
+        return []
+    note = (
+        f"m:{m.handle}\tits end date {end.isoformat()} is manual, so it stays past: "
+        "set a new one with --for or --until"
+    )
+    return [note]
+
+
 def _confirm_add_case(
     options: _ConfirmOptions, source: str, found: list[records.Memory], today: datetime.date
 ) -> list[str]:
@@ -750,10 +1080,13 @@ def _confirm_add_case(
     outcome = options.outcome or "seen"
     records.log_before(found[0], "confirm")
     found[0], _ = records.add_case(found[0], source, options.seen_on or today, outcome, today)
-    if options.until is None:
-        return [f"m:{found[0].handle}\tcase {outcome} added"]
-    records.update(found[0], today, valid_until=options.until)
-    return [f"m:{found[0].handle}\tcase {outcome} added; valid until {options.until.isoformat()}"]
+    if not options.end.chosen:
+        return [
+            f"m:{found[0].handle}\tcase {outcome} added",
+            *_manual_end_note(options, found[0], today),
+        ]
+    records.update(found[0], today, **_end_changes(options.end))
+    return [f"m:{found[0].handle}\tcase {outcome} added; {_end_text(options.end)}"]
 
 
 def _confirm_counted(
@@ -772,13 +1105,14 @@ def _confirm_counted(
         and not records.has_case(m, key, options.outcome)
     ):
         return _confirm_add_case(options, source, found, today), False
-    if options.until is None:
-        return [f"m:{m.handle}\t{source} is already a source: nothing changed"], True
+    if not options.end.chosen:
+        return [
+            f"m:{m.handle}\t{source} is already a source: nothing changed",
+            *_manual_end_note(options, m, today),
+        ], True
     records.log_before(m, "confirm")  # the source is not counted again; the date is still set
-    records.update(m, today, valid_until=options.until)
-    return [
-        f"m:{m.handle}\t{source} is already a source; valid until {options.until.isoformat()}"
-    ], True
+    records.update(m, today, **_end_changes(options.end))
+    return [f"m:{m.handle}\t{source} is already a source; {_end_text(options.end)}"], True
 
 
 def _confirm_observe(
@@ -789,22 +1123,39 @@ def _confirm_observe(
     records.log_before(m, "confirm")
     if source is not None and m.origin == "transcript":
         updated, _ = records.add_sighting(
-            m, source, today, options.note, outcome=options.outcome or "seen", on=options.seen_on
+            m,
+            source,
+            today,
+            options.note,
+            outcome=options.outcome or "seen",
+            on=options.seen_on,
+            lifetimes=options.lifetimes,
         )
     else:
-        updated = records.observe(m, today)
+        updated = records.observe(m, today, options.lifetimes)
         if source is not None:
             updated = _add_plain_source(updated, source.strip(), today, options.note)
-    if options.until is not None:
-        updated = records.update(updated, today, valid_until=options.until)
-    return [f"m:{updated.handle}\tobserved {updated.observed}"]
+    if options.end.chosen:
+        updated = records.update(updated, today, **_end_changes(options.end))
+    renewed_to = updated.valid_until
+    revived = (
+        m.valid_until is not None
+        and m.valid_until < today
+        and renewed_to is not None
+        and renewed_to >= today
+    )
+    tail = f"; valid until {renewed_to.isoformat()}" if revived and renewed_to else ""
+    return [
+        f"m:{updated.handle}\tobserved {updated.observed}{tail}",
+        *_manual_end_note(options, m, today),
+    ]
 
 
 def _confirm_apply(
     args: argparse.Namespace, found: list[records.Memory], today: datetime.date
 ) -> tuple[list[str], bool]:
     """The lines to print, and whether the call repeated what the memory already had."""
-    options = _confirm_options(args, today)
+    options = _confirm_options(args, today, found[0])
     if getattr(args, "by_owner", False):
         return _confirm_by_owner(options, found[0], today)
     _confirm_check_source(options, found[0])
@@ -867,6 +1218,14 @@ def _project_md_files(folder: Path, n: int, total: int) -> list[Path]:
         raise ValueError(f"project memory folder {n} of {total} cannot be read ({exc})") from exc
 
 
+def _bounded_text(path: Path) -> str:
+    """The text of a project record that failed to parse, read within the size cap; empty when it cannot be."""
+    try:
+        return safe_io.read_bounded(path, model.MAX_FILE_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def _linked_in_folder(
     handle: str, named: re.Pattern[str], folder: Path, files: list[Path]
 ) -> list[records.Memory]:
@@ -875,7 +1234,7 @@ def _linked_in_folder(
         if m.error is None:
             if m.general == handle:
                 found.append(m)
-        elif m.path in files and named.search(m.path.read_text(encoding="utf-8", errors="replace")):
+        elif m.path in files and named.search(_bounded_text(m.path)):
             raise ValueError(
                 f"project record m:{m.handle} names it in `general` but cannot be parsed "
                 f"({m.error})"
@@ -890,7 +1249,7 @@ def _linked_in_counted_projects(handle: str) -> list[records.Memory]:
         records.read_registry(common.data_dir(os.environ))
     )
     for n, project in enumerate(projects, 1):
-        folder = records.project_dir(project)
+        folder = records.memory_folder(project, os.environ)
         files = _project_md_files(folder, n, len(projects))
         found += _linked_in_folder(handle, named, folder, files)
     return found
@@ -1277,7 +1636,7 @@ def _memory_edit_finish(
 ) -> None:
     """Report an edit that was written: register the project, print the result, log the use."""
     if m.scope == "project":
-        _register_project(records.project_root(Path.cwd(), os.environ))
+        register_project(records.project_root(Path.cwd(), os.environ))
     if short_removed:
         print(
             "mem: the short form was removed with the old claim: write a new one with --short",
@@ -1322,7 +1681,10 @@ def cmd_memory(args: argparse.Namespace) -> int:
 
 
 def _merge_session_changes(
-    keep: records.Memory, drop: records.Memory, today: datetime.date
+    keep: records.Memory,
+    drop: records.Memory,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
 ) -> dict[str, Any]:
     """The `sources` of a merge, and the standing that goes with them when the kept record came from a session."""
     sources = records.normalized_sources([*keep.sources, *drop.sources])
@@ -1331,7 +1693,7 @@ def _merge_session_changes(
     changes: dict[str, Any] = {"sources": sources}
     if keep.origin == "transcript":
         after = dataclasses.replace(keep, sources=sources)
-        standing_changes = records.standing_changes(keep, after, today)
+        standing_changes = records.standing_changes(keep, after, today, lifetimes)
         if records.standing(after) == "established" or len(records.sessions(after)) > len(
             records.sessions(keep)
         ):
@@ -1341,7 +1703,12 @@ def _merge_session_changes(
     return changes
 
 
-def _merge_pair(keep: records.Memory, drop: records.Memory, today: datetime.date) -> list[str]:
+def _merge_pair(
+    keep: records.Memory,
+    drop: records.Memory,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
+) -> list[str]:
     records.log_before(keep, "merge")
     records.log_before(drop, "merge")
     records.update(drop, today, status="superseded", superseded_by=keep.handle)
@@ -1354,7 +1721,7 @@ def _merge_pair(keep: records.Memory, drop: records.Memory, today: datetime.date
         keep.origin,
         drop.origin,
     }:  # a session must survive the merge, whichever record holds it
-        changes.update(_merge_session_changes(keep, drop, today))
+        changes.update(_merge_session_changes(keep, drop, today, lifetimes))
     log = records.merged_log(keep, drop)
     if log != keep.log:
         changes["log"] = log
@@ -1374,7 +1741,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
                 f"these claims differ in {', '.join(flagged)}: they may be opposites or different "
                 "versions; use --force to merge anyway."
             )
-        return _merge_pair(keep, drop, today)
+        return _merge_pair(keep, drop, today, common.lifetimes_for(args, keep.scope))
 
     return _two(args, args.keep, args.drop, "merge", apply)
 
@@ -1554,20 +1921,25 @@ def _restore_log_record(line: str) -> dict | None:
     return logged if isinstance(logged, dict) else None
 
 
-def _restore_group_members(root: Path, entry: dict) -> list[tuple[int, dict]]:
-    """The log lines (number, record) of the group `entry` belongs to that no restore has undone yet."""
-    lines = (root / records.CURATION_LOG).read_text(encoding="utf-8").split("\n")
-    members: list[tuple[int, dict]] = []
-    undone: set[int] = set()
-    for number, line in enumerate(lines):
-        logged = _restore_log_record(line)
-        if logged is None:
-            continue
-        if logged.get("action") == "restore" and isinstance(logged.get("undone"), int):
-            undone.add(logged["undone"])
-        elif logged.get("group") == entry["group"] and isinstance(logged.get("before"), str):
-            members.append((number, logged))
-    return [(n, e) for n, e in members if n not in undone]
+def _restore_group_members(root: Path, entry: dict) -> list[tuple[str, dict]]:
+    """The log records (key, record) of the group `entry` belongs to that no restore has undone yet.
+
+    Read from the tail of the log, like `last_log_entry`, and keyed by line text, not position."""
+    lines = journal.tail_lines(root / records.CURATION_LOG)
+    parsed = [
+        (n, key, _restore_log_record(line))
+        for n, (line, key) in enumerate(zip(lines, journal.entry_keys(lines), strict=True))
+    ]
+    undone = journal.undone_refs(logged for _, _, logged in parsed if logged)
+    return [
+        (key, logged)
+        for number, key, logged in parsed
+        if logged is not None
+        and logged.get("action") != "restore"
+        and logged.get("group") == entry["group"]
+        and isinstance(logged.get("before"), str)
+        and not journal.is_undone(undone, number, key)
+    ]
 
 
 def _restore_file_current(root: Path, e: dict) -> bool:
@@ -1577,7 +1949,7 @@ def _restore_file_current(root: Path, e: dict) -> bool:
     ) == e.get("after")
 
 
-def _restore_member(root: Path, e: dict, number: int, stamp: str) -> None:
+def _restore_member(root: Path, e: dict, key: str, stamp: str) -> None:
     """Undo one logged file change (moving a renamed note and its sources back) and log the undo."""
     target = root / e.get("from", e["handle"])
     safe_io.replace_file(target, e["before"].encode("utf-8"))
@@ -1589,15 +1961,17 @@ def _restore_member(root: Path, e: dict, number: int, stamp: str) -> None:
         )
         if sources.is_dir() and not was.exists():
             sources.rename(was)
-    marker = {"t": stamp, "action": "restore", "handle": e["handle"], "undone": number}
-    safe_io.append_text(root / records.CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n")
+    safe_io.append_text(
+        root / records.CURATION_LOG,
+        journal.undo_marker_line(e["handle"], {"key": key}, stamp),
+    )
 
 
 def _restore_members(
-    root: Path, members: list[tuple[int, dict]], rebuild: bool, stamp: str
+    root: Path, members: list[tuple[str, dict]], rebuild: bool, stamp: str
 ) -> None:
-    for number, e in members:
-        _restore_member(root, e, number, stamp)
+    for key, e in members:
+        _restore_member(root, e, key, stamp)
     if rebuild:
         index_files.apply_index(root)
 
@@ -1650,15 +2024,7 @@ def _restore_note(args: argparse.Namespace, root: Path, note: Path) -> int:
         return _restore_group(root, rel, entry)
     try:
         safe_io.replace_file(note, entry["before"].encode("utf-8"))
-        marker = {
-            "t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "action": "restore",
-            "handle": rel,
-            "undone": entry["line"],
-        }
-        safe_io.append_text(
-            root / records.CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n"
-        )
+        safe_io.append_text(root / records.CURATION_LOG, journal.undo_marker_line(rel, entry))
     except OSError as exc:
         print(f"mem: {exc}", file=sys.stderr)
         return 2
@@ -1690,8 +2056,57 @@ def _restore_memory_text(found: list[records.Memory], today: datetime.date) -> l
             f"mem: skipped {entry['skipped']} unreadable lines in the curation log",
             file=sys.stderr,
         )
+    if entry.get("action") in {"move", "unmove"}:
+        raise ValueError(
+            f"the last change to m:{m.handle} was a move: not replayed; "
+            f"to move it again run mem move m:{m.handle} --to <rel>"
+        )
     records.restore(m, entry)
     return [f"m:{m.handle}\trestored to before {entry.get('action')} of {str(entry.get('t'))[:10]}"]
+
+
+def cmd_move(args: argparse.Namespace) -> int:
+    """`mem move m:<h> --to parent|<child path>`: copy the project memory to the target, mark this one as moved."""
+    handle = args.handle.removeprefix("m:")
+    project = records.project_root(Path.cwd(), os.environ)
+    source = _memory_scopes(args)["project"].get(handle) if project else None
+    if project is None or source is None:
+        print(f"mem: no memory named m:{handle} in this project", file=sys.stderr)
+        return 2
+    if _memory_refused([source], common._optional_store(args)) or _moved_refused([source]):
+        return 2
+    if source.superseded_by is not None:
+        print(f"mem: m:{handle} is superseded: only a live memory moves", file=sys.stderr)
+        return 2
+    today = datetime.date.today()
+    target_root = project
+    try:
+        target_root, target_folder = move.resolve_target(args, project, args.to)
+        move.move_memory(source, project, target_folder, target_root, today)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"mem: {move.scrub(str(exc), project, target_root, start=project)}", file=sys.stderr)
+        return 2
+    register_project(project)
+    print(f"m:{handle}\tmoved to {move.relative_path(target_root, project)}")
+    common.log_usage(common._optional_store(args), {"cmd": "move", "scope": "project"})
+    return 0
+
+
+def _restore_text(
+    args: argparse.Namespace, found: list[records.Memory], today: datetime.date
+) -> list[str]:
+    """Restore one memory: the undo of a move when it carries `moved_to` or `moved_from`, else the logged text."""
+    m = found[0]
+    if m.moved_to is None and m.moved_from is None:
+        return _restore_memory_text(found, today)
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        raise ValueError(f"m:{m.handle} is not in a project")
+    try:
+        move.unmove(m, project, today, args)
+    except (ValueError, OSError) as exc:
+        raise ValueError(move.scrub(str(exc), project, start=project)) from None
+    return [f"m:{m.handle}\tmove undone: the source is active again, the copy is forgotten"]
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
@@ -1699,7 +2114,9 @@ def cmd_restore(args: argparse.Namespace) -> int:
         return _restore_synthesis(args)
     if (done := _restore_store_note(args)) is not None:
         return done
-    return _act(args, [args.handle], _restore_memory_text, "restore")
+    return _act(
+        args, [args.handle], lambda found, today: _restore_text(args, found, today), "restore"
+    )
 
 
 def _global_memory_exists(args: argparse.Namespace, handle: str) -> bool:
@@ -1770,7 +2187,7 @@ def _loaded(
         loaded = records.load_memories(folder, scope)
         for m in loaded:
             if m.error is not None:
-                print(f"mem: skipped {m.path}: {m.error}", file=sys.stderr)
+                print(f"mem: skipped {common.shown_path(m.path)}: {m.error}", file=sys.stderr)
         out.append((scope, folder, loaded))
     return out
 
@@ -1789,7 +2206,7 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
         help="only the global lessons in quarantine (not shown anywhere else until corroborated)",
     )
     parser.add_argument(
-        "--dead", action="store_true", help="also list refuted, superseded, forgotten and expired"
+        "--dead", action="store_true", help="also list refuted, superseded, cold and forgotten"
     )
     parser.add_argument("--names", action="store_true", help="list only the m:<handle> names")
     parser.add_argument(
@@ -1798,7 +2215,7 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _memory_meta(m: records.Memory, args: argparse.Namespace, today: datetime.date) -> str:
-    dead = common._memory_status(m, today)
+    dead = common._memory_status(m, today, common.memory_lifetimes(args, m), named=True)
     created = m.created.isoformat() if m.created else "undated"
     return (
         f"{m.kind} · topic: {m.topic or 'none'} · observed {m.observed} · {created}"
@@ -1914,9 +2331,9 @@ def _rules_read_targets(
         hit = next(
             (m for m in pool if m.handle == name), None
         )  # project first: the order of the scopes
-        owner = None if name in mine else holders.get(name)
-        if owner is not None:
-            print(_parent_message(name, owner), file=sys.stderr)
+        held = None if name in mine else holders.get(name)
+        if held is not None:
+            print(_parent_message(name, *held), file=sys.stderr)
             return None
         if hit is None:
             print(f"mem: no live memory named {raw}", file=sys.stderr)
@@ -2100,8 +2517,11 @@ def cmd_rules(args: argparse.Namespace) -> int:
     return _rules_print(args, choice, global_, today, unready)
 
 
-def _settle_actions() -> settle_verdicts.Actions:
-    return settle_verdicts.Actions(_merge_pair, _supersede_pair, _distinct_pair)
+def _settle_actions(lifetimes: Lifetimes) -> settle_verdicts.Actions:
+    def merge(keep: records.Memory, drop: records.Memory, today: datetime.date) -> list[str]:
+        return _merge_pair(keep, drop, today, lifetimes)
+
+    return settle_verdicts.Actions(merge, _supersede_pair, _distinct_pair)
 
 
 def _settle_reason_ok(reason: str) -> bool:
@@ -2161,7 +2581,7 @@ def _settle_apply(args: argparse.Namespace, folder: Path, today: datetime.date) 
                 rows,
                 today,
                 time.time(),
-                actions=_settle_actions(),
+                actions=_settle_actions(common.lifetimes_for(args, "global")),
                 reason_ok=_settle_reason_ok,
                 tokenize=records.tokenize,
             )

@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from memory_cli.commands import common
-from memory_cli.core import auto_state, safe_io
+from memory_cli.commands import common, projects
+from memory_cli.core import auto_state, config, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.memories import merge3, records
@@ -178,6 +178,37 @@ def _history_log(args: argparse.Namespace, store: Path) -> int:
     return 0
 
 
+def parser_add_registry(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    terms_parser = sub.add_parser(
+        "terms", help="manage the terms that must not reach the global scope"
+    )
+    terms_sub = terms_parser.add_subparsers(dest="terms_command", required=True)
+    terms_sub.add_parser("list", help="print hard<TAB>term and soft<TAB>term lines")
+    terms_add = terms_sub.add_parser("add", help="add a term to the list")
+    terms_add.add_argument("term")
+    terms_add.add_argument(
+        "--soft",
+        action="store_true",
+        help="a soft term: the owner must approve a write that holds it",
+    )
+    terms_add.add_argument(
+        "--kind",
+        choices=records.TERM_KINDS,
+        help="with --soft: only for this kind of memory, or note or synthesis",
+    )
+    terms_remove = terms_sub.add_parser(
+        "remove", help="remove every line that holds exactly this term"
+    )
+    terms_remove.add_argument("term")
+    terms_parser.set_defaults(func=cmd_terms)
+    projects.parser_add(sub)
+    init_parser = sub.add_parser(
+        "init", help="make a folder a writable store (default: the default store)"
+    )
+    init_parser.add_argument("folder", metavar="FOLDER", nargs="?")
+    init_parser.set_defaults(func=cmd_init)
+
+
 def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     history_parser = sub.add_parser("history", help="the store's git history: list, init, commit")
     history_parser.add_argument(
@@ -209,12 +240,19 @@ def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     )  # git's merge driver; no `help=`, so it is not listed
     for name in ("base", "ours", "theirs"):
         merge_file.add_argument(name)
+    merge_file.add_argument(
+        "path", nargs="?"
+    )  # git's %P; a clone set up by an older version passes none
     history_parser.set_defaults(func=cmd_history)
 
 
 GIT_MERGE_FILE_MAX_CONFLICTS = (
     127  # `git merge-file` exits with the conflict count, capped here; more is a failure
 )
+
+
+def _is_project_path(path: str | None) -> bool:
+    return path is not None and path.replace("\\", "/").startswith(f"{config.PROJECTS_DIR}/")
 
 
 def _merge_file(args: argparse.Namespace) -> int:
@@ -229,7 +267,7 @@ def _merge_file(args: argparse.Namespace) -> int:
             ours.read_bytes().decode("utf-8"),
             Path(args.theirs).read_bytes().decode("utf-8"),
             datetime.date.today(),
-            "global",
+            "project" if _is_project_path(getattr(args, "path", None)) else "global",
         )
         if merged is not None:
             ours.write_bytes(merged.encode("utf-8"))
@@ -329,60 +367,6 @@ def _init_store(folder: Path) -> int:
 
 def _term_class(term: records.Term) -> str:
     return "hard" if not term.soft else f"soft[{term.kind}]" if term.kind else "soft"
-
-
-def _projects_list(_args: argparse.Namespace, data: Path) -> int:
-    today = datetime.date.today()
-    for name, entry in sorted(records.read_registry(data).items()):
-        path = Path(entry["path"])
-        if not path.is_dir():
-            print(f"{name}\tmissing\t{path}")
-            continue
-        live = [
-            m
-            for m in records.load_memories(records.project_dir(path), "project")
-            if records.is_live(m, today)
-        ]
-        print(f"{name}\t{len(live)} memories\t{path}")
-    return 0
-
-
-def _projects_add(args: argparse.Namespace, data: Path) -> int:
-    path = Path(args.path).expanduser().resolve()
-    if not path.is_dir():
-        print(f"mem: {path} is not a folder.", file=sys.stderr)
-        return 2
-    name = records.register_project(data, path, datetime.date.today(), args.name)
-    print(f"{name}\t{path}")
-    return 0
-
-
-def _projects_remove(args: argparse.Namespace, data: Path) -> int:
-    if not records.forget_project(data, args.name):
-        print(f"mem: no project named {args.name} (see mem projects list)", file=sys.stderr)
-        return 2
-    return 0
-
-
-_PROJECTS_HANDLERS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
-    "list": _projects_list,
-    "add": _projects_add,
-}  # any other subcommand is `remove`
-
-
-def cmd_projects(args: argparse.Namespace) -> int:
-    data = common.data_dir(os.environ)
-    if data is None:
-        print(
-            "mem: no data folder is set (MEM_DATA, XDG_STATE_HOME or HOME), so there is no registry.",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        return _PROJECTS_HANDLERS.get(args.projects_command, _projects_remove)(args, data)
-    except (ValueError, OSError) as exc:
-        print(f"mem: {exc}", file=sys.stderr)
-        return 2
 
 
 def _terms_list(_args: argparse.Namespace, _path: Path, terms: Sequence[records.Term]) -> int:

@@ -3,11 +3,14 @@
 Modules:
 
 `common`: helpers shared by the handlers and the dispatch (store resolution, logs, note resolution, guards, `UsageError`)
-`admin`: `terms`, `projects`, `init`, `history`
+`admin`: `terms`, `init`, `history` (it registers `projects` with the others)
+`projects`: `projects` (list, add, remove, link, unlink) and the automatic link of a first write
+`lifetimes`: `lifetimes` (the lifetimes in force, where each value comes from, the problems in the settings files)
 `read`: `check`, `index`, `find`, `topics`, `show`, `search`, `passages`, `related`, `search-eval`, `stats`, `review`
 `edit`: `new`, `note` (edit and marks), `rename`, `unify`; `new_note` and the attach-to-section helpers
 `import_recovery`: write-ahead rollback journal for interrupted imports
 `sources`: `fetch-sources` and `import`; download, HTML and PDF text extraction, and the store import
+`parser_args`: argument helpers shared by the parsers of the memory commands (`date_arg`, `memory_command`, the shared help texts)
 `memory`: `remember`, `confirm` (and `observe`), `refute`, `forget`, `triage`, `supersede`, `merge`, `distinct`, `restore`, `promote`, `memories`, `rules`, `memory` (edit) and `settle`
 `curate`: `curate`, and the session-start curation decisions (passes, marks, pair and note queues)
 `hooks`: `session-index`, `compact-log` and `signal`, with the session start text and the logic only they use

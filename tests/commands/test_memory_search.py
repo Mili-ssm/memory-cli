@@ -1,3 +1,4 @@
+import datetime
 import json
 from typing import TypedDict, Unpack
 
@@ -5,7 +6,7 @@ import pytest
 from commands_world import NOTE, REL
 from memory_cli import mem
 from memory_cli.memories import records
-from support.store import usage_log_path, write_note
+from support.store import days_ago, usage_log_path, write_note
 
 PER_SCOPE_LIMIT = 3
 MEMORY_SECTION_LINES = 2
@@ -97,11 +98,18 @@ def test_line_format_order_and_notes_separator(hub_root, project, capsys):
 def test_dead_memories_hidden_then_shown(hub_root, project, capsys):
     put(project, "Attention refuted claim", status="refuted")
     put(project, "Attention superseded claim", status="superseded")
-    put(project, "Attention expired claim", valid_until="2020-01-01")
+    put(project, "Attention forgotten claim", valid_until="2020-01-01")
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention")
-    assert "-- memories" not in out
+    assert ", refuted]" not in out and ", superseded]" not in out and "forgotten, " not in out
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--all-memories")
-    assert ", refuted]" in out and ", superseded]" in out and ", expired]" in out
+    assert ", refuted]" in out and ", superseded]" in out and "expired" not in out
+    assert ", forgotten, ended 2020-01-01]" in out
+
+
+def test_all_memories_names_the_stage_of_a_cold_match(hub_root, project, capsys):
+    put(project, "Attention cold claim", valid_until=days_ago(5))
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--all-memories")
+    assert f", cold, ended {days_ago(5)}]" in out and "expired" not in out
 
 
 def test_at_most_three_per_scope(hub_root, project, capsys):
@@ -279,3 +287,140 @@ def test_document_listing_and_show_sources_line(project, capsys):
         lines[1].startswith("kind: document")
         and lines[2] == "sources: a.pdf, https://example.org/b"
     )
+
+
+def ended(days):
+    return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+
+
+def test_cold_matches_follow_live_ones_marked_with_their_end_date(hub_root, project, capsys):
+    put(project, "Attention cold claim here", valid_until=ended(5))
+    put(project, "Attention live claim")
+    code, out, err = run(
+        capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories"
+    )
+    assert code == 0 and not err
+    lines = out.splitlines()
+    assert lines[0] == "-- memories (project) --"
+    assert ", 2026-01-05]\tAttention live claim" in lines[1]
+    assert f", 2026-01-05, cold, ended {ended(5)}]\tAttention cold claim here" in lines[2]
+    assert "forgotten" not in out
+
+
+def test_forgotten_matches_are_hidden_and_counted_once(hub_root, project, gfolder, capsys):
+    put(project, "Attention forgotten by date", valid_until=ended(61))
+    put(project, "Attention forgotten by status", status="forgotten")
+    put(gfolder, "Attention global forgotten", valid_until=ended(90))
+    put(project, "Attention refuted claim", status="refuted")
+    put(project, "Attention live claim")
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert out.count("m:") == 1
+    assert (
+        out.splitlines()[-1] == "2 forgotten memories match: add --all-memories"
+    )  # not the status one
+    _, out, _ = run(
+        capsys,
+        "--root",
+        str(hub_root),
+        "search",
+        "attention",
+        "--scope",
+        "memories",
+        "--all-memories",
+    )
+    assert out.count("m:") == PER_SCOPE_LIMIT + 1 and "forgotten memories match" not in out
+
+
+def test_one_forgotten_match_keeps_the_no_matches_exit(hub_root, project, capsys):
+    put(project, "Attention forgotten claim", valid_until=ended(61))
+    code, out, err = run(
+        capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories"
+    )
+    assert code == 0 and "no matches" in err
+    assert out == "1 forgotten memory matches: add --all-memories\n"
+
+
+def test_unconfirmed_global_record_stays_hidden_and_uncounted(hub_root, project, gfolder, capsys):
+    slug = put(gfolder, "Attention quarantined lesson", valid_until=ended(90))
+    path = gfolder / f"{slug}.md"
+    path.write_text(
+        path.read_text().replace("status: active\n", "status: active\norigin: transcript\n")
+    )
+    assert run(capsys, "memories", "--global", "--quarantine", "--dead")[1].count("m:") == 1
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert not out
+
+
+def test_the_settings_decide_the_stage_without_a_file_change(
+    hub_root, project, tmp_path, monkeypatch, capsys
+):
+    put(project, "Attention old claim", valid_until=ended(20))
+    args = ("--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert ", cold, ended " in run(capsys, *args)[1]
+    project.joinpath("mem-project.yaml").write_text("lifetimes: {forget_after: 10}\n")
+    assert run(capsys, *args)[1] == "1 forgotten memory matches: add --all-memories\n"
+
+
+def test_a_global_memory_ignores_the_project_settings(hub_root, project, gfolder, capsys):
+    put(gfolder, "Attention global claim", valid_until=ended(20))
+    project.mkdir(parents=True, exist_ok=True)
+    project.joinpath("mem-project.yaml").write_text("lifetimes: {forget_after: 10}\n")
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert ", cold, ended " in out and "forgotten" not in out
+
+
+def test_unconfirmed_global_record_ended_recently_gives_no_hit_and_no_line(
+    hub_root, project, gfolder, capsys
+):
+    slug = put(gfolder, "Attention quarantined lesson", valid_until=ended(5))
+    path = gfolder / f"{slug}.md"
+    path.write_text(
+        path.read_text().replace("status: active\n", "status: active\norigin: transcript\n")
+    )
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert not out
+
+
+def test_search_never_prints_settings_problems_but_remember_does(hub_root, project, capsys):
+    project.mkdir(parents=True, exist_ok=True)
+    project.joinpath("mem-project.yaml").write_text("lifetimes: {state: nope}\n")
+    put(project, "Attention old claim", valid_until=ended(20))
+    code, _, err = run(
+        capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories"
+    )
+    assert code == 0 and not err
+    code, _, err = run(capsys, "--root", str(hub_root), "memories", "--dead")
+    assert not err
+    code, _, err = run(capsys, "--root", str(hub_root), "curate")
+    assert "lifetimes" not in err
+    code, _, err = run(
+        capsys,
+        "--root",
+        str(hub_root),
+        "remember",
+        "--kind",
+        "lesson",
+        "--claim",
+        "Attention fresh claim",
+    )
+    assert err.count("lifetimes.state") == 1
+
+
+def test_a_skipped_project_memory_prints_a_relative_path_and_the_message(
+    tmp_path, monkeypatch, capsys
+):
+    project = tmp_path / "repo"
+    (project / ".memory").mkdir(parents=True)
+    (project / ".memory" / "big.md").write_bytes(b"x" * (1024 * 1024 + 1))
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8")
+    monkeypatch.setenv("MEM_STORE", str(tmp_path / "store"))
+    monkeypatch.setenv("MEM_PROJECT", str(project))
+    monkeypatch.setenv("MEM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("MEM_MEMORIES", str(tmp_path / "gmem"))
+    monkeypatch.chdir(project)
+    (tmp_path / "store" / "topics.yaml").write_text("topics: {}\n", encoding="utf-8")
+    mem.main(["search", "anything"])
+    err = capsys.readouterr().err
+    assert "mem: skipped .memory/big.md: larger than 1024 KiB, not read" in err
+    assert str(tmp_path) not in err

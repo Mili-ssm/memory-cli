@@ -415,6 +415,23 @@ def test_a_lapsed_unconfirmed_transcript_memory_is_listed_and_an_old_one_is_not(
     assert "Rotate the log files" not in text
 
 
+def test_the_lapsed_lifetime_of_the_settings_decides_which_lapsed_memory_is_listed(mem_world):
+    m = lapsed_memory(mem_world, "Pin the tool version in the lockfile before a release.", 10)
+    (records.project_dir(mem_world.project) / "mem-project.yaml").write_text(
+        "lifetimes: {lapsed: 5}\n"
+    )
+    assert f"m:{m.handle}" not in recorded_of(mem_world)
+
+
+def test_the_lapsed_lifetime_of_the_store_decides_which_lapsed_memory_is_listed(mem_world):
+    m = lapsed_memory(mem_world, "Pin the tool version in the lockfile before a release.", 10)
+    store = mem_world.tmp / "store"
+    store.mkdir()
+    (store / "mem-store.yaml").write_text("format: 1\nlifetimes: {lapsed: 5}\n")
+    assert f"m:{m.handle}" in recorded_of(mem_world)
+    assert f"m:{m.handle}" not in recorded_of(mem_world, env={"MEM_STORE": str(store)})
+
+
 def test_a_refuted_memory_is_not_listed_and_the_lapse_window_is_60_days(mem_world):
     refuted = lapsed_memory(mem_world, "Pin the tool version in the lockfile before a release.", 10)
     refuted.path.write_text(refuted.path.read_text().replace("status: active", "status: refuted"))

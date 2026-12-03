@@ -9,10 +9,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, Required, TypedDict, Unpack
 
 from memory_cli.memories.model import is_live
+from memory_cli.memories.stages import stage
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
+    from memory_cli.memories.lifetimes import Lifetimes
     from memory_cli.memories.model import Memory
 
 
@@ -120,6 +122,21 @@ class MatchOptions(TypedDict, total=False):
     tokenize: Required[Callable[[str], list[str]]]
     limit: int  # 3
     include_dead: bool  # False
+    lifetimes: (
+        Lifetimes | None
+    )  # None: live only; given: live, then cold (the stage of each, by these lifetimes)
+
+
+def _is_cold(
+    m: Memory, today: datetime.date, lifetimes: Lifetimes | None, *, include_dead: bool
+) -> bool | None:
+    """None when `m` is not a candidate (not live, nor cold when `lifetimes` is given), else whether it is cold."""
+    if include_dead:
+        return False
+    if lifetimes is None:
+        return False if is_live(m, today) else None
+    found = stage(m, today, lifetimes)
+    return found == "cold" if found in {"live", "cold"} else None
 
 
 def match_memories(
@@ -128,23 +145,28 @@ def match_memories(
     today: datetime.date,
     **options: Unpack[MatchOptions],
 ) -> list[Memory]:
-    """Memories holding at least half (rounded up) of the query's non-stop-word terms, best first."""
+    """Memories holding at least half (rounded up) of the query's non-stop-word terms, best first; with
+    `lifetimes`, the live ones first and then the cold ones."""
     tokenize, limit = options["tokenize"], options.get("limit", 3)
-    include_dead = options.get("include_dead", False)
+    include_dead, lifetimes = options.get("include_dead", False), options.get("lifetimes")
     terms = set(query_tokens) - STOPWORDS
     if not terms:
         return []
     need = (len(terms) + 1) // 2
     scored = []
     for m in memories:
-        if m.error is not None or not (include_dead or is_live(m, today)):
+        if m.error is not None:
+            continue
+        cold = _is_cold(m, today, lifetimes, include_dead=include_dead)
+        if cold is None:
             continue
         in_claim = terms & set(tokenize(m.claim))
         overall = terms & set(tokenize(" ".join([m.claim, m.context or "", m.body])))
         if len(overall) >= need:
-            scored.append((m, len(in_claim), len(overall)))
+            scored.append((m, len(in_claim), len(overall), cold))
     scored.sort(
         key=lambda t: (
+            t[3],
             -t[1],
             -t[2],
             -t[0].observed,
@@ -152,7 +174,7 @@ def match_memories(
             t[0].handle,
         )
     )
-    return [m for m, _, _ in scored[:limit]]
+    return [m for m, _, _, _ in scored[:limit]]
 
 
 STRONG = 0.6  # chosen on evals/signal/set.json by the rule in the stage 6 plan

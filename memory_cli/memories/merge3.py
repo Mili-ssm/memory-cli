@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from memory_cli.memories.model import Memory
+from memory_cli.memories.model import MANUAL, Memory
 from memory_cli.memories.parse import _date, _parse_text, _split
 from memory_cli.memories.sightings import merged_log, standing_changes
 from memory_cli.memories.write import _RENDER_ALWAYS, _RENDER_ORDER
@@ -109,6 +109,38 @@ def _valid_until(b, o, t):
     return None if ours is None or theirs is None else max(ours, theirs)
 
 
+def _marked(meta: dict) -> bool:
+    mark = meta.get("valid_until_set")
+    if mark is not None and mark != MANUAL:
+        raise _ConflictError  # the parser would refuse it
+    return mark == MANUAL
+
+
+def _end_pair(base: dict, ours: dict, theirs: dict) -> tuple:
+    """The merged (`valid_until`, marked), judged as a pair against the base, not on the date alone. One side
+    changed the pair: its pair. Both did: a marked side beats an unmarked one (its date or its "no date"); both
+    marked, a cleared date wins, else the later; neither marked, the ordinary date rule (D8)."""
+    pairs = [
+        (_date_of(side.get("valid_until", _ABSENT), "valid_until"), _marked(side))
+        for side in (base, ours, theirs)
+    ]
+    b, o, t = pairs
+    if o == b:
+        return t
+    if t == b:
+        return o
+    if o == t:
+        return o
+    if o[1] != t[1]:
+        return o if o[1] else t
+    if o[1]:
+        return (None if o[0] is None or t[0] is None else max(o[0], t[0]), True)
+    return (
+        _valid_until(*(side.get("valid_until", _ABSENT) for side in (base, ours, theirs))),
+        False,
+    )
+
+
 def _scalar(b, o, t):
     found = _changed_side(b, o, t)
     if found is _CLASH:
@@ -135,8 +167,6 @@ def _merge_value(key: str, b, o, t, edited: tuple[bool, bool]):
         return _counter(b, o, t)
     if key == "status":
         return _status(b, o, t, *edited)
-    if key == "valid_until":
-        return _valid_until(b, o, t)
     if key in _SET_KEYS:
         return _list_of(key, b, o, t)
     if key in _EARLIER or key in _LATER:
@@ -148,9 +178,15 @@ def _merge_meta(base: dict, ours: dict, theirs: dict, edited: tuple[bool, bool])
     """The merged frontmatter; `edited` says whether ours and theirs differ from the base text. An empty `base`
     is the no-base case: every key reads as absent there."""
     merged: dict = {}
+    end, mark = _end_pair(base, ours, theirs)
     for key in dict.fromkeys([*ours, *theirs]):
         b, o, t = (side.get(key, _ABSENT) for side in (base, ours, theirs))
-        value = _merge_value(key, b, o, t, edited)
+        if key == "valid_until_set":
+            value = MANUAL if mark else None
+        elif key == "valid_until":
+            value = end
+        else:
+            value = _merge_value(key, b, o, t, edited)
         if value is _ABSENT or (value is None and not (o is None and t is None)):
             continue
         merged[key] = (
@@ -209,7 +245,8 @@ def _without_end_date_when_established(
     """The derived field: a transcript record the union of sessions establishes loses its end date, as a local
     sighting would (`standing_changes`). Only that change is applied: `released` and `triage` would overwrite the
     merged values of a record the other side already released or triaged."""
-    if "valid_until" in meta and standing_changes(None, record, today)["valid_until"] is None:
+    changes = standing_changes(None, record, today)  # a marked record has no change to its date
+    if "valid_until" in meta and "valid_until" in changes and changes["valid_until"] is None:
         del meta["valid_until"]
     return _render_text(meta, body)
 

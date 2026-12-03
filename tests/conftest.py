@@ -23,19 +23,59 @@ clock.pin_today()  # before any test module computes its TODAY at import
 UV_CACHE_VAR = "TEST_UV_CACHE_DIR"
 
 
+# The safety net under every per-test fixture: a test that calls `monkeypatch.undo()` restores the environment the
+# process had before the test, and that must never be the owner's real home, config, state or store.
+_NET_KEY = pytest.StashKey[tuple[str, dict[str, str | None]]]()
+_NET_SET = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME")
+_NET_DROP = ("MEM_STORE", "MEM_DATA", "MEM_PROJECT", "MEM_PROJECT_ID", "MEM_SANDBOX")
+
+
+def _install_safety_net(config: pytest.Config) -> None:
+    """Runs in the controller and in every xdist worker (each is its own process)."""
+    root = tempfile.mkdtemp(prefix="mem-tests-home-")
+    before = {name: os.environ.get(name) for name in (*_NET_SET, *_NET_DROP)}
+    config.stash[_NET_KEY] = (root, before)
+    os.environ["HOME"] = root
+    os.environ["XDG_CONFIG_HOME"] = f"{root}/.config"
+    os.environ["XDG_STATE_HOME"] = f"{root}/.local/state"
+    os.environ["XDG_DATA_HOME"] = f"{root}/.local/share"
+    for name in _NET_DROP:
+        os.environ.pop(name, None)
+
+
+def _remove_safety_net(config: pytest.Config) -> None:
+    if _NET_KEY not in config.stash:
+        return
+    root, before = config.stash[_NET_KEY]
+    for name, value in before.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    _install_safety_net(config)
     if not hasattr(config, "workerinput"):  # the controller, or a run without xdist
         config.stash[_CACHE_KEY] = tempfile.mkdtemp(prefix="mem-tests-uv-cache-")
         os.environ[UV_CACHE_VAR] = config.stash[_CACHE_KEY]
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    _remove_safety_net(config)
     if _CACHE_KEY in config.stash:
         shutil.rmtree(config.stash[_CACHE_KEY], ignore_errors=True)
         os.environ.pop(UV_CACHE_VAR, None)
 
 
 _CACHE_KEY = pytest.StashKey[str]()
+
+
+@pytest.fixture(scope="session")
+def session_net(request: pytest.FixtureRequest) -> tuple[str, dict[str, str | None]]:
+    """(the session's temporary home, the variables the process had before the session)."""
+    return request.config.stash[_NET_KEY]
 
 
 @pytest.fixture

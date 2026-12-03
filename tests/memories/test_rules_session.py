@@ -155,7 +155,7 @@ def test_an_unreadable_global_folder_keeps_the_text(project, gfolder, capsys):
     finally:
         gfolder.chmod(0o755)
     assert out.startswith(LINE1) and "To remember:" in out and rules.HEADER not in out
-    assert "This project: 1 memories." in out  # a line only the full text has
+    assert "This project: 1 memory." in out  # a line only the full text has
 
 
 def test_the_hook_log_counts_rules(project, gfolder, capsys, monkeypatch):

@@ -21,7 +21,8 @@ from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
-from memory_cli.memories import records
+from memory_cli.memories import lifetimes as lifetimes_settings
+from memory_cli.memories import project_file, project_links, records, stages
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
@@ -40,10 +41,6 @@ logger = logging.getLogger(__name__)
 
 class UsageError(Exception):
     """The options of a command contradict each other: the dispatch prints the message as the parser's error (exit 2)."""
-
-
-def _env_value(env: Mapping[str, str], key: str) -> str:
-    return env.get(key) or ""
 
 
 NO_STORE = (
@@ -70,13 +67,7 @@ def resolve_root(cli_root: str | None, env: Mapping[str, str]) -> Path | None:
 
 def data_dir(env: Mapping[str, str]) -> Path | None:
     """Folder for the usage log and other state, outside the store; None when no variable locates it."""
-    if _env_value(env, "MEM_DATA"):
-        return Path(env["MEM_DATA"])
-    state = _env_value(env, "XDG_STATE_HOME")
-    if state:
-        return Path(state) / "agent-memory"
-    home = _env_value(env, "HOME")
-    return Path(home) / ".local" / "state" / "agent-memory" if home else None
+    return config.data_dir(env)
 
 
 def resolve_note(root: Path, arg: str, *, prefix: bool = True) -> Path | list[str] | None:
@@ -196,7 +187,11 @@ def _project_synthesis_context() -> tuple[Path, Path, Path] | None:
     if root is None:
         print("mem: not inside a project", file=sys.stderr)
         return None
-    return records.project_dir(root), project_syntheses.worktree(Path.cwd(), root, os.environ), root
+    return (
+        records.memory_folder(root, os.environ),
+        project_syntheses.worktree(Path.cwd(), root, os.environ),
+        root,
+    )
 
 
 def _split_part_ref(ref: str) -> tuple[str, str | None]:
@@ -229,6 +224,52 @@ def _load_project_syntheses(
 
 def _optional_store(args: argparse.Namespace) -> Path | None:
     return args.root if isinstance(args.root, Path) and args.root.is_dir() else None
+
+
+def _print_new_problems(args: argparse.Namespace, problems: Sequence[str]) -> None:
+    printed: set = args.__dict__.setdefault("_lifetimes_printed", set())
+    for problem in problems:
+        if problem not in printed:
+            printed.add(problem)
+            print(f"mem: {problem}", file=sys.stderr)
+
+
+def refusal_code(exc: Exception) -> int:
+    """Say why a command stopped, on one stderr line, and its exit code: a symlink where a command refuses one (2), a
+    linked project whose store folder cannot be reached (1); nothing was written."""
+    if isinstance(exc, records.LinkUnreachableError):
+        print(f"mem: {exc}", file=sys.stderr)
+        return 1
+    print(f"mem: refused: {exc}", file=sys.stderr)
+    return 2
+
+
+def lifetimes_for(
+    args: argparse.Namespace,
+    scope: str,
+    project: Path | None = None,
+    *,
+    quiet: bool = False,
+    folder: Path | None = None,
+) -> lifetimes_settings.Lifetimes:
+    """The lifetimes in force for a memory of `scope` ("project" or "global"), for a command that writes a date.
+    `project` is the project folder when it is not the current one, `folder` the memory folder of a memory whose
+    project is not known. Loaded once per command, scope and project;
+    each problem is printed once on stderr unless `quiet` (a read command never prints them)."""
+    if scope == "project" and project is None and folder is None:
+        try:
+            project = records.project_root(Path.cwd(), os.environ)
+        except OSError:
+            project = None
+    cache: dict = args.__dict__.setdefault("_lifetimes", {})
+    key = (scope, project if scope == "project" else None, folder if scope == "project" else None)
+    if key not in cache:
+        if scope == "project" and folder is None and project is not None:
+            folder = records.memory_folder(project, os.environ)
+        cache[key] = lifetimes_settings.load(os.environ, _optional_store(args), folder, scope)
+    if not quiet:
+        _print_new_problems(args, cache[key].problems)
+    return cache[key]
 
 
 _READ_ONLY_PROJECT = (
@@ -405,18 +446,31 @@ def _memory_folders(args: argparse.Namespace) -> list[tuple[str, Path | None]]:
     except OSError:
         project = None
     return [
-        ("project", records.project_dir(project) if project else None),
+        ("project", records.memory_folder(project, os.environ) if project else None),
         ("global", records.memories_root(os.environ, _optional_store(args))),
     ]
 
 
+def _stored_link(name: str) -> project_links.Link | None:
+    """The live link of the store whose slug or alias is `name`: a project reached without a folder on this machine."""
+    store = config.resolve_store(None, os.environ)
+    if store is None or not store.is_dir():
+        return None
+    links = [x for x in project_links.read_links(store)[0] if x.unlinked is None]
+    return project_links.find_by_name(links, name)
+
+
 def _named_folder(name: str) -> Path | None:
-    """The memory folder of a registered project; None when the name is unknown or the registry unreadable."""
+    """The memory folder of a project named by its registry name, else its link's slug or alias; None when the
+    name is unknown or the registry unreadable."""
     try:
         entry = records.read_registry(data_dir(os.environ)).get(name)
     except ValueError:
-        return None
-    return records.project_dir(Path(entry["path"])) if entry else None
+        entry = None
+    if entry:
+        return records.memory_folder(Path(entry["path"]), os.environ)
+    link = _stored_link(name)
+    return link.folder if link is not None else None
 
 
 def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]] | None:
@@ -426,8 +480,9 @@ def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]]
     except ValueError as exc:
         print(f"mem: {exc}", file=sys.stderr)
         return None
-    for name in names:
-        if name not in reg:
+    stored = {n: _stored_link(n) for n in names if n not in reg}
+    for name, link in stored.items():
+        if link is None:
             print(f"mem: no project named {name} (see mem projects list)", file=sys.stderr)
             return None
     try:
@@ -437,16 +492,75 @@ def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]]
         current = None
     chosen = list(dict.fromkeys([*(reg if every else ()), *names]))
     return [
-        (n, records.project_dir(Path(reg[n]["path"])))
+        (
+            n,
+            link.folder
+            if (link := stored.get(n))
+            else records.memory_folder(Path(reg[n]["path"]), os.environ),
+        )
         for n in chosen
-        if current is None or Path(reg[n]["path"]) != current
+        if current is None or n in stored or Path(reg[n]["path"]) != current
     ]
 
 
-def _memory_status(m: records.Memory, today: datetime.date) -> str | None:
+def _memory_status(
+    m: records.Memory,
+    today: datetime.date,
+    lifetimes: lifetimes_settings.Lifetimes | None = None,
+    *,
+    named: bool = False,
+) -> str | None:
+    """The label of a record that is not live. With `lifetimes`, a cold record is `cold, ended <date>`; a record
+    whose date is past longer than `forget_after` is `expired`, or `forgotten` when `named`."""
     if m.status != "active":
         return m.status
-    return "expired" if m.valid_until is not None and m.valid_until < today else None
+    if m.valid_until is None or m.valid_until >= today:
+        return None
+    if lifetimes is not None and stages.stage(m, today, lifetimes) == "cold":
+        return f"cold, ended {m.valid_until.isoformat()}"
+    return "forgotten" if named and lifetimes is not None else "expired"
+
+
+def in_linked_folder(args: argparse.Namespace, folder: Path) -> bool:
+    """Whether `folder` is `<store>/projects/<slug>`."""
+    store = _optional_store(args)
+    return store is not None and folder.parent == store / project_links.PROJECTS_DIR
+
+
+def shown_path(path: Path) -> str:
+    """A path for a message a model reads: relative to the project root, `projects/<slug>/<file>` for a file in a
+    linked folder of the store, `~/...` under the home, else the path itself; the owner's home is never spelled out."""
+    resolved = path.resolve()
+    try:
+        project = records.project_root(Path.cwd(), os.environ)
+    except OSError:
+        project = None
+    store = config.resolve_store(None, os.environ)
+    for base, prefix in ((project, ""), (store, ""), (Path.home(), "~/")):
+        if base is not None and resolved.is_relative_to(base.resolve()):
+            relative = resolved.relative_to(base.resolve()).as_posix()
+            if base is store and relative.split("/")[0] != project_links.PROJECTS_DIR:
+                continue
+            return prefix + relative
+    return str(path)
+
+
+def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_settings.Lifetimes:
+    """The lifetimes that rule `m`: the user and store ones for a global memory, those of its own project for a
+    project memory (the built-in table when its project folder is not known). For read commands: it never prints
+    the problems of a settings file."""
+    if m.scope == "global":
+        return lifetimes_for(args, "global", quiet=True)
+    folder = m.path.parent
+    # a project folder is `.memory/`, a linked folder in the store (it may hold no mem-project.yaml yet) or a
+    # folder that holds mem-project.yaml
+    if (
+        folder.name != records.PROJECT_DIR
+        and not (folder / project_file.PROJECT_FILE).is_file()
+        and not in_linked_folder(args, folder)
+    ):
+        return lifetimes_settings.Lifetimes.builtin()
+    return lifetimes_for(args, "project", quiet=True, folder=folder)
 
 
 def _unconfirmed(m: records.Memory) -> str:
@@ -492,7 +606,9 @@ def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memo
         cached = [
             (
                 "project",
-                records.load_memories(records.project_dir(project) if project else None, "project"),
+                records.load_memories(
+                    records.memory_folder(project, os.environ) if project else None, "project"
+                ),
             ),
             *((p.label, p.memories) for p in _parent_memories(args)),
             (
@@ -691,3 +807,9 @@ def _fill_attempts(env: Mapping[str, str]) -> dict:
         jobs.read_json(data / "corroborate" / "fill-attempts.json").get("lessons") if data else None
     )
     return lessons if isinstance(lessons, dict) else {}
+
+
+def shown_error(error: str) -> str:
+    """The message of a `Memory.error` (`ClassName: message`) without the class name."""
+    head, sep, rest = error.partition(": ")
+    return rest if sep and head.isidentifier() else error

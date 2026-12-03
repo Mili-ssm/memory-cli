@@ -34,7 +34,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from memory_cli.capture import codex_rollout
 from memory_cli.capture import extract as capture
@@ -42,8 +42,12 @@ from memory_cli.capture import state as cs
 from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
+from memory_cli.memories.lifetimes import load_background
 from memory_cli.memories.parents import find_parents
 from memory_cli.synthesize import pipeline as sp
+
+if TYPE_CHECKING:
+    from memory_cli.memories.lifetimes import Lifetimes
 
 LOCK_POLL_SECONDS = 5.0
 MIN_LOCK_POLL_SECONDS = 0.01
@@ -58,9 +62,6 @@ CWD_SCAN_LINES = 200  # lines of a transcript the sweep reads to find its workin
 DAY_DEPTH = 3  # a Codex day folder sits at sessions/YYYY/MM/DD
 FIRST_LINE_LIMIT = 1 << 20  # a first line longer than this is not a Codex `session_meta`
 RULES_LIMIT = 30_000
-LAPSED_DAYS = (
-    60  # a lapsed unconfirmed transcript memory can still be revived by a new sighting this long
-)
 MEM = resources.mem_command()
 CORROBORATE = resources.mem_command("mem-corroborate")
 MEM_TIMEOUT = 60
@@ -164,13 +165,13 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _lapsed(m, today: datetime.date) -> bool:
-    """An active unconfirmed memory whose validity ended at most LAPSED_DAYS ago."""
+def _lapsed(m, today: datetime.date, lifetimes: Lifetimes) -> bool:
+    """An active unconfirmed memory whose validity ended at most the `lapsed` lifetime ago."""
     return (
         m.status == "active"
         and records.standing(m) == "unconfirmed"
         and m.valid_until is not None
-        and today - datetime.timedelta(days=LAPSED_DAYS) <= m.valid_until < today
+        and today - datetime.timedelta(days=lifetimes.of("lapsed") or 0) <= m.valid_until < today
     )
 
 
@@ -183,7 +184,7 @@ def parent_claims(project: Path) -> list[str]:
     for parent in find_parents(project, env).paths:
         live = [
             m
-            for m in records.load_memories(records.project_dir(parent), "project")
+            for m in records.load_memories(records.memory_folder(parent, env), "project")
             if records.is_live(m, today)
         ]
         live.sort(key=lambda m: (-(m.created or datetime.date.min).toordinal(), m.handle))
@@ -204,37 +205,43 @@ def _listed(recorded: list[str]) -> list[str]:
     ]
 
 
-def recorded_lines(project: Path) -> tuple[list[str], dict[str, str]]:
+def recorded_lines(
+    project: Path, lifetimes: Lifetimes | None = None
+) -> tuple[list[str], dict[str, str]]:
     r"""The lines of recorded.txt, and the claims by handle: the project's memories ("m:<handle>") and the global
     records of origin transcript ("g:<handle>"); the parents' claims follow as `(parent)\t<claim>`, with no
     handle, because a parent record is never confirmed, merged or counted from the project.
 
-    Project: live memories, and unconfirmed transcript memories lapsed for at most LAPSED_DAYS (a new sighting
-    revives them); a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
+    Project: live memories, and unconfirmed transcript memories lapsed for at most the `lapsed` lifetime (60 days
+    built-in; a new sighting revives them), the settings of `lifetimes` when given, else the ones in force; a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
     quarantine too, as `g:<handle>\t<claim>`; the other live ones as `(general)\t<claim>`, with no handle."""
     today = datetime.date.today()
+    # a project's own settings apply to its memories only; the global ones read the store and user settings
+    project_lifetimes = lifetimes or load_background(
+        os.environ, records.memory_folder(project, os.environ), "project"
+    )
+    global_lifetimes = lifetimes or load_background(os.environ, None, "global")
     lines: list[str] = []
     handles: dict[str, str] = {}
-    for m in records.load_memories(records.project_dir(project), "project"):
+    for m in records.load_memories(records.memory_folder(project, os.environ), "project"):
         claim = _one_line(m.claim)
-        lapsed = m.origin == "transcript" and _lapsed(m, today)
+        lapsed = m.origin == "transcript" and _lapsed(m, today, project_lifetimes)
         if claim and (records.is_live(m, today) or lapsed):
             lines.append(f"m:{m.handle}\t{claim}")
             handles[f"m:{m.handle}"] = claim
     for m in records.load_memories(records.global_memories_root(os.environ), "global"):
         claim = _one_line(m.claim)
         if claim:
-            _global_line(m, claim, today, lines, handles)
+            _global_line(m, claim, _lapsed(m, today, global_lifetimes), lines, handles)
     lines.extend(f"{PARENT_LINE}{claim}" for claim in parent_claims(project))
     return lines, handles
 
 
-def _global_line(
-    m, claim: str, today: datetime.date, lines: list[str], handles: dict[str, str]
-) -> None:
+def _global_line(m, claim: str, lapsed: bool, lines: list[str], handles: dict[str, str]) -> None:
     """Add a global memory to the recorded lines: transcript ones with a handle (quarantined ones too: that is
-    how they get corroborated), the other live ones as `(general)`."""
-    if m.origin == "transcript" and (records.is_live(m, today) or _lapsed(m, today)):
+    how they get corroborated), the other live ones as `(general)`. `lapsed`: see `_lapsed`."""
+    today = datetime.date.today()
+    if m.origin == "transcript" and (records.is_live(m, today) or lapsed):
         lines.append(f"g:{m.handle}\t{claim}")
         handles[f"g:{m.handle}"] = claim
     elif records.is_live(m, today):
@@ -435,7 +442,7 @@ def _mem_result(item: dict, done: subprocess.CompletedProcess) -> Applied:
 
 def _is_project_memory(handle: str, env: dict) -> bool:
     """`mem confirm` also finds global records: only a memory of this project may get the sighting."""
-    project = records.project_dir(Path(env["MEM_PROJECT"]))
+    project = records.memory_folder(Path(env["MEM_PROJECT"]), env)
     return any(f"m:{m.handle}" == handle for m in records.load_memories(project, "project"))
 
 
@@ -757,12 +764,6 @@ def without_paths(reason: str) -> str:
 NO_CLAUDE = "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)"
 
 
-def has_memory_folder(cwd: Path) -> bool:
-    """Standard library only, for when the engine cannot be imported: a `.memory` folder in `cwd` or a parent."""
-    name = ".memory"  # records.PROJECT_DIR
-    return any((folder / name).is_dir() for folder in (cwd, *cwd.parents))
-
-
 def window_failure(res: dict, code: int) -> str | None:
     """Why a window counts as failed, else None: a failed run, or candidates that `mem` could not record at all."""
     if code != 0:
@@ -999,7 +1000,11 @@ class AutoRun:
         """Everything up to the end of the run; whether the corroboration pass should start."""
         project = records.project_root(self.cwd.resolve(), os.environ)
         self.usable = True
-        if project is None or not records.project_dir(project).is_dir():
+        try:
+            folder = records.memory_folder(project, os.environ) if project else None
+        except records.LinkUnreachableError:
+            return self.skip("the project's linked memory folder cannot be reached")
+        if project is None or folder is None or not folder.is_dir():
             return self.skip("the project has no memory folder")
         if not self.take_lock(lock_wait):
             return self.skip("another capture is running")
@@ -1173,7 +1178,11 @@ def _sweep_cwd(store: Path, item: Path) -> Path | None:
     cwd = first_cwd(item)
     if cwd is not None:
         project = records.project_root(cwd.resolve(), os.environ)
-        if project is None or not records.project_dir(project).is_dir():
+        try:
+            folder = records.memory_folder(project, os.environ) if project else None
+        except records.LinkUnreachableError:
+            return None
+        if folder is None or not folder.is_dir():
             return None
     return cwd
 

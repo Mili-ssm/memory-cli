@@ -89,6 +89,34 @@ def test_the_same_memory_observed_on_both_is_merged_by_the_driver(pair):
     assert "observed: 3" in text(a)
 
 
+def test_the_same_project_memory_observed_on_both_adds_up(pair):
+    a, b, remote = pair
+
+    def seen(store: Path, day: str, observed: int) -> None:
+        put(
+            store / "projects" / "x",
+            "lesson",
+            "Same claim",
+            observed=observed,
+            extra=f"last_observed: '{day}'\n",
+        )
+        commit(store)
+
+    seen(a, "2026-11-10", 1)
+    assert history_sync.sync(a) == history_sync.PUSHED
+    assert history_sync.sync(b) is None  # B takes the file
+    seen(a, "2026-11-11", 2)
+    assert history_sync.sync(a) == history_sync.PUSHED
+    seen(b, "2026-11-12", 2)
+    assert history_sync.sync(b) == history_sync.PUSHED
+    assert not history_sync.diverged(b)
+    path = "projects/x/lesson.md"
+    assert "observed: 3" in (b / path).read_text(encoding="utf-8")
+    assert "observed: 3" in git(remote, "show", f"HEAD:{path}")
+    assert history_sync.sync(a) is None
+    assert "observed: 3" in (a / path).read_text(encoding="utf-8")
+
+
 def test_a_note_added_on_each_clone_to_a_body_less_memory_is_merged(pair):
     a, b, _ = pair
     for store, day, note in ((a, "2026-11-11", "Note A.\n"), (b, "2026-11-12", "Note B.\n")):

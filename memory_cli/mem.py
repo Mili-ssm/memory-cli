@@ -20,6 +20,7 @@ from memory_cli.commands import (
     hooks,
     integrate,
     memory,
+    parser_args,
     read,
     sources,
     split,
@@ -27,9 +28,9 @@ from memory_cli.commands import (
 )
 from memory_cli.commands.diagnostics import add_parser as _parser_add_diagnostics
 from memory_cli.commands.install import add_parser as _parser_add_install
+from memory_cli.commands.lifetimes import add_parser as _parser_add_lifetimes
 from memory_cli.core import config, protocol, safe_io
 from memory_cli.memories import records, rules
-from memory_cli.notes import due as due_queries
 from memory_cli.notes.fields import (
     LEVELS,
 )
@@ -39,7 +40,6 @@ from memory_cli.notes.index import (
 from memory_cli.syntheses import project as project_syntheses
 
 if TYPE_CHECKING:
-    import datetime
     from collections.abc import Mapping
     from pathlib import Path
 
@@ -68,6 +68,7 @@ _NO_STORE_NEEDED = (
     "promote",
     "distinct",
     "restore",
+    "move",
     "triage",
     "memory",
     "memories",
@@ -79,6 +80,7 @@ _NO_STORE_NEEDED = (
     "signal",
     "projects",
     "project-synthesis",
+    "lifetimes",
 )
 
 
@@ -93,25 +95,10 @@ def store_source(cli_root: str | None, env: Mapping[str, str]) -> config.StoreSo
 DETAILS = ("paths", "titles", "facts", "snippet", "summary")
 
 
-# --- rename --------------------------------------------------------------------
-
-
-# --- unify ---------------------------------------------------------------------
-
-
-# --- fetch-sources, import -----------------------------------------------------
-
-
 # --- CLI ---------------------------------------------------------------------
 
 
 # --- note edit -----------------------------------------------------------------
-
-
-def _today(value: str) -> datetime.date:
-    if (date := due_queries._iso_date(value)) is None:
-        raise argparse.ArgumentTypeError("use a real date as YYYY-MM-DD")
-    return date
 
 
 def _offset(value: str) -> int:
@@ -131,15 +118,6 @@ def _limit(value: str) -> int:
 _KINDS = ("paper", "book", "article", "web", "talk", "repo", "dataset")
 _CONFIDENCE = ("high", "medium", "low")
 _ORIGINS = ("literature", "research", "experience")
-
-
-_OWNER_APPROVED = "the owner agreed to a write that mentions a soft term: never add it on your own"
-
-
-_USER_READ = (
-    "with --short: the owner read this text, so it skips the code check and carries no mark; "
-    "without it the short form is checked against the claim and marked as written by a model"
-)
 
 
 def _parser_add_search(sub: Any) -> None:
@@ -184,20 +162,9 @@ def _parser_add_search(sub: Any) -> None:
     search_parser.add_argument(
         "--all-memories",
         action="store_true",
-        help="also match refuted, superseded and expired memories",
+        help="also match refuted, superseded, cold and forgotten memories",
     )
-    search_parser.add_argument(
-        "--project",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="also search this registered project's memories (repeatable; see mem projects list)",
-    )
-    search_parser.add_argument(
-        "--all-projects",
-        action="store_true",
-        help="also search the memories of every registered project but the current one",
-    )
+    read.add_project_arguments(search_parser)
     search_parser.set_defaults(func=read.cmd_search)
     for filtered in (find_parser, search_parser):
         filtered.add_argument("--type", choices=INDEX_FOLDERS)
@@ -307,7 +274,7 @@ def _parser_add_read(sub: Any) -> None:
         help="list concrete requirements due for review and notes due for re-testing or re-reading",
     )
     review_parser.add_argument(
-        "--today", type=_today, default=None, help="YYYY-MM-DD (default: today)"
+        "--today", type=parser_args.date_arg, default=None, help="YYYY-MM-DD (default: today)"
     )
     review_parser.set_defaults(func=read.cmd_review)
 
@@ -365,7 +332,7 @@ def _parser_add_note(sub: Any) -> None:
         action="store_true",
         help="accept a text that drops over 20%% of the words, a sentence or a link",
     )
-    note_edit.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
+    note_edit.add_argument("--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED)
     note_parser.set_defaults(func=edit.cmd_note)
     for verb, what in (
         ("confirm", "append a source-confirmed line to the note's Evidence section"),
@@ -382,7 +349,9 @@ def _parser_add_note(sub: Any) -> None:
             marked.add_argument(
                 "--clear", action="store_true", help="remove the mark: the owner settled it"
             )
-        marked.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
+        marked.add_argument(
+            "--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED
+        )
         marked.set_defaults(func=edit.cmd_note_mark)
 
 
@@ -428,7 +397,9 @@ def _parser_add_import(sub: Any) -> None:
         metavar="PATH",
         help="the unified body (after the frontmatter); - reads standard input",
     )
-    unify_parser.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
+    unify_parser.add_argument(
+        "--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED
+    )
     unify_parser.add_argument(
         "--drop", action="store_true", help="accept a unified text that lacks a link the notes had"
     )
@@ -473,63 +444,10 @@ def _parser_add_new(sub: Any) -> None:
                 metavar="s:HANDLE#SECTION",
                 help="the synthesis section this note summarizes",
             )
-        type_parser.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
+        type_parser.add_argument(
+            "--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED
+        )
         type_parser.set_defaults(func=edit.cmd_new)
-
-
-def _parser_add_remember(sub: Any) -> None:
-    remember_parser = sub.add_parser(
-        "remember", help="write a memory in the project or, with --global, in the global folder"
-    )
-    remember_parser.add_argument("--kind", required=True, choices=records.KINDS)
-    remember_parser.add_argument("--claim", required=True)
-    remember_parser.add_argument(
-        "--body-file", metavar="PATH", help="text (or - for standard input); may be empty"
-    )
-    remember_parser.add_argument("--context")
-    remember_parser.add_argument(
-        "--short",
-        metavar="TEXT",
-        help="the claim as one line of at most 120 characters, loaded at session start",
-    )
-    remember_parser.add_argument("--user-read", action="store_true", help=_USER_READ)
-    remember_parser.add_argument(
-        "--topic", metavar="TEXT", help="one or two lowercase words that group rules"
-    )
-    remember_parser.add_argument("--valid-until", type=_today, default=None, metavar="YYYY-MM-DD")
-    remember_parser.add_argument("--source", action="append", default=[], metavar="URL_OR_PATH")
-    remember_parser.add_argument(
-        "--origin",
-        choices=records.ORIGINS,
-        help="where the claim came from when not a session: web (a finding), pipeline (a pipeline's write) "
-        "or transcript (a lesson captured from a session transcript)",
-    )
-    remember_parser.add_argument(
-        "--reach", choices=records.REACHES, help="how far the lesson reaches"
-    )
-    remember_parser.add_argument(
-        "--weight",
-        choices=records.WEIGHTS,
-        help="how much it weighs: light needs 1 session to be established, medium 2, strong 3",
-    )
-    remember_parser.add_argument(
-        "--outcome",
-        choices=records.OUTCOMES,
-        help="what the session showed about the lesson; recorded as a case of its log",
-    )
-    remember_parser.add_argument(
-        "--seen-on",
-        type=_today,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="the day of the session, when it is not today",
-    )
-    remember_parser.add_argument("--global", dest="is_global", action="store_true")
-    remember_parser.add_argument(
-        "--force", action="store_true", help="write even when a memory has the same claim"
-    )
-    remember_parser.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
-    remember_parser.set_defaults(func=memory.cmd_remember)
 
 
 def _parser_add_hooks(sub: Any) -> None:
@@ -565,69 +483,6 @@ def _parser_add_hooks(sub: Any) -> None:
         help="read a PreToolUse hook's JSON from standard input and print the brief with the signal appended",
     )
     signal_cmd.set_defaults(func=hooks.cmd_signal)
-
-
-def _parser_memory_command(
-    sub: Any, name: str, help_text: str, *handles: str, because: bool = False
-) -> argparse.ArgumentParser:
-    cmd = sub.add_parser(name, help=help_text)
-    for h in handles:
-        cmd.add_argument(h, metavar="m:HANDLE")
-    if because:
-        cmd.add_argument(
-            "--because", metavar="TEXT", help="the reason, appended to the memory's body"
-        )
-        cmd.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
-    cmd.add_argument(
-        "--global",
-        dest="is_global",
-        action="store_true",
-        help="act on the global memory when the handle exists in both scopes",
-    )
-    return cmd
-
-
-def _parser_add_memory_marks(sub: Any) -> None:
-    for name, text in (
-        ("confirm", "count one more observation of a memory"),
-        ("observe", "alias of confirm"),
-    ):
-        confirm_parser = _parser_memory_command(sub, name, text, "handle")
-        confirm_parser.add_argument(
-            "--until", metavar="YYYY-MM-DD", help="also set valid_until to this date"
-        )
-        confirm_parser.add_argument(
-            "--source",
-            metavar="'session ID'",
-            help="another session shows it: add it as a source (exit 3 when already one)",
-        )
-        confirm_parser.add_argument(
-            "--note", metavar="TEXT", help="with --source: a line added to the body"
-        )
-        confirm_parser.add_argument(
-            "--outcome",
-            choices=records.OUTCOMES,
-            help="with --source: what that session showed about the lesson (default seen)",
-        )
-        confirm_parser.add_argument(
-            "--seen-on",
-            type=_today,
-            default=None,
-            metavar="YYYY-MM-DD",
-            help="with --source: the day of that session (default today)",
-        )
-        confirm_parser.add_argument(
-            "--by-owner",
-            action="store_true",
-            help="the owner vouches for a transcript lesson: it is established (exit 3 when already)",
-        )
-        confirm_parser.set_defaults(func=memory.cmd_confirm)
-    _parser_memory_command(
-        sub, "refute", "mark a memory refuted", "handle", because=True
-    ).set_defaults(func=memory.cmd_refute)
-    _parser_memory_command(
-        sub, "forget", "mark a memory forgotten", "handle", because=True
-    ).set_defaults(func=memory.cmd_forget)
 
 
 def _parser_add_triage(sub: Any) -> None:
@@ -675,10 +530,10 @@ def _parser_add_triage(sub: Any) -> None:
 
 
 def _parser_add_memory_pairs(sub: Any) -> None:
-    _parser_memory_command(
+    parser_args.memory_command(
         sub, "supersede", "mark OLD as superseded by NEW", "old", "new"
     ).set_defaults(func=memory.cmd_supersede)
-    merge_parser = _parser_memory_command(
+    merge_parser = parser_args.memory_command(
         sub, "merge", "add DROP's count and body to KEEP and supersede DROP", "keep", "drop"
     )
     merge_parser.add_argument(
@@ -687,14 +542,14 @@ def _parser_add_memory_pairs(sub: Any) -> None:
         help="merge although the claims differ by a negation or a number",
     )
     merge_parser.set_defaults(func=memory.cmd_merge)
-    _parser_memory_command(
+    parser_args.memory_command(
         sub,
         "distinct",
         "record that two memories are different claims: the queue stops pairing them",
         "a",
         "b",
     ).set_defaults(func=memory.cmd_distinct)
-    _parser_memory_command(
+    parser_args.memory_command(
         sub, "restore", "put back the text a memory had before its last curation action", "handle"
     ).set_defaults(func=memory.cmd_restore)
     promote_parser = sub.add_parser(
@@ -716,7 +571,7 @@ def _parser_add_memory_pairs(sub: Any) -> None:
 def _parser_add_memories(sub: Any) -> None:
     memories_parser = sub.add_parser("memories", help="list memories, newest first")
     curate_parser = sub.add_parser(
-        "curate", help="list what needs a decision: pairs, expired, frequent, unconfirmed"
+        "curate", help="list what needs a decision: pairs, frequent, unconfirmed"
     )
     scope_group = memories_parser.add_mutually_exclusive_group()
     scope_group.add_argument(
@@ -908,9 +763,9 @@ def _parser_synthesis_write(synthesis_sub: Any) -> None:
         action="store_true",
         help="allow a sentence kept unchanged to lose a reference (a note link in its body)",
     )
-    syn_new.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
-    syn_add.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
-    syn_edit.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
+    syn_new.add_argument("--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED)
+    syn_add.add_argument("--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED)
+    syn_edit.add_argument("--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED)
 
 
 def _parser_add_synthesis(sub: Any) -> None:
@@ -919,54 +774,11 @@ def _parser_add_synthesis(sub: Any) -> None:
     )
     synthesis_sub = synthesis_parser.add_subparsers(dest="synthesis_command", required=True)
     _parser_synthesis_write(synthesis_sub)
-    synthesis.parser_sections(synthesis_sub, _OWNER_APPROVED)
+    synthesis.parser_sections(synthesis_sub, parser_args.OWNER_APPROVED)
     synthesis.parser_links(synthesis_sub)
     integrate.register(synthesis_sub)
     split.register(synthesis_sub)
     synthesis_parser.set_defaults(func=synthesis.cmd_synthesis)
-
-
-def _parser_add_registry(sub: Any) -> None:
-    terms_parser = sub.add_parser(
-        "terms", help="manage the terms that must not reach the global scope"
-    )
-    terms_sub = terms_parser.add_subparsers(dest="terms_command", required=True)
-    terms_sub.add_parser("list", help="print hard<TAB>term and soft<TAB>term lines")
-    terms_add = terms_sub.add_parser("add", help="add a term to the list")
-    terms_add.add_argument("term")
-    terms_add.add_argument(
-        "--soft",
-        action="store_true",
-        help="a soft term: the owner must approve a write that holds it",
-    )
-    terms_add.add_argument(
-        "--kind",
-        choices=records.TERM_KINDS,
-        help="with --soft: only for this kind of memory, or note or synthesis",
-    )
-    terms_remove = terms_sub.add_parser(
-        "remove", help="remove every line that holds exactly this term"
-    )
-    terms_remove.add_argument("term")
-    terms_parser.set_defaults(func=admin.cmd_terms)
-    projects_parser = sub.add_parser(
-        "projects", help="the local registry of projects whose memories can be searched"
-    )
-    projects_sub = projects_parser.add_subparsers(dest="projects_command", required=True)
-    projects_sub.add_parser("list", help="one line per project: name, live memories, path")
-    projects_add = projects_sub.add_parser("add", help="register a project by hand")
-    projects_add.add_argument("path")
-    projects_add.add_argument("--name")
-    projects_remove = projects_sub.add_parser(
-        "remove", help="forget a project; its files are not touched"
-    )
-    projects_remove.add_argument("name")
-    projects_parser.set_defaults(func=admin.cmd_projects)
-    init_parser = sub.add_parser(
-        "init", help="make a folder a writable store (default: the default store)"
-    )
-    init_parser.add_argument("folder", metavar="FOLDER", nargs="?")
-    init_parser.set_defaults(func=admin.cmd_init)
 
 
 def _parser_add_memory_edit(sub: Any) -> None:
@@ -990,7 +802,7 @@ def _parser_add_memory_edit(sub: Any) -> None:
         metavar="TEXT",
         help="the one-line rule loaded at session start; an empty text removes it",
     )
-    memory_edit.add_argument("--user-read", action="store_true", help=_USER_READ)
+    memory_edit.add_argument("--user-read", action="store_true", help=parser_args.USER_READ)
     memory_edit.add_argument(
         "--reworded",
         action="store_true",
@@ -1021,7 +833,9 @@ def _parser_add_memory_edit(sub: Any) -> None:
         action="store_true",
         help="accept a text that drops over 20%% of the words, a sentence or a link",
     )
-    memory_edit.add_argument("--owner-approved", action="store_true", help=_OWNER_APPROVED)
+    memory_edit.add_argument(
+        "--owner-approved", action="store_true", help=parser_args.OWNER_APPROVED
+    )
     memory_edit.add_argument(
         "--global",
         dest="is_global",
@@ -1046,16 +860,18 @@ def build_parser() -> argparse.ArgumentParser:
         _parser_add_note,
         _parser_add_import,
         _parser_add_new,
-        _parser_add_remember,
+        memory.parser_add_remember,
         _parser_add_hooks,
-        _parser_add_memory_marks,
+        memory.parser_add_memory_marks,
+        memory.parser_add_move,
         _parser_add_triage,
         _parser_add_memory_pairs,
         _parser_add_memories,
         _parser_add_settle,
         _parser_add_project_synthesis,
         _parser_add_synthesis,
-        _parser_add_registry,
+        admin.parser_add_registry,
+        _parser_add_lifetimes,
         admin.parser_add_history,
         _parser_add_memory_edit,
         _parser_add_install,
@@ -1069,9 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     protocol.require()
     try:
         return _dispatch(argv)
-    except safe_io.UnsafePath as exc:  # a symlink where a command refuses one
-        print(f"mem: refused: {exc}", file=sys.stderr)
-        return 2
+    except (safe_io.UnsafePath, records.LinkUnreachableError) as exc:
+        return common.refusal_code(exc)
 
 
 def _no_store_folder(root: Path | None) -> bool:

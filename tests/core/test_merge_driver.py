@@ -15,6 +15,7 @@ from support.store import put
 
 REAL_RUN = subprocess.run
 ATTRIBUTE_LINE = "memories/*.md merge=mem-memory"
+PROJECTS_LINE = "projects/*/*.md merge=mem-memory"
 CONFLICT = 1
 
 pytestmark = pytest.mark.slow
@@ -126,7 +127,7 @@ def test_a_stale_driver_path_is_replaced(tmp_path):
     driver = git(store, "config", "merge.mem-memory.driver").stdout
     assert "/gone/python" not in driver
     assert sys.executable in driver
-    assert " -I -m memory_cli.mem history merge-file %O %A %B" in driver
+    assert " -I -m memory_cli.mem history merge-file %O %A %B %P" in driver
 
 
 def test_merge_file_command_needs_no_store_and_treats_an_empty_base_as_none(tmp_path):
@@ -208,7 +209,12 @@ def test_a_missing_theirs_fails_with_a_reason_and_leaves_ours(tmp_path):
 def test_the_driver_line_survives_spaces_and_percent_signs(interpreter):
     line = history_sync.merge_driver_line(interpreter)
     expanded = (
-        line.replace("%%", "\0").replace("%O", "BASE").replace("%A", "OURS").replace("%B", "THEIRS")
+        line
+        .replace("%%", "\0")
+        .replace("%O", "BASE")
+        .replace("%A", "OURS")
+        .replace("%B", "THEIRS")
+        .replace("%P", "PATH")
     )
     words = shlex.split(expanded.replace("\0", "%"))
     assert words == [
@@ -221,6 +227,7 @@ def test_the_driver_line_survives_spaces_and_percent_signs(interpreter):
         "BASE",
         "OURS",
         "THEIRS",
+        "PATH",
     ]
 
 
@@ -247,3 +254,106 @@ def test_ensure_merge_driver_writes_attributes_through_replace_file(tmp_path, mo
     history_sync.ensure_merge_driver(store)
     assert len(seen) == 1
     assert seen[0][0] == store / ".git" / "info" / "attributes"
+
+
+def test_attributes_hold_both_lines_and_an_old_file_is_rewritten_once(tmp_path):
+    store = _store(tmp_path)
+    attributes = store / ".git" / "info" / "attributes"
+    assert attributes.read_text(encoding="utf-8").splitlines() == [ATTRIBUTE_LINE, PROJECTS_LINE]
+    assert history_sync.covers_projects(store)
+    attributes.write_text(ATTRIBUTE_LINE + "\n", encoding="utf-8")
+    assert not history_sync.covers_projects(store)
+    history_sync.ensure_merge_driver(store)
+    assert history_sync.covers_projects(store)
+    assert attributes.read_text(encoding="utf-8").splitlines() == [ATTRIBUTE_LINE, PROJECTS_LINE]
+
+
+def test_a_file_holding_both_lines_is_not_rewritten(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    seen = []
+    monkeypatch.setattr(history_sync.safe_io, "replace_file", lambda p, d: seen.append(p))
+    history_sync.ensure_merge_driver(store)
+    assert seen == []
+
+
+def test_merge_tree_merges_a_project_memory_and_passes_its_path(tmp_path):
+    store = _store(tmp_path)
+    put(store / "projects" / "x", "lesson", "Same claim", observed=1)
+    git(store, "add", "-A")
+    git(store, "commit", "-qm", "project")
+    git(store, "branch", "-M", "main")
+    for branch, day in (("a", "11"), ("b", "12")):
+        git(store, "checkout", "-q", "-b", branch, "main")
+        put(
+            store / "projects" / "x",
+            "lesson",
+            "Same claim",
+            observed=2,
+            extra=f"last_observed: '2026-11-{day}'\n",
+        )
+        git(store, "commit", "-qam", branch)
+    done = _merge_tree(store)
+    assert done.returncode == 0, done.stdout
+    tree = done.stdout.splitlines()[0]
+    assert "observed: 3" in git(store, "show", f"{tree}:projects/x/lesson.md").stdout
+
+
+def test_the_path_argument_picks_the_scope_and_may_be_absent(tmp_path, monkeypatch):
+    scopes = []
+    monkeypatch.setattr(
+        admin.merge3,
+        "merge_texts",
+        lambda b, o, t, today, scope: scopes.append(scope) or "merged\n",
+    )
+    for name in ("base", "ours", "theirs"):
+        (tmp_path / name).write_text("x\n", encoding="utf-8")
+    for path in (None, "memories/a.md", "projects/x/a.md", "projects/x/syntheses/a.md"):
+        namespace = argparse.Namespace(
+            base=str(tmp_path / "base"),
+            ours=str(tmp_path / "ours"),
+            theirs=str(tmp_path / "theirs"),
+            path=path,
+        )
+        assert admin._merge_file(namespace) == 0
+    assert scopes == ["global", "global", "project", "project"]
+
+
+def test_a_three_argument_call_still_works(tmp_path):
+    base, ours, theirs = (tmp_path / n for n in ("base", "ours", "theirs"))
+    base.write_text("", encoding="utf-8")
+    put(tmp_path, "o", "Same claim", observed=2)
+    ours.write_text((tmp_path / "o.md").read_text(encoding="utf-8"), encoding="utf-8")
+    theirs.write_text((tmp_path / "o.md").read_text(encoding="utf-8"), encoding="utf-8")
+    assert _run_driver(tmp_path, str(base), str(ours), str(theirs)).returncode == 0
+
+
+def test_git_passes_the_work_tree_path_to_the_driver_under_merge_tree(tmp_path):
+    store = _store(tmp_path)
+    log = tmp_path / "args.log"
+    spy = tmp_path / "spy"
+    spy.write_text(
+        f'#!/bin/sh\nfor last; do :; done\necho "$last" >> "{log}"\nexit 1\n', encoding="utf-8"
+    )
+    spy.chmod(0o755)
+    # the line the engine writes, with the spy as interpreter: its last argument is what `%P` expanded to
+    git(store, "config", "merge.mem-memory.driver", history_sync.merge_driver_line(str(spy)))
+    put(store / "projects" / "x", "lesson", "Same claim", observed=1)
+    git(store, "add", "-A")
+    git(store, "commit", "-qm", "project")
+    git(store, "branch", "-M", "main")
+    for branch, day in (("a", "11"), ("b", "12")):
+        git(store, "checkout", "-q", "-b", branch, "main")
+        for folder in (store / "projects" / "x", store / "memories"):
+            put(
+                folder,
+                "lesson",
+                "Same claim",
+                observed=2,
+                extra=f"last_observed: '2026-11-{day}'\n",
+            )
+        git(store, "commit", "-qam", branch)
+    _merge_tree(store)
+    assert sorted(log.read_text(encoding="utf-8").split()) == [
+        "memories/lesson.md",
+        "projects/x/lesson.md",
+    ]

@@ -6,14 +6,15 @@ import datetime
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
+from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.model import (
     GLOBAL_MIN_PROJECTS,
+    MANUAL,
     OUTCOMES,
     PROJECT_KEY_LEN,
     SESSION_PREFIX,
     SHORT_DATE_LEN,
     SIGHTINGS_NEEDED,
-    UNCONFIRMED_DAYS,
     valid_short,
 )
 
@@ -135,14 +136,23 @@ def quarantined(memory: Memory) -> bool:
     return memory.scope == "global" and standing(memory) == "unconfirmed"
 
 
-def standing_changes(before: Memory | None, after: Memory, today: datetime.date) -> dict:
-    """The frontmatter changes that follow from the standing of `after` (a transcript record): its end date, and
+def standing_changes(
+    before: Memory | None,
+    after: Memory,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
+) -> dict:
+    """The frontmatter changes that follow from the standing of `after` (a transcript record): its end date (left
+    alone when `after` carries the manual mark), and
     the release of a global record the first time it is established, awaiting triage unless the owner confirmed it
-    (that confirmation is the triage). `before` is None for a record being written."""
+    (that confirmation is the triage). `before` is None for a record being written. The days of an unconfirmed
+    record are the `unconfirmed` lifetime of `lifetimes` (built-in when None)."""
     established = standing(after) == "established"
-    changes: dict = {
-        "valid_until": None if established else today + datetime.timedelta(days=UNCONFIRMED_DAYS)
-    }
+    changes: dict = {}
+    if after.valid_until_set != MANUAL:  # a date chosen by hand is never overwritten by a rule
+        changes["valid_until"] = (
+            None if established else (lifetimes or Lifetimes.builtin()).end("unconfirmed", today)
+        )
     if after.scope == "global" and established:
         if before is None or before.released is None:
             changes["released"] = today
