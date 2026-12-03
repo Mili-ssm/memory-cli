@@ -123,7 +123,8 @@ def test_link_then_unlink_restores_every_file_and_deletes_nothing_in_the_store(w
     before = world.files(world.project / ".memory")
     assert run(capsys, "projects", "link")[0] == 0
     stored = world.files(world.folder)
-    code, _, err = run(capsys, "projects", "unlink")
+    code, out, err = run(capsys, "projects", "unlink")
+    assert "copied back" in out and "moved" not in out  # the store keeps its files
     assert code == 0, err
     after = world.files(world.project / ".memory")
     assert {k: v for k, v in after.items() if k != "mem-project.yaml"} == {

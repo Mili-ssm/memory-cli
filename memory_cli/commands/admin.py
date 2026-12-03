@@ -657,9 +657,9 @@ def _linked_record(
     return link, current is not None
 
 
-def _print_move(report: project_move.MoveReport) -> None:
+def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
     print(
-        f"moved {len(report.moved)}, identical {len(report.skipped)}, "
+        f"{verb} {len(report.moved)}, identical {len(report.skipped)}, "
         f"renamed {len(report.renamed)}, left behind {len(report.left)}"
     )
     for before, after in report.renamed:
@@ -780,7 +780,7 @@ def _projects_unlink(args: argparse.Namespace, data: Path) -> int:
     locations._set_registry_link(os.environ, project, None)
     locations.forget_resolution()
     print(f"unlinked {link.slug}\t{local}")
-    _print_move(report)
+    _print_move(report, "copied back")  # the store keeps its files
     return 0
 
 
