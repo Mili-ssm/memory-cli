@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 from memory_cli import mem
-from memory_cli.commands import memory
+from memory_cli.commands.memory import settle as settle_command
 from memory_cli.core import jobs, write_lock
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.entry import settle
@@ -472,13 +472,13 @@ def test_a_failure_after_a_file_changed_is_logged_as_partial_and_can_be_undone(
     put(gfolder, "new-one", NEW, created=days_ago(1), body="New body.\n")
     run("pending")
     before = snapshot(gfolder)
-    real = memory._merge_pair
+    real = settle_command._merge_pair
 
     def broken(keep, drop, today, *_):
         real(keep, drop, today, *_)
         raise OSError("disk went away")
 
-    monkeypatch.setattr(memory, "_merge_pair", broken)
+    monkeypatch.setattr(settle_command, "_merge_pair", broken)
     out = run(
         "apply",
         "--verdicts",
@@ -594,13 +594,13 @@ def test_a_programming_error_still_logs_the_changed_record_then_propagates(
     put(gfolder, "new-one", NEW, created=days_ago(1), body="New body.\n")
     run("pending")
     before = snapshot(gfolder)
-    real = memory._merge_pair
+    real = settle_command._merge_pair
 
     def broken(keep, drop, today, *_):
         real(keep, drop, today, *_)
         raise KeyError("bug")
 
-    monkeypatch.setattr(memory, "_merge_pair", broken)
+    monkeypatch.setattr(settle_command, "_merge_pair", broken)
     with pytest.raises(KeyError):
         run(
             "apply",

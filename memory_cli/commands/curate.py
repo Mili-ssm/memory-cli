@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from memory_cli.commands import common, edit, memory
+from memory_cli.commands import common, edit
+from memory_cli.commands.memory.listing import _flat, _loaded
+from memory_cli.commands.memory.pairs import cmd_merge
+from memory_cli.commands.memory.shared import _memory_of
 from memory_cli.core import auto_state, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
@@ -132,7 +135,7 @@ def _write_marks(env: Mapping[str, str], covered: Mapping[Path, Collection[str]]
 
 def _tagged(m: records.Memory, extra: str = "") -> str:
     created = m.created.isoformat() if m.created else "undated"
-    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {memory._flat(m.claim)}"
+    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {_flat(m.claim)}"
 
 
 def _differ_in(a: str, b: str) -> str:
@@ -385,7 +388,7 @@ TOPIC_LOOSE = 5  # of them, knowledge notes not yet part of any synthesis
 def _note_line(note: note_files.Note) -> str:
     return (
         f"  {note_files._handle(note.rel)}  [{note.meta.get('confidence', '')}, {note.meta.get('updated', '')}]  "
-        f"{memory._flat(str(note.meta.get('claim', '')))}"
+        f"{_flat(str(note.meta.get('claim', '')))}"
     )
 
 
@@ -433,7 +436,7 @@ def _curate_notes_unattached(
         return None
     return (
         f"  {name}  \u2192  {', '.join('s:' + x.handle for x in covering)}  "
-        f"{memory._flat(str(note.meta.get('claim', '')))}"
+        f"{_flat(str(note.meta.get('claim', '')))}"
     )
 
 
@@ -459,7 +462,7 @@ def _curate_notes_file(
         return
     if note_fields._disputed(note.meta.get("disputed")) is None:
         queues.disputed.append(
-            f"  {note_files._handle(note.rel)}  {memory._flat(str(note.meta.get('claim', '')))}  "
+            f"  {note_files._handle(note.rel)}  {_flat(str(note.meta.get('claim', '')))}  "
             f"(source: {note.meta['disputed'][0]['source']})"
         )
     part = note.meta.get("part_of")
@@ -685,7 +688,7 @@ def _safe_merge(args: argparse.Namespace, keep: str, drop: str) -> str | None:
     """None after the merge ran; else why it was left. Only equal claims, both active, in one scope; never --force."""
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        found = memory._memory_of(args, [keep, drop])
+        found = _memory_of(args, [keep, drop])
     if found is None:
         return _last_error(err, "memories not found")
     refusal = _curate_merge_refusal(*found)
@@ -694,7 +697,7 @@ def _safe_merge(args: argparse.Namespace, keep: str, drop: str) -> str | None:
     ns = argparse.Namespace(**{**vars(args), "keep": keep, "drop": drop, "force": False})
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = memory.cmd_merge(ns)
+        code = cmd_merge(ns)
     return None if code == 0 else _last_error(err, "the merge was refused")
 
 
@@ -1028,7 +1031,7 @@ def _curate_seen_lines(found: Sequence[Decisions]) -> list[str]:
     if not frequent:
         return []
     out = [f"seen {_FREQUENT} times or more: general enough for a global lesson? (mem promote <h>)"]
-    out += [f"  m:{m.handle}  observed {m.observed}  {memory._flat(m.claim)}" for m in frequent]
+    out += [f"  m:{m.handle}  observed {m.observed}  {_flat(m.claim)}" for m in frequent]
     return out
 
 
@@ -1038,7 +1041,7 @@ def _curate_stale_lines(found: Sequence[Decisions]) -> list[str]:
         return []
     out = [f"not confirmed in {_STALE_DAYS} days (decide: mem confirm <h> or mem forget <h>)"]
     out += [
-        f"  m:{m.handle}  {m.created.isoformat()}  {memory._flat(m.claim)}"
+        f"  m:{m.handle}  {m.created.isoformat()}  {_flat(m.claim)}"
         for m in stale
         if m.created is not None
     ]
@@ -1059,7 +1062,7 @@ def _curate_awaiting_lines(live: Sequence[records.Memory]) -> list[str]:
         n, p = len(records.sessions(m)), len(records.projects(m))
         out.append(
             f"  m:{m.handle}  {n} session{'' if n == 1 else 's'}, {p} project{'' if p == 1 else 's'}  "
-            f"{memory._flat(m.claim)}"
+            f"{_flat(m.claim)}"
         )
         if m.triage_reason:
             out.append(f"    held: {m.triage_reason}")
@@ -1097,7 +1100,7 @@ def _curate_worse_lines(
             "rules off" if common._rules_off() else "loaded" if loaded else "left out by the cap"
         )
         note = records.reword_note(m)
-        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {memory._flat(m.claim)}")
+        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {_flat(m.claim)}")
         found = records.tallies(m)[-2:]
         ends = [t.since for t in found[1:]] + [today]
         out += [f"    {common._tally_line(t, end)}" for t, end in zip(found, ends, strict=False)]
@@ -1131,7 +1134,7 @@ def _curate_unconfirmed_lines(live: Sequence[records.Memory], unconfirmed: set[s
     for m in waiting:
         n = len(records.sessions(m))
         out.append(
-            f"  m:{m.handle}  {m.weight or 'medium'}, {n} session{'' if n == 1 else 's'}  {memory._flat(m.claim)}"
+            f"  m:{m.handle}  {m.weight or 'medium'}, {n} session{'' if n == 1 else 's'}  {_flat(m.claim)}"
         )
     return out
 
@@ -1150,7 +1153,7 @@ def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
     ]
     out += [
         f"  m:{m.handle}  moved from {move.moved_project(m.moved_from or '')}, not reviewed since "
-        f"{m.moved_on.isoformat() if m.moved_on else '?'}  {memory._flat(m.claim)}"
+        f"{m.moved_on.isoformat() if m.moved_on else '?'}  {_flat(m.claim)}"
         for m in moved
     ]
     return out
@@ -1168,7 +1171,7 @@ def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
             "--topic <t>, with --global for a global lesson; add --user-read only when the owner wrote or read the text)"
         )
     ]
-    out += [f"  m:{m.handle}  {memory._flat(m.claim)}" for m in nofill]
+    out += [f"  m:{m.handle}  {_flat(m.claim)}" for m in nofill]
     return out
 
 
@@ -1218,7 +1221,7 @@ def cmd_curate(args: argparse.Namespace) -> int:
     folders = common._memory_folders(args)
     if args.is_project or args.is_global:
         folders = [f for f in folders if (f[0] == "global") == args.is_global]
-    scopes = memory._loaded(folders)
+    scopes = _loaded(folders)
     attempts = common._fill_attempts(os.environ)
     if args.done:
         return _curate_done(args, scopes, attempts, today)

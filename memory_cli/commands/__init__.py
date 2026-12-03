@@ -11,7 +11,7 @@ Modules:
 `import_recovery`: write-ahead rollback journal for interrupted imports
 `sources`: `fetch-sources` and `import`; download, HTML and PDF text extraction, and the store import
 `parser_args`: argument helpers shared by the parsers of the memory commands (`date_arg`, `memory_command`, the shared help texts)
-`memory`: `remember`, `confirm` (and `observe`), `refute`, `forget`, `triage`, `supersede`, `merge`, `distinct`, `restore`, `promote`, `memories`, `rules`, `memory` (edit) and `settle`
+`memory`: package with one module per command family (`remember`, `confirm` and `observe`, `refute`, `forget`, `triage`, `supersede`, `merge`, `distinct`, `restore`, `promote`, `memories`, `rules`, `memory` edit, `settle`); its docstring maps them
 `curate`: `curate`, and the session-start curation decisions (passes, marks, pair and note queues)
 `hooks`: `session-index`, `compact-log` and `signal`, with the session start text and the logic only they use
 `diagnostics`: `diagnostics` (read-only report of local plugin, store, roles and hooks) and `protocol` (version and protocol revisions a host plugin probes)

@@ -372,8 +372,11 @@ def test_package_docstring_maps_every_module():
         doc = ast.get_docstring(ast.parse(init.read_text(encoding="utf-8"))) or ""
         listed = set(re.findall(r"^`(\w+)`: \S", doc, re.MULTILINE))
         files = {p.stem for p in init.parent.glob("*.py")} - {"__init__"}
+        subpackages = {p.parent.name for p in init.parent.glob("*/__init__.py")}  # listed or not
         problems += [f"{package}: no entry for {name}" for name in sorted(files - listed)]
-        problems += [f"{package}: entry for missing {name}" for name in sorted(listed - files)]
+        problems += [
+            f"{package}: entry for missing {name}" for name in sorted(listed - files - subpackages)
+        ]
     assert not problems, problems
 
 
@@ -428,7 +431,13 @@ def test_the_data_folder_rule_is_written_only_in_core_config():
 
 def test_commands_memory_does_not_import_commands_admin():
     """The automatic link of a first write comes from `commands.projects`; `admin` is the store's own commands."""
-    deps = _imported_engine_modules(_trees()["commands.memory"], "commands.memory")
+    deps = set().union(
+        *(
+            _imported_engine_modules(tree, name)
+            for name, tree in _trees().items()
+            if name.startswith("commands.memory.")
+        )
+    )
     assert "commands.admin" not in deps
     assert "commands.projects" in deps
 
