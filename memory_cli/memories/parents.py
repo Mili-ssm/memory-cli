@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
-from memory_cli.memories.lifetimes import read_small_file
 from memory_cli.memories.locations import (
     LinkUnreachableError,
     _main_worktree,
@@ -25,6 +24,7 @@ from memory_cli.memories.locations import (
     tracked_memories,
 )
 from memory_cli.memories.parse import load_memories_within
+from memory_cli.memories.project_file import read_small_file
 from memory_cli.memories.sightings import edge_entry, sighting
 
 if TYPE_CHECKING:

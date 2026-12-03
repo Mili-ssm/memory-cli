@@ -26,8 +26,8 @@ import yaml
 from memory_cli.core import safe_io
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories import project_links
-from memory_cli.memories.lifetimes import MAX_BYTES, PROJECT_FILE, read_small_file
 from memory_cli.memories.locations import project_dir
+from memory_cli.memories.project_file import MAX_BYTES, PROJECT_FILE, read_small_file
 
 TEMP_SUFFIX = ".mem-move.tmp"
 _LINK_KEY = "link"

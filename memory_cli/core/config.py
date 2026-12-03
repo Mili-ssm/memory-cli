@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 STORE_MARKER = "mem-store.yaml"
 APP_DIR = "agent-memory"
+PROJECTS_DIR = "projects"  # the store folder that holds one folder per linked project
 
 StoreSource = Literal["--root", "MEM_STORE", "config file", "default"]
 

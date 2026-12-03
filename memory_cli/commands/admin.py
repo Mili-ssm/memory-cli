@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from memory_cli.commands import common, projects
-from memory_cli.core import auto_state, safe_io
+from memory_cli.core import auto_state, config, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.memories import merge3, records
@@ -252,7 +252,7 @@ GIT_MERGE_FILE_MAX_CONFLICTS = (
 
 
 def _is_project_path(path: str | None) -> bool:
-    return path is not None and path.replace("\\", "/").startswith("projects/")
+    return path is not None and path.replace("\\", "/").startswith(f"{config.PROJECTS_DIR}/")
 
 
 def _merge_file(args: argparse.Namespace) -> int:

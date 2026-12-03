@@ -28,9 +28,7 @@ SYNC_BUDGET = 25  # seconds for a whole sync: the detached commit that runs it h
 
 MERGE_DRIVER = "mem-memory"
 MERGE_ATTRIBUTE = f"memories/*.md merge={MERGE_DRIVER}"
-PROJECTS_ATTRIBUTE = (
-    f"projects/*/*.md merge={MERGE_DRIVER}"  # top level only: `syntheses/` keeps git's text merge
-)
+PROJECTS_ATTRIBUTE = f"{config.PROJECTS_DIR}/*/*.md merge={MERGE_DRIVER}"  # top level only: `syntheses/` keeps git's text merge
 
 
 def merge_driver_line(interpreter: str) -> str:

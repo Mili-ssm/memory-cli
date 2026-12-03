@@ -8,7 +8,7 @@ import os
 import pytest
 import yaml
 from memory_cli.memories import project_links as pl
-from memory_cli.memories.lifetimes import MAX_BYTES
+from memory_cli.memories.project_file import MAX_BYTES
 
 
 @pytest.mark.parametrize(

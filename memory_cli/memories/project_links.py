@@ -19,14 +19,14 @@ from urllib.parse import urlsplit
 import yaml
 
 from memory_cli.core import safe_io
+from memory_cli.core.config import PROJECTS_DIR
 from memory_cli.core.yaml_load import safe_load
-from memory_cli.memories.lifetimes import PROJECT_FILE, read_small_file
+from memory_cli.memories.project_file import PROJECT_FILE, read_small_file
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-PROJECTS_DIR = "projects"
 LINK_REMOTES_FILE = "link-remotes"
 _SCP_FORM = re.compile(
     r"^(?:[^@/:]+@)?([^/:@]{2,}):(?!//)(.+)$"

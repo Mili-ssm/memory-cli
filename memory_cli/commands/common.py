@@ -22,7 +22,7 @@ from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import lifetimes as lifetimes_settings
-from memory_cli.memories import project_links, records, stages
+from memory_cli.memories import project_file, project_links, records, stages
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
@@ -552,7 +552,7 @@ def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_s
     # folder that holds mem-project.yaml
     if (
         folder.name != records.PROJECT_DIR
-        and not (folder / "mem-project.yaml").is_file()
+        and not (folder / project_file.PROJECT_FILE).is_file()
         and not in_linked_folder(args, folder)
     ):
         return lifetimes_settings.Lifetimes.builtin()

@@ -431,3 +431,42 @@ def test_commands_memory_does_not_import_commands_admin():
     deps = _imported_engine_modules(_trees()["commands.memory"], "commands.memory")
     assert "commands.admin" not in deps
     assert "commands.projects" in deps
+
+
+def _string_constants(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    }
+
+
+def test_the_project_settings_file_name_is_written_only_in_memories_project_file():
+    owner = PACKAGE_DIR / "memories" / "project_file.py"
+    found = [
+        str(path.relative_to(PACKAGE_DIR))
+        for path in ENGINE_FILES
+        if path != owner and "mem-project.yaml" in _string_constants(path)
+    ]
+    assert not found, f'"mem-project.yaml" outside memories/project_file.py: {found}'
+    assert "mem-project.yaml" in _string_constants(owner)
+
+
+# `core.config.PROJECTS_DIR` names the store folder of linked projects; `core` is the lowest layer, so every
+# module that needs it may import it. The other files use the word for something else: a command name, a
+# statistics key, an exported function.
+PROJECTS_WORD_ALLOWED = {
+    "core/config.py",
+    "commands/projects.py",
+    "commands/read.py",
+    "mem.py",
+    "memories/records.py",
+}
+
+
+def test_the_stores_projects_folder_name_is_written_only_in_core_config():
+    found = {
+        str(path.relative_to(PACKAGE_DIR))
+        for path in ENGINE_FILES
+        if any(v == "projects" or v.startswith("projects/") for v in _string_constants(path))
+    }
+    assert found == PROJECTS_WORD_ALLOWED, found ^ PROJECTS_WORD_ALLOWED

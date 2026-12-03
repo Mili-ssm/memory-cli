@@ -6,13 +6,13 @@ decides, and a problem string names the file and the key."""
 from __future__ import annotations
 
 import datetime
-import stat
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import KINDS, STORE_MARKER, UNCONFIRMED_DAYS
+from memory_cli.memories.project_file import PROJECT_FILE, read_small_file
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -31,12 +31,7 @@ BUILTIN: Mapping[str, int | None] = {
 }
 BUILTIN_SOURCE = "built-in"
 USER_FILE = "settings.yaml"
-PROJECT_FILE = "mem-project.yaml"
 MAX_DAYS = 36500
-MAX_BYTES = (
-    4 * 1024
-)  # a project file comes from a cloned repository: a larger one is not parsed (YAML merge keys
-# make parsing time grow fast with size)
 _NEEDS_NUMBER = ("unconfirmed", "lapsed")
 
 
@@ -137,36 +132,6 @@ def settings_paths(
     if store is not None:
         paths.append(("store", store / STORE_MARKER))
     return paths
-
-
-def _refusal(path: Path) -> tuple[bool, str | None]:
-    """(missing, problem) before a file is opened: only a regular file, not a symlink, may be read."""
-    try:
-        mode = path.lstat().st_mode
-    except FileNotFoundError:
-        return True, None
-    except OSError as error:
-        return False, f"{path}: unreadable ({type(error).__name__})"
-    # a symlink, a directory, a FIFO or a device would block, exhaust memory or leave the repository
-    return False, None if stat.S_ISREG(mode) else f"{path}: not a regular file, not read"
-
-
-def read_small_file(path: Path) -> tuple[str | None, str | None]:
-    """(text, problem); a missing file is neither. A file from a cloned repository is read only when it is a
-    regular file, not a symlink, of at most `MAX_BYTES`."""
-    missing, problem = _refusal(path)
-    if missing or problem:
-        return None, problem
-    try:
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            return None, f"{path}: larger than {MAX_BYTES // 1024} KiB, not read"
-        return raw.decode("utf-8"), None
-    except FileNotFoundError:
-        return None, None
-    except (OSError, UnicodeDecodeError) as error:
-        return None, f"{path}: unreadable ({type(error).__name__})"
 
 
 def load(env: Mapping[str, str], store: Path | None, folder: Path | None, scope: str) -> Lifetimes:

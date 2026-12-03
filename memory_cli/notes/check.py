@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core.config import PROJECTS_DIR
 from memory_cli.core.conflict_markers import has_markers
 from memory_cli.memories.model import GLOBAL_DIR
 from memory_cli.memories.parse import load_memories
@@ -617,7 +618,7 @@ def rule_merge_leftovers(root: Path, notes: list[Note], topics: dict | None) -> 
         *load_memories(root / GLOBAL_DIR, "global"),
         *(
             mem
-            for folder in sorted((root / "projects").glob("*"))
+            for folder in sorted((root / PROJECTS_DIR).glob("*"))
             for mem in load_memories(folder, "project")
         ),
     ]

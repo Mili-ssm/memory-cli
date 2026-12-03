@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from memory_cli.core import safe_io
+from memory_cli.core import config, safe_io
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
 
@@ -372,7 +372,7 @@ def trim_logs(store: Path, now: datetime.datetime | None = None) -> int:
     now = now or datetime.datetime.now(datetime.UTC)
     cutoff = now - datetime.timedelta(days=TRIM_DAYS)
     removed = 0
-    projects = sorted(p for p in (Path(store) / "projects").glob("*") if p.is_dir())
+    projects = sorted(p for p in (Path(store) / config.PROJECTS_DIR).glob("*") if p.is_dir())
     folders = [*(Path(store) / name for name in _LOG_FOLDERS), *projects]
     for folder in folders:
         path = folder / ".curation-log"
