@@ -42,6 +42,7 @@ from memory_cli.capture import state as cs
 from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
+from memory_cli.memories.lifetimes import LAPSED_DAYS
 from memory_cli.memories.parents import find_parents
 from memory_cli.synthesize import pipeline as sp
 
@@ -58,9 +59,6 @@ CWD_SCAN_LINES = 200  # lines of a transcript the sweep reads to find its workin
 DAY_DEPTH = 3  # a Codex day folder sits at sessions/YYYY/MM/DD
 FIRST_LINE_LIMIT = 1 << 20  # a first line longer than this is not a Codex `session_meta`
 RULES_LIMIT = 30_000
-LAPSED_DAYS = (
-    60  # a lapsed unconfirmed transcript memory can still be revived by a new sighting this long
-)
 MEM = resources.mem_command()
 CORROBORATE = resources.mem_command("mem-corroborate")
 MEM_TIMEOUT = 60

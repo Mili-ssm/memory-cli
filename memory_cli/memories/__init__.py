@@ -2,6 +2,7 @@
 
 `fingerprints`: lookups of the digest: fingerprints, stored heading or line of a lesson
 `journal`: curation log: record text before an action, and undo
+`lifetimes`: lifetimes in days per kind: built-in table, store, user and project settings files
 `locations`: git roots, project registry, memories folders, project key
 `matching`: term matching, containment, related records, duplicate and refuting pairs
 `merge3`: three-way merge of one memory file (text in, text out; None for a conflict)

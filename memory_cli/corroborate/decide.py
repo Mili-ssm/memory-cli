@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from memory_cli.capture import extract as capture_extract
 from memory_cli.memories import model, records, rules
+from memory_cli.memories.lifetimes import LAPSED_DAYS
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -27,7 +28,6 @@ FILL_ATTEMPTS = 2
 FILL_FAILURES = 3
 REWORD_CAP = 5  # lessons one automatic rewording session is asked about
 REWORD_ATTEMPTS = 2  # refused proposals for one version before the step gives up on it
-LAPSED_DAYS = 60  # an unconfirmed lesson stays readable this long after its valid_until
 
 
 def counted_projects(registry: Mapping[str, Mapping[str, str]]) -> list[Path]:
