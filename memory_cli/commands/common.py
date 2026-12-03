@@ -461,13 +461,26 @@ def _memory_folders(args: argparse.Namespace) -> list[tuple[str, Path | None]]:
     ]
 
 
+def _stored_link(name: str) -> project_links.Link | None:
+    """The live link of the store whose slug or alias is `name`: a project reached without a folder on this machine."""
+    store = config.resolve_store(None, os.environ)
+    if store is None or not store.is_dir():
+        return None
+    links = [x for x in project_links.read_links(store)[0] if x.unlinked is None]
+    return project_links.find_by_name(links, name)
+
+
 def _named_folder(name: str) -> Path | None:
-    """The memory folder of a registered project; None when the name is unknown or the registry unreadable."""
+    """The memory folder of a project named by its registry name, else its link's slug or alias; None when the
+    name is unknown or the registry unreadable."""
     try:
         entry = records.read_registry(data_dir(os.environ)).get(name)
     except ValueError:
-        return None
-    return records.memory_folder(Path(entry["path"]), os.environ) if entry else None
+        entry = None
+    if entry:
+        return records.memory_folder(Path(entry["path"]), os.environ)
+    link = _stored_link(name)
+    return link.folder if link is not None else None
 
 
 def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]] | None:
@@ -477,8 +490,9 @@ def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]]
     except ValueError as exc:
         print(f"mem: {exc}", file=sys.stderr)
         return None
-    for name in names:
-        if name not in reg:
+    stored = {n: _stored_link(n) for n in names if n not in reg}
+    for name, link in stored.items():
+        if link is None:
             print(f"mem: no project named {name} (see mem projects list)", file=sys.stderr)
             return None
     try:
@@ -488,9 +502,14 @@ def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]]
         current = None
     chosen = list(dict.fromkeys([*(reg if every else ()), *names]))
     return [
-        (n, records.memory_folder(Path(reg[n]["path"]), os.environ))
+        (
+            n,
+            link.folder
+            if (link := stored.get(n))
+            else records.memory_folder(Path(reg[n]["path"]), os.environ),
+        )
         for n in chosen
-        if current is None or Path(reg[n]["path"]) != current
+        if current is None or n in stored or Path(reg[n]["path"]) != current
     ]
 
 

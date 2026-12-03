@@ -36,25 +36,31 @@ REWORD_CAP = 5  # lessons one automatic rewording session is asked about
 REWORD_ATTEMPTS = 2  # refused proposals for one version before the step gives up on it
 
 
-def _has_memory_folder(path: Path) -> bool:
+def _memory_folder(path: Path) -> Path | None:
+    """The project's memory folder when it exists, else None."""
     try:
-        return records.memory_folder(path, os.environ).is_dir()
+        folder = records.memory_folder(path, os.environ)
     except records.LinkUnreachableError as exc:  # skipped, as a project that cannot be read
         logger.warning("project skipped: %s", exc)
-        return False
+        return None
+    return folder if folder.is_dir() else None
 
 
 def counted_projects(registry: Mapping[str, Mapping[str, str]]) -> list[Path]:
-    """Registered paths that exist, hold a memory folder and are not under a temporary folder; sorted."""
-    found = set()
-    for entry in registry.values():
-        raw = entry.get("path") if isinstance(entry, Mapping) else None
-        if not isinstance(raw, str) or not raw:
-            continue
-        path = Path(raw)
-        if path.is_dir() and not records.under_temp(path) and _has_memory_folder(path):
-            found.add(path)
-    return sorted(found)
+    """Registered paths that exist, hold a memory folder and are not under a temporary folder; sorted. Clones
+    that resolve to one memory folder (a linked project) are one project: the first path in order stands."""
+    paths = {
+        Path(raw)
+        for entry in registry.values()
+        if isinstance(entry, Mapping) and isinstance(raw := entry.get("path"), str) and raw
+    }
+    found: dict[Path, Path] = {}
+    for path in sorted(paths):
+        if path.is_dir() and not records.under_temp(path):
+            folder = _memory_folder(path)
+            if folder is not None:
+                found.setdefault(folder.resolve(), path)
+    return sorted(found.values())
 
 
 def project_memories(project: Path) -> list[records.Memory]:

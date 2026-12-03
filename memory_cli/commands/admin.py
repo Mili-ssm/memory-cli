@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import dataclasses
 import datetime
+import io
 import os
 import re
 import shutil
@@ -24,7 +26,6 @@ from memory_cli.memories import locations, merge3, project_links, project_move, 
 from memory_cli.syntheses import document
 
 if TYPE_CHECKING:
-    import argparse
     from collections.abc import Callable, Sequence
 
 
@@ -669,6 +670,17 @@ def _projects_link(args: argparse.Namespace, data: Path) -> int:
     print(f"{'updated' if was_linked else 'linked'} {link.slug}\t{link.folder}")
     _print_move(project_move.into_store(local, link.folder))
     return 0
+
+
+def link_here(root: str | None) -> None:
+    """`mem projects link` for the current project with its defaults and no output on stdout: the automatic
+    link of a first write. Any refusal raises ValueError or OSError; nothing is changed then."""
+    data = common.data_dir(os.environ)
+    if data is None:
+        raise _RefusedError("no data folder is set, so there is no registry.")
+    args = argparse.Namespace(root=root, name=None, alias=[], add_remote=[])
+    with contextlib.redirect_stdout(io.StringIO()):
+        _projects_link(args, data)
 
 
 def _link_to_leave(project: Path, store: Path) -> project_links.Link:

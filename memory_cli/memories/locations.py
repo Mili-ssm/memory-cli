@@ -19,7 +19,7 @@ from memory_cli.memories.model import GLOBAL_DIR, PROJECT_DIR, PROJECT_KEY_LEN
 from memory_cli.memories.terms import store_is_writable
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from memory_cli.memories.model import Memory
 
@@ -551,3 +551,98 @@ def memory_folder(project: Path, env: Mapping[str, str], store: Path | None = No
         link = linked(project, env, store)
         _resolved[key] = link.folder if link is not None else project_dir(project)
     return _resolved[key]
+
+
+def _is_submodule(project: Path, env: Mapping[str, str]) -> bool:
+    """True when the repository is a submodule or git cannot say: it is not linked on a guess."""
+    git_env = {"PATH": os.environ.get("PATH", os.defpath), **env, "LC_ALL": "C"}
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(project), "rev-parse", "--show-superproject-working-tree"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+            env=git_env,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+    return out.returncode != 0 or bool(out.stdout.strip())
+
+
+def _link_candidate(
+    project: Path, env: Mapping[str, str], store: Path | None
+) -> tuple[Path, str] | None:
+    """(store, slug the link would get) when `project` may be linked by its remotes; None when any condition of
+    the owner's `link-remotes` consent fails. Reads only; the caller decides foreground."""
+    patterns = config.config_lines(env, project_links.LINK_REMOTES_FILE)
+    if store is None or not store.is_dir() or env.get("MEM_SANDBOX") == "1" or not patterns:
+        return None
+    remotes = _remotes(project, env)
+    if not remotes or not all(project_links.matches_pattern(r, patterns) for r in remotes):
+        return None
+    links, _ = project_links.read_links(store)
+    if any(
+        project_links.find_by_remote(links, r) for r in remotes
+    ):  # an unlinked mark: the owner undid it
+        return None
+    if _is_submodule(project, env):
+        return None
+    if (project / PROJECT_DIR).exists() and tracked_memories(project, failed=None) != frozenset():
+        return None
+    return store, project_links.slug_from(remotes[0], project.resolve().name)
+
+
+def _link_now(
+    project: Path,
+    env: Mapping[str, str],
+    store: Path,
+    slug: str,
+    link_project: Callable[[], None],
+) -> project_links.Link | None:
+    """Run the caller's linking for `slug`; None, with the local `.memory/` kept, when it is refused."""
+    if (store / project_links.PROJECTS_DIR / slug).exists():
+        print(
+            f"mem: the store already has a project folder named {slug}; to link this one, run "
+            "mem projects link --name <other>. Writing in .memory/.",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        link_project()
+        forget_resolution()
+        return linked(project, env, store)
+    except (ValueError, OSError, RuntimeError):
+        forget_resolution()
+        return None
+
+
+def auto_link(
+    project: Path,
+    env: Mapping[str, str],
+    store: Path | None,
+    link_project: Callable[[], None] | None = None,
+) -> project_links.Link | None:
+    """Link `project` to the store when the owner's `link-remotes` file says so (plan D8); the new link, or None
+    and nothing changed. `link_project` is the caller's linking (`mem projects link`: this layer cannot import
+    commands); without it nothing is linked. The caller must be a foreground write: it is never called by a
+    hook, a detached run or with MEM_PROJECT set. A refusal of the link itself leaves the local `.memory/`."""
+    if link_project is None or env.get("MEM_PROJECT"):
+        return None
+    store = store if store is not None else config.resolve_store(None, env)
+    try:
+        found = (
+            None
+            if linked(project, env, store) is not None
+            else _link_candidate(project, env, store)
+        )
+    except LinkUnreachableError:
+        return None
+    link = _link_now(project, env, *found, link_project) if found is not None else None
+    if link is not None:
+        print(
+            f"mem: linked this project to the store as {link.slug} (its remote matches link-remotes); "
+            "undo with mem projects unlink",
+            file=sys.stderr,
+        )
+    return link

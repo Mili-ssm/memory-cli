@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
 
-from memory_cli.commands import common, parser_args
+from memory_cli.commands import admin, common, parser_args
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import model, records, rules
+from memory_cli.memories import locations, model, records, rules
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
 from memory_cli.notes import index as index_files
@@ -326,7 +326,7 @@ def _remember_global_target(store: Path | None) -> _RememberTarget:
     return _RememberTarget("global", folder, None)
 
 
-def _remember_project_target(store: Path | None) -> _RememberTarget:
+def _remember_project_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
     project = records.project_root(Path.cwd(), os.environ)
     if project is None:
         print(
@@ -334,6 +334,10 @@ def _remember_project_target(store: Path | None) -> _RememberTarget:
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
+    if (
+        getattr(args, "origin", None) is None
+    ):  # a typed `mem remember`; the pipelines and capture name an origin
+        locations.auto_link(project, os.environ, store, lambda: admin.link_here(args.root))
     folder = records.memory_folder(project, os.environ)
     if common._read_only_store(store, project) or common._read_only_store(store, folder.resolve()):
         print(common._READ_ONLY_PROJECT, file=sys.stderr)
@@ -342,7 +346,9 @@ def _remember_project_target(store: Path | None) -> _RememberTarget:
 
 
 def _remember_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
-    return _remember_global_target(store) if args.is_global else _remember_project_target(store)
+    return (
+        _remember_global_target(store) if args.is_global else _remember_project_target(args, store)
+    )
 
 
 def _remember_check_options(args: argparse.Namespace, today: datetime.date) -> None:
