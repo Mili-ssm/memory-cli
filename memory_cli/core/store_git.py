@@ -14,6 +14,7 @@ import fnmatch
 import json
 import logging
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -46,6 +47,7 @@ SETTLE_FILES = (".settle-log", ".settle-state.json", ".settle-lock")
 IGNORED_FILES = (
     "research/*/data/",
     ".*.tmp",
+    ".merge_file_*",  # git's temporary files of a merge driver
     ".curation-log",
     *SETTLE_FILES,
 )  # logs: git holds every earlier state already; settle state is per machine
@@ -352,7 +354,29 @@ def _ignore_lines(store: Path, lines: list[str]) -> None:
 def ensure_ignored(store: Path) -> None:
     """Add the settle files to the .gitignore of a store that is a repository already (`init` writes them for new ones)."""
     if is_repo(store):
-        _ignore_lines(Path(store), list(SETTLE_FILES))
+        _ignore_lines(Path(store), [*SETTLE_FILES, ".merge_file_*"])
+
+
+MERGE_DRIVER = "mem-memory"
+MERGE_ATTRIBUTE = f"memories/*.md merge={MERGE_DRIVER}"
+
+
+def ensure_merge_driver(store: Path) -> None:
+    """Register `mem history merge-file` as the git merge driver of the store's global memories.
+
+    Both places are local to a clone (`.git/config`, `.git/info/attributes`), so every sync rewrites them. `-I` keeps
+    the store folder, where git runs the driver, off the import path."""
+    store = Path(store)
+    command = shlex.join([sys.executable, "-I", "-m", "memory_cli.mem", "history", "merge-file"])
+    _git(store, "config", f"merge.{MERGE_DRIVER}.name", "mem memory file merge")
+    _git(store, "config", f"merge.{MERGE_DRIVER}.driver", f"{command} %O %A %B")
+    attributes = store / ".git" / "info" / "attributes"
+    have = attributes.read_text(encoding="utf-8").splitlines() if attributes.exists() else []
+    if MERGE_ATTRIBUTE not in have:
+        attributes.parent.mkdir(parents=True, exist_ok=True)
+        attributes.write_text(
+            "".join(ln + "\n" for ln in [*have, MERGE_ATTRIBUTE]), encoding="utf-8"
+        )
 
 
 def init(store: Path) -> str | None:

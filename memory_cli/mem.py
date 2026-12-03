@@ -969,29 +969,6 @@ def _parser_add_registry(sub: Any) -> None:
     init_parser.set_defaults(func=admin.cmd_init)
 
 
-def _parser_add_history(sub: Any) -> None:
-    history_parser = sub.add_parser("history", help="the store's git history: list, init, commit")
-    history_parser.add_argument(
-        "-n", type=int, default=10, metavar="N", help="how many commits to list"
-    )
-    history_sub = history_parser.add_subparsers(dest="history_command")
-    history_init = history_sub.add_parser("init", help="make a writable store a git repository")
-    history_init.add_argument("folder", metavar="STORE", nargs="?")
-    history_commit = history_sub.add_parser("commit", help="commit what changed in the store")
-    history_commit.add_argument("-m", dest="message", metavar="TEXT", help="the commit message")
-    history_commit.add_argument(
-        "--hook",
-        action="store_true",
-        help="the SessionEnd hook: a `session end` message, silent, always exit 0, log the call",
-    )
-    history_commit.add_argument(
-        "--detached",
-        action="store_true",
-        help="with --hook: also log a `started` record before and a `done` one after, so a killed run shows",
-    )
-    history_parser.set_defaults(func=admin.cmd_history)
-
-
 def _parser_add_memory_edit(sub: Any) -> None:
     memory_parser = sub.add_parser(
         "memory", help="change a memory through mem, never by editing its file"
@@ -1079,7 +1056,7 @@ def build_parser() -> argparse.ArgumentParser:
         _parser_add_project_synthesis,
         _parser_add_synthesis,
         _parser_add_registry,
-        _parser_add_history,
+        admin.parser_add_history,
         _parser_add_memory_edit,
         _parser_add_install,
         _parser_add_diagnostics,

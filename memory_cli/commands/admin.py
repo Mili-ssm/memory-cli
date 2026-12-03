@@ -6,6 +6,7 @@ import contextlib
 import datetime
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 from memory_cli.commands import common
 from memory_cli.core import auto_state, safe_io, store_git
-from memory_cli.memories import records
+from memory_cli.memories import merge3, records
 from memory_cli.syntheses import document
 
 if TYPE_CHECKING:
@@ -174,7 +175,64 @@ def _history_log(args: argparse.Namespace, store: Path) -> int:
     return 0
 
 
+def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    history_parser = sub.add_parser("history", help="the store's git history: list, init, commit")
+    history_parser.add_argument(
+        "-n", type=int, default=10, metavar="N", help="how many commits to list"
+    )
+    history_sub = history_parser.add_subparsers(dest="history_command", metavar="{init,commit}")
+    history_init = history_sub.add_parser("init", help="make a writable store a git repository")
+    history_init.add_argument("folder", metavar="STORE", nargs="?")
+    history_commit = history_sub.add_parser("commit", help="commit what changed in the store")
+    history_commit.add_argument("-m", dest="message", metavar="TEXT", help="the commit message")
+    history_commit.add_argument(
+        "--hook",
+        action="store_true",
+        help="the SessionEnd hook: a `session end` message, silent, always exit 0, log the call",
+    )
+    history_commit.add_argument(
+        "--detached",
+        action="store_true",
+        help="with --hook: also log a `started` record before and a `done` one after, so a killed run shows",
+    )
+    merge_file = history_sub.add_parser(
+        "merge-file"
+    )  # git's merge driver; no `help=`, so it is not listed
+    for name in ("base", "ours", "theirs"):
+        merge_file.add_argument(name)
+    history_parser.set_defaults(func=cmd_history)
+
+
+def _merge_file(args: argparse.Namespace) -> int:
+    """Git's merge driver for a memory file: the result goes over `ours`; a conflict leaves markers there (exit 1)."""
+    ours = Path(args.ours)
+    try:
+        base_text = Path(args.base).read_bytes().decode("utf-8")
+        merged = merge3.merge_texts(
+            base_text or None,  # both sides added the file: git passes an empty base
+            ours.read_bytes().decode("utf-8"),
+            Path(args.theirs).read_bytes().decode("utf-8"),
+            datetime.datetime.now(tz=datetime.UTC).date(),
+            "global",
+        )
+        if merged is not None:
+            ours.write_bytes(merged.encode("utf-8"))
+            return 0
+    except (OSError, UnicodeError):
+        pass
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            ["git", "merge-file", args.ours, args.base, args.theirs],
+            check=False,
+            capture_output=True,
+            timeout=store_git.TIMEOUT,
+        )
+    return 1
+
+
 def cmd_history(args: argparse.Namespace) -> int:
+    if args.history_command == "merge-file":
+        return _merge_file(args)
     started = time.monotonic()
     hook = args.history_command == "commit" and args.hook
     if args.history_command == "init":

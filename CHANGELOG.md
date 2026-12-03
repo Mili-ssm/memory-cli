@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Internal: `mem history merge-file` (hidden) is git's merge driver for memory files, and a store's `.git/config` and `.git/info/attributes` can now register it for `memories/*.md` (`store_git.ensure_merge_driver`). Nothing registers it yet. `.merge_file_*` joins the store's ignore lines.
 - Internal: a three-way merge of one memory file (`memories/merge3.py`), the rule set a store's git merge driver will apply: counters add, sources and logs join, dates take the earlier or later one, and free text changed differently on both sides is a conflict. Nothing calls it yet.
 - `mem check` now reports a text file that holds conflict markers (`<<<<<<< ` then `>>>>>>> `, also inside a code fence: reword the note) and a memory file in `memories/` that does not parse, and the history commit holds both back like any invalid note.
 - `mem history commit` and the push after it now do nothing while a merge or rebase is stopped in the store (it prints `a merge or rebase is in progress: finish or abort it, then run mem history commit`), so a conflicted state is never committed. Git's text is read in English whatever the locale.

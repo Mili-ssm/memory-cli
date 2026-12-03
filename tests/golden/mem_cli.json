@@ -124,6 +124,11 @@
   "stderr": "",
   "stdout": "usage: mem history init [-h] [STORE]\n\npositional arguments:\n  STORE\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
+ "help history merge-file": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem history merge-file [-h] base ours theirs\n\npositional arguments:\n  base\n  ours\n  theirs\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
  "help import": {
   "code": 0,
   "stderr": "",
