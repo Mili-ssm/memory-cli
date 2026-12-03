@@ -411,7 +411,8 @@ def test_settle_never_touches_the_automatic_run_state(gfolder, run, tmp_path, mo
     )
     run("undo", "1")
     assert (auto / "status.json").read_text(encoding="utf-8") == '{"finished": 123}'
-    assert [p.name for p in data.rglob("*") if p.is_file()] == ["status.json"]
+    files = [p.name for p in data.rglob("*") if p.is_file() and p.name != "memory-write.lock"]
+    assert files == ["status.json"]  # the write lock file is the only other one a settle leaves
 
 
 def test_settle_state_files_are_ignored_by_the_store_repository():

@@ -21,7 +21,7 @@ import yaml
 from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import journal, locations, model, move, records, rules
+from memory_cli.memories import journal, locations, model, move, records, rules, write_lock
 from memory_cli.memories.children import find_children, load_child_memories
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
@@ -717,6 +717,7 @@ def _remember(args: argparse.Namespace) -> None:
     _remember_log(args, store, target, m, today)
 
 
+@write_lock.locked
 def cmd_remember(args: argparse.Namespace) -> int:
     try:
         _remember(args)
@@ -1164,6 +1165,7 @@ def _confirm_apply(
     return _confirm_observe(options, found[0], today), False
 
 
+@write_lock.locked
 def cmd_confirm(args: argparse.Namespace) -> int:
     repeated: list[bool] = []
 
@@ -1193,6 +1195,7 @@ def _text_change(
     return records.update(m, today, **changes)
 
 
+@write_lock.locked
 def cmd_refute(args: argparse.Namespace) -> int:
     def apply(found, today):
         _text_change(found, "refuted", "Refuted", args.because, today)
@@ -1201,6 +1204,7 @@ def cmd_refute(args: argparse.Namespace) -> int:
     return _act(args, [args.handle], apply, "refute", args.because)
 
 
+@write_lock.locked
 def cmd_forget(args: argparse.Namespace) -> int:
     def apply(found, today):
         _text_change(
@@ -1353,6 +1357,7 @@ def _triage_apply(
     return _triage_decide(args.triage_command, found, today)
 
 
+@write_lock.locked
 def cmd_triage(args: argparse.Namespace) -> int:
     """Accept or reject a general lesson that left quarantine, on the global scope; accept also keeps the wording
     of a lesson that got worse, and with --project-scope that lesson may be a project one."""
@@ -1386,6 +1391,7 @@ def _supersede_pair(old: records.Memory, new: records.Memory, today: datetime.da
     return [f"m:{old.handle}\tsuperseded by m:{new.handle}"]
 
 
+@write_lock.locked
 def cmd_supersede(args: argparse.Namespace) -> int:
     def apply(found: list[records.Memory], today: datetime.date) -> list[str]:
         return _supersede_pair(found[0], found[1], today)
@@ -1657,6 +1663,7 @@ def _memory_edit_finish(
         )
 
 
+@write_lock.locked
 def cmd_memory(args: argparse.Namespace) -> int:
     """`mem memory edit`: the claim, context or body of a memory, through the guard, with undo."""
     if args.reword_failed:
@@ -1732,6 +1739,7 @@ def _merge_pair(
     return [f"m:{updated.handle}\tobserved {updated.observed}, merged m:{drop.handle}"]
 
 
+@write_lock.locked
 def cmd_merge(args: argparse.Namespace) -> int:
     def apply(found, today):
         keep, drop = found
@@ -1811,6 +1819,7 @@ def _distinct_pair(a: records.Memory, b: records.Memory, today: datetime.date) -
     return [f"m:{a.handle}\tkept apart from m:{b.handle}"]
 
 
+@write_lock.locked
 def cmd_distinct(args: argparse.Namespace) -> int:
     store = common._optional_store(args)
     if store is not None and store.is_dir() and (done := _distinct_notes(args, store)) is not None:
@@ -2065,6 +2074,7 @@ def _restore_memory_text(found: list[records.Memory], today: datetime.date) -> l
     return [f"m:{m.handle}\trestored to before {entry.get('action')} of {str(entry.get('t'))[:10]}"]
 
 
+@write_lock.locked
 def cmd_move(args: argparse.Namespace) -> int:
     """`mem move m:<h> --to parent|<child path>`: copy the project memory to the target, mark this one as moved."""
     handle = args.handle.removeprefix("m:")
@@ -2109,6 +2119,7 @@ def _restore_text(
     return [f"m:{m.handle}\tmove undone: the source is active again, the copy is forgotten"]
 
 
+@write_lock.locked
 def cmd_restore(args: argparse.Namespace) -> int:
     if args.handle.startswith("s:"):
         return _restore_synthesis(args)
@@ -2165,6 +2176,7 @@ def _promote_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+@write_lock.locked
 def cmd_promote(args: argparse.Namespace) -> int:
     args.is_global = False
     if args.to and not args.done:
@@ -2498,7 +2510,8 @@ def cmd_rules(args: argparse.Namespace) -> int:
     """Print the rules block and the line after it exactly as session start does; --more lists what was left out."""
     today = datetime.date.today()
     if args.unread or args.read:
-        return _rules_unread(args, today)
+        run = write_lock.locked(_rules_unread) if args.read else _rules_unread
+        return run(args, today)
     (_, _, project), (_, _, global_) = _loaded(common._memory_folders(args))
     try:
         root = records.project_root(Path.cwd(), os.environ)
@@ -2624,6 +2637,7 @@ _SETTLE_HANDLERS: dict[str, Callable[[argparse.Namespace, Path, datetime.date], 
 }  # any other subcommand is `undo`
 
 
+@write_lock.locked
 def cmd_settle(args: argparse.Namespace) -> int:
     """`mem settle`: the engine side of settling new global memories (see settle.py)."""
     store = common._optional_store(args)

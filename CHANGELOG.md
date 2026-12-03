@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Parallel `mem confirm`, `mem remember` and other commands that rewrite a memory no longer lose updates (20 parallel confirms left `observed: 16`): they take a write lock in the state folder and wait up to 2 s; a busy lock exits with code 6 and a message, nothing written.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
