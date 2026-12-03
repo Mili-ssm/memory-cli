@@ -5,9 +5,11 @@ the lock must span load, apply and write: a lock inside `update` alone would sti
 file lives in the state folder, outside the synced store.
 
 Rules:
-- The hold is short: load, apply, write. Linking, remote lookups, the history commit, a push and starting a `mem`
-  child run before the lock is taken or after it is released (the one subprocess left inside is the local `git`
-  call that resolves the project, a few milliseconds, and the sync merge's `git read-tree`, which is the write).
+- The hold is short: load, apply, write. Nothing that can wait runs inside it: linking, remote lookups, the
+  history commit and a push run before the lock is taken or after it is released. What may run inside: local `git`
+  plumbing that takes milliseconds and touches no network (resolving the project, `exclude`, the sync merge's
+  `hash-object`, `cat-file` and `read-tree`, which is the write), and the detached start of a settle run, which
+  does not wait for its child (the child retries on `BUSY_EXIT`).
 - It is the innermost lock: code holding it never acquires another. The only nesting is commit lock
   (`core/store_history`) then write lock, taken by the sync merge around each write of memory files; no command
   holds the write lock while it commits.
