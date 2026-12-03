@@ -82,7 +82,7 @@ it fetches the upstream, merges what is new, and pushes.
   exit code alone and prints one word (`rejected`, `diverged`, `busy`, `timeout`, `auth`, `network`, `no-upstream`, `other`; also in
   the usage log, never git's text). `busy` means the merge could not be applied now: a file changed locally is in its way (a file
   held back from the commit is named), another commit landed meanwhile, or the commit lock was taken; the next commit point tries
-  again. After a sync that failed, until a commit point finds the store in step, session start shows
+  again. After a sync that failed for another reason than a conflict, until a commit point finds the store in step (and a minute after the attempt), session start shows
   `History: the store is not in step with its remote since the last attempt: run mem history commit, it prints the cause.`
 - While a merge or rebase is stopped in the store, `mem history commit` commits and pushes nothing, and session start shows
   `History: a merge or rebase is stopped in the store: finish or abort it there (git status), then run mem history commit.`

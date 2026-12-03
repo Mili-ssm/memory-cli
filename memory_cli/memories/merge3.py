@@ -172,6 +172,10 @@ def _merge_body(base: str | None, ours: str, theirs: str) -> str:
         and theirs.startswith(base)
     ):
         mine, others = ours[len(base) :], theirs[len(base) :]
+        if others.startswith(mine):  # theirs holds ours' addition already: joining would repeat it
+            return theirs
+        if mine.startswith(others):
+            return ours
         return base + (mine if mine.endswith("\n") else mine + "\n") + others
     raise _ConflictError
 

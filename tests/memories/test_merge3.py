@@ -190,6 +190,16 @@ def test_notes_appended_to_an_empty_base_body_keep_both_ours_first():
     assert body == "Ours.\nTheirs.\n"
 
 
+def test_an_addition_the_other_side_already_holds_is_not_repeated():
+    base = doc(body="")
+    ours = doc(body="Note X.\n", observed=2)
+    theirs = doc(body="Note X.\nNote Y.\n", observed=3)
+    for a, b in ((ours, theirs), (theirs, ours)):
+        merged = merge_texts(base, a, b, TODAY)
+        assert merged is not None
+        assert parse._split(merged)[1] == "Note X.\nNote Y.\n"
+
+
 def test_body_rewritten_on_both_conflicts_and_on_one_side_is_taken():
     base = doc(body="Body.\n")
     assert merge_texts(base, doc(body="A.\n"), doc(body="B.\n"), TODAY) is None
