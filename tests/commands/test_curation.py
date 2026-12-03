@@ -1509,6 +1509,19 @@ def test_moved_copy_is_not_listed_once_superseded_or_forgotten(project, capsys, 
     assert _moved_lines(capsys) == []
 
 
+def test_moved_copy_forgotten_by_an_undo_is_not_listed(project, capsys):
+    _moved_copy(
+        project,
+        tail="status: forgotten\nsuperseded_by: m:mv\nmoved_to: ../other/m:mv\n",
+    )
+    assert _moved_lines(capsys) == []
+
+
+def test_moved_unconfirmed_copy_is_listed_only_as_unconfirmed(project, capsys):
+    _moved_copy(project, tail="origin: transcript\nweight: medium\nsources:\n- session a\n")
+    assert not curate._decisions(_load(project), TODAY).moved
+
+
 def test_moved_source_is_never_listed(project, capsys):
     put(
         project,

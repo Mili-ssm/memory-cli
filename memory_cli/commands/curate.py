@@ -309,20 +309,22 @@ def _decisions(
         options.get("root"),
         options.get("tracked", frozenset()),
     )
-    moved = _decision_moved(live)
+    moved = _decision_moved(live, unconfirmed)
     return Decisions(
         again, same, state, seen, stale, nofill, moved, budget is None or not budget.exhausted
     )
 
 
-def _decision_moved(live: list[records.Memory]) -> list[records.Memory]:
+def _decision_moved(live: list[records.Memory], unconfirmed: set[str]) -> list[records.Memory]:
     """The live copies a `mem move` made that no `mem confirm` touched on or after the move day. A reworded copy
-    is superseded and a forgotten one is not live, so both are gone already; the source is superseded, never live."""
+    is superseded and a forgotten one is not live, so both are gone already; the source is superseded, never live; an unconfirmed copy
+    has its own category."""
     return [
         m
         for m in live
         if m.moved_from is not None
         and m.moved_on is not None
+        and m.handle not in unconfirmed
         and (m.last_observed is None or m.last_observed < m.moved_on)
     ]
 
