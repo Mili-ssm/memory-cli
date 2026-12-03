@@ -317,10 +317,9 @@ def forget_resolution() -> None:
     _resolved.clear()
 
 
-def remotes_of(project: Path) -> tuple[str, ...]:
-    """The normalized remotes of the repository at `project`, `origin` first, then the others by name; empty without
-    a remote, on a git failure or a timeout. Only the configuration is read (a linked worktree shares it); git's
-    output other than the URLs is dropped, because stderr can hold a credential."""
+def _git_urls(project: Path, env: Mapping[str, str]) -> list[str] | None:
+    """The `remote.<name>.url` lines of the repository's configuration; None when git fails or times out."""
+    git_env = {"PATH": os.environ.get("PATH", os.defpath), **env, "LC_ALL": "C"}
     try:
         out = subprocess.run(
             ["git", "-C", str(project), "config", "--get-regexp", r"^remote\..*\.url$"],
@@ -328,14 +327,25 @@ def remotes_of(project: Path) -> tuple[str, ...]:
             text=True,
             timeout=GIT_TIMEOUT,
             check=False,
-            env={**os.environ, "LC_ALL": "C"},
+            env=git_env,
         )
     except (OSError, ValueError, subprocess.SubprocessError):
-        return ()
-    if out.returncode != 0:
-        return ()
+        return None
+    if out.returncode == 1:  # git config: no key matches
+        return []
+    return out.stdout.splitlines() if out.returncode == 0 else None
+
+
+def _remotes(project: Path, env: Mapping[str, str]) -> tuple[str, ...] | None:
+    """The normalized remotes of the repository at `project`, `origin` first, then the others by name; empty when
+    it has none or is no repository; None when git fails or times out (the answer is unknown). Only the
+    configuration is read (a linked worktree shares it); git's output other than the URLs is dropped, because
+    stderr can hold a credential."""
+    lines = _git_urls(project, env) if project.is_dir() else []
+    if lines is None:
+        return None
     found: dict[str, list[str]] = {}
-    for line in out.stdout.splitlines():
+    for line in lines:
         key, _, url = line.partition(" ")
         name = key.removeprefix("remote.").removesuffix(".url")
         norm = project_links.normalize_remote(url)
@@ -343,6 +353,11 @@ def remotes_of(project: Path) -> tuple[str, ...]:
             found.setdefault(name, []).append(norm)
     names = sorted(found, key=lambda n: (n != "origin", n))
     return tuple(dict.fromkeys(r for n in names for r in found[n]))
+
+
+def remotes_of(project: Path, env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """`_remotes` with the unknown answer as an empty tuple: for a caller that may fail open."""
+    return _remotes(project, os.environ if env is None else env) or ()
 
 
 def _data_dir(env: Mapping[str, str]) -> Path | None:
@@ -388,12 +403,8 @@ def _set_registry_link(env: Mapping[str, str], project: Path, slug: str | None) 
         return
 
 
-def _flagged(env: Mapping[str, str], project: Path) -> str | None:
-    """The slug the registry records for this path; None when it records none or cannot be read."""
-    try:
-        reg = read_registry(_data_dir(env))
-    except ValueError:
-        return None
+def _flagged(reg: dict[str, dict[str, str]], project: Path) -> str | None:
+    """The slug the registry records for this path; None when it records none."""
     path = str(project.resolve())
     entry = next((v for v in reg.values() if v["path"] == path), None)
     slug = entry.get("link") if entry else None
@@ -423,37 +434,63 @@ def _live(link: project_links.Link) -> project_links.Link | None:
     return None if link.unlinked is not None else link
 
 
-def _declared(
+def _by_remote(
     env: Mapping[str, str],
     project: Path,
+    links: Sequence[project_links.Link],
+    remotes: tuple[str, ...],
+) -> project_links.Link | None:
+    """The live link one of the remotes names, `origin` first; an unlinked match counts only when no live link
+    matches, and then clears the registry flag."""
+    live = [x for x in links if x.unlinked is None]
+    for remote in remotes:
+        link = project_links.find_by_remote(live, remote)
+        if link is not None:
+            _set_registry_link(env, project, link.slug)
+            return link
+    if any(project_links.find_by_remote(links, remote) for remote in remotes):
+        _set_registry_link(env, project, None)
+    return None
+
+
+def _by_flag(
+    env: Mapping[str, str], project: Path, link: project_links.Link
+) -> project_links.Link | None:
+    """The registry's link, unless it is unlinked: then the stale flag goes."""
+    if link.unlinked is not None:
+        _set_registry_link(env, project, None)
+    return _live(link)
+
+
+def _registry_or_raise(
+    env: Mapping[str, str], store: Path | None, live: Sequence[project_links.Link]
+) -> dict[str, dict[str, str]]:
+    try:
+        return read_registry(_data_dir(env))
+    except ValueError as exc:
+        if live:
+            raise LinkUnreachableError(
+                f"the store {store} holds linked projects but the registry cannot be read: {exc}"
+            ) from exc
+        return {}
+
+
+def _by_project_id(
+    wanted: str,
+    remotes: tuple[str, ...] | None,
     store: Path | None,
     found: tuple[list[project_links.Link], list[str]] | None,
 ) -> tuple[bool, project_links.Link | None]:
-    """(whether MEM_PROJECT_ID or the registry names a link, that link unless it is unlinked)."""
-    wanted = env.get("MEM_PROJECT_ID")
-    if wanted:
-        link = _named(wanted, store, found, "MEM_PROJECT_ID")
-        remotes = remotes_of(project)
-        if not remotes or set(remotes) & set(link.remotes):
-            return True, _live(link)
-    flagged = _flagged(env, project)
-    if not flagged:
+    """(whether MEM_PROJECT_ID decides, its link unless unlinked). It is honoured when the repository has no
+    remote or shares one with the link; unknown remotes never honour it."""
+    if remotes is None:
         return False, None
-    link = _named(flagged, store, found, "the registry")
-    if link.unlinked is not None:
-        _set_registry_link(env, project, None)
-    return True, _live(link)
-
-
-def _by_remote(
-    env: Mapping[str, str], project: Path, links: Sequence[project_links.Link]
-) -> project_links.Link | None:
-    for remote in remotes_of(project):
-        link = project_links.find_by_remote(links, remote)
-        if link is not None:
-            _set_registry_link(env, project, None if link.unlinked is not None else link.slug)
-            return _live(link)
-    return None
+    if not remotes:
+        return True, _live(_named(wanted, store, found, "MEM_PROJECT_ID"))
+    link = next((x for x in found[0] if x.slug == wanted), None) if found else None
+    if link is not None and set(remotes) & set(link.remotes):
+        return True, _live(link)
+    return False, None
 
 
 def linked(
@@ -462,16 +499,31 @@ def linked(
     """The link `project` resolves to, or None for the local `.memory/`.
 
     Order: `MEM_SANDBOX=1` (none); `MEM_PROJECT_ID` (when the repository has no remote or shares one with the
-    link); the registry's `link:` for the path; the repository's remotes against the store's links. A named slug
-    whose folder cannot be reached raises `LinkUnreachableError`. Nothing in the repository is read."""
+    link); the registry's `link:` for the path; the repository's remotes against the store's links. Doubt never
+    gives `.memory/`: a named slug whose folder cannot be reached, a registry that cannot be read or a repository
+    whose remotes cannot be read, while the store holds a live link, raise `LinkUnreachableError`.
+    Nothing in the repository is read."""
     if env.get("MEM_SANDBOX") == "1":
         return None
     store = store if store is not None else config.resolve_store(None, env)
     found = _store_links(store)
-    decided, link = _declared(env, project, store, found)
+    live = [x for x in found[0] if x.unlinked is None] if found is not None else []
+    flagged = _flagged(_registry_or_raise(env, store, live), project)
+    wanted = env.get("MEM_PROJECT_ID")
+    # The remotes are read only when they can decide: MEM_PROJECT_ID, or a store to match them against.
+    remotes = _remotes(project, env) if wanted or (found is not None and not flagged) else ()
+    if remotes is None and live:
+        raise LinkUnreachableError(
+            f"the store {store} holds linked projects but could not read this repository's remotes"
+        )
+    decided, link = _by_project_id(wanted, remotes, store, found) if wanted else (False, None)
     if decided:
         return link
-    return None if found is None else _by_remote(env, project, found[0])
+    if flagged:
+        return _by_flag(env, project, _named(flagged, store, found, "the registry"))
+    if found is None or remotes is None:
+        return None
+    return _by_remote(env, project, found[0], remotes)
 
 
 def memory_folder(project: Path, env: Mapping[str, str], store: Path | None = None) -> Path:

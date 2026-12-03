@@ -278,3 +278,132 @@ def test_the_answer_is_cached_until_forgotten(tmp_path, env):
     assert folder(project, env) == made.folder
     locations.forget_resolution()
     assert folder(project, env) == project / ".memory"
+
+
+def failing_git(monkeypatch):
+    def fail(*args, **kwargs):
+        raise subprocess.TimeoutExpired("git", 2)
+
+    monkeypatch.setattr(locations.subprocess, "run", fail)
+
+
+def test_git_failure_is_told_apart_from_no_remote(tmp_path, monkeypatch):
+    project = repo(tmp_path / "r", ("origin", "https://github.com/o/r"))
+    assert locations._remotes(repo(tmp_path / "bare"), {}) == ()
+    assert locations._remotes(tmp_path / "nowhere", {}) == ()
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert locations._remotes(plain, {}) == ()
+    failing_git(monkeypatch)
+    assert locations._remotes(project, {}) is None
+
+
+def test_unreadable_remotes_with_a_live_link_fail_closed(tmp_path, env, monkeypatch):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", ("origin", "https://github.com/o/r"))
+    failing_git(monkeypatch)
+    with pytest.raises(
+        locations.LinkUnreachableError, match="could not read this repository's remotes"
+    ):
+        folder(project, env)
+    assert not (project / ".memory").exists()
+
+
+def test_unreadable_remotes_ignore_project_id_and_raise_with_a_live_link(
+    tmp_path, env, monkeypatch
+):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p")
+    env["MEM_PROJECT_ID"] = "o-r"
+    failing_git(monkeypatch)
+    with pytest.raises(locations.LinkUnreachableError, match="remotes"):
+        folder(project, env)
+
+
+def test_unreadable_remotes_without_a_live_link_resolve_locally(tmp_path, env, monkeypatch):
+    link(env.store_path, "o-r", "github.com/o/r", unlinked=datetime.date(2026, 12, 1))
+    project = repo(tmp_path / "p", ("origin", "https://github.com/o/r"))
+    env["MEM_PROJECT_ID"] = "ghost"  # not honoured: the remotes are unknown
+    failing_git(monkeypatch)
+    assert folder(project, env) == project / ".memory"
+
+
+def test_registry_link_with_an_invalid_link_file_fails_closed(tmp_path, env):
+    project = repo(tmp_path / "p")
+    made = link(env.store_path, "o-r", "github.com/o/r")
+    (made.folder / "mem-project.yaml").write_text("link: [not, a mapping]\n", encoding="utf-8")
+    write_registry(env, project, link="o-r")
+    with pytest.raises(locations.LinkUnreachableError, match="o-r"):
+        folder(project, env)
+    assert not (project / ".memory").exists()
+
+
+def test_unreadable_registry_with_a_live_link_fails_closed(tmp_path, env):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", ("origin", "https://github.com/x/y"))
+    (env.data_path / "projects.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(locations.LinkUnreachableError, match="registry"):
+        folder(project, env)
+
+
+def test_unreadable_registry_without_a_live_link_resolves_locally(tmp_path, env):
+    link(env.store_path, "o-r", "github.com/o/r", unlinked=datetime.date(2026, 12, 1))
+    project = repo(tmp_path / "p", ("origin", "https://github.com/x/y"))
+    (env.data_path / "projects.json").write_text("{not json", encoding="utf-8")
+    assert folder(project, env) == project / ".memory"
+
+
+def test_ignored_project_id_naming_an_unknown_slug_does_not_raise(tmp_path, env):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", ("origin", "https://github.com/x/y"))
+    env["MEM_PROJECT_ID"] = "ghost"
+    assert folder(project, env) == project / ".memory"
+
+
+def test_git_reads_the_env_argument_not_the_process(tmp_path, monkeypatch):
+    project = repo(tmp_path / "p", ("origin", "https://github.com/o/r"))
+    monkeypatch.setenv("LEAKED", "1")
+    seen = {}
+    real = subprocess.run
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs["env"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(locations.subprocess, "run", spy)
+    assert locations._remotes(project, {"MINE": "1"}) == ("github.com/o/r",)
+    assert seen["MINE"] == "1" and seen["LC_ALL"] == "C" and "LEAKED" not in seen
+
+
+def test_an_unlinked_origin_does_not_hide_a_live_second_remote(tmp_path, env):
+    link(env.store_path, "old", "github.com/o/r", unlinked=datetime.date(2026, 12, 1))
+    made = link(env.store_path, "new", "github.com/o/other")
+    project = repo(
+        tmp_path / "p",
+        ("origin", "https://github.com/o/r"),
+        ("upstream", "https://github.com/o/other"),
+    )
+    write_registry(env, project)
+    assert folder(project, env) == made.folder
+    assert registry(env)["p"]["link"] == "new"
+
+
+def test_origin_wins_when_two_live_links_match(tmp_path, env):
+    link(env.store_path, "a-first", "github.com/o/upstream")
+    made = link(env.store_path, "z-last", "github.com/o/r")
+    project = repo(
+        tmp_path / "p",
+        ("origin", "https://github.com/o/r"),
+        ("upstream", "https://github.com/o/upstream"),
+    )
+    assert folder(project, env) == made.folder
+
+
+def test_toggling_the_sandbox_changes_the_answer(tmp_path, env):
+    made = link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", ("origin", "https://github.com/o/r"))
+    assert folder(project, env) == made.folder
+    env["MEM_SANDBOX"] = "1"
+    assert folder(project, env) == project / ".memory"
+    del env["MEM_SANDBOX"]
+    assert folder(project, env) == made.folder
