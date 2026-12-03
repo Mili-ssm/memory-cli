@@ -294,7 +294,7 @@ def test_an_unreachable_link_is_skipped_with_a_message_not_raised(home, env, tmp
     store = tmp_path / "store"
     (store / "projects").mkdir(parents=True)
     linked_env = {**env, "MEM_STORE": str(store), "MEM_DATA": str(tmp_path / "data")}
-    locations._set_registry_link(linked_env, inner, "ghost")
+    locations.set_registry_link(linked_env, inner, "ghost")
     locations.forget_resolution()
     result = parents.find_parents(inner, linked_env)
     assert result.paths == ()

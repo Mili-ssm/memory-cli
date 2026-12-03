@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
 
-from memory_cli.commands import admin, common, parser_args
+from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import locations, model, records, rules
@@ -351,7 +351,7 @@ def _remember_auto_link(
         or getattr(args, "origin", None)
         is not None  # a typed `mem remember`; pipelines and capture name one
         or locations.auto_link(
-            target.project, os.environ, store, lambda: admin.link_here(args.root)
+            target.project, os.environ, store, lambda: projects.link_here(args.root)
         )
         is None
     ):

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 from memory_cli import mem
-from memory_cli.commands import admin
+from memory_cli.commands import projects
 from memory_cli.core import auto_state, jobs
 from memory_cli.memories import locations, project_links, project_move
 from support.linked import git
@@ -280,7 +280,7 @@ def refuse_lock(world: World, monkeypatch) -> None:
 
 def refuse_attributes(world: World, monkeypatch) -> None:
     git(world.store, "init", "-q")
-    monkeypatch.setattr(admin.history_sync, "ensure_merge_driver", lambda store: None)
+    monkeypatch.setattr(projects.history_sync, "ensure_merge_driver", lambda store: None)
 
 
 def refuse_big_settings(world: World, monkeypatch) -> None:

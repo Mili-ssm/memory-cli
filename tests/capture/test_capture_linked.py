@@ -17,7 +17,7 @@ def test_an_unreachable_link_skips_the_run_and_creates_no_local_folder(
     (store / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8")
     monkeypatch.setenv("MEM_STORE", str(store))
     locations.forget_resolution()
-    locations._set_registry_link({"MEM_DATA": str(world.data)}, world.project, "linked")
+    locations.set_registry_link({"MEM_DATA": str(world.data)}, world.project, "linked")
     done = auto(world)
     assert done.returncode == 0 and world.calls() == []
     assert log_lines(world)[-1]["skipped"] == "the project's linked memory folder cannot be reached"

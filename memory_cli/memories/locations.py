@@ -362,7 +362,7 @@ def _git_urls(project: Path, env: Mapping[str, str]) -> list[str] | None:
     return out.stdout.splitlines() if out.returncode == 0 else None
 
 
-def _remotes(
+def git_remotes(
     project: Path, env: Mapping[str, str], *, all_or_none: bool = False
 ) -> tuple[str, ...] | None:
     """The normalized remotes of the repository at `project`, `origin` first, then the others by name; empty when
@@ -387,8 +387,8 @@ def _remotes(
 
 
 def remotes_of(project: Path, env: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """`_remotes` with the unknown answer as an empty tuple: for a caller that may fail open."""
-    return _remotes(project, os.environ if env is None else env) or ()
+    """`git_remotes` with the unknown answer as an empty tuple: for a caller that may fail open."""
+    return git_remotes(project, os.environ if env is None else env) or ()
 
 
 def _store_links(store: Path | None) -> tuple[list[project_links.Link], list[str]] | None:
@@ -414,7 +414,7 @@ def _write_flag(data: Path, project: Path, slug: str | None) -> None:
     _write_registry(data, reg)
 
 
-def _set_registry_link(env: Mapping[str, str], project: Path, slug: str | None) -> None:
+def set_registry_link(env: Mapping[str, str], project: Path, slug: str | None) -> None:
     """Record (or, with None, remove) `link` on the project's registry entry; best effort: a registry that
     cannot be written leaves the resolution as it is."""
     data = config.data_dir(env)
@@ -477,10 +477,10 @@ def _by_remote(
     for remote in remotes:
         link = project_links.find_by_remote(live, remote)
         if link is not None:
-            _set_registry_link(env, project, link.slug)
+            set_registry_link(env, project, link.slug)
             return link
     if any(project_links.find_by_remote(links, remote) for remote in remotes):
-        _set_registry_link(env, project, None)
+        set_registry_link(env, project, None)
     return None
 
 
@@ -489,7 +489,7 @@ def _by_flag(
 ) -> project_links.Link | None:
     """The registry's link, unless it is unlinked: then the stale flag goes."""
     if link.unlinked is not None:
-        _set_registry_link(env, project, None)
+        set_registry_link(env, project, None)
         # the flag goes at once, so this line is the only place the owner learns what to do
         print(
             f'mem: {link.slug} was unlinked on another machine; run "mem projects unlink" in this '
@@ -512,7 +512,7 @@ def flag_is_stale(
     is the link's): the flag is removed and one line says so. The path was reused by another repository."""
     if shares_remote(link, remotes):
         return False
-    _set_registry_link(env, project, None)
+    set_registry_link(env, project, None)
     print(
         f"mem: the folder at this path is no longer the linked project {link.slug}; "
         "ignoring this machine's registry link.",
@@ -588,7 +588,7 @@ def linked(
     flagged = _flagged(_registry_or_raise(env, store, live), project)
     wanted = env.get("MEM_PROJECT_ID")
     # The remotes are read only when they can decide: MEM_PROJECT_ID, a flag to check, or a live link to match.
-    remotes = _remotes(project, env) if wanted or flagged or live else ()
+    remotes = git_remotes(project, env) if wanted or flagged or live else ()
     if remotes is None and (live or flagged):
         raise LinkUnreachableError(
             f"the store {store} holds linked projects but could not read this repository's remotes"
@@ -649,7 +649,7 @@ def _link_candidate(
     patterns = config.config_lines(env, project_links.LINK_REMOTES_FILE)
     if store is None or not store.is_dir() or env.get("MEM_SANDBOX") == "1" or not patterns:
         return None
-    remotes = _remotes(project, env, all_or_none=True)
+    remotes = git_remotes(project, env, all_or_none=True)
     if not remotes or not all(project_links.matches_pattern(r, patterns) for r in remotes):
         return None
     if not _store_allows(store, remotes) or _is_submodule(project, env):

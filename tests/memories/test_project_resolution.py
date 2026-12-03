@@ -331,13 +331,13 @@ def failing_git(monkeypatch):
 
 def test_git_failure_is_told_apart_from_no_remote(tmp_path, monkeypatch):
     project = repo(tmp_path / "r", ("origin", "https://github.com/o/r"))
-    assert locations._remotes(repo(tmp_path / "bare"), {}) == ()
-    assert locations._remotes(tmp_path / "nowhere", {}) == ()
+    assert locations.git_remotes(repo(tmp_path / "bare"), {}) == ()
+    assert locations.git_remotes(tmp_path / "nowhere", {}) == ()
     plain = tmp_path / "plain"
     plain.mkdir()
-    assert locations._remotes(plain, {}) == ()
+    assert locations.git_remotes(plain, {}) == ()
     failing_git(monkeypatch)
-    assert locations._remotes(project, {}) is None
+    assert locations.git_remotes(project, {}) is None
 
 
 def test_unreadable_remotes_with_a_live_link_fail_closed(tmp_path, env, monkeypatch):
@@ -413,7 +413,7 @@ def test_git_reads_the_env_argument_not_the_process(tmp_path, monkeypatch):
         return real(*args, **kwargs)
 
     monkeypatch.setattr(locations.subprocess, "run", spy)
-    assert locations._remotes(project, {"MINE": "1"}) == ("github.com/o/r",)
+    assert locations.git_remotes(project, {"MINE": "1"}) == ("github.com/o/r",)
     assert seen["MINE"] == "1" and seen["LC_ALL"] == "C" and "LEAKED" not in seen
 
 

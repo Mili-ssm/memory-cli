@@ -408,12 +408,12 @@ def test_importlib_metadata_is_allowed_only_in_its_one_module(source):
 
 # `XDG_STATE_HOME` is the data folder's rule, owned by `core.config.data_dir`. The other mentions are not
 # the rule: the runner sets it in a child's environment, `locations` lists the variables a session copies,
-# and `commands.admin` names it in a user-facing message.
+# and `commands.projects` names it in a user-facing message.
 STATE_HOME_ALLOWED = {
     "core/config.py",
     "core/runner.py",
     "memories/locations.py",
-    "commands/admin.py",
+    "commands/projects.py",
 }
 
 
@@ -424,3 +424,10 @@ def test_the_data_folder_rule_is_written_only_in_core_config():
         if "XDG_STATE_HOME" in path.read_text(encoding="utf-8")
     }
     assert found == STATE_HOME_ALLOWED, found ^ STATE_HOME_ALLOWED
+
+
+def test_commands_memory_does_not_import_commands_admin():
+    """The automatic link of a first write comes from `commands.projects`; `admin` is the store's own commands."""
+    deps = _imported_engine_modules(_trees()["commands.memory"], "commands.memory")
+    assert "commands.admin" not in deps
+    assert "commands.projects" in deps

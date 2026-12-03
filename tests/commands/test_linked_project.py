@@ -79,7 +79,7 @@ def test_background_readers_use_the_linked_folder(tmp_path, monkeypatch):
 
 def test_unreachable_store_is_one_stderr_line_in_a_command(tmp_path, monkeypatch, capsys):
     project, _, store = linked_project(tmp_path, monkeypatch)
-    locations._set_registry_link({"MEM_DATA": str(tmp_path / "mem-data")}, project, "linked")
+    locations.set_registry_link({"MEM_DATA": str(tmp_path / "mem-data")}, project, "linked")
     shutil.rmtree(store / "projects")
     locations.forget_resolution()
     assert remember() == 1
@@ -91,7 +91,7 @@ def test_unreachable_store_is_one_stderr_line_in_a_command(tmp_path, monkeypatch
 def test_unreachable_store_skips_the_project_in_a_background_run(tmp_path, monkeypatch, caplog):
     project, _, store = linked_project(tmp_path, monkeypatch)
     monkeypatch.setenv("MEM_COUNT_TEMP_PROJECTS", "1")
-    locations._set_registry_link({"MEM_DATA": str(tmp_path / "mem-data")}, project, "linked")
+    locations.set_registry_link({"MEM_DATA": str(tmp_path / "mem-data")}, project, "linked")
     shutil.rmtree(store / "projects")
     locations.forget_resolution()
     with caplog.at_level(logging.WARNING):
