@@ -183,6 +183,13 @@ def test_appended_note_without_final_newline_does_not_run_into_the_next():
     assert body == "Body.\nOurs.\nTheirs.\n"
 
 
+def test_notes_appended_to_an_empty_base_body_keep_both_ours_first():
+    _, body = merged(
+        doc(body=""), doc(body="Ours.\n", observed=2), doc(body="Theirs.\n", observed=2)
+    )
+    assert body == "Ours.\nTheirs.\n"
+
+
 def test_body_rewritten_on_both_conflicts_and_on_one_side_is_taken():
     base = doc(body="Body.\n")
     assert merge_texts(base, doc(body="A.\n"), doc(body="B.\n"), TODAY) is None
@@ -263,9 +270,8 @@ def test_a_side_equal_to_the_base_returns_the_other_verbatim():
     assert merge_texts(base, other, base, TODAY) == other
 
 
-def test_bodies_with_no_base_or_an_empty_base_body_conflict_when_different():
+def test_bodies_with_no_base_conflict_when_different_and_an_empty_base_takes_one_side():
     assert merge_texts(None, doc(body="A.\n"), doc(body="B.\n"), TODAY) is None
-    assert merge_texts(doc(body=""), doc(body="A.\n"), doc(body="B.\n"), TODAY) is None
     _, body = merged(doc(body=""), doc(body="A.\n"), doc(observed=2, body=""))
     assert body == "A.\n"
 

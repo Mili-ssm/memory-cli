@@ -305,11 +305,6 @@ def _under_push_lock(store: Path, run: Callable[[], str | None]) -> str | None:
         os.close(fd)
 
 
-def _push_locked(store: Path, target: _Target) -> str | None:
-    """`_run_push` under a push lock of its own; None (skipped) when another push holds it."""
-    return _under_push_lock(store, lambda: _run_push(store, target))
-
-
 def _clear_pending_if_level(store: Path) -> None:
     """A push that went through stays one when there is no time to check: the marker waits for the next commit point."""
     try:
@@ -328,8 +323,9 @@ def _integration_unsafe(store: Path) -> bool:
         return True
 
 
-def _push_step(store: Path, push: Callable[[Path, _Target], str | None]) -> str | None:
-    """The push of `push_if_ahead`, with `push` running the git call (under the push lock or already holding it)."""
+def _push_step(store: Path) -> str | None:
+    """Push the current branch when it is ahead of its upstream: None when it is not (the pending marker goes),
+    `PUSHED` or one failure word. Never changes the commit."""
     plan = _plan(store)
     if plan is None:
         _mark_pending(store)
@@ -339,27 +335,10 @@ def _push_step(store: Path, push: Callable[[Path, _Target], str | None]) -> str 
         _clear_pending(store)
         return None
     _mark_pending(store)
-    result = push(store, target)
+    result = _run_push(store, target)
     if result == PUSHED:
         _clear_pending_if_level(store)
     return result
-
-
-def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | None:
-    """Push the current branch to its upstream when the store is listed and the branch is ahead.
-
-    None: nothing was done (not listed, not ahead, or another push was running); `PUSHED`; or one failure word
-    (`rejected`, `timeout`, `auth`, `network`, `no-upstream`, `other`). Never raises, never changes the commit.
-    Call it after the commit lock is released."""
-    store = Path(store)
-    if not git_run.is_repo(store) or not push_listed(store, env):
-        return None
-    if _integration_unsafe(store):
-        return "other"
-    try:
-        return _push_step(store, _push_locked)
-    except GitTimeoutError:  # `_plan` ran a git call that hung
-        return "timeout"
 
 
 def diverged(store: Path) -> bool:
@@ -460,7 +439,7 @@ def _integrate(store: Path, target: _Target) -> str | None:
 def _sync_locked(store: Path, target: _Target) -> str | None:
     ensure_merge_driver(store)
     outcome = _run_fetch(store, target) or _integrate(store, target)
-    return _push_step(store, _run_push) if outcome is None else outcome
+    return _push_step(store) if outcome is None else outcome
 
 
 def _sync_checked(store: Path) -> str | None:
@@ -475,21 +454,32 @@ def _sync_checked(store: Path) -> str | None:
     return _under_push_lock(store, lambda: _sync_locked(store, plan[0]))
 
 
-def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
-    """Fetch the upstream of a listed store, merge it, then push (`push_if_ahead`'s contract, plus `diverged` and `busy`).
+def sync(
+    store: Path, env: Mapping[str, str] | None = None, start: float | None = None
+) -> str | None:
+    """Fetch the upstream of a listed store, merge it, then push (`PUSHED`, a failure word, or None).
 
-    `timeout` also when SYNC_BUDGET is spent. `diverged`: the upstream cannot be merged, nothing was applied. `busy`: local changes or a commit in the way, the
-    next commit point retries. Holds the push lock for the whole run (one sync at a time), the commit lock only while
-    the merge is applied. Never raises. Call it after the commit lock is released."""
+    Failure words: `rejected`, `timeout`, `auth`, `network`, `no-upstream`, `other`, `diverged` (the upstream cannot
+    be merged, nothing was applied) and `busy` (local changes or a commit in the way, the next commit point
+    retries). None: nothing was done (not listed, in step, or another sync was running). Any failure word leaves the
+    pending marker, and a sync that ends in step clears it. `timeout` also when SYNC_BUDGET is spent, counted from
+    `start` (a `git_run._clock` reading; default: now), so the commit that ran first uses part of it. Holds the push
+    lock for the whole run (one sync at a time), the commit lock only while the merge is applied. Never raises. Call it
+    after the commit lock is released."""
     store = Path(store)
     if not git_run.is_repo(store) or not push_listed(store, env):
         return None
-    token = git_run._DEADLINE.set(git_run._clock() + SYNC_BUDGET)
+    deadline = (git_run._clock() if start is None else start) + SYNC_BUDGET
+    token = git_run._DEADLINE.set(deadline)
     try:
-        return _sync_checked(store)
+        git_run._step_timeout(git_run.MIN_STEP)  # under 2 s left: nothing is started
+        outcome = _sync_checked(store)
     except GitTimeoutError:
-        return "timeout"
+        outcome = "timeout"
     except (OSError, GitError):
-        return "other"
+        outcome = "other"
     finally:
         git_run._DEADLINE.reset(token)
+    if outcome is not None and outcome != PUSHED:
+        _mark_pending(store)
+    return outcome

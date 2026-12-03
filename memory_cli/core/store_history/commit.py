@@ -85,12 +85,17 @@ IN_PROGRESS_TEXT = (
 )
 
 
+def integration_marker(store: Path) -> bool:
+    """Whether git left a stopped merge, rebase, cherry-pick or revert marker in the store (file checks only)."""
+    git_dir = Path(store) / ".git"
+    return any((git_dir / name).exists() for name in _IN_PROGRESS_MARKERS)
+
+
 def integration_in_progress(store: Path) -> bool:
     """Whether a merge, rebase, cherry-pick or revert is stopped in the store, or the index holds unmerged paths.
 
     Raises GitError when the index cannot be listed, so a caller never goes on blind."""
-    git_dir = Path(store) / ".git"
-    if any((git_dir / name).exists() for name in _IN_PROGRESS_MARKERS):
+    if integration_marker(store):
         return True
     return bool(
         git_run._git(Path(store), "ls-files", "-u").strip()

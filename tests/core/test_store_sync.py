@@ -89,6 +89,21 @@ def test_the_same_memory_observed_on_both_is_merged_by_the_driver(pair):
     assert "observed: 3" in text(a)
 
 
+def test_a_note_added_on_each_clone_to_a_body_less_memory_is_merged(pair):
+    a, b, _ = pair
+    for store, day, note in ((a, "2026-11-11", "Note A.\n"), (b, "2026-11-12", "Note B.\n")):
+        put(
+            store / "memories", "lesson", "Same claim", observed=2, body=note,
+            extra=f"last_observed: '{day}'\n",
+        )  # fmt: skip
+        commit(store)
+    assert history_sync.sync(a) == history_sync.PUSHED
+    assert history_sync.sync(b) == history_sync.PUSHED
+    assert "observed: 3" in text(b) and text(b).endswith("---\nNote B.\nNote A.\n")  # ours first
+    assert history_sync.sync(a) is None
+    assert text(a) == text(b)
+
+
 def test_a_claim_changed_on_both_sides_is_diverged_and_nothing_is_applied(pair):
     a, b, remote = pair
     observe(a, "2026-11-11", "Claim of A")
@@ -158,7 +173,7 @@ def test_local_changes_in_the_way_are_busy_and_untouched(pair, monkeypatch):
 
 
 def test_a_merge_the_owner_stopped_is_left_alone(pair):
-    a, b, _ = pair
+    a, b, remote = pair
     observe(a, "2026-11-11", "Claim of A")
     assert history_sync.sync(a) == history_sync.PUSHED
     observe(b, "2026-11-12", "Claim of B")
@@ -166,8 +181,10 @@ def test_a_merge_the_owner_stopped_is_left_alone(pair):
     REAL_RUN(["git", "-C", str(b), "merge", "-q", "origin/main"], capture_output=True, check=False)
     assert (b / ".git" / "MERGE_HEAD").exists()
     before = text(b)
+    remote_head = head(remote)
     assert history_sync.sync(b) == "other"
     assert (b / ".git" / "MERGE_HEAD").exists() and text(b) == before
+    assert head(remote) == remote_head
 
 
 @pytest.mark.parametrize("sandbox", [False, True])
@@ -183,6 +200,18 @@ def test_a_store_that_is_not_listed_or_is_sandboxed_never_fetches(pair, monkeypa
         list_store(os.environ, str(a.resolve()))
     assert history_sync.sync(b) is None
     assert git(b, "rev-parse", "origin/main") == tracking
+
+
+def test_a_failed_fetch_of_a_store_only_behind_leaves_the_marker_until_a_sync_is_in_step(pair):
+    a, b, remote = pair
+    observe(a, "2026-11-11")
+    assert history_sync.sync(a) == history_sync.PUSHED
+    git(b, "remote", "set-url", "origin", str(remote) + "-gone")
+    assert history_sync.sync(b) not in {None, history_sync.PUSHED}
+    assert pending(b)
+    git(b, "remote", "set-url", "origin", str(remote))
+    assert history_sync.sync(b) is None
+    assert not pending(b) and "observed: 2" in text(b)
 
 
 def test_a_branch_only_behind_is_fast_forwarded_without_a_merge_commit(pair):
@@ -522,10 +551,52 @@ def test_a_timeout_inside_the_recovery_keeps_the_marker(pair, monkeypatch, step)
     assert not marker.exists() and not (b / "memories" / "second.md").exists()
 
 
+def test_a_stopped_merge_makes_the_commit_point_print_the_refusal_only(pair, capsys):
+    a, b, _ = pair
+    observe(a, "2026-11-11", "Claim of A")
+    assert history_sync.sync(a) == history_sync.PUSHED
+    observe(b, "2026-11-12", "Claim of B")
+    git(b, "fetch", "-q", "origin")
+    REAL_RUN(["git", "-C", str(b), "merge", "-q", "origin/main"], capture_output=True, check=False)
+    assert (b / ".git" / "MERGE_HEAD").exists()
+    _, failed = common._commit_points(b, "mem b")
+    assert failed
+    assert capsys.readouterr().err.splitlines() == [
+        f"mem: history: {history_commit.IN_PROGRESS_TEXT}"
+    ]
+
+
+def test_a_file_held_back_for_conflict_markers_blocks_the_sync_until_it_is_fixed(
+    pair, monkeypatch, capsys
+):
+    a, b, _ = pair
+    observe(a, "2026-11-11")
+    assert history_sync.sync(a) == history_sync.PUSHED
+    broken = text(b).replace(
+        "observed: 1", "<<<<<<< ours\nobserved: 4\n=======\nobserved: 5\n>>>>>>> theirs"
+    )
+    (b / "memories" / "lesson.md").write_text(broken, encoding="utf-8")
+    monkeypatch.setenv("MEM_STORE", str(b))
+    capsys.readouterr()
+    assert mem.main(["history", "commit"]) == 0
+    err = capsys.readouterr().err.splitlines()
+    assert "mem: history: push busy" in err
+    assert "mem: history: held back: memories/lesson.md" in err
+    assert text(b) == broken  # the local text is intact
+    fixed = broken.split("<<<<<<<")[0] + "observed: 4\n" + broken.split(">>>>>>> theirs\n")[1]
+    (b / "memories" / "lesson.md").write_text(fixed, encoding="utf-8")
+    assert mem.main(["history", "commit"]) == 0
+    assert "memories/lesson.md" not in capsys.readouterr().err
+    assert history_sync.sync(b) is None
+    assert "observed: 5" in text(b) and "last_observed: '2026-11-11'" in text(
+        b
+    )  # 1 + 3 + 1: merged
+
+
 def test_a_busy_sync_prints_the_held_back_paths(pair, monkeypatch, capsys):
     _, b, _ = pair
     history_commit._write_held(b, ["memories/odd.md"])
-    monkeypatch.setattr(history_sync, "sync", lambda store: "busy")
+    monkeypatch.setattr(history_sync, "sync", lambda store, start=None: "busy")
     common._push_after(b, None, print)
     assert capsys.readouterr().out.splitlines() == [
         "push busy",
@@ -607,6 +678,49 @@ def test_with_no_time_left_the_push_is_skipped(pair, monkeypatch):
     clock.slow(monkeypatch, "_run_fetch", 24)
     assert history_sync.sync(b) == "timeout"
     assert head(remote) != head(b) and pending(b)
+
+
+def test_the_budget_counts_from_the_start_of_the_commit_point(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    clock = Clock(monkeypatch)
+    seen = record_step_timeouts(monkeypatch)
+    assert history_sync.sync(b, start=clock.now - 12) == history_sync.PUSHED
+    assert (history_sync.MERGE_TIMEOUT, 13.0) in seen  # 25 - 12 left, of the 15 the merge may take
+
+
+def test_a_commit_that_spent_the_budget_skips_the_sync_with_the_marker(pair, monkeypatch, capsys):
+    _, b, remote = pair
+    clock = Clock(monkeypatch)
+    real = history_commit.commit_if_changed
+
+    def slow_commit(*args, **kwargs):
+        clock.now += 24  # staging and validation took the budget
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(history_commit, "commit_if_changed", slow_commit)
+    put(b / "memories", "from-b", "Claim of B")
+    common._commit_points(b, "mem b")
+    assert capsys.readouterr().err.splitlines() == ["mem: history: push timeout"]
+    assert pending(b) and head(remote) != head(b)
+
+
+def test_a_push_that_went_through_is_pushed_even_when_the_level_check_has_no_time(
+    pair, monkeypatch
+):
+    _, b, remote = pair
+    observe(b, "2026-11-12")
+    clock = Clock(monkeypatch)
+    real = history_sync._run_push
+
+    def slow_push(*args):
+        result = real(*args)
+        clock.now += 24  # the push ends with 1 s left, under the 2 the level check needs
+        return result
+
+    monkeypatch.setattr(history_sync, "_run_push", slow_push)
+    assert history_sync.sync(b) == history_sync.PUSHED
+    assert head(remote) == head(b) and pending(b)  # the marker waits for the next commit point
 
 
 def test_the_budget_ends_with_the_sync(pair, monkeypatch):

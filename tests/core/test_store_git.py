@@ -242,7 +242,7 @@ def test_every_call_disables_signing_and_hooks(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", spy_popen)
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     history_commit.commit_if_changed(repo, "mem a")
-    assert history_sync.push_if_ahead(repo) == history_sync.PUSHED
+    assert history_sync.sync(repo) == history_sync.PUSHED
     assert any("push" in cmd for cmd in seen)
     for cmd in seen:
         assert "commit.gpgsign=false" in cmd and "core.hooksPath=" in cmd
@@ -880,15 +880,6 @@ def test_commit_refuses_during_a_rebase(repo):
     assert reports == [IN_PROGRESS]
     assert git(repo, "rev-parse", "HEAD") == before
     assert (repo / ".git" / "rebase-merge").exists()
-
-
-def test_push_is_skipped_during_a_merge(repo, tmp_path):
-    remote = add_remote(repo, tmp_path / "remote.git")
-    list_store(os.environ, str(repo.resolve()))
-    _stop_on_conflict(repo, "merge")
-    remote_head = git(remote, "rev-parse", "HEAD")
-    assert history_sync.push_if_ahead(repo) == "other"
-    assert git(remote, "rev-parse", "HEAD") == remote_head
 
 
 @pytest.mark.parametrize("marker", ["CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply"])

@@ -160,12 +160,17 @@ def _merge_meta(base: dict, ours: dict, theirs: dict, edited: tuple[bool, bool])
 
 
 def _merge_body(base: str | None, ours: str, theirs: str) -> str:
-    """Scalar rule, except that two bodies which both grew from a base body that is not empty and ends with a
-    newline keep both additions, ours' first. Without such a base two different bodies are a conflict."""
+    """Scalar rule, except that two bodies which both grew from a base body (empty, or ending with a newline) keep
+    both additions, ours' first. Without a base (both sides added the file) two different bodies are a conflict."""
     found = _changed_side(base or "", ours, theirs)
     if isinstance(found, str):
         return found
-    if base and base.endswith("\n") and ours.startswith(base) and theirs.startswith(base):
+    if (
+        base is not None
+        and (not base or base.endswith("\n"))
+        and ours.startswith(base)
+        and theirs.startswith(base)
+    ):
         mine, others = ours[len(base) :], theirs[len(base) :]
         return base + (mine if mine.endswith("\n") else mine + "\n") + others
     raise _ConflictError

@@ -86,6 +86,10 @@ DIVERGED_LINE = (
     "History: this store and its remote changed the same file in ways mem cannot merge: "
     "merge by hand in the store folder (git merge), then run mem history commit."
 )
+STOPPED_LINE = (
+    "History: a merge or rebase is stopped in the store: finish or abort it there (git status), "
+    "then run mem history commit."
+)
 UNPUSHED_LINE = (
     "History: the store is not in step with its remote since the last attempt: "
     "run mem history commit, it prints the cause."
@@ -93,9 +97,15 @@ UNPUSHED_LINE = (
 
 
 def _sync_lines(store: Path) -> list[str]:
-    """The sync line of a store listed for sync: diverged, else not in step with its remote. File checks only.
+    """The sync line of a store: a stopped merge or rebase (any store with a history), else, for a store listed for
+    sync, diverged, else not in step with its remote. File checks only.
 
     Each check has its own guard, so a failing diverged check does not drop the pending line."""
+    try:
+        if history_commit.integration_marker(store):
+            return [STOPPED_LINE]
+    except Exception:
+        logger.debug("stopped-integration check failed", exc_info=True)
     try:
         if history_sync.diverged(store) and history_sync.push_listed(store):
             return [DIVERGED_LINE]

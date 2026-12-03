@@ -83,6 +83,34 @@ def test_index_reports_a_diverged_store_instead_of_the_pending_line(hub_root, li
     assert [line for line in lines if line.startswith("History:")] == ([DIVERGED] if listed else [])
 
 
+STOPPED = (
+    "History: a merge or rebase is stopped in the store: finish or abort it there (git status), "
+    "then run mem history commit."
+)
+
+
+@pytest.mark.parametrize(
+    "marker", ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]
+)
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not listed"])
+def test_index_reports_a_stopped_merge_instead_of_the_sync_lines(
+    hub_root, listed, marker, monkeypatch
+):
+    if listed:
+        list_store(os.environ, str(hub_root.resolve()))
+    mark_unpushed(hub_root, 120)
+    (hub_root / ".git" / history_sync.DIVERGED_NAME).write_text("", encoding="utf-8")
+    (hub_root / ".git" / marker).write_text("", encoding="utf-8")
+
+    def no_process(*_args, **_kwargs):
+        raise AssertionError("a process started")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    monkeypatch.setattr(subprocess, "Popen", no_process)
+    lines = session_notices.store_due_lines(hub_root, TODAY, None)
+    assert [line for line in lines if line.startswith("History:")] == [STOPPED]
+
+
 def test_a_failing_diverged_check_keeps_the_pending_line(hub_root, monkeypatch):
     list_store(os.environ, str(hub_root.resolve()))
     mark_unpushed(hub_root, 120)
