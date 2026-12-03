@@ -32,6 +32,17 @@ def config_dir(env: Mapping[str, str]) -> Path | None:
     return None
 
 
+def data_dir(env: Mapping[str, str]) -> Path | None:
+    """The machine's data folder: MEM_DATA, else `agent-memory` under XDG_STATE_HOME, else under ~/.local/state; None without any."""
+    if env.get("MEM_DATA"):
+        return Path(env["MEM_DATA"])
+    if env.get("XDG_STATE_HOME"):
+        return Path(env["XDG_STATE_HOME"]) / APP_DIR
+    if env.get("HOME"):
+        return Path(env["HOME"]) / ".local" / "state" / APP_DIR
+    return None
+
+
 def config_lines(env: Mapping[str, str], name: str) -> list[str]:
     """The lines of the config file `name`; empty when it is missing or unreadable."""
     base = config_dir(env)

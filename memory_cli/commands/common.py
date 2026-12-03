@@ -43,10 +43,6 @@ class UsageError(Exception):
     """The options of a command contradict each other: the dispatch prints the message as the parser's error (exit 2)."""
 
 
-def _env_value(env: Mapping[str, str], key: str) -> str:
-    return env.get(key) or ""
-
-
 NO_STORE = (
     'mem: no store is set. Run "mem init" to create the default store, or set the plugin\'s "store" option, '
     "or pass --root <folder>, or set MEM_STORE."
@@ -71,13 +67,7 @@ def resolve_root(cli_root: str | None, env: Mapping[str, str]) -> Path | None:
 
 def data_dir(env: Mapping[str, str]) -> Path | None:
     """Folder for the usage log and other state, outside the store; None when no variable locates it."""
-    if _env_value(env, "MEM_DATA"):
-        return Path(env["MEM_DATA"])
-    state = _env_value(env, "XDG_STATE_HOME")
-    if state:
-        return Path(state) / "agent-memory"
-    home = _env_value(env, "HOME")
-    return Path(home) / ".local" / "state" / "agent-memory" if home else None
+    return config.data_dir(env)
 
 
 def resolve_note(root: Path, arg: str, *, prefix: bool = True) -> Path | list[str] | None:

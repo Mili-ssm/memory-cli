@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 from memory_cli.core import config
-from memory_cli.memories import locations
 
 
 def _under(path: Path | None, root: Path) -> bool:
@@ -26,12 +25,12 @@ def test_after_monkeypatch_undo_every_location_stays_in_the_session_folder(
         assert name not in env
     assert _under(config.config_dir(env), session)
     assert _under(config.default_store_path(env), session)
-    assert _under(locations._data_dir(env), session)
+    assert _under(config.data_dir(env), session)
     assert _under(Path.home(), session)
     if real_home:
         for path in (
             config.config_dir(env),
             config.default_store_path(env),
-            locations._data_dir(env),
+            config.data_dir(env),
         ):
             assert path is not None and not _under(path, Path(real_home))

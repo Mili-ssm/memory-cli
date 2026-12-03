@@ -404,3 +404,23 @@ def test_importlib_metadata_is_allowed_only_in_its_one_module(source):
     node = ast.parse(source).body[0]
     assert _dynamic_import(node, LAZY_METADATA_MODULE) is None
     assert _dynamic_import(node, "core.jobs")
+
+
+# `XDG_STATE_HOME` is the data folder's rule, owned by `core.config.data_dir`. The other mentions are not
+# the rule: the runner sets it in a child's environment, `locations` lists the variables a session copies,
+# and `commands.admin` names it in a user-facing message.
+STATE_HOME_ALLOWED = {
+    "core/config.py",
+    "core/runner.py",
+    "memories/locations.py",
+    "commands/admin.py",
+}
+
+
+def test_the_data_folder_rule_is_written_only_in_core_config():
+    found = {
+        str(path.relative_to(PACKAGE_DIR))
+        for path in ENGINE_FILES
+        if "XDG_STATE_HOME" in path.read_text(encoding="utf-8")
+    }
+    assert found == STATE_HOME_ALLOWED, found ^ STATE_HOME_ALLOWED

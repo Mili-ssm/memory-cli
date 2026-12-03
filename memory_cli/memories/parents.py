@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core import config
 from memory_cli.memories.lifetimes import read_small_file
 from memory_cli.memories.locations import (
     LinkUnreachableError,
@@ -133,19 +134,10 @@ def find_parents(cwd: Path, env: Mapping[str, str]) -> Parents:
     return Parents(tuple(found), tuple(messages))
 
 
-def _data_dir(env: Mapping[str, str]) -> Path | None:
-    """The folder that holds the registry: the same rule as `commands.common.data_dir`, which this layer cannot import."""
-    if env.get("MEM_DATA"):
-        return Path(env["MEM_DATA"])
-    if env.get("XDG_STATE_HOME"):
-        return Path(env["XDG_STATE_HOME"]) / "agent-memory"
-    return Path(env["HOME"]) / ".local" / "state" / "agent-memory" if env.get("HOME") else None
-
-
 def _known_projects(env: Mapping[str, str]) -> dict[str, Path]:
     """project key -> folder, for the registered projects and the current one."""
     try:
-        paths = [Path(v["path"]) for v in read_registry(_data_dir(env)).values()]
+        paths = [Path(v["path"]) for v in read_registry(config.data_dir(env)).values()]
     except ValueError:
         paths = []
     current = project_root(Path.cwd(), env, GIT_TIMEOUT)

@@ -391,14 +391,6 @@ def remotes_of(project: Path, env: Mapping[str, str] | None = None) -> tuple[str
     return _remotes(project, os.environ if env is None else env) or ()
 
 
-def _data_dir(env: Mapping[str, str]) -> Path | None:
-    if env.get("MEM_DATA"):
-        return Path(env["MEM_DATA"])
-    if env.get("XDG_STATE_HOME"):
-        return Path(env["XDG_STATE_HOME"]) / "agent-memory"
-    return Path(env["HOME"]) / ".local" / "state" / "agent-memory" if env.get("HOME") else None
-
-
 def _store_links(store: Path | None) -> tuple[list[project_links.Link], list[str]] | None:
     """The links of the store; None when the store is not a folder."""
     if store is None or not store.is_dir():
@@ -425,7 +417,7 @@ def _write_flag(data: Path, project: Path, slug: str | None) -> None:
 def _set_registry_link(env: Mapping[str, str], project: Path, slug: str | None) -> None:
     """Record (or, with None, remove) `link` on the project's registry entry; best effort: a registry that
     cannot be written leaves the resolution as it is."""
-    data = _data_dir(env)
+    data = config.data_dir(env)
     if data is None:
         return
     try:
@@ -445,7 +437,7 @@ def _flagged(reg: dict[str, dict[str, str]], project: Path) -> str | None:
 def flagged_slug(project: Path, env: Mapping[str, str]) -> str | None:
     """The slug this machine's registry records for `project`; None when it records none or cannot be read."""
     try:
-        return _flagged(read_registry(_data_dir(env)), project)
+        return _flagged(read_registry(config.data_dir(env)), project)
     except ValueError:
         return None
 
@@ -550,7 +542,7 @@ def _registry_or_raise(
     env: Mapping[str, str], store: Path | None, live: Sequence[project_links.Link]
 ) -> dict[str, dict[str, str]]:
     try:
-        return read_registry(_data_dir(env))
+        return read_registry(config.data_dir(env))
     except ValueError as exc:
         if live:
             raise LinkUnreachableError(
