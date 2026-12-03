@@ -150,7 +150,7 @@ def _parent_holders() -> dict[str, tuple[str, str]]:
     """Where the nearest parent whose memories hold each handle is, as (`name (path from here)`, the path of this
     project from that parent: the `--to` of the move that brings the memory here), read once per command; nothing
     is written."""
-    project = records.project_root(Path.cwd(), os.environ) or Path.cwd()
+    project = visible.current_project(Path.cwd(), os.environ) or Path.cwd()
     return {
         handle: (
             f"{parent.name} ({_relative_to_here(parent)})",

@@ -3,12 +3,13 @@ folder, and (for the writers) the children. The read path (`mem show`) and the w
 same questions, so each case asks both."""
 
 import datetime
+import os
 from pathlib import Path
 
 import pytest
 from children_world import World as ChildrenWorld
 from memory_cli import mem
-from memory_cli.memories import records
+from memory_cli.memories import records, visible
 from support.linked import linked_project
 
 TODAY = datetime.date(2026, 12, 2)
@@ -211,3 +212,26 @@ def test_search_prints_the_lists_in_the_same_order(world, capsys):
         "-- memories (parent: org) --",
         "-- memories (global) --",
     ]
+
+
+def test_search_with_children_prints_the_children_before_global(kids, capsys, tmp_path):
+    write(tmp_path / "gmem", "global", "Kiln retries in the global folder need a cap.")
+    _, out, _ = run(capsys, "search", "--children", "--scope", "memories", "kiln retries")
+    heads = [line for line in out.splitlines() if line.startswith("--")]
+    assert heads == [
+        "-- memories (project) --",
+        "-- memories (child: app) --",
+        "-- memories (child: core) --",
+        "-- memories (child: svc) --",
+        "-- memories (global) --",
+    ]
+
+
+def test_an_unreadable_project_root_leaves_only_the_global_folder(world, monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise OSError("working folder gone")
+
+    monkeypatch.setattr(visible, "project_root", refuse)
+    assert visible.current_project(world.proj, {}) is None
+    project, global_ = visible.own_folders(world.proj, os.environ, None)
+    assert project is None and global_ is not None

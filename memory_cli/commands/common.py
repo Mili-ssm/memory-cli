@@ -33,8 +33,6 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable, Mapping, Sequence
 
-    from memory_cli.memories.parents import ParentMemories
-
 
 logger = logging.getLogger(__name__)
 
@@ -452,14 +450,10 @@ SOURCES_DIR = ".sources"
 
 
 def _memory_folders(args: argparse.Namespace) -> list[tuple[str, Path | None]]:
-    try:
-        project = records.project_root(Path.cwd(), os.environ)
-    except OSError:
-        project = None
-    return [
-        ("project", records.memory_folder(project, os.environ) if project else None),
-        ("global", records.memories_root(os.environ, _optional_store(args))),
-    ]
+    project, global_ = visible.own_folders(
+        visible.working_folder(), os.environ, _optional_store(args)
+    )
+    return [("project", project), ("global", global_)]
 
 
 def _stored_link(name: str) -> project_links.Link | None:
@@ -595,17 +589,6 @@ def _tally_line(tally: records.Tally, until: datetime.date) -> str:
 
 
 _LISTS_CACHE = "_memory_lists_cache"
-
-
-def _parent_memories(args: argparse.Namespace) -> list[ParentMemories]:
-    """The parents' memories of the project here, nearest first; the resolver's messages and the lines about
-    dropped parents are printed on the first load. `_memory_lists` memoizes them on `args`."""
-    try:
-        loaded, messages = visible.parent_lists(Path.cwd(), os.environ)
-    except OSError:  # no readable working folder
-        loaded, messages = [], ()
-    _print_parent_messages(messages)
-    return loaded
 
 
 def _print_parent_messages(messages: Sequence[str]) -> None:

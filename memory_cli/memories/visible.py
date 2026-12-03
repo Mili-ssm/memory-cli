@@ -6,6 +6,7 @@ keep the messages and refusals."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.memories.children import find_children, load_child_memories
@@ -15,24 +16,45 @@ from memory_cli.memories.parse import load_memories
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
     from memory_cli.memories.children import Child
     from memory_cli.memories.model import Memory
     from memory_cli.memories.parents import ParentMemories
 
 
+def working_folder() -> Path | None:
+    """The working folder, None when it cannot be read: the callers then see no project and no parents."""
+    try:
+        return Path.cwd()
+    except OSError:
+        return None
+
+
+def current_project(cwd: Path | None, env: Mapping[str, str]) -> Path | None:
+    """The project root at `cwd`; None outside a project or when the working folder cannot be read."""
+    if cwd is None:
+        return None
+    try:
+        return project_root(cwd, env)
+    except OSError:
+        return None
+
+
 def own_folders(
-    cwd: Path, env: Mapping[str, str], store: Path | None
+    cwd: Path | None, env: Mapping[str, str], store: Path | None
 ) -> tuple[Path | None, Path | None]:
     """The memory folders of the project at `cwd` (None outside a project) and of the global scope."""
-    project = project_root(cwd, env)
+    project = current_project(cwd, env)
     return (memory_folder(project, env) if project else None), memories_root(env, store)
 
 
-def parent_lists(cwd: Path, env: Mapping[str, str]) -> tuple[list[ParentMemories], tuple[str, ...]]:
+def parent_lists(
+    cwd: Path | None, env: Mapping[str, str]
+) -> tuple[list[ParentMemories], tuple[str, ...]]:
     """The parents' memories nearest first, labelled `parent: <folder>`, and the resolver's messages for the
     caller to print; none when the folders cannot be read."""
+    if cwd is None:
+        return [], ()
     try:
         return load_parent_memories(cwd, env)
     except OSError:
@@ -49,6 +71,34 @@ def read_lists(
     lists = [
         ("project", own),
         *((p.label, p.memories) for p in parents),
+        ("global", load_memories(global_, "global")),
+    ]
+    return lists, messages
+
+
+def search_lists(
+    cwd: Path | None,
+    env: Mapping[str, str],
+    store: Path | None,
+    *,
+    children: bool,
+    exclude: set[Path],
+) -> tuple[list[tuple[str, list[Memory]]], tuple[str, ...]]:
+    """(label, memories) in the order `mem search` prints them: the project, each parent nearest first, the
+    children when asked (`child: <name>`), then global; with the parents' messages. The parents' and children's
+    records at the resolved paths in `exclude` are left out: a project asked for by name prints once, as that one."""
+
+    def kept(found: list[Memory]) -> list[Memory]:
+        return [m for m in found if m.path.resolve() not in exclude]
+
+    project, global_ = own_folders(cwd, env, store)
+    parents, messages = parent_lists(cwd, env)
+    root = current_project(cwd, env) if children else None
+    kids = load_child_memories(find_children(root, env)) if root is not None else []
+    lists = [
+        ("project", load_memories(project, "project")),
+        *((p.label, kept(p.memories)) for p in parents),
+        *((label, kept(found)) for label, found in kids),
         ("global", load_memories(global_, "global")),
     ]
     return lists, messages
@@ -75,7 +125,7 @@ def parent_holders(cwd: Path, env: Mapping[str, str]) -> dict[str, Path]:
 
 def child_holders(cwd: Path, env: Mapping[str, str]) -> dict[str, Child]:
     """The child project whose memories hold each handle; none outside a project."""
-    project = project_root(cwd, env)
+    project = current_project(cwd, env)
     if project is None:
         return {}
     found = find_children(project, env)

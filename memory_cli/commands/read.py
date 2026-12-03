@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
 from memory_cli.core import resources
-from memory_cli.memories import children as child_projects
-from memory_cli.memories import move, records, stages
+from memory_cli.memories import move, records, stages, visible
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
 from memory_cli.notes import index as index_files
@@ -990,46 +989,22 @@ def add_project_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _child_memories(
-    args: argparse.Namespace, asked_paths: set[Path]
-) -> list[tuple[str, list[records.Memory]]]:
-    """The memories of every child of the current project, labelled `child: <name>`; none unless asked for."""
-    if not args.children:
-        return []
-    try:
-        project = records.project_root(Path.cwd(), os.environ)
-    except OSError:
-        return []
-    if project is None:
-        return []
-    loaded = child_projects.load_child_memories(child_projects.find_children(project, os.environ))
-    # a child asked for by name prints once, as that project
-    return [
-        (label, [m for m in found if m.path.resolve() not in asked_paths])
-        for label, found in loaded
-    ]
-
-
 def _search_load_memories(
     args: argparse.Namespace, others: list[tuple[str, Path]]
 ) -> tuple[list[tuple[str, list[records.Memory]]], list[tuple[str, list[records.Memory]]]]:
     """The memories of this project and the global ones, then those of the other projects asked for."""
-    own, global_ = common._memory_folders(args)
-    parent_lists = common._parent_memories(args)
-    # a parent that was asked for by name prints once, as that project, with the marks of the parent
+    # a project asked for by name prints once, as that project; a parent keeps its marks
     asked = [(f"project: {n}", common._named_memories(f)) for n, f in others]
     asked_paths = {m.path.resolve() for _, loaded in asked for m in loaded}
-    parents = [
-        (p.label, [m for m in p.memories if m.path.resolve() not in asked_paths])
-        for p in parent_lists
-    ]
-    scoped = [
-        (own[0], records.load_memories(own[1], "project")),
-        *parents,
-        *_child_memories(args, asked_paths),
-        (global_[0], records.load_memories(global_[1], "global")),
-        *asked,
-    ]
+    scoped, messages = visible.search_lists(
+        visible.working_folder(),
+        os.environ,
+        common._optional_store(args),
+        children=args.children,
+        exclude=asked_paths,
+    )
+    common._print_parent_messages(messages)
+    scoped = [*scoped, *asked]
     memories: list[tuple[str, list[records.Memory]]] = []
     other_memories: list[tuple[str, list[records.Memory]]] = []
     for scope, found in scoped:

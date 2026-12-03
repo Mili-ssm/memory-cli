@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from memory_cli import mem
 from memory_cli.memories import parents as parents_module
-from memory_cli.memories import records
+from memory_cli.memories import records, visible
 
 TODAY = datetime.date(2026, 12, 2)
 CLAIM = "Retries need idempotency keys."
@@ -190,10 +190,14 @@ def test_show_without_a_parent_holding_it_falls_to_global(world, capsys):
 def test_show_loads_each_scope_once(world, capsys, monkeypatch):
     calls = []
     real = records.load_memories
-    monkeypatch.setattr(
-        "memory_cli.memories.visible.load_memories",
-        lambda folder, scope: calls.append(folder) or real(folder, scope),
-    )
+
+    def counted(folder, scope):
+        calls.append(folder)
+        return real(folder, scope)
+
+    # each module binds its own name: patch every one that loads the memory files
+    monkeypatch.setattr(records, "load_memories", counted)
+    monkeypatch.setattr(visible, "load_memories", counted)
     run(capsys, "show", world.near.handle)  # a bare handle is tried as a memory, then shown
     assert len(calls) == len(set(calls)) == 2  # own project and global; the parents load apart
 
