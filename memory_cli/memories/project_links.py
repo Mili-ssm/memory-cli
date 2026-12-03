@@ -208,6 +208,18 @@ def find_by_name(links: Sequence[Link], text: str) -> Link | None:
     )
 
 
+def link_text(doc: dict | None, link: Link) -> str:
+    """The text of a `mem-project.yaml` holding `doc` (the other keys) and the `link:` key of `link`."""
+    mapping: dict[str, object] = {"remotes": list(link.remotes), "aliases": list(link.aliases)}
+    if link.name is not None:
+        mapping["name"] = link.name
+    if link.unlinked is not None:
+        mapping["unlinked"] = link.unlinked
+    return yaml.safe_dump(
+        {**(doc or {}), "link": mapping}, sort_keys=False, allow_unicode=True, width=10**6
+    )
+
+
 def write_link(folder: Path, link: Link) -> None:
     """Set the `link:` key of `folder/mem-project.yaml`; other keys stay. The file is rewritten through
     `safe_dump`: YAML comments are lost."""
@@ -215,15 +227,7 @@ def write_link(folder: Path, link: Link) -> None:
     doc, problem = _document(path)
     if problem:
         raise ValueError(problem)
-    mapping: dict[str, object] = {"remotes": list(link.remotes), "aliases": list(link.aliases)}
-    if link.name is not None:
-        mapping["name"] = link.name
-    if link.unlinked is not None:
-        mapping["unlinked"] = link.unlinked
-    text = yaml.safe_dump(
-        {**(doc or {}), "link": mapping}, sort_keys=False, allow_unicode=True, width=10**6
-    )
-    safe_io.replace_file(path, text.encode("utf-8"))
+    safe_io.replace_file(path, link_text(doc, link).encode("utf-8"))
 
 
 def matches_pattern(remote: str, patterns: Sequence[str]) -> bool:

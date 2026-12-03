@@ -224,7 +224,7 @@ def _tracked_names(project: Path) -> list[Path] | Literal["gitlink", "unknown"]:
     as a gitlink, "unknown" when git is missing, fails or times out."""
     folder = project / PROJECT_DIR
     try:
-        if (folder / ".git").exists():
+        if folder.is_symlink() or (folder / ".git").exists():  # a symlink is never a safe folder
             return "gitlink"
         run = subprocess.run(
             [
@@ -235,7 +235,7 @@ def _tracked_names(project: Path) -> list[Path] | Literal["gitlink", "unknown"]:
                 "-z",
                 "--recurse-submodules",
                 "--",
-                f"{PROJECT_DIR}/",
+                PROJECT_DIR,  # not `.memory/`: that misses a tracked `.memory` that is a symlink or a file
             ],
             capture_output=True,
             timeout=2,
@@ -662,7 +662,7 @@ def _link_candidate(
         return None
     if not _store_allows(store, remotes) or _is_submodule(project, env):
         return None
-    if (project / PROJECT_DIR).exists() and tracked_state(project) != "none":
+    if os.path.lexists(project / PROJECT_DIR) and tracked_state(project) != "none":
         return None
     return store, project_links.slug_from(remotes[0], project.resolve().name)
 

@@ -12,7 +12,7 @@ import yaml
 from memory_cli import mem
 from memory_cli.commands import admin
 from memory_cli.core import auto_state, jobs
-from memory_cli.memories import locations, project_move
+from memory_cli.memories import locations, project_links, project_move
 from support.linked import git
 
 REMOTE = "github.com/acme/app"
@@ -283,6 +283,10 @@ def refuse_attributes(world: World, monkeypatch) -> None:
     monkeypatch.setattr(admin.history_sync, "ensure_merge_driver", lambda store: None)
 
 
+def refuse_big_settings(world: World, monkeypatch) -> None:
+    world.local("mem-project.yaml", f"notes: {'x' * 4050}\n")  # fits alone, not with the link
+
+
 def refuse_symlink(world: World, monkeypatch) -> None:
     os.symlink(world.tmp, world.project / ".memory" / "escape")
 
@@ -296,6 +300,7 @@ REFUSALS = {
     "capture lock": (refuse_lock, "running"),
     "attributes": (refuse_attributes, "merge"),
     "symlink": (refuse_symlink, "symlink"),
+    "settings too large with the link": (refuse_big_settings, "4 kib"),
 }
 
 
@@ -310,6 +315,65 @@ def test_link_refusals_move_nothing_and_say_why_in_one_line(reason, world, capsy
     assert len(lines) == 1 and word in lines[0].lower(), err
     assert (world.project / ".memory" / "a.md").read_text(encoding="utf-8") == "a\n"
     assert not (world.store / "projects").exists()
+
+
+def test_only_known_files_move_into_the_store_and_the_rest_is_listed(world, capsys):
+    fill(world)
+    world.local(".gitignore", "*\n")
+    world.local(".gitattributes", "* -text\n")
+    world.local("syntheses/notes.txt", "x\n")
+    world.local("deep/a.md", "x\n")
+    code, out, err = run(capsys, "projects", "link")
+    assert code == 0, err
+    assert "left behind 4" in out
+    for rel in (".gitignore", ".gitattributes", "syntheses/notes.txt", "deep/a.md"):
+        assert rel in err
+        assert (world.project / ".memory" / rel).is_file()
+        assert not (world.folder / rel).exists()
+    assert (world.folder / "a.md").is_file() and (world.folder / "syntheses" / "s.md").is_file()
+
+
+def test_an_oversized_local_settings_file_is_left_behind_and_never_merged(world, capsys):
+    world.local("a.md", "a\n")
+    world.local("mem-project.yaml", f"notes: {'x' * 5000}\n")
+    code, _, err = run(capsys, "projects", "link")
+    assert code == 0, err
+    assert "mem-project.yaml" in err
+    assert "notes" not in world.link_doc()
+    assert (world.project / ".memory" / "mem-project.yaml").is_file()
+    assert project_links_read_ok(world)
+
+
+def project_links_read_ok(world: World) -> bool:
+    links, problems = project_links.read_links(world.store)
+    return bool(links) and not problems
+
+
+def test_unlink_copies_back_only_known_files(world, capsys):
+    world.local("a.md", "a\n")
+    assert run(capsys, "projects", "link")[0] == 0
+    (world.folder / ".gitattributes").write_text("* -text\n", encoding="utf-8")
+    code, out, err = run(capsys, "projects", "unlink")
+    assert code == 0, err
+    assert ".gitattributes" in err and "left behind 1" in out
+    assert not (world.project / ".memory" / ".gitattributes").exists()
+    assert (world.project / ".memory" / "a.md").is_file()
+
+
+def test_a_tracked_memory_that_is_a_symlink_refuses_the_link(world, capsys):
+    (world.project / "elsewhere").mkdir()
+    (world.project / ".memory").symlink_to("elsewhere")
+    git(world.project, "add", ".memory")
+    code, _, err = run(capsys, "projects", "link")
+    assert code != 0 and "symlink" in err
+    assert not (world.project / "elsewhere" / "a.md").exists()
+    assert not (world.store / "projects").exists()
+
+
+def test_a_tracked_memory_that_is_a_file_is_tracked_state_unknown(world):
+    (world.project / ".memory").write_text("x\n", encoding="utf-8")
+    git(world.project, "add", "-f", ".memory")
+    assert locations.tracked_state(world.project) == "unknown"
 
 
 def test_a_store_with_history_gets_its_attributes_before_the_link(world, capsys):

@@ -660,13 +660,18 @@ def _linked_record(
 def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
     print(
         f"{verb} {len(report.moved)}, identical {len(report.skipped)}, "
-        f"renamed {len(report.renamed)}, left behind {len(report.left)}"
+        f"renamed {len(report.renamed)}, left behind {len(report.left) + len(report.ignored)}"
     )
     for before, after in report.renamed:
         print(f"renamed\t{before}\t{after}")
     for rel in report.left:
         print(
             f"mem: left behind: {rel} differs from the store's, which was kept; yours stays in .memory/.",
+            file=sys.stderr,
+        )
+    for rel in report.ignored:
+        print(
+            f"mem: left behind: {rel} is not a file a project folder holds; yours stays in .memory/.",
             file=sys.stderr,
         )
     for merge in report.merged:
@@ -692,6 +697,7 @@ def _projects_link(args: argparse.Namespace, data: Path) -> int:
     _merge_driver_ready(store)
     link, was_linked = _linked_record(args, project, store, _repository_remotes(project))
     project_move.refuse_unsafe(link.folder)
+    project_move.preflight(local, link.folder, link)
     link.folder.mkdir(parents=True, exist_ok=True)
     try:
         report = project_move.into_store(local, link.folder)

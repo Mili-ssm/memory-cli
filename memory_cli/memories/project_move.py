@@ -7,6 +7,9 @@ every file in at least one place and a second run finishes. Equal files are skip
 keeps the target's version and the source stays, listed as left behind. `mem-project.yaml` is merged instead: the
 target's keys win, a key only the source has is added, and the repository's `link:` is never copied (a repository
 cannot name a link, D5); the report names what was kept, added and dropped, because the source file is then removed.
+Only the files `_allowed` names move; any other file stays at the source and is listed (`ignored`). A
+`mem-project.yaml` over 4 KiB, a symlink or invalid is left behind, never merged; `preflight` refuses a merge the
+store could not hold before anything moves.
 A move that fails part way raises `MoveInterruptedError` naming the file; a temporary file of a killed run is removed
 when the next move starts."""
 
@@ -22,7 +25,8 @@ import yaml
 
 from memory_cli.core import safe_io
 from memory_cli.core.yaml_load import safe_load
-from memory_cli.memories.lifetimes import PROJECT_FILE
+from memory_cli.memories import project_links
+from memory_cli.memories.lifetimes import MAX_BYTES, PROJECT_FILE, read_small_file
 from memory_cli.memories.locations import project_dir
 
 TEMP_SUFFIX = ".mem-move.tmp"
@@ -61,6 +65,9 @@ class MoveReport:
         default_factory=list
     )  # differing, kept at the target, still at the source
     merged: list[SettingsMerge] = field(default_factory=list)
+    ignored: list[str] = field(
+        default_factory=list
+    )  # not a file the store takes (see `_allowed`): never copied, still at the source
 
 
 def local_folder(project: Path) -> Path:
@@ -127,10 +134,21 @@ def _copy_verified(source: Path, target: Path) -> None:
         temp.unlink(missing_ok=True)
 
 
+def _allowed(rel: Path) -> bool:
+    """The files a project folder holds: top-level memories, the settings, the workspace file, the syntheses and
+    the per-machine curation log. Anything else from a repository (a `.gitignore`, a `.gitattributes`) would
+    change how git treats the store folder."""
+    parts = rel.parts
+    if len(parts) == 1:
+        return rel.suffix == ".md" or rel.name in {PROJECT_FILE, "workspace.toml", ".curation-log"}
+    return parts[0] == "syntheses" and rel.suffix == ".md"
+
+
 def _mapping(path: Path) -> dict | None:
-    """The YAML mapping of `path`; None when it is missing, unreadable or not a mapping."""
+    """The YAML mapping of `path`; None when it is missing, unreadable, oversized, a symlink or not a mapping."""
     try:
-        doc = safe_load(path.read_text(encoding="utf-8"))
+        text, problem = read_small_file(path)
+        doc = safe_load(text) if text is not None and problem is None else None
     except Exception:  # ruff: ignore[blind-except] - any parser or read failure means "not usable", never a crash
         return None
     return doc if isinstance(doc, dict) else None
@@ -197,6 +215,9 @@ def _clash(source: Path, target_root: Path, rel: Path, report: MoveReport) -> bo
 def _place(source_root: Path, target_root: Path, rel: Path, report: MoveReport) -> bool:
     """Put one file at the target; True when the source may go."""
     source, key = source_root / rel, PurePosixPath(rel).as_posix()
+    if not _allowed(rel):
+        report.ignored.append(key)
+        return False
     if rel.as_posix() == PROJECT_FILE:
         return _merge_project_file(source, target_root / rel, report, key)
     if (target_root / rel).exists():
@@ -283,3 +304,20 @@ def leftovers(project: Path) -> int:
         for p in local.rglob("*")
         if p.is_file() and not p.is_symlink() and not p.name.endswith(TEMP_SUFFIX)
     )
+
+
+def preflight(local: Path, folder: Path, link: project_links.Link) -> None:
+    """Raise `ValueError` (one line) when moving `local` into `folder` would leave a `mem-project.yaml` the store
+    cannot hold: the merged settings with `link` must serialize to at most 4 KiB and the file in the store must
+    be readable. Nothing is changed. A local file that cannot be merged is left behind by the move, not here."""
+    old = _mapping(folder / PROJECT_FILE) if (folder / PROJECT_FILE).exists() else {}
+    if old is None:
+        raise ValueError(f"{folder / PROJECT_FILE} cannot be read, so nothing was moved.")
+    new = _mapping(local / PROJECT_FILE) if (local / PROJECT_FILE).exists() else None
+    added = {k: v for k, v in (new or {}).items() if k != _LINK_KEY and k not in old}
+    text = project_links.link_text({**old, **added}, link)
+    if len(text.encode("utf-8")) > MAX_BYTES:
+        raise ValueError(
+            f"the settings of the project would be larger than {MAX_BYTES // 1024} KiB with its link, "
+            "so nothing was moved; shorten .memory/mem-project.yaml."
+        )

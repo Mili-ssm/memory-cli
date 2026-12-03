@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 from memory_cli.core import safe_io
-from memory_cli.memories import project_move
+from memory_cli.memories import project_links, project_move
 
 
 def put(root: Path, rel: str, text: str) -> Path:
@@ -236,3 +236,32 @@ def test_back_skips_equal_files_renames_memories_and_keeps_local_files(sides):
 
 def test_local_folder_is_the_project_dot_memory(tmp_path):
     assert project_move.local_folder(tmp_path) == tmp_path / ".memory"
+
+
+def test_a_file_outside_the_known_names_is_ignored_in_both_directions(sides):
+    local, folder = sides
+    put(local, ".gitignore", "*\n")
+    put(local, "syntheses/x.txt", "x")
+    put(local, "a.md", "A")
+    report = project_move.into_store(local, folder)
+    assert sorted(report.ignored) == [".gitignore", "syntheses/x.txt"]
+    assert tree(folder) == {"a.md": "A"} and (local / ".gitignore").is_file()
+    put(folder, ".gitattributes", "* -text\n")
+    report = project_move.back(folder, local)
+    assert report.ignored == [".gitattributes"] and not (local / ".gitattributes").exists()
+
+
+def test_an_oversized_local_settings_file_is_left_and_not_merged(sides):
+    local, folder = sides
+    put(local, "mem-project.yaml", "notes: " + "x" * 5000 + "\n")
+    report = project_move.into_store(local, folder)
+    assert report.left == ["mem-project.yaml"] and not (folder / "mem-project.yaml").exists()
+
+
+def test_preflight_refuses_settings_that_cannot_hold_the_link(sides):
+    local, folder = sides
+    put(local, "mem-project.yaml", "notes: " + "x" * 4050 + "\n")
+    link = project_links.Link("p", folder, ("h.io/o/r",), (), None)
+    with pytest.raises(ValueError, match="4 KiB"):
+        project_move.preflight(local, folder, link)
+    assert tree(folder) == {}
