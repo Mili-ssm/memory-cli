@@ -15,6 +15,7 @@ when the next move starts."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import tempfile
@@ -329,6 +330,26 @@ def leftovers(project: Path) -> int:
     )
 
 
+def _check_settings_size(settings: dict, link: project_links.Link) -> None:
+    """Raise `ValueError` naming the real cause when the settings with the link serialize to too much: the settings
+    themselves, or the remotes and aliases of the link."""
+    limit = MAX_BYTES - HEADROOM
+    if len(project_links.link_text(settings, link).encode("utf-8")) <= limit:
+        return
+    room = f"{MAX_BYTES // 1024} KiB minus {HEADROOM} bytes of room to grow"
+    bare = project_links.link_text(settings, dataclasses.replace(link, remotes=(), aliases=()))
+    if len(bare.encode("utf-8")) > limit:
+        raise ValueError(
+            f"the settings of the project would be larger than {room}, so nothing was moved; "
+            "shorten its mem-project.yaml."
+        )
+    raise ValueError(
+        f"the link of this project is too large for its settings file ({room}): it has "
+        f"{len(link.remotes)} remotes and {len(link.aliases)} aliases, so nothing was moved; "
+        "link with --name <slug> and fewer remotes (remove the remotes of the repository that are not needed)."
+    )
+
+
 def preflight(local: Path, folder: Path, link: project_links.Link) -> None:
     """Raise `ValueError` (one line) when moving `local` into `folder` would leave a `mem-project.yaml` the store
     cannot hold: the merged settings with `link` must serialize to at most 4 KiB and the file in the store must
@@ -338,13 +359,7 @@ def preflight(local: Path, folder: Path, link: project_links.Link) -> None:
         raise ValueError(f"{folder / PROJECT_FILE} cannot be read, so nothing was moved.")
     new = _mapping(local / PROJECT_FILE) if (local / PROJECT_FILE).exists() else None
     added = {k: v for k, v in (new or {}).items() if k in KNOWN_KEYS and k not in old}
-    text = project_links.link_text({**old, **added}, link)
-    if len(text.encode("utf-8")) > MAX_BYTES - HEADROOM:
-        raise ValueError(
-            f"the settings of the project would be larger than {MAX_BYTES // 1024} KiB minus "
-            f"{HEADROOM} bytes of room to grow with its link, so nothing was moved; "
-            "shorten .memory/mem-project.yaml."
-        )
+    _check_settings_size({**old, **added}, link)
     if local.is_dir():
         for rel in _files(local):
             if any(len(part.encode("utf-8")) > MAX_NAME_BYTES for part in rel.parts):

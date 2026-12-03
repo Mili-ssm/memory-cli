@@ -527,18 +527,22 @@ def in_linked_folder(args: argparse.Namespace, folder: Path) -> bool:
     return store is not None and folder.parent == store / project_links.PROJECTS_DIR
 
 
-def shown_path(path: Path) -> Path | str:
-    """`projects/<slug>/<file>` for a file in a linked folder of the store, else `path`: a message names the
-    store's own layout, not this machine's absolute path."""
+def shown_path(path: Path) -> str:
+    """A path for a message a model reads: relative to the project root, `projects/<slug>/<file>` for a file in a
+    linked folder of the store, `~/...` under the home, else the path itself; the owner's home is never spelled out."""
+    resolved = path.resolve()
+    try:
+        project = records.project_root(Path.cwd(), os.environ)
+    except OSError:
+        project = None
     store = config.resolve_store(None, os.environ)
-    if store is not None:
-        try:
-            relative = path.relative_to(store)
-        except ValueError:
-            return path
-        if relative.parts and relative.parts[0] == project_links.PROJECTS_DIR:
-            return relative.as_posix()
-    return path
+    for base, prefix in ((project, ""), (store, ""), (Path.home(), "~/")):
+        if base is not None and resolved.is_relative_to(base.resolve()):
+            relative = resolved.relative_to(base.resolve()).as_posix()
+            if base is store and relative.split("/")[0] != project_links.PROJECTS_DIR:
+                continue
+            return prefix + relative
+    return str(path)
 
 
 def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_settings.Lifetimes:
@@ -803,3 +807,9 @@ def _fill_attempts(env: Mapping[str, str]) -> dict:
         jobs.read_json(data / "corroborate" / "fill-attempts.json").get("lessons") if data else None
     )
     return lessons if isinstance(lessons, dict) else {}
+
+
+def shown_error(error: str) -> str:
+    """The message of a `Memory.error` (`ClassName: message`) without the class name."""
+    head, sep, rest = error.partition(": ")
+    return rest if sep and head.isidentifier() else error

@@ -703,7 +703,10 @@ def _show_memory_handle(args: argparse.Namespace, arg: str) -> _ShowPart:
         return _ShowPart([f"== {arg}\n(not found)"], [], ok=False)
     label, found = located
     if found.error is not None:
-        print(f"mem: skipped {found.path}: {found.error}", file=sys.stderr)
+        print(
+            f"mem: skipped {common.shown_path(found.path)}: {common.shown_error(found.error)}",
+            file=sys.stderr,
+        )
         return _ShowPart([], [], ok=False)
     block = _memory_block(found, args.section, label if label.startswith("parent:") else None)
     # another project's handle is not logged, as in search: it could name a different memory here
@@ -1028,7 +1031,10 @@ def _search_load_memories(
     for scope, found in scoped:
         for m in found:
             if m.error is not None:
-                print(f"mem: skipped {m.path}: {m.error}", file=sys.stderr)
+                print(
+                    f"mem: skipped {common.shown_path(m.path)}: {common.shown_error(m.error)}",
+                    file=sys.stderr,
+                )
         kept = [m for m in found if not records.quarantined(m)]
         (other_memories if scope.startswith("project:") else memories).append((scope, kept))
     return memories, other_memories

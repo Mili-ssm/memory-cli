@@ -450,13 +450,13 @@ def _named(
 ) -> project_links.Link:
     if found is None:
         raise LinkUnreachableError(
-            f"this project is linked to {slug} ({why}) but the store {store} cannot be found"
+            f"this project is linked to {slug} ({why}) but the store cannot be found"
         )
     link = next((x for x in found[0] if x.slug == slug), None)
     if link is None:
         detail = f" ({'; '.join(found[1])})" if found[1] else ""
         raise LinkUnreachableError(
-            f"this project is linked to {slug} ({why}) but the store {store} holds no folder for it{detail}"
+            f"this project is linked to {slug} ({why}) but the store holds no folder for it{detail}"
         )
     return link
 
@@ -550,7 +550,7 @@ def _registry_or_raise(
     except ValueError as exc:
         if live:
             raise LinkUnreachableError(
-                f"the store {store} holds linked projects but the registry cannot be read: {exc}"
+                f"the store holds linked projects but the registry cannot be read: {exc}"
             ) from exc
         return {}
 
@@ -597,7 +597,7 @@ def linked(
     remotes = git_remotes(project, env) if wanted or flagged or live else ()
     if remotes is None and (live or flagged):
         raise LinkUnreachableError(
-            f"the store {store} holds linked projects but could not read this repository's remotes"
+            "the store holds linked projects but could not read this repository's remotes"
         )
     decided, link = _by_project_id(wanted, remotes, store, found)
     if decided:

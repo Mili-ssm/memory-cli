@@ -556,7 +556,7 @@ def test_link_to_a_read_only_store_is_refused_before_moving_anything(world, caps
         (world.store / "projects").chmod(0o700)
     assert code != 0 and not out
     lines = err.strip().splitlines()
-    assert len(lines) == 1 and str(world.store) in lines[0] and "not writable" in lines[0]
+    assert len(lines) == 1 and str(world.store) not in lines[0] and "not writable" in lines[0]
     assert (world.project / ".memory" / "a.md").is_file()
 
 
@@ -633,3 +633,27 @@ def test_session_start_names_the_files_left_behind_by_a_linked_project(world, ca
     assert "2 files are left behind" in out and "mem projects link" in out
     shutil.rmtree(world.project / ".memory")
     assert "left behind" not in run(capsys, "session-index")[1]
+
+
+def test_a_link_too_large_because_of_its_remotes_names_the_remotes(world, capsys):
+    for i in range(80):
+        git(
+            world.project,
+            "remote",
+            "add",
+            f"r{i}",
+            f"https://github.com/acme/a-remote-with-a-rather-long-repository-name-number-{i}.git",
+        )
+    locations.forget_resolution()
+    code, _, err = run(capsys, "projects", "link")
+    assert code == 2
+    assert "81 remotes" in err and "--name" in err and "mem-project.yaml" not in err
+    assert str(world.store) not in err
+
+
+def test_a_store_that_cannot_be_used_is_named_without_its_path(
+    world, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEM_STORE", str(tmp_path / "nowhere"))
+    code, _, err = run(capsys, "projects", "link")
+    assert code == 2 and str(tmp_path) not in err and "the store" in err

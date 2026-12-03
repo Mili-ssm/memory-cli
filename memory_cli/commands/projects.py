@@ -218,9 +218,13 @@ def _store_for_projects(root: str | None) -> Path:
         )
     store = common.resolve_root(root, os.environ)
     if store is None or not store.is_dir():
-        raise _RefusedError(f"the store {store or '(none set)'} does not exist; run mem init.")
+        raise _RefusedError(
+            "no store is set; run mem init."
+            if store is None
+            else "the store does not exist; run mem init."
+        )
     if not records.store_is_writable(store):
-        raise _RefusedError(f"the store {store} is not writable: it has no mem-store.yaml.")
+        raise _RefusedError("the store is not writable: it has no mem-store.yaml.")
     _prove_writable(store)
     return store
 
@@ -234,7 +238,7 @@ def _prove_writable(store: Path) -> None:
             with tempfile.TemporaryFile(dir=folder):
                 pass
         except OSError as exc:
-            raise _RefusedError(f"the store {store} is not writable: {exc.strerror}.") from exc
+            raise _RefusedError(f"the store is not writable: {exc.strerror}.") from exc
 
 
 def _current_project() -> Path:
@@ -290,7 +294,7 @@ def _merge_driver_ready(store: Path) -> None:
         history_sync.ensure_merge_driver(store)
     if not history_sync.covers_projects(store):
         raise _RefusedError(
-            f"the merge attributes of the store {store} do not cover projects/; "
+            "the merge attributes of the store do not cover projects/; "
             "run mem history sync, then try again."
         )
 
