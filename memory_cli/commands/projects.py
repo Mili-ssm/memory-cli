@@ -19,7 +19,7 @@ from memory_cli.commands import common
 from memory_cli.core import auto_state, jobs
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
-from memory_cli.memories import locations, project_links, project_move, records
+from memory_cli.memories import children, locations, project_links, project_move, records, stages
 
 if TYPE_CHECKING:
     import argparse
@@ -33,6 +33,10 @@ def parser_add(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
     projects_sub = projects_parser.add_subparsers(dest="projects_command", required=True)
     projects_sub.add_parser(
         "list", help="one line per project: name, live memories, path, link and remotes"
+    )
+    projects_sub.add_parser(
+        "children",
+        help="the registered projects inside this one that have memories: path, stages, link, newest file",
     )
     projects_add = projects_sub.add_parser("add", help="register a project by hand")
     projects_add.add_argument("path")
@@ -133,6 +137,54 @@ def _projects_list(args: argparse.Namespace, data: Path) -> int:
             cells = _link_cells(link, named=False)
             print("\t".join([link.slug, "no folder on this machine", "-", *cells]))
     _print_clashes(links)
+    return 0
+
+
+STAGES = ("live", "cold", "forgotten")
+
+
+def _child_row(
+    args: argparse.Namespace, project: Path, child: children.Child, today: datetime.date
+) -> tuple[list[str], dict[str, int]]:
+    """The tab-separated cells of one child and its stage counts. The date is the newest file's modification time."""
+    cells = [child.name, child.relative(project)]
+    link = f"linked {child.slug}" if child.slug else "local"
+    if child.folder is None:
+        return [*cells, f"unreachable: {child.problem}", link, "-"], {}
+    memories = records.load_memories(child.folder, "project")
+    lifetimes = common.lifetimes_for(args, "project", quiet=True, folder=child.folder)
+    counts: dict[str, int] = dict.fromkeys(STAGES, 0)
+    for m in memories:
+        found = stages.stage(m, today, lifetimes)
+        if found is not None:
+            counts[found] += 1
+    newest = max((m.path.stat().st_mtime for m in memories), default=None)
+    modified = (
+        f"modified {datetime.datetime.fromtimestamp(newest, datetime.UTC).date()}"
+        if newest is not None
+        else "modified -"
+    )
+    return [*cells, _stage_cell(counts), link, modified], counts
+
+
+def _stage_cell(counts: dict[str, int]) -> str:
+    return ", ".join(f"{stage} {counts[stage]}" for stage in STAGES)
+
+
+def _projects_children(args: argparse.Namespace, _data: Path) -> int:
+    project = _current_project().resolve()
+    found = children.find_children(project, os.environ)
+    if not found:
+        print("no child projects")
+        return 0
+    today = datetime.date.today()
+    totals: dict[str, int] = dict.fromkeys(STAGES, 0)
+    for child in found:
+        cells, counts = _child_row(args, project, child, today)
+        print("\t".join(cells))
+        for stage, n in counts.items():
+            totals[stage] += n
+    print(f"total\t{len(found)} children\t{_stage_cell(totals)}")
     return 0
 
 
@@ -480,6 +532,7 @@ def _projects_unlink(args: argparse.Namespace, data: Path) -> int:
 
 _PROJECTS_HANDLERS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
     "list": _projects_list,
+    "children": _projects_children,
     "add": _projects_add,
     "link": _projects_link,
     "unlink": _projects_unlink,

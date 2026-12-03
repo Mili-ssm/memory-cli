@@ -252,12 +252,17 @@
  "help projects": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem projects [-h] {list,add,remove,link,unlink} ...\n\npositional arguments:\n  {list,add,remove,link,unlink}\n    list                one line per project: name, live memories, path, link\n                        and remotes\n    add                 register a project by hand\n    remove              forget a project; its files are not touched\n    link                move this project's .memory/ into the store and link\n                        it there by its remotes\n    unlink              copy a linked project's memories back to .memory/ and\n                        mark the link unlinked\n\noptions:\n  -h, --help            show this help message and exit\n"
+  "stdout": "usage: mem projects [-h] {list,children,add,remove,link,unlink} ...\n\npositional arguments:\n  {list,children,add,remove,link,unlink}\n    list                one line per project: name, live memories, path, link\n                        and remotes\n    children            the registered projects inside this one that have\n                        memories: path, stages, link, newest file\n    add                 register a project by hand\n    remove              forget a project; its files are not touched\n    link                move this project's .memory/ into the store and link\n                        it there by its remotes\n    unlink              copy a linked project's memories back to .memory/ and\n                        mark the link unlinked\n\noptions:\n  -h, --help            show this help message and exit\n"
  },
  "help projects add": {
   "code": 0,
   "stderr": "",
   "stdout": "usage: mem projects add [-h] [--name NAME] path\n\npositional arguments:\n  path\n\noptions:\n  -h, --help   show this help message and exit\n  --name NAME\n"
+ },
+ "help projects children": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem projects children [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
  "help projects link": {
   "code": 0,
