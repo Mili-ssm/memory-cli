@@ -19,7 +19,7 @@ EXIT_REFUSED = 2  # mem's exit code for a refused or invalid command
 EXIT_FORBIDDEN_TERM = 4  # mem's exit code when a global text holds a forbidden term
 HUB_PAIRS = 6  # pairs among the four notes of the hub block
 SUMMARY = (
-    "{c} cold and {f} forgotten by date: mem memories --dead{s} lists them, "
+    "{c} cold and {f} forgotten by date: mem memories --dead{s} shows them with their stage, "
     "mem observe <handle> renews one\n"
 )
 ALIVE_MEMORIES = 2  # memories still listed once the dead ones are filtered out
@@ -1462,9 +1462,18 @@ def test_summary_names_the_invocation_that_lists_the_counted_set(
     for folder, tag in ((project, "p"), (gfolder, "g")):
         put(folder, f"{tag}c", "Cold thing here " + tag, extra=f"valid_until: '{days_ago(5)}'\n")
         put(folder, f"{tag}g", "Gone thing here " + tag, extra=f"valid_until: '{days_ago(90)}'\n")
+        put(folder, f"{tag}l", "Live thing here " + tag, extra=f"valid_until: '{days_ago(-5)}'\n")
     line = run(capsys, "curate", *curate_args)[1].splitlines()[0]
     assert line.startswith(f"{len(expected) // 2} cold and {len(expected) // 2} forgotten")
-    command = line.split(": ")[1].split(" lists")[0].split()
+    command = line.split(": ")[1].split(" shows")[0].split()
     assert command[0] == "mem"
     listed = run(capsys, *command[1:])[1]
-    assert {part.split("\n")[0] for part in listed.split("### m:")[1:]} == expected
+    assert (
+        "Live thing here" in listed
+    )  # the listing also holds live memories: only the staged ones count
+    ended = {
+        part.split("\n")[0]
+        for part in listed.split("### m:")[1:]
+        if " · cold, ended " in part or " · forgotten" in part
+    }
+    assert ended == expected

@@ -1112,7 +1112,8 @@ def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str
         else:
             printed += [(f"m:{m.handle}", _scope_kind(scope)) for m in hits]
     if forgotten and ctx.args.detail != "paths":
-        print(f"{forgotten} forgotten memories match: add --all-memories")
+        noun = "memory matches" if forgotten == 1 else "memories match"
+        print(f"{forgotten} forgotten {noun}: add --all-memories")
     return printed, from_others
 
 

@@ -106,7 +106,7 @@ memories):
 - A setting decides a date only when one is written. Changing it never recalculates a stored date: that date holds until a
   renewal or a manual date replaces it.
 - A file of more than 4 KiB, one that is not a regular file or valid YAML, an unknown key, or a value out of range (a bool, a float,
-  a string other than `none`, or `none` for `unconfirmed` or `lapsed`) is skipped: the next file down decides, and `mem lifetimes`
+  a string other than `none`, or `none` for `unconfirmed` or `lapsed`) is skipped: only that key falls through to the next file, and `mem lifetimes`
   lists the problem. A write is never blocked. `mem lifetimes` also warns when `forget_after` is below `lapsed`.
 
 ### Manual dates
@@ -136,13 +136,13 @@ changes stage, so a settings change moves it at once.
 
 | Stage | Memory | Search | Session start | `mem memories --dead` | `mem curate` |
 |---|---|---|---|---|---|
-| live | active; no end date, or not past | listed first | loaded | not listed | handled as before |
+| live | active; no end date, or not past | listed first | loaded | listed (the flag adds the dead ones) | handled as before |
 | cold | active; ended at most `forget_after` days ago | listed after the live matches, within the limit, as `cold, ended <date>` | not loaded | listed with its stage | counted in one summary line |
-| forgotten by date | active; ended more than `forget_after` days ago | hidden; one line `N forgotten memories match: add --all-memories` | not loaded | listed with its stage | counted in the same summary line |
+| forgotten by date | active; ended more than `forget_after` days ago | hidden; one line `N forgotten memories match: add --all-memories` (`1 forgotten memory matches: add --all-memories` for one) | not loaded | listed with its stage | counted in the same summary line |
 
 - `mem search --all-memories` also matches cold and forgotten memories (and refuted and superseded ones).
-- `mem curate` prints one line (`N cold and M forgotten by date: ...`) instead of one item per ended memory, and they no longer make
-  curation due. A memory forgotten by an explicit act (`mem forget`, status `forgotten`) stays silent in search, as before.
+- `mem curate` prints one line (`1 cold and 2 forgotten by date: mem memories --dead --all shows them with their stage, mem observe <handle> renews one`; the `--all` suffix follows the scope of the run) instead of one item per ended memory, and they no longer make
+  curation due. A memory forgotten by an explicit act (`mem forget`, status `forgotten`) is hidden too, is not counted in the search line or the curate line, and shows only with `--all-memories` or `--dead`.
 - Bring one back with `mem observe m:<handle>` or `mem confirm m:<handle>`, which renew the end date. When the date is manual,
   those commands change nothing and say so: set a new one with `--for` or `--until`.
 - Nothing is deleted and no status is set to `forgotten` automatically; `mem forget` and `mem restore` stay explicit acts.

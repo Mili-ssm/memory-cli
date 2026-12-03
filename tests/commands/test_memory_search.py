@@ -337,7 +337,7 @@ def test_one_forgotten_match_keeps_the_no_matches_exit(hub_root, project, capsys
         capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories"
     )
     assert code == 0 and "no matches" in err
-    assert out == "1 forgotten memories match: add --all-memories\n"
+    assert out == "1 forgotten memory matches: add --all-memories\n"
 
 
 def test_unconfirmed_global_record_stays_hidden_and_uncounted(hub_root, project, gfolder, capsys):
@@ -358,7 +358,7 @@ def test_the_settings_decide_the_stage_without_a_file_change(
     args = ("--root", str(hub_root), "search", "attention", "--scope", "memories")
     assert ", cold, ended " in run(capsys, *args)[1]
     project.joinpath("mem-project.yaml").write_text("lifetimes: {forget_after: 10}\n")
-    assert run(capsys, *args)[1] == "1 forgotten memories match: add --all-memories\n"
+    assert run(capsys, *args)[1] == "1 forgotten memory matches: add --all-memories\n"
 
 
 def test_a_global_memory_ignores_the_project_settings(hub_root, project, gfolder, capsys):
