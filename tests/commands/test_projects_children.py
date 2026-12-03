@@ -26,7 +26,7 @@ def test_children_are_listed_by_path_with_stages_link_and_date(world, capsys):
         "app\tapp\tlive 2, cold 1, forgotten 1\tlocal\tmodified 2026-12-01",
         "core\tapp/libs/core\tlive 1, cold 0, forgotten 0\tlocal\tmodified 2026-12-01",
         "svc\tsvc\tlive 1, cold 0, forgotten 0\tlinked svc\tmodified 2026-12-01",
-        "total\t3 children\tlive 4, cold 1, forgotten 1",
+        "total\t3 children\t6 memories (live 4, cold 1, forgotten 1)",
     ]
 
 
@@ -44,5 +44,21 @@ def test_a_child_whose_link_cannot_be_reached_is_listed_as_unreachable(
     code, rows, _ = run(capsys, "projects", "children")
     assert code == 0
     assert rows[2].startswith("ghost\tghost\tunreachable: ")
-    assert rows[-1] == "total\t4 children\tlive 4, cold 1, forgotten 1"
+    assert rows[-1] == "total\t4 children\t6 memories (live 4, cold 1, forgotten 1)"
+    locations.forget_resolution()
+
+
+def test_the_session_start_and_the_children_list_count_the_same_memories(
+    tmp_path, monkeypatch, capsys
+):
+    world = World(tmp_path, ghost=True)  # a linked child and one whose link cannot be reached
+    world.activate(monkeypatch)
+    _, rows, _ = run(capsys, "projects", "children")
+    assert rows[-1] == "total\t4 children\t6 memories (live 4, cold 1, forgotten 1)"
+    assert mem.main(["session-index"]) == 0
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("Child projects:"))
+    assert line == (
+        "Child projects: app (4 memories), core (1 memory), svc (1 memory); "
+        "mem search --children <query> reads them."
+    )
     locations.forget_resolution()

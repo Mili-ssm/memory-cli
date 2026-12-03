@@ -96,7 +96,7 @@ def test_up_to_five_children_are_listed_with_their_counts(home, capsys, monkeypa
     (project / "no-memory").mkdir()
     register(*kids, project / "no-memory")
     assert lines_about(start(capsys, project, monkeypatch), *CHILDREN) == [
-        "Child projects: a-web (1 memories), b-api (2 memories); mem search --children <query> reads them."
+        "Child projects: a-web (1 memory), b-api (2 memories); mem search --children <query> reads them."
     ]
 
 

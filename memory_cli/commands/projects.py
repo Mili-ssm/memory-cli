@@ -184,7 +184,8 @@ def _projects_children(args: argparse.Namespace, _data: Path) -> int:
         print("\t".join(cells))
         for stage, n in counts.items():
             totals[stage] += n
-    print(f"total\t{len(found)} children\t{_stage_cell(totals)}")
+    memories = children.memories_label(sum(n for _, n in children.reachable_counts(found)))
+    print(f"total\t{len(found)} children\t{memories} ({_stage_cell(totals)})")
     return 0
 
 

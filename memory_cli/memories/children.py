@@ -96,8 +96,20 @@ def load_child_memories(children: list[Child]) -> list[tuple[str, list[Memory]]]
     return loaded
 
 
+def memories_label(count: int) -> str:
+    """`1 memory`, `2 memories`."""
+    return f"{count} memory" if count == 1 else f"{count} memories"
+
+
+def reachable_counts(found: list[Child]) -> list[tuple[Child, int]]:
+    """Each child whose memory folder can be reached with its memory count: the one count the session start and
+    `mem projects children` share."""
+    return [(c, live_file_count(c.folder)) for c in found if c.folder is not None]
+
+
 def live_file_count(folder: Path) -> int:
-    """The `*.md` files of a memory folder, counted by name only: the session start text stays fast."""
+    """The memories of a folder: its top-level `*.md` files that are not dot files, counted by name only so the
+    session start text stays fast (a cold or forgotten memory counts too)."""
     try:
         with os.scandir(folder) as entries:
             return sum(1 for e in entries if e.name.endswith(".md") and not e.name.startswith("."))

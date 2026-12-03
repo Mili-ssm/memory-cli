@@ -20,21 +20,20 @@ def parents_line(cwd: Path, env: Mapping[str, str]) -> str | None:
         return None
     names = (label.removeprefix("parent: ") for label in parents.parent_labels(found))
     counts = (children.live_file_count(locations.memory_folder(p, env)) for p in found)
-    listed = ", ".join(f"{n} ({c} memories)" for n, c in zip(names, counts, strict=True))
+    listed = ", ".join(
+        f"{n} ({children.memories_label(c)})" for n, c in zip(names, counts, strict=True)
+    )
     return f"Parent projects: {listed}; mem search includes them."
 
 
 def children_line(project: Path, env: Mapping[str, str]) -> str | None:
-    reachable = [c for c in children.find_children(project, env) if c.folder is not None]
+    reachable = children.reachable_counts(children.find_children(project, env))
     if not reachable:
         return None
-    counts = [children.live_file_count(c.folder) for c in reachable if c.folder is not None]
     if len(reachable) <= CHILDREN_LISTED:
-        listed = ", ".join(
-            f"{c.name} ({n} memories)" for c, n in zip(reachable, counts, strict=True)
-        )
+        listed = ", ".join(f"{c.name} ({children.memories_label(n)})" for c, n in reachable)
         return f"Child projects: {listed}; mem search --children <query> reads them."
     return (
-        f"{len(reachable)} child projects with {sum(counts)} memories in all; "
+        f"{len(reachable)} child projects with {children.memories_label(sum(n for _, n in reachable))} in all; "
         "mem projects children lists them."
     )
