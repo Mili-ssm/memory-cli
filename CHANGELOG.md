@@ -15,6 +15,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--until YYYY-MM-DD` on `mem remember` (same as `--valid-until`), and `--for <N>d | none | default` on `mem remember`, `mem observe` and `mem confirm`. `mem remember` refuses `--until` and `--for` (as it did `--valid-until`) on an unconfirmed record from a transcript. A date set by hand carries `valid_until_set: manual`, and no automatic rule or merge between machines overwrites it; `--for default` takes the date from the settings and removes the mark.
 - Stages computed when a memory is read, never written: live, cold (ended at most `forget_after` days ago) and forgotten by date. `mem memories --dead` names the stage.
 
+- Session start names the parent projects of the project (`Parent projects: <name> (<N> memories); mem search includes them.`) and its child projects (up to 5 by name, else a count), and registers the project so its parents find it; `parents = false` still turns the parents off.
+- `mem projects children` lists the registered projects inside the current one that have memories: path, live/cold/forgotten counts, link, newest file date.
+- `mem search --children` also searches the memories of those child projects, labelled `(child: <name>)`; writers refuse a child's memory like a parent's.
+
+### Fixed
+
+- Undo (`mem restore`) keeps working when `.curation-log` is larger than 1 MiB: the last 4 MiB of the log are read.
+
+### Security
+
+- A registry link flag fits only a repository that shares the link's remotes, so it cannot point another repository at a linked folder.
+- Settings, workspace and project files from a repository are read only as small regular files, and memory files are capped at 1 MiB.
+- Moving a project into the store takes only known small files.
+- The project settings file can never grow past its limit in the store.
+
 ### Changed
 
 - `mem observe`, a new sighting and `mem confirm` now move the end date to the later of the current one and today plus the lifetime of the kind (a manual date is left alone), so a finding seen again lives on. A memory without a date gains one when its kind has a lifetime.

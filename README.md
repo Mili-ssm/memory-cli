@@ -48,12 +48,23 @@ uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 
 `<command> --help` lists the options. The background commands run a headless `claude` or `codex` session (`--runner`).
 
-## Memories of parent folders
+## Memories of parent and child projects
 
 A project is the git root (or `MEM_PROJECT`). `mem search` and `mem show` also read the `.memory/` of the folders above it, nearest
 first, up to but not including the home folder: a repository nested in another sees the outer one's memories. Writing is never done
 on a parent. To opt out, put `parents = false` in the project's `.memory/workspace.toml`; a parent's own `parents = false` ends the
-walk there. A file that cannot be read fails closed. Session start does not load parents yet.
+walk there. A file that cannot be read fails closed.
+
+Session start names the parents, never loading them: `Parent projects: <name> (<N> memories), ...; mem search includes them.`
+
+A child is another project in the machine registry (`projects.json`) whose folder lies strictly inside this project's root and that has a
+memory folder (local `.memory/` or linked in the store); a grandchild is a child too. No folder is walked, and a project becomes known
+when a session starts in it (or a memory is written there). Children are never searched unasked:
+
+- `mem search --children <query>` reads their memories, labelled `(child: <name>)`; a child whose link cannot be reached is skipped with one line on stderr.
+- `mem projects children` lists each child: name, path from the root, `live`/`cold`/`forgotten` counts, `local` or `linked <slug>`, and `modified <date>` (the newest file's modification time), then a totals line.
+- Session start names up to 5 children with their counts and `mem search --children <query> reads them.`; with more, one line with the number of children and memories points to `mem projects children`.
+- A memory of a parent or a child is never changed from this project: `mem observe` and the other writers refuse its handle.
 
 ## Lifetimes and end dates
 
