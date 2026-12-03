@@ -261,6 +261,22 @@ def test_a_crash_while_publishing_leaves_no_copy_and_a_rerun_completes(world, mo
     assert meta_body(source)[0]["status"] == "superseded"
 
 
+def test_a_file_system_without_hard_links_still_moves(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    source = place(world.ws / ".memory")
+    final = world.app / ".memory" / f"{HANDLE}.md"
+
+    def no_links(src, dst):
+        raise PermissionError("hard links not supported")
+
+    monkeypatch.setattr(move.os, "link", no_links)
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == 0, err
+    assert meta_body(final)[0]["moved_from"] == f"../m:{HANDLE}"
+    assert meta_body(source)[0]["status"] == "superseded"
+    assert not list((world.app / ".memory").glob(".*.tmp"))
+
+
 def test_a_leftover_temporary_file_does_not_block_a_move(world, monkeypatch, capsys):
     at(monkeypatch, world.ws)
     place(world.ws / ".memory")

@@ -138,8 +138,17 @@ def _require_same_content(
 
 
 def _publish(tmp: Path, path: Path) -> None:
-    """Give the finished temporary file its final name; FileExistsError when the name is taken."""
-    os.link(tmp, path)
+    """Give the finished temporary file its final name; FileExistsError when the name is taken. A file system
+    without hard links gets an exclusive create of the finished bytes: still no overwrite, and the text is
+    complete before the name appears."""
+    try:
+        os.link(tmp, path)
+    except FileExistsError:
+        raise
+    except OSError:
+        data = safe_io.read_bounded(tmp, MAX_FILE_BYTES)
+        with path.open("xb") as out:
+            out.write(data)
 
 
 def _publish_copy(source: Memory, path: Path, came_from: str, today: datetime.date) -> Memory:
