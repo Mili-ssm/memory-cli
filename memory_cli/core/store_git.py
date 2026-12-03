@@ -136,14 +136,15 @@ IN_PROGRESS_TEXT = (
 
 
 def integration_in_progress(store: Path) -> bool:
-    """Whether a merge, rebase, cherry-pick or revert is stopped in the store, or the index holds unmerged paths."""
+    """Whether a merge, rebase, cherry-pick or revert is stopped in the store, or the index holds unmerged paths.
+
+    Raises GitError when the index cannot be listed, so a caller never goes on blind."""
     git_dir = Path(store) / ".git"
     if any((git_dir / name).exists() for name in _IN_PROGRESS_MARKERS):
         return True
-    try:
-        return bool(_git(Path(store), "ls-files", "-u").strip())
-    except GitError:
-        return False
+    return bool(
+        _git(Path(store), "ls-files", "-u").strip()
+    )  # a GitError propagates: never commit blind
 
 
 def _lock(store: Path):
@@ -656,6 +657,14 @@ def _clear_pending_if_level(store: Path) -> None:
         _clear_pending(store)
 
 
+def _integration_unsafe(store: Path) -> bool:
+    """`integration_in_progress`, true too when the index cannot be listed."""
+    try:
+        return integration_in_progress(store)
+    except GitError:
+        return True
+
+
 def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | None:
     """Push the current branch to its upstream when the store is listed and the branch is ahead.
 
@@ -665,7 +674,7 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
     store = Path(store)
     if not is_repo(store) or not push_listed(store, env):
         return None
-    if integration_in_progress(store):
+    if _integration_unsafe(store):
         return "other"
     plan = _plan(store)
     if plan is None:

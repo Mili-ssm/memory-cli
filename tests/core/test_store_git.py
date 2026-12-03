@@ -831,7 +831,50 @@ def test_push_is_skipped_during_a_merge(repo, tmp_path):
     assert git(remote, "rev-parse", "HEAD") == remote_head
 
 
-def test_git_text_is_english_under_another_locale(monkeypatch):
+@pytest.mark.parametrize("marker", ["CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply"])
+def test_commit_refuses_while_a_marker_is_in_the_git_dir(repo, marker):
+    (repo / ".git" / marker).mkdir()
+    (repo / "extra.txt").write_text("x\n", encoding="utf-8")
+    reports = []
+    assert store_git.integration_in_progress(repo)
+    assert store_git.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+
+
+def test_commit_refuses_with_unmerged_paths_and_no_marker(repo):
+    _stop_on_conflict(repo, "merge")
+    (repo / ".git" / "MERGE_HEAD").unlink()  # a stash pop leaves unmerged paths without a marker
+    assert git(repo, "ls-files", "-u").strip()
+    reports = []
+    assert store_git.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+
+
+def test_commit_refuses_when_the_index_cannot_be_listed(repo, monkeypatch):
+    real_git = store_git._git
+
+    def failing(store, *args):
+        if args[0] == "ls-files":
+            raise store_git.GitError("git ls-files failed")
+        return real_git(store, *args)
+
+    monkeypatch.setattr(store_git, "_git", failing)
+    (repo / "extra.txt").write_text("x\n", encoding="utf-8")
+    reports = []
+    assert store_git.commit_if_changed(repo, "m", report=reports.append) is None
+    assert len(reports) == 1 and "ls-files" in reports[0]
+    assert "extra.txt" not in git(repo, "ls-files")
+
+
+def test_git_runs_with_a_c_locale_whatever_the_users(repo, monkeypatch):
     monkeypatch.setenv("LANG", "es_ES.UTF-8")
     monkeypatch.setenv("LC_ALL", "es_ES.UTF-8")
-    assert store_git._env()["LC_ALL"] == "C"
+    seen = []
+
+    def spy(cmd, *a, **k):
+        seen.append(k.get("env"))
+        return REAL_RUN(cmd, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    store_git._git(repo, "status")
+    assert seen and all(env is not None and env["LC_ALL"] == "C" for env in seen)
