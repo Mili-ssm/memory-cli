@@ -275,7 +275,14 @@ def test_a_merge_that_cannot_be_finished_blocks_the_commit(pair, monkeypatch):
         fail_git_once(patched, "update-ref")
         assert store_git.sync(b) == "other"
     old = head(b)
-    fail_git_once(monkeypatch, "read-tree")
+    real = store_git._git
+
+    def no_read_tree(store, *args):  # neither the forward `read-tree` nor the rollback's can run
+        if args[0] == "read-tree":
+            raise store_git.GitError("git read-tree failed")
+        return real(store, *args)
+
+    monkeypatch.setattr(store_git, "_git", no_read_tree)
     reported: list[str] = []
     assert store_git.commit_if_changed(b, "mem test", report=reported.append) is None
     assert reported == ["a store merge was interrupted: run mem history commit again"]
@@ -291,6 +298,116 @@ def test_a_killed_read_tree_keeps_the_marker_and_is_a_timeout(pair, monkeypatch)
     assert (b / ".git" / store_git.MERGING_NAME).exists() and head(b) == old
     assert store_git.commit_if_changed(b, "mem test") is None  # recovered by the next commit
     assert not (b / ".git" / store_git.MERGING_NAME).exists() and head(b) != old
+
+
+def interrupted_merge(a: Path, b: Path, monkeypatch) -> str:
+    """B holds a merge it could not apply: marker written, index and tree at `old`.
+
+    The merge changes `lesson` (observed on both sides) and adds `second`; B also has its own `other`. Returns `new`."""
+    put(a / "memories", "second", "Claim of A")
+    observe(a, "2026-11-11")
+    assert store_git.sync(a) == store_git.PUSHED
+    put(b / "memories", "other", "Claim of B")
+    observe(b, "2026-11-12")
+    with monkeypatch.context() as patched:
+        fail_git_once(patched, "read-tree", store_git.GitTimeoutError)
+        assert store_git.sync(b) == "timeout"
+    return (b / ".git" / store_git.MERGING_NAME).read_text(encoding="utf-8").split()[1]
+
+
+def merged_version(store: Path, new: str, name: str) -> str:
+    return git(store, "show", f"{new}:memories/{name}.md")
+
+
+def test_a_writer_edit_to_a_merged_file_does_not_block_the_recovery(pair, monkeypatch):
+    a, b, _ = pair
+    interrupted_merge(a, b, monkeypatch)
+    old = head(b)
+    put(b / "memories", "lesson", "Same claim", observed=5)  # a writer, no lock
+    mine = text(b)
+    assert store_git.commit_if_changed(b, "mem test") is not None
+    assert text(b) == mine
+    assert git(b, "show", "HEAD:memories/lesson.md") == mine
+    assert git(b, "rev-parse", "HEAD^").strip() == old
+    assert not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert store_git.sync(b) in {store_git.PUSHED, "diverged"}
+
+
+@pytest.mark.parametrize("written", ["second", "lesson"])  # a file the merge adds, one it changes
+def test_a_half_applied_merge_is_rolled_back_and_never_committed(pair, monkeypatch, written):
+    a, b, _ = pair
+    new = interrupted_merge(a, b, monkeypatch)
+    old = head(b)
+    before = text(b)
+    (b / "memories" / f"{written}.md").write_text(merged_version(b, new, written), encoding="utf-8")
+    put(b / "memories", "other", "Claim of B", observed=7)  # an unrelated writer
+    assert store_git.commit_if_changed(b, "mem test") is not None
+    assert text(b) == before and not (b / "memories" / "second.md").exists()
+    assert files(b) - {".gitignore"} == {"memories/lesson.md", "memories/other.md"}
+    assert git(b, "rev-parse", "HEAD^").strip() == old
+    assert not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert store_git.sync(b) == store_git.PUSHED
+    assert "observed: 3" in text(b) and "observed: 4" not in text(b)
+
+
+def test_an_untracked_file_where_the_merge_adds_one_is_left_alone(pair, monkeypatch):
+    a, b, _ = pair
+    interrupted_merge(a, b, monkeypatch)
+    (b / "memories" / "second.md").write_text("mine\n", encoding="utf-8")
+    assert store_git.commit_if_changed(b, "mem test") is not None
+    assert (b / "memories" / "second.md").read_text(encoding="utf-8") == "mine\n"
+    assert not (b / ".git" / store_git.MERGING_NAME).exists()
+
+
+def test_a_read_tree_that_died_half_way_is_rolled_back_and_busy(pair, monkeypatch):
+    a, b, _ = pair
+    interrupted_merge(a, b, monkeypatch)
+    (b / ".git" / store_git.MERGING_NAME).unlink()
+    real = store_git._git
+    old = head(b)
+
+    def killed(store, *args):
+        if args[0] == "read-tree" and "-m" in args:
+            new = args[-1]
+            (b / "memories" / "second.md").write_text(
+                merged_version(b, new, "second"), encoding="utf-8"
+            )
+            raise store_git.GitError("git read-tree failed: killed")
+        return real(store, *args)
+
+    monkeypatch.setattr(store_git, "_git", killed)
+    assert store_git.sync(b) == "busy"
+    monkeypatch.setattr(store_git, "_git", real)
+    assert not (b / "memories" / "second.md").exists() and head(b) == old
+    assert not git(b, "diff", "--cached") and not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert store_git.commit_if_changed(b, "mem test") is None  # nothing of the merge is local
+    assert store_git.sync(b) == store_git.PUSHED
+    assert "observed: 3" in text(b) and "observed: 4" not in text(b)
+
+
+def test_a_dirty_file_makes_the_apply_busy_and_leaves_everything_as_it_was(pair):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    put(b / "memories", "lesson", "Same claim", observed=5)  # a writer
+    mine = text(b)
+    index = (b / ".git" / "index").read_bytes()
+    assert store_git.sync(b) == "busy"
+    assert text(b) == mine and (b / ".git" / "index").read_bytes() == index
+    assert not (b / ".git" / store_git.MERGING_NAME).exists()
+
+
+@pytest.mark.parametrize("step", ["diff-tree", "hash-object", "read-tree"])
+def test_a_timeout_inside_the_recovery_keeps_the_marker(pair, monkeypatch, step):
+    a, b, _ = pair
+    new = interrupted_merge(a, b, monkeypatch)
+    (b / "memories" / "second.md").write_text(merged_version(b, new, "second"), encoding="utf-8")
+    marker = b / ".git" / store_git.MERGING_NAME
+    with monkeypatch.context() as patched:
+        fail_git_once(patched, step, store_git.GitTimeoutError)
+        assert store_git.sync(b) == "timeout"
+    assert marker.exists()
+    store_git.commit_if_changed(b, "mem test")  # the next commit point goes on
+    assert not marker.exists() and not (b / "memories" / "second.md").exists()
 
 
 def test_a_busy_sync_prints_the_held_back_paths(pair, monkeypatch, capsys):
