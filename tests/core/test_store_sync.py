@@ -11,7 +11,6 @@ from memory_cli.commands import common
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history import sync as history_sync
-from support import history
 from support.push import REAL_RUN, add_remote, clone, git, head, list_store
 from support.store import put
 
@@ -234,7 +233,7 @@ def fail_git_once(
             raise error(f"git {command} failed")
         return real(store, *args)
 
-    history.patch(monkeypatch, "_git", flaky)
+    monkeypatch.setattr(git_run, "_git", flaky)
     return failures
 
 
@@ -288,7 +287,7 @@ def test_a_merge_that_cannot_be_finished_blocks_the_commit(pair, monkeypatch):
             raise git_run.GitError("git read-tree failed")
         return real(store, *args)
 
-    history.patch(monkeypatch, "_git", no_read_tree)
+    monkeypatch.setattr(git_run, "_git", no_read_tree)
     reported: list[str] = []
     assert history_commit.commit_if_changed(b, "mem test", report=reported.append) is None
     assert reported == ["a store merge was interrupted: run mem history commit again"]
@@ -381,9 +380,9 @@ def test_a_read_tree_that_died_half_way_is_rolled_back_and_busy(pair, monkeypatc
             raise git_run.GitError("git read-tree failed: killed")
         return real(store, *args)
 
-    history.patch(monkeypatch, "_git", killed)
+    monkeypatch.setattr(git_run, "_git", killed)
     assert history_sync.sync(b) == "busy"
-    history.patch(monkeypatch, "_git", real)
+    monkeypatch.setattr(git_run, "_git", real)
     assert not (b / "memories" / "second.md").exists() and head(b) == old
     assert not git(b, "diff", "--cached") and not (b / ".git" / merge_apply.MERGING_NAME).exists()
     assert history_commit.commit_if_changed(b, "mem test") is None  # nothing of the merge is local
@@ -444,12 +443,12 @@ def test_a_rollback_resets_the_index_before_it_undoes_the_files(pair, monkeypatc
     def no_blob(store, *args):
         raise git_run.GitError("stopped while undoing the files")
 
-    history.patch(monkeypatch, "_git", stops_in_the_undo)
-    monkeypatch.setattr(merge_apply, "_git_bytes", no_blob)
+    monkeypatch.setattr(git_run, "_git", stops_in_the_undo)
+    monkeypatch.setattr(git_run, "_git_bytes", no_blob)
     reported: list[str] = []
     assert history_commit.commit_if_changed(b, "mem test", report=reported.append) is None
-    history.patch(monkeypatch, "_git", real)
-    monkeypatch.setattr(merge_apply, "_git_bytes", real_bytes)
+    monkeypatch.setattr(git_run, "_git", real)
+    monkeypatch.setattr(git_run, "_git_bytes", real_bytes)
     assert reported == [merge_apply.INTERRUPTED_TEXT]
     assert (b / ".git" / merge_apply.MERGING_NAME).exists() and head(b) == old
     assert not git(
@@ -472,7 +471,7 @@ def test_a_rollback_step_that_fails_commits_nothing_and_keeps_the_marker(pair, m
             raise git_run.GitError("git read-tree failed")
         return real(store, *args)
 
-    history.patch(monkeypatch, "_git", no_reset)
+    monkeypatch.setattr(git_run, "_git", no_reset)
     reported: list[str] = []
     assert history_commit.commit_if_changed(b, "mem test", report=reported.append) is None
     assert reported == [merge_apply.INTERRUPTED_TEXT]
@@ -546,7 +545,7 @@ def test_an_unreadable_count_is_other_and_never_raises(pair, monkeypatch):
             else real(store, *args)
         )
 
-    history.patch(monkeypatch, "_git", garbled)
+    monkeypatch.setattr(git_run, "_git", garbled)
     assert history_sync.sync(b) == "other"
 
 
@@ -555,7 +554,7 @@ class Clock:
 
     def __init__(self, monkeypatch):
         self.now = 1000.0
-        history.patch(monkeypatch, "_clock", lambda: self.now)
+        monkeypatch.setattr(git_run, "_clock", lambda: self.now)
 
     def slow(self, monkeypatch, step: str, seconds: float) -> None:
         """Make `step` (a `store_history.sync` function) take `seconds` of the fake time."""
@@ -576,7 +575,7 @@ def record_step_timeouts(monkeypatch) -> list[tuple[float, float]]:
         seen.append((own, got := real(own)))
         return got
 
-    history.patch(monkeypatch, "_step_timeout", recorder)
+    monkeypatch.setattr(git_run, "_step_timeout", recorder)
     return seen
 
 

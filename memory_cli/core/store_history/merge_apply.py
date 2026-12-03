@@ -7,13 +7,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from memory_cli.core import safe_io
-from memory_cli.core.store_history.git_run import (
-    GitError,
-    GitTimeoutError,
-    _git,
-    _git_bytes,
-    _rev,
-)
+from memory_cli.core.store_history import git_run
+from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 
 MERGING_NAME = "mem-merging"  # `<old head> <new commit>` while a merge is applied
 
@@ -25,8 +20,12 @@ class _Merge(NamedTuple):
 
 def _move_head(store: Path, merge: _Merge) -> None:
     """The end of step 2: HEAD to the new commit, then the marker goes."""
-    _git(store, "update-ref", "HEAD", merge.new, merge.old)
+    git_run._git(store, "update-ref", "HEAD", merge.new, merge.old)
     (store / ".git" / MERGING_NAME).unlink(missing_ok=True)
+
+
+def _write_marker(store: Path, merge: _Merge) -> None:
+    (store / ".git" / MERGING_NAME).write_text(f"{merge.old} {merge.new}\n", encoding="utf-8")
 
 
 def _read_marker(marker: Path) -> _Merge | None:
@@ -53,7 +52,7 @@ class _Change(NamedTuple):
 
 def _readable(store: Path, rev: str) -> bool:
     try:
-        _git(store, "cat-file", "-e", f"{rev}^{{commit}}")
+        git_run._git(store, "cat-file", "-e", f"{rev}^{{commit}}")
     except GitTimeoutError:
         raise
     except GitError:
@@ -63,7 +62,7 @@ def _readable(store: Path, rev: str) -> bool:
 
 def _changes(store: Path, merge: _Merge) -> list[_Change]:
     """The paths whose blob differs between the trees of the old head and of the new commit."""
-    raw = _git(store, "diff-tree", "-r", "--no-renames", "-z", merge.old, merge.new)
+    raw = git_run._git(store, "diff-tree", "-r", "--no-renames", "-z", merge.old, merge.new)
     fields = raw.split("\0")
     changes: list[_Change] = []
     for meta, path in zip(fields[0::2], fields[1::2], strict=False):
@@ -81,7 +80,7 @@ def _work_blob(store: Path, path: str) -> str | None:
         return None
     if target.is_symlink() or not target.is_file():
         return "?"
-    return _git(store, "hash-object", "--", path).strip()
+    return git_run._git(store, "hash-object", "--", path).strip()
 
 
 def _remove_empty_parents(store: Path, target: Path) -> None:
@@ -105,13 +104,13 @@ def _undo_write(store: Path, change: _Change) -> None:
         _remove_empty_parents(store, target)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    safe_io.replace_file(target, _git_bytes(store, "cat-file", "blob", change.old))
+    safe_io.replace_file(target, git_run._git_bytes(store, "cat-file", "blob", change.old))
 
 
 def _index_holds(store: Path, rev: str) -> bool:
     """Whether the index is exactly the tree of `rev`: then it is left as it is, byte for byte."""
     try:
-        _git(store, "diff-index", "--cached", "--quiet", rev)
+        git_run._git(store, "diff-index", "--cached", "--quiet", rev)
     except GitTimeoutError:
         raise
     except GitError:
@@ -127,7 +126,7 @@ def _roll_back(store: Path, merge: _Merge) -> None:
     that holds the merge, which a commit would turn into a revert. A file the merge wrote (it equals the new blob and not the old one) goes back to the old blob; every other file is
     a writer's and stays. A timeout keeps the marker, so the next commit point repeats this."""
     if not _index_holds(store, merge.old):
-        _git(store, "read-tree", merge.old)
+        git_run._git(store, "read-tree", merge.old)
     if _readable(store, merge.new):
         for change in _changes(store, merge):
             _undo_write(store, change)
@@ -156,7 +155,7 @@ def _tree_behind_index(store: Path, merge: _Merge) -> bool:
 def _read_tree_forward(store: Path, merge: _Merge) -> bool:
     """Whether `read-tree -m -u` applied the merge to the index and the files."""
     try:
-        _git(store, "read-tree", "-m", "-u", merge.old, merge.new)
+        git_run._git(store, "read-tree", "-m", "-u", merge.old, merge.new)
     except GitTimeoutError:
         raise
     except GitError:
@@ -188,7 +187,21 @@ def finish_interrupted_merge(store: Path) -> None:
     merge = _read_marker(marker)
     if merge is None:
         return
-    if _rev(store, "HEAD") != merge.old:
+    if git_run._rev(store, "HEAD") != merge.old:
         marker.unlink(missing_ok=True)
         return
     _finish_or_roll_back(store, merge)
+
+
+def apply_merge(store: Path, merge: _Merge) -> bool:
+    """Apply `merge` to the index, the files and HEAD, under the commit lock and with HEAD at `merge.old`.
+
+    True once HEAD is the new commit and the marker is gone. False when git refused (local changes in the way) or
+    died: what it may have written is rolled back and the marker is gone. Raises GitTimeoutError when a call was
+    killed (the marker stays, `finish_interrupted_merge` recovers) and GitError when the rollback itself failed."""
+    _write_marker(store, merge)
+    if not _read_tree_forward(store, merge):  # git refused or died: undo what it may have written
+        _roll_back(store, merge)
+        return False
+    _move_head(store, merge)
+    return True

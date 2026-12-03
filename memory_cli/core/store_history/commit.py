@@ -16,15 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.core import safe_io
-from memory_cli.core.store_history.git_run import (
-    _GIT_FLAGS,
-    TIMEOUT,
-    GitError,
-    _env,
-    _git,
-    is_repo,
-)
-from memory_cli.core.store_history.merge_apply import finish_interrupted_merge
+from memory_cli.core.store_history import git_run, merge_apply
+from memory_cli.core.store_history.git_run import GitError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -100,7 +93,7 @@ def integration_in_progress(store: Path) -> bool:
     if any((git_dir / name).exists() for name in _IN_PROGRESS_MARKERS):
         return True
     return bool(
-        _git(Path(store), "ls-files", "-u").strip()
+        git_run._git(Path(store), "ls-files", "-u").strip()
     )  # a GitError propagates: never commit blind
 
 
@@ -162,7 +155,7 @@ def _write_held(store: Path, held: list[str]) -> None:
 
 
 def _staged_paths(store: Path) -> list[str]:
-    out = _git(store, "diff", "--cached", "--name-only", "-z", "--diff-filter=d")
+    out = git_run._git(store, "diff", "--cached", "--name-only", "-z", "--diff-filter=d")
     return [p for p in out.split("\0") if p]
 
 
@@ -171,7 +164,7 @@ def _rename_sources(store: Path, held: list[str]) -> list[str]:
 
     Only renames git detects by similarity are paired; a rename whose text changed almost entirely stages as an
     unrelated deletion and addition, so the deletion is committed (the old text stays in earlier commits)."""
-    fields = _git(store, "diff", "--cached", "-M", "--name-status", "-z").split("\0")
+    fields = git_run._git(store, "diff", "--cached", "-M", "--name-status", "-z").split("\0")
     sources, i = [], 0
     while i < len(fields) and fields[i]:
         status = fields[i]
@@ -198,10 +191,10 @@ def _hold_back(
         warn(f"check failed, nothing held back: {exc}")
         return []
     # writers do not take the commit lock: a file that differs from the index now changed after it was staged
-    changed = _git(store, "diff", "--name-only", "-z", "--", *paths).split("\0")
+    changed = git_run._git(store, "diff", "--name-only", "-z", "--", *paths).split("\0")
     held = sorted(set(bad) | {p for p in changed if p})
     if held:
-        _git(store, "reset", "-q", "--", *held, *_rename_sources(store, held))
+        git_run._git(store, "reset", "-q", "--", *held, *_rename_sources(store, held))
     return sorted(set(bad))
 
 
@@ -211,7 +204,9 @@ def _stage(
     warn: Callable[[str], None],
     on_held: Callable[[list[str]], None],
 ) -> None:
-    _git(store, "add", "-A", "--", ".", *(f":(exclude,literal){rel}" for rel in _oversized(store)))
+    git_run._git(
+        store, "add", "-A", "--", ".", *(f":(exclude,literal){rel}" for rel in _oversized(store))
+    )
     if validate is None:
         return
     held = _hold_back(store, validate, warn)
@@ -224,21 +219,21 @@ def _stage(
 
 def _commit_staged(store: Path, message: str | Callable[[int], str]) -> str | None:
     staged = subprocess.run(
-        ["git", "-C", str(store), *_GIT_FLAGS, "diff", "--cached", "--quiet"],
+        ["git", "-C", str(store), *git_run._GIT_FLAGS, "diff", "--cached", "--quiet"],
         capture_output=True,
         text=True,
         check=False,
-        timeout=TIMEOUT,
-        env=_env(),
+        timeout=git_run.TIMEOUT,
+        env=git_run._env(),
     )
     if staged.returncode == 0:
         return None
     if staged.returncode != 1:
         raise GitError("git diff failed: " + (staged.stderr.strip() or f"exit {staged.returncode}"))
     if callable(message):
-        message = message(len(_git(store, "diff", "--cached", "--name-only").splitlines()))
-    _git(store, "commit", "-q", "-m", message)
-    return _git(store, "rev-parse", "--short", "HEAD").strip()
+        message = message(len(git_run._git(store, "diff", "--cached", "--name-only").splitlines()))
+    git_run._git(store, "commit", "-q", "-m", message)
+    return git_run._git(store, "rev-parse", "--short", "HEAD").strip()
 
 
 def _commit(
@@ -258,7 +253,7 @@ def _commit(
         _drop_stale_index_lock(
             store
         )  # before the recovery: it needs the index as much as the staging does
-        finish_interrupted_merge(store)
+        merge_apply.finish_interrupted_merge(store)
         _stage(store, validate, warn, on_held)
         return _commit_staged(store, message)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -311,23 +306,25 @@ def _ignore_lines(store: Path, lines: list[str]) -> None:
 
 def ensure_ignored(store: Path) -> None:
     """Add the settle files to the .gitignore of a store that is a repository already (`init` writes them for new ones)."""
-    if is_repo(store):
+    if git_run.is_repo(store):
         _ignore_lines(Path(store), [*SETTLE_FILES, ".merge_file_*"])
 
 
 def init(store: Path) -> str | None:
     """Make the store a repository: local identity, .gitignore, a first commit of everything present."""
     store = Path(store)
-    _git(store, "init", "-q")
-    _git(store, "config", "user.name", "mem")
-    _git(store, "config", "user.email", "mem@localhost")
+    git_run._git(store, "init", "-q")
+    git_run._git(store, "config", "user.name", "mem")
+    git_run._git(store, "config", "user.email", "mem@localhost")
     _ignore_lines(store, [f"{name}/" for name in sorted(LOCAL_DIRS)] + list(IGNORED_FILES))
     return _commit(store, "mem history init")
 
 
 def log(store: Path, count: int) -> list[str]:
     """The last `count` commits, one line each: `<id> <date> <message>`."""
-    out = _git(Path(store), "log", f"-n{max(count, 1)}", "--date=short", "--format=%h %ad %s")
+    out = git_run._git(
+        Path(store), "log", f"-n{max(count, 1)}", "--date=short", "--format=%h %ad %s"
+    )
     return out.splitlines()
 
 

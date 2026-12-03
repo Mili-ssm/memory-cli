@@ -13,7 +13,6 @@ from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.notes import check as check_rules
-from support import history
 from support.push import add_remote, list_store
 from support.store import FULL_TAIL, NOTE
 
@@ -833,8 +832,8 @@ def test_history_commit_prints_no_stale_held_back_after_a_failed_run(repo, capsy
     assert mem.main(["history", "commit"]) == 0
     capsys.readouterr()
     note(repo, "more")
-    history.patch(
-        monkeypatch,
+    monkeypatch.setattr(
+        git_run,
         "_git",
         lambda *a, **k: (_ for _ in ()).throw(git_run.GitError("boom")),
     )
@@ -919,7 +918,7 @@ def test_commit_refuses_when_the_index_cannot_be_listed(repo, monkeypatch):
             raise git_run.GitError("git ls-files failed")
         return real_git(store, *args)
 
-    history.patch(monkeypatch, "_git", failing)
+    monkeypatch.setattr(git_run, "_git", failing)
     (repo / "extra.txt").write_text("x\n", encoding="utf-8")
     reports = []
     assert history_commit.commit_if_changed(repo, "m", report=reports.append) is None

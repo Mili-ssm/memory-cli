@@ -16,33 +16,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.core import config, safe_io
-from memory_cli.core.store_history.commit import (
-    LOCK_WAIT,
-    _drop_stale_index_lock,
-    _lock,
-    integration_in_progress,
-)
-from memory_cli.core.store_history.git_run import (
-    _DEADLINE,
-    _GIT_FLAGS,
-    MIN_STEP,
-    GitError,
-    GitTimeoutError,
-    _clock,
-    _env,
-    _git,
-    _rev,
-    _step_timeout,
-    _time_left,
-    is_repo,
-)
-from memory_cli.core.store_history.merge_apply import (
-    MERGING_NAME,
-    _Merge,
-    _move_head,
-    _roll_back,
-    finish_interrupted_merge,
-)
+from memory_cli.core.store_history import commit, git_run, merge_apply
+from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
+from memory_cli.core.store_history.merge_apply import _Merge
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -67,8 +43,8 @@ def ensure_merge_driver(store: Path) -> None:
     Both places are local to a clone (`.git/config`, `.git/info/attributes`), so every sync rewrites them. `-I` keeps
     the store folder, where git runs the driver, off the import path."""
     store = Path(store)
-    _git(store, "config", f"merge.{MERGE_DRIVER}.name", "mem memory file merge")
-    _git(store, "config", f"merge.{MERGE_DRIVER}.driver", merge_driver_line(sys.executable))
+    git_run._git(store, "config", f"merge.{MERGE_DRIVER}.name", "mem memory file merge")
+    git_run._git(store, "config", f"merge.{MERGE_DRIVER}.driver", merge_driver_line(sys.executable))
     attributes = store / ".git" / "info" / "attributes"
     have = attributes.read_text(encoding="utf-8").splitlines() if attributes.exists() else []
     if MERGE_ATTRIBUTE not in have:
@@ -178,10 +154,10 @@ def _plan(store: Path) -> tuple[_Target, int] | None:
     Reads the local tracking ref: there is no fetch. A detached HEAD, a missing upstream and an upstream in
     this repository (remote `.`) give None."""
     try:
-        branch = _git(store, "symbolic-ref", "-q", "--short", "HEAD").strip()
-        remote = _git(store, "config", "--get", f"branch.{branch}.remote").strip()
-        ref = _git(store, "config", "--get", f"branch.{branch}.merge").strip()
-        ahead = int(_git(store, "rev-list", "--count", "@{u}..HEAD").strip())
+        branch = git_run._git(store, "symbolic-ref", "-q", "--short", "HEAD").strip()
+        remote = git_run._git(store, "config", "--get", f"branch.{branch}.remote").strip()
+        ref = git_run._git(store, "config", "--get", f"branch.{branch}.merge").strip()
+        ahead = int(git_run._git(store, "rev-list", "--count", "@{u}..HEAD").strip())
     except GitTimeoutError:
         raise
     except (GitError, ValueError):
@@ -238,7 +214,7 @@ def _failure_word(stderr: str) -> str:
 def _push_env() -> dict[str, str]:
     """Never prompts, never sets the ssh command."""
     return {
-        **_env(),
+        **git_run._env(),
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "",
         "SSH_ASKPASS_REQUIRE": "never",
@@ -254,8 +230,8 @@ class _Ran(NamedTuple):
 def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
     """One git call in its own process group, with no prompt and no standard input; None when it timed out (the
     group is killed). A git that cannot start gives code -1."""
-    cmd = ["git", "-C", str(store), *_GIT_FLAGS, *args]
-    timeout = _step_timeout(timeout)
+    cmd = ["git", "-C", str(store), *git_run._GIT_FLAGS, *args]
+    timeout = git_run._step_timeout(timeout)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -345,9 +321,9 @@ def _clear_pending_if_level(store: Path) -> None:
 
 
 def _integration_unsafe(store: Path) -> bool:
-    """`integration_in_progress`, true too when the index cannot be listed."""
+    """`commit.integration_in_progress`, true too when the index cannot be listed."""
     try:
-        return integration_in_progress(store)
+        return commit.integration_in_progress(store)
     except GitError:
         return True
 
@@ -376,7 +352,7 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
     (`rejected`, `timeout`, `auth`, `network`, `no-upstream`, `other`). Never raises, never changes the commit.
     Call it after the commit lock is released."""
     store = Path(store)
-    if not is_repo(store) or not push_listed(store, env):
+    if not git_run.is_repo(store) or not push_listed(store, env):
         return None
     if _integration_unsafe(store):
         return "other"
@@ -393,7 +369,7 @@ def diverged(store: Path) -> bool:
 
 def _count(store: Path, span: str) -> int:
     try:
-        return int(_git(store, "rev-list", "--count", span).strip())
+        return int(git_run._git(store, "rev-list", "--count", span).strip())
     except ValueError:
         raise GitError("rev-list: unreadable count") from None
 
@@ -411,7 +387,7 @@ def _merge_commit(store: Path, target: _Target) -> str:
     if ran.code != 0 or not ran.out.strip():
         return "other"
     branch = target.ref.removeprefix("refs/heads/")
-    return _git(
+    return git_run._git(
         store, "commit-tree", ran.out.splitlines()[0], "-p", "HEAD", "-p", "@{u}",
         "-m", f"sync: merge {target.remote}/{branch}",
     ).strip()  # fmt: skip
@@ -419,48 +395,41 @@ def _merge_commit(store: Path, target: _Target) -> str:
 
 def _compute(store: Path, target: _Target) -> _Merge | str:
     """Step 1 of a sync, with no lock and nothing touched: the commit to move HEAD to, or a failure word."""
-    old = _rev(store, "HEAD")
+    old = git_run._rev(store, "HEAD")
     if _count(store, "@{u}..HEAD") == 0:
-        return _Merge(old, _rev(store, "@{u}"))  # fast-forward
+        return _Merge(old, git_run._rev(store, "@{u}"))  # fast-forward
     new = _merge_commit(store, target)
     return _Merge(old, new) if re.fullmatch(r"[0-9a-f]{40,64}", new) else new
 
 
 def _apply_merge(store: Path, merge: _Merge) -> str | None:
     """Step 2 of a sync, under the commit lock: None once HEAD is the new commit, else `busy` or `other`."""
-    git_dir = store / ".git"
-    _drop_stale_index_lock(store)
-    finish_interrupted_merge(store)
-    if _rev(store, "HEAD") != merge.old:
+    commit._drop_stale_index_lock(store)
+    merge_apply.finish_interrupted_merge(store)
+    if git_run._rev(store, "HEAD") != merge.old:
         return "busy"  # a commit landed since step 1: the next commit point retries
     if _integration_unsafe(store):
         return "other"
-    marker = git_dir / MERGING_NAME
-    marker.write_text(f"{merge.old} {merge.new}\n", encoding="utf-8")
-    try:
-        _git(store, "read-tree", "-m", "-u", merge.old, merge.new)
-    except (
-        GitTimeoutError
-    ):  # killed: it may have written part of the tree, so the marker stays for the recovery
-        return "timeout"
-    except (
-        GitError
-    ):  # git refused (local changes in the way) or died: undo what it may have written
-        _roll_back(store, merge)
+    if not merge_apply.apply_merge(
+        store, merge
+    ):  # a timeout raises: the marker stays for the recovery
         _mark_pending(store)
         return "busy"
-    _move_head(store, merge)
-    (git_dir / DIVERGED_NAME).unlink(missing_ok=True)
+    (store / ".git" / DIVERGED_NAME).unlink(missing_ok=True)
     return None
 
 
 def _apply_locked(store: Path, merge: _Merge) -> str | None:
-    left = _time_left()
+    left = git_run._time_left()
     try:
-        fd = _lock(store) if left is None else _lock(store, max(0, min(LOCK_WAIT, left - MIN_STEP)))
+        fd = (
+            commit._lock(store)
+            if left is None
+            else commit._lock(store, max(0, min(commit.LOCK_WAIT, left - git_run.MIN_STEP)))
+        )
     except (OSError, GitError):
         return "busy"
-    token = _DEADLINE.set(
+    token = git_run._DEADLINE.set(
         None
     )  # a started apply is finished: stopping inside it is what the marker recovers
     try:
@@ -470,7 +439,7 @@ def _apply_locked(store: Path, merge: _Merge) -> str | None:
     except (OSError, GitError):
         return "other"
     finally:
-        _DEADLINE.reset(token)
+        git_run._DEADLINE.reset(token)
         os.close(fd)
 
 
@@ -484,7 +453,7 @@ def _integrate(store: Path, target: _Target) -> str | None:
     merge = _compute(store, target)
     if isinstance(merge, str):
         return merge
-    _step_timeout(MIN_STEP)  # no time left: apply nothing
+    git_run._step_timeout(git_run.MIN_STEP)  # no time left: apply nothing
     return _apply_locked(store, merge)
 
 
@@ -513,9 +482,9 @@ def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
     next commit point retries. Holds the push lock for the whole run (one sync at a time), the commit lock only while
     the merge is applied. Never raises. Call it after the commit lock is released."""
     store = Path(store)
-    if not is_repo(store) or not push_listed(store, env):
+    if not git_run.is_repo(store) or not push_listed(store, env):
         return None
-    token = _DEADLINE.set(_clock() + SYNC_BUDGET)
+    token = git_run._DEADLINE.set(git_run._clock() + SYNC_BUDGET)
     try:
         return _sync_checked(store)
     except GitTimeoutError:
@@ -523,4 +492,4 @@ def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
     except (OSError, GitError):
         return "other"
     finally:
-        _DEADLINE.reset(token)
+        git_run._DEADLINE.reset(token)
