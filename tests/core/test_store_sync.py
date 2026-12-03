@@ -1,11 +1,13 @@
 """A listed store fetches and merges its upstream before it pushes: two clones of one local bare remote, no network."""
 
+import json
 import os
 from pathlib import Path
 
 import pytest
+from memory_cli import mem
 from memory_cli.commands import common
-from memory_cli.core import store_git
+from memory_cli.core import auto_state, jobs, store_git
 from support.push import REAL_RUN, add_remote, clone, git, head, list_store
 from support.store import put
 
@@ -502,3 +504,71 @@ def test_the_budget_ends_with_the_sync(pair, monkeypatch):
     Clock(monkeypatch)
     assert store_git.sync(b) is None
     assert store_git._DEADLINE.get() is None
+
+
+# ---- the history commit at a session point ----
+
+
+def hook_records(name: str) -> list[dict]:
+    log = Path(os.environ["MEM_DATA"]) / "hooks" / "log.jsonl"
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    return [row for row in rows if row.get("hook") == name]
+
+
+def last_subject(store: Path) -> str:
+    return git(store, "log", "-1", "--format=%s").strip()
+
+
+def test_a_detached_start_run_brings_in_what_the_other_clone_pushed(pair, monkeypatch):
+    a, b, _ = pair
+    put(a / "memories", "fresh", "Brought by A", observed=1)
+    commit(a)
+    git(a, "push", "-q")
+    monkeypatch.setenv("MEM_STORE", str(b))
+    assert mem.main(["history", "commit", "--hook", "--detached", "--point", "start"]) == 0
+    assert (b / "memories" / "fresh.md").is_file()
+    assert [r["phase"] for r in hook_records("session-start")] == ["started", "done"]
+    assert not hook_records("session-end")
+
+
+def test_a_start_run_commits_local_changes_with_a_session_start_message(pair, monkeypatch):
+    _, b, _ = pair
+    (b / "scratch.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setenv("MEM_STORE", str(b))
+    assert mem.main(["history", "commit", "--hook", "--point", "start"]) == 0
+    assert last_subject(b).startswith("session start ")
+
+
+def test_a_start_run_while_an_automatic_run_holds_the_lock_commits_nothing(pair, monkeypatch):
+    _, b, _ = pair
+    (b / "scratch.txt").write_text("x\n", encoding="utf-8")
+    before = head(b)
+    monkeypatch.setenv("MEM_STORE", str(b))
+    folder = auto_state.auto_dir(Path(os.environ["MEM_DATA"]), b)
+    fd = jobs.take_run_lock(folder)
+    assert fd is not None
+    try:
+        assert mem.main(["history", "commit", "--hook", "--detached", "--point", "start"]) == 0
+    finally:
+        os.close(fd)
+    assert head(b) == before
+    done = hook_records("session-start")[-1]
+    assert done["phase"] == "done" and done["committed"] is False
+
+
+def test_a_hook_commit_that_finds_the_commit_lock_busy_exits_0_and_the_next_point_commits(
+    pair, monkeypatch
+):
+    _, b, _ = pair
+    (b / "scratch.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setenv("MEM_STORE", str(b))
+    monkeypatch.setattr(store_git._lock, "__defaults__", (0.2,))  # the wait is one default argument
+    before = head(b)
+    fd = store_git._lock(b)
+    try:
+        assert mem.main(["history", "commit", "--hook", "--point", "start"]) == 0
+    finally:
+        os.close(fd)
+    assert head(b) == before
+    assert mem.main(["history", "commit", "--hook"]) == 0
+    assert "scratch.txt" in files(b)

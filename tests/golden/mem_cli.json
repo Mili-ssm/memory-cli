@@ -117,7 +117,7 @@
  "help history commit": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem history commit [-h] [-m TEXT] [--hook] [--detached]\n\noptions:\n  -h, --help  show this help message and exit\n  -m TEXT     the commit message\n  --hook      the SessionEnd hook: a `session end` message, silent, always\n              exit 0, log the call\n  --detached  with --hook: also log a `started` record before and a `done` one\n              after, so a killed run shows\n"
+  "stdout": "usage: mem history commit [-h] [-m TEXT] [--hook] [--point {start,end}]\n                          [--detached]\n\noptions:\n  -h, --help           show this help message and exit\n  -m TEXT              the commit message\n  --hook               the SessionEnd hook: a `session end` message, silent,\n                       always exit 0, log the call\n  --point {start,end}  with --hook: the session point that runs it (`start` or\n                       `end`), for the message and the log\n  --detached           with --hook: also log a `started` record before and a\n                       `done` one after, so a killed run shows\n"
  },
  "help history init": {
   "code": 0,
