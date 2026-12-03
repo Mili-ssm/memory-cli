@@ -5,8 +5,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.commands import memory as commands
-from memory_cli.memories import records
+from memory_cli.memories import records, visible
 
 TODAY = datetime.date(2026, 12, 2)
 RC_UNKNOWN = 2
@@ -123,8 +122,8 @@ def test_the_hint_needs_the_handle_in_the_global_scope(world, capsys):
 
 def test_the_parents_are_read_once_for_several_handles(world, monkeypatch):
     calls = []
-    real = commands.find_parents
-    monkeypatch.setattr(commands, "find_parents", lambda *a: calls.append(1) or real(*a))
+    real = visible.find_parents
+    monkeypatch.setattr(visible, "find_parents", lambda *a: calls.append(1) or real(*a))
     mem.main(["merge", "m:nope", "m:nada", "--force"])
     assert len(calls) == 1
 

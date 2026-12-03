@@ -191,7 +191,7 @@ def test_show_loads_each_scope_once(world, capsys, monkeypatch):
     calls = []
     real = records.load_memories
     monkeypatch.setattr(
-        "memory_cli.commands.common.records.load_memories",
+        "memory_cli.memories.visible.load_memories",
         lambda folder, scope: calls.append(folder) or real(folder, scope),
     )
     run(capsys, "show", world.near.handle)  # a bare handle is tried as a memory, then shown

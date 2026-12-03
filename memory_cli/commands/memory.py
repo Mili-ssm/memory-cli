@@ -21,10 +21,9 @@ import yaml
 from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io, write_lock
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import journal, locations, model, move, records, rules
-from memory_cli.memories.children import find_children, load_child_memories
+from memory_cli.memories import journal, locations, model, move, records, rules, visible
 from memory_cli.memories.lifetimes import Lifetimes
-from memory_cli.memories.parents import edge_entries, find_parents
+from memory_cli.memories.parents import edge_entries
 from memory_cli.notes import index as index_files
 from memory_cli.notes import links as link_rules
 from memory_cli.notes import note as note_files
@@ -731,31 +730,21 @@ def cmd_remember(args: argparse.Namespace) -> int:
 
 def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memory]]:
     """The memories of each scope by handle."""
-    project = records.project_root(Path.cwd(), os.environ)
-    folders = {
-        "project": records.memory_folder(project, os.environ) if project else None,
-        "global": records.memories_root(os.environ, common._optional_store(args)),
-    }
-    return {
-        scope: {m.handle: m for m in records.load_memories(folder, scope)}
-        for scope, folder in folders.items()
-    }
+    return visible.scopes(Path.cwd(), os.environ, common._optional_store(args))
 
 
 def _parent_holders() -> dict[str, tuple[str, str]]:
     """Where the nearest parent whose memories hold each handle is, as (`name (path from here)`, the path of this
     project from that parent: the `--to` of the move that brings the memory here), read once per command; nothing
     is written."""
-    holders: dict[str, tuple[str, str]] = {}
     project = records.project_root(Path.cwd(), os.environ) or Path.cwd()
-    for parent in find_parents(Path.cwd(), os.environ).paths:
-        where = (
+    return {
+        handle: (
             f"{parent.name} ({_relative_to_here(parent)})",
             move.relative_path(project, parent),
         )
-        for m in records.load_memories(records.memory_folder(parent, os.environ), "project"):
-            holders.setdefault(m.handle, where)
-    return holders
+        for handle, parent in visible.parent_holders(Path.cwd(), os.environ).items()
+    }
 
 
 def _relative_to_here(folder: Path) -> str:
@@ -766,17 +755,10 @@ def _relative_to_here(folder: Path) -> str:
 def _child_holders() -> dict[str, str]:
     """Where the child project whose memories hold each handle is, as `name (path from here)`; read only for a handle
     no scope holds."""
-    holders: dict[str, str] = {}
-    project = records.project_root(Path.cwd(), os.environ)
-    if project is None:
-        return holders
-    found_children = find_children(project, os.environ)
-    where = {c.name: f"{c.name} ({_relative_to_here(c.path)})" for c in found_children}
-    for label, found in load_child_memories(found_children):
-        name = label.removeprefix("child: ")
-        for m in found:
-            holders.setdefault(m.handle, where[name])
-    return holders
+    return {
+        handle: f"{child.name} ({_relative_to_here(child.path)})"
+        for handle, child in visible.child_holders(Path.cwd(), os.environ).items()
+    }
 
 
 def _parent_message(

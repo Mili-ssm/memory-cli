@@ -22,8 +22,8 @@ from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import lifetimes as lifetimes_settings
-from memory_cli.memories import project_file, project_links, records, stages
-from memory_cli.memories.parents import load_parent_memories, mark_if_parent
+from memory_cli.memories import project_file, project_links, records, stages, visible
+from memory_cli.memories.parents import mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
 from memory_cli.syntheses import document
@@ -601,34 +601,24 @@ def _parent_memories(args: argparse.Namespace) -> list[ParentMemories]:
     """The parents' memories of the project here, nearest first; the resolver's messages and the lines about
     dropped parents are printed on the first load. `_memory_lists` memoizes them on `args`."""
     try:
-        loaded, messages = load_parent_memories(Path.cwd(), os.environ)
-    except OSError:
+        loaded, messages = visible.parent_lists(Path.cwd(), os.environ)
+    except OSError:  # no readable working folder
         loaded, messages = [], ()
+    _print_parent_messages(messages)
+    return loaded
+
+
+def _print_parent_messages(messages: Sequence[str]) -> None:
     for message in messages:
         print(f"mem: {message}", file=sys.stderr)
-    return loaded
 
 
 def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memory]]]:
     """Own project, parents (nearest first, labelled `parent: <folder>`), global: each loaded once per call."""
     cached = getattr(args, _LISTS_CACHE, None)
     if cached is None:
-        project = records.project_root(Path.cwd(), os.environ)
-        cached = [
-            (
-                "project",
-                records.load_memories(
-                    records.memory_folder(project, os.environ) if project else None, "project"
-                ),
-            ),
-            *((p.label, p.memories) for p in _parent_memories(args)),
-            (
-                "global",
-                records.load_memories(
-                    records.memories_root(os.environ, _optional_store(args)), "global"
-                ),
-            ),
-        ]
+        cached, messages = visible.read_lists(Path.cwd(), os.environ, _optional_store(args))
+        _print_parent_messages(messages)
         setattr(args, _LISTS_CACHE, cached)
     return cached
 
