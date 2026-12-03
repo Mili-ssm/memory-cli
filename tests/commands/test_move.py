@@ -366,7 +366,7 @@ def test_restore_undoes_a_move_from_either_side_without_a_curation_log(
     _assert_undone(source, copy)
     for path in (source, copy):
         assert (path.parent / ".curation-log").read_text(encoding="utf-8").count(
-            '"action": "restore"'
+            '"action": "unmove"'
         ) == 1
     at(monkeypatch, world.ws)
     assert HANDLE not in run(capsys, "search", "Kiln")[1]
@@ -408,7 +408,10 @@ def test_an_interrupted_undo_is_finished_from_the_source(world, monkeypatch, cap
     source, copy = _moved_up(world, monkeypatch, capsys)
     cmeta = copy.read_text(encoding="utf-8").replace("status: active", "status: forgotten")
     copy.write_text(
-        cmeta.replace("moved_from:", f"moved_to: ../app/m:{HANDLE}\nmoved_from:"), encoding="utf-8"
+        cmeta.replace(
+            "moved_from:", f"superseded_by: m:{HANDLE}\nmoved_to: app/m:{HANDLE}\nmoved_from:"
+        ),
+        encoding="utf-8",
     )
     assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
     meta, _ = meta_body(source)
@@ -422,3 +425,62 @@ def test_restore_of_a_memory_that_never_moved_still_uses_the_log(world, monkeypa
     assert "status: forgotten" in path.read_text(encoding="utf-8")
     assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
     assert "status: active" in path.read_text(encoding="utf-8")
+
+
+def test_a_second_restore_after_an_undo_is_refused_from_the_source(world, monkeypatch, capsys):
+    source, copy = _moved_up(world, monkeypatch, capsys)
+    assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "was a move" in err and f"mem move m:{HANDLE} --to" in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+    _assert_undone(source, copy)
+
+
+def test_a_move_on_after_the_move_is_not_undone_from_the_first_source(world, monkeypatch, capsys):
+    at(monkeypatch, world.core)
+    place(world.core / ".memory")
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    at(monkeypatch, world.app)
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    at(monkeypatch, world.core)
+    before = tree(world.core / ".memory", world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "undo that later change first" in err
+    assert "../../m:" in err and str(world.home) not in err
+    assert tree(world.core / ".memory", world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_a_reworded_copy_is_not_undone_from_the_source(world, monkeypatch, capsys):
+    _source, copy = _moved_up(world, monkeypatch, capsys)
+    text = copy.read_text(encoding="utf-8").replace("status: active", "status: superseded")
+    copy.write_text(text.replace("moved_from:", "superseded_by: m:reworded\nmoved_from:"))
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "m:reworded" in err and "undo that later change first" in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_an_os_error_from_an_undo_prints_no_absolute_path(world, monkeypatch, capsys):
+    _moved_up(world, monkeypatch, capsys)
+    before = tree(world.app / ".memory", world.ws / ".memory")
+
+    def failing(memory, action):
+        raise OSError(f"cannot write {memory.path.parent}/.curation-log")
+
+    monkeypatch.setattr(move.journal, "log_before", failing)
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and ".curation-log" in err
+    assert str(world.home) not in err and str(world.home.parent) not in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_an_undo_through_a_symlinked_segment_is_refused(world, monkeypatch, capsys):
+    source, _ = _moved_up(world, monkeypatch, capsys)
+    (world.home / "link").symlink_to(world.ws)
+    text = source.read_text(encoding="utf-8").replace("moved_to: ../m:", "moved_to: ../../link/m:")
+    source.write_text(text, encoding="utf-8")
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "symlink" in err and str(world.home) not in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before

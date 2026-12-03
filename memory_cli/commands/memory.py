@@ -2050,6 +2050,11 @@ def _restore_memory_text(found: list[records.Memory], today: datetime.date) -> l
             f"mem: skipped {entry['skipped']} unreadable lines in the curation log",
             file=sys.stderr,
         )
+    if entry.get("action") in {"move", "unmove"}:
+        raise ValueError(
+            f"the last change to m:{m.handle} was a move: not replayed; "
+            f"to move it again run mem move m:{m.handle} --to <rel>"
+        )
     records.restore(m, entry)
     return [f"m:{m.handle}\trestored to before {entry.get('action')} of {str(entry.get('t'))[:10]}"]
 
@@ -2093,7 +2098,7 @@ def _restore_text(
         raise ValueError(f"m:{m.handle} is not in a project")
     try:
         move.unmove(m, project, today, args)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise ValueError(move.scrub(str(exc), project, start=project)) from None
     return [f"m:{m.handle}\tmove undone: the source is active again, the copy is forgotten"]
 
@@ -2103,7 +2108,6 @@ def cmd_restore(args: argparse.Namespace) -> int:
         return _restore_synthesis(args)
     if (done := _restore_store_note(args)) is not None:
         return done
-
     return _act(
         args, [args.handle], lambda found, today: _restore_text(args, found, today), "restore"
     )

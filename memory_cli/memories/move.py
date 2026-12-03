@@ -219,13 +219,28 @@ def _is_source(record: Memory) -> bool:
     )
 
 
+def _lexical_root(here_root: Path, reference_text: str) -> Path:
+    """The project a `moved_to` / `moved_from` value names, built without following symlinks."""
+    return Path(os.path.normpath(here_root / moved_project(reference_text)))
+
+
+def _refuse_symlinked_route(here_root: Path, other_root: Path, shown: str) -> None:
+    """ValueError when a segment between the two projects (the common folder included) is a symlink."""
+    base = Path(os.path.commonpath([here_root, other_root]))
+    try:
+        safe_io.refuse_symlink_chain(base, other_root)
+    except safe_io.UnsafePathError:
+        raise ValueError(f"the path to {shown} goes through a symlink: nothing changed") from None
+
+
 def _other_side(args: argparse.Namespace, record: Memory, here_root: Path) -> tuple[Memory, Path]:
     """The record on the other side of the move `record` belongs to, and its project root. ValueError, naming the
-    side project-relative, when that side is no registered parent or child, has no plain memory folder, or does
-    not name `record` back."""
+    side project-relative, when that side is no registered parent or child, is reached through a symlink, has no
+    plain memory folder, or does not name `record` back."""
     here_is_source = _is_source(record)
-    other_root = (here_root / moved_project(record.moved_to or record.moved_from or "")).resolve()
+    other_root = _lexical_root(here_root, record.moved_to or record.moved_from or "")
     shown = relative_path(other_root, here_root)
+    _refuse_symlinked_route(here_root, other_root, shown)
     reachable = other_root in find_parents(here_root, os.environ).paths or any(
         c.path == other_root and c.folder is not None for c in find_children(here_root, os.environ)
     )
@@ -252,30 +267,58 @@ def _other_side(args: argparse.Namespace, record: Memory, here_root: Path) -> tu
     return other, other_root
 
 
+def _require_last_hop(copy: Memory, copy_root: Path, source_root: Path, here_root: Path) -> None:
+    """ValueError, naming where the memory went, unless the copy is still the live end of the move: active, or
+    forgotten by an earlier undo that points back at the source."""
+    handle = copy.handle
+    if copy.status == "active" and copy.moved_to is None:
+        return
+    back = reference(source_root, copy_root, handle)
+    if copy.status == "forgotten" and copy.superseded_by == f"m:{handle}" and copy.moved_to == back:
+        return
+    if copy.moved_to is not None:
+        went = _lexical_root(copy_root, copy.moved_to)
+        where = reference(went, here_root, handle)
+    elif copy.superseded_by is not None:
+        where = f"{relative_path(copy_root, here_root)}/{copy.superseded_by}"
+    else:
+        where = f"{relative_path(copy_root, here_root)}/m:{handle} (status {copy.status})"
+    raise ValueError(
+        f"m:{handle} was changed after the move and now lives at {where}: "
+        "undo that later change first, nothing changed"
+    )
+
+
 def unmove(
     record: Memory, here_root: Path, today: datetime.date, args: argparse.Namespace
 ) -> tuple[Memory, Memory]:
-    """Undo a move from either side, driven by frontmatter only: the source returns to active without its
-    `moved_*` and `superseded_by` keys; the copy stays as a forgotten record that points back. Returns (source,
-    copy). A copy forgotten by an earlier undo whose source was not yet restored (a crash) only restores the
-    source. ValueError, writing nothing, when the other side is unreachable or the move was already undone."""
+    """Undo the last hop of a move from either side, driven by frontmatter only: the source returns to active
+    without its `moved_*` and `superseded_by` keys; the copy stays as a forgotten record that points back. Returns
+    (source, copy). A copy forgotten by an earlier undo whose source was not yet restored (a crash) only restores
+    the source. ValueError, writing nothing, when the other side is unreachable, the move was already undone, or
+    the copy was changed since (reworded or moved on). Both sides log the action `unmove`, which the plain
+    restore refuses to replay."""
     handle = record.handle
     other, other_root = _other_side(args, record, here_root)
     source, copy = (record, other) if _is_source(record) else (other, record)
     source_root, copy_root = (
         (here_root, other_root) if source is record else (other_root, here_root)
     )
-    if copy.status != "forgotten":
-        journal.log_before(copy, "restore")
-        copy = update(
-            copy,
-            today,
-            status="forgotten",
-            superseded_by=f"m:{handle}",
-            moved_to=reference(source_root, copy_root, handle),
+    _require_last_hop(copy, copy_root, source_root, here_root)
+    try:
+        if copy.status != "forgotten":
+            journal.log_before(copy, "unmove")
+            copy = update(
+                copy,
+                today,
+                status="forgotten",
+                superseded_by=f"m:{handle}",
+                moved_to=reference(source_root, copy_root, handle),
+            )
+        journal.log_before(source, "unmove")
+        source = update(
+            source, today, status="active", superseded_by=None, moved_to=None, moved_on=None
         )
-    journal.log_before(source, "restore")
-    source = update(
-        source, today, status="active", superseded_by=None, moved_to=None, moved_on=None
-    )
+    except OSError as exc:
+        raise ValueError(scrub(str(exc), here_root, other_root, start=here_root)) from None
     return source, copy
