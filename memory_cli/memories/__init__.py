@@ -12,6 +12,7 @@
 `records`: facade re-exporting names as `records.<name>`; no logic
 `rules`: which lessons load as rules at session start, order, text
 `sightings`: sightings, cases and versions of a memory
+`stages`: the live, cold or forgotten stage of a memory, computed when it is read
 `terms`: forbidden terms, secret patterns, global-scope checks
 `write`: render a memory file, new memories, field updates
 

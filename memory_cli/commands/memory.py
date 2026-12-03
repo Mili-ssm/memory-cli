@@ -2053,7 +2053,7 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _memory_meta(m: records.Memory, args: argparse.Namespace, today: datetime.date) -> str:
-    dead = common._memory_status(m, today)
+    dead = common._memory_status(m, today, common.memory_lifetimes(args, m), named=True)
     created = m.created.isoformat() if m.created else "undated"
     return (
         f"{m.kind} · topic: {m.topic or 'none'} · observed {m.observed} · {created}"

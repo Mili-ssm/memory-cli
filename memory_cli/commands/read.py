@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
 from memory_cli.core import resources
-from memory_cli.memories import records
+from memory_cli.memories import records, stages
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
 from memory_cli.notes import index as index_files
@@ -30,6 +30,8 @@ from memory_cli.syntheses import project as project_syntheses
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Mapping, Sequence
+
+    from memory_cli.memories import lifetimes as lifetimes_settings
 
 
 _SECTION_LEVEL = 2  # the heading level of a `## ` section
@@ -502,8 +504,10 @@ FROM_REPOSITORY = (
 )
 
 
-def _memory_line(m: records.Memory, today: datetime.date) -> str:
-    dead = common._memory_status(m, today)
+def _memory_line(
+    m: records.Memory, today: datetime.date, lifetimes: lifetimes_settings.Lifetimes | None = None
+) -> str:
+    dead = common._memory_status(m, today, lifetimes)
     created = m.created.isoformat() if m.created else "undated"
     claim = " ".join(m.claim.split())  # a hand-edited tab or newline must not add a column
     return (
@@ -1029,7 +1033,12 @@ def _search_context(
     )
 
 
-def _search_print_memory_hits(ctx: _SearchContext, scope: str, hits: list[records.Memory]) -> None:
+def _search_print_memory_hits(
+    ctx: _SearchContext,
+    scope: str,
+    hits: list[records.Memory],
+    lifetimes: lifetimes_settings.Lifetimes | None,
+) -> None:
     if ctx.args.detail == "paths":
         print(
             "\n".join(
@@ -1039,7 +1048,7 @@ def _search_print_memory_hits(ctx: _SearchContext, scope: str, hits: list[record
         )
     else:
         print(f"-- memories ({scope}) --")
-        print("\n".join(_memory_line(m, ctx.today) for m in hits))
+        print("\n".join(_memory_line(m, ctx.today, lifetimes) for m in hits))
 
 
 def _scope_kind(scope: str) -> str:
@@ -1047,27 +1056,58 @@ def _scope_kind(scope: str) -> str:
     return "parent" if scope.startswith("parent:") else "global" if scope == "global" else "project"
 
 
+def _forgotten_matches(
+    ctx: _SearchContext,
+    loaded: list[records.Memory],
+    tokens: list[str],
+    lifetimes: lifetimes_settings.Lifetimes,
+) -> int:
+    """How many memories of `loaded` match and are forgotten (by date or by status): search hides them."""
+    found = records.match_memories(
+        loaded, tokens, ctx.today, tokenize=records.tokenize, limit=len(loaded), include_dead=True
+    )
+    return sum(stages.stage(m, ctx.today, lifetimes) == "forgotten" for m in found)
+
+
+def _search_scope_hits(
+    ctx: _SearchContext, loaded: list[records.Memory], tokens: list[str]
+) -> tuple[list[records.Memory], int, lifetimes_settings.Lifetimes | None]:
+    """The hits of one scope, the forgotten matches it hides, and the lifetimes that marked its cold hits (None
+    when `--all-memories` shows everything as it is stored)."""
+    lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
+    if ctx.args.all_memories:
+        hits = records.match_memories(
+            loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, include_dead=True
+        )
+        return hits, 0, None
+    hits = records.match_memories(
+        loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, lifetimes=lifetimes
+    )
+    return hits, _forgotten_matches(ctx, loaded, tokens, lifetimes), lifetimes
+
+
 def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str, str]], bool]:
     """Print the memories matching `query`: their handles with the kind of scope (this project, its parents and
-    global), and whether any came from another project."""
+    global), and whether any came from another project. Live matches come first, then cold ones; forgotten ones
+    are counted in one last line unless `--all-memories` shows them."""
     printed: list[tuple[str, str]] = []
     from_others = False
+    forgotten = 0
+    tokens = records.tokenize(query)
     for scope, loaded in [*ctx.memories, *ctx.other_memories]:
-        hits = records.match_memories(
-            loaded,
-            records.tokenize(query),
-            ctx.today,
-            tokenize=records.tokenize,
-            limit=3,
-            include_dead=ctx.args.all_memories,
-        )
+        if not loaded:
+            continue
+        hits, hidden, lifetimes = _search_scope_hits(ctx, loaded, tokens)
+        forgotten += hidden
         if not hits:
             continue
-        _search_print_memory_hits(ctx, scope, hits)
+        _search_print_memory_hits(ctx, scope, hits, lifetimes)
         if scope.startswith("project:"):
             from_others = True
         else:
             printed += [(f"m:{m.handle}", _scope_kind(scope)) for m in hits]
+    if forgotten and ctx.args.detail != "paths":
+        print(f"{forgotten} forgotten memories match: add --all-memories")
     return printed, from_others
 
 

@@ -18,6 +18,9 @@ __all__ = ["gfolder"]  # re-exported: pytest finds the fixture in this module by
 EXIT_REFUSED = 2  # mem's exit code for a refused or invalid command
 EXIT_FORBIDDEN_TERM = 4  # mem's exit code when a global text holds a forbidden term
 HUB_PAIRS = 6  # pairs among the four notes of the hub block
+FORGOTTEN_LINE = (
+    "1 forgotten memories match: add --all-memories\n"  # what search says about a forgotten match
+)
 ALIVE_MEMORIES = 2  # memories still listed once the dead ones are filtered out
 TIMESTAMP_LENGTH = 20  # an ISO UTC timestamp with seconds and a trailing Z
 DEAD_MEMORIES = 5  # dead memories the curation log must not add to
@@ -557,7 +560,7 @@ def test_chain_with_a_forgotten_replacement_stays_hidden(project, capsys):
     run(capsys, "supersede", "m:old", "m:new")
     assert run(capsys, "forget", "m:new")[0] == 0
     assert run(capsys, "memories")[1] == "0 memories\n"
-    assert not run(capsys, "search", "--scope", "memories", "alpha beta gamma")[1]
+    assert run(capsys, "search", "--scope", "memories", "alpha beta gamma")[1] == FORGOTTEN_LINE
     assert (
         run(capsys, "search", "--scope", "memories", "--all-memories", "alpha beta gamma")[1].count(
             "m:"
@@ -573,7 +576,7 @@ def test_dead_statuses_leave_search_and_return_with_all_memories(project, capsys
         ("f", "Forgotten quartz claim", "forgotten"),
     ]:
         put(project, h, claim, status=st)
-    assert not run(capsys, "search", "--scope", "memories", "quartz claim")[1]
+    assert run(capsys, "search", "--scope", "memories", "quartz claim")[1] == FORGOTTEN_LINE
     out = run(capsys, "search", "--scope", "memories", "--all-memories", "quartz claim")[1]
     assert all(f"m:{h}" in out for h in "rsf") and "forgotten]" in out
 
@@ -1391,3 +1394,14 @@ def test_stuck_short_form_counts_as_due_until_a_pass_marks_it(project, gfolder, 
     assert "Curation due: 1 item (1 no short form)" in _first(capsys)
     run(capsys, "curate", "--done")
     assert "Curation due" not in run(capsys, "session-index")[1]
+
+
+def test_memories_dead_names_the_stage_of_an_ended_memory(project, capsys):
+    put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
+    put(project, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
+    out = run(capsys, "memories", "--dead")[1]
+    cold = out.split("### m:cold")[1].split("###")[0]
+    gone = out.split("### m:gone")[1].split("###")[0]
+    assert cold.splitlines()[1].endswith(f" · cold, ended {days_ago(5)}")
+    assert gone.splitlines()[1].endswith(" · forgotten") and "expired" not in out
+    assert "m:cold" not in run(capsys, "memories")[1]

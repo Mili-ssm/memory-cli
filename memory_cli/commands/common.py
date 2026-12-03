@@ -22,7 +22,7 @@ from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import lifetimes as lifetimes_settings
-from memory_cli.memories import records
+from memory_cli.memories import records, stages
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
@@ -468,10 +468,32 @@ def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]]
     ]
 
 
-def _memory_status(m: records.Memory, today: datetime.date) -> str | None:
+def _memory_status(
+    m: records.Memory,
+    today: datetime.date,
+    lifetimes: lifetimes_settings.Lifetimes | None = None,
+    *,
+    named: bool = False,
+) -> str | None:
+    """The label of a record that is not live. With `lifetimes`, a cold record is `cold, ended <date>`; a record
+    whose date is past longer than `forget_after` is `expired`, or `forgotten` when `named`."""
     if m.status != "active":
         return m.status
-    return "expired" if m.valid_until is not None and m.valid_until < today else None
+    if m.valid_until is None or m.valid_until >= today:
+        return None
+    if lifetimes is not None and stages.stage(m, today, lifetimes) == "cold":
+        return f"cold, ended {m.valid_until.isoformat()}"
+    return "forgotten" if named and lifetimes is not None else "expired"
+
+
+def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_settings.Lifetimes:
+    """The lifetimes that rule `m`: the user and store ones for a global memory, those of its own project for a
+    project memory (the built-in table when its project folder is not known)."""
+    if m.scope == "global":
+        return lifetimes_for(args, "global")
+    if m.path.parent.name != records.PROJECT_DIR:
+        return lifetimes_settings.Lifetimes.builtin()
+    return lifetimes_for(args, "project", project=m.path.parent.parent)
 
 
 def _unconfirmed(m: records.Memory) -> str:
