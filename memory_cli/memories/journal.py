@@ -3,18 +3,64 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 from typing import TYPE_CHECKING, Protocol
 
 from memory_cli.core import safe_io
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from pathlib import Path
 
 CURATION_LOG = ".curation-log"
 # undo needs the newest entries of an append-only log: a larger log is read from its tail, never whole
 LOG_TAIL_BYTES = 4 * 1024 * 1024
+
+
+def entry_keys(lines: Sequence[str]) -> list[str]:
+    """A key for each log line that does not depend on its position: a short hash of its text, with `#n` added to
+    the n-th repeat of an identical line (an entry logged twice in one second, with the same text)."""
+    seen: dict[str, int] = {}
+    keys = []
+    for line in lines:
+        digest = hashlib.sha256(line.encode("utf-8")).hexdigest()[:16]
+        count = seen.get(digest, 0)
+        seen[digest] = count + 1
+        keys.append(digest if count == 0 else f"{digest}#{count}")
+    return keys
+
+
+def tail_lines(log: Path) -> list[str]:
+    """The lines of the newest LOG_TAIL_BYTES of a curation log (OSError when it cannot be read).
+
+    Split on a line feed only: splitlines() would also cut at U+0085 or U+2028 inside a JSON string."""
+    return safe_io.read_tail(log, LOG_TAIL_BYTES).decode("utf-8").split("\n")
+
+
+def undo_marker_line(handle: str, entry: dict, stamp: str | None = None) -> str:
+    """The text of the log line that says a restore used `entry` (a log entry that carries its `key`)."""
+    marker = {
+        "t": stamp or datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "action": "restore",
+        "handle": handle,
+        "undone": entry["key"],
+    }
+    return json.dumps(marker, ensure_ascii=False) + "\n"
+
+
+def undone_refs(records: Iterable[dict]) -> set[int | str]:
+    """What the restore markers among `records` name: an entry key, or (markers of older versions) a line number."""
+    return {
+        e["undone"]
+        for e in records
+        if e.get("action") == "restore" and isinstance(e.get("undone"), int | str)
+    }
+
+
+def is_undone(refs: set[int | str], number: int, key: str) -> bool:
+    """Whether a marker names the entry at line `number` with key `key`; a numeric ref is best effort, as it was."""
+    return key in refs or number in refs
 
 
 class Logged(Protocol):
@@ -39,11 +85,9 @@ def log_before(memory: Logged, action: str) -> None:
 
 def _log_lines(memory: Logged) -> list[str] | None:
     try:
-        raw = safe_io.read_tail(memory.path.parent / CURATION_LOG, LOG_TAIL_BYTES)
+        return tail_lines(memory.path.parent / CURATION_LOG)
     except OSError:
         return None
-    # split on "\n" only: splitlines() would also cut at U+0085 or U+2028 inside a JSON string
-    return raw.decode("utf-8").split("\n")
 
 
 def _parsed_log(lines: Sequence[str], handle: str) -> tuple[list[dict | None], int]:
@@ -64,33 +108,24 @@ def _parsed_log(lines: Sequence[str], handle: str) -> tuple[list[dict | None], i
 def last_log_entry(memory: Logged) -> dict | None:
     """The newest `.curation-log` entry for the memory's handle that no restore has used yet, or None.
 
-    Undo is a stack over an append-only log: a restore appends a marker naming the entry (by line number) it used.
-    The entry returned gains `line` (its number) and `skipped` (the unreadable lines of the log)."""
+    Undo is a stack over an append-only log: a restore appends a marker naming the entry (by its `key`) it used.
+    The entry returned gains `key` (a hash of its line, stable when the log grows or is cut), `line` (its number in
+    the part read) and `skipped` (the unreadable lines of the log)."""
     lines = _log_lines(memory)
     if lines is None:
         return None
     parsed, skipped = _parsed_log(lines, memory.handle)
-    undone = {
-        e["undone"]
-        for e in parsed
-        if e and e.get("action") == "restore" and isinstance(e.get("undone"), int)
-    }
+    undone = undone_refs(e for e in parsed if e)
+    keys = entry_keys(lines)
     for number in range(len(parsed) - 1, -1, -1):
         entry = parsed[number]
-        if entry and isinstance(entry.get("before"), str) and number not in undone:
-            return {**entry, "line": number, "skipped": skipped}
+        key = keys[number]
+        if entry and isinstance(entry.get("before"), str) and not is_undone(undone, number, key):
+            return {**entry, "key": key, "line": number, "skipped": skipped}
     return None
 
 
 def restore(memory: Logged, entry: dict) -> None:
     """Put back the text a log entry holds, byte for byte, through a temporary file, then log that it was used."""
     safe_io.replace_file(memory.path, entry["before"].encode("utf-8"))
-    marker = {
-        "t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "action": "restore",
-        "handle": memory.handle,
-        "undone": entry["line"],
-    }
-    safe_io.append_text(
-        memory.path.parent / CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n"
-    )
+    safe_io.append_text(memory.path.parent / CURATION_LOG, undo_marker_line(memory.handle, entry))

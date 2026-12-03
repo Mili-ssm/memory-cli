@@ -367,7 +367,8 @@ def _blank_old(lines: list[str], cutoff: datetime.datetime) -> int:
 def trim_logs(store: Path, now: datetime.datetime | None = None) -> int:
     """Blank the `.curation-log` entries older than TRIM_DAYS; the number of entries removed.
 
-    A removed entry becomes an empty line, not a missing one: `mem restore` marks an undone entry by its line number.
+    A removed entry becomes an empty line, not a missing one: a restore marker of an older version names its entry by line
+    number (newer markers name a key of the line's text, which a trim never changes).
     Call it only for a store whose git history is intact."""
     now = now or datetime.datetime.now(datetime.UTC)
     cutoff = now - datetime.timedelta(days=TRIM_DAYS)

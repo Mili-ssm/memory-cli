@@ -760,7 +760,7 @@ def _integrate_stamps(store: Path) -> dict[str, str]:
     that is an `integrate` entry, or that of the `before` text when the file's newest entry is a restore marker
     cancelling an `integrate` entry."""
     entries = log_entries(store)
-    by_line = {e["line"]: e for _, e in entries}
+    by_ref = {ref: e for _, e in entries for ref in (e["line"], e["key"])}
     newest_live: dict[str, dict] = {}
     newest_any: dict[str, dict] = {}
     for gone, entry in entries:
@@ -773,7 +773,7 @@ def _integrate_stamps(store: Path) -> dict[str, str]:
         if entry.get("action") == "integrate"
     }
     for handle, marker in newest_any.items():
-        undone = by_line.get(marker.get("undone")) if marker.get("action") == "restore" else None
+        undone = by_ref.get(marker.get("undone")) if marker.get("action") == "restore" else None
         if (
             undone is not None
             and undone.get("action") == "integrate"

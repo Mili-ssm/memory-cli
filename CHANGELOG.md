@@ -22,6 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Undo (`mem restore`) keeps working when `.curation-log` is larger than 1 MiB: the last 4 MiB of the log are read.
+- Undo markers in `.curation-log` name the entry by a key of its text, not by its line number, so an undo still finds its entry when the log grows past the 4 MiB read or older lines are cut. Markers written by older versions (a line number) are still read, best effort.
 
 ### Security
 

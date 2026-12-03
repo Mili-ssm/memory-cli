@@ -21,7 +21,7 @@ import yaml
 from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import locations, model, records, rules
+from memory_cli.memories import journal, locations, model, records, rules
 from memory_cli.memories.children import find_children, load_child_memories
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
@@ -1871,20 +1871,25 @@ def _restore_log_record(line: str) -> dict | None:
     return logged if isinstance(logged, dict) else None
 
 
-def _restore_group_members(root: Path, entry: dict) -> list[tuple[int, dict]]:
-    """The log lines (number, record) of the group `entry` belongs to that no restore has undone yet."""
-    lines = (root / records.CURATION_LOG).read_text(encoding="utf-8").split("\n")
-    members: list[tuple[int, dict]] = []
-    undone: set[int] = set()
-    for number, line in enumerate(lines):
-        logged = _restore_log_record(line)
-        if logged is None:
-            continue
-        if logged.get("action") == "restore" and isinstance(logged.get("undone"), int):
-            undone.add(logged["undone"])
-        elif logged.get("group") == entry["group"] and isinstance(logged.get("before"), str):
-            members.append((number, logged))
-    return [(n, e) for n, e in members if n not in undone]
+def _restore_group_members(root: Path, entry: dict) -> list[tuple[str, dict]]:
+    """The log records (key, record) of the group `entry` belongs to that no restore has undone yet.
+
+    Read from the tail of the log, like `last_log_entry`, and keyed by line text, not position."""
+    lines = journal.tail_lines(root / records.CURATION_LOG)
+    parsed = [
+        (n, key, _restore_log_record(line))
+        for n, (line, key) in enumerate(zip(lines, journal.entry_keys(lines), strict=True))
+    ]
+    undone = journal.undone_refs(logged for _, _, logged in parsed if logged)
+    return [
+        (key, logged)
+        for number, key, logged in parsed
+        if logged is not None
+        and logged.get("action") != "restore"
+        and logged.get("group") == entry["group"]
+        and isinstance(logged.get("before"), str)
+        and not journal.is_undone(undone, number, key)
+    ]
 
 
 def _restore_file_current(root: Path, e: dict) -> bool:
@@ -1894,7 +1899,7 @@ def _restore_file_current(root: Path, e: dict) -> bool:
     ) == e.get("after")
 
 
-def _restore_member(root: Path, e: dict, number: int, stamp: str) -> None:
+def _restore_member(root: Path, e: dict, key: str, stamp: str) -> None:
     """Undo one logged file change (moving a renamed note and its sources back) and log the undo."""
     target = root / e.get("from", e["handle"])
     safe_io.replace_file(target, e["before"].encode("utf-8"))
@@ -1906,15 +1911,17 @@ def _restore_member(root: Path, e: dict, number: int, stamp: str) -> None:
         )
         if sources.is_dir() and not was.exists():
             sources.rename(was)
-    marker = {"t": stamp, "action": "restore", "handle": e["handle"], "undone": number}
-    safe_io.append_text(root / records.CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n")
+    safe_io.append_text(
+        root / records.CURATION_LOG,
+        journal.undo_marker_line(e["handle"], {"key": key}, stamp),
+    )
 
 
 def _restore_members(
-    root: Path, members: list[tuple[int, dict]], rebuild: bool, stamp: str
+    root: Path, members: list[tuple[str, dict]], rebuild: bool, stamp: str
 ) -> None:
-    for number, e in members:
-        _restore_member(root, e, number, stamp)
+    for key, e in members:
+        _restore_member(root, e, key, stamp)
     if rebuild:
         index_files.apply_index(root)
 
@@ -1967,15 +1974,7 @@ def _restore_note(args: argparse.Namespace, root: Path, note: Path) -> int:
         return _restore_group(root, rel, entry)
     try:
         safe_io.replace_file(note, entry["before"].encode("utf-8"))
-        marker = {
-            "t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "action": "restore",
-            "handle": rel,
-            "undone": entry["line"],
-        }
-        safe_io.append_text(
-            root / records.CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n"
-        )
+        safe_io.append_text(root / records.CURATION_LOG, journal.undo_marker_line(rel, entry))
     except OSError as exc:
         print(f"mem: {exc}", file=sys.stderr)
         return 2

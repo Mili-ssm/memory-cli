@@ -4,6 +4,7 @@ import json
 import os
 
 import pytest
+from memory_cli.commands import memory as memory_command
 from memory_cli.core import safe_io
 from memory_cli.memories import journal, model, parse
 
@@ -125,4 +126,87 @@ def test_a_curation_log_that_is_a_symlink_or_not_a_regular_file_is_refused(tmp_p
     assert journal.last_log_entry(Logged(memory)) is None
     log.unlink()
     os.mkfifo(log)
+    assert journal.last_log_entry(Logged(memory)) is None
+
+
+def _line(handle, before, **more):
+    return json.dumps({"action": "edit", "handle": handle, "before": before, **more})
+
+
+def test_an_undo_marker_still_pairs_with_its_entry_after_the_log_grows_past_the_tail(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(journal, "LOG_TAIL_BYTES", 2500)
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    log = tmp_path / journal.CURATION_LOG
+    fill = [_line("other", "f")] * 30
+    log.write_text("\n".join([*fill, _line("m", "v0"), _line("m", "v1")]) + "\n", encoding="utf-8")
+    first = journal.last_log_entry(Logged(memory))
+    assert first is not None
+    assert first["before"] == "v1"
+    journal.restore(Logged(memory), first)
+    with log.open("a", encoding="utf-8") as out:
+        out.write("\n".join([_line("other", "f")] * 40) + "\n")  # the window moves on
+    assert log.stat().st_size > 2500
+    entry = journal.last_log_entry(Logged(memory))
+    assert entry is not None
+    assert entry["before"] == "v0"
+
+
+def test_an_undo_marker_pairs_after_older_lines_are_cut_from_the_log(tmp_path):
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    log = tmp_path / journal.CURATION_LOG
+    lines = [_line("m", "v0"), _line("m", "v1"), _line("m", "v2")]
+    log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    entry = journal.last_log_entry(Logged(memory))
+    assert entry is not None
+    journal.restore(Logged(memory), entry)
+    log.write_text("\n".join(log.read_text(encoding="utf-8").split("\n")[1:]), encoding="utf-8")
+    after = journal.last_log_entry(Logged(memory))
+    assert after is not None
+    assert after["before"] == "v1"
+
+
+def test_a_numeric_undo_marker_of_an_older_version_still_cancels_its_line(tmp_path):
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    marker = json.dumps({"action": "restore", "handle": "m", "undone": 1})
+    lines = [_line("m", "v0"), _line("m", "v1"), marker]
+    (tmp_path / journal.CURATION_LOG).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    entry = journal.last_log_entry(Logged(memory))
+    assert entry is not None
+    assert entry["before"] == "v0"
+
+
+def test_the_group_members_come_from_the_tail_and_pair_with_their_markers_by_key(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(journal, "LOG_TAIL_BYTES", 2500)
+    log = tmp_path / journal.CURATION_LOG
+    a, b = _line("a.md", "A", group="g1"), _line("b.md", "B", group="g1")
+    log.write_text("\n".join([*[_line("other", "f")] * 30, a, b]) + "\n", encoding="utf-8")
+    first, second = memory_command._restore_group_members(tmp_path, {"group": "g1"})
+    marker = journal.undo_marker_line("a.md", {"key": first[0]})
+    with log.open("a", encoding="utf-8") as out:
+        out.write(marker + "\n".join([_line("other", "f")] * 40) + "\n")
+    assert log.stat().st_size > 2500
+    left = memory_command._restore_group_members(tmp_path, {"group": "g1"})
+    assert [e["handle"] for _, e in left] == ["b.md"]
+    assert second[0] == left[0][0]
+
+
+def test_two_identical_log_lines_are_undone_one_at_a_time(tmp_path):
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    same = _line("m", "same", t="2026-01-01T00:00:00Z")
+    (tmp_path / journal.CURATION_LOG).write_text(same + "\n" + same + "\n", encoding="utf-8")
+    first = journal.last_log_entry(Logged(memory))
+    assert first is not None
+    journal.restore(Logged(memory), first)
+    second = journal.last_log_entry(Logged(memory))
+    assert second is not None
+    assert second["key"] != first["key"]
+    journal.restore(Logged(memory), second)
     assert journal.last_log_entry(Logged(memory)) is None

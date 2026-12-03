@@ -12,6 +12,7 @@ from memory_cli.core import auto_state, jobs
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
+from memory_cli.memories import journal
 from memory_cli.notes import check as check_rules
 from support.push import add_remote, list_store
 from support.store import FULL_TAIL, NOTE
@@ -290,15 +291,22 @@ import json
 
 
 def aged(path, numbers, days=40):
-    """Rewrite the `t` of the given 0-based lines of a curation log to `days` ago."""
+    """Rewrite the `t` of the given 0-based lines of a curation log to `days` ago, as if they had been written then:
+    a restore marker that names one of them by key follows the new text."""
     old = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
     lines = path.read_text(encoding="utf-8").split("\n")
     for n in numbers:
         entry = json.loads(lines[n])
+        was = journal.entry_keys(lines)[n]
         entry["t"] = old
         lines[n] = json.dumps(entry, ensure_ascii=False)
+        for m, line in enumerate(lines):
+            marker = json.loads(line) if line.strip() else {}
+            if marker.get("undone") == was:
+                marker["undone"] = journal.entry_keys(lines)[n]
+                lines[m] = json.dumps(marker, ensure_ascii=False)
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -560,7 +568,8 @@ def test_restore_still_works_on_the_entries_left_after_trimming(repo, capsys):
     assert "second" not in memory.read_text(encoding="utf-8") and "third" not in memory.read_text(
         encoding="utf-8"
     )
-    assert json.loads(log.read_text(encoding="utf-8").split("\n")[5])["undone"] == UNDONE_LINE
+    lines = log.read_text(encoding="utf-8").split("\n")
+    assert json.loads(lines[5])["undone"] == journal.entry_keys(lines)[UNDONE_LINE]
     assert mem.main(["restore", HANDLE, "--global"]) != 0  # nothing left to undo
 
 
