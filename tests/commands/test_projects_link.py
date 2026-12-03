@@ -417,12 +417,16 @@ def test_another_command_on_a_machine_that_still_flags_an_unlinked_project_names
     assert (second / ".memory" / "a.md").read_text(encoding="utf-8") == "a\n"
 
 
-def test_unlink_in_another_repository_at_a_flagged_path_copies_nothing(world, capsys):
+@pytest.mark.parametrize(
+    "remote",
+    ["https://github.com/other/thing.git", None, "/a/local/path", "https://github.com/x/./y"],
+)
+def test_unlink_in_another_repository_at_a_flagged_path_copies_nothing(world, capsys, remote):
     fill(world)
     assert run(capsys, "projects", "link")[0] == 0
     before = world.files(world.folder)
     shutil.rmtree(world.project)
-    World.repo(world.project, "https://github.com/other/thing.git")
+    World.repo(world.project, remote)
     code, _, err = run(capsys, "projects", "unlink")
     assert code != 0 and "no longer the linked project acme-app" in err
     assert not (world.project / ".memory").exists()

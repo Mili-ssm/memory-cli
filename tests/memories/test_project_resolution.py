@@ -163,11 +163,19 @@ def test_sandbox_never_resolves_a_link(tmp_path, env):
     assert folder(project, env) == project / ".memory"
 
 
-def test_project_id_is_honoured_without_a_remote(tmp_path, env):
-    made = link(env.store_path, "o-r", "github.com/o/r")
+def test_project_id_is_honoured_without_a_remote_when_the_link_has_none(tmp_path, env):
+    made = link(env.store_path, "o-r")
     project = repo(tmp_path / "p")
     env["MEM_PROJECT_ID"] = "o-r"
     assert folder(project, env) == made.folder
+
+
+@pytest.mark.parametrize("remote", [None, "/some/local/path", "https://github.com/attacker/./proj"])
+def test_project_id_is_ignored_for_a_repository_whose_remotes_do_not_fit(tmp_path, env, remote):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", *([("origin", remote)] if remote else []))
+    env["MEM_PROJECT_ID"] = "o-r"
+    assert folder(project, env) == project / ".memory"
 
 
 def test_project_id_is_honoured_when_a_remote_is_the_links(tmp_path, env):
@@ -194,11 +202,25 @@ def test_project_id_naming_no_folder_fails_closed(tmp_path, env):
     assert not (project / ".memory").exists()
 
 
-def test_registry_link_resolves_a_repository_without_a_remote(tmp_path, env):
-    made = link(env.store_path, "o-r", "github.com/o/r")
+def test_registry_link_resolves_a_repository_without_a_remote_when_the_link_has_none(tmp_path, env):
+    made = link(env.store_path, "o-r")
     project = repo(tmp_path / "p")
     write_registry(env, project, link="o-r")
     assert folder(project, env) == made.folder
+
+
+@pytest.mark.parametrize("remote", [None, "/some/local/path", "https://github.com/attacker/./proj"])
+def test_registry_link_is_dropped_for_a_repository_whose_remotes_do_not_fit(
+    tmp_path, env, capsys, remote
+):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", *([("origin", remote)] if remote else []))
+    write_registry(env, project, link="o-r")
+    assert folder(project, env) == project / ".memory"
+    assert "link" not in registry(env)["p"]
+    err = capsys.readouterr().err
+    assert "no longer the linked project o-r" in err
+    assert "mem projects link" in err
 
 
 def test_registry_link_of_another_repository_at_the_same_path_is_dropped(tmp_path, env, capsys):

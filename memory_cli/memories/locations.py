@@ -500,22 +500,26 @@ def _by_flag(
 
 
 def shares_remote(link: project_links.Link, remotes: tuple[str, ...]) -> bool:
-    """Whether a name (MEM_PROJECT_ID, a registry flag) may decide for this repository: it has no remote, or one
-    of its remotes is the link's. A name binds a path or a variable, never a repository."""
-    return not remotes or bool(set(remotes) & set(link.remotes))
+    """Whether a name (MEM_PROJECT_ID, a registry flag) may decide for this repository: one of its remotes is the
+    link's, or neither has a remote (a link made from a repository with no remote). A repository whose remotes
+    do not normalize looks like one with none, so it never fits a link that has remotes."""
+    if not remotes and not link.remotes:
+        return True
+    return bool(set(remotes) & set(link.remotes))
 
 
 def flag_is_stale(
     env: Mapping[str, str], project: Path, link: project_links.Link, remotes: tuple[str, ...]
 ) -> bool:
-    """True when the registry flag naming `link` does not fit the repository at `project` (it has remotes and none
-    is the link's): the flag is removed and one line says so. The path was reused by another repository."""
+    """True when the registry flag naming `link` does not fit the repository at `project` (see `shares_remote`):
+    the flag is removed and one line says so. The path was reused by another repository."""
     if shares_remote(link, remotes):
         return False
     set_registry_link(env, project, None)
     print(
         f"mem: the folder at this path is no longer the linked project {link.slug}; "
-        "ignoring this machine's registry link.",
+        "ignoring this machine's registry link. If this is the same project, run "
+        '"mem projects link" here.',
         file=sys.stderr,
     )
     return True
@@ -557,13 +561,15 @@ def _by_project_id(
     store: Path | None,
     found: tuple[list[project_links.Link], list[str]] | None,
 ) -> tuple[bool, project_links.Link | None]:
-    """(whether MEM_PROJECT_ID decides, its link unless unlinked). It is honoured when the repository has no
-    remote or shares one with the link; unknown remotes never honour it."""
+    """(whether MEM_PROJECT_ID decides, its link unless unlinked). It is honoured when the repository fits the
+    link (`shares_remote`); unknown remotes never honour it. A repository with no remote that names a slug the
+    store lacks fails closed."""
     if wanted is None or remotes is None:
         return False, None
     if not remotes:
-        return True, _live(_named(wanted, store, found, "MEM_PROJECT_ID"))
-    link = next((x for x in found[0] if x.slug == wanted), None) if found else None
+        link = _named(wanted, store, found, "MEM_PROJECT_ID")
+    else:
+        link = next((x for x in found[0] if x.slug == wanted), None) if found else None
     if link is not None and shares_remote(link, remotes):
         return True, _live(link)
     return False, None
