@@ -210,3 +210,72 @@ def move_memory(
         moved_on=today,
     )
     return copy
+
+
+def _is_source(record: Memory) -> bool:
+    """True for the source of a move; the copy, forgotten by an undo, also carries `moved_to`."""
+    return record.moved_to is not None and not (
+        record.moved_from is not None and record.status == "forgotten"
+    )
+
+
+def _other_side(args: argparse.Namespace, record: Memory, here_root: Path) -> tuple[Memory, Path]:
+    """The record on the other side of the move `record` belongs to, and its project root. ValueError, naming the
+    side project-relative, when that side is no registered parent or child, has no plain memory folder, or does
+    not name `record` back."""
+    here_is_source = _is_source(record)
+    other_root = (here_root / moved_project(record.moved_to or record.moved_from or "")).resolve()
+    shown = relative_path(other_root, here_root)
+    reachable = other_root in find_parents(here_root, os.environ).paths or any(
+        c.path == other_root and c.folder is not None for c in find_children(here_root, os.environ)
+    )
+    if not reachable:
+        raise ValueError(
+            f"{shown} is not the parent or a registered child project: nothing changed"
+        )
+    try:
+        folder = side_folder(args, other_root)
+        path = folder / f"{record.handle}.md"
+        other = _parse(path, "project")
+        if other.error is not None:
+            raise ValueError(other.error)
+    except (ValueError, OSError):
+        raise ValueError(f"the other side, {shown}, is unreachable: nothing changed") from None
+    if not here_is_source and other.moved_to is None:
+        raise ValueError(f"m:{record.handle} was already restored: nothing to undo")
+    back = reference(here_root, other_root, record.handle)
+    named_back = other.moved_from if here_is_source else other.moved_to
+    if named_back != back:
+        raise ValueError(
+            f"m:{record.handle} in {shown} does not belong to this move: nothing changed"
+        )
+    return other, other_root
+
+
+def unmove(
+    record: Memory, here_root: Path, today: datetime.date, args: argparse.Namespace
+) -> tuple[Memory, Memory]:
+    """Undo a move from either side, driven by frontmatter only: the source returns to active without its
+    `moved_*` and `superseded_by` keys; the copy stays as a forgotten record that points back. Returns (source,
+    copy). A copy forgotten by an earlier undo whose source was not yet restored (a crash) only restores the
+    source. ValueError, writing nothing, when the other side is unreachable or the move was already undone."""
+    handle = record.handle
+    other, other_root = _other_side(args, record, here_root)
+    source, copy = (record, other) if _is_source(record) else (other, record)
+    source_root, copy_root = (
+        (here_root, other_root) if source is record else (other_root, here_root)
+    )
+    if copy.status != "forgotten":
+        journal.log_before(copy, "restore")
+        copy = update(
+            copy,
+            today,
+            status="forgotten",
+            superseded_by=f"m:{handle}",
+            moved_to=reference(source_root, copy_root, handle),
+        )
+    journal.log_before(source, "restore")
+    source = update(
+        source, today, status="active", superseded_by=None, moved_to=None, moved_on=None
+    )
+    return source, copy

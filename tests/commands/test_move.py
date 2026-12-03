@@ -329,3 +329,96 @@ def test_an_os_error_from_the_move_prints_no_absolute_path(world, monkeypatch, c
     code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
     assert code == RC_REFUSED and "symlink" in err
     assert str(tmp_path) not in err and str(Path.home()) not in err
+
+
+# --- undo (restore of a move) ---
+
+
+def _moved_up(world, monkeypatch, capsys):
+    at(monkeypatch, world.app)
+    source = place(world.app / ".memory")
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    return source, world.ws / ".memory" / f"{HANDLE}.md"
+
+
+def _assert_undone(source, copy):
+    meta, _ = meta_body(source)
+    assert meta["status"] == "active"
+    assert not {"superseded_by", "moved_to", "moved_on"} & meta.keys()
+    cmeta, _ = meta_body(copy)
+    assert cmeta["status"] == "forgotten" and cmeta["superseded_by"] == f"m:{HANDLE}"
+    assert (
+        cmeta["moved_to"]
+        == f"{os.path.relpath(source.parent.parent, copy.parent.parent)}/m:{HANDLE}"
+    )
+
+
+@pytest.mark.parametrize("side", ["source", "copy"])
+def test_restore_undoes_a_move_from_either_side_without_a_curation_log(
+    world, monkeypatch, capsys, side
+):
+    source, copy = _moved_up(world, monkeypatch, capsys)
+    for log in (source.parent / ".curation-log", copy.parent / ".curation-log"):
+        log.unlink(missing_ok=True)
+    at(monkeypatch, world.app if side == "source" else world.ws)
+    code, out, _ = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == 0 and "move undone" in out
+    _assert_undone(source, copy)
+    for path in (source, copy):
+        assert (path.parent / ".curation-log").read_text(encoding="utf-8").count(
+            '"action": "restore"'
+        ) == 1
+    at(monkeypatch, world.ws)
+    assert HANDLE not in run(capsys, "search", "Kiln")[1]
+
+
+def test_an_undo_with_an_unreachable_other_side_changes_nothing(world, monkeypatch, capsys):
+    _, copy = _moved_up(world, monkeypatch, capsys)
+    copy.rename(copy.with_name("elsewhere.md"))
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "unreachable" in err and ".." in err
+    assert str(world.home) not in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_an_undo_to_a_project_that_is_no_longer_a_parent_changes_nothing(
+    world, monkeypatch, capsys
+):
+    source, _ = _moved_up(world, monkeypatch, capsys)
+    text = source.read_text(encoding="utf-8").replace("moved_to: ../m:", "moved_to: ../svc/m:")
+    source.write_text(text, encoding="utf-8")
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "not the parent or a registered child" in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_a_move_is_not_undone_twice(world, monkeypatch, capsys):
+    _moved_up(world, monkeypatch, capsys)
+    assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
+    at(monkeypatch, world.ws)
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "restore", f"m:{HANDLE}")
+    assert code == RC_REFUSED and "already restored" in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_an_interrupted_undo_is_finished_from_the_source(world, monkeypatch, capsys):
+    source, copy = _moved_up(world, monkeypatch, capsys)
+    cmeta = copy.read_text(encoding="utf-8").replace("status: active", "status: forgotten")
+    copy.write_text(
+        cmeta.replace("moved_from:", f"moved_to: ../app/m:{HANDLE}\nmoved_from:"), encoding="utf-8"
+    )
+    assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
+    meta, _ = meta_body(source)
+    assert meta["status"] == "active" and "moved_to" not in meta
+
+
+def test_restore_of_a_memory_that_never_moved_still_uses_the_log(world, monkeypatch, capsys):
+    at(monkeypatch, world.app)
+    path = place(world.app / ".memory")
+    assert run(capsys, "forget", f"m:{HANDLE}")[0] == 0
+    assert "status: forgotten" in path.read_text(encoding="utf-8")
+    assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
+    assert "status: active" in path.read_text(encoding="utf-8")

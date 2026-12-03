@@ -2081,12 +2081,32 @@ def cmd_move(args: argparse.Namespace) -> int:
     return 0
 
 
+def _restore_text(
+    args: argparse.Namespace, found: list[records.Memory], today: datetime.date
+) -> list[str]:
+    """Restore one memory: the undo of a move when it carries `moved_to` or `moved_from`, else the logged text."""
+    m = found[0]
+    if m.moved_to is None and m.moved_from is None:
+        return _restore_memory_text(found, today)
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        raise ValueError(f"m:{m.handle} is not in a project")
+    try:
+        move.unmove(m, project, today, args)
+    except ValueError as exc:
+        raise ValueError(move.scrub(str(exc), project, start=project)) from None
+    return [f"m:{m.handle}\tmove undone: the source is active again, the copy is forgotten"]
+
+
 def cmd_restore(args: argparse.Namespace) -> int:
     if args.handle.startswith("s:"):
         return _restore_synthesis(args)
     if (done := _restore_store_note(args)) is not None:
         return done
-    return _act(args, [args.handle], _restore_memory_text, "restore")
+
+    return _act(
+        args, [args.handle], lambda found, today: _restore_text(args, found, today), "restore"
+    )
 
 
 def _global_memory_exists(args: argparse.Namespace, handle: str) -> bool:
