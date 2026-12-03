@@ -227,6 +227,22 @@ def test_a_short_session_is_not_sent(mem_world):
     )
 
 
+@pytest.mark.parametrize(("lines", "sent"), [(12, True), (3, False)])
+def test_a_long_session_with_few_owner_lines_is_sent(mem_world, lines, sent):
+    """A long autonomous stretch is read with fewer owner lines (ADR 0049 of Agent-Skills): 12 agent lines of
+    1,000 characters pass MIN_TAIL_CHARS, 3 do not."""
+    transcript(mem_world.transcript, [OWNER, "go on"])
+    work = [
+        entry("assistant", [{"type": "text", "text": f"{i} " + "x" * 1000}]) for i in range(lines)
+    ]
+    with mem_world.transcript.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(item) + "\n" for item in work))
+    done = run(mem_world)
+    assert done.returncode == 0, done.stderr
+    r = result(mem_world)
+    assert (r["reason"] != "too short") is sent and bool(mem_world.calls()) is sent
+
+
 @pytest.mark.parametrize("mode", ["nothing", "badjson", "exit1", "missing"])
 def test_failures_write_a_reason(mem_world, mode):
     path = mem_world.tmp / "nope.jsonl" if mode == "missing" else None

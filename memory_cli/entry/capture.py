@@ -53,6 +53,7 @@ DEFAULT_MODEL = "haiku"
 SESSION_TIMEOUT = 600
 MAX_CANDIDATES_BYTES = 1_000_000
 MIN_OWNER_LINES = 3
+MIN_TAIL_CHARS = 10_000  # a window this long is read with fewer owner lines: autonomous work (ADR 0049 of Agent-Skills)
 CWD_SCAN_LINES = 200  # lines of a transcript the sweep reads to find its working folder
 DAY_DEPTH = 3  # a Codex day folder sits at sessions/YYYY/MM/DD
 FIRST_LINE_LIMIT = 1 << 20  # a first line longer than this is not a Codex `session_meta`
@@ -649,7 +650,8 @@ def _read_window(trial: Trial) -> int:
     text, last = capture.extract(trial.transcript, trial.since, opts.forward)
     out["lines"] = [trial.since + 1, last]
     out["extract"] = _extract_info(text)
-    if out["extract"]["lines"]["OWNER"] < MIN_OWNER_LINES:
+    info = out["extract"]
+    if info["lines"]["OWNER"] < MIN_OWNER_LINES and info["chars"] < MIN_TAIL_CHARS:
         out["reason"] = "too short"
         return 0
     if not opts.claude:
