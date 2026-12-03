@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 from memory_cli.commands import admin
-from memory_cli.core import store_git
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import sync as history_sync
 from support.store import put
 
 REAL_RUN = subprocess.run
@@ -37,8 +38,8 @@ def _store(tmp_path: Path, name: str = "store") -> Path:
     store = tmp_path / name
     store.mkdir()
     put(store / "memories", "lesson", "Same claim", observed=1)
-    store_git.init(store)
-    store_git.ensure_merge_driver(store)
+    history_commit.init(store)
+    history_sync.ensure_merge_driver(store)
     git(store, "branch", "-M", "main")
     return store
 
@@ -112,7 +113,7 @@ def test_ensure_merge_driver_twice_keeps_one_attributes_line(tmp_path):
     attributes.write_text(
         "*.bin -diff\n" + attributes.read_text(encoding="utf-8"), encoding="utf-8"
     )
-    store_git.ensure_merge_driver(store)
+    history_sync.ensure_merge_driver(store)
     lines = attributes.read_text(encoding="utf-8").splitlines()
     assert lines.count(ATTRIBUTE_LINE) == 1
     assert "*.bin -diff" in lines
@@ -121,7 +122,7 @@ def test_ensure_merge_driver_twice_keeps_one_attributes_line(tmp_path):
 def test_a_stale_driver_path_is_replaced(tmp_path):
     store = _store(tmp_path)
     git(store, "config", "merge.mem-memory.driver", "/gone/python merge-file %O %A %B")
-    store_git.ensure_merge_driver(store)
+    history_sync.ensure_merge_driver(store)
     driver = git(store, "config", "merge.mem-memory.driver").stdout
     assert "/gone/python" not in driver
     assert sys.executable in driver
@@ -205,7 +206,7 @@ def test_a_missing_theirs_fails_with_a_reason_and_leaves_ours(tmp_path):
 
 @pytest.mark.parametrize("interpreter", ["/my dir/python", "/dir%Oq/python", "/100%/py thon"])
 def test_the_driver_line_survives_spaces_and_percent_signs(interpreter):
-    line = store_git.merge_driver_line(interpreter)
+    line = history_sync.merge_driver_line(interpreter)
     expanded = (
         line.replace("%%", "\0").replace("%O", "BASE").replace("%A", "OURS").replace("%B", "THEIRS")
     )
@@ -230,7 +231,7 @@ def test_a_percent_in_the_interpreter_path_reaches_git_intact(tmp_path):
     link = folder / "python"  # a wrapper: a symlink would lose the virtualenv that holds memory_cli
     link.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
     link.chmod(0o755)
-    git(store, "config", "merge.mem-memory.driver", store_git.merge_driver_line(str(link)))
+    git(store, "config", "merge.mem-memory.driver", history_sync.merge_driver_line(str(link)))
     _two_branches(store)
     done = _merge_tree(store)
     assert done.returncode == 0
@@ -242,7 +243,7 @@ def test_ensure_merge_driver_writes_attributes_through_replace_file(tmp_path, mo
     store = _store(tmp_path)
     (store / ".git" / "info" / "attributes").write_text("*.bin -diff\n", encoding="utf-8")
     seen = []
-    monkeypatch.setattr(store_git.safe_io, "replace_file", lambda p, d: seen.append((p, d)))
-    store_git.ensure_merge_driver(store)
+    monkeypatch.setattr(history_sync.safe_io, "replace_file", lambda p, d: seen.append((p, d)))
+    history_sync.ensure_merge_driver(store)
     assert len(seen) == 1
     assert seen[0][0] == store / ".git" / "info" / "attributes"

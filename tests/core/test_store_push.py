@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.core import store_git
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import sync as history_sync
 from support.paths import ENGINE
 from support.push import add_remote, git, head, list_store
 from support.store import FULL_TAIL, NOTE
@@ -34,7 +35,7 @@ def store(tmp_path, monkeypatch, capsys):
     folder = tmp_path / "store"
     monkeypatch.setenv("MEM_STORE", str(folder))
     assert mem.main(["init", str(folder)]) == 0
-    store_git.init(folder)
+    history_commit.init(folder)
     capsys.readouterr()
     return folder
 
@@ -58,7 +59,7 @@ def commit_by_hand(store, capsys):
 
 
 def pending(store):
-    return (store / ".git" / store_git.PENDING_NAME).exists()
+    return (store / ".git" / history_sync.PENDING_NAME).exists()
 
 
 def usage_entries(tmp_path):
@@ -209,7 +210,7 @@ def make_ahead_of_remote(store, remote, tmp_path):
 @pytest.fixture
 def stale_upstream(monkeypatch):
     """No fetch: the sync does not see the other clone's commit, so its push is the one that is rejected."""
-    monkeypatch.setattr(store_git, "_run_fetch", lambda folder, target: None)
+    monkeypatch.setattr(history_sync, "_run_fetch", lambda folder, target: None)
 
 
 def test_a_rejected_push_keeps_the_commit_the_exit_code_and_a_marker(
@@ -264,7 +265,7 @@ def test_an_upstream_in_the_same_repository_is_refused(store, capsys):
 
 def test_a_busy_push_lock_skips_the_push(store, remote, capsys):
     listed(store)
-    fd = os.open(store / ".git" / store_git.PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT)
+    fd = os.open(store / ".git" / history_sync.PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT)
     fcntl.flock(fd, fcntl.LOCK_EX)
     try:
         code, _, err = commit_by_hand(store, capsys)
@@ -276,14 +277,14 @@ def test_a_busy_push_lock_skips_the_push(store, remote, capsys):
 
 def test_a_commit_made_during_the_push_keeps_the_marker(store, remote, capsys, monkeypatch):
     listed(store)
-    real = store_git._run_push
+    real = history_sync._run_push
 
     def push_then_another_commit(folder, target):
         outcome = real(folder, target)
         git(folder, "commit", "-q", "--allow-empty", "-m", "another session")
         return outcome
 
-    monkeypatch.setattr(store_git, "_run_push", push_then_another_commit)
+    monkeypatch.setattr(history_sync, "_run_push", push_then_another_commit)
     _, _, err = commit_by_hand(store, capsys)
     assert "mem: history: pushed" in err and pending(store)
 
@@ -328,9 +329,9 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
     store, hanging_remote, capsys, monkeypatch
 ):
     listed(store)
-    monkeypatch.setattr(store_git, "PUSH_TIMEOUT", 1)
+    monkeypatch.setattr(history_sync, "PUSH_TIMEOUT", 1)
     monkeypatch.setattr(
-        store_git, "FETCH_TIMEOUT", 1
+        history_sync, "FETCH_TIMEOUT", 1
     )  # the sync fetches first, through the same hanging ssh
     started = time.monotonic()
     code, _, err = commit_by_hand(store, capsys)
@@ -353,7 +354,7 @@ def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
     hook.write_text(f'#!/bin/sh\nsleep 300 &\necho $! > "{pidfile}"\nwait\n', encoding="utf-8")
     hook.chmod(0o755)
     listed(store)
-    monkeypatch.setattr(store_git, "PUSH_TIMEOUT", 1)
+    monkeypatch.setattr(history_sync, "PUSH_TIMEOUT", 1)
     started = time.monotonic()
     code, _, err = commit_by_hand(store, capsys)
     assert code == 0 and "push timeout" in err and pending(store)
@@ -434,4 +435,4 @@ def _branch(store):
     ],
 )
 def test_git_text_maps_to_one_fixed_word(text, word):
-    assert store_git._failure_word(text) == word
+    assert history_sync._failure_word(text) == word

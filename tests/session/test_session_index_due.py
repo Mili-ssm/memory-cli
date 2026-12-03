@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli.commands import hooks
-from memory_cli.core import store_git
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.memories import records
 from memory_cli.notes import due
 from memory_cli.session import notices as session_notices
@@ -55,7 +55,7 @@ DIVERGED = (
 
 def mark_unpushed(store: Path, age: float) -> None:
     (store / ".git").mkdir(exist_ok=True)
-    marker = store / ".git" / store_git.PENDING_NAME
+    marker = store / ".git" / history_sync.PENDING_NAME
     marker.write_text("", encoding="utf-8")
     then = time.time() - age
     os.utime(marker, (then, then))
@@ -78,7 +78,7 @@ def test_index_reports_a_diverged_store_instead_of_the_pending_line(hub_root, li
     if listed:
         list_store(os.environ, str(hub_root.resolve()))
     mark_unpushed(hub_root, 120)
-    (hub_root / ".git" / store_git.DIVERGED_NAME).write_text("", encoding="utf-8")
+    (hub_root / ".git" / history_sync.DIVERGED_NAME).write_text("", encoding="utf-8")
     lines = index(hub_root).splitlines()
     assert [line for line in lines if line.startswith("History:")] == ([DIVERGED] if listed else [])
 
@@ -90,7 +90,7 @@ def test_a_failing_diverged_check_keeps_the_pending_line(hub_root, monkeypatch):
     def boom(_store):
         raise OSError("unreadable")
 
-    monkeypatch.setattr(store_git, "diverged", boom)
+    monkeypatch.setattr(history_sync, "diverged", boom)
     lines = session_notices.store_due_lines(hub_root, TODAY, None)
     assert lines == [UNPUSHED]
 
@@ -98,8 +98,8 @@ def test_a_failing_diverged_check_keeps_the_pending_line(hub_root, monkeypatch):
 def test_a_busy_sync_leaves_the_pending_line(hub_root):
     list_store(os.environ, str(hub_root.resolve()))
     (hub_root / ".git").mkdir(exist_ok=True)
-    store_git._mark_pending(hub_root)  # what a sync that found the store busy leaves behind
-    marker = hub_root / ".git" / store_git.PENDING_NAME
+    history_sync._mark_pending(hub_root)  # what a sync that found the store busy leaves behind
+    marker = hub_root / ".git" / history_sync.PENDING_NAME
     then = time.time() - 120
     os.utime(marker, (then, then))
     assert session_notices.store_due_lines(hub_root, TODAY, None) == [UNPUSHED]
@@ -111,7 +111,7 @@ def test_sync_lines_start_no_process(hub_root, monkeypatch, diverged):
     hold(hub_root, "knowledge/a.md")
     mark_unpushed(hub_root, 120)
     if diverged:
-        (hub_root / ".git" / store_git.DIVERGED_NAME).write_text("", encoding="utf-8")
+        (hub_root / ".git" / history_sync.DIVERGED_NAME).write_text("", encoding="utf-8")
 
     def no_process(*_args, **_kwargs):
         raise AssertionError("a process started")

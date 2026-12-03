@@ -32,7 +32,9 @@ def _module_name(path: Path) -> str:
 ENGINE_FILES = sorted(p for p in PACKAGE_DIR.rglob("*.py") if p != PACKAGE_DIR / "__init__.py")
 MODULES = {_module_name(path) for path in ENGINE_FILES}
 # Feature packages: the directories of the engine that hold an `__init__.py`.
-PACKAGES = {path.parent.name for path in ENGINE_FILES if path.name == "__init__.py"}
+PACKAGES = {
+    path.relative_to(PACKAGE_DIR).parts[0] for path in ENGINE_FILES if path.name == "__init__.py"
+}
 
 
 # The check family: pure rules and queries over a notes folder.
@@ -100,8 +102,8 @@ def test_check_stays_pure(module):
         if isinstance(n, ast.ImportFrom) and n.module
         for a in n.names
     }
-    assert not {"store_git", "memory_cli.core.store_git", "subprocess"} & imported
-    code = f"import sys, memory_cli.{module}; assert 'memory_cli.core.store_git' not in sys.modules"
+    assert not {"store_history", "memory_cli.core.store_history", "subprocess"} & imported
+    code = f"import sys, memory_cli.{module}; assert 'memory_cli.core.store_history' not in sys.modules"
     result = subprocess.run(
         [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
     )

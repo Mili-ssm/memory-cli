@@ -34,7 +34,7 @@ def list_store(env: dict[str, str] | os._Environ[str], *lines: str) -> None:
 
 
 def clone(remote: Path, to: Path) -> Path:
-    """A second working copy of `remote` with a local identity, as `store_git.init` gives a store."""
+    """A second working copy of `remote` with a local identity, as `store_history.commit.init` gives a store."""
     REAL_RUN(["git", "clone", "-q", str(remote), str(to)], check=True, capture_output=True)
     git(to, "config", "user.name", "mem")
     git(to, "config", "user.email", "mem@localhost")

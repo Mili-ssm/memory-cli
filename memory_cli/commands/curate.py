@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.commands import common, edit, memory
-from memory_cli.core import auto_state, safe_io, store_git
+from memory_cli.core import auto_state, safe_io
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import git_run
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.integrate.log import log_entries
 from memory_cli.memories import records, rules
@@ -909,14 +911,14 @@ def _curate_record_pass(passed: _CuratePass, today: datetime.date) -> int:
 
 def _curate_commit_pass(store: Path | None, today: datetime.date) -> None:
     """Commit the store after a pass and trim its logs."""
-    if store is not None and store_git.is_repo(store):
+    if store is not None and git_run.is_repo(store):
         _, failed = common._commit_points(
             store, lambda n: f"curation pass {today.isoformat()}: {n} files"
         )
         # git holds the older states now: the logs keep 30 days. Not while an automatic run may be appending
         # to them, and under the commit lock so a commit never sees a half-written log.
         if not failed and not auto_state.run_lock_held(common.data_dir(os.environ), store):
-            store_git.trim_logs_locked(store)
+            history_commit.trim_logs_locked(store)
 
 
 def _curate_done(

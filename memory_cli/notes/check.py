@@ -836,7 +836,7 @@ def check(root: Path) -> list[Problem]:
 
 
 def invalid_changed(store: Path) -> Callable[[list[str]], list[str]]:
-    """A validator for `store_git.commit_if_changed`: runs `check` once, on the working tree, and returns the given
+    """A validator for `store_history.commit.commit_if_changed`: runs `check` once, on the working tree, and returns the given
     paths that have a problem. The working tree is checked, not the committed snapshot: a committed note may link to a
     held-back one."""
 

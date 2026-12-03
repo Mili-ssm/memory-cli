@@ -11,8 +11,9 @@
 `file_journal`: private rollback journals for file operations
 `jobs`: generic job pieces: status and lock files, run lock, private JSON
 `safe_io`: writes into memory folders that never follow a symlink
-`store_git`: a store that is a git repository: commits at curation points
 `yaml_load`: the engine's YAML parser and plain `safe_load`
+
+The `store_history/` package holds a store that is a git repository: commits at curation points, sync with a remote.
 
 Imports stdlib and `core` only.
 """

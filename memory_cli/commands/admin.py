@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from memory_cli.commands import common
-from memory_cli.core import auto_state, safe_io, store_git
+from memory_cli.core import auto_state, safe_io
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import git_run
 from memory_cli.memories import merge3, records
 from memory_cli.syntheses import document
 
@@ -86,7 +88,7 @@ def _history_init_folder(args: argparse.Namespace) -> Path | None:
             file=sys.stderr,
         )
         return None
-    if store_git.is_repo(folder):
+    if git_run.is_repo(folder):
         print(f"mem: {folder} is a git repository already", file=sys.stderr)
         return None
     return folder
@@ -97,8 +99,8 @@ def _history_init(args: argparse.Namespace) -> int:
     if folder is None:
         return 2
     try:
-        print(store_git.init(folder) or "nothing to commit")
-    except store_git.GitError as exc:
+        print(history_commit.init(folder) or "nothing to commit")
+    except git_run.GitError as exc:
         print(f"mem: history: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -109,7 +111,7 @@ def _history_repo(args: argparse.Namespace, hook: bool) -> Path | None:
     store = _history_store(args) if not hook else common.resolve_root(args.root, os.environ)
     if store is None or not store.is_dir():
         return None
-    if not store_git.is_repo(store):
+    if not git_run.is_repo(store):
         if not hook:
             print(f'mem: {store} is not a git repository (run "mem history init")', file=sys.stderr)
         return None
@@ -169,8 +171,8 @@ def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: 
 
 def _history_log(args: argparse.Namespace, store: Path) -> int:
     try:
-        print("\n".join(store_git.log(store, args.n)))
-    except store_git.GitError as exc:
+        print("\n".join(history_commit.log(store, args.n)))
+    except git_run.GitError as exc:
         print(f"mem: history: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -239,8 +241,8 @@ def _merge_file(args: argparse.Namespace) -> int:
             ["git", "merge-file", args.ours, args.base, args.theirs],
             check=False,
             capture_output=True,
-            timeout=store_git.TIMEOUT,
-            env=store_git._env(),
+            timeout=git_run.TIMEOUT,
+            env=git_run._env(),
         )
         if (
             done.returncode < 0 or done.returncode > GIT_MERGE_FILE_MAX_CONFLICTS

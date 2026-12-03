@@ -1,0 +1,102 @@
+"""Running git for a store: the environment, `_git`, the errors, the timeouts and the sync deadline every call honors."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from contextvars import ContextVar
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+TIMEOUT = 10
+
+
+_GIT_FLAGS = [
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=",
+]  # a user's signing or hooks cannot hang a commit
+
+
+class GitError(Exception):
+    pass
+
+
+class GitTimeoutError(GitError):
+    """A git call killed at its timeout: it may have written part of what it was doing."""
+
+
+MIN_STEP = 2  # a step is not started with less time left than this
+_clock: Callable[[], float] = time.monotonic  # patchable, so tests need no sleep
+_DEADLINE: ContextVar[float | None] = ContextVar("mem_sync_deadline", default=None)
+
+
+def _time_left() -> float | None:
+    deadline = _DEADLINE.get()
+    return None if deadline is None else deadline - _clock()
+
+
+def _step_timeout(own: float) -> float:
+    """The smaller of `own` and the time left in a running sync; raises GitTimeoutError when under MIN_STEP is left."""
+    left = _time_left()
+    if left is None:
+        return own
+    if left < MIN_STEP:
+        raise GitTimeoutError("the sync time budget is spent")
+    return min(own, left)
+
+
+def _env() -> dict[str, str]:
+    """The environment without any GIT_* variable that could redirect the repository, index or work tree."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["LC_ALL"] = "C"  # git's text is matched in English, whatever the user's locale
+    for keep in (
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+    ):  # the user's config choice, as the plan keeps it
+        if keep in os.environ:
+            env[keep] = os.environ[keep]
+    return env
+
+
+def _run(store: Path, args: tuple[str, ...], *, text: bool) -> subprocess.CompletedProcess[Any]:
+    timeout = _step_timeout(TIMEOUT)
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(store), *_GIT_FLAGS, *args],
+            capture_output=True,
+            text=text,
+            check=False,
+            timeout=timeout,
+            env=_env(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitTimeoutError(f"git {args[0]}: {exc}") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitError(f"git {args[0]}: {exc}") from exc
+    if done.returncode != 0:
+        raw = done.stderr or done.stdout
+        detail = (raw if text else raw.decode("utf-8", "replace")).strip().splitlines()
+        raise GitError(f"git {args[0]} failed" + (f": {detail[-1]}" if detail else ""))
+    return done
+
+
+def _git(store: Path, *args: str) -> str:
+    return _run(store, args, text=True).stdout
+
+
+def _git_bytes(store: Path, *args: str) -> bytes:
+    return _run(store, args, text=False).stdout
+
+
+def is_repo(store: Path) -> bool:
+    return (Path(store) / ".git").exists()
+
+
+def _rev(store: Path, rev: str) -> str:
+    return _git(store, "rev-parse", "--verify", rev).strip()

@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from memory_cli.core import config, jobs, resources, safe_io, store_git
+from memory_cli.core import config, jobs, resources, safe_io
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import records
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
@@ -326,13 +328,13 @@ _TEMPLATES = resources.TEMPLATES
 
 def _push_after(store: Path, pushed: list[str] | None, warn: Callable[[str], None]) -> None:
     """Sync a listed store (fetch, merge, push when ahead); a failure is one word through `warn`, never a git failure."""
-    outcome = store_git.sync(store)
-    if outcome == store_git.PUSHED:
+    outcome = history_sync.sync(store)
+    if outcome == history_sync.PUSHED:
         if pushed is not None:
             pushed.append(outcome)
     elif outcome is not None:
         warn(f"push {outcome}")
-        held = store_git.held_back(store) if outcome == "busy" else []
+        held = history_commit.held_back(store) if outcome == "busy" else []
         if held:  # a held-back file may be what blocked the merge
             warn(f"held back: {', '.join(held)}")
 
@@ -366,7 +368,7 @@ def _commit_points(
             print(f"mem: history: {reason}", file=sys.stderr)
         log_usage(store, {"cmd": "history", "warning": reason})
 
-    commit = store_git.commit_if_changed(
+    commit = history_commit.commit_if_changed(
         store,
         message,
         report=report,

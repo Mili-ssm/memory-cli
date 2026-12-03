@@ -20,7 +20,9 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
 
-from memory_cli.core import jobs, safe_io, store_git
+from memory_cli.core import jobs, safe_io
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import git_run
 from memory_cli.memories import records
 
 if TYPE_CHECKING:
@@ -131,8 +133,8 @@ def _ensure_ignored(folder: Path) -> None:
     """The store's .gitignore keeps the settle files out of history; `mem history init` writes it, so a store that
     was made a repository before this feature gets the lines when settle first writes here."""
     for candidate in (folder, folder.parent):  # the store holds the memories folder
-        if store_git.is_repo(candidate):
-            store_git.ensure_ignored(candidate)
+        if git_run.is_repo(candidate):
+            history_commit.ensure_ignored(candidate)
             return
 
 

@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.core import jobs, resources, store_git
+from memory_cli.core import jobs, resources
+from memory_cli.core.store_history import commit as history_commit
 
 pytestmark = pytest.mark.slow
 
@@ -59,7 +60,7 @@ def isolated_git(monkeypatch, tmp_path):
 def store(tmp_path) -> Path:
     folder = tmp_path / "store"
     assert mem.main(["init", str(folder)]) == 0
-    store_git.init(folder)
+    history_commit.init(folder)
     return folder
 
 
@@ -162,7 +163,7 @@ def test_a_commit_waits_for_the_process_that_holds_the_commit_lock(store, monkey
     """The waiter's own back-off is the synchronization: when it first sleeps it has tried the lock and found it
     held, and only then is the holder released, so the commit can only succeed after the release."""
     (store / "memories" / "waits.md").write_text("waits\n", encoding="utf-8")
-    holder = _hold(store / ".git" / store_git.LOCK_NAME)
+    holder = _hold(store / ".git" / history_commit.LOCK_NAME)
     events: list[str] = []
     real_sleep = time.sleep
 
@@ -175,9 +176,11 @@ def test_a_commit_waits_for_the_process_that_holds_the_commit_lock(store, monkey
         real_sleep(min(seconds, 0.01))
 
     clock = types.SimpleNamespace(monotonic=time.monotonic, time=time.time, sleep=sleep)
-    monkeypatch.setattr(store_git, "time", clock)  # only `store_git` waits on this clock
+    monkeypatch.setattr(
+        history_commit, "time", clock
+    )  # only `store_history.commit` waits on this clock
     try:
-        assert store_git.commit_if_changed(store, "waits")
+        assert history_commit.commit_if_changed(store, "waits")
     finally:
         if holder.poll() is None:
             _release(holder)

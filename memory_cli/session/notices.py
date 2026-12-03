@@ -1,6 +1,6 @@
 """The store lines of the session index: files held back from history commits, the sync state and notes due for re-reading.
 
-Keeps the day's due count in the data folder. Imports notes.due and store_git, never mem."""
+Keeps the day's due count in the data folder. Imports notes.due and store_history, never mem."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from memory_cli.core import store_git
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.notes import due
 
 if TYPE_CHECKING:
@@ -96,12 +97,12 @@ def _sync_lines(store: Path) -> list[str]:
 
     Each check has its own guard, so a failing diverged check does not drop the pending line."""
     try:
-        if store_git.diverged(store) and store_git.push_listed(store):
+        if history_sync.diverged(store) and history_sync.push_listed(store):
             return [DIVERGED_LINE]
     except Exception:
         logger.debug("diverged check failed", exc_info=True)
     try:
-        pending = store_git.push_pending(store)
+        pending = history_sync.push_pending(store)
     except Exception:
         logger.debug("pending check failed", exc_info=True)
         return []
@@ -115,7 +116,7 @@ def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -
     lines = []
     # Broad on purpose: one unreadable note or file must cost only its line, never the whole session index.
     try:
-        held = len(store_git.held_back(store))
+        held = len(history_commit.held_back(store))
     except Exception:
         logger.debug("held-back count failed", exc_info=True)
         held = 0
