@@ -729,14 +729,15 @@ def _link_to_leave(project: Path, store: Path) -> project_links.Link:
     already marked unlinked, whose flag the resolver cleared)."""
     links = _store_links(store)
     slug = locations.flagged_slug(project, os.environ)
+    remotes = _repository_remotes(project)
     if slug is not None:
         found = next((x for x in links if x.slug == slug), None)
         if found is None:
             raise _RefusedError(
                 f"this project is linked to {slug} but the store holds no folder for it."
             )
-        return found
-    remotes = _repository_remotes(project)
+        if not locations.flag_is_stale(os.environ, project, found, remotes):
+            return found
     live = [x for x in links if x.unlinked is None]
     for pool in (live, links):
         found = _link_named_by_remotes(pool, remotes)

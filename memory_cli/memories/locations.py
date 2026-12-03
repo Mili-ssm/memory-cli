@@ -507,6 +507,45 @@ def _by_flag(
     return _live(link)
 
 
+def shares_remote(link: project_links.Link, remotes: tuple[str, ...]) -> bool:
+    """Whether a name (MEM_PROJECT_ID, a registry flag) may decide for this repository: it has no remote, or one
+    of its remotes is the link's. A name binds a path or a variable, never a repository."""
+    return not remotes or bool(set(remotes) & set(link.remotes))
+
+
+def flag_is_stale(
+    env: Mapping[str, str], project: Path, link: project_links.Link, remotes: tuple[str, ...]
+) -> bool:
+    """True when the registry flag naming `link` does not fit the repository at `project` (it has remotes and none
+    is the link's): the flag is removed and one line says so. The path was reused by another repository."""
+    if shares_remote(link, remotes):
+        return False
+    _set_registry_link(env, project, None)
+    print(
+        f"mem: the folder at this path is no longer the linked project {link.slug}; "
+        "ignoring this machine's registry link.",
+        file=sys.stderr,
+    )
+    return True
+
+
+def _by_registry(
+    env: Mapping[str, str],
+    project: Path,
+    flagged: str | None,
+    where: tuple[Path | None, tuple[list[project_links.Link], list[str]] | None],
+    remotes: tuple[str, ...] | None,
+) -> tuple[bool, project_links.Link | None]:
+    """(whether the registry flag decides, its link unless unlinked). A flag the repository does not fit is
+    removed and does not decide."""
+    if flagged is None:
+        return False, None
+    link = _named(flagged, *where, "the registry")
+    if flag_is_stale(env, project, link, remotes or ()):
+        return False, None
+    return True, _by_flag(env, project, link)
+
+
 def _registry_or_raise(
     env: Mapping[str, str], store: Path | None, live: Sequence[project_links.Link]
 ) -> dict[str, dict[str, str]]:
@@ -521,19 +560,19 @@ def _registry_or_raise(
 
 
 def _by_project_id(
-    wanted: str,
+    wanted: str | None,
     remotes: tuple[str, ...] | None,
     store: Path | None,
     found: tuple[list[project_links.Link], list[str]] | None,
 ) -> tuple[bool, project_links.Link | None]:
     """(whether MEM_PROJECT_ID decides, its link unless unlinked). It is honoured when the repository has no
     remote or shares one with the link; unknown remotes never honour it."""
-    if remotes is None:
+    if wanted is None or remotes is None:
         return False, None
     if not remotes:
         return True, _live(_named(wanted, store, found, "MEM_PROJECT_ID"))
     link = next((x for x in found[0] if x.slug == wanted), None) if found else None
-    if link is not None and set(remotes) & set(link.remotes):
+    if link is not None and shares_remote(link, remotes):
         return True, _live(link)
     return False, None
 
@@ -544,7 +583,8 @@ def linked(
     """The link `project` resolves to, or None for the local `.memory/`.
 
     Order: `MEM_SANDBOX=1` (none); `MEM_PROJECT_ID` (when the repository has no remote or shares one with the
-    link); the registry's `link:` for the path; the repository's remotes against the store's links. Doubt never
+    link); the registry's `link:` for the path (same condition: a flag the repository does not fit is removed
+    and the run goes on without it); the repository's remotes against the store's links. Doubt never
     gives `.memory/`: a named slug whose folder cannot be reached, a registry that cannot be read or a repository
     whose remotes cannot be read, while the store holds a live link, raise `LinkUnreachableError`.
     Nothing in the repository is read."""
@@ -555,17 +595,18 @@ def linked(
     live = [x for x in found[0] if x.unlinked is None] if found is not None else []
     flagged = _flagged(_registry_or_raise(env, store, live), project)
     wanted = env.get("MEM_PROJECT_ID")
-    # The remotes are read only when they can decide: MEM_PROJECT_ID, or a live link to match them against.
-    remotes = _remotes(project, env) if wanted or (live and not flagged) else ()
-    if remotes is None and live:
+    # The remotes are read only when they can decide: MEM_PROJECT_ID, a flag to check, or a live link to match.
+    remotes = _remotes(project, env) if wanted or flagged or live else ()
+    if remotes is None and (live or flagged):
         raise LinkUnreachableError(
             f"the store {store} holds linked projects but could not read this repository's remotes"
         )
-    decided, link = _by_project_id(wanted, remotes, store, found) if wanted else (False, None)
+    decided, link = _by_project_id(wanted, remotes, store, found)
     if decided:
         return link
-    if flagged:
-        return _by_flag(env, project, _named(flagged, store, found, "the registry"))
+    decided, link = _by_registry(env, project, flagged, (store, found), remotes)
+    if decided:
+        return link
     if found is None or remotes is None:
         return None
     return _by_remote(env, project, found[0], remotes)

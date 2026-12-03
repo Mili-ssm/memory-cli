@@ -353,6 +353,20 @@ def test_another_command_on_a_machine_that_still_flags_an_unlinked_project_names
     assert (second / ".memory" / "a.md").read_text(encoding="utf-8") == "a\n"
 
 
+def test_unlink_in_another_repository_at_a_flagged_path_copies_nothing(world, capsys):
+    fill(world)
+    assert run(capsys, "projects", "link")[0] == 0
+    before = world.files(world.folder)
+    shutil.rmtree(world.project)
+    World.repo(world.project, "https://github.com/other/thing.git")
+    code, _, err = run(capsys, "projects", "unlink")
+    assert code != 0 and "no longer the linked project acme-app" in err
+    assert not (world.project / ".memory").exists()
+    assert world.files(world.folder) == before
+    assert world.link_doc()["link"].get("unlinked") is None
+    assert world.flag() is None
+
+
 def test_unlink_on_a_machine_that_still_flags_the_link_copies_back_and_clears_the_flag(
     world, capsys
 ):

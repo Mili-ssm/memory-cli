@@ -201,6 +201,48 @@ def test_registry_link_resolves_a_repository_without_a_remote(tmp_path, env):
     assert folder(project, env) == made.folder
 
 
+def test_registry_link_of_another_repository_at_the_same_path_is_dropped(tmp_path, env, capsys):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p", ("origin", "https://github.com/x/y"))
+    write_registry(env, project, link="o-r")
+    assert folder(project, env) == project / ".memory"
+    assert "link" not in registry(env)["p"]
+    assert "no longer the linked project o-r" in capsys.readouterr().err
+
+
+def test_registry_link_of_another_repository_falls_back_to_its_own_remote_match(
+    tmp_path, env, capsys
+):
+    link(env.store_path, "o-r", "github.com/o/r")
+    other = link(env.store_path, "x-y", "github.com/x/y")
+    project = repo(tmp_path / "p", ("origin", "https://github.com/x/y"))
+    write_registry(env, project, link="o-r")
+    assert folder(project, env) == other.folder
+    assert registry(env)["p"]["link"] == "x-y"
+    assert "no longer the linked project o-r" in capsys.readouterr().err
+
+
+def test_registry_link_is_kept_when_a_remote_is_the_links(tmp_path, env, capsys):
+    made = link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(
+        tmp_path / "p", ("origin", "https://github.com/x/y"), ("up", "git@github.com:o/r.git")
+    )
+    write_registry(env, project, link="o-r")
+    assert folder(project, env) == made.folder
+    assert registry(env)["p"]["link"] == "o-r"
+    assert not capsys.readouterr().err
+
+
+def test_registry_link_with_unreadable_remotes_fails_closed(tmp_path, env, monkeypatch):
+    link(env.store_path, "o-r", "github.com/o/r")
+    project = repo(tmp_path / "p")
+    write_registry(env, project, link="o-r")
+    failing_git(monkeypatch)
+    with pytest.raises(locations.LinkUnreachableError, match="remotes"):
+        folder(project, env)
+    assert registry(env)["p"]["link"] == "o-r"
+
+
 def test_registry_link_survives_register_project(tmp_path, env):
     project = repo(tmp_path / "p")
     write_registry(env, project, link="o-r", extra="kept")
