@@ -14,7 +14,7 @@ import textwrap
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
 
@@ -22,6 +22,7 @@ from memory_cli.commands import common, parser_args
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import model, records, rules
+from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
 from memory_cli.notes import index as index_files
 from memory_cli.notes import links as link_rules
@@ -62,6 +63,20 @@ def parser_add_remember(sub: Any) -> None:
     )
     remember_parser.add_argument(
         "--valid-until", type=parser_args.date_arg, default=None, metavar="YYYY-MM-DD"
+    )
+    remember_parser.add_argument(
+        "--until",
+        type=parser_args.date_arg,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="the same as --valid-until",
+    )
+    remember_parser.add_argument(
+        "--for",
+        dest="for_days",
+        type=parser_args.for_arg,
+        metavar="Nd|none|default",
+        help=parser_args.FOR_HELP,
     )
     remember_parser.add_argument("--source", action="append", default=[], metavar="URL_OR_PATH")
     remember_parser.add_argument(
@@ -107,7 +122,16 @@ def parser_add_memory_marks(sub: Any) -> None:
     ):
         confirm_parser = parser_args.memory_command(sub, name, text, "handle")
         confirm_parser.add_argument(
-            "--until", metavar="YYYY-MM-DD", help="also set valid_until to this date"
+            "--until",
+            metavar="YYYY-MM-DD",
+            help="also set valid_until to this date, marked as chosen by hand",
+        )
+        confirm_parser.add_argument(
+            "--for",
+            dest="for_days",
+            type=parser_args.for_arg,
+            metavar="Nd|none|default",
+            help=parser_args.FOR_HELP,
         )
         confirm_parser.add_argument(
             "--source",
@@ -385,11 +409,86 @@ def _remember_check_sessions(args: argparse.Namespace) -> None:
             raise _RememberRefusalError(2)
 
 
-def _remember_check_valid_until(
+class _End(NamedTuple):
+    """The end date a flag asked for: whether one was chosen, the date (None: no date) and the mark."""
+
+    chosen: bool
+    date: datetime.date | None
+    mark: str | None
+
+
+def _flag_date(flag: str, value: str | datetime.date) -> datetime.date:
+    if isinstance(value, datetime.date):
+        return value
+    try:
+        return datetime.date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{flag} needs a date as YYYY-MM-DD, not {value!r}") from None
+
+
+def _end_choice(
+    args: argparse.Namespace,
+    kind: str,
+    today: datetime.date,
+    lifetimes: Lifetimes | None,
+) -> _End:
+    """The end date that `--until` (on remember also `--valid-until`) or `--for` ask for, and the mark: a date or
+    a "no date" chosen by hand is marked manual; `--for default` is the date the settings give `kind` and no
+    mark. ValueError when both flags are given. `lifetimes` is needed only for `--for default`."""
+    given = {
+        flag: value
+        for flag, value in (
+            ("--until", getattr(args, "until", None)),
+            ("--valid-until", getattr(args, "valid_until", None)),
+        )
+        if value is not None
+    }
+    span = getattr(args, "for_days", None)
+    if len(given) > 1:
+        raise ValueError("--until and --valid-until are one flag: give only one")
+    if given and span is not None:
+        raise ValueError(f"{next(iter(given))} and --for cannot be used together")
+    if given:
+        flag, value = next(iter(given.items()))
+        return _End(True, _flag_date(flag, value), model.MANUAL)
+    return _end_of_span(span, kind, today, lifetimes)
+
+
+def _end_of_span(
+    span: str | None, kind: str, today: datetime.date, lifetimes: Lifetimes | None
+) -> _End:
+    """The end `--for` asks for: `<N>d`, `none`, `default` or (None) no end chosen."""
+    if span is None:
+        return _End(False, None, None)
+    if span == "default":
+        return _End(True, (lifetimes or Lifetimes.builtin()).end(kind, today), None)
+    if span == "none":
+        return _End(True, None, model.MANUAL)
+    return _End(True, today + datetime.timedelta(days=int(span.removesuffix("d"))), model.MANUAL)
+
+
+def _end_changes(end: _End) -> dict:
+    """The `update` keys of a chosen end: None removes the date or the mark."""
+    return {"valid_until": end.date, "valid_until_set": end.mark}
+
+
+def _end_text(end: _End) -> str:
+    return "no end date" if end.date is None else f"valid until {end.date.isoformat()}"
+
+
+def _remember_check_end(
     args: argparse.Namespace, target: _RememberTarget, today: datetime.date
-) -> None:
-    if getattr(args, "origin", None) != "transcript" or args.valid_until is None:
-        return
+) -> _End:
+    """The end date of `remember`; refused (exit 2) with both flags, or for a record from a transcript that no
+    session has established."""
+    lifetimes = common.lifetimes_for(args, target.scope, target.project)
+    try:
+        end = _end_choice(args, args.kind, today, lifetimes)
+    except ValueError as exc:
+        print(f"mem: {exc}", file=sys.stderr)
+        raise _RememberRefusalError(2) from exc
+    if getattr(args, "origin", None) != "transcript" or not end.chosen:
+        return end
     draft = records.Memory(
         target.scope,
         target.folder,
@@ -409,12 +508,12 @@ def _remember_check_valid_until(
     )
     if records.standing(draft) != "established":
         print(
-            f"mem: --valid-until is refused: the life of a record from a transcript is "
-            f"{common.lifetimes_for(args, target.scope, target.project).of('unconfirmed')} days "
-            "from the last session that showed it.",
+            f"mem: an end date (--until, --valid-until, --for) is refused: the life of a record from a "
+            f"transcript is {lifetimes.of('unconfirmed')} days from the last session that showed it.",
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
+    return end
 
 
 def _remember_same_claim(
@@ -473,7 +572,11 @@ def _remember_exclude_failed(project: Path | None) -> bool:
 
 
 def _remember_write(
-    args: argparse.Namespace, target: _RememberTarget, body: str, today: datetime.date
+    args: argparse.Namespace,
+    target: _RememberTarget,
+    body: str,
+    today: datetime.date,
+    end: _End,
 ) -> records.Memory:
     try:
         return records.write_memory(
@@ -484,7 +587,8 @@ def _remember_write(
             body=body,
             today=today,
             context=args.context,
-            valid_until=args.valid_until,
+            valid_until=end.date,
+            valid_until_set=end.mark,
             lifetimes=common.lifetimes_for(args, target.scope, target.project),
             sources=args.source,
             origin=getattr(args, "origin", None),
@@ -554,7 +658,7 @@ def _remember(args: argparse.Namespace) -> None:
     body = _remember_body(args)
     _remember_check_text(args, body)
     _remember_check_sessions(args)
-    _remember_check_valid_until(args, target, today)
+    end = _remember_check_end(args, target, today)
     existing = records.load_memories(target.folder, target.scope)
     live = [m for m in existing if records.is_live(m, today)]
     _remember_check_duplicates(args, target, today, existing, live)
@@ -565,7 +669,7 @@ def _remember(args: argparse.Namespace) -> None:
         tokenize=records.tokenize,
     )
     exclude_failed = _remember_exclude_failed(target.project)
-    m = _remember_write(args, target, body, today)
+    m = _remember_write(args, target, body, today, end)
     _remember_report(m, target, exclude_failed, related)
     _remember_log(args, store, target, m, today)
 
@@ -771,20 +875,22 @@ def _add_plain_source(
 class _ConfirmOptions:
     """The validated flags of `mem confirm`; `outcome` is None when none was given."""
 
-    until: datetime.date | None
+    end: _End
     source: str | None
     note: str | None
     outcome: str | None
     seen_on: datetime.date | None
 
 
-def _confirm_options(args: argparse.Namespace, today: datetime.date) -> _ConfirmOptions:
-    until = getattr(args, "until", None)
-    if until is not None:
-        try:
-            until = datetime.date.fromisoformat(until)
-        except ValueError:
-            raise ValueError(f"--until needs a date as YYYY-MM-DD, not {until!r}") from None
+def _confirm_options(
+    args: argparse.Namespace, today: datetime.date, m: records.Memory
+) -> _ConfirmOptions:
+    lifetimes = (
+        common.lifetimes_for(args, m.scope)
+        if getattr(args, "for_days", None) == "default"
+        else None
+    )
+    end = _end_choice(args, m.kind, today, lifetimes)
     source = getattr(args, "source", None)
     if source is None and getattr(args, "note", None):
         raise ValueError("--note needs --source")
@@ -793,7 +899,7 @@ def _confirm_options(args: argparse.Namespace, today: datetime.date) -> _Confirm
     if getattr(args, "seen_on", None) is not None and args.seen_on > today:
         raise ValueError("--seen-on cannot be later than today")
     return _ConfirmOptions(
-        until,
+        end,
         source,
         getattr(args, "note", None),
         getattr(args, "outcome", None),
@@ -805,8 +911,8 @@ def _confirm_by_owner(
     options: _ConfirmOptions, m: records.Memory, today: datetime.date
 ) -> tuple[list[str], bool]:
     """The owner confirms a lesson captured from a transcript; True in the second place when it already was."""
-    if options.source is not None or options.until is not None:
-        raise ValueError("--by-owner stands alone: it takes no --source or --until")
+    if options.source is not None or options.end.chosen:
+        raise ValueError("--by-owner stands alone: it takes no --source, --until or --for")
     if m.origin != "transcript":
         raise ValueError(
             f"m:{m.handle} is not from a transcript: the owner's confirmation applies to a "
@@ -828,10 +934,10 @@ def _confirm_check_source(options: _ConfirmOptions, m: records.Memory) -> None:
         raise ValueError("--source is empty")
     if source is not None and m.origin == "transcript" and records.session_key(source) is None:
         raise ValueError(f"--source takes a session ('session <id>'), not {source!r}")
-    if options.until is not None and records.standing(m) == "unconfirmed":
+    if options.end.chosen and records.standing(m) == "unconfirmed":
         raise ValueError(
             "a record from a transcript is confirmed only by another session showing it: "
-            "use --source 'session <id>', not --until"
+            "use --source 'session <id>', not --until or --for"
         )
     if source is not None and m.status != "active":
         raise ValueError(f"m:{m.handle} is {m.status}: a source is added only to an active memory")
@@ -855,10 +961,10 @@ def _confirm_add_case(
     outcome = options.outcome or "seen"
     records.log_before(found[0], "confirm")
     found[0], _ = records.add_case(found[0], source, options.seen_on or today, outcome, today)
-    if options.until is None:
+    if not options.end.chosen:
         return [f"m:{found[0].handle}\tcase {outcome} added"]
-    records.update(found[0], today, valid_until=options.until)
-    return [f"m:{found[0].handle}\tcase {outcome} added; valid until {options.until.isoformat()}"]
+    records.update(found[0], today, **_end_changes(options.end))
+    return [f"m:{found[0].handle}\tcase {outcome} added; {_end_text(options.end)}"]
 
 
 def _confirm_counted(
@@ -877,13 +983,11 @@ def _confirm_counted(
         and not records.has_case(m, key, options.outcome)
     ):
         return _confirm_add_case(options, source, found, today), False
-    if options.until is None:
+    if not options.end.chosen:
         return [f"m:{m.handle}\t{source} is already a source: nothing changed"], True
     records.log_before(m, "confirm")  # the source is not counted again; the date is still set
-    records.update(m, today, valid_until=options.until)
-    return [
-        f"m:{m.handle}\t{source} is already a source; valid until {options.until.isoformat()}"
-    ], True
+    records.update(m, today, **_end_changes(options.end))
+    return [f"m:{m.handle}\t{source} is already a source; {_end_text(options.end)}"], True
 
 
 def _confirm_observe(
@@ -900,8 +1004,8 @@ def _confirm_observe(
         updated = records.observe(m, today)
         if source is not None:
             updated = _add_plain_source(updated, source.strip(), today, options.note)
-    if options.until is not None:
-        updated = records.update(updated, today, valid_until=options.until)
+    if options.end.chosen:
+        updated = records.update(updated, today, **_end_changes(options.end))
     return [f"m:{updated.handle}\tobserved {updated.observed}"]
 
 
@@ -909,7 +1013,7 @@ def _confirm_apply(
     args: argparse.Namespace, found: list[records.Memory], today: datetime.date
 ) -> tuple[list[str], bool]:
     """The lines to print, and whether the call repeated what the memory already had."""
-    options = _confirm_options(args, today)
+    options = _confirm_options(args, today, found[0])
     if getattr(args, "by_owner", False):
         return _confirm_by_owner(options, found[0], today)
     _confirm_check_source(options, found[0])

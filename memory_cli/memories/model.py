@@ -29,6 +29,7 @@ GLOBAL_MIN_PROJECTS = 2  # distinct projects that establish a global memory
 SHORT_LIMIT = 120  # characters of the one-line form a lesson loads as at session start
 TOPIC_LIMIT = 24
 _TOPIC = re.compile(r"[a-z0-9][a-z0-9-]*( [a-z0-9][a-z0-9-]*)?")
+MANUAL = "manual"  # the only value of `valid_until_set`
 STATUSES = ("active", "refuted", "superseded", "forgotten")
 PROJECT_DIR = ".memory"
 GLOBAL_DIR = "memories"
@@ -90,6 +91,9 @@ class Memory:
     )
     reword_failed: datetime.date | None = (
         None  # the date of the version the automatic step gave up on
+    )
+    valid_until_set: str | None = (
+        None  # "manual": valid_until (or its absence) was chosen by hand; no automatic rule overwrites it
     )
 
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import re
 from typing import TYPE_CHECKING, Any
 
+from memory_cli.memories.lifetimes import MAX_DAYS
 from memory_cli.notes import due as due_queries
 
 if TYPE_CHECKING:
@@ -16,6 +18,22 @@ USER_READ = (
     "with --short: the owner read this text, so it skips the code check and carries no mark; "
     "without it the short form is checked against the claim and marked as written by a model"
 )
+
+
+FOR_HELP = (
+    "set the end date by hand, marked so no rule overwrites it: <N>d (N days from today), none (no end date) "
+    "or default (the date the settings give this kind, mark removed); not with --until"
+)
+_FOR_DAYS = re.compile(r"[1-9][0-9]*d")
+
+
+def for_arg(value: str) -> str:
+    """`<N>d` (1 to MAX_DAYS), `none` or `default`, unchanged; else the accepted forms are named."""
+    if value in {"none", "default"} or (_FOR_DAYS.fullmatch(value) and int(value[:-1]) <= MAX_DAYS):
+        return value
+    raise argparse.ArgumentTypeError(
+        f"use <N>d, none or default, with N a whole number of days from 1 to {MAX_DAYS} (not {value!r})"
+    )
 
 
 def date_arg(value: str) -> datetime.date:

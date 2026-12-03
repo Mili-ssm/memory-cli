@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from memory_cli.memories.model import Memory
+from memory_cli.memories.model import MANUAL, Memory
 from memory_cli.memories.parse import _date, _parse_text, _split
 from memory_cli.memories.sightings import merged_log, standing_changes
 from memory_cli.memories.write import _RENDER_ALWAYS, _RENDER_ORDER
@@ -109,6 +109,40 @@ def _valid_until(b, o, t):
     return None if ours is None or theirs is None else max(ours, theirs)
 
 
+def _marked(meta: dict) -> bool:
+    mark = meta.get("valid_until_set")
+    if mark is not None and mark != MANUAL:
+        raise _ConflictError  # the parser would refuse it
+    return mark == MANUAL
+
+
+def _manual_choices(base: dict, ours: dict, theirs: dict) -> tuple[bool, bool, bool]:
+    """(merged mark, ours chose the end, theirs chose the end). A side chose the end when it carries the mark and
+    either the base did not or the date moved: a side that only renewed (or observed) did not, so its automatic
+    date never beats a date or a "no date" chosen by hand (D8). A mark the base had and one side removed
+    (`--for default`) stays removed unless the other side chose a date meanwhile."""
+    base_marked = _marked(base)
+    base_date = _date_of(base.get("valid_until", _ABSENT), "valid_until")
+    marked = (_marked(ours), _marked(theirs))
+    chose = [
+        is_marked
+        and (
+            not base_marked
+            or _date_of(side.get("valid_until", _ABSENT), "valid_until") != base_date
+        )
+        for is_marked, side in zip(marked, (ours, theirs), strict=True)
+    ]
+    return any(chose) or all(marked), chose[0], chose[1]
+
+
+def _manual_end(b, o, t, chose: tuple[bool, bool]):
+    """The merged `valid_until` when some side chose the end by hand: the side that did, else (both did) the
+    ordinary rule, which lets a cleared date win and otherwise takes the later one."""
+    if all(chose):
+        return _valid_until(b, o, t)
+    return _date_of(o if chose[0] else t, "valid_until")
+
+
 def _scalar(b, o, t):
     found = _changed_side(b, o, t)
     if found is _CLASH:
@@ -148,9 +182,16 @@ def _merge_meta(base: dict, ours: dict, theirs: dict, edited: tuple[bool, bool])
     """The merged frontmatter; `edited` says whether ours and theirs differ from the base text. An empty `base`
     is the no-base case: every key reads as absent there."""
     merged: dict = {}
+    mark, *picked = _manual_choices(base, ours, theirs)
+    chose = (picked[0], picked[1])
     for key in dict.fromkeys([*ours, *theirs]):
         b, o, t = (side.get(key, _ABSENT) for side in (base, ours, theirs))
-        value = _merge_value(key, b, o, t, edited)
+        if key == "valid_until_set":
+            value = MANUAL if mark else None
+        elif key == "valid_until" and any(chose):
+            value = _manual_end(b, o, t, chose)
+        else:
+            value = _merge_value(key, b, o, t, edited)
         if value is _ABSENT or (value is None and not (o is None and t is None)):
             continue
         merged[key] = (
@@ -209,7 +250,8 @@ def _without_end_date_when_established(
     """The derived field: a transcript record the union of sessions establishes loses its end date, as a local
     sighting would (`standing_changes`). Only that change is applied: `released` and `triage` would overwrite the
     merged values of a record the other side already released or triaged."""
-    if "valid_until" in meta and standing_changes(None, record, today)["valid_until"] is None:
+    changes = standing_changes(None, record, today)  # a marked record has no change to its date
+    if "valid_until" in meta and "valid_until" in changes and changes["valid_until"] is None:
         del meta["valid_until"]
     return _render_text(meta, body)
 

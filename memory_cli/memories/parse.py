@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import (
     KINDS,
+    MANUAL,
     ORIGINS,
     REACHES,
     STATUSES,
@@ -83,6 +84,13 @@ def _checked_status(meta: dict) -> str:
     if status not in STATUSES:
         raise ValueError(f"unknown status {status!r}")
     return status
+
+
+def _checked_valid_until_set(meta: dict) -> str | None:
+    mark = meta.get("valid_until_set")
+    if mark is not None and mark != MANUAL:
+        raise ValueError(f"unknown valid_until_set {mark!r}")
+    return mark
 
 
 def _checked_context(meta: dict) -> str | None:
@@ -204,6 +212,7 @@ def _parse_text(base: Memory, text: str) -> Memory:
         **optional,
         created=_date(meta.get("created"), "created"),
         valid_until=_date(meta.get("valid_until"), "valid_until"),
+        valid_until_set=_checked_valid_until_set(meta),
         body=body,
     )
 

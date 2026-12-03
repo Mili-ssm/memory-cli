@@ -13,6 +13,7 @@ from memory_cli.core import safe_io
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.model import (
     KINDS,
+    MANUAL,
     ORIGINS,
     OUTCOMES,
     REACHES,
@@ -52,6 +53,7 @@ _RENDER_ORDER = (
     "status",
     "context",
     "valid_until",
+    "valid_until_set",
     "sources",
     "origin",
     "reach",
@@ -104,6 +106,7 @@ class WriteOptions(TypedDict, total=False):
     today: Required[datetime.date]
     context: str | None
     valid_until: datetime.date | None
+    valid_until_set: str | None  # "manual": valid_until is used as it is, even None (no date)
     sources: Sequence[str]
     origin: str | None
     reach: str | None
@@ -134,6 +137,7 @@ def _check_write(options: WriteOptions) -> None:
         )
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
+    _check_choice("valid_until_set", options.get("valid_until_set"), (MANUAL,))
     _check_choice("origin", options.get("origin"), ORIGINS)
     _check_choice("reach", options.get("reach"), REACHES)
     _check_choice("weight", options.get("weight"), WEIGHTS)
@@ -148,17 +152,18 @@ def _standing_fields(
     today: datetime.date,
     valid_until: datetime.date | None,
     lifetimes: Lifetimes,
+    manual: bool = False,
 ) -> tuple[datetime.date | None, datetime.date | None, str | None]:
     """(valid_until, released, triage) of a new memory: a transcript memory's standing decides them, before the
-    lifetime of its kind."""
+    lifetime of its kind; an end chosen by hand (`manual`) is taken as it is, even when it is no date."""
     if template.origin == "transcript":
         changes = standing_changes(None, template, today, lifetimes)
         return (
-            changes["valid_until"] if valid_until is None else valid_until,
+            changes["valid_until"] if valid_until is None and not manual else valid_until,
             changes.get("released"),
             changes.get("triage"),
         )
-    if valid_until is None:
+    if valid_until is None and not manual:
         valid_until = lifetimes.end(template.kind, today)
     return valid_until, None, None
 
@@ -204,7 +209,11 @@ def write_memory(folder: Path, scope: str, **options: Unpack[WriteOptions]) -> M
         weight=weight,
     )
     valid_until, released, triage = _standing_fields(
-        draft, today, options.get("valid_until"), options.get("lifetimes") or Lifetimes.builtin()
+        draft,
+        today,
+        options.get("valid_until"),
+        options.get("lifetimes") or Lifetimes.builtin(),
+        options.get("valid_until_set") == MANUAL,
     )
     if scope == "project":
         safe_io.refuse_symlink_chain(folder, folder)
@@ -240,6 +249,7 @@ def write_memory(folder: Path, scope: str, **options: Unpack[WriteOptions]) -> M
         short=short,
         short_by=options.get("short_by") if short else None,
         topic=options.get("topic"),
+        valid_until_set=options.get("valid_until_set"),
         log=log,
         versions=[version_entry(today, short)] if short else [],
     )
@@ -268,6 +278,16 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
             meta.pop(key, None)
         else:
             meta[key] = value.isoformat() if isinstance(value, datetime.date) else value
+    if (
+        "valid_until_set" in meta and "valid_until" in meta
+    ):  # the mark follows the date, as `_render` writes it
+        mark = meta.pop("valid_until_set")
+        keys = list(meta)
+        meta = {
+            **{k: meta[k] for k in keys[: keys.index("valid_until") + 1]},
+            "valid_until_set": mark,
+            **{k: meta[k] for k in keys[keys.index("valid_until") + 1 :]},
+        }
     head = yaml.safe_dump(
         meta, sort_keys=False, allow_unicode=True, default_flow_style=False, width=10**6
     )
