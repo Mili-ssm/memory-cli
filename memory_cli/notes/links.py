@@ -8,6 +8,7 @@ import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core.config import PROJECTS_DIR
 from memory_cli.notes import note as notes_mod
 from memory_cli.notes.fields import Problem
 from memory_cli.notes.index import INDEX_FOLDERS
@@ -92,6 +93,7 @@ def _markdown_files(root: Path) -> list[Path]:
             if not d.startswith(".")
             and not (len(rel) == _RESEARCH_FOLDER_DEPTH and rel[0] == "research" and d == "code")
             and not (rel == ("tools", "tests") and d == "fixtures")
+            and not (rel == () and d == PROJECTS_DIR)  # linked projects' memories are not notes
         )
         found += [
             Path(dirpath) / f

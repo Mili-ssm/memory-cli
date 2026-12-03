@@ -3,7 +3,8 @@
 Modules:
 
 `common`: helpers shared by the handlers and the dispatch (store resolution, logs, note resolution, guards, `UsageError`)
-`admin`: `terms`, `projects`, `init`, `history`
+`admin`: `terms`, `init`, `history` (it registers `projects` with the others)
+`projects`: `projects` (list, add, remove, link, unlink) and the automatic link of a first write
 `lifetimes`: `lifetimes` (the lifetimes in force, where each value comes from, the problems in the settings files)
 `read`: `check`, `index`, `find`, `topics`, `show`, `search`, `passages`, `related`, `search-eval`, `stats`, `review`
 `edit`: `new`, `note` (edit and marks), `rename`, `unify`; `new_note` and the attach-to-section helpers

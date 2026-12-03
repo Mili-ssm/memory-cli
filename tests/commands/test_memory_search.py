@@ -404,3 +404,23 @@ def test_search_never_prints_settings_problems_but_remember_does(hub_root, proje
         "Attention fresh claim",
     )
     assert err.count("lifetimes.state") == 1
+
+
+def test_a_skipped_project_memory_prints_a_relative_path_and_the_message(
+    tmp_path, monkeypatch, capsys
+):
+    project = tmp_path / "repo"
+    (project / ".memory").mkdir(parents=True)
+    (project / ".memory" / "big.md").write_bytes(b"x" * (1024 * 1024 + 1))
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8")
+    monkeypatch.setenv("MEM_STORE", str(tmp_path / "store"))
+    monkeypatch.setenv("MEM_PROJECT", str(project))
+    monkeypatch.setenv("MEM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("MEM_MEMORIES", str(tmp_path / "gmem"))
+    monkeypatch.chdir(project)
+    (tmp_path / "store" / "topics.yaml").write_text("topics: {}\n", encoding="utf-8")
+    mem.main(["search", "anything"])
+    err = capsys.readouterr().err
+    assert "mem: skipped .memory/big.md: larger than 1024 KiB, not read" in err
+    assert str(tmp_path) not in err

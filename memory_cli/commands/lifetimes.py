@@ -34,7 +34,8 @@ def cmd_lifetimes(args: argparse.Namespace) -> int:
     out: list[str] = []
     problems: list[str] = []
     for scope, root in scopes:
-        found = settings.load(os.environ, store, root, scope)
+        folder = records.memory_folder(root, os.environ) if root else None
+        found = settings.load(os.environ, store, folder, scope)
         out += _table(f"{scope} memories" + (f" ({root})" if root else ""), found)
         problems += [p for p in found.problems if p not in problems]
     if problems:

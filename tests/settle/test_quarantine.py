@@ -132,7 +132,7 @@ def test_project_scope_is_unchanged(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert mem.main(["memories"]) == 0
     assert "unconfirmed" in capsys.readouterr().out
-    assert "This project: 1 memories." in hooks.session_index(
+    assert "This project: 1 memory." in hooks.session_index(
         None, records.project_dir(root), None, TODAY
     )
 

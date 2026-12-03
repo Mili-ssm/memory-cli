@@ -22,7 +22,7 @@ from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.integrate.log import log_entries
-from memory_cli.memories import records, rules, stages
+from memory_cli.memories import move, records, rules, stages
 from memory_cli.notes import fields as note_fields
 from memory_cli.notes import note as note_files
 from memory_cli.notes import split_candidates
@@ -147,6 +147,7 @@ _DECISION_LABELS = {
     "seen": "seen often",
     "stale": f"not confirmed in {_STALE_DAYS} days",
     "nofill": "no short form",
+    "moved": "moved, not reviewed",
 }
 
 
@@ -162,6 +163,7 @@ class Decisions:
     nofill: list[
         records.Memory
     ]  # established lessons the automatic short-form fill will not write (`fill_wont_write`)
+    moved: list[records.Memory]  # moved copies nobody confirmed or reworded since the move
     pairs_checked: bool
 
     def keys(self) -> dict[str, str]:
@@ -177,6 +179,7 @@ class Decisions:
             ("seen", self.seen),
             ("stale", self.stale),
             ("nofill", self.nofill),
+            ("moved", self.moved),
         ):
             for m in items:
                 found[f"{name}:{m.handle}"] = _DECISION_LABELS[name]
@@ -306,9 +309,24 @@ def _decisions(
         options.get("root"),
         options.get("tracked", frozenset()),
     )
+    moved = _decision_moved(live, unconfirmed)
     return Decisions(
-        again, same, state, seen, stale, nofill, budget is None or not budget.exhausted
+        again, same, state, seen, stale, nofill, moved, budget is None or not budget.exhausted
     )
+
+
+def _decision_moved(live: list[records.Memory], unconfirmed: set[str]) -> list[records.Memory]:
+    """The live copies a `mem move` made that no `mem confirm` touched on or after the move day. A reworded copy
+    is superseded and a forgotten one is not live, so both are gone already; the source is superseded, never live; an unconfirmed copy
+    has its own category."""
+    return [
+        m
+        for m in live
+        if m.moved_from is not None
+        and m.moved_on is not None
+        and m.handle not in unconfirmed
+        and (m.last_observed is None or m.last_observed < m.moved_on)
+    ]
 
 
 type _MemoryPairs = Sequence[tuple[records.Memory, records.Memory]]
@@ -616,7 +634,9 @@ def _project_synthesis_context_quiet() -> tuple[Path, Path] | None:
         return None
     if root is None:
         return None
-    return records.project_dir(root), project_syntheses.worktree(Path.cwd(), root, os.environ)
+    return records.memory_folder(root, os.environ), project_syntheses.worktree(
+        Path.cwd(), root, os.environ
+    )
 
 
 def _claim_key(claim: str) -> str:
@@ -758,7 +778,7 @@ def _integrate_stamps(store: Path) -> dict[str, str]:
     that is an `integrate` entry, or that of the `before` text when the file's newest entry is a restore marker
     cancelling an `integrate` entry."""
     entries = log_entries(store)
-    by_line = {e["line"]: e for _, e in entries}
+    by_ref = {ref: e for _, e in entries for ref in (e["line"], e["key"])}
     newest_live: dict[str, dict] = {}
     newest_any: dict[str, dict] = {}
     for gone, entry in entries:
@@ -771,7 +791,7 @@ def _integrate_stamps(store: Path) -> dict[str, str]:
         if entry.get("action") == "integrate"
     }
     for handle, marker in newest_any.items():
-        undone = by_line.get(marker.get("undone")) if marker.get("action") == "restore" else None
+        undone = by_ref.get(marker.get("undone")) if marker.get("action") == "restore" else None
         if (
             undone is not None
             and undone.get("action") == "integrate"
@@ -1121,6 +1141,21 @@ def _curate_unread_lines(live: Sequence[records.Memory]) -> list[str]:
     return [f"short forms nobody read: {len(unread)} (mem rules --unread)"] if unread else []
 
 
+def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
+    moved = [m for d in found for m in d.moved]
+    if not moved:
+        return []
+    out = [
+        "moved here, not reviewed (decide: mem confirm <h> if it still holds, or mem supersede / mem forget)"
+    ]
+    out += [
+        f"  m:{m.handle}  moved from {move.moved_project(m.moved_from or '')}, not reviewed since "
+        f"{m.moved_on.isoformat() if m.moved_on else '?'}  {memory._flat(m.claim)}"
+        for m in moved
+    ]
+    return out
+
+
 def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
     nofill = [m for d in found for m in d.nofill]
     if not nofill:
@@ -1163,6 +1198,7 @@ def _curate_report(
         *_curate_unconfirmed_lines(live, unconfirmed),
         *_curate_unread_lines(live),
         *_curate_nofill_lines(found),
+        *_curate_moved_lines(found),
     ]
     if not args.is_global:
         out += _curate_project_syntheses(scopes, today)

@@ -184,7 +184,7 @@ def parent_claims(project: Path) -> list[str]:
     for parent in find_parents(project, env).paths:
         live = [
             m
-            for m in records.load_memories(records.project_dir(parent), "project")
+            for m in records.load_memories(records.memory_folder(parent, env), "project")
             if records.is_live(m, today)
         ]
         live.sort(key=lambda m: (-(m.created or datetime.date.min).toordinal(), m.handle))
@@ -217,11 +217,13 @@ def recorded_lines(
     quarantine too, as `g:<handle>\t<claim>`; the other live ones as `(general)\t<claim>`, with no handle."""
     today = datetime.date.today()
     # a project's own settings apply to its memories only; the global ones read the store and user settings
-    project_lifetimes = lifetimes or load_background(os.environ, project, "project")
+    project_lifetimes = lifetimes or load_background(
+        os.environ, records.memory_folder(project, os.environ), "project"
+    )
     global_lifetimes = lifetimes or load_background(os.environ, None, "global")
     lines: list[str] = []
     handles: dict[str, str] = {}
-    for m in records.load_memories(records.project_dir(project), "project"):
+    for m in records.load_memories(records.memory_folder(project, os.environ), "project"):
         claim = _one_line(m.claim)
         lapsed = m.origin == "transcript" and _lapsed(m, today, project_lifetimes)
         if claim and (records.is_live(m, today) or lapsed):
@@ -440,7 +442,7 @@ def _mem_result(item: dict, done: subprocess.CompletedProcess) -> Applied:
 
 def _is_project_memory(handle: str, env: dict) -> bool:
     """`mem confirm` also finds global records: only a memory of this project may get the sighting."""
-    project = records.project_dir(Path(env["MEM_PROJECT"]))
+    project = records.memory_folder(Path(env["MEM_PROJECT"]), env)
     return any(f"m:{m.handle}" == handle for m in records.load_memories(project, "project"))
 
 
@@ -762,12 +764,6 @@ def without_paths(reason: str) -> str:
 NO_CLAUDE = "no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)"
 
 
-def has_memory_folder(cwd: Path) -> bool:
-    """Standard library only, for when the engine cannot be imported: a `.memory` folder in `cwd` or a parent."""
-    name = ".memory"  # records.PROJECT_DIR
-    return any((folder / name).is_dir() for folder in (cwd, *cwd.parents))
-
-
 def window_failure(res: dict, code: int) -> str | None:
     """Why a window counts as failed, else None: a failed run, or candidates that `mem` could not record at all."""
     if code != 0:
@@ -1004,7 +1000,11 @@ class AutoRun:
         """Everything up to the end of the run; whether the corroboration pass should start."""
         project = records.project_root(self.cwd.resolve(), os.environ)
         self.usable = True
-        if project is None or not records.project_dir(project).is_dir():
+        try:
+            folder = records.memory_folder(project, os.environ) if project else None
+        except records.LinkUnreachableError:
+            return self.skip("the project's linked memory folder cannot be reached")
+        if project is None or folder is None or not folder.is_dir():
             return self.skip("the project has no memory folder")
         if not self.take_lock(lock_wait):
             return self.skip("another capture is running")
@@ -1178,7 +1178,11 @@ def _sweep_cwd(store: Path, item: Path) -> Path | None:
     cwd = first_cwd(item)
     if cwd is not None:
         project = records.project_root(cwd.resolve(), os.environ)
-        if project is None or not records.project_dir(project).is_dir():
+        try:
+            folder = records.memory_folder(project, os.environ) if project else None
+        except records.LinkUnreachableError:
+            return None
+        if folder is None or not folder.is_dir():
             return None
     return cwd
 

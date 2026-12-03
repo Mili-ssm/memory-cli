@@ -48,12 +48,39 @@ uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 
 `<command> --help` lists the options. The background commands run a headless `claude` or `codex` session (`--runner`).
 
-## Memories of parent folders
+## Memories of parent and child projects
 
 A project is the git root (or `MEM_PROJECT`). `mem search` and `mem show` also read the `.memory/` of the folders above it, nearest
 first, up to but not including the home folder: a repository nested in another sees the outer one's memories. Writing is never done
 on a parent. To opt out, put `parents = false` in the project's `.memory/workspace.toml`; a parent's own `parents = false` ends the
-walk there. A file that cannot be read fails closed. Session start does not load parents yet.
+walk there. A file that cannot be read fails closed.
+
+Session start names the parents, never loading them: `Parent projects: <name> (<N> memories), ...; mem search includes them.`
+
+A child is another project in the machine registry (`projects.json`) whose folder lies strictly inside this project's root and that has a
+memory folder (local `.memory/` or linked in the store); a grandchild is a child too. No folder is walked, and a project becomes known
+when a session starts in it (or a memory is written there). Children are never searched unasked:
+
+- `mem search --children <query>` reads their memories, labelled `(child: <name>)`; a child whose link cannot be reached is skipped with one line on stderr.
+- `mem projects children` lists each child: name, path from the root, `live`/`cold`/`forgotten` counts, `local` or `linked <slug>`, and `modified <date>` (the newest file's modification time), then a totals line.
+- Session start names up to 5 children with their counts and `mem search --children <query> reads them.`; with more, one line with the number of children and memories points to `mem projects children`.
+- A memory of a parent or a child is never changed from this project: `mem observe` and the other writers refuse its handle.
+
+### Move a memory to a parent or a child
+
+`mem move m:<handle> --to parent|<child path>` moves one live project memory to the nearest parent or to a registered child
+(`mem projects children` lists them; the path is relative to this project). Use it when the memory holds for that project, not here.
+
+| Command | Does |
+|---|---|
+| `mem move m:<handle> --to parent` | copies the memory to the parent under the same handle, then marks this one as moved |
+| `mem move m:<handle> --to <child path>` | the same, to that child |
+| `mem restore m:<handle>` | from either side, undoes the last move: the source is live again and the copy is forgotten |
+
+- The copy carries `moved_from` and `moved_on`; the source stays as a superseded record with `moved_to`, so a search still finds where it went. Writes to a moved source refuse and name the live place.
+- Refused: a name the target already uses, a symlink in either memory folder, a target outside the parent and child set, and a linked project moving into a local folder (the copy would not reach the other machines).
+- `mem restore` refuses after a chain of moves or when the copy was reworded, and says what to undo first. A move and its undo are never replayed from `.curation-log`.
+- `mem curate` lists the copy as `moved from <path>, not reviewed since <date>` until `mem confirm` (it holds as is), a reworded `mem supersede`, or an undo.
 
 ## Lifetimes and end dates
 
@@ -80,7 +107,7 @@ lifetimes:
 
 | File | Path | Applies to |
 |---|---|---|
-| Project | `<project>/.memory/mem-project.yaml` | that project's memories only |
+| Project | `<project>/.memory/mem-project.yaml` (`<store>/projects/<slug>/mem-project.yaml` for a linked project, see "Keep a project's memories in the store") | that project's memories only |
 | User | `~/.config/agent-memory/settings.yaml` (`$XDG_CONFIG_HOME/agent-memory/settings.yaml`) | this machine |
 | Store | `mem-store.yaml` in the store root (synced with it) | every machine of the store |
 
@@ -149,6 +176,133 @@ changes stage, so a settings change moves it at once.
 
 Every machine that syncs a store should run this version: an older one does not know the mark and renews nothing.
 
+<a id="keep-a-projects-memories-in-the-store"></a>
+
+## Keep a project's memories in the store
+
+A project's memories live in `<project>/.memory/`, next to nothing else and on one machine. A **linked project** keeps them in the
+store instead, in `projects/<slug>/`, so they follow the store: one project on several machines and in dev containers, where the
+path changes and the git remote does not. The **link** is a `link:` mapping in `projects/<slug>/mem-project.yaml`
+(`remotes`, `aliases`, `name`, and `unlinked` once undone). A project that is not linked works as before.
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `mem projects link [--name SLUG] [--alias ALIAS]... [--add-remote URL]...` | moves this project's `.memory/` into `projects/<slug>/` and links it by its remotes; run again to add aliases or remotes |
+| `mem projects unlink` | copies the memories back to `.memory/` and marks the link `unlinked <date>`; nothing is deleted in the store |
+| `mem projects unlink --drop SLUG` | deletes the store folder of a link that is marked unlinked |
+| `mem projects list` | one line per project: name, live memories, path, `linked <slug>` or `unlinked <date>`, remotes; the projects the store links that have no folder on this machine; `leftovers: N files in .memory/` for a linked project; a remote two live links claim |
+
+Flags: `--name` sets the slug when the link is created (default: `<owner>-<repo>` of the first remote, else the folder name, lower
+case, `[a-z0-9-]`, at most 60 characters; a taken slug gets `-2`, `-3`); on a project that is already linked it changes only the
+stored display name, never the slug. `--alias` adds a name `--project` accepts (repeatable, case ignored), `--add-remote`
+links one more git remote besides the repository's own (repeatable).
+
+`link` moves each file of `.memory/` with a copy that is verified before the source goes, so an interrupted run leaves every file
+in at least one place and running it again finishes (it prints which file stopped it). The link is written last. When the store
+already holds a file of the same name:
+
+| Case | Result |
+|---|---|
+| identical bytes | skipped (counted as identical) |
+| a memory (`*.md` in the top folder) that differs | stored as `<name>-2.md` (`-3`, ...); printed as `renamed` |
+| another file that differs | the store's stays, yours stays in `.memory/`; listed as `left behind` |
+| `mem-project.yaml` | merged: the store's keys win, keys only yours has are added, and the repository's own `link:` is never copied; printed as `merged` with each dropped value |
+
+`link` refuses, changing nothing, when: `MEM_SANDBOX=1` is set; there is no git repository (and no `MEM_PROJECT`); the store does not
+exist or is not writable; a capture or curation run holds the store; `.memory/` holds a symlink, a special file or any file the
+repository tracks (untrack it first; git unable to say also refuses); the store's link files cannot be read (a damaged one could
+hide an unlinked mark); git cannot report the remotes; `--add-remote` is not a URL with a host and path; or the store's clone does
+not yet route `projects/*/*.md` to the merge driver (run `mem history sync`). `unlink` copies back with the same rules for files
+(identical skipped, a differing memory stored as `-2`, another differing file left in the store's version and listed as left behind)
+except `mem-project.yaml`: it is never merged, it is written to `.memory/` only when none exists there (the store's settings
+without `link:`), and an existing local one is left as it is. It keeps the store's folder and has the same refusals for the
+sandbox, the store and a running run. Both commands end with a summary line, `moved N, identical N, renamed N, left behind N` for
+`link` and `copied back N, identical N, renamed N, left behind N` for `unlink`; a `mem-project.yaml` that cannot be read as YAML
+is counted as left behind and stays in `.memory/`.
+
+### Identity
+
+A project is the store folder its **slug** names. `mem` finds it in this order, the first that decides:
+
+1. `MEM_SANDBOX=1`: none, the project is not linked (background runs never touch the store's projects).
+2. `MEM_PROJECT_ID=<slug>`: honoured only when the repository has no remote, or one of its remotes is in that link; against any
+   other remote it is ignored.
+3. The registry flag: `mem projects link` records the slug on this machine's registry entry for the path (`~/.local/state/agent-memory`).
+4. The repository's remotes against the `remotes` of the store's live links, `origin` first.
+
+A remote is reduced to `host/path` in lower case, with no scheme, user, password, token, port, `.git` or trailing slash:
+`git@GitHub.com:Owner/Repo.git` and `https://token@github.com/owner/repo` are both `github.com/owner/repo`. A remote that does not
+reduce to a dotted host (or `localhost`) and plain path segments (a local path, `file://`) is ignored. The folder name never identifies a project on
+its own. Nothing inside the repository can declare a link: a repository's `mem-project.yaml` never carries one.
+
+### Automatic linking
+
+The file `~/.config/agent-memory/link-remotes` (`$XDG_CONFIG_HOME/agent-memory/link-remotes`) lists the remotes you consent to
+link without asking: one `fnmatch` pattern per line over the normalized form (`github.com/my-org/*`), case ignored, `#` comments
+and blank lines skipped, a line starting with `!` excludes (`!github.com/my-org/client-*` wins over any plain line). With no file,
+nothing links by itself.
+
+The first `mem remember` in a project links it when all of these hold; any doubt means it does not:
+
+1. `mem remember` runs in the foreground, writing to the project (not `--global`), with no `--origin` and `MEM_PROJECT` unset.
+2. `MEM_SANDBOX` is not `1`, the store exists, and the project is not already linked.
+3. The repository has at least one remote and every remote normalizes and matches `link-remotes` (none excluded by a `!` line).
+4. The store's link files can all be read, and none of them (live or marked unlinked) names one of the remotes: an undone link is
+   never revived by itself.
+5. The repository is not a submodule (or git cannot say).
+6. No file under `.memory/` is tracked by the repository.
+7. The store has no project folder with the slug the link would get (`<owner>-<repo>`); then use `mem projects link --name <other>`.
+8. The link itself succeeds (the same refusals as `mem projects link`).
+
+It prints `mem: linked this project to the store as <slug> (its remote matches link-remotes); undo with mem projects unlink` on
+stderr; the summary and the other lines of `link` are not printed. Condition 7 means the link always goes into a new store folder,
+so no memory is renamed, merged or left behind. A refused automatic link writes in `.memory/` as before.
+
+> ⚠️ A repository whose every remote matches `link-remotes` is linked even if it holds work data, for example a fork of a work
+> repository under your own account with no upstream remote. Exclude such repositories with a `!` line, and undo a link with
+> `mem projects unlink`.
+
+### What is read where
+
+| Where | Sees |
+|---|---|
+| Inside the project, no flag | the linked project's memories (and the global ones) |
+| `--project <name>` on `mem search`, `mem show`, `mem memories` | the project's folder by registry name, else slug, else alias; a linked project needs no folder on this machine |
+| A search of the global memories, or from another project, without `--project` | never a project other than the current one |
+| `--all-projects` on `mem search` | the projects in this machine's registry, a linked one through its store folder; a link no folder of this machine registers needs `--project` |
+| `MEM_SANDBOX=1` | the local `.memory/` only |
+
+A project that is not linked, such as a work repository, stays in `.memory/` and never reaches the store. Only a remote you listed
+in `link-remotes`, or a project you linked by hand, does.
+
+### Failing closed, and the fresh machine
+
+When `mem` cannot tell where a linked project's memories are, it stops with a message instead of writing in `.memory/`: the
+registry names a slug whose folder is missing from the store, the registry or the remotes cannot be read while the store holds a
+live link, or the store cannot be found. One case is not covered: a fresh machine (or dev container) that has not yet cloned the
+store and has no registry flag, where the first run cannot know the project is linked and writes in `.memory/`. Those memories show
+up as leftovers once the store arrives: session start names them (`N files are left behind in this project's .memory/; mem projects
+link brings them in.`) and `mem projects list` counts them. `mem projects link` there brings them in.
+
+If another machine unlinked the project, the first resolution on this one prints `mem: <slug> was unlinked on another machine; run
+"mem projects unlink" in this project to copy its memories back to .memory/.` and uses `.memory/`.
+
+### Syncing and privacy
+
+- Upgrade every machine that syncs the store to this version before you link a project: an older one does not know `projects/`.
+- The merge driver of "Sync the history with a remote" covers `projects/*/*.md`; `mem projects link` refuses until the clone is set up.
+- The per-project curation log stays local, like the global one.
+- The slug, the aliases and the normalized remotes enter the store's history and so reach its remote. A credential in a remote URL
+  is never stored or printed.
+
+### Limits
+
+- One linked project per repository: a slug and a repository's remotes name one link.
+- `mem-project.yaml` is rewritten when a link is written, moved or undone: values are kept, comments are lost.
+- Two live links that claim one remote are not merged: the first by slug wins, and `mem projects list` names the clash.
+
 <a id="push-the-history-to-a-remote"></a>
 
 ## Sync the history with a remote
@@ -189,7 +343,8 @@ it fetches the upstream, merges what is new, and pushes.
   take no lock. What the remote holds enters your sessions: whoever can push there can add a memory. It does not prompt for a
   password, run git hooks (no `pre-push` secret scan), or honour `GIT_SSH_COMMAND` (use `core.sshCommand`). A SIGKILL of `mem` can
   leave a push running. A mistyped path in the file gives no signal. Notes and memories leave the machine at each commit point. A
-  project's `.memory/` is outside the store and is not synced.
+  project's `.memory/` is outside the store and is not synced; a linked project's memories are in the store and are
+  (see "Keep a project's memories in the store").
 
 ## Use from a host plugin
 

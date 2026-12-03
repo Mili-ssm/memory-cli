@@ -397,7 +397,7 @@ class _RewordPass:
     def _apply(self, proposed: dict, outcome: dict[str, str]) -> None:
         self._edit_written(proposed, outcome)
         new_state, giveup = corroborate_decide.reword_state_after(
-            self.state, self.candidates, outcome, datetime.date.today()
+            self.state, self.candidates, outcome, datetime.date.today(), self.where
         )
         self.state["lessons"] = new_state["lessons"]
         if (

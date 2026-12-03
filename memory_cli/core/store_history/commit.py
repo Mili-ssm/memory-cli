@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from memory_cli.core import safe_io
+from memory_cli.core import config, safe_io
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
 
@@ -338,7 +338,8 @@ _LOG_FOLDERS = (
     "",
     "syntheses",
     "memories",
-)  # the store's own curation logs; a project's .memory/ is never one of them
+)  # the store's own curation logs; a repository's .memory/ is never one of them. Each
+# folder under projects/ is trimmed as well: its log is per machine and git-ignored like these
 
 
 def _entry_time(line: str) -> datetime.datetime | None:
@@ -366,13 +367,16 @@ def _blank_old(lines: list[str], cutoff: datetime.datetime) -> int:
 def trim_logs(store: Path, now: datetime.datetime | None = None) -> int:
     """Blank the `.curation-log` entries older than TRIM_DAYS; the number of entries removed.
 
-    A removed entry becomes an empty line, not a missing one: `mem restore` marks an undone entry by its line number.
+    A removed entry becomes an empty line, not a missing one: a restore marker of an older version names its entry by line
+    number (newer markers name a key of the line's text, which a trim never changes).
     Call it only for a store whose git history is intact."""
     now = now or datetime.datetime.now(datetime.UTC)
     cutoff = now - datetime.timedelta(days=TRIM_DAYS)
     removed = 0
-    for folder in _LOG_FOLDERS:
-        path = Path(store) / folder / ".curation-log"
+    projects = sorted(p for p in (Path(store) / config.PROJECTS_DIR).glob("*") if p.is_dir())
+    folders = [*(Path(store) / name for name in _LOG_FOLDERS), *projects]
+    for folder in folders:
+        path = folder / ".curation-log"
         try:
             lines = path.read_text(encoding="utf-8").split("\n")
         except (OSError, UnicodeDecodeError):

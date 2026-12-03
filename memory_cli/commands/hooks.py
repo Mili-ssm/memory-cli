@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 
 from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
+from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, jobs, resources
-from memory_cli.memories import records, rules
+from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import handoff
 from memory_cli.session import notices as session_notices
 from memory_cli.settle import state as settle_state
@@ -273,7 +274,7 @@ def _index_worse_line(
 
 def _index_head_lines(mine: list[records.Memory], due: dict[str, int], complete: bool) -> list[str]:
     """The project count and the curation line, which sit between the folder counts and the triage line."""
-    lines = [f"This project: {len(mine)} memories."] if mine else []
+    lines = [f"This project: {children.memories_label(len(mine))}."] if mine else []
     return lines + _index_due_line(due, complete)
 
 
@@ -495,6 +496,43 @@ def _session_notices(store: Path | None, memories: Path | None) -> str | None:
     return "\n".join(notices) or None
 
 
+def _session_project_folder(project: Path | None) -> Path | None:
+    """The project's memory folder; None, with a log line, when a linked folder cannot be reached: the text then
+    leaves the project out instead of showing a second, empty `.memory/`."""
+    if project is None:
+        return None
+    try:
+        return records.memory_folder(project, os.environ)
+    except records.LinkUnreachableError as exc:
+        logger.debug("session start: project skipped: %s", exc)
+        return None
+
+
+def _leftovers_line(project: Path | None, folder: Path | None) -> str | None:
+    """One line when a linked project's own `.memory/` still holds files (D4b); a file check, no git call."""
+    if project is None or folder is None or folder == project_move.local_folder(project):
+        return None
+    left = _session_notice(lambda: str(project_move.leftovers(project)))
+    if not left or left == "0":
+        return None
+    return f"{left} files are left behind in this project's .memory/; mem projects link brings them in."
+
+
+def _relatives_lines(project: Path | None, cwd: Path) -> list[str]:
+    """The parents and children lines of the project (see `memories.relatives`); a failure leaves them out."""
+    if project is None:
+        return []
+    lines = []
+    for make in (
+        lambda: relatives.parents_line(cwd, os.environ),
+        lambda: relatives.children_line(project, os.environ),
+    ):
+        line = _session_notice(make)
+        if line:
+            lines.append(line)
+    return lines
+
+
 def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[str, int]) -> str:
     store = args.root if isinstance(args.root, Path) else None
     cwd = _hook_cwd(data)
@@ -506,9 +544,13 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
         os.environ, store if store is not None and store.is_dir() else None
     )
     notice = _session_notices(store, memories)
+    folder = _session_project_folder(project)
+    register_project(project)  # a project becomes a known child of its parents at its first session
+    extra = [notice, _leftovers_line(project, folder), *_relatives_lines(project, cwd)]
+    notice = "\n".join(x for x in extra if x) or None
     return session_index(
         store,
-        records.project_dir(project) if project else None,
+        folder,
         memories,
         datetime.date.today(),
         limit=max(args.list, 0),
@@ -516,13 +558,13 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
         notice=notice,
         stats=stats,
         marks=curate.read_marks(os.environ),
-        tracked=records.tracked_memories(project) if project else frozenset(),
+        tracked=records.tracked_memories(project) if project and folder else frozenset(),
     )
 
 
 def cmd_session_index(args: argparse.Namespace) -> int:
     """Never fails: the rules matter most when nothing is configured yet. Writes only the hook log and the plugin-root record, with --hook,
-    and the day's due-note count (session_notices.DUE_CACHE_NAME)."""
+    the day's due-note count (session_notices.DUE_CACHE_NAME) and the project's entry in the registry."""
     started = time.monotonic()
     data = _hook_input() if args.hook else {}
     stats: dict[str, int] = {}
@@ -579,6 +621,11 @@ def _compact_entry(
     }
 
 
+def _unrecorded_nudge(items: int) -> str:
+    noun = "1 item" if items == 1 else f"{items} items"
+    return f'The summary lists {noun} marked "not yet recorded": record each with mem remember before you continue.'
+
+
 def _compact_log(args: argparse.Namespace, started: float) -> None:
     data = _hook_input() if args.hook else {}
     summary = data.get("compact_summary")
@@ -588,8 +635,10 @@ def _compact_log(args: argparse.Namespace, started: float) -> None:
     cwd = _hook_cwd(data)
     found = handoff.parse(text)
     lines = handoff.mismatches(found, cwd)
-    if lines:
-        print("\n".join(lines)[:_COMPACT_OUT_LIMIT])
+    items = handoff.unrecorded(text)
+    out = [_unrecorded_nudge(items), *lines] if items else lines
+    if out:
+        print("\n".join(out)[:_COMPACT_OUT_LIMIT])
     if args.hook:
         common._log_hook(_compact_entry(data, summary, found, lines, started))
 
@@ -668,9 +717,9 @@ def _signal_related(
     """The strong and the possibly related memories of the brief (memories only)."""
     scope = _hook_scope(args, given.data)
     project = records.project_root(scope.cwd, os.environ)
-    found = records.load_memories(records.project_dir(project) if project else None, "project") + [
-        m for m in records.load_memories(scope.memories, "global") if not records.quarantined(m)
-    ]
+    found = records.load_memories(
+        records.memory_folder(project, os.environ) if project else None, "project"
+    ) + [m for m in records.load_memories(scope.memories, "global") if not records.quarantined(m)]
     return records.related_records(
         found, [], given.brief, datetime.date.today(), tokenize=records.tokenize
     )

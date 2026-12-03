@@ -62,3 +62,45 @@ def test_mem_check_exits_1_naming_the_path(hub_root, capsys, monkeypatch):
     rel = memory(hub_root, "bad", "---\nkind: lesson\n" + MARKED + "---\nBody\n")
     assert mem.main(["check"]) == 1
     assert rel in capsys.readouterr().out
+
+
+def test_the_memory_rules_cover_a_linked_projects_memories(hub_root, monkeypatch):
+    marked = memory(hub_root, "m", "---\nkind: lesson\n" + MARKED + "---\nBody\n")
+    folder = hub_root / "projects" / "x"
+    folder.mkdir(parents=True)
+    (folder / "marked.md").write_text(MARKED, encoding="utf-8")
+    (folder / "broken.md").write_text("no front matter here\n", encoding="utf-8")
+    (folder / "big.md").write_text(MEMORY.format(claim="big") + "x" * 200, encoding="utf-8")
+    monkeypatch.setattr(check_rules, "MAX_FILE_BYTES", 100)
+    problems = {(p.path, p.message) for p in check_rules.check(hub_root)}
+    assert ("projects/x/marked.md", NOTE_MARKERS) in problems
+    assert any(
+        path == "projects/x/broken.md" and msg.startswith("memory does not parse")
+        for path, msg in problems
+    )
+    assert any(
+        path == "projects/x/big.md" and msg.startswith("file over 5 MB") for path, msg in problems
+    )
+    assert marked  # the global rules still apply
+
+
+def test_a_marked_project_memory_is_reported_once_as_marked(hub_root):
+    folder = hub_root / "projects" / "x"
+    folder.mkdir(parents=True)
+    (folder / "bad.md").write_text("---\nkind: lesson\n" + MARKED + "---\nBody\n", encoding="utf-8")
+    problems = [p for p in check_rules.check(hub_root) if p.path == "projects/x/bad.md"]
+    assert [p.message for p in problems] == [NOTE_MARKERS]
+
+
+def test_note_rules_and_the_link_scan_ignore_projects(hub_root):
+    folder = hub_root / "projects" / "x"
+    (folder / "knowledge" / "wrong").mkdir(parents=True)
+    (folder / "knowledge" / "wrong" / "Bad Name.md").write_text(
+        "TODO(hub): later\n[gone](missing.md)\n", encoding="utf-8"
+    )
+    (folder / "syntheses").mkdir()
+    (folder / "syntheses" / "s.md").write_text("[gone](missing.md)\n", encoding="utf-8")
+    (folder / "ok.md").write_text(
+        MEMORY.format(claim="fine") + "[gone](missing.md)\n", encoding="utf-8"
+    )
+    assert check_rules.check(hub_root) == []

@@ -7,14 +7,15 @@ symlink at the target itself, never what it points to) and logs are appended wit
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Generator, Mapping
 
 
 class UnsafePathError(OSError):
@@ -22,6 +23,59 @@ class UnsafePathError(OSError):
 
 
 UnsafePath = UnsafePathError  # public name kept for callers
+
+
+class FileTooLargeError(OSError):
+    """A file larger than the cap a reader was given."""
+
+
+def read_bounded(path: Path, limit: int, *, follow_symlinks: bool = False) -> bytes:
+    """The bytes of a regular file of at most `limit` bytes, never read whole otherwise. The file comes from a
+    cloned repository, so it is opened without blocking (a FIFO would hang) and without following a symlink
+    (unless `follow_symlinks`), and the kind is checked on the open descriptor, not on the path.
+
+    Raises FileNotFoundError when it is missing, `UnsafePathError` when it is not a regular file (or is a
+    symlink), `FileTooLargeError` when it is larger than `limit`."""
+    with _open_regular(path, follow_symlinks) as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise FileTooLargeError(f"{path} is larger than {limit} bytes")
+    return data
+
+
+def read_tail(path: Path, limit: int) -> bytes:
+    """The last `limit` bytes of a regular file, opened like `read_bounded` (no symlink, no blocking), without
+    the first line when the file is longer and the cut falls inside it: only whole lines are returned."""
+    with _open_regular(path, False) as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size <= limit:
+            return handle.read(limit + 1)
+        handle.seek(size - limit - 1)
+        data = handle.read(limit + 1)
+    if data[:1] == b"\n":
+        return data[1:]
+    cut = data.find(b"\n")
+    return b"" if cut < 0 else data[cut + 1 :]
+
+
+@contextlib.contextmanager
+def _open_regular(path: Path, follow_symlinks: bool) -> Generator[BinaryIO]:
+    flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow_symlinks else os.O_NOFOLLOW)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise UnsafePathError(f"{path} is a symlink") from error
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise UnsafePathError(f"{path} is not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            yield handle
+    finally:
+        os.close(fd)
 
 
 def _umask() -> int:

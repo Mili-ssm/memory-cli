@@ -68,6 +68,7 @@ _NO_STORE_NEEDED = (
     "promote",
     "distinct",
     "restore",
+    "move",
     "triage",
     "memory",
     "memories",
@@ -92,15 +93,6 @@ def store_source(cli_root: str | None, env: Mapping[str, str]) -> config.StoreSo
 
 
 DETAILS = ("paths", "titles", "facts", "snippet", "summary")
-
-
-# --- rename --------------------------------------------------------------------
-
-
-# --- unify ---------------------------------------------------------------------
-
-
-# --- fetch-sources, import -----------------------------------------------------
 
 
 # --- CLI ---------------------------------------------------------------------
@@ -172,18 +164,7 @@ def _parser_add_search(sub: Any) -> None:
         action="store_true",
         help="also match refuted, superseded, cold and forgotten memories",
     )
-    search_parser.add_argument(
-        "--project",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="also search this registered project's memories (repeatable; see mem projects list)",
-    )
-    search_parser.add_argument(
-        "--all-projects",
-        action="store_true",
-        help="also search the memories of every registered project but the current one",
-    )
+    read.add_project_arguments(search_parser)
     search_parser.set_defaults(func=read.cmd_search)
     for filtered in (find_parser, search_parser):
         filtered.add_argument("--type", choices=INDEX_FOLDERS)
@@ -882,6 +863,7 @@ def build_parser() -> argparse.ArgumentParser:
         memory.parser_add_remember,
         _parser_add_hooks,
         memory.parser_add_memory_marks,
+        memory.parser_add_move,
         _parser_add_triage,
         _parser_add_memory_pairs,
         _parser_add_memories,
@@ -903,9 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     protocol.require()
     try:
         return _dispatch(argv)
-    except safe_io.UnsafePath as exc:  # a symlink where a command refuses one
-        print(f"mem: refused: {exc}", file=sys.stderr)
-        return 2
+    except (safe_io.UnsafePath, records.LinkUnreachableError) as exc:
+        return common.refusal_code(exc)
 
 
 def _no_store_folder(root: Path | None) -> bool:

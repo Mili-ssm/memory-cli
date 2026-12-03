@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core.config import PROJECTS_DIR
 from memory_cli.core.conflict_markers import has_markers
 from memory_cli.memories.model import GLOBAL_DIR
 from memory_cli.memories.parse import load_memories
@@ -607,13 +608,21 @@ def _marked_files(root: Path) -> set[str]:
 
 
 def rule_merge_leftovers(root: Path, notes: list[Note], topics: dict | None) -> list[Problem]:
-    """Rule 17: no conflict markers in a text file, and every memory file parses.
+    """Rule 17: no conflict markers in a text file, and every memory file (`memories/` and `projects/*/`) parses.
 
     A merge that stops leaves both; the history commit holds these files back. A marked memory is
     reported once, as marked."""
     marked = _marked_files(root)
     problems = [Problem(rel, 1, "conflict markers left in the file") for rel in sorted(marked)]
-    for mem in load_memories(root / GLOBAL_DIR, "global"):
+    unparsed = [
+        *load_memories(root / GLOBAL_DIR, "global"),
+        *(
+            mem
+            for folder in sorted((root / PROJECTS_DIR).glob("*"))
+            for mem in load_memories(folder, "project")
+        ),
+    ]
+    for mem in unparsed:
         rel = mem.path.relative_to(root).as_posix()
         if mem.error is not None and rel not in marked:
             problems.append(

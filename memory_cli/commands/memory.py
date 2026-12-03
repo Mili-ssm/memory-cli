@@ -18,10 +18,11 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
 
-from memory_cli.commands import common, parser_args
+from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import model, records, rules
+from memory_cli.memories import journal, locations, model, move, records, rules
+from memory_cli.memories.children import find_children, load_child_memories
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
 from memory_cli.notes import index as index_files
@@ -167,9 +168,24 @@ def parser_add_memory_marks(sub: Any) -> None:
     ).set_defaults(func=cmd_forget)
 
 
-def _register_project(project: Path | None) -> None:
-    """Record the project in the local registry; never fails or prints, the command it follows has succeeded."""
-    if project is None:
+def parser_add_move(sub: Any) -> None:
+    move_parser = sub.add_parser(
+        "move", help="move a project memory to the parent project or a child project"
+    )
+    move_parser.add_argument("handle", metavar="m:HANDLE")
+    move_parser.add_argument(
+        "--to",
+        required=True,
+        metavar="parent|CHILD_PATH",
+        help="the nearest parent project, or a registered child project by its path from here",
+    )
+    move_parser.set_defaults(func=cmd_move)
+
+
+def register_project(project: Path | None) -> None:
+    """Record the project in the local registry; never fails or prints, the command it follows has succeeded.
+    A sandboxed session writes no registry."""
+    if project is None or safe_io.sandbox_active(os.environ):
         return
     try:
         records.register_project(common.data_dir(os.environ), project, datetime.date.today())
@@ -326,7 +342,7 @@ def _remember_global_target(store: Path | None) -> _RememberTarget:
     return _RememberTarget("global", folder, None)
 
 
-def _remember_project_target(store: Path | None) -> _RememberTarget:
+def _remember_project_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
     project = records.project_root(Path.cwd(), os.environ)
     if project is None:
         print(
@@ -334,15 +350,35 @@ def _remember_project_target(store: Path | None) -> _RememberTarget:
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
-    folder = records.project_dir(project)
+    folder = records.memory_folder(project, os.environ)
     if common._read_only_store(store, project) or common._read_only_store(store, folder.resolve()):
         print(common._READ_ONLY_PROJECT, file=sys.stderr)
         raise _RememberRefusalError(2)
     return _RememberTarget("project", folder, project)
 
 
+def _remember_auto_link(
+    args: argparse.Namespace, store: Path | None, target: _RememberTarget
+) -> _RememberTarget:
+    """Link the project to the store when the owner's `link-remotes` says so, and answer the target again. Runs
+    after the options are validated: a refused command links nothing."""
+    if (
+        target.project is None
+        or getattr(args, "origin", None)
+        is not None  # a typed `mem remember`; pipelines and capture name one
+        or locations.auto_link(
+            target.project, os.environ, store, lambda: projects.link_here(args.root)
+        )
+        is None
+    ):
+        return target
+    return _remember_project_target(args, store)
+
+
 def _remember_target(args: argparse.Namespace, store: Path | None) -> _RememberTarget:
-    return _remember_global_target(store) if args.is_global else _remember_project_target(store)
+    return (
+        _remember_global_target(store) if args.is_global else _remember_project_target(args, store)
+    )
 
 
 def _remember_check_options(args: argparse.Namespace, today: datetime.date) -> None:
@@ -560,9 +596,10 @@ def _remember_check_duplicates(
     raise _RememberRefusalError(3)
 
 
-def _remember_exclude_failed(project: Path | None) -> bool:
-    """Keep `.memory/` out of git status for a project; True when that failed."""
-    if project is None:
+def _remember_exclude_failed(target: _RememberTarget) -> bool:
+    """Keep `.memory/` out of git status for a project; True when that failed. A linked folder is not in the repository."""
+    project = target.project
+    if project is None or target.folder.parent != project:
         return False
     try:
         records.ensure_excluded(project)
@@ -612,8 +649,13 @@ def _remember_report(
     related: Sequence[records.Memory],
 ) -> None:
     """The handle and path on stdout; the warning and the related memories on stderr."""
-    _register_project(target.project)
-    rel = m.path.relative_to(target.project if target.project is not None else target.folder)
+    register_project(target.project)
+    if target.project is None:
+        rel = m.path.relative_to(target.folder)
+    elif target.folder.parent == target.project:
+        rel = m.path.relative_to(target.project)
+    else:  # a linked folder: the path inside the store, never the owner's home
+        rel = m.path.relative_to(target.folder.parent.parent)
     print(f"m:{m.handle}\t{rel.as_posix()}")
     if exclude_failed:
         print(
@@ -658,6 +700,7 @@ def _remember(args: argparse.Namespace) -> None:
     body = _remember_body(args)
     _remember_check_text(args, body)
     _remember_check_sessions(args)
+    target = _remember_auto_link(args, store, target)
     end = _remember_check_end(args, target, today)
     existing = records.load_memories(target.folder, target.scope)
     live = [m for m in existing if records.is_live(m, today)]
@@ -668,7 +711,7 @@ def _remember(args: argparse.Namespace) -> None:
         today,
         tokenize=records.tokenize,
     )
-    exclude_failed = _remember_exclude_failed(target.project)
+    exclude_failed = _remember_exclude_failed(target)
     m = _remember_write(args, target, body, today, end)
     _remember_report(m, target, exclude_failed, related)
     _remember_log(args, store, target, m, today)
@@ -686,7 +729,7 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     """The memories of each scope by handle."""
     project = records.project_root(Path.cwd(), os.environ)
     folders = {
-        "project": records.project_dir(project) if project else None,
+        "project": records.memory_folder(project, os.environ) if project else None,
         "global": records.memories_root(os.environ, common._optional_store(args)),
     }
     return {
@@ -695,18 +738,53 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     }
 
 
-def _parent_holders() -> dict[str, str]:
-    """The folder name of the nearest parent whose memories hold each handle, read once per command; nothing is written."""
-    holders: dict[str, str] = {}
+def _parent_holders() -> dict[str, tuple[str, str]]:
+    """Where the nearest parent whose memories hold each handle is, as (`name (path from here)`, the path of this
+    project from that parent: the `--to` of the move that brings the memory here), read once per command; nothing
+    is written."""
+    holders: dict[str, tuple[str, str]] = {}
+    project = records.project_root(Path.cwd(), os.environ) or Path.cwd()
     for parent in find_parents(Path.cwd(), os.environ).paths:
-        for m in records.load_memories(records.project_dir(parent), "project"):
-            holders.setdefault(m.handle, parent.name)
+        where = (
+            f"{parent.name} ({_relative_to_here(parent)})",
+            move.relative_path(project, parent),
+        )
+        for m in records.load_memories(records.memory_folder(parent, os.environ), "project"):
+            holders.setdefault(m.handle, where)
     return holders
 
 
-def _parent_message(name: str, owner: str, in_global: bool = False) -> str:
-    """The refusal for a handle that sits in a parent folder; `in_global` adds the way to reach the global record."""
-    text = f"mem: m:{name} belongs to the parent {owner}: change it from there"
+def _relative_to_here(folder: Path) -> str:
+    """The path of a project folder from the working directory: the messages print no home path."""
+    return Path(os.path.relpath(folder, Path.cwd())).as_posix()
+
+
+def _child_holders() -> dict[str, str]:
+    """Where the child project whose memories hold each handle is, as `name (path from here)`; read only for a handle
+    no scope holds."""
+    holders: dict[str, str] = {}
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        return holders
+    found_children = find_children(project, os.environ)
+    where = {c.name: f"{c.name} ({_relative_to_here(c.path)})" for c in found_children}
+    for label, found in load_child_memories(found_children):
+        name = label.removeprefix("child: ")
+        for m in found:
+            holders.setdefault(m.handle, where[name])
+    return holders
+
+
+def _parent_message(
+    name: str, owner: str, to: str, in_global: bool = False, relation: str = "parent"
+) -> str:
+    """The refusal for a handle that sits in a parent or child project (`owner`: its name and path from here): where
+    to run the command, or the exact `mem move` that brings it here when run from there (`to`: its `--to`);
+    `in_global` adds the way to reach the global record."""
+    text = (
+        f"mem: m:{name} belongs to the {relation} project {owner}: "
+        f"run the command there, or from there move it here: mem move m:{name} --to {to}"
+    )
     return text + "; to change the global record, pass --global" if in_global else text
 
 
@@ -733,19 +811,22 @@ def _parent_refused(
     """True, after a message on stderr, when a write names a handle that sits in a parent folder: a child never
     changes a parent. The project's own handle wins over the parent's; the global one needs --global
     (`global_hint`: the command takes it, so the message says so)."""
-    holders: dict[str, str] | None = None
+    holders: dict[str, tuple[str, str]] | None = None
     for handle in handles:
         name = handle.removeprefix("m:")
         if name in loaded["project" if not is_global else "global"]:
             continue
         if holders is None:
             holders = _parent_holders()
-        owner = holders.get(name)
-        if owner is not None:
+        held = holders.get(name)
+        if held is not None:
             print(
-                _parent_message(name, owner, global_hint and name in loaded["global"]),
+                _parent_message(name, *held, in_global=global_hint and name in loaded["global"]),
                 file=sys.stderr,
             )
+            return True
+        if name not in loaded["global"] and (owner := _child_holders().get(name)):
+            print(_parent_message(name, owner, move.PARENT, relation="child"), file=sys.stderr)
             return True
     return False
 
@@ -783,7 +864,7 @@ def _memory_refused(found: Sequence[records.Memory], store: Path | None) -> bool
     """Whether a memory cannot be changed (an unreadable record, or a read-only store), after a message on stderr."""
     for m in found:
         if m.error is not None:
-            print(f"mem: {m.path}: {m.error}", file=sys.stderr)
+            print(f"mem: {common.shown_path(m.path)}: {m.error}", file=sys.stderr)
             return True
         if common._read_only_store(store, m.path.resolve()):
             print(
@@ -808,7 +889,22 @@ def _memory_of(args: argparse.Namespace, handles: Sequence[str]) -> list[records
     found = _memory_pick(loaded, order, handles)
     if found is None or _memory_refused(found, common._optional_store(args)):
         return None
+    if getattr(args, "command", None) != "restore" and _moved_refused(found):
+        return None
     return found
+
+
+def _moved_refused(found: Sequence[records.Memory]) -> bool:
+    """True, after a message on stderr, when a record is the dead source of a `mem move`: a write there would change
+    a record nobody reads, so the message names the live one."""
+    for m in found:
+        if m.moved_to is not None:
+            print(
+                f"mem: m:{m.handle} moved to {move.moved_project(m.moved_to)}: run it there",
+                file=sys.stderr,
+            )
+            return True
+    return False
 
 
 def _with_note(body: str, heading: str, text: str) -> str:
@@ -850,7 +946,7 @@ def _act(
         print(f"mem: {exc}", file=sys.stderr)
         return 2
     if found[0].scope == "project":
-        _register_project(records.project_root(Path.cwd(), os.environ))
+        register_project(records.project_root(Path.cwd(), os.environ))
     print("\n".join(lines))
     common.log_usage(
         common._optional_store(args), {"cmd": name, "scope": found[0].scope, **_approval(args)}
@@ -1122,6 +1218,14 @@ def _project_md_files(folder: Path, n: int, total: int) -> list[Path]:
         raise ValueError(f"project memory folder {n} of {total} cannot be read ({exc})") from exc
 
 
+def _bounded_text(path: Path) -> str:
+    """The text of a project record that failed to parse, read within the size cap; empty when it cannot be."""
+    try:
+        return safe_io.read_bounded(path, model.MAX_FILE_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def _linked_in_folder(
     handle: str, named: re.Pattern[str], folder: Path, files: list[Path]
 ) -> list[records.Memory]:
@@ -1130,7 +1234,7 @@ def _linked_in_folder(
         if m.error is None:
             if m.general == handle:
                 found.append(m)
-        elif m.path in files and named.search(m.path.read_text(encoding="utf-8", errors="replace")):
+        elif m.path in files and named.search(_bounded_text(m.path)):
             raise ValueError(
                 f"project record m:{m.handle} names it in `general` but cannot be parsed "
                 f"({m.error})"
@@ -1145,7 +1249,7 @@ def _linked_in_counted_projects(handle: str) -> list[records.Memory]:
         records.read_registry(common.data_dir(os.environ))
     )
     for n, project in enumerate(projects, 1):
-        folder = records.project_dir(project)
+        folder = records.memory_folder(project, os.environ)
         files = _project_md_files(folder, n, len(projects))
         found += _linked_in_folder(handle, named, folder, files)
     return found
@@ -1532,7 +1636,7 @@ def _memory_edit_finish(
 ) -> None:
     """Report an edit that was written: register the project, print the result, log the use."""
     if m.scope == "project":
-        _register_project(records.project_root(Path.cwd(), os.environ))
+        register_project(records.project_root(Path.cwd(), os.environ))
     if short_removed:
         print(
             "mem: the short form was removed with the old claim: write a new one with --short",
@@ -1817,20 +1921,25 @@ def _restore_log_record(line: str) -> dict | None:
     return logged if isinstance(logged, dict) else None
 
 
-def _restore_group_members(root: Path, entry: dict) -> list[tuple[int, dict]]:
-    """The log lines (number, record) of the group `entry` belongs to that no restore has undone yet."""
-    lines = (root / records.CURATION_LOG).read_text(encoding="utf-8").split("\n")
-    members: list[tuple[int, dict]] = []
-    undone: set[int] = set()
-    for number, line in enumerate(lines):
-        logged = _restore_log_record(line)
-        if logged is None:
-            continue
-        if logged.get("action") == "restore" and isinstance(logged.get("undone"), int):
-            undone.add(logged["undone"])
-        elif logged.get("group") == entry["group"] and isinstance(logged.get("before"), str):
-            members.append((number, logged))
-    return [(n, e) for n, e in members if n not in undone]
+def _restore_group_members(root: Path, entry: dict) -> list[tuple[str, dict]]:
+    """The log records (key, record) of the group `entry` belongs to that no restore has undone yet.
+
+    Read from the tail of the log, like `last_log_entry`, and keyed by line text, not position."""
+    lines = journal.tail_lines(root / records.CURATION_LOG)
+    parsed = [
+        (n, key, _restore_log_record(line))
+        for n, (line, key) in enumerate(zip(lines, journal.entry_keys(lines), strict=True))
+    ]
+    undone = journal.undone_refs(logged for _, _, logged in parsed if logged)
+    return [
+        (key, logged)
+        for number, key, logged in parsed
+        if logged is not None
+        and logged.get("action") != "restore"
+        and logged.get("group") == entry["group"]
+        and isinstance(logged.get("before"), str)
+        and not journal.is_undone(undone, number, key)
+    ]
 
 
 def _restore_file_current(root: Path, e: dict) -> bool:
@@ -1840,7 +1949,7 @@ def _restore_file_current(root: Path, e: dict) -> bool:
     ) == e.get("after")
 
 
-def _restore_member(root: Path, e: dict, number: int, stamp: str) -> None:
+def _restore_member(root: Path, e: dict, key: str, stamp: str) -> None:
     """Undo one logged file change (moving a renamed note and its sources back) and log the undo."""
     target = root / e.get("from", e["handle"])
     safe_io.replace_file(target, e["before"].encode("utf-8"))
@@ -1852,15 +1961,17 @@ def _restore_member(root: Path, e: dict, number: int, stamp: str) -> None:
         )
         if sources.is_dir() and not was.exists():
             sources.rename(was)
-    marker = {"t": stamp, "action": "restore", "handle": e["handle"], "undone": number}
-    safe_io.append_text(root / records.CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n")
+    safe_io.append_text(
+        root / records.CURATION_LOG,
+        journal.undo_marker_line(e["handle"], {"key": key}, stamp),
+    )
 
 
 def _restore_members(
-    root: Path, members: list[tuple[int, dict]], rebuild: bool, stamp: str
+    root: Path, members: list[tuple[str, dict]], rebuild: bool, stamp: str
 ) -> None:
-    for number, e in members:
-        _restore_member(root, e, number, stamp)
+    for key, e in members:
+        _restore_member(root, e, key, stamp)
     if rebuild:
         index_files.apply_index(root)
 
@@ -1913,15 +2024,7 @@ def _restore_note(args: argparse.Namespace, root: Path, note: Path) -> int:
         return _restore_group(root, rel, entry)
     try:
         safe_io.replace_file(note, entry["before"].encode("utf-8"))
-        marker = {
-            "t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "action": "restore",
-            "handle": rel,
-            "undone": entry["line"],
-        }
-        safe_io.append_text(
-            root / records.CURATION_LOG, json.dumps(marker, ensure_ascii=False) + "\n"
-        )
+        safe_io.append_text(root / records.CURATION_LOG, journal.undo_marker_line(rel, entry))
     except OSError as exc:
         print(f"mem: {exc}", file=sys.stderr)
         return 2
@@ -1953,8 +2056,57 @@ def _restore_memory_text(found: list[records.Memory], today: datetime.date) -> l
             f"mem: skipped {entry['skipped']} unreadable lines in the curation log",
             file=sys.stderr,
         )
+    if entry.get("action") in {"move", "unmove"}:
+        raise ValueError(
+            f"the last change to m:{m.handle} was a move: not replayed; "
+            f"to move it again run mem move m:{m.handle} --to <rel>"
+        )
     records.restore(m, entry)
     return [f"m:{m.handle}\trestored to before {entry.get('action')} of {str(entry.get('t'))[:10]}"]
+
+
+def cmd_move(args: argparse.Namespace) -> int:
+    """`mem move m:<h> --to parent|<child path>`: copy the project memory to the target, mark this one as moved."""
+    handle = args.handle.removeprefix("m:")
+    project = records.project_root(Path.cwd(), os.environ)
+    source = _memory_scopes(args)["project"].get(handle) if project else None
+    if project is None or source is None:
+        print(f"mem: no memory named m:{handle} in this project", file=sys.stderr)
+        return 2
+    if _memory_refused([source], common._optional_store(args)) or _moved_refused([source]):
+        return 2
+    if source.superseded_by is not None:
+        print(f"mem: m:{handle} is superseded: only a live memory moves", file=sys.stderr)
+        return 2
+    today = datetime.date.today()
+    target_root = project
+    try:
+        target_root, target_folder = move.resolve_target(args, project, args.to)
+        move.move_memory(source, project, target_folder, target_root, today)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"mem: {move.scrub(str(exc), project, target_root, start=project)}", file=sys.stderr)
+        return 2
+    register_project(project)
+    print(f"m:{handle}\tmoved to {move.relative_path(target_root, project)}")
+    common.log_usage(common._optional_store(args), {"cmd": "move", "scope": "project"})
+    return 0
+
+
+def _restore_text(
+    args: argparse.Namespace, found: list[records.Memory], today: datetime.date
+) -> list[str]:
+    """Restore one memory: the undo of a move when it carries `moved_to` or `moved_from`, else the logged text."""
+    m = found[0]
+    if m.moved_to is None and m.moved_from is None:
+        return _restore_memory_text(found, today)
+    project = records.project_root(Path.cwd(), os.environ)
+    if project is None:
+        raise ValueError(f"m:{m.handle} is not in a project")
+    try:
+        move.unmove(m, project, today, args)
+    except (ValueError, OSError) as exc:
+        raise ValueError(move.scrub(str(exc), project, start=project)) from None
+    return [f"m:{m.handle}\tmove undone: the source is active again, the copy is forgotten"]
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
@@ -1962,7 +2114,9 @@ def cmd_restore(args: argparse.Namespace) -> int:
         return _restore_synthesis(args)
     if (done := _restore_store_note(args)) is not None:
         return done
-    return _act(args, [args.handle], _restore_memory_text, "restore")
+    return _act(
+        args, [args.handle], lambda found, today: _restore_text(args, found, today), "restore"
+    )
 
 
 def _global_memory_exists(args: argparse.Namespace, handle: str) -> bool:
@@ -2033,7 +2187,7 @@ def _loaded(
         loaded = records.load_memories(folder, scope)
         for m in loaded:
             if m.error is not None:
-                print(f"mem: skipped {m.path}: {m.error}", file=sys.stderr)
+                print(f"mem: skipped {common.shown_path(m.path)}: {m.error}", file=sys.stderr)
         out.append((scope, folder, loaded))
     return out
 
@@ -2177,9 +2331,9 @@ def _rules_read_targets(
         hit = next(
             (m for m in pool if m.handle == name), None
         )  # project first: the order of the scopes
-        owner = None if name in mine else holders.get(name)
-        if owner is not None:
-            print(_parent_message(name, owner), file=sys.stderr)
+        held = None if name in mine else holders.get(name)
+        if held is not None:
+            print(_parent_message(name, *held), file=sys.stderr)
             return None
         if hit is None:
             print(f"mem: no live memory named {raw}", file=sys.stderr)

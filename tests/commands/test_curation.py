@@ -1477,3 +1477,58 @@ def test_summary_names_the_invocation_that_lists_the_counted_set(
         if " · cold, ended " in part or " · forgotten" in part
     }
     assert ended == expected
+
+
+def _moved_copy(project, handle="mv", **extra):
+    fields = f"moved_from: ../other/m:{handle}\nmoved_on: '{days_ago(2)}'\n"
+    return put(
+        project, handle, "Cache keys need explicit versions", extra=fields + extra.get("tail", "")
+    )
+
+
+def _moved_lines(capsys):
+    return [
+        line for line in run(capsys, "curate", "--project")[1].splitlines() if "moved from" in line
+    ]
+
+
+def test_moved_copy_is_listed_until_confirmed(project, capsys):
+    _moved_copy(project)
+    expected = f"  m:mv  moved from ../other, not reviewed since {days_ago(2)}  Cache keys need explicit versions"
+    assert _moved_lines(capsys) == [expected]
+    assert curate._decisions(_load(project), TODAY).keys() == {"moved:mv": "moved, not reviewed"}
+    assert run(capsys, "confirm", "m:mv")[0] == 0
+    assert _moved_lines(capsys) == []
+
+
+@pytest.mark.parametrize("action", [("supersede", "m:mv", "m:new"), ("forget", "m:mv")])
+def test_moved_copy_is_not_listed_once_superseded_or_forgotten(project, capsys, action):
+    _moved_copy(project)
+    put(project, "new", "Cache keys need explicit versions, reworded")
+    assert run(capsys, *action)[0] == 0
+    assert _moved_lines(capsys) == []
+
+
+def test_moved_copy_forgotten_by_an_undo_is_not_listed(project, capsys):
+    _moved_copy(
+        project,
+        tail="status: forgotten\nsuperseded_by: m:mv\nmoved_to: ../other/m:mv\n",
+    )
+    assert _moved_lines(capsys) == []
+
+
+def test_moved_unconfirmed_copy_is_listed_only_as_unconfirmed(project, capsys):
+    _moved_copy(project, tail="origin: transcript\nweight: medium\nsources:\n- session a\n")
+    assert not curate._decisions(_load(project), TODAY).moved
+
+
+def test_moved_source_is_never_listed(project, capsys):
+    put(
+        project,
+        "src",
+        "Cache keys need explicit versions",
+        status="superseded",
+        extra=f"superseded_by: m:src\nmoved_to: ../other/m:src\nmoved_on: '{days_ago(2)}'\n",
+    )
+    assert _moved_lines(capsys) == []
+    assert not curate._decisions(_load(project), TODAY).moved

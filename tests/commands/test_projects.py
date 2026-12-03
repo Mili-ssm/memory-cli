@@ -105,8 +105,8 @@ def test_projects_list_add_remove(tmp_path, monkeypatch, two, capsys):
     code, out, _ = run(capsys, "projects", "list")
     assert code == 0
     assert out.splitlines() == [
-        f"alpha\t1 memories\t{alpha.resolve()}",
-        f"beta\t1 memories\t{beta.resolve()}",
+        f"alpha\t1 memory\t{alpha.resolve()}",
+        f"beta\t1 memory\t{beta.resolve()}",
     ]
     gamma = tmp_path / "gamma"
     gamma.mkdir()

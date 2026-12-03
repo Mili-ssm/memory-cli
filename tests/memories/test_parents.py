@@ -184,6 +184,34 @@ def test_unreadable_project_file_fails_closed(home, env):
     assert len(result.messages) == 1
 
 
+def _walled_in(home, env, make):
+    memory(repo(home / "outer"))
+    inner = memory(repo(home / "outer" / "inner"))
+    make(inner / ".memory" / "workspace.toml")
+    result = parents.find_parents(inner, env)
+    assert result.paths == ()
+    assert len(result.messages) == 1
+    assert "workspace.toml" in result.messages[0]
+
+
+def test_a_project_file_that_is_a_symlink_is_never_read(home, env, tmp_path):
+    target = tmp_path / "real.toml"
+    target.write_text("parents = true\n", encoding="utf-8")
+    _walled_in(home, env, lambda path: path.symlink_to(target))
+
+
+def test_a_project_file_that_is_a_device_is_never_read(home, env):
+    _walled_in(home, env, lambda path: path.symlink_to("/dev/zero"))
+
+
+def test_an_oversized_project_file_is_not_read(home, env):
+    _walled_in(
+        home,
+        env,
+        lambda path: path.write_text("parents = true\n" + "#" * 5000, encoding="utf-8"),
+    )
+
+
 def test_broken_ancestor_file_is_included_ends_the_walk_and_is_reported(home, env):
     memory(home / "top")
     middle = memory(home / "top" / "mid", "parents = 3\n")
@@ -258,3 +286,16 @@ def test_a_git_timeout_fails_closed(home, env, monkeypatch):
 
     monkeypatch.setattr(locations.subprocess, "run", hang)
     assert found(inner, env) == []
+
+
+def test_an_unreachable_link_is_skipped_with_a_message_not_raised(home, env, tmp_path):
+    memory(repo(home / "outer"))
+    inner = repo(home / "outer" / "inner")
+    store = tmp_path / "store"
+    (store / "projects").mkdir(parents=True)
+    linked_env = {**env, "MEM_STORE": str(store), "MEM_DATA": str(tmp_path / "data")}
+    locations.set_registry_link(linked_env, inner, "ghost")
+    locations.forget_resolution()
+    result = parents.find_parents(inner, linked_env)
+    assert result.paths == ()
+    assert len(result.messages) == 1 and "ghost" in result.messages[0]
