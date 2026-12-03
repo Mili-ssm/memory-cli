@@ -21,7 +21,7 @@ import yaml
 from memory_cli.commands import common, parser_args, projects
 from memory_cli.core import safe_io
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import journal, locations, model, records, rules
+from memory_cli.memories import journal, locations, model, move, records, rules
 from memory_cli.memories.children import find_children, load_child_memories
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
@@ -166,6 +166,20 @@ def parser_add_memory_marks(sub: Any) -> None:
     parser_args.memory_command(
         sub, "forget", "mark a memory forgotten", "handle", because=True
     ).set_defaults(func=cmd_forget)
+
+
+def parser_add_move(sub: Any) -> None:
+    move_parser = sub.add_parser(
+        "move", help="move a project memory to the parent project or a child project"
+    )
+    move_parser.add_argument("handle", metavar="m:HANDLE")
+    move_parser.add_argument(
+        "--to",
+        required=True,
+        metavar="parent|CHILD_PATH",
+        help="the nearest parent project, or a registered child project by its path from here",
+    )
+    move_parser.set_defaults(func=cmd_move)
 
 
 def register_project(project: Path | None) -> None:
@@ -869,7 +883,22 @@ def _memory_of(args: argparse.Namespace, handles: Sequence[str]) -> list[records
     found = _memory_pick(loaded, order, handles)
     if found is None or _memory_refused(found, common._optional_store(args)):
         return None
+    if getattr(args, "command", None) != "restore" and _moved_refused(found):
+        return None
     return found
+
+
+def _moved_refused(found: Sequence[records.Memory]) -> bool:
+    """True, after a message on stderr, when a record is the dead source of a `mem move`: a write there would change
+    a record nobody reads, so the message names the live one."""
+    for m in found:
+        if m.moved_to is not None:
+            print(
+                f"mem: m:{m.handle} moved to {move.moved_project(m.moved_to)}: run it there",
+                file=sys.stderr,
+            )
+            return True
+    return False
 
 
 def _with_note(body: str, heading: str, text: str) -> str:
@@ -2023,6 +2052,32 @@ def _restore_memory_text(found: list[records.Memory], today: datetime.date) -> l
         )
     records.restore(m, entry)
     return [f"m:{m.handle}\trestored to before {entry.get('action')} of {str(entry.get('t'))[:10]}"]
+
+
+def cmd_move(args: argparse.Namespace) -> int:
+    """`mem move m:<h> --to parent|<child path>`: copy the project memory to the target, mark this one as moved."""
+    handle = args.handle.removeprefix("m:")
+    project = records.project_root(Path.cwd(), os.environ)
+    source = _memory_scopes(args)["project"].get(handle) if project else None
+    if project is None or source is None:
+        print(f"mem: no memory named m:{handle} in this project", file=sys.stderr)
+        return 2
+    if _memory_refused([source], common._optional_store(args)) or _moved_refused([source]):
+        return 2
+    if source.superseded_by is not None:
+        print(f"mem: m:{handle} is superseded: only a live memory moves", file=sys.stderr)
+        return 2
+    today = datetime.date.today()
+    try:
+        target_root, target_folder = move.resolve_target(args, project, args.to)
+        move.move_memory(source, project, target_folder, target_root, today)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"mem: {exc}", file=sys.stderr)
+        return 2
+    register_project(project)
+    print(f"m:{handle}\tmoved to {move.relative_path(target_root, project)}")
+    common.log_usage(common._optional_store(args), {"cmd": "move", "scope": "project"})
+    return 0
 
 
 def cmd_restore(args: argparse.Namespace) -> int:

@@ -98,6 +98,11 @@ class Memory:
     valid_until_set: str | None = (
         None  # "manual": valid_until (or its absence) was chosen by hand; no automatic rule overwrites it
     )
+    moved_to: str | None = (
+        None  # `<project path>/m:<handle>`: this record moved to a parent or child project
+    )
+    moved_from: str | None = None  # the same form: this record is the copy a `mem move` made
+    moved_on: datetime.date | None = None  # the day of that move
 
 
 class FieldTypeError(ValueError):

@@ -130,6 +130,7 @@ _LENIENT_DATES = (
     "reword_failed",
     "owner_confirmed",
     "released",
+    "moved_on",
 )
 
 
@@ -158,6 +159,11 @@ def _choice(meta: dict, key: str, allowed: Sequence[str]) -> str | None:
     return value if value in allowed else None
 
 
+def _moved(meta: dict, key: str) -> str | None:
+    value = meta.get(key)
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _text_fields(meta: dict) -> dict:
     """The optional text fields; a bad value reads as absent."""
     superseded_by = meta.get("superseded_by")
@@ -172,6 +178,8 @@ def _text_fields(meta: dict) -> dict:
         "triage": triage,
         "triage_reason": reason if triage == "pending" and valid_triage_reason(reason) else None,
         "topic": meta.get("topic") if valid_topic(meta.get("topic")) else None,
+        "moved_to": _moved(meta, "moved_to"),
+        "moved_from": _moved(meta, "moved_from"),
     }
 
 

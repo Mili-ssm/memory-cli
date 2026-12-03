@@ -68,6 +68,7 @@ _NO_STORE_NEEDED = (
     "promote",
     "distinct",
     "restore",
+    "move",
     "triage",
     "memory",
     "memories",
@@ -92,15 +93,6 @@ def store_source(cli_root: str | None, env: Mapping[str, str]) -> config.StoreSo
 
 
 DETAILS = ("paths", "titles", "facts", "snippet", "summary")
-
-
-# --- rename --------------------------------------------------------------------
-
-
-# --- unify ---------------------------------------------------------------------
-
-
-# --- fetch-sources, import -----------------------------------------------------
 
 
 # --- CLI ---------------------------------------------------------------------
@@ -871,6 +863,7 @@ def build_parser() -> argparse.ArgumentParser:
         memory.parser_add_remember,
         _parser_add_hooks,
         memory.parser_add_memory_marks,
+        memory.parser_add_move,
         _parser_add_triage,
         _parser_add_memory_pairs,
         _parser_add_memories,

@@ -1,0 +1,151 @@
+"""Move one project memory to its parent or a child project (`mem move`): copy, then mark the source.
+
+The target gets the source file's exact bytes under the same handle, so every key survives, unknown ones included;
+the source stays as a superseded record that names where it went. The copy comes first: a crash between the two
+steps leaves the memory in both places, and running the move again only marks the source. No file is deleted."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+from memory_cli.core import safe_io
+from memory_cli.memories import journal, locations, project_links
+from memory_cli.memories.children import find_children
+from memory_cli.memories.model import MAX_FILE_BYTES, PROJECT_DIR
+from memory_cli.memories.parents import find_parents
+from memory_cli.memories.parse import _parse
+from memory_cli.memories.write import update
+
+if TYPE_CHECKING:
+    import argparse
+    import datetime
+
+    from memory_cli.memories.model import Memory
+
+PARENT = "parent"
+
+
+def relative_path(of: Path, start: Path) -> str:
+    """The path of project `of` from project `start`, in POSIX form: what the frontmatter and messages carry."""
+    return PurePosixPath(Path(os.path.relpath(of, start)).as_posix()).as_posix()
+
+
+def reference(root_of_target: Path, root_of_file: Path, handle: str) -> str:
+    """`<project path>/m:<handle>`: where `handle` lives, seen from the project that holds the file."""
+    return f"{relative_path(root_of_target, root_of_file)}/m:{handle}"
+
+
+def moved_project(reference_text: str) -> str:
+    """The project path part of a `moved_to` / `moved_from` value."""
+    return reference_text.rpartition("/")[0]
+
+
+def _linked(args: argparse.Namespace, folder: Path) -> bool:
+    store = _store(args)
+    return store is not None and folder.parent == store / project_links.PROJECTS_DIR
+
+
+def _store(args: argparse.Namespace) -> Path | None:
+    """The store the command runs with, as `commands.common._optional_store` says."""
+    return args.root if isinstance(args.root, Path) and args.root.is_dir() else None
+
+
+def _refuse_symlinks(args: argparse.Namespace, root: Path, folder: Path) -> None:
+    if _linked(args, folder):
+        safe_io.refuse_symlink_chain(folder.parent, folder)
+    elif folder.parent == root and folder.name == PROJECT_DIR:
+        safe_io.refuse_symlink_chain(root, folder)
+    else:
+        raise ValueError("its memory folder is not a folder this command may write")
+
+
+def side_folder(args: argparse.Namespace, root: Path) -> Path:
+    """The memory folder of a project, refused when it is not a plain folder of that project (local `.memory/`
+    with no symlink in its path) or `<store>/projects/<slug>` (a linked folder that is no symlink)."""
+    folder = locations.memory_folder(root, os.environ, _store(args))
+    try:
+        _refuse_symlinks(args, root, folder)
+    except safe_io.UnsafePathError:
+        raise ValueError("its memory folder or a folder above it is a symlink") from None
+    if not folder.is_dir():
+        raise ValueError("it has no memory folder")
+    return folder
+
+
+def _target_root(args: argparse.Namespace, here_root: Path, to: str) -> Path:
+    if to == PARENT:
+        parents = find_parents(here_root, os.environ).paths
+        if not parents:
+            raise ValueError("no parent project with a memory folder: nothing to move to")
+        return parents[0]
+    wanted = (here_root / to).resolve()
+    children = find_children(here_root, os.environ)
+    child = next((c for c in children if c.path == wanted or c.name == to), None)
+    if child is None:
+        raise ValueError(
+            f"{to} is not the parent or a registered child project of this project: "
+            "mem projects children lists them"
+        )
+    if child.folder is None:
+        raise ValueError(f"the child {child.name} is unreachable: {child.problem}")
+    return child.path
+
+
+def resolve_target(args: argparse.Namespace, here_root: Path, to: str) -> tuple[Path, Path]:
+    """The target project root and its memory folder for `--to parent|<child path>`. ValueError, with a message
+    that prints no home path, when the target is outside the parent and child set, is the project itself, sits
+    behind a symlink, or when a linked project would move into a local folder (the copy would not reach the
+    other machines while the superseded source does)."""
+    root = _target_root(args, here_root, to)
+    if root == here_root:
+        raise ValueError("the target is this project")
+    try:
+        target = side_folder(args, root)
+    except ValueError as exc:
+        raise ValueError(f"cannot move to {relative_path(root, here_root)}: {exc}") from None
+    source = locations.memory_folder(here_root, os.environ, _store(args))
+    if _linked(args, source) and not _linked(args, target):
+        raise ValueError(
+            "this project's memories are linked in the store and the target's are local: the copy "
+            "would not reach the other machines"
+        )
+    return root, target
+
+
+def move_memory(
+    source: Memory,
+    source_root: Path,
+    target_folder: Path,
+    target_root: Path,
+    today: datetime.date,
+) -> Memory:
+    """Copy `source` into `target_folder` and mark the source as moved; the copy. A copy that an earlier,
+    interrupted run left (its `moved_from` names this source) is not written again, only the source is marked.
+    ValueError when another memory holds the handle at the target; nothing is written then."""
+    handle = source.handle
+    path = target_folder / f"{handle}.md"
+    came_from = reference(source_root, target_root, handle)
+    if os.path.lexists(path):
+        copy = _parse(path, "project")
+        if copy.moved_from != came_from:
+            raise ValueError(
+                f"m:{handle} already exists in {relative_path(target_root, source_root)}: "
+                "not overwritten"
+            )
+    else:
+        data = safe_io.read_bounded(source.path, MAX_FILE_BYTES)
+        with path.open("xb") as out:
+            out.write(data)
+        copy = update(_parse(path, "project"), today, moved_from=came_from, moved_on=today)
+    journal.log_before(source, "move")
+    update(
+        source,
+        today,
+        status="superseded",
+        superseded_by=f"m:{handle}",
+        moved_to=reference(target_root, source_root, handle),
+        moved_on=today,
+    )
+    return copy

@@ -8,6 +8,7 @@
 `matching`: term matching, containment, related records, duplicate and refuting pairs
 `merge3`: three-way merge of one memory file (text in, text out; None for a conflict)
 `model`: the `Memory` record, its vocabularies, one-line checks, `short_problems`
+`move`: `mem move`: copies a project memory to its parent or a child project and marks the source as moved
 `parents`: the folders above a project that hold a `.memory/`, nearest first (resolution only)
 `parse`: a Markdown file with YAML frontmatter becomes a `Memory`
 `project_file`: `mem-project.yaml`, its name and the bounded read of a file that comes from a repository

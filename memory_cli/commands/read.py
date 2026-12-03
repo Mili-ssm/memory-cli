@@ -540,12 +540,14 @@ def _memory_source_lines(m: records.Memory) -> list[str]:
 
 
 def _memory_tail_lines(m: records.Memory) -> list[str]:
-    """The optional fields after the versions: what shortened it, why triage held it, its topic and load."""
+    """The optional fields after the versions: what shortened it, why triage held it, its topic and load, and where a `mem move` took it or brought it from."""
     fields = (
         ("short_by", m.short_by),
         ("held at triage", m.triage_reason),
         ("topic", m.topic),
         ("load", m.load),
+        ("moved to", m.moved_to),
+        ("moved from", m.moved_from),
     )
     return [f"{label}: {value}" for label, value in fields if value]
 

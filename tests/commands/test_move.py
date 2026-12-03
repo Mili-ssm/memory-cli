@@ -1,0 +1,207 @@
+"""`mem move m:<h> --to parent|<child path>`: copy to the target, mark the source; every refusal writes nothing."""
+
+import datetime
+import os
+
+import pytest
+from children_world import World
+from memory_cli import mem
+from memory_cli.commands import memory as commands
+from memory_cli.memories import move, parse
+
+RC_REFUSED = 2
+HANDLE = "kiln-keys"
+SOURCE_TEXT = (
+    "---\nkind: lesson\nclaim: Kiln keys need rotation.\ncreated: 2026-11-01\nobserved: 3\n"
+    "status: active\ncustom_key: kept\ndistinct_from:\n- m:other\npromote: no\n---\nBody line.\n"
+)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    w.activate(monkeypatch)
+    return w
+
+
+def place(folder, text=SOURCE_TEXT, handle=HANDLE):
+    (folder / f"{handle}.md").write_text(text, encoding="utf-8")
+    return folder / f"{handle}.md"
+
+
+def run(capsys, *argv):
+    code = mem.main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def meta_body(path):
+    return parse._split(path.read_text(encoding="utf-8"))
+
+
+def tree(*folders):
+    return {str(p): p.read_bytes() for f in folders for p in sorted(f.rglob("*")) if p.is_file()}
+
+
+def at(monkeypatch, project):
+    monkeypatch.setenv("MEM_PROJECT", str(project))
+    monkeypatch.chdir(project)
+
+
+@pytest.mark.parametrize("route", [("ws", "app", "app"), ("app", "parent", "ws")])
+def test_a_move_copies_every_key_and_marks_the_source(world, monkeypatch, capsys, route):
+    start, to, target = route
+    folders = {"ws": world.ws, "app": world.app}
+    at(monkeypatch, folders[start])
+    source = place(folders[start] / ".memory")
+    before_meta, before_body = meta_body(source)
+    code, out, _ = run(capsys, "move", f"m:{HANDLE}", "--to", to)
+    assert code == 0
+    assert out.startswith(f"m:{HANDLE}\tmoved to ")
+    copy_meta, copy_body = meta_body(folders[target] / ".memory" / f"{HANDLE}.md")
+    added = {"moved_from", "moved_on"}
+    assert {k: v for k, v in copy_meta.items() if k not in added} == before_meta
+    assert list(copy_meta)[: len(before_meta)] == list(before_meta)
+    assert copy_body == before_body
+    assert (
+        copy_meta["moved_from"] == f"{os.path.relpath(folders[start], folders[target])}/m:{HANDLE}"
+    )
+    assert copy_meta["moved_on"] == datetime.date.today().isoformat()
+    meta, _ = meta_body(source)
+    assert meta["status"] == "superseded" and meta["superseded_by"] == f"m:{HANDLE}"
+    assert meta["moved_to"] == f"{os.path.relpath(folders[target], folders[start])}/m:{HANDLE}"
+    assert {
+        k: v for k, v in meta.items() if k not in {*added, "moved_to", "status", "superseded_by"}
+    } == {k: v for k, v in before_meta.items() if k != "status"}
+    assert (folders[start] / ".memory" / ".curation-log").read_text(encoding="utf-8").count(
+        '"action": "move"'
+    ) == 1
+
+
+def test_a_taken_name_is_refused_and_nothing_is_written(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    place(world.app / ".memory", SOURCE_TEXT.replace("Kiln keys", "Other keys"))
+    before = tree(world.ws / ".memory", world.app / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and f"m:{HANDLE} already exists in app" in err
+    assert tree(world.ws / ".memory", world.app / ".memory") == before
+
+
+@pytest.mark.parametrize("to", ["nowhere", "../elsewhere", "svc/.."])
+def test_a_target_outside_the_parent_and_child_set_is_refused(world, monkeypatch, capsys, to):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory")
+    before = tree(world.ws, world.store)
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", to)
+    assert code == RC_REFUSED and "not the parent or a registered child" in err
+    assert str(world.home) not in err
+    assert tree(world.ws, world.store) == before
+
+
+def test_a_sibling_is_not_a_child(world, monkeypatch, capsys):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "../svc")
+    assert code == RC_REFUSED and "not the parent or a registered child" in err
+
+
+def test_a_target_folder_that_is_a_symlink_is_refused(world, monkeypatch, capsys, tmp_path):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    real = tmp_path / "elsewhere"
+    (world.app / ".memory").rename(real)
+    (world.app / ".memory").symlink_to(real)
+    before = tree(real, world.ws / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and "symlink" in err
+    assert tree(real, world.ws / ".memory") == before
+
+
+def test_a_linked_project_does_not_move_into_a_local_folder(world, monkeypatch, capsys):
+    at(monkeypatch, world.svc)
+    place(world.store / "projects" / "svc")
+    before = tree(world.store, world.ws / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "parent")
+    assert code == RC_REFUSED and "linked in the store" in err
+    assert tree(world.store, world.ws / ".memory") == before
+
+
+def test_a_local_project_moves_into_a_linked_one(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "svc")
+    assert code == 0, err
+    copy, _ = meta_body(world.store / "projects" / "svc" / f"{HANDLE}.md")
+    assert copy["moved_from"] == f"../m:{HANDLE}" and copy["custom_key"] == "kept"
+
+
+def test_a_crash_between_copy_and_mark_is_finished_by_running_it_again(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    source = place(world.ws / ".memory")
+    real = move.update
+
+    def failing(memory, today, **changes):
+        if memory.path == source:
+            raise OSError("disk went away")
+        return real(memory, today, **changes)
+
+    monkeypatch.setattr(move, "update", failing)
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "app")[0] == RC_REFUSED
+    assert meta_body(source)[0]["status"] == "active"
+    monkeypatch.setattr(move, "update", real)
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == 0, err
+    assert sorted(p.name for p in (world.app / ".memory").glob(f"{HANDLE}*")) == [f"{HANDLE}.md"]
+    assert meta_body(source)[0]["status"] == "superseded"
+
+
+def test_a_moved_source_is_not_moved_again(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "app")[0] == 0
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and f"m:{HANDLE} moved to app" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["confirm"],
+        ["refute"],
+        ["forget"],
+        ["observe"],
+        ["distinct", "m:other"],
+        ["supersede", "m:other"],
+    ],
+)
+def test_a_write_to_a_moved_source_names_the_live_place(world, monkeypatch, capsys, argv):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory")
+    place(world.app / ".memory", SOURCE_TEXT.replace("Kiln", "Glaze"), "other")
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    verb, *rest = argv
+    code, _, err = run(capsys, verb, f"m:{HANDLE}", *rest)
+    assert code == RC_REFUSED
+    assert f"mem: m:{HANDLE} moved to ..: run it there" in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_show_prints_where_the_memory_went_and_where_it_came_from(world, monkeypatch, capsys):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory")
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    assert f"moved to: ../m:{HANDLE}" in run(capsys, "show", f"m:{HANDLE}")[1]
+    at(monkeypatch, world.ws)
+    assert f"moved from: app/m:{HANDLE}" in run(capsys, "show", f"m:{HANDLE}")[1]
+
+
+def test_the_parent_lookups_run_once_per_move(world, monkeypatch, capsys):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory")
+    calls = []
+    real = move.find_parents
+    monkeypatch.setattr(move, "find_parents", lambda *a: calls.append(1) or real(*a))
+    run(capsys, "move", f"m:{HANDLE}", "--to", "parent")
+    assert len(calls) == 1 and commands.move is move
