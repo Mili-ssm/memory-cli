@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
@@ -12,11 +13,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
+from memory_cli.memories import project_links
 from memory_cli.memories.model import GLOBAL_DIR, PROJECT_DIR, PROJECT_KEY_LEN
 from memory_cli.memories.terms import store_is_writable
 
 if TYPE_CHECKING:
-    import datetime
     from collections.abc import Mapping, Sequence
 
     from memory_cli.memories.model import Memory
@@ -142,6 +143,7 @@ def register_project(
     data: Path | None, project: Path, today: datetime.date, name: str | None = None
 ) -> str | None:
     """Register `project` (or refresh its `seen` date) in the data folder; its name, None without a data folder.
+    Keys the entry holds besides `path` and `seen` (a `link`) stay.
 
     The name is the folder's name, with -2, -3 ... when another path holds it; an explicit `name` held by another
     path is a ValueError. The file is replaced whole, so a failure leaves the old one."""
@@ -153,7 +155,7 @@ def register_project(
     name = _registry_name(reg, project, held, name)
     if held is not None and held != name:
         del reg[held]
-    reg[name] = {"path": path, "seen": today.isoformat()}
+    reg[name] = {**reg.get(held or "", {}), "path": path, "seen": today.isoformat()}
     data.mkdir(parents=True, exist_ok=True)
     _write_registry(data, reg)
     return name
@@ -285,3 +287,196 @@ def ensure_excluded(project: Path) -> bool:
 def default_store(env: Mapping[str, str]) -> Path | None:
     """The store used when none is named: the path only, `mem init` creates it (see `config.default_store`)."""
     return config.default_store_path(env)
+
+
+class LinkUnreachableError(RuntimeError):
+    """The machine says a project is linked and its folder in the store cannot be reached: the caller refuses
+    instead of writing a second, local `.memory/`."""
+
+
+GIT_TIMEOUT = 2.0
+_RESOLUTION_ENV = (
+    "MEM_SANDBOX",
+    "MEM_PROJECT_ID",
+    "MEM_STORE",
+    "MEM_DATA",
+    "XDG_STATE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CONFIG_HOME",
+    "HOME",
+)
+_resolved: dict[tuple, Path] = {}
+
+
+def forget_resolution() -> None:
+    """Drop the per-process answers of `memory_folder`."""
+    _resolved.clear()
+
+
+def remotes_of(project: Path) -> tuple[str, ...]:
+    """The normalized remotes of the repository at `project`, `origin` first, then the others by name; empty without
+    a remote, on a git failure or a timeout. Only the configuration is read (a linked worktree shares it); git's
+    output other than the URLs is dropped, because stderr can hold a credential."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(project), "config", "--get-regexp", r"^remote\..*\.url$"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ()
+    if out.returncode != 0:
+        return ()
+    found: dict[str, list[str]] = {}
+    for line in out.stdout.splitlines():
+        key, _, url = line.partition(" ")
+        name = key.removeprefix("remote.").removesuffix(".url")
+        norm = project_links.normalize_remote(url)
+        if norm is not None:
+            found.setdefault(name, []).append(norm)
+    names = sorted(found, key=lambda n: (n != "origin", n))
+    return tuple(dict.fromkeys(r for n in names for r in found[n]))
+
+
+def _data_dir(env: Mapping[str, str]) -> Path | None:
+    if env.get("MEM_DATA"):
+        return Path(env["MEM_DATA"])
+    if env.get("XDG_STATE_HOME"):
+        return Path(env["XDG_STATE_HOME"]) / "agent-memory"
+    return Path(env["HOME"]) / ".local" / "state" / "agent-memory" if env.get("HOME") else None
+
+
+def _store_links(store: Path | None) -> tuple[list[project_links.Link], list[str]] | None:
+    """The links of the store; None when the store is not a folder."""
+    if store is None or not store.is_dir():
+        return None
+    return project_links.read_links(store)
+
+
+def _write_flag(data: Path, project: Path, slug: str | None) -> None:
+    reg = read_registry(data)
+    path = str(project.resolve())
+    held = next((n for n, v in reg.items() if v["path"] == path), None)
+    if held is None and slug is not None:
+        held = register_project(data, project, datetime.date.today())
+        reg = read_registry(data)
+    if held is None or reg[held].get("link") == slug:
+        return
+    if slug is None:
+        del reg[held]["link"]
+    else:
+        reg[held]["link"] = slug
+    _write_registry(data, reg)
+
+
+def _set_registry_link(env: Mapping[str, str], project: Path, slug: str | None) -> None:
+    """Record (or, with None, remove) `link` on the project's registry entry; best effort: a registry that
+    cannot be written leaves the resolution as it is."""
+    data = _data_dir(env)
+    if data is None:
+        return
+    try:
+        _write_flag(data, project, slug)
+    except (OSError, ValueError):
+        return
+
+
+def _flagged(env: Mapping[str, str], project: Path) -> str | None:
+    """The slug the registry records for this path; None when it records none or cannot be read."""
+    try:
+        reg = read_registry(_data_dir(env))
+    except ValueError:
+        return None
+    path = str(project.resolve())
+    entry = next((v for v in reg.values() if v["path"] == path), None)
+    slug = entry.get("link") if entry else None
+    return slug if isinstance(slug, str) and slug else None
+
+
+def _named(
+    slug: str,
+    store: Path | None,
+    found: tuple[list[project_links.Link], list[str]] | None,
+    why: str,
+) -> project_links.Link:
+    if found is None:
+        raise LinkUnreachableError(
+            f"this project is linked to {slug} ({why}) but the store {store} cannot be found"
+        )
+    link = next((x for x in found[0] if x.slug == slug), None)
+    if link is None:
+        detail = f" ({'; '.join(found[1])})" if found[1] else ""
+        raise LinkUnreachableError(
+            f"this project is linked to {slug} ({why}) but the store {store} holds no folder for it{detail}"
+        )
+    return link
+
+
+def _live(link: project_links.Link) -> project_links.Link | None:
+    return None if link.unlinked is not None else link
+
+
+def _declared(
+    env: Mapping[str, str],
+    project: Path,
+    store: Path | None,
+    found: tuple[list[project_links.Link], list[str]] | None,
+) -> tuple[bool, project_links.Link | None]:
+    """(whether MEM_PROJECT_ID or the registry names a link, that link unless it is unlinked)."""
+    wanted = env.get("MEM_PROJECT_ID")
+    if wanted:
+        link = _named(wanted, store, found, "MEM_PROJECT_ID")
+        remotes = remotes_of(project)
+        if not remotes or set(remotes) & set(link.remotes):
+            return True, _live(link)
+    flagged = _flagged(env, project)
+    if not flagged:
+        return False, None
+    link = _named(flagged, store, found, "the registry")
+    if link.unlinked is not None:
+        _set_registry_link(env, project, None)
+    return True, _live(link)
+
+
+def _by_remote(
+    env: Mapping[str, str], project: Path, links: Sequence[project_links.Link]
+) -> project_links.Link | None:
+    for remote in remotes_of(project):
+        link = project_links.find_by_remote(links, remote)
+        if link is not None:
+            _set_registry_link(env, project, None if link.unlinked is not None else link.slug)
+            return _live(link)
+    return None
+
+
+def linked(
+    project: Path, env: Mapping[str, str], store: Path | None = None
+) -> project_links.Link | None:
+    """The link `project` resolves to, or None for the local `.memory/`.
+
+    Order: `MEM_SANDBOX=1` (none); `MEM_PROJECT_ID` (when the repository has no remote or shares one with the
+    link); the registry's `link:` for the path; the repository's remotes against the store's links. A named slug
+    whose folder cannot be reached raises `LinkUnreachableError`. Nothing in the repository is read."""
+    if env.get("MEM_SANDBOX") == "1":
+        return None
+    store = store if store is not None else config.resolve_store(None, env)
+    found = _store_links(store)
+    decided, link = _declared(env, project, store, found)
+    if decided:
+        return link
+    return None if found is None else _by_remote(env, project, found[0])
+
+
+def memory_folder(project: Path, env: Mapping[str, str], store: Path | None = None) -> Path:
+    """The folder that holds the project's memories: the linked store folder, else `project/.memory`. Answers are
+    kept for the process (`forget_resolution` clears them); `LinkUnreachableError` says why a linked project's
+    folder cannot be reached and is never turned into `.memory/`."""
+    store = store if store is not None else config.resolve_store(None, env)
+    key = (project, store, tuple(env.get(k) for k in _RESOLUTION_ENV))
+    if key not in _resolved:
+        link = linked(project, env, store)
+        _resolved[key] = link.folder if link is not None else project_dir(project)
+    return _resolved[key]
