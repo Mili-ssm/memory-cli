@@ -31,3 +31,11 @@ def list_store(env: dict[str, str] | os._Environ[str], *lines: str) -> None:
     path = Path(env["XDG_CONFIG_HOME"]) / "agent-memory" / "push"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def clone(remote: Path, to: Path) -> Path:
+    """A second working copy of `remote` with a local identity, as `store_history.commit.init` gives a store."""
+    REAL_RUN(["git", "clone", "-q", str(remote), str(to)], check=True, capture_output=True)
+    git(to, "config", "user.name", "mem")
+    git(to, "config", "user.email", "mem@localhost")
+    return to

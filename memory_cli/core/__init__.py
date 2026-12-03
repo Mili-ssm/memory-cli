@@ -2,6 +2,7 @@
 
 `auto_state`: `mem-auto` state, run lock, failure line
 `config`: store resolution for every entry point
+`conflict_markers`: spotting the lines a failed merge leaves in a file
 `headless`: spec and runner of `claude -p` sessions
 `protocol`: the protocol revisions a host plugin may require (`MEM_REQUIRE_PROTOCOL`) and the check that refuses an unsupported one
 `resources`: package data, the plugin folder when there is one, and the command that starts a child entry point
@@ -10,8 +11,9 @@
 `file_journal`: private rollback journals for file operations
 `jobs`: generic job pieces: status and lock files, run lock, private JSON
 `safe_io`: writes into memory folders that never follow a symlink
-`store_git`: a store that is a git repository: commits at curation points
 `yaml_load`: the engine's YAML parser and plain `safe_load`
+
+The `store_history/` package holds a store that is a git repository: commits at curation points, sync with a remote.
 
 Imports stdlib and `core` only.
 """

@@ -8,7 +8,10 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.core import auto_state, jobs, store_git
+from memory_cli.core import auto_state, jobs
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import git_run
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.notes import check as check_rules
 from support.push import add_remote, list_store
 from support.store import FULL_TAIL, NOTE
@@ -54,7 +57,7 @@ def store(tmp_path, monkeypatch, capsys):
 
 @pytest.fixture
 def repo(store):
-    store_git.init(store)
+    history_commit.init(store)
     return store
 
 
@@ -67,7 +70,7 @@ HANDLE = "m:retries-need-idempotency-keys"
 
 def test_init_writes_identity_ignores_and_commits_everything_present(store):
     (store / "memories" / "early.md").write_text("early\n", encoding="utf-8")
-    store_git.init(store)
+    history_commit.init(store)
     assert git(store, "config", "user.name").strip() == "mem"
     assert git(store, "config", "user.email").strip() == "mem@localhost"
     tracked = git(store, "ls-files").splitlines()
@@ -88,7 +91,7 @@ def test_the_ignore_rules_keep_local_files_out(repo):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x\n", encoding="utf-8")
     (repo / "knowledge" / "kept.md").write_text("kept\n", encoding="utf-8")
-    store_git.commit_if_changed(repo, "mem test")
+    history_commit.commit_if_changed(repo, "mem test")
     assert git(repo, "ls-files").splitlines().count("knowledge/kept.md") == 1
     tracked = git(repo, "ls-files")
     for name in (".curation-log", ".sources", "data/big.csv", ".tmp", "node_modules"):
@@ -96,22 +99,22 @@ def test_the_ignore_rules_keep_local_files_out(repo):
 
 
 def test_files_over_the_limit_are_not_staged(repo, monkeypatch):
-    monkeypatch.setattr(store_git, "MAX_FILE_BYTES", 100)
+    monkeypatch.setattr(history_commit, "MAX_FILE_BYTES", 100)
     (repo / "knowledge" / "huge.bin").write_bytes(b"x" * 500)
     (repo / "knowledge" / "small.md").write_text("small\n", encoding="utf-8")
-    assert store_git.commit_if_changed(repo, "mem test")
+    assert history_commit.commit_if_changed(repo, "mem test")
     tracked = git(repo, "ls-files")
     assert "small.md" in tracked and "huge.bin" not in tracked
 
 
 def test_nothing_changed_gives_none(repo):
-    assert store_git.commit_if_changed(repo, "mem noop") is None
+    assert history_commit.commit_if_changed(repo, "mem noop") is None
 
 
 def test_the_short_id_is_returned(repo):
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     assert (
-        store_git.commit_if_changed(repo, "mem a")
+        history_commit.commit_if_changed(repo, "mem a")
         == git(repo, "rev-parse", "--short", "HEAD").strip()
     )
 
@@ -122,26 +125,26 @@ def test_a_stale_index_lock_is_removed_and_a_fresh_one_is_not(repo):
     old = time.time() - 700
     os.utime(lock, (old, old))
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
-    assert store_git.commit_if_changed(repo, "mem a")
+    assert history_commit.commit_if_changed(repo, "mem a")
     assert not lock.exists()
     lock.write_text("", encoding="utf-8")  # fresh: another git may be running
     (repo / "knowledge" / "b.md").write_text("b\n", encoding="utf-8")
     reasons = []
-    assert store_git.commit_if_changed(repo, "mem b", report=reasons.append) is None
+    assert history_commit.commit_if_changed(repo, "mem b", report=reasons.append) is None
     assert reasons and lock.exists()
 
 
 def test_a_held_lock_is_waited_for(repo, monkeypatch):
-    fd = os.open(repo / ".git" / store_git.LOCK_NAME, os.O_RDWR | os.O_CREAT)
+    fd = os.open(repo / ".git" / history_commit.LOCK_NAME, os.O_RDWR | os.O_CREAT)
     fcntl.flock(fd, fcntl.LOCK_EX)
     threading.Timer(0.5, lambda: os.close(fd)).start()
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
-    assert store_git.commit_if_changed(repo, "mem a")
+    assert history_commit.commit_if_changed(repo, "mem a")
 
 
 def _commit_in_process(store, name):
     (Path(store) / "knowledge" / f"{name}.md").write_text(name + "\n", encoding="utf-8")
-    store_git.commit_if_changed(Path(store), f"mem {name}")
+    history_commit.commit_if_changed(Path(store), f"mem {name}")
 
 
 @pytest.mark.slow
@@ -159,15 +162,15 @@ def test_concurrent_commits_both_land(repo):
 
 
 def test_constants_match_mem():
-    assert store_git.LOCAL_DIRS == check_rules._LOCAL_DIRS
-    assert store_git.MAX_FILE_BYTES == check_rules.MAX_FILE_BYTES
+    assert history_commit.LOCAL_DIRS == check_rules._LOCAL_DIRS
+    assert history_commit.MAX_FILE_BYTES == check_rules.MAX_FILE_BYTES
 
 
 def test_an_oversized_ignored_file_does_not_break_the_commit(repo, monkeypatch):
-    monkeypatch.setattr(store_git, "MAX_FILE_BYTES", 100)
+    monkeypatch.setattr(history_commit, "MAX_FILE_BYTES", 100)
     (repo / "syntheses" / ".curation-log").write_bytes(b"x" * 500)
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
-    assert store_git.commit_if_changed(repo, "mem a")
+    assert history_commit.commit_if_changed(repo, "mem a")
     assert ".curation-log" not in git(repo, "ls-files")
 
 
@@ -215,7 +218,7 @@ def test_a_git_failure_is_reported_not_raised(repo, monkeypatch):
     )
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     reasons = []
-    assert store_git.commit_if_changed(repo, "mem a", report=reasons.append) is None
+    assert history_commit.commit_if_changed(repo, "mem a", report=reasons.append) is None
     assert reasons and "git" in reasons[0]
 
 
@@ -238,8 +241,8 @@ def test_every_call_disables_signing_and_hooks(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", spy)
     monkeypatch.setattr(subprocess, "Popen", spy_popen)
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
-    store_git.commit_if_changed(repo, "mem a")
-    assert store_git.push_if_ahead(repo) == store_git.PUSHED
+    history_commit.commit_if_changed(repo, "mem a")
+    assert history_sync.sync(repo) == history_sync.PUSHED
     assert any("push" in cmd for cmd in seen)
     for cmd in seen:
         assert "commit.gpgsign=false" in cmd and "core.hooksPath=" in cmd
@@ -251,7 +254,7 @@ def test_a_lock_of_five_minutes_is_not_removed(repo):
     old = time.time() - 300
     os.utime(lock, (old, old))
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
-    assert store_git.commit_if_changed(repo, "mem a", report=lambda r: None) is None
+    assert history_commit.commit_if_changed(repo, "mem a", report=lambda r: None) is None
     assert lock.exists()
 
 
@@ -263,7 +266,7 @@ def test_inherited_git_variables_do_not_redirect_the_commit(repo, tmp_path, monk
     monkeypatch.setenv("GIT_WORK_TREE", str(other))
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "wrong-index"))
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
-    assert store_git.commit_if_changed(repo, "mem a")
+    assert history_commit.commit_if_changed(repo, "mem a")
     monkeypatch.delenv("GIT_DIR")
     monkeypatch.delenv("GIT_WORK_TREE")
     monkeypatch.delenv("GIT_INDEX_FILE")
@@ -273,7 +276,7 @@ def test_inherited_git_variables_do_not_redirect_the_commit(repo, tmp_path, monk
 
 def test_init_keeps_an_existing_gitignore_and_appends_the_missing_lines(store):
     (store / ".gitignore").write_text("mine/\n.sources/", encoding="utf-8")
-    store_git.init(store)
+    history_commit.init(store)
     lines = (store / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert lines[:2] == ["mine/", ".sources/"]
     assert lines.count(".sources/") == 1
@@ -310,7 +313,7 @@ def test_history_init_makes_a_repository_and_prints_the_first_commit(store, caps
 def test_history_init_accepts_a_store_argument(store, tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("MEM_STORE")
     assert mem.main(["history", "init", str(store)]) == 0
-    assert store_git.is_repo(store)
+    assert git_run.is_repo(store)
 
 
 def test_history_init_refuses_a_repository_and_a_read_only_folder(repo, tmp_path, capsys):
@@ -326,7 +329,7 @@ def test_history_init_refuses_a_repository_and_a_read_only_folder(repo, tmp_path
 def test_history_lists_the_last_commits(repo, capsys):
     for name in ("a", "b", "c"):
         (repo / "knowledge" / f"{name}.md").write_text(name + "\n", encoding="utf-8")
-        store_git.commit_if_changed(repo, f"mem {name}")
+        history_commit.commit_if_changed(repo, f"mem {name}")
     capsys.readouterr()
     assert mem.main(["history", "-n", "2"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
@@ -379,10 +382,55 @@ def test_history_commit_hook_is_silent_and_exit_0_when_git_fails(repo, monkeypat
     assert '"hook": "session-end"' in hooks and '"failed": true' in hooks
 
 
-def test_history_commit_hook_commits_a_session_end_message(repo, capsys):
+@pytest.mark.parametrize(
+    ("point", "argv"), [("end", []), ("end", ["--point", "end"]), ("start", ["--point", "start"])]
+)
+def test_history_commit_hook_commits_a_session_message_of_the_point(repo, point, argv):
     (repo / "scratch-a.txt").write_text("a\n", encoding="utf-8")
+    assert mem.main(["history", "commit", "--hook", *argv]) == 0
+    assert commits(repo)[0].startswith(f"session {point} ")
+    assert commits(repo)[0].endswith(": 1 files")
+
+
+def hook_records(name):
+    log = Path(os.environ["MEM_DATA"]) / "hooks" / "log.jsonl"
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    return [row for row in rows if row.get("hook") == name]
+
+
+@pytest.mark.parametrize("extra", [["--detached"], []])
+def test_a_start_run_while_an_automatic_run_holds_the_lock_commits_nothing(
+    repo, monkeypatch, extra
+):
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    before = commits(repo)
+    fd = jobs.take_run_lock(auto_state.auto_dir(Path(os.environ["MEM_DATA"]), repo))
+    assert fd is not None
+    try:
+        assert mem.main(["history", "commit", "--hook", "--point", "start", *extra]) == 0
+    finally:
+        os.close(fd)
+    assert commits(repo) == before
+    if extra:
+        done = hook_records("session-start")[-1]
+        assert done["phase"] == "done" and done["committed"] is False
+
+
+def test_a_hook_commit_that_finds_the_commit_lock_busy_exits_0_and_the_next_point_commits(
+    repo, monkeypatch
+):
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(history_commit, "LOCK_WAIT", SHORT_LOCK_WAIT)
+    before = commits(repo)
+    fd = history_commit._lock(repo)
+    try:
+        assert mem.main(["history", "commit", "--hook", "--point", "start"]) == 0
+    finally:
+        os.close(fd)
+    assert commits(repo) == before
+    assert hook_records("session-start")[-1]["failed"] is True
     assert mem.main(["history", "commit", "--hook"]) == 0
-    assert commits(repo)[0].startswith("session end ") and commits(repo)[0].endswith(": 1 files")
+    assert "scratch.txt" in git(repo, "ls-tree", "-r", "--name-only", "HEAD")
 
 
 def test_history_commit_hook_exits_0_without_a_store_or_a_repository(store, monkeypatch):
@@ -476,7 +524,7 @@ def test_nothing_is_trimmed_when_the_commit_fails(repo, monkeypatch):
 def test_trim_keeps_unreadable_and_undated_lines(repo):
     log = repo / "memories" / ".curation-log"
     log.write_text("not json\n" + json.dumps({"action": "x"}) + "\n", encoding="utf-8")
-    assert store_git.trim_logs(repo) == 0
+    assert history_commit.trim_logs(repo) == 0
     assert log.read_text(encoding="utf-8").startswith("not json\n")
 
 
@@ -489,7 +537,7 @@ def test_restore_still_works_on_the_entries_left_after_trimming(repo, capsys):
     mem.main(["forget", HANDLE, "--global", "--because", "third"])  # line 4
     log = repo / "memories" / ".curation-log"
     aged(log, [0, 1, 2])
-    assert store_git.trim_logs(repo) == TRIMMED_LINES
+    assert history_commit.trim_logs(repo) == TRIMMED_LINES
     capsys.readouterr()
     assert mem.main(["restore", HANDLE, "--global"]) == 0  # undoes line 4, not the blanked ones
     memory = next(repo.glob("memories/*.md"))
@@ -526,18 +574,18 @@ def test_trimming_waits_for_nothing_when_the_commit_lock_is_busy(repo):
     log = repo / "memories" / ".curation-log"
     aged(log, [0])
     before = log.read_text(encoding="utf-8")
-    fd = store_git._lock(repo)
+    fd = history_commit._lock(repo)
     try:
         monkey = pytest.MonkeyPatch()
-        monkey.setattr(store_git, "LOCK_WAIT", 0)
+        monkey.setattr(history_commit, "LOCK_WAIT", 0)
         try:
-            assert store_git.trim_logs_locked(repo) == 0
+            assert history_commit.trim_logs_locked(repo) == 0
         finally:
             monkey.undo()
         assert log.read_text(encoding="utf-8") == before
     finally:
         os.close(fd)
-    assert store_git.trim_logs_locked(repo) == 1
+    assert history_commit.trim_logs_locked(repo) == 1
 
 
 # --- notes that fail `mem check` are held back (gap G1) ---
@@ -561,34 +609,59 @@ def tracked(store):
 def test_invalid_note_is_held_back(repo):
     good = note(repo, "good")
     bad = note(repo, "bad", valid=False)
-    assert store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     assert good in tracked(repo) and bad not in tracked(repo)
-    assert store_git.held_back(repo) == [bad]
+    assert history_commit.held_back(repo) == [bad]
     assert (repo / bad).exists()
 
 
 def test_invalid_note_in_new_folder_is_held_back(repo):
     bad = note(repo, "bad", valid=False)  # knowledge/notes/ is untracked as a whole
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
-    assert bad not in tracked(repo) and store_git.held_back(repo) == [bad]
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert bad not in tracked(repo) and history_commit.held_back(repo) == [bad]
 
 
 def test_fixed_note_is_committed_next_time(repo):
     bad = note(repo, "bad", valid=False)
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     note(repo, "bad")
-    assert store_git.commit_if_changed(repo, "m2", validate=check_rules.invalid_changed(repo))
-    assert bad in tracked(repo) and store_git.held_back(repo) == []
+    assert history_commit.commit_if_changed(repo, "m2", validate=check_rules.invalid_changed(repo))
+    assert bad in tracked(repo) and history_commit.held_back(repo) == []
     assert not (repo / ".git" / "mem-held-back").exists()
+
+
+def test_files_with_conflict_markers_are_held_back(repo):
+    marked = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> origin/main\n"
+    good = note(repo, "good")
+    body = repo / note(repo, "body")
+    body.write_text(body.read_text(encoding="utf-8") + marked, encoding="utf-8")
+    memories = repo / "memories"
+    memories.mkdir(exist_ok=True)
+    (memories / "bad.md").write_text(f"---\nkind: lesson\n{marked}---\nBody\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert good in tracked(repo)
+    held = ["knowledge/notes/body.md", "memories/bad.md"]
+    assert not set(held) & set(tracked(repo))
+    assert sorted(history_commit.held_back(repo)) == held
+
+
+def test_an_unparsable_memory_without_markers_is_held_back(repo):
+    good = note(repo, "good")
+    memories = repo / "memories"
+    memories.mkdir(exist_ok=True)
+    (memories / "broken.md").write_text("no front matter here\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert good in tracked(repo) and "memories/broken.md" not in tracked(repo)
+    assert history_commit.held_back(repo) == ["memories/broken.md"]
 
 
 def test_deleted_note_is_not_held_back(repo):
     gone = note(repo, "gone")
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     (repo / gone).unlink()
     assert mem.main(["index"]) == 0
-    assert store_git.commit_if_changed(repo, "m2", validate=check_rules.invalid_changed(repo))
-    assert gone not in tracked(repo) and store_git.held_back(repo) == []
+    assert history_commit.commit_if_changed(repo, "m2", validate=check_rules.invalid_changed(repo))
+    assert gone not in tracked(repo) and history_commit.held_back(repo) == []
 
 
 def test_validator_error_commits_everything(repo, capsys):
@@ -598,7 +671,7 @@ def test_validator_error_commits_everything(repo, capsys):
     def broken(paths):
         raise RuntimeError("boom")
 
-    assert store_git.commit_if_changed(
+    assert history_commit.commit_if_changed(
         repo, "m", validate=broken, warn=warned.append, report=reported.append
     )
     assert bad in tracked(repo) and len(warned) == 1 and "boom" in warned[0] and reported == []
@@ -626,16 +699,16 @@ def test_note_changed_during_check_is_held_back(repo):
         (repo / late).write_text("changed while the check ran\n", encoding="utf-8")
         return []
 
-    store_git.commit_if_changed(repo, "m", validate=validate)
+    history_commit.commit_if_changed(repo, "m", validate=validate)
     assert (
-        late not in tracked(repo) and store_git.held_back(repo) == []
+        late not in tracked(repo) and history_commit.held_back(repo) == []
     )  # committed next time, not a check failure
 
 
 def test_no_validator_keeps_old_behavior(repo):
     bad = note(repo, "bad", valid=False)
-    assert store_git.commit_if_changed(repo, "m")
-    assert bad in tracked(repo) and store_git.held_back(repo) == []
+    assert history_commit.commit_if_changed(repo, "m")
+    assert bad in tracked(repo) and history_commit.held_back(repo) == []
 
 
 def test_held_back_file_written_when_nothing_else_staged(repo):
@@ -645,8 +718,8 @@ def test_held_back_file_written_when_nothing_else_staged(repo):
             git(repo, "add", rel)
             git(repo, "commit", "-q", "-m", "rest")
     # only the invalid note and files it drags along remain; hold everything that fails
-    assert store_git.commit_if_changed(repo, "m", validate=list) is None
-    assert store_git.held_back(repo) == [bad]
+    assert history_commit.commit_if_changed(repo, "m", validate=list) is None
+    assert history_commit.held_back(repo) == [bad]
 
 
 def test_valid_note_linking_held_back_note_is_committed(repo):
@@ -657,7 +730,7 @@ def test_valid_note_linking_held_back_note_is_committed(repo):
         encoding="utf-8",
     )
     assert mem.main(["index"]) == 0
-    assert store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     assert good in tracked(repo) and bad not in tracked(repo)
 
 
@@ -670,15 +743,15 @@ def test_history_commit_prints_held_back_paths(repo, capsys):
 
 def test_held_back_rename_keeps_old_note_in_history(repo):
     old = note(repo, "old")
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     git(repo, "mv", old, "knowledge/notes/new.md")
     (repo / "knowledge/notes/new.md").write_text(
         NOTE.format(claim="new", tail=""), encoding="utf-8"
     )
     assert mem.main(["index"]) == 0
-    store_git.commit_if_changed(repo, "m2", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m2", validate=check_rules.invalid_changed(repo))
     assert old in tracked(repo) and "knowledge/notes/new.md" not in tracked(repo)
-    assert store_git.held_back(repo) == ["knowledge/notes/new.md"]
+    assert history_commit.held_back(repo) == ["knowledge/notes/new.md"]
 
 
 def test_note_in_stray_folder_is_held_back(repo):
@@ -686,17 +759,17 @@ def test_note_in_stray_folder_is_held_back(repo):
     stray = repo / "knowledge" / "notes" / "stray"
     stray.mkdir()
     (stray / "deep.md").write_text(NOTE.format(claim="deep", tail=FULL_TAIL), encoding="utf-8")
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     assert "knowledge/notes/stray/deep.md" not in tracked(repo)
-    assert store_git.held_back(repo) == ["knowledge/notes/stray/deep.md"]
+    assert history_commit.held_back(repo) == ["knowledge/notes/stray/deep.md"]
 
 
 def test_lock_failure_prints_no_stale_held_paths(repo, capsys, monkeypatch):
     bad = note(repo, "bad", valid=False)
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
-    assert store_git.held_back(repo) == [bad]
-    monkeypatch.setattr(store_git, "LOCK_WAIT", 0)
-    fd = store_git._lock(repo)
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert history_commit.held_back(repo) == [bad]
+    monkeypatch.setattr(history_commit, "LOCK_WAIT", 0)
+    fd = history_commit._lock(repo)
     try:
         capsys.readouterr()
         assert mem.main(["history", "commit"]) == 1
@@ -710,22 +783,22 @@ def test_unwritable_held_list_still_commits(repo):
     bad = note(repo, "bad", valid=False)
     (repo / ".git" / "mem-held-back").mkdir()  # a directory: writing the list fails
     warned = []
-    assert store_git.commit_if_changed(
+    assert history_commit.commit_if_changed(
         repo, "m", validate=check_rules.invalid_changed(repo), warn=warned.append
     )
     assert good in tracked(repo) and bad not in tracked(repo) and warned
 
 
 def test_a_lock_loser_leaves_the_holders_list_unchanged(repo, monkeypatch):
-    monkeypatch.setattr(store_git, "LOCK_WAIT", SHORT_LOCK_WAIT)
+    monkeypatch.setattr(history_commit, "LOCK_WAIT", SHORT_LOCK_WAIT)
     bad = note(repo, "bad", valid=False)
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     before = (repo / ".git" / "mem-held-back").read_text(encoding="utf-8")
     note(repo, "other")
-    fd = store_git._lock(repo)
+    fd = history_commit._lock(repo)
     try:
         assert (
-            store_git.commit_if_changed(
+            history_commit.commit_if_changed(
                 repo, "m2", report=lambda r: None, validate=check_rules.invalid_changed(repo)
             )
             is None
@@ -737,20 +810,20 @@ def test_a_lock_loser_leaves_the_holders_list_unchanged(repo, monkeypatch):
 
 def test_the_list_is_never_empty_or_partial_while_a_commit_runs(repo):
     first = note(repo, "bad1", valid=False)
-    store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    history_commit.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
     note(repo, "bad2", valid=False)
     seen = []
     real = check_rules.invalid_changed(repo)
 
     def validate(paths):
-        seen.append(store_git.held_back(repo))  # between the gate's start and the write
+        seen.append(history_commit.held_back(repo))  # between the gate's start and the write
         result = real(paths)
-        seen.append(store_git.held_back(repo))  # the gate ran, the new list is not written yet
+        seen.append(history_commit.held_back(repo))  # the gate ran, the new list is not written yet
         return result
 
-    store_git.commit_if_changed(repo, "m2", validate=validate)
+    history_commit.commit_if_changed(repo, "m2", validate=validate)
     assert seen == [[first], [first]]
-    assert len(store_git.held_back(repo)) == HELD_BACK_COUNT
+    assert len(history_commit.held_back(repo)) == HELD_BACK_COUNT
     assert not [p for p in (repo / ".git").iterdir() if p.name.startswith("mem-held-back.")]
 
 
@@ -760,7 +833,99 @@ def test_history_commit_prints_no_stale_held_back_after_a_failed_run(repo, capsy
     capsys.readouterr()
     note(repo, "more")
     monkeypatch.setattr(
-        store_git, "_git", lambda *a, **k: (_ for _ in ()).throw(store_git.GitError("boom"))
+        git_run,
+        "_git",
+        lambda *a, **k: (_ for _ in ()).throw(git_run.GitError("boom")),
     )
     assert mem.main(["history", "commit"]) == 1
     assert "held back:" not in capsys.readouterr().err
+
+
+IN_PROGRESS = "a merge or rebase is in progress: finish or abort it, then run mem history commit"
+
+
+def _stop_on_conflict(store, how):
+    """Two branches change one line differently, then `how` (merge or rebase) stops on the conflict."""
+    base = git(store, "branch", "--show-current").strip()
+    (store / "c.txt").write_text("base\n", encoding="utf-8")
+    git(store, "add", "-A")
+    git(store, "commit", "-q", "-m", "base")
+    git(store, "checkout", "-q", "-b", "side")
+    (store / "c.txt").write_text("side\n", encoding="utf-8")
+    git(store, "commit", "-q", "-am", "side")
+    git(store, "checkout", "-q", base)
+    (store / "c.txt").write_text("main\n", encoding="utf-8")
+    git(store, "commit", "-q", "-am", "main")
+    if how == "merge":
+        REAL_RUN(["git", "-C", str(store), "merge", "side"], capture_output=True, check=False)
+    else:
+        git(store, "checkout", "-q", "side")
+        REAL_RUN(["git", "-C", str(store), "rebase", base], capture_output=True, check=False)
+
+
+def test_commit_refuses_during_a_merge(repo):
+    _stop_on_conflict(repo, "merge")
+    before, reports = git(repo, "rev-parse", "HEAD"), []
+    (repo / "extra.txt").write_text("x\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+    assert git(repo, "rev-parse", "HEAD") == before
+    assert (repo / ".git" / "MERGE_HEAD").exists()
+
+
+def test_commit_refuses_during_a_rebase(repo):
+    _stop_on_conflict(repo, "rebase")
+    before, reports = git(repo, "rev-parse", "HEAD"), []
+    assert history_commit.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+    assert git(repo, "rev-parse", "HEAD") == before
+    assert (repo / ".git" / "rebase-merge").exists()
+
+
+@pytest.mark.parametrize("marker", ["CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply"])
+def test_commit_refuses_while_a_marker_is_in_the_git_dir(repo, marker):
+    (repo / ".git" / marker).mkdir()
+    (repo / "extra.txt").write_text("x\n", encoding="utf-8")
+    reports = []
+    assert history_commit.integration_in_progress(repo)
+    assert history_commit.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+
+
+def test_commit_refuses_with_unmerged_paths_and_no_marker(repo):
+    _stop_on_conflict(repo, "merge")
+    (repo / ".git" / "MERGE_HEAD").unlink()  # a stash pop leaves unmerged paths without a marker
+    assert git(repo, "ls-files", "-u").strip()
+    reports = []
+    assert history_commit.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+
+
+def test_commit_refuses_when_the_index_cannot_be_listed(repo, monkeypatch):
+    real_git = git_run._git
+
+    def failing(store, *args):
+        if args[0] == "ls-files":
+            raise git_run.GitError("git ls-files failed")
+        return real_git(store, *args)
+
+    monkeypatch.setattr(git_run, "_git", failing)
+    (repo / "extra.txt").write_text("x\n", encoding="utf-8")
+    reports = []
+    assert history_commit.commit_if_changed(repo, "m", report=reports.append) is None
+    assert len(reports) == 1 and "ls-files" in reports[0]
+    assert "extra.txt" not in git(repo, "ls-files")
+
+
+def test_git_runs_with_a_c_locale_whatever_the_users(repo, monkeypatch):
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    monkeypatch.setenv("LC_ALL", "es_ES.UTF-8")
+    seen = []
+
+    def spy(cmd, *a, **k):
+        seen.append(k.get("env"))
+        return REAL_RUN(cmd, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    git_run._git(repo, "status")
+    assert seen and all(env is not None and env["LC_ALL"] == "C" for env in seen)

@@ -32,7 +32,9 @@ def _module_name(path: Path) -> str:
 ENGINE_FILES = sorted(p for p in PACKAGE_DIR.rglob("*.py") if p != PACKAGE_DIR / "__init__.py")
 MODULES = {_module_name(path) for path in ENGINE_FILES}
 # Feature packages: the directories of the engine that hold an `__init__.py`.
-PACKAGES = {path.parent.name for path in ENGINE_FILES if path.name == "__init__.py"}
+PACKAGES = {
+    path.relative_to(PACKAGE_DIR).parts[0] for path in ENGINE_FILES if path.name == "__init__.py"
+}
 
 
 # The check family: pure rules and queries over a notes folder.
@@ -100,8 +102,8 @@ def test_check_stays_pure(module):
         if isinstance(n, ast.ImportFrom) and n.module
         for a in n.names
     }
-    assert not {"store_git", "memory_cli.core.store_git", "subprocess"} & imported
-    code = f"import sys, memory_cli.{module}; assert 'memory_cli.core.store_git' not in sys.modules"
+    assert not {"store_history", "memory_cli.core.store_history", "subprocess"} & imported
+    code = f"import sys, memory_cli.{module}; assert 'memory_cli.core.store_history' not in sys.modules"
     result = subprocess.run(
         [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
     )
@@ -365,15 +367,34 @@ def test_store_modules_import_the_defining_module_not_the_records_facade():
 def test_package_docstring_maps_every_module():
     """An agent reads a package's `__init__.py` docstring as its module map: one `` `name`: role`` line per module, none for a missing one."""
     problems = []
-    for init in sorted(PACKAGE_DIR.glob("*/__init__.py")):
+    for init in sorted(PACKAGE_DIR.rglob("*/__init__.py")):
+        package = ".".join(init.parent.relative_to(PACKAGE_DIR).parts)
         doc = ast.get_docstring(ast.parse(init.read_text(encoding="utf-8"))) or ""
         listed = set(re.findall(r"^`(\w+)`: \S", doc, re.MULTILINE))
         files = {p.stem for p in init.parent.glob("*.py")} - {"__init__"}
-        problems += [f"{init.parent.name}: no entry for {name}" for name in sorted(files - listed)]
-        problems += [
-            f"{init.parent.name}: entry for missing {name}" for name in sorted(listed - files)
-        ]
+        problems += [f"{package}: no entry for {name}" for name in sorted(files - listed)]
+        problems += [f"{package}: entry for missing {name}" for name in sorted(listed - files)]
     assert not problems, problems
+
+
+# The modules of `core.store_history` in the order each may import only the ones before it (its docstring names the roles).
+STORE_HISTORY_ORDER = ["git_run", "merge_apply", "commit", "sync"]
+
+
+def test_store_history_modules_import_only_earlier_ones():
+    """`git_run` < `merge_apply` < `commit` < `sync`: a module reaching one that comes after it makes a cycle or a hidden layer."""
+    prefix = "core.store_history."
+    graph = {name: _imported_engine_modules(tree, name) for name, tree in _trees().items()}
+    members = {name for name in graph if name.startswith(prefix)}
+    assert members == {prefix + name for name in STORE_HISTORY_ORDER}, sorted(members)
+    later = sorted(
+        f"{name} -> {dep}"
+        for index, short in enumerate(STORE_HISTORY_ORDER)
+        for name in [prefix + short]
+        for dep in graph[name]
+        if dep.removeprefix(prefix) in STORE_HISTORY_ORDER[index:]
+    )
+    assert not later, f"store_history modules importing a later one: {later}"
 
 
 @pytest.mark.parametrize(

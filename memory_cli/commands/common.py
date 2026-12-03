@@ -16,7 +16,10 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from memory_cli.core import config, jobs, resources, safe_io, store_git
+from memory_cli.core import config, jobs, resources, safe_io
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import git_run
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import records
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
@@ -324,14 +327,24 @@ def _refuse_secret(texts: Sequence[str]) -> bool:
 _TEMPLATES = resources.TEMPLATES
 
 
-def _push_after(store: Path, pushed: list[str] | None, warn: Callable[[str], None]) -> None:
-    """Push a listed store whose branch is ahead; a failure is one word through `warn`, never a git failure."""
-    outcome = store_git.push_if_ahead(store)
-    if outcome == store_git.PUSHED:
+def _push_after(
+    store: Path,
+    pushed: list[str] | None,
+    warn: Callable[[str], None],
+    start: float | None = None,
+) -> None:
+    """Sync a listed store (fetch, merge, push when ahead); a failure is one word through `warn`, never a git failure.
+
+    `start` is the clock reading at the start of the commit point, from which the sync's budget runs."""
+    outcome = history_sync.sync(store, start=start)
+    if outcome == history_sync.PUSHED:
         if pushed is not None:
             pushed.append(outcome)
     elif outcome is not None:
         warn(f"push {outcome}")
+        held = history_commit.held_back(store) if outcome == "busy" else []
+        if held:  # a held-back file may be what blocked the merge
+            warn(f"held back: {', '.join(held)}")
 
 
 def _commit_points(
@@ -349,6 +362,7 @@ def _commit_points(
     push that failed is one fixed word on stderr and in the usage log, never a failure of the commit; `pushed`
     receives `pushed` after a push."""
     failed: list[str] = []
+    start = git_run._clock()
 
     def report(reason: str) -> None:
         failed.append(reason)
@@ -363,7 +377,7 @@ def _commit_points(
             print(f"mem: history: {reason}", file=sys.stderr)
         log_usage(store, {"cmd": "history", "warning": reason})
 
-    commit = store_git.commit_if_changed(
+    commit = history_commit.commit_if_changed(
         store,
         message,
         report=report,
@@ -371,7 +385,10 @@ def _commit_points(
         validate=check_rules.invalid_changed(store),
         on_held=lambda paths: held.extend(paths) if held is not None else None,
     )
-    _push_after(store, pushed, warn)
+    if (
+        history_commit.IN_PROGRESS_TEXT not in failed
+    ):  # a stopped merge is not a push failure: one line only
+        _push_after(store, pushed, warn, start)
     return commit, bool(failed)
 
 

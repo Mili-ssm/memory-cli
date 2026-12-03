@@ -1,6 +1,6 @@
-"""The store lines of the session index: notes held back from history commits and notes due for re-reading.
+"""The store lines of the session index: files held back from history commits, the sync state and notes due for re-reading.
 
-Keeps the day's due count in the data folder. Imports notes.due and store_git, never mem."""
+Keeps the day's due count in the data folder. Imports notes.due and store_history, never mem."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from memory_cli.core import store_git
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.notes import due
 
 if TYPE_CHECKING:
@@ -81,32 +82,60 @@ def cached_due_counts(
     return counts
 
 
-def _unpushed_line(store: Path) -> list[str]:
+DIVERGED_LINE = (
+    "History: this store and its remote changed the same file in ways mem cannot merge: "
+    "merge by hand in the store folder (git merge), then run mem history commit."
+)
+STOPPED_LINE = (
+    "History: a merge or rebase is stopped in the store: finish or abort it there (git status), "
+    "then run mem history commit."
+)
+UNPUSHED_LINE = (
+    "History: the store is not in step with its remote since the last attempt: "
+    "run mem history commit, it prints the cause."
+)
+
+
+def _sync_lines(store: Path) -> list[str]:
+    """The sync line of a store: a stopped merge or rebase (any store with a history), else, for a store listed for
+    sync, diverged, else not in step with its remote. File checks only.
+
+    Each check has its own guard, so a failing diverged check does not drop the pending line."""
     try:
-        pending = store_git.push_pending(store)
+        if history_commit.integration_marker(store):
+            return [STOPPED_LINE]
     except Exception:
-        logger.debug("push marker check failed", exc_info=True)
+        logger.debug("stopped-integration check failed", exc_info=True)
+    try:
+        if history_sync.diverged(store) and history_sync.push_listed(store):
+            return [DIVERGED_LINE]
+    except Exception:
+        logger.debug("diverged check failed", exc_info=True)
+    try:
+        pending = history_sync.push_pending(store)
+    except Exception:
+        logger.debug("pending check failed", exc_info=True)
         return []
-    return ["History: commits not pushed since the last attempt: run mem history commit."] * pending
+    return [UNPUSHED_LINE] * pending
 
 
 def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -> list[str]:
-    """Lines for notes held back from the last history commit and for notes past their review date; none at zero.
+    """Lines for files held back from the last history commit, the sync state and for notes past their review date; none at zero.
 
     Never raises: a failing count leaves its line out so the session start goes on."""
     lines = []
     # Broad on purpose: one unreadable note or file must cost only its line, never the whole session index.
     try:
-        held = len(store_git.held_back(store))
+        held = len(history_commit.held_back(store))
     except Exception:
         logger.debug("held-back count failed", exc_info=True)
         held = 0
     if held:
         lines.append(
-            f"History: {held} changed {'note' if held == 1 else 'notes'} held back from the last "
+            f"History: {held} changed {'file' if held == 1 else 'files'} held back from the last "
             "commit: run mem check."
         )
-    lines += _unpushed_line(store)
+    lines += _sync_lines(store)
     try:
         retests, rereads = cached_due_counts(store, today, cache_dir)
     except Exception:

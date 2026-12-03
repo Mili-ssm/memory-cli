@@ -1,19 +1,20 @@
 import datetime
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 from memory_cli.commands import hooks
-from memory_cli.core import store_git
+from memory_cli.core.store_history import sync as history_sync
 from memory_cli.memories import records
 from memory_cli.notes import due
 from memory_cli.session import notices as session_notices
 from support.push import list_store
 
 TODAY = datetime.date(2026, 11, 23)
-HELD = "History: 1 changed note held back from the last commit: run mem check."
+HELD = "History: 1 changed file held back from the last commit: run mem check."
 REREAD = "Re-read due: 1 note is past its review date: mem review."
 
 
@@ -37,17 +38,24 @@ def test_index_reports_held_back(hub_root):
     hold(hub_root, "knowledge/a.md")
     assert HELD in index(hub_root).splitlines()
     hold(hub_root, "knowledge/a.md", "knowledge/b.md")
-    assert "History: 2 changed notes held back from the last commit: run mem check." in index(
+    assert "History: 2 changed files held back from the last commit: run mem check." in index(
         hub_root
     )
 
 
-UNPUSHED = "History: commits not pushed since the last attempt: run mem history commit."
+UNPUSHED = (
+    "History: the store is not in step with its remote since the last attempt: "
+    "run mem history commit, it prints the cause."
+)
+DIVERGED = (
+    "History: this store and its remote changed the same file in ways mem cannot merge: "
+    "merge by hand in the store folder (git merge), then run mem history commit."
+)
 
 
 def mark_unpushed(store: Path, age: float) -> None:
     (store / ".git").mkdir(exist_ok=True)
-    marker = store / ".git" / store_git.PENDING_NAME
+    marker = store / ".git" / history_sync.PENDING_NAME
     marker.write_text("", encoding="utf-8")
     then = time.time() - age
     os.utime(marker, (then, then))
@@ -63,6 +71,83 @@ def test_index_reports_unpushed_commits_only_for_a_listed_store(hub_root, listed
         list_store(os.environ, str(hub_root.resolve()))
     mark_unpushed(hub_root, age)
     assert (UNPUSHED in index(hub_root).splitlines()) is shown
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not listed"])
+def test_index_reports_a_diverged_store_instead_of_the_pending_line(hub_root, listed):
+    if listed:
+        list_store(os.environ, str(hub_root.resolve()))
+    mark_unpushed(hub_root, 120)
+    (hub_root / ".git" / history_sync.DIVERGED_NAME).write_text("", encoding="utf-8")
+    lines = index(hub_root).splitlines()
+    assert [line for line in lines if line.startswith("History:")] == ([DIVERGED] if listed else [])
+
+
+STOPPED = (
+    "History: a merge or rebase is stopped in the store: finish or abort it there (git status), "
+    "then run mem history commit."
+)
+
+
+@pytest.mark.parametrize(
+    "marker", ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]
+)
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not listed"])
+def test_index_reports_a_stopped_merge_instead_of_the_sync_lines(
+    hub_root, listed, marker, monkeypatch
+):
+    if listed:
+        list_store(os.environ, str(hub_root.resolve()))
+    mark_unpushed(hub_root, 120)
+    (hub_root / ".git" / history_sync.DIVERGED_NAME).write_text("", encoding="utf-8")
+    (hub_root / ".git" / marker).write_text("", encoding="utf-8")
+
+    def no_process(*_args, **_kwargs):
+        raise AssertionError("a process started")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    monkeypatch.setattr(subprocess, "Popen", no_process)
+    lines = session_notices.store_due_lines(hub_root, TODAY, None)
+    assert [line for line in lines if line.startswith("History:")] == [STOPPED]
+
+
+def test_a_failing_diverged_check_keeps_the_pending_line(hub_root, monkeypatch):
+    list_store(os.environ, str(hub_root.resolve()))
+    mark_unpushed(hub_root, 120)
+
+    def boom(_store):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(history_sync, "diverged", boom)
+    lines = session_notices.store_due_lines(hub_root, TODAY, None)
+    assert lines == [UNPUSHED]
+
+
+def test_a_busy_sync_leaves_the_pending_line(hub_root):
+    list_store(os.environ, str(hub_root.resolve()))
+    (hub_root / ".git").mkdir(exist_ok=True)
+    history_sync._mark_pending(hub_root)  # what a sync that found the store busy leaves behind
+    marker = hub_root / ".git" / history_sync.PENDING_NAME
+    then = time.time() - 120
+    os.utime(marker, (then, then))
+    assert session_notices.store_due_lines(hub_root, TODAY, None) == [UNPUSHED]
+
+
+@pytest.mark.parametrize("diverged", [True, False], ids=["diverged", "pending"])
+def test_sync_lines_start_no_process(hub_root, monkeypatch, diverged):
+    list_store(os.environ, str(hub_root.resolve()))
+    hold(hub_root, "knowledge/a.md")
+    mark_unpushed(hub_root, 120)
+    if diverged:
+        (hub_root / ".git" / history_sync.DIVERGED_NAME).write_text("", encoding="utf-8")
+
+    def no_process(*_args, **_kwargs):
+        raise AssertionError("a process started")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    monkeypatch.setattr(subprocess, "Popen", no_process)
+    lines = session_notices.store_due_lines(hub_root, TODAY, None)
+    assert lines[:2] == [HELD, DIVERGED if diverged else UNPUSHED]
 
 
 def test_index_reports_nothing_unpushed_without_a_marker(hub_root):

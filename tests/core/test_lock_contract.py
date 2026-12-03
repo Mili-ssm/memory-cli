@@ -14,8 +14,9 @@ import pytest
 from memory_cli import mem
 from memory_cli.capture import state as capture_state
 from memory_cli.commands.split_transaction import split_status
-from memory_cli.core import auto_state, jobs, store_git
+from memory_cli.core import auto_state, jobs
 from memory_cli.core.file_journal import FileJournal
+from memory_cli.core.store_history import commit as history_commit
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.settle import state as settle_state
 from memory_cli.settle import verdicts
@@ -23,7 +24,7 @@ from memory_cli.settle import verdicts
 NAMES = {
     "run lock of a job folder": (jobs.LOCK_NAME, "run.lock"),
     "status file of a job folder": (jobs.STATUS_NAME, "status.json"),
-    "commit lock in .git": (store_git.LOCK_NAME, "mem-commit.lock"),
+    "commit lock in .git": (history_commit.LOCK_NAME, "mem-commit.lock"),
     "settle state lock in the store": (verdicts.LOCK_NAME, ".settle-lock"),
 }
 
@@ -82,8 +83,8 @@ def test_the_settle_state_lock_is_an_exclusive_flock_on_settle_lock(tmp_path):
 def test_the_commit_lock_is_an_exclusive_flock_on_the_git_folder(tmp_path):
     store = tmp_path / "store"
     assert mem.main(["init", str(store)]) == 0
-    store_git.init(store)
-    fd = store_git._lock(store)  # the lock of `_commit`, taken as it takes it
+    history_commit.init(store)
+    fd = history_commit._lock(store)  # the lock of `_commit`, taken as it takes it
     try:
         assert _raw_flock_is_refused(store / ".git" / "mem-commit.lock")
     finally:

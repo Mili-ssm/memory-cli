@@ -10,7 +10,8 @@ from unittest import mock
 import pytest
 from memory_cli import mem
 from memory_cli.commands import memory
-from memory_cli.core import jobs, store_git
+from memory_cli.core import jobs
+from memory_cli.core.store_history import commit as history_commit
 from memory_cli.entry import settle
 from memory_cli.memories import records
 from memory_cli.settle import verdicts as settle_verdicts
@@ -414,7 +415,7 @@ def test_settle_never_touches_the_automatic_run_state(gfolder, run, tmp_path, mo
 
 
 def test_settle_state_files_are_ignored_by_the_store_repository():
-    assert {".settle-log", ".settle-state.json"} <= set(store_git.IGNORED_FILES)
+    assert {".settle-log", ".settle-state.json"} <= set(history_commit.IGNORED_FILES)
 
 
 @pytest.mark.parametrize("text", ["not json {", "[1, 2]", '{"acked": 0}', '{"judged": "x"}'])

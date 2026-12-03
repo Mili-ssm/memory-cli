@@ -8,6 +8,9 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core.conflict_markers import has_markers
+from memory_cli.memories.model import GLOBAL_DIR
+from memory_cli.memories.parse import load_memories
 from memory_cli.notes import index as index_mod
 from memory_cli.notes import note as notes_mod
 from memory_cli.notes.due import rule_requirements
@@ -35,7 +38,7 @@ from memory_cli.notes.note import (
 from memory_cli.syntheses import document
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from memory_cli.notes.note import Note
     from memory_cli.syntheses.document import Section, Synthesis
@@ -553,9 +556,8 @@ _LOCAL_DIRS = _UNTRACKED_DIRS | {
 }  # every folder name .gitignore keeps out of git
 
 
-def rule_file_size(root: Path, notes: list[Note], topics: dict | None) -> list[Problem]:
-    """Rule 13: no file over 5 MB (sizes only; contents are never read)."""
-    problems = []
+def _walked_files(root: Path) -> Iterator[Path]:
+    """The visible files git could track: hidden names, ignored folders and research/*/data/ are skipped."""
     for dirpath, dirnames, filenames in os.walk(root):
         local_data = (
             {"data"} if Path(dirpath).parent == root / "research" else set()
@@ -566,21 +568,61 @@ def rule_file_size(root: Path, notes: list[Note], topics: dict | None) -> list[P
             if not d.startswith(".") and d not in _UNTRACKED_DIRS and d not in local_data
         )
         for name in sorted(filenames):
-            path = Path(dirpath) / name
-            if name.startswith("."):
-                continue
-            try:  # lstat: git stores a symlink, not its target; a broken or vanished file is not an error
-                size = path.lstat().st_size
-            except OSError:
-                continue
-            if size > MAX_FILE_BYTES:
-                problems.append(
-                    Problem(
-                        path.relative_to(root).as_posix(),
-                        1,
-                        "file over 5 MB: keep it out of git and link it by https:// URL (spec 5.1)",
-                    )
+            if not name.startswith("."):
+                yield Path(dirpath) / name
+
+
+def rule_file_size(root: Path, notes: list[Note], topics: dict | None) -> list[Problem]:
+    """Rule 13: no file over 5 MB (sizes only; contents are never read)."""
+    problems = []
+    for path in _walked_files(root):
+        try:  # lstat: git stores a symlink, not its target; a broken or vanished file is not an error
+            size = path.lstat().st_size
+        except OSError:
+            continue
+        if size > MAX_FILE_BYTES:
+            problems.append(
+                Problem(
+                    path.relative_to(root).as_posix(),
+                    1,
+                    "file over 5 MB: keep it out of git and link it by https:// URL (spec 5.1)",
                 )
+            )
+    return problems
+
+
+def _marked_files(root: Path) -> set[str]:
+    """The files (same walk as rule 13) under the size cap that decode as UTF-8 and hold conflict markers."""
+    found = set()
+    for path in _walked_files(root):
+        try:
+            if path.lstat().st_size > MAX_FILE_BYTES or not has_markers(
+                path.read_text(encoding="utf-8")
+            ):
+                continue
+        except (OSError, UnicodeDecodeError):  # binary or unreadable: not a marker finding
+            continue
+        found.add(path.relative_to(root).as_posix())
+    return found
+
+
+def rule_merge_leftovers(root: Path, notes: list[Note], topics: dict | None) -> list[Problem]:
+    """Rule 17: no conflict markers in a text file, and every memory file parses.
+
+    A merge that stops leaves both; the history commit holds these files back. A marked memory is
+    reported once, as marked."""
+    marked = _marked_files(root)
+    problems = [Problem(rel, 1, "conflict markers left in the file") for rel in sorted(marked)]
+    for mem in load_memories(root / GLOBAL_DIR, "global"):
+        rel = mem.path.relative_to(root).as_posix()
+        if mem.error is not None and rel not in marked:
+            problems.append(
+                Problem(
+                    rel,
+                    1,
+                    f"memory does not parse: {mem.error}",
+                )
+            )
     return problems
 
 
@@ -770,6 +812,7 @@ RULES = [
     rule_handles,
     rule_syntheses,
     rule_supersession,
+    rule_merge_leftovers,
 ]
 
 
@@ -793,7 +836,7 @@ def check(root: Path) -> list[Problem]:
 
 
 def invalid_changed(store: Path) -> Callable[[list[str]], list[str]]:
-    """A validator for `store_git.commit_if_changed`: runs `check` once, on the working tree, and returns the given
+    """A validator for `store_history.commit.commit_if_changed`: runs `check` once, on the working tree, and returns the given
     paths that have a problem. The working tree is checked, not the committed snapshot: a committed note may link to a
     held-back one."""
 

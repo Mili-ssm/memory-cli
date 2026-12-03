@@ -117,12 +117,17 @@
  "help history commit": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem history commit [-h] [-m TEXT] [--hook] [--detached]\n\noptions:\n  -h, --help  show this help message and exit\n  -m TEXT     the commit message\n  --hook      the SessionEnd hook: a `session end` message, silent, always\n              exit 0, log the call\n  --detached  with --hook: also log a `started` record before and a `done` one\n              after, so a killed run shows\n"
+  "stdout": "usage: mem history commit [-h] [-m TEXT] [--hook] [--point {start,end}]\n                          [--detached]\n\noptions:\n  -h, --help           show this help message and exit\n  -m TEXT              the commit message\n  --hook               a session hook (SessionStart or SessionEnd, see\n                       --point): a `session <point>` message, silent, always\n                       exit 0, log the call\n  --point {start,end}  with --hook: the session point that runs it (`start` or\n                       `end`), for the message and the log; ignored without\n                       --hook\n  --detached           with --hook: also log a `started` record before and a\n                       `done` one after, so a killed run shows\n"
  },
  "help history init": {
   "code": 0,
   "stderr": "",
   "stdout": "usage: mem history init [-h] [STORE]\n\npositional arguments:\n  STORE\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
+ "help history merge-file": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem history merge-file [-h] base ours theirs\n\npositional arguments:\n  base\n  ours\n  theirs\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
  "help import": {
   "code": 0,

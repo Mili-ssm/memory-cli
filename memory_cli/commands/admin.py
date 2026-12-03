@@ -6,14 +6,17 @@ import contextlib
 import datetime
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from memory_cli.commands import common
-from memory_cli.core import auto_state, safe_io, store_git
-from memory_cli.memories import records
+from memory_cli.core import auto_state, safe_io
+from memory_cli.core.store_history import commit as history_commit
+from memory_cli.core.store_history import git_run
+from memory_cli.memories import merge3, records
 from memory_cli.syntheses import document
 
 if TYPE_CHECKING:
@@ -85,7 +88,7 @@ def _history_init_folder(args: argparse.Namespace) -> Path | None:
             file=sys.stderr,
         )
         return None
-    if store_git.is_repo(folder):
+    if git_run.is_repo(folder):
         print(f"mem: {folder} is a git repository already", file=sys.stderr)
         return None
     return folder
@@ -96,8 +99,8 @@ def _history_init(args: argparse.Namespace) -> int:
     if folder is None:
         return 2
     try:
-        print(store_git.init(folder) or "nothing to commit")
-    except store_git.GitError as exc:
+        print(history_commit.init(folder) or "nothing to commit")
+    except git_run.GitError as exc:
         print(f"mem: history: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -108,7 +111,7 @@ def _history_repo(args: argparse.Namespace, hook: bool) -> Path | None:
     store = _history_store(args) if not hook else common.resolve_root(args.root, os.environ)
     if store is None or not store.is_dir():
         return None
-    if not store_git.is_repo(store):
+    if not git_run.is_repo(store):
         if not hook:
             print(f'mem: {store} is not a git repository (run "mem history init")', file=sys.stderr)
         return None
@@ -120,7 +123,7 @@ def _history_message(args: argparse.Namespace, hook: bool) -> str | Callable[[in
     if args.message:
         return args.message
     now = datetime.datetime.now()
-    label = "session end" if hook else "manual commit"
+    label = f"session {args.point}" if hook else "manual commit"
     return lambda n: f"{label} {now:%Y-%m-%d %H:%M}: {n} files"
 
 
@@ -133,12 +136,13 @@ def _print_commit_notes(held: list[str], pushed: list[str], failed: bool) -> Non
 
 def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: float) -> int:
     detached = hook and args.detached
+    name = f"session-{args.point}" if hook else ""
     if detached:
-        common._log_hook({"hook": "session-end", "phase": "started"})
+        common._log_hook({"hook": name, "phase": "started"})
     if hook and auto_state.run_lock_held(common.data_dir(os.environ), store):
         if detached:
             common._log_hook({
-                "hook": "session-end",
+                "hook": name,
                 "phase": "done",
                 "ms": int((time.monotonic() - started) * 1000),
                 "committed": False,
@@ -153,7 +157,7 @@ def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: 
     )  # the hook is silent; a failure is in the usage log
     if hook:
         common._log_hook({
-            "hook": "session-end",
+            "hook": name,
             **({"phase": "done"} if detached else {}),
             "ms": int((time.monotonic() - started) * 1000),
             "committed": commit is not None,
@@ -167,14 +171,95 @@ def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: 
 
 def _history_log(args: argparse.Namespace, store: Path) -> int:
     try:
-        print("\n".join(store_git.log(store, args.n)))
-    except store_git.GitError as exc:
+        print("\n".join(history_commit.log(store, args.n)))
+    except git_run.GitError as exc:
         print(f"mem: history: {exc}", file=sys.stderr)
         return 1
     return 0
 
 
+def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    history_parser = sub.add_parser("history", help="the store's git history: list, init, commit")
+    history_parser.add_argument(
+        "-n", type=int, default=10, metavar="N", help="how many commits to list"
+    )
+    history_sub = history_parser.add_subparsers(dest="history_command", metavar="{init,commit}")
+    history_init = history_sub.add_parser("init", help="make a writable store a git repository")
+    history_init.add_argument("folder", metavar="STORE", nargs="?")
+    history_commit = history_sub.add_parser("commit", help="commit what changed in the store")
+    history_commit.add_argument("-m", dest="message", metavar="TEXT", help="the commit message")
+    history_commit.add_argument(
+        "--hook",
+        action="store_true",
+        help="a session hook (SessionStart or SessionEnd, see --point): a `session <point>` message, silent, always exit 0, log the call",
+    )
+    history_commit.add_argument(
+        "--point",
+        choices=("start", "end"),
+        default="end",
+        help="with --hook: the session point that runs it (`start` or `end`), for the message and the log; ignored without --hook",
+    )
+    history_commit.add_argument(
+        "--detached",
+        action="store_true",
+        help="with --hook: also log a `started` record before and a `done` one after, so a killed run shows",
+    )
+    merge_file = history_sub.add_parser(
+        "merge-file"
+    )  # git's merge driver; no `help=`, so it is not listed
+    for name in ("base", "ours", "theirs"):
+        merge_file.add_argument(name)
+    history_parser.set_defaults(func=cmd_history)
+
+
+GIT_MERGE_FILE_MAX_CONFLICTS = (
+    127  # `git merge-file` exits with the conflict count, capped here; more is a failure
+)
+
+
+def _merge_file(args: argparse.Namespace) -> int:
+    """Git's merge driver for a memory file: the result goes over `ours`; otherwise `ours` holds both sides between
+    conflict markers and the exit is 1, whatever went wrong (a half-resolved file must never look merged)."""
+    ours = Path(args.ours)
+    cause: str | None = None
+    try:
+        base_text = Path(args.base).read_bytes().decode("utf-8")
+        merged = merge3.merge_texts(
+            base_text or None,  # both sides added the file: git passes an empty base
+            ours.read_bytes().decode("utf-8"),
+            Path(args.theirs).read_bytes().decode("utf-8"),
+            datetime.date.today(),
+            "global",
+        )
+        if merged is not None:
+            ours.write_bytes(merged.encode("utf-8"))
+            return 0
+    except Exception as exc:  # ruff: ignore[blind-except] - RecursionError and the like must fall back too
+        cause = f"{type(exc).__name__}: {exc}"
+    try:
+        done = subprocess.run(
+            ["git", "merge-file", args.ours, args.base, args.theirs],
+            check=False,
+            capture_output=True,
+            timeout=git_run.TIMEOUT,
+            env=git_run._env(),
+        )
+        if (
+            done.returncode < 0 or done.returncode > GIT_MERGE_FILE_MAX_CONFLICTS
+        ):  # 1..127 counts conflicts; more is git's own failure
+            cause = (
+                cause or done.stderr.decode("utf-8", "replace").strip() or "git merge-file failed"
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        cause = cause or f"git merge-file: {exc}"
+    if cause:
+        print(f"mem history merge-file: {' '.join(cause.split())[:300]}", file=sys.stderr)
+    return 1
+
+
 def cmd_history(args: argparse.Namespace) -> int:
+    if args.history_command == "merge-file":
+        return _merge_file(args)
     started = time.monotonic()
     hook = args.history_command == "commit" and args.hook
     if args.history_command == "init":
