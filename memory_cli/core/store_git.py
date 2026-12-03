@@ -14,6 +14,7 @@ import fnmatch
 import json
 import logging
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -464,8 +465,12 @@ def trim_logs_locked(store: Path) -> int:
 
 PUSH_FILE = "push"  # config file: one absolute store path per line
 PUSH_TIMEOUT = 15
+FETCH_TIMEOUT = 8
+MERGE_TIMEOUT = 15
 PUSH_LOCK_NAME = "mem-push.lock"
 PENDING_NAME = "mem-push-pending"
+MERGING_NAME = "mem-merging"  # `<old head> <new commit>` while a merge is applied
+DIVERGED_NAME = "mem-diverged"  # the upstream cannot be merged: nothing was applied
 PENDING_SECONDS = (
     60  # the session start line waits this long, so a push still running does not show it
 )
@@ -506,6 +511,11 @@ _FAILURE_PHRASES = (
 class _Target(NamedTuple):
     remote: str
     ref: str
+
+
+class _Merge(NamedTuple):
+    old: str  # HEAD when the merge was computed
+    new: str  # the commit HEAD moves to
 
 
 def push_listed(store: Path, env: Mapping[str, str] | None = None) -> bool:
@@ -619,46 +629,73 @@ def _push_env() -> dict[str, str]:
     }
 
 
-def _run_push(store: Path, target: _Target) -> str:
-    """`PUSHED` or a failure word. Never forced, no fetch, no standard input, its own process group."""
-    cmd = [
-        "git",
-        "-C",
-        str(store),
-        *_GIT_FLAGS,
-        "push",
-        "--no-follow-tags",
-        "--recurse-submodules=no",
-        "--",
-        target.remote,
-        f"HEAD:{target.ref}",
-    ]
+class _Ran(NamedTuple):
+    code: int
+    out: str
+    err: str
+
+
+def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
+    """One git call in its own process group, with no prompt and no standard input; None when it timed out (the
+    group is killed). A git that cannot start gives code -1."""
+    cmd = ["git", "-C", str(store), *_GIT_FLAGS, *args]
     try:
         proc = subprocess.Popen(
             cmd,
             env=_push_env(),
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
             start_new_session=True,
         )
     except OSError:
-        return "other"
+        return _Ran(-1, "", "")
     with _group_dies_with_us(proc):
         try:
-            _, stderr = proc.communicate(timeout=PUSH_TIMEOUT)
+            out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill_group(proc)
             with contextlib.suppress(subprocess.SubprocessError, OSError):
                 proc.communicate(timeout=PUSH_TIMEOUT)
-            return "timeout"
-    return PUSHED if proc.returncode == 0 else _failure_word(stderr)
+            return None
+    return _Ran(proc.returncode, out, err)
 
 
-def _push_locked(store: Path, target: _Target) -> str | None:
-    """`_run_push` under a push lock of its own; None (skipped) when another push holds it."""
+def _run_push(store: Path, target: _Target) -> str:
+    """`PUSHED` or a failure word. Never forced, no fetch, no standard input, its own process group."""
+    ran = _run_grouped(
+        store,
+        [
+            "push",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            "--",
+            target.remote,
+            f"HEAD:{target.ref}",
+        ],
+        PUSH_TIMEOUT,
+    )
+    if ran is None:
+        return "timeout"
+    return PUSHED if ran.code == 0 else _failure_word(ran.err)
+
+
+def _run_fetch(store: Path, target: _Target) -> str | None:
+    """None after a fetch of the upstream branch (it updates the remote-tracking ref), else a failure word."""
+    ran = _run_grouped(
+        store,
+        ["fetch", "--no-tags", "--recurse-submodules=no", "--", target.remote, target.ref],
+        FETCH_TIMEOUT,
+    )
+    if ran is None:
+        return "timeout"
+    return None if ran.code == 0 else _failure_word(ran.err)
+
+
+def _under_push_lock(store: Path, run: Callable[[], str | None]) -> str | None:
+    """`run` under the push lock; None (skipped) when another push or sync holds it."""
     try:
         fd = os.open(store / ".git" / PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
     except OSError:
@@ -670,9 +707,14 @@ def _push_locked(store: Path, target: _Target) -> str | None:
             return None
         except OSError:
             return "other"
-        return _run_push(store, target)
+        return run()
     finally:
         os.close(fd)
+
+
+def _push_locked(store: Path, target: _Target) -> str | None:
+    """`_run_push` under a push lock of its own; None (skipped) when another push holds it."""
+    return _under_push_lock(store, lambda: _run_push(store, target))
 
 
 def _clear_pending_if_level(store: Path) -> None:
@@ -689,6 +731,23 @@ def _integration_unsafe(store: Path) -> bool:
         return True
 
 
+def _push_step(store: Path, push: Callable[[Path, _Target], str | None]) -> str | None:
+    """The push of `push_if_ahead`, with `push` running the git call (under the push lock or already holding it)."""
+    plan = _plan(store)
+    if plan is None:
+        _mark_pending(store)
+        return "no-upstream"
+    target, ahead = plan
+    if not ahead:
+        _clear_pending(store)
+        return None
+    _mark_pending(store)
+    result = push(store, target)
+    if result == PUSHED:
+        _clear_pending_if_level(store)
+    return result
+
+
 def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | None:
     """Push the current branch to its upstream when the store is listed and the branch is ahead.
 
@@ -700,16 +759,123 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
         return None
     if _integration_unsafe(store):
         return "other"
+    return _push_step(store, _push_locked)
+
+
+def diverged(store: Path) -> bool:
+    """Whether the last sync found an upstream it could not merge (file stat only)."""
+    return (Path(store) / ".git" / DIVERGED_NAME).exists()
+
+
+def finish_interrupted_merge(store: Path) -> None:
+    """Finish a merge cut between `read-tree` and `update-ref` (part B of the plan fills this)."""
+
+
+def _rev(store: Path, rev: str) -> str:
+    return _git(store, "rev-parse", "--verify", rev).strip()
+
+
+def _incoming(store: Path) -> int:
+    return int(_git(store, "rev-list", "--count", "HEAD..@{u}").strip())
+
+
+def _merge_commit(store: Path, target: _Target) -> str:
+    """The merge of the upstream into HEAD, written off the working tree; a failure word when there is none."""
+    ran = _run_grouped(
+        store, ["merge-tree", "--write-tree", "-X", "no-renames", "HEAD", "@{u}"], MERGE_TIMEOUT
+    )
+    if ran is None:
+        return "timeout"
+    if ran.code == 1:
+        (store / ".git" / DIVERGED_NAME).touch()
+        return "diverged"
+    if ran.code != 0 or not ran.out.strip():
+        return "other"
+    branch = target.ref.removeprefix("refs/heads/")
+    return _git(
+        store, "commit-tree", ran.out.splitlines()[0], "-p", "HEAD", "-p", "@{u}",
+        "-m", f"sync: merge {target.remote}/{branch}",
+    ).strip()  # fmt: skip
+
+
+def _compute(store: Path, target: _Target) -> _Merge | str:
+    """Step 1 of a sync, with no lock and nothing touched: the commit to move HEAD to, or a failure word."""
+    old = _rev(store, "HEAD")
+    if int(_git(store, "rev-list", "--count", "@{u}..HEAD").strip()) == 0:
+        return _Merge(old, _rev(store, "@{u}"))  # fast-forward
+    new = _merge_commit(store, target)
+    return _Merge(old, new) if re.fullmatch(r"[0-9a-f]{40,64}", new) else new
+
+
+def _apply_merge(store: Path, merge: _Merge) -> str | None:
+    """Step 2 of a sync, under the commit lock: None once HEAD is the new commit, else `busy` or `other`."""
+    git_dir = store / ".git"
+    finish_interrupted_merge(store)
+    if _rev(store, "HEAD") != merge.old:
+        return "busy"  # a commit landed since step 1: the next commit point retries
+    if _integration_unsafe(store):
+        return "other"
+    marker = git_dir / MERGING_NAME
+    marker.write_text(f"{merge.old} {merge.new}\n", encoding="utf-8")
+    try:
+        _git(store, "read-tree", "-m", "-u", merge.old, merge.new)
+    except GitError:  # local changes would be overwritten, and git changed nothing
+        marker.unlink(missing_ok=True)
+        _mark_pending(store)
+        return "busy"
+    _git(store, "update-ref", "HEAD", merge.new, merge.old)
+    marker.unlink(missing_ok=True)
+    (git_dir / DIVERGED_NAME).unlink(missing_ok=True)
+    return None
+
+
+def _apply_locked(store: Path, merge: _Merge) -> str | None:
+    try:
+        fd = _lock(store)
+    except (OSError, GitError):
+        return "busy"
+    try:
+        return _apply_merge(store, merge)
+    except (OSError, GitError):
+        return "other"
+    finally:
+        os.close(fd)
+
+
+def _integrate(store: Path, target: _Target) -> str | None:
+    """Merge a fetched upstream that holds commits HEAD lacks; None when applied or when there was nothing to take."""
+    if _incoming(store) == 0:
+        return None
+    merge = _compute(store, target)
+    if isinstance(merge, str):
+        return merge
+    return _apply_locked(store, merge)
+
+
+def _sync_locked(store: Path, target: _Target) -> str | None:
+    ensure_merge_driver(store)
+    outcome = _run_fetch(store, target) or _integrate(store, target)
+    return _push_step(store, _run_push) if outcome is None else outcome
+
+
+def sync(store: Path, env: Mapping[str, str] | None = None) -> str | None:
+    """Fetch the upstream of a listed store, merge it, then push (`push_if_ahead`'s contract, plus `diverged` and `busy`).
+
+    `diverged`: the upstream cannot be merged, nothing was applied. `busy`: local changes or a commit in the way, the
+    next commit point retries. Holds the push lock for the whole run (one sync at a time), the commit lock only while
+    the merge is applied. Never raises. Call it after the commit lock is released."""
+    store = Path(store)
+    if not is_repo(store) or not push_listed(store, env):
+        return None
+    if _integration_unsafe(store):
+        return "other"
     plan = _plan(store)
     if plan is None:
         _mark_pending(store)
         return "no-upstream"
-    target, ahead = plan
-    if not ahead:
-        _clear_pending(store)
-        return None
-    _mark_pending(store)
-    result = _push_locked(store, target)
-    if result == PUSHED:
-        _clear_pending_if_level(store)
-    return result
+    if plan[1]:
+        _mark_pending(store)  # commits wait for a sync that works, also when another one runs now
+    try:
+        return _under_push_lock(store, lambda: _sync_locked(store, plan[0]))
+    except (OSError, GitError):
+        return "other"

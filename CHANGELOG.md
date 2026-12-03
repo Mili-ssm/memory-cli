@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- A store listed in the `push` file now syncs both ways at each commit point: it fetches its upstream, merges what is new without touching the working tree until the result is known (memory files changed on both machines are merged by the driver; a conflict the driver cannot resolve leaves everything as it was and marks the store diverged), then pushes. A push that used to be rejected because the other machine pushed first now succeeds after the merge. New outcome words: `diverged`, `busy` (local changes in the way: retried at the next commit point). Never for a store that is not listed or under `MEM_SANDBOX=1`.
 - Internal: `mem history merge-file` (hidden) is git's merge driver for memory files, and a store's `.git/config` and `.git/info/attributes` can now register it for `memories/*.md` (`store_git.ensure_merge_driver`). Nothing registers it yet. `.merge_file_*` joins the store's ignore lines.
 - Internal: a three-way merge of one memory file (`memories/merge3.py`), the rule set a store's git merge driver will apply: counters add, sources and logs join, dates take the earlier or later one, and free text changed differently on both sides is a conflict. Nothing calls it yet.
 - `mem check` now reports a text file that holds conflict markers (`<<<<<<< ` then `>>>>>>> `, also inside a code fence: reword the note) and a memory file in `memories/` that does not parse, and the history commit holds both back like any invalid note.

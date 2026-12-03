@@ -206,8 +206,14 @@ def make_ahead_of_remote(store, remote, tmp_path):
     git(other, "push", "-q", "origin", "HEAD")
 
 
+@pytest.fixture
+def stale_upstream(monkeypatch):
+    """No fetch: the sync does not see the other clone's commit, so its push is the one that is rejected."""
+    monkeypatch.setattr(store_git, "_run_fetch", lambda folder, target: None)
+
+
 def test_a_rejected_push_keeps_the_commit_the_exit_code_and_a_marker(
-    store, remote, tmp_path, capsys
+    store, remote, tmp_path, capsys, stale_upstream
 ):
     listed(store)
     make_ahead_of_remote(store, remote, tmp_path)
@@ -223,7 +229,7 @@ def test_a_rejected_push_keeps_the_commit_the_exit_code_and_a_marker(
     assert "error" not in entries[0]
 
 
-def test_the_marker_clears_after_a_push_by_hand(store, remote, tmp_path, capsys):
+def test_the_marker_clears_after_a_push_by_hand(store, remote, tmp_path, capsys, stale_upstream):
     listed(store)
     make_ahead_of_remote(store, remote, tmp_path)
     commit_by_hand(store, capsys)
@@ -323,6 +329,9 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
 ):
     listed(store)
     monkeypatch.setattr(store_git, "PUSH_TIMEOUT", 1)
+    monkeypatch.setattr(
+        store_git, "FETCH_TIMEOUT", 1
+    )  # the sync fetches first, through the same hanging ssh
     started = time.monotonic()
     code, _, err = commit_by_hand(store, capsys)
     assert code == 0 and "push timeout" in err and pending(store)

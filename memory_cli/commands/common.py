@@ -325,8 +325,8 @@ _TEMPLATES = resources.TEMPLATES
 
 
 def _push_after(store: Path, pushed: list[str] | None, warn: Callable[[str], None]) -> None:
-    """Push a listed store whose branch is ahead; a failure is one word through `warn`, never a git failure."""
-    outcome = store_git.push_if_ahead(store)
+    """Sync a listed store (fetch, merge, push when ahead); a failure is one word through `warn`, never a git failure."""
+    outcome = store_git.sync(store)
     if outcome == store_git.PUSHED:
         if pushed is not None:
             pushed.append(outcome)
