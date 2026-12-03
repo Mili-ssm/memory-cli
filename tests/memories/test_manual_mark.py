@@ -116,6 +116,38 @@ def test_a_side_that_removed_the_mark_beats_one_that_only_observed():
     assert "valid_until_set" not in fm and fm["valid_until"] == "2027-03-01"
 
 
+def test_a_mark_added_on_a_date_equal_to_the_base_is_a_change_of_the_pair():
+    base = doc()  # no date, no mark
+    ours = doc(valid_until="2027-01-15", valid_until_set=MANUAL)
+    theirs = doc(valid_until_set=MANUAL)
+    for fm in (merged(base, ours, theirs), merged(base, theirs, ours)):
+        assert "valid_until" not in fm and fm["valid_until_set"] == MANUAL
+
+
+def test_both_marked_with_one_date_equal_to_the_base_takes_the_later():
+    base = doc(valid_until="2027-01-01")
+    ours = doc(valid_until="2026-12-10", valid_until_set=MANUAL)
+    theirs = doc(valid_until="2027-01-01", valid_until_set=MANUAL)
+    for fm in (merged(base, ours, theirs), merged(base, theirs, ours)):
+        assert fm["valid_until"] == "2027-01-01" and fm["valid_until_set"] == MANUAL
+
+
+def test_only_the_mark_added_survives_an_observation_on_the_other_side():
+    base = doc()
+    ours = doc(valid_until_set=MANUAL)  # --for none
+    theirs = doc(observed=2)
+    for fm in (merged(base, ours, theirs), merged(base, theirs, ours)):
+        assert "valid_until" not in fm and fm["valid_until_set"] == MANUAL
+        assert fm["observed"] == 2
+
+
+def test_one_side_shortening_a_manual_date_wins_over_an_untouched_side():
+    base = doc(valid_until="2027-01-01", valid_until_set=MANUAL)
+    ours = doc(valid_until="2026-12-10", valid_until_set=MANUAL)
+    for fm in (merged(base, ours, base), merged(base, base, ours)):
+        assert fm["valid_until"] == "2026-12-10" and fm["valid_until_set"] == MANUAL
+
+
 def test_neither_marked_keeps_the_existing_rule():
     base = doc(valid_until="2026-12-01")
     fm = merged(base, doc(valid_until="2026-12-10"), doc(valid_until="2026-12-30"))

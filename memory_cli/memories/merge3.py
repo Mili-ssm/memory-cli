@@ -116,31 +116,29 @@ def _marked(meta: dict) -> bool:
     return mark == MANUAL
 
 
-def _manual_choices(base: dict, ours: dict, theirs: dict) -> tuple[bool, bool, bool]:
-    """(merged mark, ours chose the end, theirs chose the end). A side chose the end when it carries the mark and
-    either the base did not or the date moved: a side that only renewed (or observed) did not, so its automatic
-    date never beats a date or a "no date" chosen by hand (D8). A mark the base had and one side removed
-    (`--for default`) stays removed unless the other side chose a date meanwhile."""
-    base_marked = _marked(base)
-    base_date = _date_of(base.get("valid_until", _ABSENT), "valid_until")
-    marked = (_marked(ours), _marked(theirs))
-    chose = [
-        is_marked
-        and (
-            not base_marked
-            or _date_of(side.get("valid_until", _ABSENT), "valid_until") != base_date
-        )
-        for is_marked, side in zip(marked, (ours, theirs), strict=True)
+def _end_pair(base: dict, ours: dict, theirs: dict) -> tuple:
+    """The merged (`valid_until`, marked), judged as a pair against the base, not on the date alone. One side
+    changed the pair: its pair. Both did: a marked side beats an unmarked one (its date or its "no date"); both
+    marked, a cleared date wins, else the later; neither marked, the ordinary date rule (D8)."""
+    pairs = [
+        (_date_of(side.get("valid_until", _ABSENT), "valid_until"), _marked(side))
+        for side in (base, ours, theirs)
     ]
-    return any(chose) or all(marked), chose[0], chose[1]
-
-
-def _manual_end(b, o, t, chose: tuple[bool, bool]):
-    """The merged `valid_until` when some side chose the end by hand: the side that did, else (both did) the
-    ordinary rule, which lets a cleared date win and otherwise takes the later one."""
-    if all(chose):
-        return _valid_until(b, o, t)
-    return _date_of(o if chose[0] else t, "valid_until")
+    b, o, t = pairs
+    if o == b:
+        return t
+    if t == b:
+        return o
+    if o == t:
+        return o
+    if o[1] != t[1]:
+        return o if o[1] else t
+    if o[1]:
+        return (None if o[0] is None or t[0] is None else max(o[0], t[0]), True)
+    return (
+        _valid_until(*(side.get("valid_until", _ABSENT) for side in (base, ours, theirs))),
+        False,
+    )
 
 
 def _scalar(b, o, t):
@@ -169,8 +167,6 @@ def _merge_value(key: str, b, o, t, edited: tuple[bool, bool]):
         return _counter(b, o, t)
     if key == "status":
         return _status(b, o, t, *edited)
-    if key == "valid_until":
-        return _valid_until(b, o, t)
     if key in _SET_KEYS:
         return _list_of(key, b, o, t)
     if key in _EARLIER or key in _LATER:
@@ -182,14 +178,13 @@ def _merge_meta(base: dict, ours: dict, theirs: dict, edited: tuple[bool, bool])
     """The merged frontmatter; `edited` says whether ours and theirs differ from the base text. An empty `base`
     is the no-base case: every key reads as absent there."""
     merged: dict = {}
-    mark, *picked = _manual_choices(base, ours, theirs)
-    chose = (picked[0], picked[1])
+    end, mark = _end_pair(base, ours, theirs)
     for key in dict.fromkeys([*ours, *theirs]):
         b, o, t = (side.get(key, _ABSENT) for side in (base, ours, theirs))
         if key == "valid_until_set":
             value = MANUAL if mark else None
-        elif key == "valid_until" and any(chose):
-            value = _manual_end(b, o, t, chose)
+        elif key == "valid_until":
+            value = end
         else:
             value = _merge_value(key, b, o, t, edited)
         if value is _ABSENT or (value is None and not (o is None and t is None)):
