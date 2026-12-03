@@ -1,5 +1,6 @@
 """Memories: the record model, parsing and writing, matching, terms, locations, sightings, rules and fingerprints.
 
+`children`: the registered projects inside a project's root that have a memory folder (registry lookup, no walk)
 `fingerprints`: lookups of the digest: fingerprints, stored heading or line of a lesson
 `journal`: curation log: record text before an action, and undo
 `lifetimes`: lifetimes in days per kind: built-in table, store, user and project settings files
@@ -12,6 +13,7 @@
 `project_file`: `mem-project.yaml`, its name and the bounded read of a file that comes from a repository
 `project_links`: link identity of a store project: normalized remotes, slugs, the `link:` key of `mem-project.yaml`
 `project_move`: moves a project's files between `.memory/` and its store folder: copy, compare, delete, per-file clash rules
+`relatives`: the session start lines that name a project's parents and children with their counts
 `records`: facade re-exporting names as `records.<name>`; no logic
 `rules`: which lessons load as rules at session start, order, text
 `sightings`: sightings, cases and versions of a memory

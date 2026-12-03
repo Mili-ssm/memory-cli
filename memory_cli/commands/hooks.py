@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 
 from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
+from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, jobs, resources
-from memory_cli.memories import project_move, records, rules
+from memory_cli.memories import project_move, records, relatives, rules
 from memory_cli.session import handoff
 from memory_cli.session import notices as session_notices
 from memory_cli.settle import state as settle_state
@@ -517,6 +518,21 @@ def _leftovers_line(project: Path | None, folder: Path | None) -> str | None:
     return f"{left} files are left behind in this project's .memory/; mem projects link brings them in."
 
 
+def _relatives_lines(project: Path | None, cwd: Path) -> list[str]:
+    """The parents and children lines of the project (see `memories.relatives`); a failure leaves them out."""
+    if project is None:
+        return []
+    lines = []
+    for make in (
+        lambda: relatives.parents_line(cwd, os.environ),
+        lambda: relatives.children_line(project, os.environ),
+    ):
+        line = _session_notice(make)
+        if line:
+            lines.append(line)
+    return lines
+
+
 def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[str, int]) -> str:
     store = args.root if isinstance(args.root, Path) else None
     cwd = _hook_cwd(data)
@@ -529,7 +545,9 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
     )
     notice = _session_notices(store, memories)
     folder = _session_project_folder(project)
-    notice = "\n".join(x for x in (notice, _leftovers_line(project, folder)) if x) or None
+    register_project(project)  # a project becomes a known child of its parents at its first session
+    extra = [notice, _leftovers_line(project, folder), *_relatives_lines(project, cwd)]
+    notice = "\n".join(x for x in extra if x) or None
     return session_index(
         store,
         folder,
@@ -546,7 +564,7 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
 
 def cmd_session_index(args: argparse.Namespace) -> int:
     """Never fails: the rules matter most when nothing is configured yet. Writes only the hook log and the plugin-root record, with --hook,
-    and the day's due-note count (session_notices.DUE_CACHE_NAME)."""
+    the day's due-note count (session_notices.DUE_CACHE_NAME) and the project's entry in the registry."""
     started = time.monotonic()
     data = _hook_input() if args.hook else {}
     stats: dict[str, int] = {}

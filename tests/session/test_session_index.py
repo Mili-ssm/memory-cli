@@ -163,12 +163,9 @@ def test_command_writes_nothing(hub_root, proj, monkeypatch, tmp_path):
     after = sorted(p for p in tmp_path.rglob("*"))
     cache = Path(
         os.environ["MEM_DATA"]
-    )  # the one write: the day's due count (check.DUE_CACHE_NAME)
-    assert [p for p in after if p not in before] in (
-        [],
-        [cache],
-        [cache, cache / "due-counts.json"],
-    )
+    )  # the writes: the day's due count (check.DUE_CACHE_NAME) and the project's registry entry
+    written = [p for p in after if p not in before]
+    assert set(written) <= {cache, cache / "due-counts.json", cache / "projects.json"}
 
 
 def test_state_memories_come_first(proj):
@@ -257,7 +254,11 @@ def test_without_hook_reads_no_input_and_logs_nothing(tmp_path, monkeypatch, cap
     monkeypatch.setenv("MEM_DATA", str(tmp_path / "data"))
     monkeypatch.setattr("sys.stdin", Boom())
     assert mem.main(["session-index"]) == 0
-    assert not (tmp_path / "data").exists()
+    # no hook log: the registry entry of the project is the only file the data folder may hold
+    assert [p.name for p in (tmp_path / "data").rglob("*") if p.is_file()] in (
+        [],
+        ["projects.json"],
+    )
 
 
 def test_triage_line_counts_the_lessons_awaiting_triage(tmp_path):

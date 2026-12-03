@@ -194,7 +194,7 @@ def _git_above(folder: Path) -> bool:
     return any((p / ".git").exists() for p in (folder, *folder.parents))
 
 
-def _marked(folder: Path, memories: list[Memory]) -> list[Memory]:
+def marked_tracked(folder: Path, memories: list[Memory]) -> list[Memory]:
     """The records git tracks in `folder` marked `from repository`. No `.git` above: nothing is tracked. `.git`
     present and git failing or timing out: everything counts as tracked."""
     if not _git_above(folder):
@@ -208,7 +208,7 @@ def mark_if_parent(
     """The records of `project`, named by the caller, marked as in a parent list when it is a parent of the project
     at `cwd`, loaded there or dropped over a limit: a tracked parent record shows its mark however it is asked for."""
     folder = project.resolve()
-    return _marked(folder, memories) if folder in find_parents(cwd, env).paths else memories
+    return marked_tracked(folder, memories) if folder in find_parents(cwd, env).paths else memories
 
 
 def load_parent_memories(
@@ -234,5 +234,5 @@ def load_parent_memories(
                 file=sys.stderr,
             )
             continue
-        loaded.append(ParentMemories(label, _marked(folder, memories)))
+        loaded.append(ParentMemories(label, marked_tracked(folder, memories)))
     return loaded, found.messages

@@ -167,7 +167,7 @@ def parser_add_memory_marks(sub: Any) -> None:
     ).set_defaults(func=cmd_forget)
 
 
-def _register_project(project: Path | None) -> None:
+def register_project(project: Path | None) -> None:
     """Record the project in the local registry; never fails or prints, the command it follows has succeeded."""
     if project is None:
         return
@@ -633,7 +633,7 @@ def _remember_report(
     related: Sequence[records.Memory],
 ) -> None:
     """The handle and path on stdout; the warning and the related memories on stderr."""
-    _register_project(target.project)
+    register_project(target.project)
     if target.project is None:
         rel = m.path.relative_to(target.folder)
     elif target.folder.parent == target.project:
@@ -877,7 +877,7 @@ def _act(
         print(f"mem: {exc}", file=sys.stderr)
         return 2
     if found[0].scope == "project":
-        _register_project(records.project_root(Path.cwd(), os.environ))
+        register_project(records.project_root(Path.cwd(), os.environ))
     print("\n".join(lines))
     common.log_usage(
         common._optional_store(args), {"cmd": name, "scope": found[0].scope, **_approval(args)}
@@ -1567,7 +1567,7 @@ def _memory_edit_finish(
 ) -> None:
     """Report an edit that was written: register the project, print the result, log the use."""
     if m.scope == "project":
-        _register_project(records.project_root(Path.cwd(), os.environ))
+        register_project(records.project_root(Path.cwd(), os.environ))
     if short_removed:
         print(
             "mem: the short form was removed with the old claim: write a new one with --short",
