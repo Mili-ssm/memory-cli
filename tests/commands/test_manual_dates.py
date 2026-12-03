@@ -104,7 +104,9 @@ def test_until_with_for_is_refused(project, command, capsys):
 @ALL_COMMANDS
 def test_a_bad_for_exits_2_naming_the_forms(project, command, bad, capsys):
     with pytest.raises(SystemExit) as exit_info:
-        run(command, project, "--for", bad)
+        run(
+            command, project, f"--for={bad}"
+        )  # one word: Python 3.12 reads a separate "-1d" as an option
     assert exit_info.value.code == EXIT_USAGE
     assert "<N>d, none or default" in capsys.readouterr().err
 
