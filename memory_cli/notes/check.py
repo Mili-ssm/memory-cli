@@ -8,6 +8,9 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core.conflict_markers import has_markers
+from memory_cli.memories.model import GLOBAL_DIR
+from memory_cli.memories.parse import load_memories
 from memory_cli.notes import index as index_mod
 from memory_cli.notes import note as notes_mod
 from memory_cli.notes.due import rule_requirements
@@ -584,6 +587,54 @@ def rule_file_size(root: Path, notes: list[Note], topics: dict | None) -> list[P
     return problems
 
 
+_TEXT_SUFFIXES = frozenset({".md", ".yaml", ".yml"})
+
+
+def _marked_files(root: Path) -> list[str]:
+    """The text files (same walk as rule 13) that hold conflict markers."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        local_data = {"data"} if Path(dirpath).parent == root / "research" else set()
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".") and d not in _UNTRACKED_DIRS and d not in local_data
+        )
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if name.startswith(".") or path.suffix not in _TEXT_SUFFIXES:
+                continue
+            try:
+                if path.lstat().st_size > MAX_FILE_BYTES or not has_markers(
+                    path.read_text(encoding="utf-8")
+                ):
+                    continue
+            except (OSError, UnicodeDecodeError):  # an unreadable file is not a marker finding
+                continue
+            found.append(path.relative_to(root).as_posix())
+    return found
+
+
+def rule_merge_leftovers(root: Path, notes: list[Note], topics: dict | None) -> list[Problem]:
+    """Rule 17: no conflict markers in a text file, and every memory file parses.
+
+    A merge that stops leaves both; the history commit holds these files back. A marked memory is
+    reported once, as marked."""
+    marked = _marked_files(root)
+    problems = [Problem(rel, 1, "conflict markers left in the file") for rel in marked]
+    for mem in load_memories(root / GLOBAL_DIR, "global"):
+        rel = mem.path.relative_to(root).as_posix()
+        if mem.error is not None and rel not in marked:
+            problems.append(
+                Problem(
+                    rel,
+                    1,
+                    f"memory does not parse: {mem.error}",
+                )
+            )
+    return problems
+
+
 def rule_handles(root: Path, notes: list[Note], topics: dict | None) -> list[Problem]:
     """Rule 14: no two typed notes share a handle (`_handle`), so a handle names one note."""
     groups: dict[str, list[str]] = collections.defaultdict(list)
@@ -770,6 +821,7 @@ RULES = [
     rule_handles,
     rule_syntheses,
     rule_supersession,
+    rule_merge_leftovers,
 ]
 
 

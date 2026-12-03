@@ -582,6 +582,21 @@ def test_fixed_note_is_committed_next_time(repo):
     assert not (repo / ".git" / "mem-held-back").exists()
 
 
+def test_files_with_conflict_markers_are_held_back(repo):
+    marked = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> origin/main\n"
+    good = note(repo, "good")
+    body = repo / note(repo, "body")
+    body.write_text(body.read_text(encoding="utf-8") + marked, encoding="utf-8")
+    memories = repo / "memories"
+    memories.mkdir(exist_ok=True)
+    (memories / "bad.md").write_text(f"---\nkind: lesson\n{marked}---\nBody\n", encoding="utf-8")
+    assert store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))
+    assert good in tracked(repo)
+    held = ["knowledge/notes/body.md", "memories/bad.md"]
+    assert not set(held) & set(tracked(repo))
+    assert sorted(store_git.held_back(repo)) == held
+
+
 def test_deleted_note_is_not_held_back(repo):
     gone = note(repo, "gone")
     store_git.commit_if_changed(repo, "m", validate=check_rules.invalid_changed(repo))

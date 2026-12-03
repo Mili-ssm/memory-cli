@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `mem check` now reports a text file that holds conflict markers (`<<<<<<< ` then `>>>>>>> `, also inside a code fence: reword the note) and a memory file in `memories/` that does not parse, and the history commit holds both back like any invalid note.
 - `mem history commit` and the push after it now do nothing while a merge or rebase is stopped in the store (it prints `a merge or rebase is in progress: finish or abort it, then run mem history commit`), so a conflicted state is never committed. Git's text is read in English whatever the locale.
 
 ## [0.5.0] - 2026-12-03
