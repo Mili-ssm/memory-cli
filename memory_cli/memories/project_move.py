@@ -5,7 +5,10 @@ keeps it). A source is never removed before its bytes are verified at the target
 every file in at least one place and a second run finishes. Equal files are skipped; a differing memory (a top-level
 `*.md`) is stored under the next free name (`-2`, as the engine names clashing memories); any other differing file
 keeps the target's version and the source stays, listed as left behind. `mem-project.yaml` is merged instead: the
-target's keys win, and the repository's `link:` is never copied (a repository cannot name a link, D5)."""
+target's keys win, a key only the source has is added, and the repository's `link:` is never copied (a repository
+cannot name a link, D5); the report names what was kept, added and dropped, because the source file is then removed.
+A move that fails part way raises `MoveInterruptedError` naming the file; a temporary file of a killed run is removed
+when the next move starts."""
 
 from __future__ import annotations
 
@@ -26,6 +29,27 @@ TEMP_SUFFIX = ".mem-move.tmp"
 _LINK_KEY = "link"
 
 
+class MoveInterruptedError(OSError):
+    """A move stopped at one file; `rel` is its name in the project, and running the move again finishes it."""
+
+    def __init__(self, rel: str, cause: OSError) -> None:
+        self.reason = cause.strerror or str(cause)
+        super().__init__(f"{rel}: {self.reason}")
+        self.rel = rel
+
+
+@dataclass
+class SettingsMerge:
+    """What merging a `mem-project.yaml` into one that already existed did."""
+
+    rel: str
+    kept: list[str] = field(default_factory=list)  # keys the target had (its values stay)
+    added: list[str] = field(default_factory=list)  # keys only the source had
+    dropped: dict[str, tuple[object, object]] = field(
+        default_factory=dict
+    )  # key -> (source value lost, target value kept)
+
+
 @dataclass
 class MoveReport:
     """What a move did, as folder-relative paths."""
@@ -36,6 +60,7 @@ class MoveReport:
     left: list[str] = field(
         default_factory=list
     )  # differing, kept at the target, still at the source
+    merged: list[SettingsMerge] = field(default_factory=list)
 
 
 def local_folder(project: Path) -> Path:
@@ -118,7 +143,17 @@ def _merge_project_file(source: Path, target: Path, report: MoveReport, rel: str
     old = _mapping(target) if target.exists() else {}
     if new is None or old is None:
         return False
-    merged = {**old, **{k: v for k, v in new.items() if k != _LINK_KEY and k not in old}}
+    new = {k: v for k, v in new.items() if k != _LINK_KEY}
+    merged = {**old, **{k: v for k, v in new.items() if k not in old}}
+    if target.exists():
+        report.merged.append(
+            SettingsMerge(
+                rel,
+                kept=[k for k in old if k != _LINK_KEY],
+                added=[k for k in new if k not in old],
+                dropped={k: (v, old[k]) for k, v in new.items() if k in old and old[k] != v},
+            )
+        )
     if merged == old:
         report.skipped.append(rel)
         return True
@@ -181,17 +216,29 @@ def _remove_empty(root: Path) -> None:
         return
 
 
+def remove_temporaries(root: Path) -> None:
+    """Delete the `*.mem-move.tmp` files a killed move left under `root`."""
+    if root.is_dir():
+        for path in root.rglob(f"*{TEMP_SUFFIX}"):
+            if path.is_file() and not path.is_symlink():
+                path.unlink(missing_ok=True)
+
+
 def into_store(local: Path, folder: Path) -> MoveReport:
     """Move the content of `local` (a project's `.memory/`) into `folder`, created when missing. Empty source
-    folders go, and `local` itself only when nothing is left in it."""
+    folders go, and `local` itself only when nothing is left in it. `MoveInterruptedError` names the file that failed."""
     report = MoveReport()
     refuse_unsafe(local, folder)
     if not local.is_dir():
         return report
     folder.mkdir(parents=True, exist_ok=True)
+    remove_temporaries(folder)
     for rel in _files(local):
-        if _place(local, folder, rel, report):
-            (local / rel).unlink()
+        try:
+            if _place(local, folder, rel, report):
+                (local / rel).unlink()
+        except OSError as exc:
+            raise MoveInterruptedError(PurePosixPath(rel).as_posix(), exc) from exc
     _remove_empty(local)
     return report
 
@@ -229,4 +276,8 @@ def leftovers(project: Path) -> int:
     local = local_folder(project)
     if not local.is_dir():
         return 0
-    return sum(1 for p in local.rglob("*") if p.is_file() and not p.is_symlink())
+    return sum(
+        1
+        for p in local.rglob("*")
+        if p.is_file() and not p.is_symlink() and not p.name.endswith(TEMP_SUFFIX)
+    )

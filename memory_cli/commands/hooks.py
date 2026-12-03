@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.core import auto_state, jobs, resources
-from memory_cli.memories import records, rules
+from memory_cli.memories import project_move, records, rules
 from memory_cli.session import handoff
 from memory_cli.session import notices as session_notices
 from memory_cli.settle import state as settle_state
@@ -507,6 +507,16 @@ def _session_project_folder(project: Path | None) -> Path | None:
         return None
 
 
+def _leftovers_line(project: Path | None, folder: Path | None) -> str | None:
+    """One line when a linked project's own `.memory/` still holds files (D4b); a file check, no git call."""
+    if project is None or folder is None or folder == project_move.local_folder(project):
+        return None
+    left = _session_notice(lambda: str(project_move.leftovers(project)))
+    if not left or left == "0":
+        return None
+    return f"{left} files are left behind in this project's .memory/; mem projects link brings them in."
+
+
 def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[str, int]) -> str:
     store = args.root if isinstance(args.root, Path) else None
     cwd = _hook_cwd(data)
@@ -519,6 +529,7 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
     )
     notice = _session_notices(store, memories)
     folder = _session_project_folder(project)
+    notice = "\n".join(x for x in (notice, _leftovers_line(project, folder)) if x) or None
     return session_index(
         store,
         folder,

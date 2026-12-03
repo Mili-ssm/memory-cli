@@ -116,6 +116,15 @@ def test_the_stores_lifetimes_win_over_the_local_ones(sides):
     assert not local.exists()
 
 
+def test_the_settings_merge_is_reported_with_kept_added_and_dropped_keys(sides):
+    local, folder = sides
+    put(local, "mem-project.yaml", "lifetimes: {forget_after: 7}\nnotes: mine\n")
+    put(folder, "mem-project.yaml", "lifetimes: {forget_after: 30}\nlink: {remotes: []}\n")
+    (merge,) = project_move.into_store(local, folder).merged
+    assert (merge.kept, merge.added) == (["lifetimes"], ["notes"])
+    assert merge.dropped == {"lifetimes": ({"forget_after": 7}, {"forget_after": 30})}
+
+
 def test_a_failure_part_way_loses_nothing_and_a_second_run_finishes(sides, monkeypatch):
     local, folder = sides
     for name in ("a.md", "b.md", "c.md"):

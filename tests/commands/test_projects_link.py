@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import yaml
 from memory_cli import mem
 from memory_cli.commands import admin
 from memory_cli.core import auto_state, jobs
-from memory_cli.memories import locations
+from memory_cli.memories import locations, project_move
 from support.linked import git
 
 REMOTE = "github.com/acme/app"
@@ -409,3 +410,77 @@ def test_list_is_unchanged_when_the_store_holds_no_link(world, capsys):
     run(capsys, "projects", "add", str(world.project))
     code, out, _ = run(capsys, "projects", "list")
     assert code == 0 and out == f"app\t1 memories\t{world.project.resolve()}\n"
+
+
+def test_link_merges_the_settings_file_and_says_what_it_kept_added_and_dropped(world, capsys):
+    world.folder.mkdir(parents=True)
+    (world.folder / "mem-project.yaml").write_text(
+        f"notes: store-value\nonly_store: 1\nlink: {{remotes: [{REMOTE}], aliases: []}}\n",
+        encoding="utf-8",
+    )
+    world.local("mem-project.yaml", "# mine\nnotes: local-value\nonly_local: 2\n")
+    code, out, err = run(capsys, "projects", "link")
+    assert code == 0, err
+    doc = world.link_doc()
+    assert doc["notes"] == "store-value" and doc["only_local"] == 2 and doc["only_store"] == 1
+    assert doc["link"]["remotes"] == [REMOTE]
+    assert not (world.project / ".memory").exists()
+    assert (
+        "merged\tmem-project.yaml\tkept from the store: notes, only_store; added from yours: only_local"
+        in out
+    )
+    assert "your value of notes was dropped" in err and '"local-value"' in err
+    assert "only_local" not in err
+
+
+def test_link_to_a_read_only_store_is_refused_before_moving_anything(world, capsys):
+    world.local("a.md", "a\n")
+    (world.store / "projects").mkdir()
+    (world.store / "projects").chmod(0o500)
+    try:
+        code, out, err = run(capsys, "projects", "link")
+    finally:
+        (world.store / "projects").chmod(0o700)
+    assert code != 0 and not out
+    lines = err.strip().splitlines()
+    assert len(lines) == 1 and str(world.store) in lines[0] and "not writable" in lines[0]
+    assert (world.project / ".memory" / "a.md").is_file()
+
+
+def test_an_interrupted_link_prints_no_result_line_and_a_second_run_finishes(
+    world, capsys, monkeypatch
+):
+    world.local("a.md", "a\n")
+    world.local("b.md", "b\n")
+    real = project_move.shutil.copyfile
+
+    def fail_on_b(source, target, *args, **kwargs):
+        if Path(source).name == "b.md":
+            raise PermissionError(13, "Permission denied", str(target))
+        return real(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(project_move.shutil, "copyfile", fail_on_b)
+    code, out, err = run(capsys, "projects", "link")
+    assert code != 0 and not out
+    lines = err.strip().splitlines()
+    assert len(lines) == 1 and "b.md" in lines[0] and "mem-move" not in lines[0]
+    assert "run mem projects link again" in lines[0]
+    monkeypatch.setattr(project_move.shutil, "copyfile", real)
+    (world.folder / ".c.md.zzzz.mem-move.tmp").write_text("junk", encoding="utf-8")
+    code, out, err = run(capsys, "projects", "link")
+    assert code == 0, err
+    assert out.startswith("updated acme-app")
+    assert world.files(world.folder).keys() >= {"a.md", "b.md", "mem-project.yaml"}
+    assert not list(world.folder.rglob("*.mem-move.tmp"))
+    assert not (world.project / ".memory").exists()
+
+
+def test_session_start_names_the_files_left_behind_by_a_linked_project(world, capsys):
+    world.local("a.md", "a\n")
+    assert run(capsys, "projects", "link")[0] == 0
+    world.local("left1.md", "1\n")
+    world.local("sub/left2.md", "2\n")
+    out = run(capsys, "session-index")[1]
+    assert "2 files are left behind" in out and "mem projects link" in out
+    shutil.rmtree(world.project / ".memory")
+    assert "left behind" not in run(capsys, "session-index")[1]

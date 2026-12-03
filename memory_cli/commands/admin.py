@@ -7,11 +7,13 @@ import contextlib
 import dataclasses
 import datetime
 import io
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -418,7 +420,8 @@ def _entry_link(
     remotes = locations.remotes_of(path)
     live = [x for x in links if x.unlinked is None]
     return next(
-        (x for pool in (live, links) if (x := _unlinked_twin(pool, remotes)) is not None), None
+        (x for pool in (live, links) if (x := _link_named_by_remotes(pool, remotes)) is not None),
+        None,
     )
 
 
@@ -511,7 +514,20 @@ def _store_for_projects(args: argparse.Namespace) -> Path:
         raise _RefusedError(f"the store {store or '(none set)'} does not exist; run mem init.")
     if not records.store_is_writable(store):
         raise _RefusedError(f"the store {store} is not writable: it has no mem-store.yaml.")
+    _prove_writable(store)
     return store
+
+
+def _prove_writable(store: Path) -> None:
+    """Create and remove a temporary file in the store and in `projects/`: the marker file proves nothing."""
+    for folder in (store, store / project_links.PROJECTS_DIR):
+        if not folder.is_dir():
+            continue
+        try:
+            with tempfile.TemporaryFile(dir=folder):
+                pass
+        except OSError as exc:
+            raise _RefusedError(f"the store {store} is not writable: {exc.strerror}.") from exc
 
 
 def _current_project() -> Path:
@@ -595,8 +611,8 @@ def _new_slug(args: argparse.Namespace, project: Path, remotes: Sequence[str], s
     return slug
 
 
-def _unlinked_twin(links: Sequence[project_links.Link], remotes: Sequence[str]):
-    """The link marked unlinked that one of `remotes` names: relinking reuses its folder."""
+def _link_named_by_remotes(links: Sequence[project_links.Link], remotes: Sequence[str]):
+    """The first link (live or marked unlinked) that one of `remotes` names: relinking reuses its folder."""
     return next(
         (x for r in remotes if (x := project_links.find_by_remote(links, r)) is not None), None
     )
@@ -619,7 +635,7 @@ def _linked_record(
     project was already linked."""
     links = _store_links(store)
     current = locations.linked(project, os.environ, store)
-    base = current or _unlinked_twin(links, remotes)
+    base = current or _link_named_by_remotes(links, remotes)
     extra = _extra_remotes(args.add_remote)
     if base is None:
         slug = _new_slug(args, project, remotes, store)
@@ -647,6 +663,17 @@ def _print_move(report: project_move.MoveReport) -> None:
             f"mem: left behind: {rel} differs from the store's, which was kept; yours stays in .memory/.",
             file=sys.stderr,
         )
+    for merge in report.merged:
+        print(
+            f"merged\t{merge.rel}\tkept from the store: {', '.join(merge.kept) or '-'}; "
+            f"added from yours: {', '.join(merge.added) or '-'}"
+        )
+        for key, (lost, kept) in merge.dropped.items():
+            print(
+                f"mem: {merge.rel}: your value of {key} was dropped: {json.dumps(lost, default=str)} "
+                f"(the store's {json.dumps(kept, default=str)} was kept).",
+                file=sys.stderr,
+            )
 
 
 def _projects_link(args: argparse.Namespace, data: Path) -> int:
@@ -667,8 +694,15 @@ def _projects_link(args: argparse.Namespace, data: Path) -> int:
             "this machine's registry of projects cannot be written, so the link is not kept."
         )
     locations.forget_resolution()
+    try:
+        report = project_move.into_store(local, link.folder)
+    except project_move.MoveInterruptedError as exc:
+        raise _RefusedError(
+            f"could not move {exc.rel} into the store ({exc.reason}); "
+            "run mem projects link again to finish the move."
+        ) from exc
     print(f"{'updated' if was_linked else 'linked'} {link.slug}\t{link.folder}")
-    _print_move(project_move.into_store(local, link.folder))
+    _print_move(report)
     return 0
 
 
@@ -698,7 +732,7 @@ def _link_to_leave(project: Path, store: Path) -> project_links.Link:
     remotes = _repository_remotes(project)
     live = [x for x in links if x.unlinked is None]
     for pool in (live, links):
-        found = _unlinked_twin(pool, remotes)
+        found = _link_named_by_remotes(pool, remotes)
         if found is not None:
             return found
     raise _RefusedError("this project is not linked.")
