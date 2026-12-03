@@ -379,10 +379,55 @@ def test_history_commit_hook_is_silent_and_exit_0_when_git_fails(repo, monkeypat
     assert '"hook": "session-end"' in hooks and '"failed": true' in hooks
 
 
-def test_history_commit_hook_commits_a_session_end_message(repo, capsys):
+@pytest.mark.parametrize(
+    ("point", "argv"), [("end", []), ("end", ["--point", "end"]), ("start", ["--point", "start"])]
+)
+def test_history_commit_hook_commits_a_session_message_of_the_point(repo, point, argv):
     (repo / "scratch-a.txt").write_text("a\n", encoding="utf-8")
+    assert mem.main(["history", "commit", "--hook", *argv]) == 0
+    assert commits(repo)[0].startswith(f"session {point} ")
+    assert commits(repo)[0].endswith(": 1 files")
+
+
+def hook_records(name):
+    log = Path(os.environ["MEM_DATA"]) / "hooks" / "log.jsonl"
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    return [row for row in rows if row.get("hook") == name]
+
+
+@pytest.mark.parametrize("extra", [["--detached"], []])
+def test_a_start_run_while_an_automatic_run_holds_the_lock_commits_nothing(
+    repo, monkeypatch, extra
+):
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    before = commits(repo)
+    fd = jobs.take_run_lock(auto_state.auto_dir(Path(os.environ["MEM_DATA"]), repo))
+    assert fd is not None
+    try:
+        assert mem.main(["history", "commit", "--hook", "--point", "start", *extra]) == 0
+    finally:
+        os.close(fd)
+    assert commits(repo) == before
+    if extra:
+        done = hook_records("session-start")[-1]
+        assert done["phase"] == "done" and done["committed"] is False
+
+
+def test_a_hook_commit_that_finds_the_commit_lock_busy_exits_0_and_the_next_point_commits(
+    repo, monkeypatch
+):
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(store_git, "LOCK_WAIT", SHORT_LOCK_WAIT)
+    before = commits(repo)
+    fd = store_git._lock(repo)
+    try:
+        assert mem.main(["history", "commit", "--hook", "--point", "start"]) == 0
+    finally:
+        os.close(fd)
+    assert commits(repo) == before
+    assert hook_records("session-start")[-1]["failed"] is True
     assert mem.main(["history", "commit", "--hook"]) == 0
-    assert commits(repo)[0].startswith("session end ") and commits(repo)[0].endswith(": 1 files")
+    assert "scratch.txt" in git(repo, "ls-tree", "-r", "--name-only", "HEAD")
 
 
 def test_history_commit_hook_exits_0_without_a_store_or_a_repository(store, monkeypatch):

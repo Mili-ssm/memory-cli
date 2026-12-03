@@ -116,16 +116,12 @@ def _history_repo(args: argparse.Namespace, hook: bool) -> Path | None:
     return store
 
 
-def _history_point(args: argparse.Namespace) -> str:
-    return getattr(args, "point", "end")
-
-
 def _history_message(args: argparse.Namespace, hook: bool) -> str | Callable[[int], str]:
     """The commit message: `-m`, or a line stamped with the time of the call."""
     if args.message:
         return args.message
     now = datetime.datetime.now()
-    label = f"session {_history_point(args)}" if hook else "manual commit"
+    label = f"session {args.point}" if hook else "manual commit"
     return lambda n: f"{label} {now:%Y-%m-%d %H:%M}: {n} files"
 
 
@@ -138,7 +134,7 @@ def _print_commit_notes(held: list[str], pushed: list[str], failed: bool) -> Non
 
 def _history_commit(args: argparse.Namespace, store: Path, hook: bool, started: float) -> int:
     detached = hook and args.detached
-    name = f"session-{_history_point(args)}"
+    name = f"session-{args.point}" if hook else ""
     if detached:
         common._log_hook({"hook": name, "phase": "started"})
     if hook and auto_state.run_lock_held(common.data_dir(os.environ), store):
@@ -193,13 +189,13 @@ def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     history_commit.add_argument(
         "--hook",
         action="store_true",
-        help="the SessionEnd hook: a `session end` message, silent, always exit 0, log the call",
+        help="a session hook (SessionStart or SessionEnd, see --point): a `session <point>` message, silent, always exit 0, log the call",
     )
     history_commit.add_argument(
         "--point",
         choices=("start", "end"),
         default="end",
-        help="with --hook: the session point that runs it (`start` or `end`), for the message and the log",
+        help="with --hook: the session point that runs it (`start` or `end`), for the message and the log; ignored without --hook",
     )
     history_commit.add_argument(
         "--detached",

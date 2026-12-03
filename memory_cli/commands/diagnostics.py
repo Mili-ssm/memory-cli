@@ -33,7 +33,7 @@ def _hook_stamp(line: str, host: str) -> dict[str, str] | None:
         if not isinstance(record, dict) or record.get("host") != host:
             return None
         hook = record.get("hook")
-        if hook not in {"session-index", "session-end", "post-compact", "signal"}:
+        if hook not in {"session-index", "session-start", "session-end", "post-compact", "signal"}:
             return None
         stamp = datetime.fromisoformat(record["t"]).isoformat()
         return {"hook": hook, "time": stamp}

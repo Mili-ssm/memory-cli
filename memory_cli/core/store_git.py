@@ -188,9 +188,9 @@ def integration_in_progress(store: Path) -> bool:
     )  # a GitError propagates: never commit blind
 
 
-def _lock(store: Path, wait: float = LOCK_WAIT):
+def _lock(store: Path, wait: float | None = None):
     fd = os.open(store / ".git" / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
-    deadline = time.monotonic() + wait
+    deadline = time.monotonic() + (LOCK_WAIT if wait is None else wait)  # read at call time
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

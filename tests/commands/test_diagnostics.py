@@ -37,6 +37,27 @@ def test_diagnostics_reads_store_and_sanitizes_hook_log(tmp_path, monkeypatch, c
     assert "do not output" not in out
 
 
+def test_diagnostics_reads_a_session_start_record_like_a_session_end_one(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("MEM_HOST", "codex")
+    monkeypatch.setenv("MEM_STORE", str(tmp_path))
+    data = Path(os.environ["MEM_DATA"])
+    (data / "hooks").mkdir(parents=True)
+    (data / "hooks/log.jsonl").write_text(
+        "".join(
+            json.dumps({"host": "codex", "hook": hook, "t": day}) + "\n"
+            for hook, day in (("session-end", "2026-01-01"), ("session-start", "2026-01-02"))
+        )
+    )
+    assert mem.main(["diagnostics"]) == 0
+    assert json.loads(capsys.readouterr().out)["hooks"]["last_observed"] == {
+        "hook": "session-start",
+        "time": "2026-01-02T00:00:00",
+    }
+
+
 def test_diagnostics_reports_no_plugin_or_manifest_for_standalone(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(diagnostics, "PLUGIN", tmp_path / "standalone")
     monkeypatch.setenv("MEM_HOST", "codex")
