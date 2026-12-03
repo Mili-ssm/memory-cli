@@ -19,7 +19,7 @@ EXIT_REFUSED = 2  # mem's exit code for a refused or invalid command
 EXIT_FORBIDDEN_TERM = 4  # mem's exit code when a global text holds a forbidden term
 HUB_PAIRS = 6  # pairs among the four notes of the hub block
 SUMMARY = (
-    "{c} cold and {f} forgotten by date: mem memories --dead lists them, "
+    "{c} cold and {f} forgotten by date: mem memories --dead{s} lists them, "
     "mem observe <handle> renews one\n"
 )
 ALIVE_MEMORIES = 2  # memories still listed once the dead ones are filtered out
@@ -169,7 +169,7 @@ def test_curate_prints_the_four_blocks(project, capsys):
         f"  m:k1  [lesson, {days_ago(1)}]  Retries need idempotency keys on payment calls",
         f"    m:k2  [lesson, {days_ago(1)}]  Retries never need idempotency keys on payment calls",
         "      differ in: never",
-        SUMMARY.format(c=1, f=0).rstrip("\n"),
+        SUMMARY.format(c=1, f=0, s=" --all").rstrip("\n"),
         "seen 3 times or more: general enough for a global lesson? (mem promote <h>)",
         "  m:often  observed 4  Zebra crossing lights flicker",
         "not confirmed in 90 days (decide: mem confirm <h> or mem forget <h>)",
@@ -1128,6 +1128,7 @@ def test_past_the_budget_found_items_say_at_least_and_none_say_nothing(
 def test_count_failure_keeps_the_rules(project, gfolder, monkeypatch):
     put(project, "r1", "Always run the linter before committing", extra="reach: general\n")
     put(project, "exp", "Cache warmup takes long", created=days_ago(120))
+    put(project, "old", "Retired rollout plan", extra=f"valid_until: '{days_ago(5)}'\n")
     clean = _session(project, gfolder)
     assert "Curation due" in clean
 
@@ -1420,7 +1421,9 @@ def test_curate_summarizes_cold_and_forgotten_by_date_in_one_line(project, capsy
     put(project, "named", "Named forgotten item", status="forgotten")
     code, out, _ = run(capsys, "curate")
     assert code == 0
-    assert out.startswith(SUMMARY.format(c=1, f=2))  # a status `forgotten` is an act, not a date
+    assert out.startswith(
+        SUMMARY.format(c=1, f=2, s=" --all")
+    )  # a status `forgotten` is an act, not a date
     assert "m:cold" not in out and "decide: mem forget" not in out
 
 
@@ -1434,3 +1437,34 @@ def test_ended_memories_alone_do_not_make_curation_due(project, gfolder, capsys)
     put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
     put(gfolder, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
     assert "Curation due" not in _session(project, gfolder)
+    put(project, "stale", "Seat belts fastened early", created=days_ago(120))
+    assert "Curation due: 1 item" in _session(project, gfolder)  # control: a stale item does
+
+
+def test_curate_summary_leaves_out_unconfirmed_global_records(project, gfolder, capsys):
+    put(
+        gfolder,
+        "gq",
+        "Gone global thing",
+        extra=f"valid_until: '{days_ago(90)}'\norigin: transcript\nweight: medium\nsources:\n- s\n",
+    )
+    assert records.quarantined(records.load_memories(gfolder, "global")[0])
+    assert run(capsys, "curate", "--global")[1].count("forgotten by date") == 0
+
+
+@pytest.mark.parametrize(
+    ("curate_args", "expected"),
+    [([], {"pc", "pg", "gc", "gg"}), (["--project"], {"pc", "pg"}), (["--global"], {"gc", "gg"})],
+)
+def test_summary_names_the_invocation_that_lists_the_counted_set(
+    project, gfolder, capsys, curate_args, expected
+):
+    for folder, tag in ((project, "p"), (gfolder, "g")):
+        put(folder, f"{tag}c", "Cold thing here " + tag, extra=f"valid_until: '{days_ago(5)}'\n")
+        put(folder, f"{tag}g", "Gone thing here " + tag, extra=f"valid_until: '{days_ago(90)}'\n")
+    line = run(capsys, "curate", *curate_args)[1].splitlines()[0]
+    assert line.startswith(f"{len(expected) // 2} cold and {len(expected) // 2} forgotten")
+    command = line.split(": ")[1].split(" lists")[0].split()
+    assert command[0] == "mem"
+    listed = run(capsys, *command[1:])[1]
+    assert {part.split("\n")[0] for part in listed.split("### m:")[1:]} == expected

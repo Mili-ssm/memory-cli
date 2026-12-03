@@ -6,7 +6,7 @@ import pytest
 from commands_world import NOTE, REL
 from memory_cli import mem
 from memory_cli.memories import records
-from support.store import usage_log_path, write_note
+from support.store import days_ago, usage_log_path, write_note
 
 PER_SCOPE_LIMIT = 3
 MEMORY_SECTION_LINES = 2
@@ -98,11 +98,18 @@ def test_line_format_order_and_notes_separator(hub_root, project, capsys):
 def test_dead_memories_hidden_then_shown(hub_root, project, capsys):
     put(project, "Attention refuted claim", status="refuted")
     put(project, "Attention superseded claim", status="superseded")
-    put(project, "Attention expired claim", valid_until="2020-01-01")
+    put(project, "Attention forgotten claim", valid_until="2020-01-01")
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention")
-    assert "-- memories" not in out
+    assert ", refuted]" not in out and ", superseded]" not in out and "forgotten, " not in out
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--all-memories")
-    assert ", refuted]" in out and ", superseded]" in out and ", expired]" in out
+    assert ", refuted]" in out and ", superseded]" in out and "expired" not in out
+    assert ", forgotten, ended 2020-01-01]" in out
+
+
+def test_all_memories_names_the_stage_of_a_cold_match(hub_root, project, capsys):
+    put(project, "Attention cold claim", valid_until=days_ago(5))
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--all-memories")
+    assert f", cold, ended {days_ago(5)}]" in out and "expired" not in out
 
 
 def test_at_most_three_per_scope(hub_root, project, capsys):

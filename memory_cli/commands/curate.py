@@ -985,17 +985,19 @@ def _curate_ended_lines(
     args: argparse.Namespace, every: Sequence[records.Memory], today: datetime.date
 ) -> list[str]:
     """One summary line for the memories whose end date is past: no decision per record (they are not a queue and
-    do not make curation due); `mem memories --dead` lists them and `mem observe` renews one."""
+    do not make curation due); the `mem memories --dead` invocation named lists them (unconfirmed global records
+    are in quarantine and counted apart) and `mem observe` renews one."""
     counts = collections.Counter(
         stages.stage(m, today, common.memory_lifetimes(args, m))
         for m in every
-        if m.status == "active"
+        if m.status == "active" and not records.quarantined(m)
     )
     cold, gone = counts["cold"], counts["forgotten"]
     if not cold and not gone:
         return []
+    scope = " --global" if args.is_global else "" if args.is_project else " --all"
     line = (
-        f"{cold} cold and {gone} forgotten by date: mem memories --dead lists them, "
+        f"{cold} cold and {gone} forgotten by date: mem memories --dead{scope} lists them, "
         "mem observe <handle> renews one"
     )
     return [line]

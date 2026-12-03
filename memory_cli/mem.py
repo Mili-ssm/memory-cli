@@ -170,7 +170,7 @@ def _parser_add_search(sub: Any) -> None:
     search_parser.add_argument(
         "--all-memories",
         action="store_true",
-        help="also match refuted, superseded and expired memories",
+        help="also match refuted, superseded, cold and forgotten memories",
     )
     search_parser.add_argument(
         "--project",

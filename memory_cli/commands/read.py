@@ -507,7 +507,9 @@ FROM_REPOSITORY = (
 def _memory_line(
     m: records.Memory, today: datetime.date, lifetimes: lifetimes_settings.Lifetimes | None = None
 ) -> str:
-    dead = common._memory_status(m, today, lifetimes)
+    dead = common._memory_status(m, today, lifetimes, named=True)
+    if dead == "forgotten" and m.status == "active" and m.valid_until:
+        dead += f", ended {m.valid_until.isoformat()}"
     created = m.created.isoformat() if m.created else "undated"
     claim = " ".join(m.claim.split())  # a hand-edited tab or newline must not add a column
     return (
@@ -1074,15 +1076,15 @@ def _forgotten_matches(
 
 def _search_scope_hits(
     ctx: _SearchContext, loaded: list[records.Memory], tokens: list[str]
-) -> tuple[list[records.Memory], int, lifetimes_settings.Lifetimes | None]:
-    """The hits of one scope, the forgotten matches it hides, and the lifetimes that marked its cold hits (None
-    when `--all-memories` shows everything as it is stored)."""
+) -> tuple[list[records.Memory], int, lifetimes_settings.Lifetimes]:
+    """The hits of one scope, the forgotten matches it hides (none with `--all-memories`, which shows them), and
+    the lifetimes that name the stage of its ended hits."""
+    lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
     if ctx.args.all_memories:
         hits = records.match_memories(
             loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, include_dead=True
         )
-        return hits, 0, None
-    lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
+        return hits, 0, lifetimes
     hits = records.match_memories(
         loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, lifetimes=lifetimes
     )
