@@ -197,7 +197,11 @@ def _project_synthesis_context() -> tuple[Path, Path, Path] | None:
     if root is None:
         print("mem: not inside a project", file=sys.stderr)
         return None
-    return records.project_dir(root), project_syntheses.worktree(Path.cwd(), root, os.environ), root
+    return (
+        records.memory_folder(root, os.environ),
+        project_syntheses.worktree(Path.cwd(), root, os.environ),
+        root,
+    )
 
 
 def _split_part_ref(ref: str) -> tuple[str, str | None]:
@@ -240,21 +244,39 @@ def _print_new_problems(args: argparse.Namespace, problems: Sequence[str]) -> No
             print(f"mem: {problem}", file=sys.stderr)
 
 
+def refusal_code(exc: Exception) -> int:
+    """Say why a command stopped, on one stderr line, and its exit code: a symlink where a command refuses one (2), a
+    linked project whose store folder cannot be reached (1); nothing was written."""
+    if isinstance(exc, records.LinkUnreachableError):
+        print(f"mem: {exc}", file=sys.stderr)
+        return 1
+    print(f"mem: refused: {exc}", file=sys.stderr)
+    return 2
+
+
 def lifetimes_for(
-    args: argparse.Namespace, scope: str, project: Path | None = None, *, quiet: bool = False
+    args: argparse.Namespace,
+    scope: str,
+    project: Path | None = None,
+    *,
+    quiet: bool = False,
+    folder: Path | None = None,
 ) -> lifetimes_settings.Lifetimes:
     """The lifetimes in force for a memory of `scope` ("project" or "global"), for a command that writes a date.
-    `project` is the project folder when it is not the current one. Loaded once per command, scope and project;
+    `project` is the project folder when it is not the current one, `folder` the memory folder of a memory whose
+    project is not known. Loaded once per command, scope and project;
     each problem is printed once on stderr unless `quiet` (a read command never prints them)."""
-    if scope == "project" and project is None:
+    if scope == "project" and project is None and folder is None:
         try:
             project = records.project_root(Path.cwd(), os.environ)
         except OSError:
             project = None
     cache: dict = args.__dict__.setdefault("_lifetimes", {})
-    key = (scope, project if scope == "project" else None)
+    key = (scope, project if scope == "project" else None, folder if scope == "project" else None)
     if key not in cache:
-        cache[key] = lifetimes_settings.load(os.environ, _optional_store(args), project, scope)
+        if scope == "project" and folder is None and project is not None:
+            folder = records.memory_folder(project, os.environ)
+        cache[key] = lifetimes_settings.load(os.environ, _optional_store(args), folder, scope)
     if not quiet:
         _print_new_problems(args, cache[key].problems)
     return cache[key]
@@ -434,7 +456,7 @@ def _memory_folders(args: argparse.Namespace) -> list[tuple[str, Path | None]]:
     except OSError:
         project = None
     return [
-        ("project", records.project_dir(project) if project else None),
+        ("project", records.memory_folder(project, os.environ) if project else None),
         ("global", records.memories_root(os.environ, _optional_store(args))),
     ]
 
@@ -445,7 +467,7 @@ def _named_folder(name: str) -> Path | None:
         entry = records.read_registry(data_dir(os.environ)).get(name)
     except ValueError:
         return None
-    return records.project_dir(Path(entry["path"])) if entry else None
+    return records.memory_folder(Path(entry["path"]), os.environ) if entry else None
 
 
 def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]] | None:
@@ -466,7 +488,7 @@ def _other_projects(names: Sequence[str], every: bool) -> list[tuple[str, Path]]
         current = None
     chosen = list(dict.fromkeys([*(reg if every else ()), *names]))
     return [
-        (n, records.project_dir(Path(reg[n]["path"])))
+        (n, records.memory_folder(Path(reg[n]["path"]), os.environ))
         for n in chosen
         if current is None or Path(reg[n]["path"]) != current
     ]
@@ -496,9 +518,11 @@ def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_s
     the problems of a settings file."""
     if m.scope == "global":
         return lifetimes_for(args, "global", quiet=True)
-    if m.path.parent.name != records.PROJECT_DIR:
+    folder = m.path.parent
+    # a project folder is `.memory/` or a linked folder in the store, which holds mem-project.yaml
+    if folder.name != records.PROJECT_DIR and not (folder / "mem-project.yaml").is_file():
         return lifetimes_settings.Lifetimes.builtin()
-    return lifetimes_for(args, "project", project=m.path.parent.parent, quiet=True)
+    return lifetimes_for(args, "project", quiet=True, folder=folder)
 
 
 def _unconfirmed(m: records.Memory) -> str:
@@ -544,7 +568,9 @@ def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memo
         cached = [
             (
                 "project",
-                records.load_memories(records.project_dir(project) if project else None, "project"),
+                records.load_memories(
+                    records.memory_folder(project, os.environ) if project else None, "project"
+                ),
             ),
             *((p.label, p.memories) for p in _parent_memories(args)),
             (

@@ -903,9 +903,8 @@ def main(argv: list[str] | None = None) -> int:
     protocol.require()
     try:
         return _dispatch(argv)
-    except safe_io.UnsafePath as exc:  # a symlink where a command refuses one
-        print(f"mem: refused: {exc}", file=sys.stderr)
-        return 2
+    except (safe_io.UnsafePath, records.LinkUnreachableError) as exc:
+        return common.refusal_code(exc)
 
 
 def _no_store_folder(root: Path | None) -> bool:

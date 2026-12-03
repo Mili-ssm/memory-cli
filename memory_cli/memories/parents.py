@@ -1,4 +1,4 @@
-"""Parents of a project: the folders above it that hold a `.memory/`, nearest first.
+"""Parents of a project: the folders above it that hold a memory folder (`.memory/` or linked), nearest first.
 
 Resolution only, nothing is loaded here (workspaces design, § Resolution rules 3, 5 and 6; ADR 0047)."""
 
@@ -13,14 +13,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.memories.locations import (
+    LinkUnreachableError,
     _main_worktree,
     mark_repository,
+    memory_folder,
     project_key,
     project_root,
     read_registry,
     tracked_memories,
 )
-from memory_cli.memories.model import PROJECT_DIR
 from memory_cli.memories.parse import load_memories_within
 from memory_cli.memories.sightings import edge_entry, sighting
 
@@ -51,10 +52,11 @@ class Parents:
 NO_PARENTS = Parents((), ())
 
 
-def _walks_up(folder: Path) -> tuple[bool, str | None]:
-    """Whether the walk goes on above `folder`, from its `.memory/workspace.toml`; the message when that file is
-    broken, which fails closed. A missing file or a missing `parents` key lets the walk go on."""
-    file = folder / PROJECT_DIR / WORKSPACE_FILE
+def _walks_up(folder: Path, env: Mapping[str, str]) -> tuple[bool, str | None]:
+    """Whether the walk goes on above `folder`, from the `workspace.toml` in its memory folder (linked or local);
+    the message when that file is broken, which fails closed. A missing file or a missing `parents` key lets the
+    walk go on."""
+    file = memory_folder(folder, env) / WORKSPACE_FILE
     try:
         data = tomllib.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -67,12 +69,13 @@ def _walks_up(folder: Path) -> tuple[bool, str | None]:
     return False, f"{file}: `parents` must be true or false, so its parents are not loaded"
 
 
-def _usable_memory(folder: Path) -> bool:
-    """A `.memory/` that is a real folder owned by the current user."""
-    mem = folder / PROJECT_DIR
+def _usable_memory(folder: Path, env: Mapping[str, str]) -> bool:
+    """A memory folder (linked or local) that is a real folder owned by the current user. A linked folder that
+    cannot be reached is not usable: the walk goes on above it."""
     try:
+        mem = memory_folder(folder, env)
         info = mem.lstat()
-    except OSError:
+    except (OSError, LinkUnreachableError):
         return False
     return mem.is_dir() and not mem.is_symlink() and info.st_uid == os.getuid()
 
@@ -101,7 +104,7 @@ def find_parents(cwd: Path, env: Mapping[str, str]) -> Parents:
     project = None if env.get("MEM_SANDBOX") == "1" else _project_below_home(cwd, env, home)
     if project is None:
         return NO_PARENTS
-    goes_on, message = _walks_up(project)
+    goes_on, message = _walks_up(project, env)
     found: list[Path] = []
     messages = [message] if message else []
     for folder in project.parents if goes_on else ():
@@ -109,10 +112,14 @@ def find_parents(cwd: Path, env: Mapping[str, str]) -> Parents:
             break
         mapped = _through_main_worktree(folder)
         # a linked worktree can map to the project itself, or to a main worktree outside home
-        if mapped in {project, *found} or home not in mapped.parents or not _usable_memory(mapped):
+        if (
+            mapped in {project, *found}
+            or home not in mapped.parents
+            or not _usable_memory(mapped, env)
+        ):
             continue
         found.append(mapped)
-        goes_on, message = _walks_up(mapped)
+        goes_on, message = _walks_up(mapped, env)
         messages.extend([message] if message else [])
         if not goes_on:
             break
@@ -220,7 +227,7 @@ def load_parent_memories(
     loaded: list[ParentMemories] = []
     for folder, label in zip(found.paths, parent_labels(found.paths), strict=True):
         memories = load_memories_within(
-            folder / PROJECT_DIR, "project", MAX_PARENT_FILES, out_of_time
+            memory_folder(folder, env), "project", MAX_PARENT_FILES, out_of_time
         )
         if memories is None:
             print(

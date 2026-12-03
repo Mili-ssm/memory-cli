@@ -126,13 +126,13 @@ def test_settings_paths_order_and_scope(tmp_path):
     env = {"XDG_CONFIG_HOME": str(tmp_path / "cfg")}
     store, project = tmp_path / "store", tmp_path / "proj"
 
-    paths = [p for _, p in lifetimes.settings_paths(env, store, project, "project")]
+    paths = [p for _, p in lifetimes.settings_paths(env, store, project / ".memory", "project")]
     assert paths == [
         project / ".memory" / "mem-project.yaml",
         tmp_path / "cfg" / "agent-memory" / "settings.yaml",
         store / "mem-store.yaml",
     ]
-    glob = [p for _, p in lifetimes.settings_paths(env, store, project, "global")]
+    glob = [p for _, p in lifetimes.settings_paths(env, store, project / ".memory", "global")]
     assert glob == paths[1:]
     assert lifetimes.settings_paths({}, None, None, "project") == []
 
@@ -146,12 +146,12 @@ def test_load_reads_files_and_reports_unreadable_and_oversized(tmp_path):
     (project / ".memory" / "mem-project.yaml").write_text(
         "lifetimes: {finding: 3}\n" + "#" * 70_000
     )
-    result = lifetimes.load(env, store, project, "project")
+    result = lifetimes.load(env, store, project / ".memory", "project")
     assert result.of("lesson") == 20
     assert result.of("finding") == 90
     assert len(result.problems) == 1
     assert "mem-project.yaml" in result.problems[0]
-    assert lifetimes.load(env, store, project, "global").problems == ()
+    assert lifetimes.load(env, store, project / ".memory", "global").problems == ()
     assert lifetimes.load({}, None, None, "global") == lifetimes.Lifetimes.builtin()
 
 
@@ -170,7 +170,7 @@ def test_a_settings_path_that_is_not_a_regular_file_is_a_problem_and_is_never_op
     fifo.parent.mkdir(parents=True)
     os.mkfifo(fifo)
 
-    result = lifetimes.load({}, store, tmp_path / "project", "project")
+    result = lifetimes.load({}, store, tmp_path / "project" / ".memory", "project")
 
     assert result.days == dict(lifetimes.BUILTIN)
     assert sum("not a regular file" in problem for problem in result.problems) == 2

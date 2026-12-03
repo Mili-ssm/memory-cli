@@ -390,7 +390,7 @@ def _projects_list(_args: argparse.Namespace, data: Path) -> int:
             continue
         live = [
             m
-            for m in records.load_memories(records.project_dir(path), "project")
+            for m in records.load_memories(records.memory_folder(path, os.environ), "project")
             if records.is_live(m, today)
         ]
         print(f"{name}\t{len(live)} memories\t{path}")

@@ -616,7 +616,9 @@ def _project_synthesis_context_quiet() -> tuple[Path, Path] | None:
         return None
     if root is None:
         return None
-    return records.project_dir(root), project_syntheses.worktree(Path.cwd(), root, os.environ)
+    return records.memory_folder(root, os.environ), project_syntheses.worktree(
+        Path.cwd(), root, os.environ
+    )
 
 
 def _claim_key(claim: str) -> str:

@@ -223,8 +223,12 @@ def tracked_memories(
 ) -> frozenset[str] | None:
     """Handles of the `.memory/*.md` files git tracks in `project`; None when `.memory` holds its own `.git` or is
     listed as a gitlink (every handle counts as tracked); `failed` (empty by default) when git is missing, fails or
-    times out: a caller that must not fail open passes None."""
+    times out: a caller that must not fail open passes None. Empty for a linked project."""
     folder = project / PROJECT_DIR
+    if (
+        memory_folder(project, os.environ) != folder
+    ):  # a linked project's memories are not in the repository
+        return frozenset()
     try:
         if (folder / ".git").exists():
             return None

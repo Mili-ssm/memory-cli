@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from memory_cli.core import config
 from memory_cli.core.yaml_load import safe_load
-from memory_cli.memories.model import KINDS, PROJECT_DIR, STORE_MARKER, UNCONFIRMED_DAYS
+from memory_cli.memories.model import KINDS, STORE_MARKER, UNCONFIRMED_DAYS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -122,12 +122,14 @@ def merged(layers: Sequence[tuple[str, str | None]]) -> Lifetimes:
 
 
 def settings_paths(
-    env: Mapping[str, str], store: Path | None, project: Path | None, scope: str
+    env: Mapping[str, str], store: Path | None, folder: Path | None, scope: str
 ) -> list[tuple[str, Path]]:
-    """Settings files, highest precedence first: project (only for project memories), user, store."""
+    """Settings files, highest precedence first: project (only for project memories), user, store. `folder` is
+    the project's memory folder, linked or local (`records.memory_folder`): a repository's own `.memory/` is not
+    read for a linked project."""
     paths: list[tuple[str, Path]] = []
-    if scope == "project" and project is not None:
-        paths.append(("project", project / PROJECT_DIR / PROJECT_FILE))
+    if scope == "project" and folder is not None:
+        paths.append(("project", folder / PROJECT_FILE))
     base = config.config_dir(env)
     if base is not None:
         paths.append(("user", base / USER_FILE))
@@ -153,11 +155,11 @@ def _read(path: Path) -> tuple[str | None, str | None]:
         return None, f"{path}: unreadable ({type(error).__name__})"
 
 
-def load(env: Mapping[str, str], store: Path | None, project: Path | None, scope: str) -> Lifetimes:
+def load(env: Mapping[str, str], store: Path | None, folder: Path | None, scope: str) -> Lifetimes:
     """The effective lifetimes; each file is read once, an unreadable or oversized one is a problem."""
     layers: list[tuple[str, str | None]] = []
     problems: list[str] = []
-    for _, path in settings_paths(env, store, project, scope):
+    for _, path in settings_paths(env, store, folder, scope):
         text, problem = _read(path)
         if problem:
             problems.append(problem)
@@ -166,7 +168,7 @@ def load(env: Mapping[str, str], store: Path | None, project: Path | None, scope
     return Lifetimes(result.days, result.sources, (*problems, *result.problems))
 
 
-def load_background(env: Mapping[str, str], project: Path | None, scope: str) -> Lifetimes:
+def load_background(env: Mapping[str, str], folder: Path | None, scope: str) -> Lifetimes:
     """`load` for a background run, which has no `--root`: the store is the one `MEM_STORE` or the config names."""
     store = config.resolve_store(None, env)
-    return load(env, store if store is not None and store.is_dir() else None, project, scope)
+    return load(env, store if store is not None and store.is_dir() else None, folder, scope)

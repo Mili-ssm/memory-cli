@@ -495,6 +495,18 @@ def _session_notices(store: Path | None, memories: Path | None) -> str | None:
     return "\n".join(notices) or None
 
 
+def _session_project_folder(project: Path | None) -> Path | None:
+    """The project's memory folder; None, with a log line, when a linked folder cannot be reached: the text then
+    leaves the project out instead of showing a second, empty `.memory/`."""
+    if project is None:
+        return None
+    try:
+        return records.memory_folder(project, os.environ)
+    except records.LinkUnreachableError as exc:
+        logger.debug("session start: project skipped: %s", exc)
+        return None
+
+
 def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[str, int]) -> str:
     store = args.root if isinstance(args.root, Path) else None
     cwd = _hook_cwd(data)
@@ -506,9 +518,10 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
         os.environ, store if store is not None and store.is_dir() else None
     )
     notice = _session_notices(store, memories)
+    folder = _session_project_folder(project)
     return session_index(
         store,
-        records.project_dir(project) if project else None,
+        folder,
         memories,
         datetime.date.today(),
         limit=max(args.list, 0),
@@ -516,7 +529,7 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
         notice=notice,
         stats=stats,
         marks=curate.read_marks(os.environ),
-        tracked=records.tracked_memories(project) if project else frozenset(),
+        tracked=records.tracked_memories(project) if project and folder else frozenset(),
     )
 
 
@@ -668,9 +681,9 @@ def _signal_related(
     """The strong and the possibly related memories of the brief (memories only)."""
     scope = _hook_scope(args, given.data)
     project = records.project_root(scope.cwd, os.environ)
-    found = records.load_memories(records.project_dir(project) if project else None, "project") + [
-        m for m in records.load_memories(scope.memories, "global") if not records.quarantined(m)
-    ]
+    found = records.load_memories(
+        records.memory_folder(project, os.environ) if project else None, "project"
+    ) + [m for m in records.load_memories(scope.memories, "global") if not records.quarantined(m)]
     return records.related_records(
         found, [], given.brief, datetime.date.today(), tokenize=records.tokenize
     )

@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 
     from memory_cli.memories.lifetimes import Lifetimes
 
+logger = logging.getLogger(__name__)
+
 MAX_LESSONS = 150
 MAX_GROUPS = 30
 FILL_CAP = 30  # lessons one `fill` session is asked about
@@ -33,6 +36,14 @@ REWORD_CAP = 5  # lessons one automatic rewording session is asked about
 REWORD_ATTEMPTS = 2  # refused proposals for one version before the step gives up on it
 
 
+def _has_memory_folder(path: Path) -> bool:
+    try:
+        return records.memory_folder(path, os.environ).is_dir()
+    except records.LinkUnreachableError as exc:  # skipped, as a project that cannot be read
+        logger.warning("project skipped: %s", exc)
+        return False
+
+
 def counted_projects(registry: Mapping[str, Mapping[str, str]]) -> list[Path]:
     """Registered paths that exist, hold a memory folder and are not under a temporary folder; sorted."""
     found = set()
@@ -41,7 +52,7 @@ def counted_projects(registry: Mapping[str, Mapping[str, str]]) -> list[Path]:
         if not isinstance(raw, str) or not raw:
             continue
         path = Path(raw)
-        if path.is_dir() and records.project_dir(path).is_dir() and not records.under_temp(path):
+        if path.is_dir() and not records.under_temp(path) and _has_memory_folder(path):
             found.add(path)
     return sorted(found)
 
@@ -54,7 +65,7 @@ def project_memories(project: Path) -> list[records.Memory]:
         return []
     return [
         m
-        for m in records.load_memories(records.project_dir(project), "project")
+        for m in records.load_memories(records.memory_folder(project, os.environ), "project")
         if m.handle not in tracked
     ]
 
@@ -98,7 +109,7 @@ def collect(
     out: list[Lesson] = []
     for n, project in enumerate(projects, start=1):
         own = lifetimes or load_background(
-            os.environ, project, "project"
+            os.environ, records.memory_folder(project, os.environ), "project"
         )  # a project's file is its own
         out.extend(
             Lesson(f"p{n}:{m.handle}", "project", project, m)
@@ -864,7 +875,10 @@ def reword_outcome(
     return out
 
 
-def _key_of(m: records.Memory) -> str:
+def _key_of(m: records.Memory, where: Mapping[str, Path | None], ident: str) -> str:
+    """The state key of a lesson: its project is `where[ident]`, else the folder above its `.memory/`."""
+    if ident in where:
+        return reword_key(where[ident], m.handle)
     return reword_key(None if m.scope == "global" else m.path.parent.parent, m.handle)
 
 
@@ -873,10 +887,11 @@ def reword_state_after(
     items: Sequence[tuple[str, records.Memory]],
     outcome: Mapping[str, str],
     today: datetime.date,
+    where: Mapping[str, Path | None] | None = None,
 ) -> tuple[dict, list[str]]:
     """The state once the step has run, and the ids to give up on (a `reword_failed` mark): `written` spends the
     version it was written from (the present one of `items`, so an undo leaves the lesson skipped and a newer
-    version of the owner's takes it once more); a refusal or a missing proposal counts an attempt against its present version (a count for another
+    version of the owner's takes it once more; `where` maps each id to its project, which a linked folder's records do not show); a refusal or a missing proposal counts an attempt against its present version (a count for another
     version starts again); `changed` and `failed_edit` change nothing. `state` is not mutated."""
     lessons = {
         k: dict(v) for k, v in (state.get("lessons") or {}).items() if isinstance(v, Mapping)
@@ -888,7 +903,7 @@ def reword_state_after(
         versions = records.version_list(m)
         if word in {"changed", "failed_edit"} or not versions:
             continue
-        key, on = _key_of(m), versions[-1][0]
+        key, on = _key_of(m, where or {}, ident), versions[-1][0]
         entry = lessons.get(key, {})
         if word == "written":
             lessons[key] = {"version": on.isoformat(), "count": _count(entry, on), "spent": True}

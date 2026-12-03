@@ -72,7 +72,7 @@ def test_the_project_file_overrides_the_store_for_a_project_memory_only(tmp_path
     (store / "mem-store.yaml").write_text("format: 1\nlifetimes: {lesson: 200}\n")
     env = {"XDG_CONFIG_HOME": str(tmp_path / "none")}
     for scope, days_expected in (("project", 10), ("global", 200)):
-        lt = lifetimes.load(env, store, project, scope)
+        lt = lifetimes.load(env, store, project / ".memory", scope)
         got = records.write_memory(
             tmp_path / scope,
             scope,

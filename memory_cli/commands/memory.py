@@ -334,7 +334,7 @@ def _remember_project_target(store: Path | None) -> _RememberTarget:
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
-    folder = records.project_dir(project)
+    folder = records.memory_folder(project, os.environ)
     if common._read_only_store(store, project) or common._read_only_store(store, folder.resolve()):
         print(common._READ_ONLY_PROJECT, file=sys.stderr)
         raise _RememberRefusalError(2)
@@ -560,9 +560,10 @@ def _remember_check_duplicates(
     raise _RememberRefusalError(3)
 
 
-def _remember_exclude_failed(project: Path | None) -> bool:
-    """Keep `.memory/` out of git status for a project; True when that failed."""
-    if project is None:
+def _remember_exclude_failed(target: _RememberTarget) -> bool:
+    """Keep `.memory/` out of git status for a project; True when that failed. A linked folder is not in the repository."""
+    project = target.project
+    if project is None or target.folder.parent != project:
         return False
     try:
         records.ensure_excluded(project)
@@ -613,7 +614,12 @@ def _remember_report(
 ) -> None:
     """The handle and path on stdout; the warning and the related memories on stderr."""
     _register_project(target.project)
-    rel = m.path.relative_to(target.project if target.project is not None else target.folder)
+    if target.project is None:
+        rel = m.path.relative_to(target.folder)
+    elif target.folder.parent == target.project:
+        rel = m.path.relative_to(target.project)
+    else:  # a linked folder: the path inside the store, never the owner's home
+        rel = m.path.relative_to(target.folder.parent.parent)
     print(f"m:{m.handle}\t{rel.as_posix()}")
     if exclude_failed:
         print(
@@ -668,7 +674,7 @@ def _remember(args: argparse.Namespace) -> None:
         today,
         tokenize=records.tokenize,
     )
-    exclude_failed = _remember_exclude_failed(target.project)
+    exclude_failed = _remember_exclude_failed(target)
     m = _remember_write(args, target, body, today, end)
     _remember_report(m, target, exclude_failed, related)
     _remember_log(args, store, target, m, today)
@@ -686,7 +692,7 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     """The memories of each scope by handle."""
     project = records.project_root(Path.cwd(), os.environ)
     folders = {
-        "project": records.project_dir(project) if project else None,
+        "project": records.memory_folder(project, os.environ) if project else None,
         "global": records.memories_root(os.environ, common._optional_store(args)),
     }
     return {
@@ -699,7 +705,7 @@ def _parent_holders() -> dict[str, str]:
     """The folder name of the nearest parent whose memories hold each handle, read once per command; nothing is written."""
     holders: dict[str, str] = {}
     for parent in find_parents(Path.cwd(), os.environ).paths:
-        for m in records.load_memories(records.project_dir(parent), "project"):
+        for m in records.load_memories(records.memory_folder(parent, os.environ), "project"):
             holders.setdefault(m.handle, parent.name)
     return holders
 
@@ -1145,7 +1151,7 @@ def _linked_in_counted_projects(handle: str) -> list[records.Memory]:
         records.read_registry(common.data_dir(os.environ))
     )
     for n, project in enumerate(projects, 1):
-        folder = records.project_dir(project)
+        folder = records.memory_folder(project, os.environ)
         files = _project_md_files(folder, n, len(projects))
         found += _linked_in_folder(handle, named, folder, files)
     return found
