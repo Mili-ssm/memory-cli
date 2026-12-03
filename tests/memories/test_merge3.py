@@ -1,9 +1,11 @@
 import datetime
+from pathlib import Path
 
 import pytest
 import yaml
 from memory_cli.memories import parse, write
 from memory_cli.memories.merge3 import merge_texts
+from memory_cli.memories.model import Memory
 
 TODAY = datetime.date(2026, 12, 3)
 
@@ -28,14 +30,23 @@ def fm_of(text):
     return parse._split(text)[0]
 
 
-def merged(base, ours, theirs):
-    out = merge_texts(base, ours, theirs, TODAY)
+def assert_parses(out, scope="project"):
+    record = parse._parse_text(
+        Memory(scope, Path("m.md"), "m", "lesson", "", None, 1, "active", None, None, [], "", None),
+        out,
+    )
+    assert record.error is None
+
+
+def merged(base, ours, theirs, scope="project"):
+    out = merge_texts(base, ours, theirs, TODAY, scope)
     assert out is not None
+    assert_parses(out, scope)
     return fm_of(out), parse._split(out)[1]
 
 
 def test_observed_adds_both_increments():
-    fm, _ = merged(doc(observed=1), doc(observed=2), doc(observed=2))
+    fm, _ = merged(doc(observed=1), doc(observed=2), doc(observed=2, sources=["a"]))
     assert fm["observed"] == 3
 
 
@@ -123,8 +134,12 @@ def test_status_left_active_by_one_side_wins_when_the_other_equals_base():
     assert merge_texts(base, base, ours, TODAY) == ours
 
 
-def test_status_left_active_with_changes_on_the_other_side_conflicts():
-    assert merge_texts(doc(), doc(status="superseded"), doc(sources=["x"]), TODAY) is None
+def test_status_left_active_conflicts_when_the_other_side_changed_anything():
+    base = doc()
+    assert merge_texts(base, doc(status="superseded"), doc(body="Edited.\n"), TODAY) is None
+    assert merge_texts(base, doc(status="superseded"), doc(sources=["x"]), TODAY) is None
+    assert merge_texts(base, doc(sources=["x", "y"]), doc(status="forgotten"), TODAY) is None
+    assert merge_texts(base, doc(sources=["x"]), doc(status="refuted"), TODAY) is None
 
 
 def test_status_changed_on_both_to_different_values_conflicts():
@@ -132,8 +147,8 @@ def test_status_changed_on_both_to_different_values_conflicts():
 
 
 def test_status_changed_on_both_to_the_same_value_merges():
-    fm, _ = merged(doc(), doc(status="refuted", sources=["a"]), doc(status="refuted"))
-    assert fm["status"] == "refuted" and fm["sources"] == ["a"]
+    fm, _ = merged(doc(), doc(status="refuted", sources=["a"]), doc(status="refuted", observed=2))
+    assert fm["status"] == "refuted" and fm["sources"] == ["a"] and fm["observed"] == 2
 
 
 def test_other_key_changed_on_one_side_takes_that_side():
@@ -183,6 +198,13 @@ def test_unreadable_yaml_on_any_side_conflicts():
     assert merge_texts(doc(), doc(observed=2), "no front matter\n", TODAY) is None
 
 
+def test_a_side_that_does_not_parse_conflicts_even_when_the_other_equals_the_base():
+    base = doc()
+    assert merge_texts(base, "no front matter\n", base, TODAY) is None
+    assert merge_texts(base, base, "no front matter\n", TODAY) is None
+    assert merge_texts(None, "no front matter\n", doc(), TODAY) is None
+
+
 def test_ours_equal_theirs_returns_ours_byte_for_byte():
     ours = "---\nkind:   lesson\nclaim: x\n---\nodd   spacing\n"
     assert merge_texts(None, ours, ours, TODAY) == ours
@@ -228,3 +250,93 @@ def test_result_parses_keeps_unknown_keys_after_known_and_matches_the_writer(tmp
     # a local write of the merged record leaves the text as it is
     write.update(memory, TODAY)
     assert path.read_text(encoding="utf-8") == out
+
+
+def test_equal_sides_return_ours_verbatim_even_when_both_differ_from_the_base():
+    ours = "---\nkind:   lesson\nclaim: x\n---\nodd   spacing\r\n"
+    assert merge_texts(doc(), ours, ours, TODAY) == ours
+
+
+def test_a_side_equal_to_the_base_returns_the_other_verbatim():
+    base, other = doc(), "---\nkind:   lesson\nclaim: x\nobserved: 2\n---\nodd   spacing\n"
+    assert merge_texts(base, base, other, TODAY) == other
+    assert merge_texts(base, other, base, TODAY) == other
+
+
+def test_bodies_with_no_base_or_an_empty_base_body_conflict_when_different():
+    assert merge_texts(None, doc(body="A.\n"), doc(body="B.\n"), TODAY) is None
+    assert merge_texts(doc(body=""), doc(body="A.\n"), doc(body="B.\n"), TODAY) is None
+    _, body = merged(doc(body=""), doc(body="A.\n"), doc(observed=2, body=""))
+    assert body == "A.\n"
+
+
+def test_a_base_body_without_a_final_newline_does_not_take_appends():
+    base = doc(body="Body.")
+    assert merge_texts(base, doc(body="Body. A."), doc(body="Body. B."), TODAY) is None
+
+
+NO_COUNT = "---\nkind: lesson\nclaim: x\nstatus: active\n---\nBody.\n"
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs"),
+    [
+        (NO_COUNT, doc(observed=4)),
+        (doc(observed=1), doc(observed=4)),
+        (doc(observed=4), doc(observed=1)),
+    ],
+)
+def test_observed_lost_or_below_the_base_conflicts(ours, theirs):
+    assert merge_texts(doc(observed=3), ours, theirs, TODAY) is None
+
+
+def test_keys_absent_on_both_sides_are_not_written():
+    other = "---\nkind: lesson\nclaim: x\ntopic: retry\n---\nBody.\n"
+    out = merge_texts(None, other, "---\nkind: lesson\nclaim: x\nshort: y\n---\nBody.\n", TODAY)
+    assert out is not None
+    meta = fm_of(out)
+    assert "observed" not in meta and "status" not in meta
+    assert meta["topic"] == "retry" and meta["short"] == "y"
+    assert_parses(out)
+
+
+def test_a_result_the_parser_rejects_is_a_conflict():
+    no_claim = "---\nkind: lesson\ntopic: a\n---\nBody.\n"
+    assert merge_texts(None, no_claim, no_claim.replace("a", "b"), TODAY) is None
+
+
+def test_a_null_unknown_key_on_both_sides_is_kept():
+    base = doc()
+    ours = doc(flavor=None, observed=2)
+    theirs = doc(flavor=None, sources=["a"])
+    fm, _ = merged(base, ours, theirs)
+    assert "flavor" in fm and fm["flavor"] is None
+
+
+@pytest.mark.parametrize("which", ["base", "ours", "theirs"])
+def test_a_side_with_crlf_line_endings_conflicts(which):
+    crlf = doc().replace("\n", "\r\n")
+    sides = {"base": doc(), "ours": doc(observed=2), "theirs": doc(sources=["a"])}
+    sides[which] = crlf if which == "base" else crlf.replace("observed: 1", "observed: 2")
+    assert merge_texts(sides["base"], sides["ours"], sides["theirs"], TODAY) is None
+
+
+def test_scope_decides_whether_the_union_establishes_a_transcript_record():
+    base = doc(origin="transcript", weight="medium", valid_until="2026-12-20")
+    same_project = " project aaaaaaaaaaaa"
+    ours = doc(
+        origin="transcript",
+        weight="medium",
+        valid_until="2026-12-20",
+        sources=["session a" + same_project],
+    )
+    theirs = doc(
+        origin="transcript",
+        weight="medium",
+        valid_until="2026-12-20",
+        sources=["session b" + same_project],
+    )
+    project, _ = merged(base, ours, theirs, "project")
+    assert "valid_until" not in project
+    out = merge_texts(base, ours, theirs, TODAY)  # default scope: global, one project only
+    assert out is not None and fm_of(out)["valid_until"] == "2026-12-20"

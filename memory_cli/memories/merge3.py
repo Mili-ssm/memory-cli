@@ -46,11 +46,18 @@ def _date_of(value, name: str) -> datetime.date | None:
 
 
 def _counter(b, o, t) -> int:
+    """The count only grows from its base: a side that lost the key or went below the base is a conflict."""
+    if b is not _ABSENT and (o is _ABSENT or t is _ABSENT):
+        raise _ConflictError
     values = [1 if v is _ABSENT else v for v in (b, o, t)]
     if any(isinstance(v, bool) or not isinstance(v, int) for v in values):
         raise _ConflictError
     base, ours, theirs = values
-    return max(ours, theirs) if b is _ABSENT else base + (ours - base) + (theirs - base)
+    if b is _ABSENT:
+        return max(ours, theirs)
+    if ours < base or theirs < base:
+        raise _ConflictError
+    return base + (ours - base) + (theirs - base)
 
 
 def _as_list(value) -> list:
@@ -144,17 +151,21 @@ def _merge_meta(base: dict, ours: dict, theirs: dict, edited: tuple[bool, bool])
     for key in dict.fromkeys([*ours, *theirs]):
         b, o, t = (side.get(key, _ABSENT) for side in (base, ours, theirs))
         value = _merge_value(key, b, o, t, edited)
-        if value is not _ABSENT and value is not None:
-            merged[key] = value
+        if value is _ABSENT or (value is None and not (o is None and t is None)):
+            continue
+        merged[key] = (
+            value  # a null both sides carry stays (an unknown key; a known one is left out by `_dump`)
+        )
     return merged
 
 
-def _merge_body(base: str, ours: str, theirs: str) -> str:
-    """Scalar rule, except that two bodies which both grew from the base keep both additions, ours' first."""
-    found = _changed_side(base, ours, theirs)
+def _merge_body(base: str | None, ours: str, theirs: str) -> str:
+    """Scalar rule, except that two bodies which both grew from a base body that is not empty and ends with a
+    newline keep both additions, ours' first. Without such a base two different bodies are a conflict."""
+    found = _changed_side(base or "", ours, theirs)
     if isinstance(found, str):
         return found
-    if ours.startswith(base) and theirs.startswith(base):
+    if base and base.endswith("\n") and ours.startswith(base) and theirs.startswith(base):
         mine, others = ours[len(base) :], theirs[len(base) :]
         return base + (mine if mine.endswith("\n") else mine + "\n") + others
     raise _ConflictError
@@ -162,14 +173,13 @@ def _merge_body(base: str, ours: str, theirs: str) -> str:
 
 def _dump(meta: dict) -> dict:
     """The frontmatter in the order `write._render` writes it, unknown keys after the known ones; as there, a
-    known key with an empty value is left out (`observed` and `status` always stay) and dates are ISO strings."""
+    known key with an empty value is left out (`observed` and `status` stay when present) and dates are ISO
+    strings. A key neither side had is not written."""
     known = (*_LEADING, *_RENDER_ORDER)
     out: dict = {}
     for key in known:
         value = meta.get(key)
-        if (key in _LEADING or value or key in _RENDER_ALWAYS) and (
-            key in meta or key in _RENDER_ALWAYS
-        ):
+        if key in meta and (key in _LEADING or value or key in _RENDER_ALWAYS):
             out[key] = value.isoformat() if isinstance(value, datetime.date) else value
     for key, value in meta.items():
         if key not in known:
@@ -184,46 +194,59 @@ def _render_text(meta: dict, body: str) -> str:
     return f"---\n{head}---\n{body}"
 
 
-def _without_end_date_when_established(text: str, today: datetime.date) -> str:
+def _without_end_date_when_established(
+    meta: dict, body: str, record: Memory, today: datetime.date
+) -> str:
     """The derived field: a transcript record the union of sessions establishes loses its end date, as a local
-    sighting would (`standing_changes`). Only that change is applied; the scope of the file is not known here,
-    so a record with a `released` date or a `triage` counts as global and the rest as project."""
-    meta, body = _split(text)
-    try:
-        record = _parse_text(
-            replace(
-                _NO_MEMORY, scope="global" if "released" in meta or "triage" in meta else "project"
-            ),
-            text,
-        )
-    except ValueError:
-        return text  # an invalid record is the writer's business, not the merge's
+    sighting would (`standing_changes`). Only that change is applied: `released` and `triage` would overwrite the
+    merged values of a record the other side already released or triaged."""
     if "valid_until" in meta and standing_changes(None, record, today)["valid_until"] is None:
         del meta["valid_until"]
-        return _render_text(meta, body)
-    return text
+    return _render_text(meta, body)
 
 
-def merge_texts(base: str | None, ours: str, theirs: str, today: datetime.date) -> str | None:
+def _check_readable(texts: list[str | None]) -> None:
+    """Every side given must read, or a shortcut would return a broken file; CRLF is not normalized."""
+    for text in texts:
+        if text is not None:
+            if "\r\n" in text:
+                raise _ConflictError
+            _split(text)
+
+
+def merge_texts(
+    base: str | None, ours: str, theirs: str, today: datetime.date, scope: str = "global"
+) -> str | None:
     """The text of the memory file that joins `ours` and `theirs`, which both grew from `base` (None: both sides
-    added the file); None for a conflict, including a side whose frontmatter cannot be read."""
-    if ours == theirs and (base is None or ours == base):
-        return ours  # two equal edits of a base still add up (`observed`), so they go through the rules
-    if base is not None and theirs == base:
+    added the file); `scope` is the record's scope ("global" or "project"). None for a conflict: a side that
+    cannot be read, a side with CRLF line endings (no normalization), or a result the parser would reject.
+
+    Order: byte-equal sides return `ours` as it is (git never calls the driver for two equal blobs); every side
+    must parse; a side byte-equal to the base returns the other as it is; then the rules."""
+    if ours == theirs:
         return ours
-    if base is not None and ours == base:
-        return theirs
     try:
-        return _merge_parsed(base, ours, theirs, today)
+        _check_readable([base, ours, theirs])
+        if base is not None and theirs == base:
+            return ours
+        if base is not None and ours == base:
+            return theirs
+        return _merge_parsed(base, ours, theirs, today, scope)
     except (_ConflictError, ValueError, TypeError, yaml.YAMLError):
         return None
 
 
-def _merge_parsed(base: str | None, ours: str, theirs: str, today: datetime.date) -> str:
-    base_meta, base_body = _split(base) if base is not None else ({}, "")
+def _merge_parsed(
+    base: str | None, ours: str, theirs: str, today: datetime.date, scope: str
+) -> str:
+    base_meta, base_body = _split(base) if base is not None else ({}, None)
     our_meta, our_body = _split(ours)
     their_meta, their_body = _split(theirs)
     edited = (base is None or ours != base, base is None or theirs != base)
     meta = _merge_meta(base_meta, our_meta, their_meta, edited)
     body = _merge_body(base_body, our_body, their_body)
-    return _without_end_date_when_established(_render_text(meta, body), today)
+    text = _render_text(meta, body)
+    record = _parse_text(
+        replace(_NO_MEMORY, scope=scope), text
+    )  # ValueError: the writer would refuse it
+    return _without_end_date_when_established(meta, body, record, today)
