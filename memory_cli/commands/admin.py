@@ -178,6 +178,49 @@ def _history_log(args: argparse.Namespace, store: Path) -> int:
     return 0
 
 
+def parser_add_registry(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    terms_parser = sub.add_parser(
+        "terms", help="manage the terms that must not reach the global scope"
+    )
+    terms_sub = terms_parser.add_subparsers(dest="terms_command", required=True)
+    terms_sub.add_parser("list", help="print hard<TAB>term and soft<TAB>term lines")
+    terms_add = terms_sub.add_parser("add", help="add a term to the list")
+    terms_add.add_argument("term")
+    terms_add.add_argument(
+        "--soft",
+        action="store_true",
+        help="a soft term: the owner must approve a write that holds it",
+    )
+    terms_add.add_argument(
+        "--kind",
+        choices=records.TERM_KINDS,
+        help="with --soft: only for this kind of memory, or note or synthesis",
+    )
+    terms_remove = terms_sub.add_parser(
+        "remove", help="remove every line that holds exactly this term"
+    )
+    terms_remove.add_argument("term")
+    terms_parser.set_defaults(func=cmd_terms)
+    projects_parser = sub.add_parser(
+        "projects", help="the local registry of projects whose memories can be searched"
+    )
+    projects_sub = projects_parser.add_subparsers(dest="projects_command", required=True)
+    projects_sub.add_parser("list", help="one line per project: name, live memories, path")
+    projects_add = projects_sub.add_parser("add", help="register a project by hand")
+    projects_add.add_argument("path")
+    projects_add.add_argument("--name")
+    projects_remove = projects_sub.add_parser(
+        "remove", help="forget a project; its files are not touched"
+    )
+    projects_remove.add_argument("name")
+    projects_parser.set_defaults(func=cmd_projects)
+    init_parser = sub.add_parser(
+        "init", help="make a folder a writable store (default: the default store)"
+    )
+    init_parser.add_argument("folder", metavar="FOLDER", nargs="?")
+    init_parser.set_defaults(func=cmd_init)
+
+
 def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     history_parser = sub.add_parser("history", help="the store's git history: list, init, commit")
     history_parser.add_argument(

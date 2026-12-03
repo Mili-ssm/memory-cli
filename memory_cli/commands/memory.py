@@ -95,6 +95,7 @@ def _add_sightings(
             today,
             outcome=getattr(args, "outcome", None) or "seen",
             on=getattr(args, "seen_on", None),
+            lifetimes=common.lifetimes_for(args, target.scope, project),
         )
         added = True
         print(f"mem: {key} added to m:{target.handle}.", file=sys.stderr)
@@ -307,7 +308,8 @@ def _remember_check_valid_until(
     if records.standing(draft) != "established":
         print(
             f"mem: --valid-until is refused: the life of a record from a transcript is "
-            f"{records.UNCONFIRMED_DAYS} days from the last session that showed it.",
+            f"{common.lifetimes_for(args, target.scope, target.project).of('unconfirmed')} days "
+            "from the last session that showed it.",
             file=sys.stderr,
         )
         raise _RememberRefusalError(2)
@@ -381,6 +383,7 @@ def _remember_write(
             today=today,
             context=args.context,
             valid_until=args.valid_until,
+            lifetimes=common.lifetimes_for(args, target.scope, target.project),
             sources=args.source,
             origin=getattr(args, "origin", None),
             reach=getattr(args, "reach", None),

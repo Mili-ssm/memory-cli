@@ -27,6 +27,7 @@ from memory_cli.commands import (
 )
 from memory_cli.commands.diagnostics import add_parser as _parser_add_diagnostics
 from memory_cli.commands.install import add_parser as _parser_add_install
+from memory_cli.commands.lifetimes import add_parser as _parser_add_lifetimes
 from memory_cli.core import config, protocol, safe_io
 from memory_cli.memories import records, rules
 from memory_cli.notes import due as due_queries
@@ -79,6 +80,7 @@ _NO_STORE_NEEDED = (
     "signal",
     "projects",
     "project-synthesis",
+    "lifetimes",
 )
 
 
@@ -926,49 +928,6 @@ def _parser_add_synthesis(sub: Any) -> None:
     synthesis_parser.set_defaults(func=synthesis.cmd_synthesis)
 
 
-def _parser_add_registry(sub: Any) -> None:
-    terms_parser = sub.add_parser(
-        "terms", help="manage the terms that must not reach the global scope"
-    )
-    terms_sub = terms_parser.add_subparsers(dest="terms_command", required=True)
-    terms_sub.add_parser("list", help="print hard<TAB>term and soft<TAB>term lines")
-    terms_add = terms_sub.add_parser("add", help="add a term to the list")
-    terms_add.add_argument("term")
-    terms_add.add_argument(
-        "--soft",
-        action="store_true",
-        help="a soft term: the owner must approve a write that holds it",
-    )
-    terms_add.add_argument(
-        "--kind",
-        choices=records.TERM_KINDS,
-        help="with --soft: only for this kind of memory, or note or synthesis",
-    )
-    terms_remove = terms_sub.add_parser(
-        "remove", help="remove every line that holds exactly this term"
-    )
-    terms_remove.add_argument("term")
-    terms_parser.set_defaults(func=admin.cmd_terms)
-    projects_parser = sub.add_parser(
-        "projects", help="the local registry of projects whose memories can be searched"
-    )
-    projects_sub = projects_parser.add_subparsers(dest="projects_command", required=True)
-    projects_sub.add_parser("list", help="one line per project: name, live memories, path")
-    projects_add = projects_sub.add_parser("add", help="register a project by hand")
-    projects_add.add_argument("path")
-    projects_add.add_argument("--name")
-    projects_remove = projects_sub.add_parser(
-        "remove", help="forget a project; its files are not touched"
-    )
-    projects_remove.add_argument("name")
-    projects_parser.set_defaults(func=admin.cmd_projects)
-    init_parser = sub.add_parser(
-        "init", help="make a folder a writable store (default: the default store)"
-    )
-    init_parser.add_argument("folder", metavar="FOLDER", nargs="?")
-    init_parser.set_defaults(func=admin.cmd_init)
-
-
 def _parser_add_memory_edit(sub: Any) -> None:
     memory_parser = sub.add_parser(
         "memory", help="change a memory through mem, never by editing its file"
@@ -1055,7 +1014,8 @@ def build_parser() -> argparse.ArgumentParser:
         _parser_add_settle,
         _parser_add_project_synthesis,
         _parser_add_synthesis,
-        _parser_add_registry,
+        admin.parser_add_registry,
+        _parser_add_lifetimes,
         admin.parser_add_history,
         _parser_add_memory_edit,
         _parser_add_install,

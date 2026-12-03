@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 import yaml
 
 from memory_cli.core import safe_io
+from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.model import (
     KINDS,
     ORIGINS,
@@ -112,6 +113,7 @@ class WriteOptions(TypedDict, total=False):
     short_by: str | None
     outcome: str | None
     on: datetime.date | None
+    lifetimes: Lifetimes  # the built-in table when omitted
 
 
 def _check_choice(label: str, value: str | None, allowed: Sequence[str]) -> None:
@@ -141,24 +143,23 @@ def _check_write(options: WriteOptions) -> None:
         raise ValueError(f"a {kind} needs at least one source")
 
 
-_DEFAULT_DAYS = {"finding": 90, "state": 30}  # how long a kind lasts when the caller names no end
-
-
 def _standing_fields(
-    template: Memory, today: datetime.date, valid_until: datetime.date | None
+    template: Memory,
+    today: datetime.date,
+    valid_until: datetime.date | None,
+    lifetimes: Lifetimes,
 ) -> tuple[datetime.date | None, datetime.date | None, str | None]:
     """(valid_until, released, triage) of a new memory: a transcript memory's standing decides them, before the
-    per-kind defaults."""
+    lifetime of its kind."""
     if template.origin == "transcript":
-        changes = standing_changes(None, template, today)
+        changes = standing_changes(None, template, today, lifetimes)
         return (
             changes["valid_until"] if valid_until is None else valid_until,
             changes.get("released"),
             changes.get("triage"),
         )
-    days = _DEFAULT_DAYS.get(template.kind)
-    if valid_until is None and days is not None:
-        valid_until = today + datetime.timedelta(days=days)
+    if valid_until is None:
+        valid_until = lifetimes.end(template.kind, today)
     return valid_until, None, None
 
 
@@ -202,7 +203,9 @@ def write_memory(folder: Path, scope: str, **options: Unpack[WriteOptions]) -> M
         origin=origin,
         weight=weight,
     )
-    valid_until, released, triage = _standing_fields(draft, today, options.get("valid_until"))
+    valid_until, released, triage = _standing_fields(
+        draft, today, options.get("valid_until"), options.get("lifetimes") or Lifetimes.builtin()
+    )
     if scope == "project":
         safe_io.refuse_symlink_chain(folder, folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -304,6 +307,7 @@ class SightingOptions(TypedDict, total=False):
 
     outcome: str  # "seen"
     on: datetime.date | None  # None: today
+    lifetimes: Lifetimes  # the built-in table when omitted
 
 
 def _checked_sighting(session: str, outcome: str) -> tuple[str, str | None]:
@@ -360,5 +364,9 @@ def add_sighting(
         sources = [*sources, *edge_entries(sources, os.environ)]  # before the standing is computed
     changes["sources"] = sources
     if memory.origin == "transcript":
-        changes.update(standing_changes(memory, replace(memory, sources=sources), today))
+        changes.update(
+            standing_changes(
+                memory, replace(memory, sources=sources), today, options.get("lifetimes")
+            )
+        )
     return update(memory, today, **changes), True

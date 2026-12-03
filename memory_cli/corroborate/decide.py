@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from memory_cli.capture import extract as capture_extract
 from memory_cli.memories import model, records, rules
-from memory_cli.memories.lifetimes import LAPSED_DAYS
+from memory_cli.memories.lifetimes import Lifetimes
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -64,7 +64,7 @@ class Lesson:
     memory: records.Memory
 
 
-def _readable(m: records.Memory, today: datetime.date) -> bool:
+def _readable(m: records.Memory, today: datetime.date, lifetimes: Lifetimes) -> bool:
     if m.error is not None or m.status != "active" or m.origin != "transcript":
         return False
     if records.is_live(m, today):
@@ -72,7 +72,7 @@ def _readable(m: records.Memory, today: datetime.date) -> bool:
     return (
         m.valid_until is not None
         and records.standing(m) == "unconfirmed"
-        and 0 < (today - m.valid_until).days <= LAPSED_DAYS
+        and 0 < (today - m.valid_until).days <= (lifetimes.of("lapsed") or 0)
     )
 
 
@@ -83,21 +83,26 @@ def _newest_first(lessons: list[Lesson]) -> list[Lesson]:
 
 
 def collect(
-    projects: Sequence[Path], global_folder: Path | None, today: datetime.date
+    projects: Sequence[Path],
+    global_folder: Path | None,
+    today: datetime.date,
+    lifetimes: Lifetimes | None = None,
 ) -> list[Lesson]:
-    """Active transcript lessons, live or unconfirmed and lapsed for at most LAPSED_DAYS; a project record with
-    `promote: no` or already linked to a global record is left out. Newest first, cut at MAX_LESSONS."""
+    """Active transcript lessons, live or unconfirmed and lapsed for at most the `lapsed` lifetime (60 days
+    built-in); a project record with `promote: no` or already linked to a global record is left out. Newest
+    first, cut at MAX_LESSONS."""
+    lifetimes = lifetimes or Lifetimes.builtin()
     out: list[Lesson] = []
     for n, project in enumerate(projects, start=1):
         out.extend(
             Lesson(f"p{n}:{m.handle}", "project", project, m)
             for m in project_memories(project)
-            if _readable(m, today) and m.promote != "no" and not m.general
+            if _readable(m, today, lifetimes) and m.promote != "no" and not m.general
         )
     out.extend(
         Lesson(f"g:{m.handle}", "global", None, m)
         for m in records.load_memories(global_folder, "global")
-        if _readable(m, today)
+        if _readable(m, today, lifetimes)
     )
     return _newest_first(out)[:MAX_LESSONS]
 

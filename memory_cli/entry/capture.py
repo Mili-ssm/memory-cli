@@ -42,7 +42,7 @@ from memory_cli.capture import state as cs
 from memory_cli.core import codex_pass, headless, jobs, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
-from memory_cli.memories.lifetimes import LAPSED_DAYS
+from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import find_parents
 from memory_cli.synthesize import pipeline as sp
 
@@ -162,13 +162,13 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _lapsed(m, today: datetime.date) -> bool:
-    """An active unconfirmed memory whose validity ended at most LAPSED_DAYS ago."""
+def _lapsed(m, today: datetime.date, lifetimes: Lifetimes) -> bool:
+    """An active unconfirmed memory whose validity ended at most the `lapsed` lifetime ago."""
     return (
         m.status == "active"
         and records.standing(m) == "unconfirmed"
         and m.valid_until is not None
-        and today - datetime.timedelta(days=LAPSED_DAYS) <= m.valid_until < today
+        and today - datetime.timedelta(days=lifetimes.of("lapsed") or 0) <= m.valid_until < today
     )
 
 
@@ -202,37 +202,39 @@ def _listed(recorded: list[str]) -> list[str]:
     ]
 
 
-def recorded_lines(project: Path) -> tuple[list[str], dict[str, str]]:
+def recorded_lines(
+    project: Path, lifetimes: Lifetimes | None = None
+) -> tuple[list[str], dict[str, str]]:
     r"""The lines of recorded.txt, and the claims by handle: the project's memories ("m:<handle>") and the global
     records of origin transcript ("g:<handle>"); the parents' claims follow as `(parent)\t<claim>`, with no
     handle, because a parent record is never confirmed, merged or counted from the project.
 
-    Project: live memories, and unconfirmed transcript memories lapsed for at most LAPSED_DAYS (a new sighting
-    revives them); a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
+    Project: live memories, and unconfirmed transcript memories lapsed for at most the `lapsed` lifetime (60 days
+    built-in; a new sighting revives them); a line is `m:<handle>\t<claim>`. Global: transcript records, live or lapsed alike and in
     quarantine too, as `g:<handle>\t<claim>`; the other live ones as `(general)\t<claim>`, with no handle."""
     today = datetime.date.today()
+    lifetimes = lifetimes or Lifetimes.builtin()
     lines: list[str] = []
     handles: dict[str, str] = {}
     for m in records.load_memories(records.project_dir(project), "project"):
         claim = _one_line(m.claim)
-        lapsed = m.origin == "transcript" and _lapsed(m, today)
+        lapsed = m.origin == "transcript" and _lapsed(m, today, lifetimes)
         if claim and (records.is_live(m, today) or lapsed):
             lines.append(f"m:{m.handle}\t{claim}")
             handles[f"m:{m.handle}"] = claim
     for m in records.load_memories(records.global_memories_root(os.environ), "global"):
         claim = _one_line(m.claim)
         if claim:
-            _global_line(m, claim, today, lines, handles)
+            _global_line(m, claim, _lapsed(m, today, lifetimes), lines, handles)
     lines.extend(f"{PARENT_LINE}{claim}" for claim in parent_claims(project))
     return lines, handles
 
 
-def _global_line(
-    m, claim: str, today: datetime.date, lines: list[str], handles: dict[str, str]
-) -> None:
+def _global_line(m, claim: str, lapsed: bool, lines: list[str], handles: dict[str, str]) -> None:
     """Add a global memory to the recorded lines: transcript ones with a handle (quarantined ones too: that is
-    how they get corroborated), the other live ones as `(general)`."""
-    if m.origin == "transcript" and (records.is_live(m, today) or _lapsed(m, today)):
+    how they get corroborated), the other live ones as `(general)`. `lapsed`: see `_lapsed`."""
+    today = datetime.date.today()
+    if m.origin == "transcript" and (records.is_live(m, today) or lapsed):
         lines.append(f"g:{m.handle}\t{claim}")
         handles[f"g:{m.handle}"] = claim
     elif records.is_live(m, today):

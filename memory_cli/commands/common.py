@@ -21,6 +21,7 @@ from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
+from memory_cli.memories import lifetimes as lifetimes_settings
 from memory_cli.memories import records
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
@@ -229,6 +230,30 @@ def _load_project_syntheses(
 
 def _optional_store(args: argparse.Namespace) -> Path | None:
     return args.root if isinstance(args.root, Path) and args.root.is_dir() else None
+
+
+def lifetimes_for(
+    args: argparse.Namespace, scope: str, project: Path | None = None
+) -> lifetimes_settings.Lifetimes:
+    """The lifetimes in force for a memory of `scope` ("project" or "global"), for a command that writes a date.
+    `project` is the project folder when it is not the current one. Loaded once per command, scope and project;
+    each problem is printed once on stderr."""
+    if scope == "project" and project is None:
+        try:
+            project = records.project_root(Path.cwd(), os.environ)
+        except OSError:
+            project = None
+    cache: dict = args.__dict__.setdefault("_lifetimes", {})
+    key = (scope, project if scope == "project" else None)
+    if key not in cache:
+        found = lifetimes_settings.load(os.environ, _optional_store(args), project, scope)
+        printed: set = args.__dict__.setdefault("_lifetimes_printed", set())
+        for problem in found.problems:
+            if problem not in printed:
+                printed.add(problem)
+                print(f"mem: {problem}", file=sys.stderr)
+        cache[key] = found
+    return cache[key]
 
 
 _READ_ONLY_PROJECT = (

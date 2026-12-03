@@ -3,7 +3,7 @@
 from support.paths import PACKAGE
 
 MEM_PY = PACKAGE / "mem.py"
-CEILING = 1157  # lines; the parser and the dispatch; it only goes down
+CEILING = 1117  # lines; the parser and the dispatch; it only goes down
 
 
 def test_mem_py_stays_under_its_line_ceiling():
