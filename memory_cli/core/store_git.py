@@ -69,6 +69,10 @@ class GitError(Exception):
     pass
 
 
+class GitTimeoutError(GitError):
+    """A git call killed at its timeout: it may have written part of what it was doing."""
+
+
 def _env() -> dict[str, str]:
     """The environment without any GIT_* variable that could redirect the repository, index or work tree."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -92,6 +96,8 @@ def _git(store: Path, *args: str) -> str:
             timeout=TIMEOUT,
             env=_env(),
         )
+    except subprocess.TimeoutExpired as exc:
+        raise GitTimeoutError(f"git {args[0]}: {exc}") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise GitError(f"git {args[0]}: {exc}") from exc
     if done.returncode != 0:
@@ -302,6 +308,7 @@ def _commit(
     try:
         if integration_in_progress(store):
             raise GitError(IN_PROGRESS_TEXT)
+        finish_interrupted_merge(store)
         _stage(store, validate, warn, on_held)
         return _commit_staged(store, message)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -483,7 +490,10 @@ PENDING_SECONDS = (
 PUSHED = "pushed"
 # Words for a failed push: git's own text can hold a URL or a credential, so it never leaves this module.
 _FAILURE_PHRASES = (
-    ("rejected", ("rejected", "non-fast-forward", "fetch first")),
+    (
+        "rejected",
+        ("[rejected]", "non-fast-forward", "fetch first"),
+    ),  # not `[remote rejected]`: a hook said no
     (
         "auth",
         (
@@ -773,8 +783,41 @@ def diverged(store: Path) -> bool:
     return (Path(store) / ".git" / DIVERGED_NAME).exists()
 
 
+def _move_head(store: Path, merge: _Merge) -> None:
+    """The end of step 2: HEAD to the new commit, then the marker goes."""
+    _git(store, "update-ref", "HEAD", merge.new, merge.old)
+    (store / ".git" / MERGING_NAME).unlink(missing_ok=True)
+
+
+def _read_marker(marker: Path) -> _Merge | None:
+    try:
+        old, new = marker.read_text(encoding="utf-8").split()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):  # unreadable: it cannot be finished
+        marker.unlink(missing_ok=True)
+        return None
+    return _Merge(old, new)
+
+
 def finish_interrupted_merge(store: Path) -> None:
-    """Finish a merge cut between `read-tree` and `update-ref` (part B of the plan fills this)."""
+    """Finish a merge cut between `read-tree` and `update-ref`; call it under the commit lock.
+
+    A marker whose old head is still HEAD gets its `read-tree` and `update-ref` again; any other marker is dropped.
+    Raises GitError when it cannot finish: until then the index holds the merged files, so nothing may be committed."""
+    store = Path(store)
+    marker = store / ".git" / MERGING_NAME
+    merge = _read_marker(marker)
+    if merge is None:
+        return
+    if _rev(store, "HEAD") != merge.old:
+        marker.unlink(missing_ok=True)
+        return
+    try:
+        _git(store, "read-tree", "-m", "-u", merge.old, merge.new)
+        _move_head(store, merge)
+    except GitError:
+        raise GitError("a store merge was interrupted: run mem history commit again") from None
 
 
 def _rev(store: Path, rev: str) -> str:
@@ -825,12 +868,15 @@ def _apply_merge(store: Path, merge: _Merge) -> str | None:
     marker.write_text(f"{merge.old} {merge.new}\n", encoding="utf-8")
     try:
         _git(store, "read-tree", "-m", "-u", merge.old, merge.new)
-    except GitError:  # local changes would be overwritten, and git changed nothing
+    except (
+        GitTimeoutError
+    ):  # killed: it may have written part of the tree, so the marker stays for the recovery
+        return "timeout"
+    except GitError:  # git refused: local changes would be overwritten, and git changed nothing
         marker.unlink(missing_ok=True)
         _mark_pending(store)
         return "busy"
-    _git(store, "update-ref", "HEAD", merge.new, merge.old)
-    marker.unlink(missing_ok=True)
+    _move_head(store, merge)
     (git_dir / DIVERGED_NAME).unlink(missing_ok=True)
     return None
 

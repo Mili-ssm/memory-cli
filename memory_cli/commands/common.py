@@ -332,6 +332,9 @@ def _push_after(store: Path, pushed: list[str] | None, warn: Callable[[str], Non
             pushed.append(outcome)
     elif outcome is not None:
         warn(f"push {outcome}")
+        held = store_git.held_back(store) if outcome == "busy" else []
+        if held:  # a held-back file may be what blocked the merge
+            warn(f"held back: {', '.join(held)}")
 
 
 def _commit_points(

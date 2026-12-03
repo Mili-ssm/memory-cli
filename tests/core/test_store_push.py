@@ -336,6 +336,10 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
     code, _, err = commit_by_hand(store, capsys)
     assert code == 0 and "push timeout" in err and pending(store)
     assert time.monotonic() - started < 8
+    assert not git(store, "status", "--porcelain") and not git(store, "diff", "--cached")
+    assert (
+        git(store, "rev-list", "--merges", "--count", "HEAD").strip() == "0"
+    )  # nothing was applied
     child = int(hanging_remote.read_text(encoding="utf-8"))
     assert wait_for(lambda: not alive(child))
 
@@ -395,6 +399,9 @@ def _branch(store):
     ("text", "word"),
     [
         (" ! [rejected] main -> main (fetch first)", "rejected"),
+        (" ! [rejected] main -> main (non-fast-forward)", "rejected"),
+        ("hint: Updates were rejected because the tip is behind", "other"),
+        (" ! [remote rejected] main -> main (pre-receive hook declined)", "other"),
         (
             "git@host: Permission denied (publickey).\nfatal: Could not read from remote repository",
             "auth",

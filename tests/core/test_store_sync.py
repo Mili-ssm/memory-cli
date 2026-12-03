@@ -199,3 +199,92 @@ def test_a_push_in_the_commit_path_syncs_first(pair, capsys):
     pushed: list[str] = []
     common._push_after(b, pushed, lambda reason: None)
     assert pushed == ["pushed"] and "memories/from-a.md" in files(remote)
+
+
+def fail_git_once(
+    monkeypatch, command: str, error: type[Exception] = store_git.GitError
+) -> list[int]:
+    """Make the next `command` of `store_git._git` raise `error`, once; the list counts the failures."""
+    real = store_git._git
+    failures: list[int] = []
+
+    def flaky(store, *args):
+        if args[0] == command and not failures:
+            failures.append(1)
+            raise error(f"git {command} failed")
+        return real(store, *args)
+
+    monkeypatch.setattr(store_git, "_git", flaky)
+    return failures
+
+
+def behind_and_ahead(a: Path, b: Path) -> None:
+    """Both clones observed the same memory; A pushed, B committed and fetched: B's sync merges them."""
+    observe(a, "2026-11-11")
+    assert store_git.sync(a) == store_git.PUSHED
+    observe(b, "2026-11-12")
+
+
+def test_a_merge_cut_before_update_ref_is_finished_by_the_next_commit(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    old = head(b)
+    with monkeypatch.context() as patched:
+        fail_git_once(patched, "update-ref")
+        assert store_git.sync(b) == "other"
+    marker = b / ".git" / store_git.MERGING_NAME
+    assert marker.exists() and head(b) == old
+    assert git(b, "diff", "--cached", "--name-only").strip()  # the merged files sit in the index
+    reported: list[str] = []
+    assert store_git.commit_if_changed(b, "mem test", report=reported.append) is None
+    assert not reported and not marker.exists()
+    assert len(git(b, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
+    assert git(b, "log", "-1", "--format=%s").strip() == "sync: merge origin/main"
+    assert store_git.sync(b) == store_git.PUSHED
+    assert "observed: 3" in text(b) and "observed: 4" not in text(b)
+
+
+def test_a_marker_whose_old_head_moved_is_dropped(pair):
+    _, b, _ = pair
+    observe(b, "2026-11-12")
+    marker = b / ".git" / store_git.MERGING_NAME
+    marker.write_text(f"{'0' * 40} {head(b)}\n", encoding="utf-8")
+    before = head(b)
+    store_git.finish_interrupted_merge(b)
+    assert not marker.exists() and head(b) == before
+
+
+def test_a_merge_that_cannot_be_finished_blocks_the_commit(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    with monkeypatch.context() as patched:
+        fail_git_once(patched, "update-ref")
+        assert store_git.sync(b) == "other"
+    old = head(b)
+    fail_git_once(monkeypatch, "read-tree")
+    reported: list[str] = []
+    assert store_git.commit_if_changed(b, "mem test", report=reported.append) is None
+    assert reported == ["a store merge was interrupted: run mem history commit again"]
+    assert head(b) == old and (b / ".git" / store_git.MERGING_NAME).exists()
+
+
+def test_a_killed_read_tree_keeps_the_marker_and_is_a_timeout(pair, monkeypatch):
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    old = head(b)
+    fail_git_once(monkeypatch, "read-tree", store_git.GitTimeoutError)
+    assert store_git.sync(b) == "timeout"
+    assert (b / ".git" / store_git.MERGING_NAME).exists() and head(b) == old
+    assert store_git.commit_if_changed(b, "mem test") is None  # recovered by the next commit
+    assert not (b / ".git" / store_git.MERGING_NAME).exists() and head(b) != old
+
+
+def test_a_busy_sync_prints_the_held_back_paths(pair, monkeypatch, capsys):
+    _, b, _ = pair
+    store_git._write_held(b, ["memories/odd.md"])
+    monkeypatch.setattr(store_git, "sync", lambda store: "busy")
+    common._push_after(b, None, print)
+    assert capsys.readouterr().out.splitlines() == [
+        "push busy",
+        "held back: memories/odd.md",
+    ]
