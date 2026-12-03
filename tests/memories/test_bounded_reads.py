@@ -1,5 +1,6 @@
 """A memory file or curation log from a cloned repository is read within a size cap, never whole."""
 
+import json
 import os
 
 import pytest
@@ -85,4 +86,43 @@ def test_a_huge_curation_log_is_not_read_so_there_is_nothing_to_undo(tmp_path, n
     memory = tmp_path / "m.md"
     memory.write_text(GOOD, encoding="utf-8")
     sparse(tmp_path / journal.CURATION_LOG, 4 * 1024**3)
+    assert journal.last_log_entry(Logged(memory)) is None
+
+
+def test_a_curation_log_over_one_mib_still_yields_its_last_entry(tmp_path):
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    log = tmp_path / journal.CURATION_LOG
+    old = json.dumps({"action": "x", "handle": "m", "before": "o" * 3000}) + "\n"
+    last = json.dumps({"action": "y", "handle": "m", "before": "newest"}) + "\n"
+    log.write_text(old * 400 + last, encoding="utf-8")  # about 1.2 MiB
+    assert log.stat().st_size > model.MAX_FILE_BYTES
+    entry = journal.last_log_entry(Logged(memory))
+    assert entry is not None
+    assert entry["before"] == "newest"
+    assert entry["skipped"] == 0  # the cut first line is dropped, not counted as damage
+
+
+def test_a_curation_log_larger_than_the_tail_is_read_from_its_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(journal, "LOG_TAIL_BYTES", 500)
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    lines = [json.dumps({"action": "y", "handle": "m", "before": f"v{i}"}) for i in range(50)]
+    (tmp_path / journal.CURATION_LOG).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    entry = journal.last_log_entry(Logged(memory))
+    assert entry is not None
+    assert entry["before"] == "v49"
+    assert entry["skipped"] == 0
+
+
+def test_a_curation_log_that_is_a_symlink_or_not_a_regular_file_is_refused(tmp_path):
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    real = tmp_path / "real.log"
+    real.write_text(json.dumps({"handle": "m", "before": "x"}) + "\n", encoding="utf-8")
+    log = tmp_path / journal.CURATION_LOG
+    log.symlink_to(real)
+    assert journal.last_log_entry(Logged(memory)) is None
+    log.unlink()
+    os.mkfifo(log)
     assert journal.last_log_entry(Logged(memory)) is None

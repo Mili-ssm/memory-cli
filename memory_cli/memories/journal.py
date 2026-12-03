@@ -7,13 +7,14 @@ import json
 from typing import TYPE_CHECKING, Protocol
 
 from memory_cli.core import safe_io
-from memory_cli.memories.model import MAX_FILE_BYTES
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
 CURATION_LOG = ".curation-log"
+# undo needs the newest entries of an append-only log: a larger log is read from its tail, never whole
+LOG_TAIL_BYTES = 4 * 1024 * 1024
 
 
 class Logged(Protocol):
@@ -38,7 +39,7 @@ def log_before(memory: Logged, action: str) -> None:
 
 def _log_lines(memory: Logged) -> list[str] | None:
     try:
-        raw = safe_io.read_bounded(memory.path.parent / CURATION_LOG, MAX_FILE_BYTES)
+        raw = safe_io.read_tail(memory.path.parent / CURATION_LOG, LOG_TAIL_BYTES)
     except OSError:
         return None
     # split on "\n" only: splitlines() would also cut at U+0085 or U+2028 inside a JSON string
