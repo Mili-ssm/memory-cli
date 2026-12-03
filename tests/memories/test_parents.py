@@ -258,3 +258,16 @@ def test_a_git_timeout_fails_closed(home, env, monkeypatch):
 
     monkeypatch.setattr(locations.subprocess, "run", hang)
     assert found(inner, env) == []
+
+
+def test_an_unreachable_link_is_skipped_with_a_message_not_raised(home, env, tmp_path):
+    memory(repo(home / "outer"))
+    inner = repo(home / "outer" / "inner")
+    store = tmp_path / "store"
+    (store / "projects").mkdir(parents=True)
+    linked_env = {**env, "MEM_STORE": str(store), "MEM_DATA": str(tmp_path / "data")}
+    locations._set_registry_link(linked_env, inner, "ghost")
+    locations.forget_resolution()
+    result = parents.find_parents(inner, linked_env)
+    assert result.paths == ()
+    assert len(result.messages) == 1 and "ghost" in result.messages[0]

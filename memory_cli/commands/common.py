@@ -22,7 +22,7 @@ from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import lifetimes as lifetimes_settings
-from memory_cli.memories import records, stages
+from memory_cli.memories import project_links, records, stages
 from memory_cli.memories.parents import load_parent_memories, mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
@@ -512,6 +512,26 @@ def _memory_status(
     return "forgotten" if named and lifetimes is not None else "expired"
 
 
+def in_linked_folder(args: argparse.Namespace, folder: Path) -> bool:
+    """Whether `folder` is `<store>/projects/<slug>`."""
+    store = _optional_store(args)
+    return store is not None and folder.parent == store / project_links.PROJECTS_DIR
+
+
+def shown_path(path: Path) -> Path | str:
+    """`projects/<slug>/<file>` for a file in a linked folder of the store, else `path`: a message names the
+    store's own layout, not this machine's absolute path."""
+    store = config.resolve_store(None, os.environ)
+    if store is not None:
+        try:
+            relative = path.relative_to(store)
+        except ValueError:
+            return path
+        if relative.parts and relative.parts[0] == project_links.PROJECTS_DIR:
+            return relative.as_posix()
+    return path
+
+
 def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_settings.Lifetimes:
     """The lifetimes that rule `m`: the user and store ones for a global memory, those of its own project for a
     project memory (the built-in table when its project folder is not known). For read commands: it never prints
@@ -519,8 +539,13 @@ def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_s
     if m.scope == "global":
         return lifetimes_for(args, "global", quiet=True)
     folder = m.path.parent
-    # a project folder is `.memory/` or a linked folder in the store, which holds mem-project.yaml
-    if folder.name != records.PROJECT_DIR and not (folder / "mem-project.yaml").is_file():
+    # a project folder is `.memory/`, a linked folder in the store (it may hold no mem-project.yaml yet) or a
+    # folder that holds mem-project.yaml
+    if (
+        folder.name != records.PROJECT_DIR
+        and not (folder / "mem-project.yaml").is_file()
+        and not in_linked_folder(args, folder)
+    ):
         return lifetimes_settings.Lifetimes.builtin()
     return lifetimes_for(args, "project", quiet=True, folder=folder)
 

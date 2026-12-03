@@ -407,3 +407,25 @@ def test_toggling_the_sandbox_changes_the_answer(tmp_path, env):
     assert folder(project, env) == project / ".memory"
     del env["MEM_SANDBOX"]
     assert folder(project, env) == made.folder
+
+
+def test_a_store_without_live_links_runs_no_git(tmp_path, env, monkeypatch):
+    link(env.store_path, "old", "github.com/o/r", unlinked=datetime.date(2026, 12, 1))
+    project = repo(tmp_path / "p", ("origin", "https://github.com/o/r"))
+    calls = []
+    real = subprocess.run
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(locations.subprocess, "run", spy)
+    assert folder(project, env) == project / ".memory"
+    assert calls == []
+
+
+def test_a_project_id_still_reads_the_remotes_without_live_links(tmp_path, env, monkeypatch):
+    project = repo(tmp_path / "p")
+    env["MEM_PROJECT_ID"] = "ghost"
+    with pytest.raises(locations.LinkUnreachableError, match="ghost"):
+        folder(project, env)

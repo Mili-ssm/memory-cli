@@ -510,8 +510,8 @@ def linked(
     live = [x for x in found[0] if x.unlinked is None] if found is not None else []
     flagged = _flagged(_registry_or_raise(env, store, live), project)
     wanted = env.get("MEM_PROJECT_ID")
-    # The remotes are read only when they can decide: MEM_PROJECT_ID, or a store to match them against.
-    remotes = _remotes(project, env) if wanted or (found is not None and not flagged) else ()
+    # The remotes are read only when they can decide: MEM_PROJECT_ID, or a live link to match them against.
+    remotes = _remotes(project, env) if wanted or (live and not flagged) else ()
     if remotes is None and live:
         raise LinkUnreachableError(
             f"the store {store} holds linked projects but could not read this repository's remotes"

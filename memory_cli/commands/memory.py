@@ -789,7 +789,7 @@ def _memory_refused(found: Sequence[records.Memory], store: Path | None) -> bool
     """Whether a memory cannot be changed (an unreadable record, or a read-only store), after a message on stderr."""
     for m in found:
         if m.error is not None:
-            print(f"mem: {m.path}: {m.error}", file=sys.stderr)
+            print(f"mem: {common.shown_path(m.path)}: {m.error}", file=sys.stderr)
             return True
         if common._read_only_store(store, m.path.resolve()):
             print(
@@ -2039,7 +2039,7 @@ def _loaded(
         loaded = records.load_memories(folder, scope)
         for m in loaded:
             if m.error is not None:
-                print(f"mem: skipped {m.path}: {m.error}", file=sys.stderr)
+                print(f"mem: skipped {common.shown_path(m.path)}: {m.error}", file=sys.stderr)
         out.append((scope, folder, loaded))
     return out
 

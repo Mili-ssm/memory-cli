@@ -56,7 +56,10 @@ def _walks_up(folder: Path, env: Mapping[str, str]) -> tuple[bool, str | None]:
     """Whether the walk goes on above `folder`, from the `workspace.toml` in its memory folder (linked or local);
     the message when that file is broken, which fails closed. A missing file or a missing `parents` key lets the
     walk go on."""
-    file = memory_folder(folder, env) / WORKSPACE_FILE
+    try:
+        file = memory_folder(folder, env) / WORKSPACE_FILE
+    except LinkUnreachableError as exc:  # fails closed: the walk stops and the owner is told
+        return False, f"its parents are not loaded: {exc}"
     try:
         data = tomllib.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:

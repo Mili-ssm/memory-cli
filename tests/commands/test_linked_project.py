@@ -1,5 +1,6 @@
 """Inside a project linked to the store, commands work on the linked folder with no flag."""
 
+import datetime
 import logging
 import shutil
 import subprocess
@@ -97,3 +98,32 @@ def test_unreachable_store_skips_the_project_in_a_background_run(tmp_path, monke
         assert decide.counted_projects({"p": {"path": str(project)}}) == []
     assert "project skipped" in caplog.text
     assert not (project / ".memory").exists()
+
+
+def test_a_store_setting_rules_a_linked_memory_without_its_own_project_file(
+    tmp_path, monkeypatch, capsys
+):
+    _, folder, store = linked_project(tmp_path, monkeypatch)
+    assert remember() == 0
+    (store / "mem-store.yaml").write_text("format: 1\nlifetimes: {forget_after: 10}\n")
+    ended = (datetime.date.today() - datetime.timedelta(days=20)).isoformat()
+    path = folder / "retries-need-idempotency-keys.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("status: active\n", f"status: active\nvalid_until: {ended}\n"),
+        encoding="utf-8",
+    )
+    assert f"valid_until: {ended}" in path.read_text(encoding="utf-8")
+    (folder / "mem-project.yaml").unlink()
+    capsys.readouterr()
+    assert mem.main(["search", "idempotency", "--scope", "memories"]) == 0
+    assert HANDLE not in capsys.readouterr().out
+
+
+def test_stderr_names_a_linked_memory_by_store_relative_path(tmp_path, monkeypatch, capsys):
+    _, folder, _ = linked_project(tmp_path, monkeypatch)
+    (folder / "broken.md").write_text("no front matter", encoding="utf-8")
+    mem.main(["memories"])
+    err = capsys.readouterr().err
+    assert "projects/linked/broken.md" in err
+    assert str(folder) not in err
