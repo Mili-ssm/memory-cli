@@ -2052,7 +2052,7 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
         help="only the global lessons in quarantine (not shown anywhere else until corroborated)",
     )
     parser.add_argument(
-        "--dead", action="store_true", help="also list refuted, superseded, forgotten and expired"
+        "--dead", action="store_true", help="also list refuted, superseded, cold and forgotten"
     )
     parser.add_argument("--names", action="store_true", help="list only the m:<handle> names")
     parser.add_argument(

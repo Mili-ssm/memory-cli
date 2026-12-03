@@ -1077,12 +1077,12 @@ def _search_scope_hits(
 ) -> tuple[list[records.Memory], int, lifetimes_settings.Lifetimes | None]:
     """The hits of one scope, the forgotten matches it hides, and the lifetimes that marked its cold hits (None
     when `--all-memories` shows everything as it is stored)."""
-    lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
     if ctx.args.all_memories:
         hits = records.match_memories(
             loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, include_dead=True
         )
         return hits, 0, None
+    lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
     hits = records.match_memories(
         loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, lifetimes=lifetimes
     )

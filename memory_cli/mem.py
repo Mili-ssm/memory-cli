@@ -590,7 +590,7 @@ def _parser_add_memory_pairs(sub: Any) -> None:
 def _parser_add_memories(sub: Any) -> None:
     memories_parser = sub.add_parser("memories", help="list memories, newest first")
     curate_parser = sub.add_parser(
-        "curate", help="list what needs a decision: pairs, expired, frequent, unconfirmed"
+        "curate", help="list what needs a decision: pairs, frequent, unconfirmed"
     )
     scope_group = memories_parser.add_mutually_exclusive_group()
     scope_group.add_argument(

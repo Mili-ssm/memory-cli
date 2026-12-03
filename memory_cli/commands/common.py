@@ -232,12 +232,20 @@ def _optional_store(args: argparse.Namespace) -> Path | None:
     return args.root if isinstance(args.root, Path) and args.root.is_dir() else None
 
 
+def _print_new_problems(args: argparse.Namespace, problems: Sequence[str]) -> None:
+    printed: set = args.__dict__.setdefault("_lifetimes_printed", set())
+    for problem in problems:
+        if problem not in printed:
+            printed.add(problem)
+            print(f"mem: {problem}", file=sys.stderr)
+
+
 def lifetimes_for(
-    args: argparse.Namespace, scope: str, project: Path | None = None
+    args: argparse.Namespace, scope: str, project: Path | None = None, *, quiet: bool = False
 ) -> lifetimes_settings.Lifetimes:
     """The lifetimes in force for a memory of `scope` ("project" or "global"), for a command that writes a date.
     `project` is the project folder when it is not the current one. Loaded once per command, scope and project;
-    each problem is printed once on stderr."""
+    each problem is printed once on stderr unless `quiet` (a read command never prints them)."""
     if scope == "project" and project is None:
         try:
             project = records.project_root(Path.cwd(), os.environ)
@@ -246,13 +254,9 @@ def lifetimes_for(
     cache: dict = args.__dict__.setdefault("_lifetimes", {})
     key = (scope, project if scope == "project" else None)
     if key not in cache:
-        found = lifetimes_settings.load(os.environ, _optional_store(args), project, scope)
-        printed: set = args.__dict__.setdefault("_lifetimes_printed", set())
-        for problem in found.problems:
-            if problem not in printed:
-                printed.add(problem)
-                print(f"mem: {problem}", file=sys.stderr)
-        cache[key] = found
+        cache[key] = lifetimes_settings.load(os.environ, _optional_store(args), project, scope)
+    if not quiet:
+        _print_new_problems(args, cache[key].problems)
     return cache[key]
 
 
@@ -488,12 +492,13 @@ def _memory_status(
 
 def memory_lifetimes(args: argparse.Namespace, m: records.Memory) -> lifetimes_settings.Lifetimes:
     """The lifetimes that rule `m`: the user and store ones for a global memory, those of its own project for a
-    project memory (the built-in table when its project folder is not known)."""
+    project memory (the built-in table when its project folder is not known). For read commands: it never prints
+    the problems of a settings file."""
     if m.scope == "global":
-        return lifetimes_for(args, "global")
+        return lifetimes_for(args, "global", quiet=True)
     if m.path.parent.name != records.PROJECT_DIR:
         return lifetimes_settings.Lifetimes.builtin()
-    return lifetimes_for(args, "project", project=m.path.parent.parent)
+    return lifetimes_for(args, "project", project=m.path.parent.parent, quiet=True)
 
 
 def _unconfirmed(m: records.Memory) -> str:

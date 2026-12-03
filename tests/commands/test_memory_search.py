@@ -352,3 +352,48 @@ def test_the_settings_decide_the_stage_without_a_file_change(
     assert ", cold, ended " in run(capsys, *args)[1]
     project.joinpath("mem-project.yaml").write_text("lifetimes: {forget_after: 10}\n")
     assert run(capsys, *args)[1] == "1 forgotten memories match: add --all-memories\n"
+
+
+def test_a_global_memory_ignores_the_project_settings(hub_root, project, gfolder, capsys):
+    put(gfolder, "Attention global claim", valid_until=ended(20))
+    project.mkdir(parents=True, exist_ok=True)
+    project.joinpath("mem-project.yaml").write_text("lifetimes: {forget_after: 10}\n")
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert ", cold, ended " in out and "forgotten" not in out
+
+
+def test_unconfirmed_global_record_ended_recently_gives_no_hit_and_no_line(
+    hub_root, project, gfolder, capsys
+):
+    slug = put(gfolder, "Attention quarantined lesson", valid_until=ended(5))
+    path = gfolder / f"{slug}.md"
+    path.write_text(
+        path.read_text().replace("status: active\n", "status: active\norigin: transcript\n")
+    )
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert not out
+
+
+def test_search_never_prints_settings_problems_but_remember_does(hub_root, project, capsys):
+    project.mkdir(parents=True, exist_ok=True)
+    project.joinpath("mem-project.yaml").write_text("lifetimes: {state: nope}\n")
+    put(project, "Attention old claim", valid_until=ended(20))
+    code, _, err = run(
+        capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories"
+    )
+    assert code == 0 and not err
+    code, _, err = run(capsys, "--root", str(hub_root), "memories", "--dead")
+    assert not err
+    code, _, err = run(capsys, "--root", str(hub_root), "curate")
+    assert "lifetimes" not in err
+    code, _, err = run(
+        capsys,
+        "--root",
+        str(hub_root),
+        "remember",
+        "--kind",
+        "lesson",
+        "--claim",
+        "Attention fresh claim",
+    )
+    assert err.count("lifetimes.state") == 1
