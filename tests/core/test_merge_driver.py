@@ -331,9 +331,12 @@ def test_git_passes_the_work_tree_path_to_the_driver_under_merge_tree(tmp_path):
     store = _store(tmp_path)
     log = tmp_path / "args.log"
     spy = tmp_path / "spy"
-    spy.write_text(f'#!/bin/sh\necho "$4" >> "{log}"\nexit 1\n', encoding="utf-8")
+    spy.write_text(
+        f'#!/bin/sh\nfor last; do :; done\necho "$last" >> "{log}"\nexit 1\n', encoding="utf-8"
+    )
     spy.chmod(0o755)
-    git(store, "config", "merge.mem-memory.driver", f"{spy} %O %A %B %P")
+    # the line the engine writes, with the spy as interpreter: its last argument is what `%P` expanded to
+    git(store, "config", "merge.mem-memory.driver", history_sync.merge_driver_line(str(spy)))
     put(store / "projects" / "x", "lesson", "Same claim", observed=1)
     git(store, "add", "-A")
     git(store, "commit", "-qm", "project")
