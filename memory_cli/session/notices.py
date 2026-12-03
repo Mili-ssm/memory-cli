@@ -1,4 +1,4 @@
-"""The store lines of the session index: notes held back from history commits and notes due for re-reading.
+"""The store lines of the session index: files held back from history commits, the sync state and notes due for re-reading.
 
 Keeps the day's due count in the data folder. Imports notes.due and store_git, never mem."""
 
@@ -82,8 +82,8 @@ def cached_due_counts(
 
 
 DIVERGED_LINE = (
-    "History: this store and its remote changed the same text: merge by hand in the store folder "
-    "(git merge), then run mem history commit."
+    "History: this store and its remote changed the same file in ways mem cannot merge: "
+    "merge by hand in the store folder (git merge), then run mem history commit."
 )
 UNPUSHED_LINE = (
     "History: the store is not in step with its remote since the last attempt: "
@@ -91,20 +91,25 @@ UNPUSHED_LINE = (
 )
 
 
-def _unpushed_line(store: Path) -> list[str]:
-    """The sync line of a store listed for sync: diverged, else not in step with its remote. File checks only."""
+def _sync_lines(store: Path) -> list[str]:
+    """The sync line of a store listed for sync: diverged, else not in step with its remote. File checks only.
+
+    Each check has its own guard, so a failing diverged check does not drop the pending line."""
     try:
         if store_git.diverged(store) and store_git.push_listed(store):
             return [DIVERGED_LINE]
+    except Exception:
+        logger.debug("diverged check failed", exc_info=True)
+    try:
         pending = store_git.push_pending(store)
     except Exception:
-        logger.debug("sync marker check failed", exc_info=True)
+        logger.debug("pending check failed", exc_info=True)
         return []
     return [UNPUSHED_LINE] * pending
 
 
 def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -> list[str]:
-    """Lines for notes held back from the last history commit and for notes past their review date; none at zero.
+    """Lines for files held back from the last history commit, the sync state and for notes past their review date; none at zero.
 
     Never raises: a failing count leaves its line out so the session start goes on."""
     lines = []
@@ -119,7 +124,7 @@ def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -
             f"History: {held} changed {'file' if held == 1 else 'files'} held back from the last "
             "commit: run mem check."
         )
-    lines += _unpushed_line(store)
+    lines += _sync_lines(store)
     try:
         retests, rereads = cached_due_counts(store, today, cache_dir)
     except Exception:
