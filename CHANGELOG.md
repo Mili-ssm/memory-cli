@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
 - A store listed in the `push` file now syncs both ways, where it only pushed: at each commit point it fetches its upstream, merges what is new and pushes. If your store is listed, it starts to fetch and merge with this version; remove its line from the file to stop. The merge is computed away from the working tree and applied in one short step; a merge cut while it is applied is finished, or undone, before the next commit. A commit point and its sync share 25 seconds; the short step that applies a merge is never cut. Details and limits: README, "Sync the history with a remote".
 - Two machines that changed the same memory are merged by field through a git merge driver (`observed` adds both increments, sources and logs are joined, dates follow their field); text reworded differently on both sides is a conflict: nothing is applied, your commits stay, and session start says so. each sync of a listed store registers the driver in the clone (`.git/config`, `.git/info/attributes`), so a merge by hand in a clone that never synced uses git's text merge; `.merge_file_*` joins the store's ignore lines.
 - `mem history commit --hook` takes `--point start|end` (default `end`): at `start` the commit message reads `session start ...` and the hook log names it `session-start`, so a plugin can sync at a session start; `mem diagnostics` reads those records.
