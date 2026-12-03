@@ -362,21 +362,27 @@ MERGE_DRIVER = "mem-memory"
 MERGE_ATTRIBUTE = f"memories/*.md merge={MERGE_DRIVER}"
 
 
+def merge_driver_line(interpreter: str) -> str:
+    """The driver string git runs through a shell: the interpreter is quoted, and its `%` is written `%%` because
+    git expands `%O`, `%A`, `%B` in the string first."""
+    command = shlex.join([interpreter, "-I", "-m", "memory_cli.mem", "history", "merge-file"])
+    return f"{command.replace('%', '%%')} %O %A %B"
+
+
 def ensure_merge_driver(store: Path) -> None:
     """Register `mem history merge-file` as the git merge driver of the store's global memories.
 
     Both places are local to a clone (`.git/config`, `.git/info/attributes`), so every sync rewrites them. `-I` keeps
     the store folder, where git runs the driver, off the import path."""
     store = Path(store)
-    command = shlex.join([sys.executable, "-I", "-m", "memory_cli.mem", "history", "merge-file"])
     _git(store, "config", f"merge.{MERGE_DRIVER}.name", "mem memory file merge")
-    _git(store, "config", f"merge.{MERGE_DRIVER}.driver", f"{command} %O %A %B")
+    _git(store, "config", f"merge.{MERGE_DRIVER}.driver", merge_driver_line(sys.executable))
     attributes = store / ".git" / "info" / "attributes"
     have = attributes.read_text(encoding="utf-8").splitlines() if attributes.exists() else []
     if MERGE_ATTRIBUTE not in have:
         attributes.parent.mkdir(parents=True, exist_ok=True)
-        attributes.write_text(
-            "".join(ln + "\n" for ln in [*have, MERGE_ATTRIBUTE]), encoding="utf-8"
+        safe_io.replace_file(
+            attributes, "".join(ln + "\n" for ln in [*have, MERGE_ATTRIBUTE]).encode("utf-8")
         )
 
 

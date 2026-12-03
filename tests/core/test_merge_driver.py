@@ -1,6 +1,7 @@
 """The git merge driver for memory files: `mem history merge-file` and its registration in a store."""
 
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -94,7 +95,7 @@ def test_a_yaml_module_planted_in_the_store_is_not_imported(tmp_path):
     assert done.returncode == 0
 
 
-def test_a_store_path_with_a_space_still_runs_the_driver(tmp_path):
+def test_a_store_path_with_a_space_still_merges(tmp_path):
     store = _store(tmp_path, "my store")
     _two_branches(store)
     done = _merge_tree(store)
@@ -154,3 +155,89 @@ def test_merge_file_command_needs_no_store_and_treats_an_empty_base_as_none(tmp_
     )
     assert done.returncode == 0, done.stderr
     assert "observed: 2" in ours.read_text(encoding="utf-8")
+
+
+def _run_driver(tmp_path, base, ours, theirs):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    env["MEM_SANDBOX"] = "1"
+    return REAL_RUN(
+        [sys.executable, "-I", "-m", "memory_cli.mem", "history", "merge-file", base, ours, theirs],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_deeply_nested_front_matter_falls_back_to_markers(tmp_path):
+    # 500 levels with only the counters differing: the merge recurses into the value and raises RecursionError
+    deep = "[" * 500 + "]" * 500
+    base, ours, theirs = (tmp_path / n for n in ("base", "ours", "theirs"))
+    for path, observed in ((base, 1), (ours, 2), (theirs, 3)):
+        path.write_text(
+            f"---\nname: a\nobserved: {observed}\nkey: {deep}\n---\nline\n", encoding="utf-8"
+        )
+    done = _run_driver(tmp_path, str(base), str(ours), str(theirs))
+    assert done.returncode != 0
+    text = ours.read_text(encoding="utf-8")
+    assert "<<<<<<<" in text
+    assert "observed: 2" in text
+    assert "observed: 3" in text
+    assert "RecursionError" in done.stderr
+
+
+def test_a_missing_theirs_fails_with_a_reason_and_leaves_ours(tmp_path):
+    base, ours = tmp_path / "base", tmp_path / "ours"
+    base.write_text("x\n", encoding="utf-8")
+    ours.write_text("y\n", encoding="utf-8")
+    done = _run_driver(tmp_path, str(base), str(ours), str(tmp_path / "gone"))
+    assert done.returncode != 0
+    assert ours.read_text(encoding="utf-8") == "y\n"
+    assert done.stderr.strip()
+    assert "gone" in done.stderr
+
+
+@pytest.mark.parametrize("interpreter", ["/my dir/python", "/dir%Oq/python", "/100%/py thon"])
+def test_the_driver_line_survives_spaces_and_percent_signs(interpreter):
+    line = store_git.merge_driver_line(interpreter)
+    expanded = (
+        line.replace("%%", "\0").replace("%O", "BASE").replace("%A", "OURS").replace("%B", "THEIRS")
+    )
+    words = shlex.split(expanded.replace("\0", "%"))
+    assert words == [
+        interpreter,
+        "-I",
+        "-m",
+        "memory_cli.mem",
+        "history",
+        "merge-file",
+        "BASE",
+        "OURS",
+        "THEIRS",
+    ]
+
+
+def test_a_percent_in_the_interpreter_path_reaches_git_intact(tmp_path):
+    store = _store(tmp_path)
+    folder = tmp_path / "dir%Oq"
+    folder.mkdir()
+    link = folder / "python"  # a wrapper: a symlink would lose the virtualenv that holds memory_cli
+    link.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    link.chmod(0o755)
+    git(store, "config", "merge.mem-memory.driver", store_git.merge_driver_line(str(link)))
+    _two_branches(store)
+    done = _merge_tree(store)
+    assert done.returncode == 0
+    tree = done.stdout.splitlines()[0]
+    assert "observed: 3" in git(store, "show", f"{tree}:memories/lesson.md").stdout
+
+
+def test_ensure_merge_driver_writes_attributes_through_replace_file(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    (store / ".git" / "info" / "attributes").write_text("*.bin -diff\n", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(store_git.safe_io, "replace_file", lambda p, d: seen.append((p, d)))
+    store_git.ensure_merge_driver(store)
+    assert len(seen) == 1
+    assert seen[0][0] == store / ".git" / "info" / "attributes"

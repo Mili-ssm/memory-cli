@@ -203,30 +203,48 @@ def parser_add_history(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     history_parser.set_defaults(func=cmd_history)
 
 
+GIT_MERGE_FILE_MAX_CONFLICTS = (
+    127  # `git merge-file` exits with the conflict count, capped here; more is a failure
+)
+
+
 def _merge_file(args: argparse.Namespace) -> int:
-    """Git's merge driver for a memory file: the result goes over `ours`; a conflict leaves markers there (exit 1)."""
+    """Git's merge driver for a memory file: the result goes over `ours`; otherwise `ours` holds both sides between
+    conflict markers and the exit is 1, whatever went wrong (a half-resolved file must never look merged)."""
     ours = Path(args.ours)
+    cause: str | None = None
     try:
         base_text = Path(args.base).read_bytes().decode("utf-8")
         merged = merge3.merge_texts(
             base_text or None,  # both sides added the file: git passes an empty base
             ours.read_bytes().decode("utf-8"),
             Path(args.theirs).read_bytes().decode("utf-8"),
-            datetime.datetime.now(tz=datetime.UTC).date(),
+            datetime.date.today(),
             "global",
         )
         if merged is not None:
             ours.write_bytes(merged.encode("utf-8"))
             return 0
-    except (OSError, UnicodeError):
-        pass
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(
+    except Exception as exc:  # ruff: ignore[blind-except] - RecursionError and the like must fall back too
+        cause = f"{type(exc).__name__}: {exc}"
+    try:
+        done = subprocess.run(
             ["git", "merge-file", args.ours, args.base, args.theirs],
             check=False,
             capture_output=True,
             timeout=store_git.TIMEOUT,
+            env=store_git._env(),
         )
+        if (
+            done.returncode < 0 or done.returncode > GIT_MERGE_FILE_MAX_CONFLICTS
+        ):  # 1..127 counts conflicts; more is git's own failure
+            cause = (
+                cause or done.stderr.decode("utf-8", "replace").strip() or "git merge-file failed"
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        cause = cause or f"git merge-file: {exc}"
+    if cause:
+        print(f"mem history merge-file: {' '.join(cause.split())[:300]}", file=sys.stderr)
     return 1
 
 
