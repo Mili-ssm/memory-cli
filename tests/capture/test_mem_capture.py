@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from memory_cli.core import resources
+from memory_cli.core import resources, write_lock
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
@@ -1353,3 +1353,21 @@ def test_the_drop_checks_every_parent_claim_beyond_the_listed_ones(parented, mon
     assert run(parented).returncode == 0
     r = result(parented)
     assert r["candidates"] == [] and r["dropped"][0]["reason"] == "echo of a parent record"
+
+
+def test_a_mem_child_busy_on_the_write_lock_is_retried_then_skipped_with_its_reason(monkeypatch):
+    monkeypatch.setattr(write_lock, "BUSY_PAUSE", 0)
+    answers = [6, 6, 6]
+    runs: list[int] = []
+
+    def fake_run(cmd, **kwargs):
+        runs.append(1)
+        return subprocess.CompletedProcess(cmd, answers[len(runs) - 1], "", "busy")
+
+    monkeypatch.setattr(capture_entry.subprocess, "run", fake_run)
+    done = capture_entry._run_mem(["mem", "confirm"], {})
+    assert done is not None
+    assert len(runs) == 1 + write_lock.BUSY_RETRIES
+    outcome, handle, reason = capture_entry._mem_result({"same_as": None}, done)
+    assert (outcome, handle) == ("skipped", None)
+    assert reason is not None and "write lock" in reason

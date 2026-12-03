@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 from memory_cli import mem
 from memory_cli.commands import memory
-from memory_cli.core import jobs
+from memory_cli.core import jobs, write_lock
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.entry import settle
 from memory_cli.memories import records
@@ -101,6 +101,19 @@ def test_non_session_records_are_never_the_new_side(gfolder, run, extra):
     seeded(gfolder, run, extra=extra)
     assert not run("pending")[1]
     assert run("due", "--minutes", "0")[0] == 1
+
+
+def test_read_only_subcommands_do_not_wait_for_the_write_lock(gfolder, run, monkeypatch):
+    seeded(gfolder, run)
+    monkeypatch.setattr(write_lock, "LOCK_WAIT", 0.05)
+    fd = write_lock._take(1)
+    assert fd is not None
+    try:
+        assert run("due", "--minutes", "0")[0] in {0, 1}  # an answer, never the busy exit
+        assert run("log")[0] == 0
+        assert run("undo", "1")[0] == write_lock.BUSY_EXIT  # a write does wait, then refuses
+    finally:
+        os.close(fd)
 
 
 def test_inactive_records_are_ignored(gfolder, run):

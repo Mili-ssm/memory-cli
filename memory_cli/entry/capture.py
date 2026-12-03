@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 from memory_cli.capture import codex_rollout
 from memory_cli.capture import extract as capture
 from memory_cli.capture import state as cs
-from memory_cli.core import codex_pass, headless, jobs, protocol, resources
+from memory_cli.core import codex_pass, headless, jobs, protocol, resources, write_lock
 from memory_cli.core import runner as runners
 from memory_cli.memories import records
 from memory_cli.memories.lifetimes import load_background
@@ -320,18 +320,22 @@ def _run_mem(
     cmd: list[str], env: dict, stdin: str | None = None
 ) -> subprocess.CompletedProcess | None:
     """`bin/mem` with `cmd`, or None when it could not run."""
-    try:
-        return subprocess.run(
-            cmd,
-            check=False,
-            env=resources.child_env(env),
-            input=stdin,
-            capture_output=True,
-            text=True,
-            timeout=MEM_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+
+    def run() -> subprocess.CompletedProcess | None:
+        try:
+            return subprocess.run(
+                cmd,
+                check=False,
+                env=resources.child_env(env),
+                input=stdin,
+                capture_output=True,
+                text=True,
+                timeout=MEM_TIMEOUT,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    return write_lock.run_retrying(run, exit_of=lambda d: d.returncode)
 
 
 def apply_global_sighting(
@@ -366,7 +370,14 @@ def apply_global_sighting(
         return "sighting", handle, None
     if done.returncode == MEM_EXIT_COUNTED:
         return "skipped", None, "this session already counted"
-    return "skipped", None, f"mem failed ({done.returncode})"
+    return "skipped", None, _failed_reason(done)
+
+
+def _failed_reason(done: subprocess.CompletedProcess) -> str:
+    """Why a `mem` call that neither wrote nor refused skipped the item; busy after its retries has its own words."""
+    if done.returncode == write_lock.BUSY_EXIT:
+        return "mem busy: the write lock stayed held after retries"
+    return f"mem failed ({done.returncode})"
 
 
 def _seen_on(day: str | None) -> list[str]:
@@ -437,7 +448,7 @@ def _mem_result(item: dict, done: subprocess.CompletedProcess) -> Applied:
         return _already_recorded(item, done.stdout)
     if done.returncode == MEM_EXIT_SECRET:
         return "skipped", None, "refused: a secret"
-    return "skipped", None, f"mem failed ({done.returncode})"
+    return "skipped", None, _failed_reason(done)
 
 
 def _is_project_memory(handle: str, env: dict) -> bool:

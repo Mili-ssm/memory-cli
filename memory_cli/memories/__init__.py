@@ -21,7 +21,6 @@
 `stages`: the live, cold or forgotten stage of a memory, computed when it is read
 `terms`: forbidden terms, secret patterns, global-scope checks
 `write`: render a memory file, new memories, field updates
-`write_lock`: the lock that serializes commands loading a memory and writing it back
 
 A base layer like `core`: imports stdlib, `core` and `memories` only (never `notes`).
 """

@@ -2,15 +2,32 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from memory_cli.core import safe_io
+from memory_cli.core import safe_io, write_lock
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
 MERGING_NAME = "mem-merging"  # `<old head> <new commit>` while a merge is applied
+
+
+@contextlib.contextmanager
+def _writing() -> Generator[None]:
+    """The memory write lock around one read-modify-write of working files, taken under the commit lock (the one
+    order in which the two nest; see `core/write_lock.py`). A lock that stays busy acts as a timeout: the marker
+    stays and the next commit point finishes or rolls back. The merge's git call is the one subprocess held under
+    the write lock, because it is the write."""
+    try:
+        with write_lock.held():
+            yield
+    except write_lock.BusyError as exc:
+        raise GitTimeoutError(str(exc)) from None
 
 
 class _Merge(NamedTuple):
@@ -95,16 +112,17 @@ def _remove_empty_parents(store: Path, target: Path) -> None:
 
 def _undo_write(store: Path, change: _Change) -> None:
     """Put `change.path` back to the old head's blob when the merge wrote it; a file a writer changed stays."""
-    work = _work_blob(store, change.path)
-    if work != change.new or work == change.old:
-        return
-    target = store / change.path
-    if change.old is None:
-        target.unlink(missing_ok=True)
-        _remove_empty_parents(store, target)
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    safe_io.replace_file(target, git_run._git_bytes(store, "cat-file", "blob", change.old))
+    with _writing():  # a writer between the check and the write would lose its update
+        work = _work_blob(store, change.path)
+        if work != change.new or work == change.old:
+            return
+        target = store / change.path
+        if change.old is None:
+            target.unlink(missing_ok=True)
+            _remove_empty_parents(store, target)
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        safe_io.replace_file(target, git_run._git_bytes(store, "cat-file", "blob", change.old))
 
 
 def _index_holds(store: Path, rev: str) -> bool:
@@ -155,7 +173,8 @@ def _tree_behind_index(store: Path, merge: _Merge) -> bool:
 def _read_tree_forward(store: Path, merge: _Merge) -> bool:
     """Whether `read-tree -m -u` applied the merge to the index and the files."""
     try:
-        git_run._git(store, "read-tree", "-m", "-u", merge.old, merge.new)
+        with _writing():  # `read-tree -u` checks the files against the old head, then rewrites them
+            git_run._git(store, "read-tree", "-m", "-u", merge.old, merge.new)
     except GitTimeoutError:
         raise
     except GitError:

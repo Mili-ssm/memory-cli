@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from memory_cli import mem
 from memory_cli.commands import common
+from memory_cli.core import write_lock
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history import sync as history_sync
@@ -349,6 +350,26 @@ def test_a_merge_that_cannot_be_finished_blocks_the_commit(pair, monkeypatch):
     assert history_commit.commit_if_changed(b, "mem test", report=reported.append) is None
     assert reported == ["a store merge was interrupted: run mem history commit again"]
     assert head(b) == old and (b / ".git" / merge_apply.MERGING_NAME).exists()
+
+
+def test_a_merge_waits_for_the_write_lock_so_a_confirm_in_flight_loses_nothing(pair, monkeypatch):
+    """A `mem confirm` holds the write lock from its load to its write: the merge, which rewrites memory files under
+    the commit lock, must not write meanwhile. A busy lock acts as a timeout: files and HEAD stay, the marker stays,
+    and the next commit finishes the merge once the confirm is done."""
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    old, mine = head(b), text(b)
+    monkeypatch.setattr(write_lock, "LOCK_WAIT", 0.05)
+    fd = write_lock._take(1)  # the confirm, paused between its load and its write
+    assert fd is not None
+    try:
+        assert history_sync.sync(b) == "timeout"
+        assert text(b) == mine and head(b) == old
+        assert (b / ".git" / merge_apply.MERGING_NAME).exists()
+    finally:
+        os.close(fd)
+    assert history_commit.commit_if_changed(b, "mem test") is None
+    assert not (b / ".git" / merge_apply.MERGING_NAME).exists() and head(b) != old
 
 
 def test_a_killed_read_tree_keeps_the_marker_and_is_a_timeout(pair, monkeypatch):

@@ -18,7 +18,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Required, TypedDict, Unpack
 
-from memory_cli.core import headless, resources
+from memory_cli.core import headless, resources, write_lock
 from memory_cli.memories import records
 from memory_cli.syntheses import document
 from memory_cli.syntheses import units as synthesis_units
@@ -79,15 +79,22 @@ def brief(name: str, briefs: Path = BRIEFS, **values: str) -> str:
 def mem(
     store: Path, env: dict, *args: str, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [*MEM, *args],
-        env=resources.child_env({**env, "MEM_STORE": str(store)}),
-        input=stdin,
-        capture_output=True,
-        text=True,
-        cwd=store,
-        check=False,
-    )
+    child_env = resources.child_env({**env, "MEM_STORE": str(store)})
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*MEM, *args],
+            env=child_env,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            cwd=store,
+            check=False,
+        )
+
+    done = write_lock.run_retrying(run, exit_of=lambda d: d.returncode)
+    assert done is not None  # `run` always returns a process
+    return done  # a final exit 6 reaches the caller with mem's own message on stderr
 
 
 def model_family(model_id: str) -> str:

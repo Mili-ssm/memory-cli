@@ -19,9 +19,9 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import yaml
 
 from memory_cli.commands import common, parser_args, projects
-from memory_cli.core import safe_io
+from memory_cli.core import safe_io, write_lock
 from memory_cli.corroborate import decide as corroborate_decide
-from memory_cli.memories import journal, locations, model, move, records, rules, write_lock
+from memory_cli.memories import journal, locations, model, move, records, rules
 from memory_cli.memories.children import find_children, load_child_memories
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.parents import edge_entries, find_parents
@@ -700,24 +700,27 @@ def _remember(args: argparse.Namespace) -> None:
     body = _remember_body(args)
     _remember_check_text(args, body)
     _remember_check_sessions(args)
-    target = _remember_auto_link(args, store, target)
+    target = _remember_auto_link(args, store, target)  # runs `git`: before the write lock
     end = _remember_check_end(args, target, today)
-    existing = records.load_memories(target.folder, target.scope)
-    live = [m for m in existing if records.is_live(m, today)]
-    _remember_check_duplicates(args, target, today, existing, live)
-    related = records.match_memories(
-        common._readable(live, today),
-        records.tokenize(args.claim),
-        today,
-        tokenize=records.tokenize,
-    )
-    exclude_failed = _remember_exclude_failed(target)
-    m = _remember_write(args, target, body, today, end)
+    with (
+        write_lock.held()
+    ):  # load, duplicate check and write; the report and the log start `git` and wait
+        existing = records.load_memories(target.folder, target.scope)
+        live = [m for m in existing if records.is_live(m, today)]
+        _remember_check_duplicates(args, target, today, existing, live)
+        related = records.match_memories(
+            common._readable(live, today),
+            records.tokenize(args.claim),
+            today,
+            tokenize=records.tokenize,
+        )
+        exclude_failed = _remember_exclude_failed(target)
+        m = _remember_write(args, target, body, today, end)
     _remember_report(m, target, exclude_failed, related)
     _remember_log(args, store, target, m, today)
 
 
-@write_lock.locked
+@write_lock.exits_busy
 def cmd_remember(args: argparse.Namespace) -> int:
     try:
         _remember(args)
@@ -2587,7 +2590,7 @@ def _settle_apply(args: argparse.Namespace, folder: Path, today: datetime.date) 
         print(f"mem: cannot read the verdicts: {exc}", file=sys.stderr)
         return 2
     try:
-        with settle_verdicts.locked(folder):
+        with settle_verdicts.locked(folder), write_lock.held():  # the write lock is the innermost
             lines = settle_verdicts.apply_verdicts(
                 folder,
                 records.load_memories(folder, "global"),
@@ -2620,7 +2623,7 @@ def _settle_ack(_args: argparse.Namespace, folder: Path, _today: datetime.date) 
 
 def _settle_undo(args: argparse.Namespace, folder: Path, today: datetime.date) -> int:
     try:
-        with settle_verdicts.locked(folder):
+        with settle_verdicts.locked(folder), write_lock.held():
             print("\n".join(settle_verdicts.undo(folder, args.number, today)))
     except settle_verdicts.NothingToUndo as exc:
         print(f"mem: {exc}", file=sys.stderr)
@@ -2637,7 +2640,7 @@ _SETTLE_HANDLERS: dict[str, Callable[[argparse.Namespace, Path, datetime.date], 
 }  # any other subcommand is `undo`
 
 
-@write_lock.locked
+@write_lock.exits_busy
 def cmd_settle(args: argparse.Namespace) -> int:
     """`mem settle`: the engine side of settling new global memories (see settle.py)."""
     store = common._optional_store(args)

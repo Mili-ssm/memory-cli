@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.capture import state as cs
-from memory_cli.core import codex_pass, headless, jobs, resources
+from memory_cli.core import codex_pass, headless, jobs, resources, write_lock
 from memory_cli.core import runner as runners
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import job as corroborate_job
@@ -84,7 +84,7 @@ ANSWERS = ("same", "faithful", "general")
 MAX_RETRIES = 2  # runs that end with a failed action or an unusable answer on the same lessons before the run gives up
 
 
-# a `mem merge` refuses with any non-zero exit; any other exit is a failure
+# a `mem merge` refuses with any non-zero exit except the busy one (`write_lock.BUSY_EXIT`, a failure); any other exit is a failure
 REFUSED_MEM_EXITS = {"remember": (4, 5)}
 
 
@@ -313,7 +313,7 @@ def _first_row(done: subprocess.CompletedProcess[str]) -> list[str]:
 class Applier:
     """Applies the kept groups through `bin/mem`; the counts of what happened are in `counts`.
 
-    A refusal (exit 4 or 5 of `remember`, a non-zero `merge`) is counted and marked so the group is not tried again.
+    A refusal (exit 4 or 5 of `remember`, a non-zero `merge` other than busy) is counted and marked so the group is not tried again.
     Any other result of a `mem` call (an undocumented exit code, a timeout, no process) is a failure: it stops the
     group, marks nothing and keeps the run from saving its fingerprint, so the next run tries again."""
 
@@ -361,25 +361,31 @@ class Applier:
         }
         if project is not None:
             env["MEM_PROJECT"] = str(project)
-        try:
-            done = subprocess.run(
-                [*MEM, *args],
-                env=resources.child_env(env),
-                cwd=self.cwd,
-                input=stdin,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=MEM_TIMEOUT,
-                check=False,
+        child_env = resources.child_env(env)
+
+        def run() -> subprocess.CompletedProcess[str] | None:
+            try:
+                done = subprocess.run(
+                    [*MEM, *args],
+                    env=child_env,
+                    cwd=self.cwd,
+                    input=stdin,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=MEM_TIMEOUT,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                self.log(f"mem {args[0]}: could not run ({type(exc).__name__})")
+                return None
+            self.log(
+                f"mem {args[0]}: exit {done.returncode} {done.stdout.strip()[:120]!r} {done.stderr.strip()[:200]!r}"
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.log(f"mem {args[0]}: could not run ({type(exc).__name__})")
-            return None
-        self.log(
-            f"mem {args[0]}: exit {done.returncode} {done.stdout.strip()[:120]!r} {done.stderr.strip()[:200]!r}"
-        )
-        return done
+            return done
+
+        # exit 6: another `mem` holds the write lock; a pass that still gets it is logged and fails the action
+        return write_lock.run_retrying(run, exit_of=lambda d: d.returncode, note=self.log)
 
     def handle(self, lesson_id: str) -> str:
         return f"m:{self.lessons[lesson_id].memory.handle}"
@@ -452,8 +458,8 @@ class Applier:
         before = self.journal.watch([self.path(a.keep), self.path(a.drop)])
         done = self.mem(args, a.project)
         self.journal.commit(a.kind, before)
-        if done is None:
-            return self.fail()
+        if done is None or done.returncode == write_lock.BUSY_EXIT:
+            return self.fail()  # busy is not a refusal: the next run tries the group again
         if done.returncode:
             return self.refuse()  # left for curation, never forced
         self.counts["merges"] += 1
