@@ -74,7 +74,10 @@ def test_a_parent_handle_is_refused_and_the_parent_stays_untouched(world, name, 
     before = snapshot(world.parent)
     assert mem.main(world.argv(name)) == RC_UNKNOWN
     err = capsys.readouterr().err
-    assert f"mem: {world.h} belongs to the parent ws: change it from there" in err
+    assert (
+        f"mem: {world.h} belongs to the parent project ws (..): run the command there, or move it here first with mem move"
+        in err
+    )
     assert snapshot(world.parent) == before
 
 
@@ -92,7 +95,7 @@ def test_a_global_handle_shadowed_by_the_parent_needs_global(world, name, capsys
     before, mine = snapshot(world.parent), snapshot(world.gfolder)
     assert mem.main(world.argv(name)) == RC_UNKNOWN
     assert (
-        f"mem: {world.h} belongs to the parent ws: change it from there; "
+        f"mem: {world.h} belongs to the parent project ws (..): run the command there, or move it here first with mem move; "
         "to change the global record, pass --global"
     ) in capsys.readouterr().err
     assert snapshot(world.gfolder) == mine
@@ -106,7 +109,11 @@ def test_the_global_hint_is_left_out_where_the_command_has_no_global_flag(world,
     write(world.gfolder, "global", CLAIM)
     assert mem.main(world.argv("promote-draft")) == RC_UNKNOWN
     err = capsys.readouterr().err
-    assert "belongs to the parent ws: change it from there" in err and "--global" not in err
+    assert (
+        "belongs to the parent project ws (..): run the command there, or move it here first with mem move"
+        in err
+        and "--global" not in err
+    )
 
 
 def test_the_hint_needs_the_handle_in_the_global_scope(world, capsys):
@@ -141,5 +148,9 @@ def test_curate_apply_leaves_a_parent_merge(world, tmp_path, capsys):
     before = snapshot(world.parent)
     assert mem.main(["curate", "apply", "--safe", "--from", str(actions)]) == 0
     out = capsys.readouterr().out
-    assert "belongs to the parent ws: change it from there" in out and "applied 0, left 1" in out
+    assert (
+        "belongs to the parent project ws (..): run the command there, or move it here first with mem move"
+        in out
+        and "applied 0, left 1" in out
+    )
     assert snapshot(world.parent) == before

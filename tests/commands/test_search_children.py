@@ -59,7 +59,10 @@ def test_a_writer_refuses_a_childs_memory_and_leaves_it_untouched(world, capsys)
     before = target.read_bytes()
     code, _, err = run(capsys, "observe", "m:app-live")
     assert code == 2
-    assert "mem: m:app-live belongs to the child app: change it from there" in err
+    assert (
+        "mem: m:app-live belongs to the child project app (app): run the command there, or move it here first with mem move"
+        in err
+    )
     assert target.read_bytes() == before
 
 

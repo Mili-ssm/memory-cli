@@ -18,7 +18,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, jobs, resources
-from memory_cli.memories import project_move, records, relatives, rules
+from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import handoff
 from memory_cli.session import notices as session_notices
 from memory_cli.settle import state as settle_state
@@ -274,7 +274,7 @@ def _index_worse_line(
 
 def _index_head_lines(mine: list[records.Memory], due: dict[str, int], complete: bool) -> list[str]:
     """The project count and the curation line, which sit between the folder counts and the triage line."""
-    lines = [f"This project: {len(mine)} memories."] if mine else []
+    lines = [f"This project: {children.memories_label(len(mine))}."] if mine else []
     return lines + _index_due_line(due, complete)
 
 

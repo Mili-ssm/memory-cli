@@ -30,6 +30,12 @@ def test_children_are_listed_by_path_with_stages_link_and_date(world, capsys):
     ]
 
 
+def test_one_child_with_one_memory_is_singular(world, capsys, monkeypatch):
+    monkeypatch.setenv("MEM_PROJECT", str(world.app))
+    code, rows, _ = run(capsys, "projects", "children")
+    assert code == 0 and rows[-1] == "total\t1 child\t1 memory (live 1, cold 0, forgotten 0)"
+
+
 def test_a_project_without_children_says_so(world, capsys, monkeypatch):
     monkeypatch.setenv("MEM_PROJECT", str(world.app / "libs" / "core"))
     code, rows, _ = run(capsys, "projects", "children")

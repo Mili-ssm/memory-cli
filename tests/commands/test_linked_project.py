@@ -39,7 +39,7 @@ def test_read_commands_use_the_linked_folder(tmp_path, monkeypatch, capsys):
         (["search", "idempotency", "--scope", "memories"], HANDLE),
         (["show", HANDLE], CLAIM),
         (["memories"], CLAIM),
-        (["session-index"], "This project: 1 memories"),
+        (["session-index"], "This project: 1 memory"),
     ):
         assert mem.main(argv) == 0
         assert text in capsys.readouterr().out

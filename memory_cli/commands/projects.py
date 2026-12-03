@@ -104,7 +104,7 @@ def _registered_row(
             for m in records.load_memories(records.memory_folder(path, os.environ), "project")
             if records.is_live(m, today)
         ]
-        status = f"{len(live)} memories"
+        status = children.memories_label(len(live))
     except records.LinkUnreachableError:
         status = "unreachable"
     row = [name, status, str(path), *_link_cells(link, named=True)]
@@ -171,6 +171,10 @@ def _stage_cell(counts: dict[str, int]) -> str:
     return ", ".join(f"{stage} {counts[stage]}" for stage in STAGES)
 
 
+def _child_count_label(count: int) -> str:
+    return f"{count} child" if count == 1 else f"{count} children"
+
+
 def _projects_children(args: argparse.Namespace, _data: Path) -> int:
     project = _current_project().resolve()
     found = children.find_children(project, os.environ)
@@ -185,7 +189,7 @@ def _projects_children(args: argparse.Namespace, _data: Path) -> int:
         for stage, n in counts.items():
             totals[stage] += n
     memories = children.memories_label(sum(n for _, n in children.reachable_counts(found)))
-    print(f"total\t{len(found)} children\t{memories} ({_stage_cell(totals)})")
+    print(f"total\t{_child_count_label(len(found))}\t{memories} ({_stage_cell(totals)})")
     return 0
 
 

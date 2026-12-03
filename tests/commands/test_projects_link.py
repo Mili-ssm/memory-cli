@@ -511,7 +511,7 @@ def test_list_shows_path_slug_remotes_clashes_and_leftovers(world, capsys):
     app = next(r for r in rows if r[0] == "app")
     assert str(world.project.parent / "app") in app and "linked acme-app" in app
     assert REMOTE in app[-2] + app[-1] and any("leftover" in cell for cell in app)
-    assert next(r for r in rows if r[0] == "plain")[1] == "1 memories"
+    assert next(r for r in rows if r[0] == "plain")[1] == "1 memory"
     assert any(r[0] == "elsewhere" and "no folder on this machine" in r for r in rows)
     assert any(r[0] == "old" and "unlinked 2026-12-01" in r for r in rows)
     assert any(r[0] == "clash" and REMOTE in r for r in rows)
@@ -521,7 +521,7 @@ def test_list_is_unchanged_when_the_store_holds_no_link(world, capsys):
     world.local("a.md", memory_text("Linked one"))
     run(capsys, "projects", "add", str(world.project))
     code, out, _ = run(capsys, "projects", "list")
-    assert code == 0 and out == f"app\t1 memories\t{world.project.resolve()}\n"
+    assert code == 0 and out == f"app\t1 memory\t{world.project.resolve()}\n"
 
 
 def test_link_merges_the_settings_file_and_says_what_it_kept_added_and_dropped(world, capsys):

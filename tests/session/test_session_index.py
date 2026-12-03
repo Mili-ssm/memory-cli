@@ -126,7 +126,7 @@ def test_broken_and_refuted_are_skipped(proj, capsys):
     write(proj, "gone", "Gone.", status="refuted")
     (proj / "broken.md").write_text("---\nkind: nonsense\n---\n", encoding="utf-8")
     text = hooks.session_index(None, proj, None, TODAY, limit=8)
-    assert "This project: 1 memories." in text and "m:good" in text
+    assert "This project: 1 memory." in text and "m:good" in text
     assert "gone" not in text and "broken" not in text
     assert not capsys.readouterr().err
 
@@ -199,7 +199,7 @@ def test_hook_uses_cwd_of_input_and_logs(tmp_path, monkeypatch, capsys):
         hook_run(monkeypatch, tmp_path, json.dumps({"cwd": str(other), "source": "startup"})) == 0
     )
     out = capsys.readouterr().out
-    assert "This project: 1 memories." in out and "m:here" not in out
+    assert "This project: 1 memory." in out and "m:here" not in out
     lines = (tmp_path / "data" / "hooks" / "log.jsonl").read_text().splitlines()
     assert len(lines) == 1
     rec = json.loads(lines[0])
@@ -230,7 +230,7 @@ def test_hook_cwd_selects_the_project(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     hook_run(monkeypatch, tmp_path, json.dumps({"cwd": str(repo)}))
-    assert "This project: 1 memories." in capsys.readouterr().out
+    assert "This project: 1 memory." in capsys.readouterr().out
     rec = json.loads((tmp_path / "data" / "hooks" / "log.jsonl").read_text().splitlines()[0])
     assert rec["source"] is None
 

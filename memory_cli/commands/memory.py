@@ -725,32 +725,46 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
 
 
 def _parent_holders() -> dict[str, str]:
-    """The folder name of the nearest parent whose memories hold each handle, read once per command; nothing is written."""
+    """Where the nearest parent whose memories hold each handle is, as `name (path from here)`, read once per
+    command; nothing is written."""
     holders: dict[str, str] = {}
     for parent in find_parents(Path.cwd(), os.environ).paths:
+        where = f"{parent.name} ({_relative_to_here(parent)})"
         for m in records.load_memories(records.memory_folder(parent, os.environ), "project"):
-            holders.setdefault(m.handle, parent.name)
+            holders.setdefault(m.handle, where)
     return holders
 
 
+def _relative_to_here(folder: Path) -> str:
+    """The path of a project folder from the working directory: the messages print no home path."""
+    return Path(os.path.relpath(folder, Path.cwd())).as_posix()
+
+
 def _child_holders() -> dict[str, str]:
-    """The name of the child project whose memories hold each handle; read only for a handle no scope holds."""
+    """Where the child project whose memories hold each handle is, as `name (path from here)`; read only for a handle
+    no scope holds."""
     holders: dict[str, str] = {}
     project = records.project_root(Path.cwd(), os.environ)
     if project is None:
         return holders
-    for label, found in load_child_memories(find_children(project, os.environ)):
+    found_children = find_children(project, os.environ)
+    where = {c.name: f"{c.name} ({_relative_to_here(c.path)})" for c in found_children}
+    for label, found in load_child_memories(found_children):
+        name = label.removeprefix("child: ")
         for m in found:
-            holders.setdefault(m.handle, label.removeprefix("child: "))
+            holders.setdefault(m.handle, where[name])
     return holders
 
 
 def _parent_message(
     name: str, owner: str, in_global: bool = False, relation: str = "parent"
 ) -> str:
-    """The refusal for a handle that sits in a parent or child folder; `in_global` adds the way to reach the global
-    record."""
-    text = f"mem: m:{name} belongs to the {relation} {owner}: change it from there"
+    """The refusal for a handle that sits in a parent or child project (`owner`: its name and path from here): where
+    to run the command, or move the memory here; `in_global` adds the way to reach the global record."""
+    text = (
+        f"mem: m:{name} belongs to the {relation} project {owner}: "
+        "run the command there, or move it here first with mem move"
+    )
     return text + "; to change the global record, pass --global" if in_global else text
 
 
