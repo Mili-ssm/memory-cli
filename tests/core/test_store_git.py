@@ -764,3 +764,59 @@ def test_history_commit_prints_no_stale_held_back_after_a_failed_run(repo, capsy
     )
     assert mem.main(["history", "commit"]) == 1
     assert "held back:" not in capsys.readouterr().err
+
+
+IN_PROGRESS = "a merge or rebase is in progress: finish or abort it, then run mem history commit"
+
+
+def _stop_on_conflict(store, how):
+    """Two branches change one line differently, then `how` (merge or rebase) stops on the conflict."""
+    base = git(store, "branch", "--show-current").strip()
+    (store / "c.txt").write_text("base\n", encoding="utf-8")
+    git(store, "add", "-A")
+    git(store, "commit", "-q", "-m", "base")
+    git(store, "checkout", "-q", "-b", "side")
+    (store / "c.txt").write_text("side\n", encoding="utf-8")
+    git(store, "commit", "-q", "-am", "side")
+    git(store, "checkout", "-q", base)
+    (store / "c.txt").write_text("main\n", encoding="utf-8")
+    git(store, "commit", "-q", "-am", "main")
+    if how == "merge":
+        REAL_RUN(["git", "-C", str(store), "merge", "side"], capture_output=True, check=False)
+    else:
+        git(store, "checkout", "-q", "side")
+        REAL_RUN(["git", "-C", str(store), "rebase", base], capture_output=True, check=False)
+
+
+def test_commit_refuses_during_a_merge(repo):
+    _stop_on_conflict(repo, "merge")
+    before, reports = git(repo, "rev-parse", "HEAD"), []
+    (repo / "extra.txt").write_text("x\n", encoding="utf-8")
+    assert store_git.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+    assert git(repo, "rev-parse", "HEAD") == before
+    assert (repo / ".git" / "MERGE_HEAD").exists()
+
+
+def test_commit_refuses_during_a_rebase(repo):
+    _stop_on_conflict(repo, "rebase")
+    before, reports = git(repo, "rev-parse", "HEAD"), []
+    assert store_git.commit_if_changed(repo, "m", report=reports.append) is None
+    assert reports == [IN_PROGRESS]
+    assert git(repo, "rev-parse", "HEAD") == before
+    assert (repo / ".git" / "rebase-merge").exists()
+
+
+def test_push_is_skipped_during_a_merge(repo, tmp_path):
+    remote = add_remote(repo, tmp_path / "remote.git")
+    list_store(os.environ, str(repo.resolve()))
+    _stop_on_conflict(repo, "merge")
+    remote_head = git(remote, "rev-parse", "HEAD")
+    assert store_git.push_if_ahead(repo) == "other"
+    assert git(remote, "rev-parse", "HEAD") == remote_head
+
+
+def test_git_text_is_english_under_another_locale(monkeypatch):
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    monkeypatch.setenv("LC_ALL", "es_ES.UTF-8")
+    assert store_git._env()["LC_ALL"] == "C"

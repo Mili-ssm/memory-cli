@@ -69,6 +69,7 @@ class GitError(Exception):
 def _env() -> dict[str, str]:
     """The environment without any GIT_* variable that could redirect the repository, index or work tree."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["LC_ALL"] = "C"  # git's text is matched in English, whatever the user's locale
     for keep in (
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_SYSTEM",
@@ -120,6 +121,29 @@ def _oversized(store: Path) -> list[str]:
             except OSError:
                 continue
     return found
+
+
+_IN_PROGRESS_MARKERS = (
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+)
+IN_PROGRESS_TEXT = (
+    "a merge or rebase is in progress: finish or abort it, then run mem history commit"
+)
+
+
+def integration_in_progress(store: Path) -> bool:
+    """Whether a merge, rebase, cherry-pick or revert is stopped in the store, or the index holds unmerged paths."""
+    git_dir = Path(store) / ".git"
+    if any((git_dir / name).exists() for name in _IN_PROGRESS_MARKERS):
+        return True
+    try:
+        return bool(_git(Path(store), "ls-files", "-u").strip())
+    except GitError:
+        return False
 
 
 def _lock(store: Path):
@@ -272,6 +296,8 @@ def _commit(
     except (OSError, GitError) as exc:
         raise (exc if isinstance(exc, GitError) else GitError(f"lock: {exc}")) from None
     try:
+        if integration_in_progress(store):
+            raise GitError(IN_PROGRESS_TEXT)
         _stage(store, validate, warn, on_held)
         return _commit_staged(store, message)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -559,13 +585,12 @@ def _failure_word(stderr: str) -> str:
 
 
 def _push_env() -> dict[str, str]:
-    """Never prompts, never reads the user's locale (git's text is matched in English), never sets the ssh command."""
+    """Never prompts, never sets the ssh command."""
     return {
         **_env(),
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "",
         "SSH_ASKPASS_REQUIRE": "never",
-        "LC_ALL": "C",
     }
 
 
@@ -625,6 +650,12 @@ def _push_locked(store: Path, target: _Target) -> str | None:
         os.close(fd)
 
 
+def _clear_pending_if_level(store: Path) -> None:
+    after = _plan(store)
+    if after is not None and not after[1]:  # another session may have committed during the push
+        _clear_pending(store)
+
+
 def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | None:
     """Push the current branch to its upstream when the store is listed and the branch is ahead.
 
@@ -634,6 +665,8 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
     store = Path(store)
     if not is_repo(store) or not push_listed(store, env):
         return None
+    if integration_in_progress(store):
+        return "other"
     plan = _plan(store)
     if plan is None:
         _mark_pending(store)
@@ -645,7 +678,5 @@ def push_if_ahead(store: Path, env: Mapping[str, str] | None = None) -> str | No
     _mark_pending(store)
     result = _push_locked(store, target)
     if result == PUSHED:
-        after = _plan(store)
-        if after is not None and not after[1]:  # another session may have committed during the push
-            _clear_pending(store)
+        _clear_pending_if_level(store)
     return result
