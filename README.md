@@ -66,6 +66,22 @@ when a session starts in it (or a memory is written there). Children are never s
 - Session start names up to 5 children with their counts and `mem search --children <query> reads them.`; with more, one line with the number of children and memories points to `mem projects children`.
 - A memory of a parent or a child is never changed from this project: `mem observe` and the other writers refuse its handle.
 
+### Move a memory to a parent or a child
+
+`mem move m:<handle> --to parent|<child path>` moves one live project memory to the nearest parent or to a registered child
+(`mem projects children` lists them; the path is relative to this project). Use it when the memory holds for that project, not here.
+
+| Command | Does |
+|---|---|
+| `mem move m:<handle> --to parent` | copies the memory to the parent under the same handle, then marks this one as moved |
+| `mem move m:<handle> --to <child path>` | the same, to that child |
+| `mem restore m:<handle>` | from either side, undoes the last move: the source is live again and the copy is forgotten |
+
+- The copy carries `moved_from` and `moved_on`; the source stays as a superseded record with `moved_to`, so a search still finds where it went. Writes to a moved source refuse and name the live place.
+- Refused: a name the target already uses, a symlink in either memory folder, a target outside the parent and child set, and a linked project moving into a local folder (the copy would not reach the other machines).
+- `mem restore` refuses after a chain of moves or when the copy was reworded, and says what to undo first. A move and its undo are never replayed from `.curation-log`.
+- `mem curate` lists the copy as `moved from <path>, not reviewed since <date>` until `mem confirm` (it holds as is), a reworded `mem supersede`, or an undo.
+
 ## Lifetimes and end dates
 
 A memory can carry an end date (`valid_until`). A lifetime is a number of days; the end date is today plus the lifetime of the

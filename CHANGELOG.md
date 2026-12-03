@@ -18,11 +18,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Session start names the parent projects of the project (`Parent projects: <name> (<N> memories); mem search includes them.`) and its child projects (up to 5 by name, else a count), and registers the project so its parents find it; `parents = false` still turns the parents off.
 - `mem projects children` lists the registered projects inside the current one that have memories: path, live/cold/forgotten counts, link, newest file date.
 - `mem search --children` also searches the memories of those child projects, labelled `(child: <name>)`; writers refuse a child's memory like a parent's.
+- `mem move m:<handle> --to parent|<child path>` moves one live project memory to the nearest parent or a registered child, under the same handle. The copy carries `moved_from` and `moved_on`; the source stays superseded with `moved_to`, and a write to it refuses and names the live place. It refuses a taken name, a symlink, a target outside the parent and child set, and a linked project moving into a local folder.
+- `mem restore m:<handle>` from either side undoes the last move; it refuses after a chain of moves or a reworded copy and says what to undo first. A move and its undo are never replayed from the log.
+- `mem curate` lists a moved copy as `moved from <path>, not reviewed since <date>` until `mem confirm`, a reworded `mem supersede`, or an undo.
+- `mem compact-log --hook` (PostCompact) first prints `The summary lists N items marked "not yet recorded": record each with mem remember before you continue.` when the summary lists such items.
 
 ### Fixed
 
 - Undo (`mem restore`) keeps working when `.curation-log` is larger than 1 MiB: the last 4 MiB of the log are read.
 - Undo markers in `.curation-log` name the entry by a key of its text, not by its line number, so an undo still finds its entry when the log grows past the 4 MiB read or older lines are cut. Markers written by older versions (a line number) are still read, best effort.
+- Counts say `1 memory` and `1 child`, not `1 memories` and `1 children`.
+- A "not yet recorded" line that says `none (...)` or `none — ...` is no longer counted as an unrecorded item.
+- The refusal to write to a parent or a child names where to run the command and `mem move`.
 
 ### Security
 
