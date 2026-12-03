@@ -1041,8 +1041,16 @@ def _confirm_observe(
             updated = _add_plain_source(updated, source.strip(), today, options.note)
     if options.end.chosen:
         updated = records.update(updated, today, **_end_changes(options.end))
+    renewed_to = updated.valid_until
+    revived = (
+        m.valid_until is not None
+        and m.valid_until < today
+        and renewed_to is not None
+        and renewed_to >= today
+    )
+    tail = f"; valid until {renewed_to.isoformat()}" if revived and renewed_to else ""
     return [
-        f"m:{updated.handle}\tobserved {updated.observed}",
+        f"m:{updated.handle}\tobserved {updated.observed}{tail}",
         *_manual_end_note(options, m, today),
     ]
 

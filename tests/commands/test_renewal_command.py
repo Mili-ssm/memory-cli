@@ -137,3 +137,17 @@ def test_a_merge_that_brings_a_new_session_uses_the_configured_unconfirmed_lifet
     assert mem.main(["merge", "m:keep-this-one", "m:drop-this-one", "--force"]) == 0
     kept = next(m for m in records.load_memories(folder, "project") if m.handle == "keep-this-one")
     assert kept.valid_until == days(12)
+
+
+@pytest.mark.parametrize("command", ["observe", "confirm"])
+@pytest.mark.parametrize("ended", [-5, -200], ids=["cold", "forgotten-by-date"])
+def test_observing_an_ended_unmarked_record_renews_it_and_prints_the_new_end(
+    world, command, ended, capsys
+):
+    folder, _ = world
+    seed(folder, valid_until=days(ended))
+    capsys.readouterr()
+    assert mem.main([command, "m:a-claim"]) == 0
+    out = capsys.readouterr().out
+    assert load(folder).valid_until == days(90)
+    assert f"valid until {days(90).isoformat()}" in out

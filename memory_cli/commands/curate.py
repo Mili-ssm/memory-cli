@@ -22,7 +22,7 @@ from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.integrate.log import log_entries
-from memory_cli.memories import records, rules
+from memory_cli.memories import records, rules, stages
 from memory_cli.notes import fields as note_fields
 from memory_cli.notes import note as note_files
 from memory_cli.notes import split_candidates
@@ -144,7 +144,6 @@ _DECISION_LABELS = {
     "refuted": "refuted again",
     "pair": "same or opposite",
     "state": "newer state",
-    "expired": "expired",
     "seen": "seen often",
     "stale": f"not confirmed in {_STALE_DAYS} days",
     "nofill": "no short form",
@@ -158,7 +157,6 @@ class Decisions:
     refuted: list[tuple[records.Memory, records.Memory]]  # (live, refuted)
     same: list[tuple[records.Memory, records.Memory]]
     state: list[tuple[records.Memory, records.Memory]]  # (old, new)
-    expired: list[records.Memory]
     seen: list[records.Memory]
     stale: list[records.Memory]
     nofill: list[
@@ -176,7 +174,6 @@ class Decisions:
         for old, new in self.state:
             found[f"state:{old.handle}|{new.handle}"] = _DECISION_LABELS["state"]
         for name, items in (
-            ("expired", self.expired),
             ("seen", self.seen),
             ("stale", self.stale),
             ("nofill", self.nofill),
@@ -298,14 +295,6 @@ def _decisions(
     ]
     same, state = _decision_pairs(kept, today, among, budget)
     unconfirmed = _unconfirmed_handles(kept)
-    expired = [
-        m
-        for m in kept
-        if m.status == "active"
-        and m.valid_until is not None
-        and m.valid_until < today
-        and m.handle not in unconfirmed
-    ]
     seen = [
         m for m in live if m.scope == "project" and m.observed >= _FREQUENT and not m.promote
     ]  # a global one cannot be promoted
@@ -318,7 +307,7 @@ def _decisions(
         options.get("tracked", frozenset()),
     )
     return Decisions(
-        again, same, state, expired, seen, stale, nofill, budget is None or not budget.exhausted
+        again, same, state, seen, stale, nofill, budget is None or not budget.exhausted
     )
 
 
@@ -992,17 +981,24 @@ def _curate_state_lines(found: Sequence[Decisions]) -> list[str]:
     return out
 
 
-def _curate_expired_lines(found: Sequence[Decisions]) -> list[str]:
-    expired = [m for d in found for m in d.expired]
-    if not expired:
+def _curate_ended_lines(
+    args: argparse.Namespace, every: Sequence[records.Memory], today: datetime.date
+) -> list[str]:
+    """One summary line for the memories whose end date is past: no decision per record (they are not a queue and
+    do not make curation due); `mem memories --dead` lists them and `mem observe` renews one."""
+    counts = collections.Counter(
+        stages.stage(m, today, common.memory_lifetimes(args, m))
+        for m in every
+        if m.status == "active"
+    )
+    cold, gone = counts["cold"], counts["forgotten"]
+    if not cold and not gone:
         return []
-    out = ["expired (decide: mem forget <h>, or mem confirm <h> --until <date> if it still holds)"]
-    out += [
-        f"  m:{m.handle}  valid until {m.valid_until.isoformat()}  {memory._flat(m.claim)}"
-        for m in expired
-        if m.valid_until is not None
-    ]
-    return out
+    line = (
+        f"{cold} cold and {gone} forgotten by date: mem memories --dead lists them, "
+        "mem observe <handle> renews one"
+    )
+    return [line]
 
 
 def _curate_seen_lines(found: Sequence[Decisions]) -> list[str]:
@@ -1156,7 +1152,7 @@ def _curate_report(
         *_curate_refuted_lines(found),
         *_curate_same_lines(found),
         *_curate_state_lines(found),
-        *_curate_expired_lines(found),
+        *_curate_ended_lines(args, every, today),
         *_curate_seen_lines(found),
         *_curate_stale_lines(found),
         *_curate_awaiting_lines(live),
