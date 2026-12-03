@@ -2,11 +2,13 @@
 
 import datetime
 import os
+from pathlib import Path
 
 import pytest
 from children_world import World
 from memory_cli import mem
 from memory_cli.commands import memory as commands
+from memory_cli.core import safe_io
 from memory_cli.memories import move, parse
 
 RC_REFUSED = 2
@@ -61,8 +63,13 @@ def test_a_move_copies_every_key_and_marks_the_source(world, monkeypatch, capsys
     copy_meta, copy_body = meta_body(folders[target] / ".memory" / f"{HANDLE}.md")
     added = {"moved_from", "moved_on"}
     assert {k: v for k, v in copy_meta.items() if k not in added} == before_meta
-    assert list(copy_meta)[: len(before_meta)] == list(before_meta)
-    assert copy_body == before_body
+    assert copy_meta["custom_key"] == "kept" and copy_meta["distinct_from"] == ["m:other"]
+    assert copy_body == before_body == "Body line.\n"
+    assert (
+        (folders[target] / ".memory" / f"{HANDLE}.md")
+        .read_text(encoding="utf-8")
+        .endswith("---\nBody line.\n")
+    )
     assert (
         copy_meta["moved_from"] == f"{os.path.relpath(folders[start], folders[target])}/m:{HANDLE}"
     )
@@ -115,6 +122,7 @@ def test_a_target_folder_that_is_a_symlink_is_refused(world, monkeypatch, capsys
     before = tree(real, world.ws / ".memory")
     code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
     assert code == RC_REFUSED and "symlink" in err
+    assert str(tmp_path) not in err and str(Path.home()) not in err
     assert tree(real, world.ws / ".memory") == before
 
 
@@ -173,6 +181,8 @@ def test_a_moved_source_is_not_moved_again(world, monkeypatch, capsys):
         ["observe"],
         ["distinct", "m:other"],
         ["supersede", "m:other"],
+        ["merge", "m:other"],
+        ["promote"],
     ],
 )
 def test_a_write_to_a_moved_source_names_the_live_place(world, monkeypatch, capsys, argv):
@@ -186,6 +196,17 @@ def test_a_write_to_a_moved_source_names_the_live_place(world, monkeypatch, caps
     assert code == RC_REFUSED
     assert f"mem: m:{HANDLE} moved to ..: run it there" in err
     assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+@pytest.mark.parametrize("verb", ["restore", "show"])
+def test_restore_and_show_of_a_moved_source_are_not_refused_as_moved(
+    world, monkeypatch, capsys, verb
+):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory")
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    _, _, err = run(capsys, verb, f"m:{HANDLE}")
+    assert "run it there" not in err
 
 
 def test_show_prints_where_the_memory_went_and_where_it_came_from(world, monkeypatch, capsys):
@@ -205,3 +226,90 @@ def test_the_parent_lookups_run_once_per_move(world, monkeypatch, capsys):
     monkeypatch.setattr(move, "find_parents", lambda *a: calls.append(1) or real(*a))
     run(capsys, "move", f"m:{HANDLE}", "--to", "parent")
     assert len(calls) == 1 and commands.move is move
+
+
+def test_a_symlink_as_the_target_file_name_is_refused(world, monkeypatch, capsys, tmp_path):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    real = tmp_path / "outside.md"
+    real.write_text("outside", encoding="utf-8")
+    (world.app / ".memory" / f"{HANDLE}.md").symlink_to(real)
+    before = tree(world.ws / ".memory", world.app / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and "already exists" in err
+    assert tree(world.ws / ".memory", world.app / ".memory") == before
+    assert real.read_text(encoding="utf-8") == "outside"
+
+
+def test_a_crash_while_publishing_leaves_no_copy_and_a_rerun_completes(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    source = place(world.ws / ".memory")
+    final = world.app / ".memory" / f"{HANDLE}.md"
+    real = move._publish
+
+    def failing(tmp, path):
+        raise OSError("power cut")
+
+    monkeypatch.setattr(move, "_publish", failing)
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "app")[0] == RC_REFUSED
+    assert not final.exists() and meta_body(source)[0]["status"] == "active"
+    monkeypatch.setattr(move, "_publish", real)
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == 0, err
+    assert meta_body(final)[0]["moved_from"] == f"../m:{HANDLE}"
+    assert not list((world.app / ".memory").glob(".*.tmp"))
+    assert meta_body(source)[0]["status"] == "superseded"
+
+
+def test_a_leftover_temporary_file_does_not_block_a_move(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    (world.app / ".memory" / f".{HANDLE}.md.leftover.tmp").write_text("half", encoding="utf-8")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == 0, err
+    assert (
+        meta_body(world.app / ".memory" / f"{HANDLE}.md")[0]["claim"] == "Kiln keys need rotation."
+    )
+
+
+def test_a_source_changed_after_an_interrupted_move_is_not_moved_again(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    source = place(world.ws / ".memory")
+    real = move.update
+
+    def failing(memory, today, **changes):
+        if memory.path == source:
+            raise OSError("disk went away")
+        return real(memory, today, **changes)
+
+    monkeypatch.setattr(move, "update", failing)
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "app")[0] == RC_REFUSED
+    monkeypatch.setattr(move, "update", real)
+    assert run(capsys, "confirm", f"m:{HANDLE}")[0] == 0
+    before = tree(world.ws / ".memory", world.app / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and "changed in this project since the interrupted move to app" in err
+    assert str(world.home) not in err
+    assert tree(world.ws / ".memory", world.app / ".memory") == before
+
+
+def test_scrub_shows_paths_from_the_project(tmp_path):
+    project, other = tmp_path / "ws", tmp_path / "ws" / "app"
+    text = f"{other}/.memory/x.md is a symlink; {project}/.memory/y.md; {Path.home()}/z"
+    assert (
+        move.scrub(text, project, other, start=project)
+        == "app/.memory/x.md is a symlink; ./.memory/y.md; ~/z"
+    )
+
+
+def test_an_os_error_from_the_move_prints_no_absolute_path(world, monkeypatch, capsys, tmp_path):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+
+    def failing(tmp, path):
+        raise safe_io.UnsafePathError(f"{path} is a symlink")
+
+    monkeypatch.setattr(move, "_publish", failing)
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and "symlink" in err
+    assert str(tmp_path) not in err and str(Path.home()) not in err

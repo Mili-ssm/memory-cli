@@ -1,12 +1,16 @@
 """Move one project memory to its parent or a child project (`mem move`): copy, then mark the source.
 
-The target gets the source file's exact bytes under the same handle, so every key survives, unknown ones included;
-the source stays as a superseded record that names where it went. The copy comes first: a crash between the two
-steps leaves the memory in both places, and running the move again only marks the source. No file is deleted."""
+The target gets the source file's keys and body under the same handle, so every key survives, unknown ones
+included; the source stays as a superseded record that names where it went. The copy is written to a temporary file,
+given `moved_from` and `moved_on`, and published under its final name in one step (`os.link`, which never
+overwrites), so the final name never holds a copy without them. A crash between the copy and the mark leaves the
+memory in both places, and running the move again only marks the source. The only file removed is that temporary
+one."""
 
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -15,7 +19,7 @@ from memory_cli.memories import journal, locations, project_links
 from memory_cli.memories.children import find_children
 from memory_cli.memories.model import MAX_FILE_BYTES, PROJECT_DIR
 from memory_cli.memories.parents import find_parents
-from memory_cli.memories.parse import _parse
+from memory_cli.memories.parse import _parse, _split, read_memory_text
 from memory_cli.memories.write import update
 
 if TYPE_CHECKING:
@@ -114,6 +118,56 @@ def resolve_target(args: argparse.Namespace, here_root: Path, to: str) -> tuple[
     return root, target
 
 
+_MOVE_KEYS = ("moved_from", "moved_on")
+
+
+def _content(memory: Memory) -> tuple[dict, str]:
+    meta, body = _split(read_memory_text(memory.path, "project"))
+    return {k: v for k, v in meta.items() if k not in _MOVE_KEYS}, body
+
+
+def _require_same_content(
+    source: Memory, copy: Memory, source_root: Path, target_root: Path
+) -> None:
+    """ValueError unless the copy an interrupted run left still holds what the source holds now."""
+    if _content(source) != _content(copy):
+        raise ValueError(
+            f"m:{source.handle} changed in this project since the interrupted move to "
+            f"{relative_path(target_root, source_root)}: not moved again, compare both copies"
+        )
+
+
+def _publish(tmp: Path, path: Path) -> None:
+    """Give the finished temporary file its final name; FileExistsError when the name is taken."""
+    os.link(tmp, path)
+
+
+def _publish_copy(source: Memory, path: Path, came_from: str, today: datetime.date) -> Memory:
+    data = safe_io.read_bounded(source.path, MAX_FILE_BYTES)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        update(_parse(tmp, "project"), today, moved_from=came_from, moved_on=today)
+        _publish(tmp, path)
+    except FileExistsError:
+        raise ValueError(
+            f"m:{source.handle} already exists at the target: not overwritten"
+        ) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    return _parse(path, "project")
+
+
+def scrub(message: str, *roots: Path, start: Path) -> str:
+    """`message` with each absolute path under `roots` (and the home folder) shown from project `start`."""
+    for root in sorted({*roots, Path.home()}, key=lambda r: -len(str(r))):
+        shown = "~" if root == Path.home() else relative_path(root, start)
+        message = message.replace(str(root), shown)
+    return message
+
+
 def move_memory(
     source: Memory,
     source_root: Path,
@@ -134,11 +188,9 @@ def move_memory(
                 f"m:{handle} already exists in {relative_path(target_root, source_root)}: "
                 "not overwritten"
             )
+        _require_same_content(source, copy, source_root, target_root)
     else:
-        data = safe_io.read_bounded(source.path, MAX_FILE_BYTES)
-        with path.open("xb") as out:
-            out.write(data)
-        copy = update(_parse(path, "project"), today, moved_from=came_from, moved_on=today)
+        copy = _publish_copy(source, path, came_from, today)
     journal.log_before(source, "move")
     update(
         source,

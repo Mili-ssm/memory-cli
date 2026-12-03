@@ -2068,11 +2068,12 @@ def cmd_move(args: argparse.Namespace) -> int:
         print(f"mem: m:{handle} is superseded: only a live memory moves", file=sys.stderr)
         return 2
     today = datetime.date.today()
+    target_root = project
     try:
         target_root, target_folder = move.resolve_target(args, project, args.to)
         move.move_memory(source, project, target_folder, target_root, today)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        print(f"mem: {exc}", file=sys.stderr)
+        print(f"mem: {move.scrub(str(exc), project, target_root, start=project)}", file=sys.stderr)
         return 2
     register_project(project)
     print(f"m:{handle}\tmoved to {move.relative_path(target_root, project)}")
