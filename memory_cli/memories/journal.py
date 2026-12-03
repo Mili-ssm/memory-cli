@@ -7,6 +7,7 @@ import json
 from typing import TYPE_CHECKING, Protocol
 
 from memory_cli.core import safe_io
+from memory_cli.memories.model import MAX_FILE_BYTES
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -37,10 +38,11 @@ def log_before(memory: Logged, action: str) -> None:
 
 def _log_lines(memory: Logged) -> list[str] | None:
     try:
-        # split on "\n" only: splitlines() would also cut at U+0085 or U+2028 inside a JSON string
-        return (memory.path.parent / CURATION_LOG).read_text(encoding="utf-8").split("\n")
+        raw = safe_io.read_bounded(memory.path.parent / CURATION_LOG, MAX_FILE_BYTES)
     except OSError:
         return None
+    # split on "\n" only: splitlines() would also cut at U+0085 or U+2028 inside a JSON string
+    return raw.decode("utf-8").split("\n")
 
 
 def _parsed_log(lines: Sequence[str], handle: str) -> tuple[list[dict | None], int]:

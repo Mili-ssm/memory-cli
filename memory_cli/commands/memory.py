@@ -1149,6 +1149,14 @@ def _project_md_files(folder: Path, n: int, total: int) -> list[Path]:
         raise ValueError(f"project memory folder {n} of {total} cannot be read ({exc})") from exc
 
 
+def _bounded_text(path: Path) -> str:
+    """The text of a project record that failed to parse, read within the size cap; empty when it cannot be."""
+    try:
+        return safe_io.read_bounded(path, model.MAX_FILE_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def _linked_in_folder(
     handle: str, named: re.Pattern[str], folder: Path, files: list[Path]
 ) -> list[records.Memory]:
@@ -1157,7 +1165,7 @@ def _linked_in_folder(
         if m.error is None:
             if m.general == handle:
                 found.append(m)
-        elif m.path in files and named.search(m.path.read_text(encoding="utf-8", errors="replace")):
+        elif m.path in files and named.search(_bounded_text(m.path)):
             raise ValueError(
                 f"project record m:{m.handle} names it in `general` but cannot be parsed "
                 f"({m.error})"

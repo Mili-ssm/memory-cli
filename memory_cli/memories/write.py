@@ -26,7 +26,7 @@ from memory_cli.memories.model import (
     valid_topic,
 )
 from memory_cli.memories.parents import edge_entries
-from memory_cli.memories.parse import _parse, _split
+from memory_cli.memories.parse import _parse, _split, read_memory_text
 from memory_cli.memories.sightings import (
     case_entry,
     counted,
@@ -262,7 +262,7 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
     The reserved name `body` replaces the body instead. Keys this module does not know and the rest of the body
     survive; the file is replaced through a temporary one. `today` is the date of the action: callers put it into
     the keys they change, as dates are written as ISO strings. Returns the memory read back from the file."""
-    meta, body = _split(memory.path.read_text(encoding="utf-8"))
+    meta, body = _split(read_memory_text(memory.path, memory.scope))
     body = changes.pop("body", body)
     new_short = changes.get("short")
     if new_short is not None:

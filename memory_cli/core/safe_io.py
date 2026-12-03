@@ -7,6 +7,7 @@ symlink at the target itself, never what it points to) and logs are appended wit
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 import tempfile
@@ -22,6 +23,38 @@ class UnsafePathError(OSError):
 
 
 UnsafePath = UnsafePathError  # public name kept for callers
+
+
+class FileTooLargeError(OSError):
+    """A file larger than the cap a reader was given."""
+
+
+def read_bounded(path: Path, limit: int, *, follow_symlinks: bool = False) -> bytes:
+    """The bytes of a regular file of at most `limit` bytes, never read whole otherwise. The file comes from a
+    cloned repository, so it is opened without blocking (a FIFO would hang) and without following a symlink
+    (unless `follow_symlinks`), and the kind is checked on the open descriptor, not on the path.
+
+    Raises FileNotFoundError when it is missing, `UnsafePathError` when it is not a regular file (or is a
+    symlink), `FileTooLargeError` when it is larger than `limit`."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow_symlinks else os.O_NOFOLLOW)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise UnsafePathError(f"{path} is a symlink") from error
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise UnsafePathError(f"{path} is not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(limit + 1)
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        raise FileTooLargeError(f"{path} is larger than {limit} bytes")
+    return data
 
 
 def _umask() -> int:

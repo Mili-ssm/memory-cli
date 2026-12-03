@@ -31,6 +31,9 @@ TOPIC_LIMIT = 24
 _TOPIC = re.compile(r"[a-z0-9][a-z0-9-]*( [a-z0-9][a-z0-9-]*)?")
 MANUAL = "manual"  # the only value of `valid_until_set`
 STATUSES = ("active", "refuted", "superseded", "forgotten")
+MAX_FILE_BYTES = (
+    1024 * 1024
+)  # a memory file or curation log from a cloned repository is never read larger
 PROJECT_DIR = ".memory"
 GLOBAL_DIR = "memories"
 STORE_MARKER = "mem-store.yaml"
