@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Added
 
 - Linked projects: a project's memories can live in the store, in `projects/<slug>/`, so one project follows the store across machines and dev containers. The link is a `link:` mapping (`remotes`, `aliases`, `name`, `unlinked`) in that folder's `mem-project.yaml`. Identity: `MEM_PROJECT_ID` (only when the repository has no remote or shares one with the link), the registry flag of the machine, then the repository's remotes, `origin` first, in a normalized `host/path` form with no credentials. A project that is not linked keeps `.memory/`.
