@@ -484,3 +484,83 @@ def test_an_undo_through_a_symlinked_segment_is_refused(world, monkeypatch, caps
     code, _, err = run(capsys, "restore", f"m:{HANDLE}")
     assert code == RC_REFUSED and "symlink" in err and str(world.home) not in err
     assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_moving_a_memory_back_down_names_the_restore_when_the_child_holds_its_original(
+    world, monkeypatch, capsys
+):
+    _moved_up(world, monkeypatch, capsys)
+    at(monkeypatch, world.ws)
+    before = tree(world.app / ".memory", world.ws / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and f"mem restore m:{HANDLE}" in err and "original" in err
+    assert "not overwritten" not in err and str(world.home) not in err
+    assert tree(world.app / ".memory", world.ws / ".memory") == before
+
+
+def test_another_memory_holding_the_name_keeps_the_plain_refusal(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    place(world.app / ".memory")
+    code, _, err = run(capsys, "move", f"m:{HANDLE}", "--to", "app")
+    assert code == RC_REFUSED and "not overwritten" in err and "mem restore" not in err
+
+
+def test_show_says_an_undone_copy_is_back_instead_of_a_new_move(world, monkeypatch, capsys):
+    _moved_up(world, monkeypatch, capsys)
+    assert run(capsys, "restore", f"m:{HANDLE}")[0] == 0
+    at(monkeypatch, world.ws)
+    out = run(capsys, "show", f"m:{HANDLE}")[1]
+    assert "move undone: the memory is back in app" in out
+    assert "moved to:" not in out and "moved from:" not in out
+
+
+def test_show_keeps_the_move_lines_of_a_live_move(world, monkeypatch, capsys):
+    _moved_up(world, monkeypatch, capsys)
+    out = run(capsys, "show", f"m:{HANDLE}")[1]
+    assert "moved to: ../m:" in out and "move undone" not in out
+    at(monkeypatch, world.ws)
+    out = run(capsys, "show", f"m:{HANDLE}")[1]
+    assert "moved from: app/m:" in out and "move undone" not in out
+
+
+def test_the_command_a_refusal_names_works_where_it_says(world, monkeypatch, capsys):
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory")
+    at(monkeypatch, world.app)
+    code, _, err = run(capsys, "forget", f"m:{HANDLE}")
+    assert code == RC_REFUSED
+    assert f"mem move m:{HANDLE} --to app" in err and str(world.home) not in err
+    at(monkeypatch, world.ws)
+    assert run(capsys, "move", f"m:{HANDLE}", "--to", "app")[0] == 0
+    at(monkeypatch, world.app)
+    code, _, err = run(capsys, "forget", f"m:{HANDLE}")
+    assert code == 0 or "belongs to" not in err
+    at(monkeypatch, world.ws)
+    place(world.ws / ".memory", handle="up-only")
+    at(monkeypatch, world.app)
+    assert run(capsys, "move", "m:up-only", "--to", "parent")[0] == RC_REFUSED
+
+
+def test_a_child_refusal_for_a_parent_memory_names_the_move_run_from_the_child(
+    world, monkeypatch, capsys
+):
+    at(monkeypatch, world.app)
+    place(world.app / ".memory", handle="down-only")
+    at(monkeypatch, world.ws)
+    code, _, err = run(capsys, "forget", "m:down-only")
+    assert code == RC_REFUSED and "mem move m:down-only --to parent" in err
+    at(monkeypatch, world.app)
+    assert run(capsys, "move", "m:down-only", "--to", "parent")[0] == 0
+
+
+def test_a_published_copy_has_the_mode_of_a_written_memory(world, monkeypatch, capsys):
+    mask = os.umask(0o022)
+    try:
+        at(monkeypatch, world.app)
+        place(world.app / ".memory")
+        assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
+    finally:
+        os.umask(mask)
+    mode = (world.ws / ".memory" / f"{HANDLE}.md").stat().st_mode & 0o777
+    assert mode == 0o644

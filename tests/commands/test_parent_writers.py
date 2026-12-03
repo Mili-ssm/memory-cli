@@ -75,7 +75,7 @@ def test_a_parent_handle_is_refused_and_the_parent_stays_untouched(world, name, 
     assert mem.main(world.argv(name)) == RC_UNKNOWN
     err = capsys.readouterr().err
     assert (
-        f"mem: {world.h} belongs to the parent project ws (..): run the command there, or move it here first with mem move"
+        f"mem: {world.h} belongs to the parent project ws (..): run the command there, or from there move it here: mem move {world.h} --to child"
         in err
     )
     assert snapshot(world.parent) == before
@@ -95,7 +95,7 @@ def test_a_global_handle_shadowed_by_the_parent_needs_global(world, name, capsys
     before, mine = snapshot(world.parent), snapshot(world.gfolder)
     assert mem.main(world.argv(name)) == RC_UNKNOWN
     assert (
-        f"mem: {world.h} belongs to the parent project ws (..): run the command there, or move it here first with mem move; "
+        f"mem: {world.h} belongs to the parent project ws (..): run the command there, or from there move it here: mem move {world.h} --to child; "
         "to change the global record, pass --global"
     ) in capsys.readouterr().err
     assert snapshot(world.gfolder) == mine
@@ -110,7 +110,7 @@ def test_the_global_hint_is_left_out_where_the_command_has_no_global_flag(world,
     assert mem.main(world.argv("promote-draft")) == RC_UNKNOWN
     err = capsys.readouterr().err
     assert (
-        "belongs to the parent project ws (..): run the command there, or move it here first with mem move"
+        f"belongs to the parent project ws (..): run the command there, or from there move it here: mem move {world.h} --to child"
         in err
         and "--global" not in err
     )
@@ -149,7 +149,7 @@ def test_curate_apply_leaves_a_parent_merge(world, tmp_path, capsys):
     assert mem.main(["curate", "apply", "--safe", "--from", str(actions)]) == 0
     out = capsys.readouterr().out
     assert (
-        "belongs to the parent project ws (..): run the command there, or move it here first with mem move"
+        f"belongs to the parent project ws (..): run the command there, or from there move it here: mem move {world.h} --to child"
         in out
         and "applied 0, left 1" in out
     )

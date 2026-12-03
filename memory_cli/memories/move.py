@@ -151,11 +151,19 @@ def _publish(tmp: Path, path: Path) -> None:
             out.write(data)
 
 
+def _written_mode() -> int:
+    """The mode a memory file gets from `mem remember`: `0o666 & ~umask`, not the 0600 of a temporary file."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def _publish_copy(source: Memory, path: Path, came_from: str, today: datetime.date) -> Memory:
     data = safe_io.read_bounded(source.path, MAX_FILE_BYTES)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(name)
     try:
+        os.fchmod(fd, _written_mode())
         with os.fdopen(fd, "wb") as out:
             out.write(data)
         update(_parse(tmp, "project"), today, moved_from=came_from, moved_on=today)
@@ -192,6 +200,11 @@ def move_memory(
     came_from = reference(source_root, target_root, handle)
     if os.path.lexists(path):
         copy = _parse(path, "project")
+        if copy.moved_from is None and copy.moved_to == reference(source_root, target_root, handle):
+            raise ValueError(
+                f"m:{handle} in {relative_path(target_root, source_root)} is the original of this "
+                f"move: bring it back with mem restore m:{handle} (from either side)"
+            )
         if copy.moved_from != came_from:
             raise ValueError(
                 f"m:{handle} already exists in {relative_path(target_root, source_root)}: "
@@ -210,6 +223,19 @@ def move_memory(
         moved_on=today,
     )
     return copy
+
+
+def undone_to(record: Memory) -> str | None:
+    """The project path a copy forgotten by an undo points back to, else None: `moved_to` names the project its
+    `moved_from` names, so the record reads as returned, not as moved again."""
+    if (
+        record.status == "forgotten"
+        and record.moved_to
+        and record.moved_from
+        and moved_project(record.moved_to) == moved_project(record.moved_from)
+    ):
+        return moved_project(record.moved_to)
+    return None
 
 
 def _is_source(record: Memory) -> bool:

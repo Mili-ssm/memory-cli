@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 from memory_cli.commands import common
 from memory_cli.core import resources
 from memory_cli.memories import children as child_projects
-from memory_cli.memories import records, stages
+from memory_cli.memories import move, records, stages
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
 from memory_cli.notes import index as index_files
@@ -546,10 +546,12 @@ def _memory_tail_lines(m: records.Memory) -> list[str]:
         ("held at triage", m.triage_reason),
         ("topic", m.topic),
         ("load", m.load),
-        ("moved to", m.moved_to),
-        ("moved from", m.moved_from),
     )
-    return [f"{label}: {value}" for label, value in fields if value]
+    lines = [f"{label}: {value}" for label, value in fields if value]
+    if (back := move.undone_to(m)) is not None:
+        return [*lines, f"move undone: the memory is back in {back}"]
+    moved = (("moved to", m.moved_to), ("moved from", m.moved_from))
+    return [*lines, *(f"{label}: {value}" for label, value in moved if value)]
 
 
 def _memory_claim_lines(m: records.Memory, sections: list[str] | None) -> list[str]:

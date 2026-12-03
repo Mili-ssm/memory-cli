@@ -738,12 +738,17 @@ def _memory_scopes(args: argparse.Namespace) -> dict[str, dict[str, records.Memo
     }
 
 
-def _parent_holders() -> dict[str, str]:
-    """Where the nearest parent whose memories hold each handle is, as `name (path from here)`, read once per
-    command; nothing is written."""
-    holders: dict[str, str] = {}
+def _parent_holders() -> dict[str, tuple[str, str]]:
+    """Where the nearest parent whose memories hold each handle is, as (`name (path from here)`, the path of this
+    project from that parent: the `--to` of the move that brings the memory here), read once per command; nothing
+    is written."""
+    holders: dict[str, tuple[str, str]] = {}
+    project = records.project_root(Path.cwd(), os.environ) or Path.cwd()
     for parent in find_parents(Path.cwd(), os.environ).paths:
-        where = f"{parent.name} ({_relative_to_here(parent)})"
+        where = (
+            f"{parent.name} ({_relative_to_here(parent)})",
+            move.relative_path(project, parent),
+        )
         for m in records.load_memories(records.memory_folder(parent, os.environ), "project"):
             holders.setdefault(m.handle, where)
     return holders
@@ -771,13 +776,14 @@ def _child_holders() -> dict[str, str]:
 
 
 def _parent_message(
-    name: str, owner: str, in_global: bool = False, relation: str = "parent"
+    name: str, owner: str, to: str, in_global: bool = False, relation: str = "parent"
 ) -> str:
     """The refusal for a handle that sits in a parent or child project (`owner`: its name and path from here): where
-    to run the command, or move the memory here; `in_global` adds the way to reach the global record."""
+    to run the command, or the exact `mem move` that brings it here when run from there (`to`: its `--to`);
+    `in_global` adds the way to reach the global record."""
     text = (
         f"mem: m:{name} belongs to the {relation} project {owner}: "
-        "run the command there, or move it here first with mem move"
+        f"run the command there, or from there move it here: mem move m:{name} --to {to}"
     )
     return text + "; to change the global record, pass --global" if in_global else text
 
@@ -805,22 +811,22 @@ def _parent_refused(
     """True, after a message on stderr, when a write names a handle that sits in a parent folder: a child never
     changes a parent. The project's own handle wins over the parent's; the global one needs --global
     (`global_hint`: the command takes it, so the message says so)."""
-    holders: dict[str, str] | None = None
+    holders: dict[str, tuple[str, str]] | None = None
     for handle in handles:
         name = handle.removeprefix("m:")
         if name in loaded["project" if not is_global else "global"]:
             continue
         if holders is None:
             holders = _parent_holders()
-        owner = holders.get(name)
-        if owner is not None:
+        held = holders.get(name)
+        if held is not None:
             print(
-                _parent_message(name, owner, global_hint and name in loaded["global"]),
+                _parent_message(name, *held, in_global=global_hint and name in loaded["global"]),
                 file=sys.stderr,
             )
             return True
         if name not in loaded["global"] and (owner := _child_holders().get(name)):
-            print(_parent_message(name, owner, relation="child"), file=sys.stderr)
+            print(_parent_message(name, owner, move.PARENT, relation="child"), file=sys.stderr)
             return True
     return False
 
@@ -2325,9 +2331,9 @@ def _rules_read_targets(
         hit = next(
             (m for m in pool if m.handle == name), None
         )  # project first: the order of the scopes
-        owner = None if name in mine else holders.get(name)
-        if owner is not None:
-            print(_parent_message(name, owner), file=sys.stderr)
+        held = None if name in mine else holders.get(name)
+        if held is not None:
+            print(_parent_message(name, *held), file=sys.stderr)
             return None
         if hit is None:
             print(f"mem: no live memory named {raw}", file=sys.stderr)
