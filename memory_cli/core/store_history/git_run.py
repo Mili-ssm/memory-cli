@@ -23,13 +23,9 @@ _GIT_FLAGS = [
 ]  # a user's signing or hooks cannot hang a commit
 
 
-_FALLBACK_IDENTITY = ["-c", "user.name=mem", "-c", "user.email=mem@localhost"]
-_NO_IDENTITY = (
-    "unable to auto-detect",
-    "auto-detection is disabled",
-    "empty ident",
-    "Author identity unknown",
-)
+_FALLBACK_IDENTITY = {"user.name": "mem", "user.email": "mem@localhost"}
+# `_run` keeps only git's last stderr line, and "Author identity unknown" is its first: the "fatal:" line is the one to match
+_NO_IDENTITY = ("unable to auto-detect", "auto-detection is disabled", "empty ident")
 
 
 class GitError(Exception):
@@ -111,13 +107,26 @@ def _rev(store: Path, rev: str) -> str:
     return _git(store, "rev-parse", "--verify", rev).strip()
 
 
-def _git_commit(store: Path, message: str) -> None:
-    """`git commit`; when git has no identity for the store, once more with a fallback one.
+def _is_set(store: Path, key: str) -> bool:
+    try:
+        return bool(_git(store, "config", "--get", key).strip())
+    except GitError:  # exit 1: the key is unset
+        return False
 
-    Retrying on that error costs nothing in the usual case, and a configured identity is never replaced."""
+
+def _git_commit(store: Path, message: str) -> None:
+    """`git commit`; when git has no identity for the store, once more with a fallback for each key that is unset.
+
+    Retrying on that error costs nothing in the usual case, and a configured name or email is never replaced."""
     try:
         _git(store, "commit", "-q", "-m", message)
     except GitError as exc:
         if not any(text in str(exc) for text in _NO_IDENTITY):
             raise
-        _git(store, *_FALLBACK_IDENTITY, "commit", "-q", "-m", message)
+        fallback = [
+            arg
+            for key, value in _FALLBACK_IDENTITY.items()
+            if not _is_set(store, key)
+            for arg in ("-c", f"{key}={value}")
+        ]
+        _git(store, *fallback, "commit", "-q", "-m", message)

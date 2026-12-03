@@ -390,10 +390,12 @@ def _push_after(
 
 def _record_commit_result(store: Path, failed: list[str], quiet: bool) -> None:
     """A silent (hook) failure is kept for the next session start; any good commit drops it."""
-    if not failed:
+    # a stopped merge has its own session-start line: not a second one as a failure
+    real = [reason for reason in failed if reason != history_commit.IN_PROGRESS_TEXT]
+    if not real:
         history_commit.record_commit_result(store, None)
     elif quiet:
-        history_commit.record_commit_result(store, failed[0])
+        history_commit.record_commit_result(store, real[0])
 
 
 def _commit_points(

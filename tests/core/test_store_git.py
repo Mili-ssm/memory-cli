@@ -967,6 +967,27 @@ def test_a_store_without_any_git_identity_still_commits(repo, monkeypatch):
     assert git(repo, "log", "-1", "--format=%an <%ae>").strip() == "mem <mem@localhost>"
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("user.name", "Ada", "Ada <mem@localhost>"),
+        ("user.email", "ada@example.org", "mem <ada@example.org>"),
+    ],
+)
+def test_the_fallback_identity_fills_only_the_key_that_is_unset(
+    repo, monkeypatch, key, value, expected
+):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    git(repo, "config", "--unset", "user.name")
+    git(repo, "config", "--unset", "user.email")
+    git(repo, "config", "user.useConfigOnly", "true")
+    git(repo, "config", key, value)
+    (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "msg") is not None
+    assert git(repo, "log", "-1", "--format=%an <%ae>").strip() == expected
+
+
 def test_a_configured_identity_is_never_replaced(repo):
     git(repo, "config", "user.name", "Ada")
     git(repo, "config", "user.email", "ada@example.org")
@@ -986,3 +1007,13 @@ def test_a_failed_hook_commit_is_kept_until_the_next_good_one(repo, monkeypatch)
     monkeypatch.setattr(subprocess, "run", real)
     assert mem.main(["history", "commit", "--hook"]) == 0
     assert history_commit.commit_failure(repo) is None
+
+
+def test_the_recorded_failure_is_capped_and_holds_no_path_or_login(repo):
+    reason = (
+        "git commit failed: fatal: cannot open /home/ada/store/.git/x for 'ada@laptop' " + "w" * 300
+    )
+    history_commit.record_commit_result(repo, reason)
+    stored = (repo / ".git" / history_commit.FAILED_NAME).read_text(encoding="utf-8")
+    assert len(stored) <= history_commit.REASON_CAP
+    assert "/home" not in stored and "ada@laptop" not in stored and "(redacted)" in stored

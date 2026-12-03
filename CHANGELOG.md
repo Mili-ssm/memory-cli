@@ -7,8 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Parallel `mem confirm`, `mem remember` and other commands that rewrite a memory no longer lose updates (20 parallel confirms left `observed: 16`): they take a write lock in the state folder for the load, apply and write only (never across linking, the history commit or a push) and wait up to 2 s; a busy lock exits with code 6 and a message, nothing written (see README, Commands). `mem settle due`, `log`, `pending` and `ack` take no write lock. The two-way sync merge takes it around each write of memory files, so a merge and a confirm do not lose each other's update. The engine's background passes retry a child that exits 6 twice, and report a final 6 as a failure of the pass instead of a refusal.
-- History commits no longer fail on a machine with no git identity: when git has no `user.name`/`user.email` for the store, `mem` commits as `mem <mem@localhost>`; a configured identity is never replaced.
-- A failed automatic (hook) history commit is no longer silent: the next session start says so in one line (`History: the last automatic commit failed (...)`) until a commit succeeds. When the session start text itself fails, the hook log record carries an `error` field.
+- History commits no longer fail on a machine with no git identity: when git has no `user.name`/`user.email` for the store, `mem` commits as `mem <mem@localhost>`; a configured name or email is never replaced (only an unset one falls back).
+- A failed automatic (hook) history commit is no longer silent: the next session start says so in one line (`History: the last automatic commit failed (...)`) until a commit succeeds; the reason is capped and carries no path or `user@host`, and a stopped merge keeps only its own line. When the session start text itself fails, the hook log record carries an `error` field.
 - `mem-capture auto` and `sweep` started with unusable hook input (malformed JSON, missing `transcript_path` or `cwd`) leave one line in `capture/log.jsonl` (`skipped`) instead of nothing.
 
 ## [0.7.0] - 2026-12-03

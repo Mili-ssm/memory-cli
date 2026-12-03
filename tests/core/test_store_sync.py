@@ -615,6 +615,19 @@ def test_a_stopped_merge_makes_the_commit_point_print_the_refusal_only(pair, cap
     ]
 
 
+def test_a_stopped_merge_is_not_kept_as_a_failed_automatic_commit(pair):
+    a, b, _ = pair
+    observe(a, "2026-11-11", "Claim of A")
+    assert history_sync.sync(a) == history_sync.PUSHED
+    observe(b, "2026-11-12", "Claim of B")
+    git(b, "fetch", "-q", "origin")
+    REAL_RUN(["git", "-C", str(b), "merge", "-q", "origin/main"], capture_output=True, check=False)
+    history_commit.record_commit_result(b, "an older failure")
+    _, failed = common._commit_points(b, "mem b", quiet=True)
+    assert failed
+    assert history_commit.commit_failure(b) is None
+
+
 def test_a_file_held_back_for_conflict_markers_blocks_the_sync_until_it_is_fixed(
     pair, monkeypatch, capsys
 ):

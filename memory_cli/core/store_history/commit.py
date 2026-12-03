@@ -146,7 +146,16 @@ def commit_failure(store: Path) -> str | None:
         text = (Path(store) / ".git" / FAILED_NAME).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
-    return " ".join(text.split())[:200] or "unknown"
+    return " ".join(text.split())[:REASON_CAP] or "unknown"
+
+
+REASON_CAP = 200
+
+
+def _scrubbed(reason: str) -> str:
+    """`reason` on one line, capped, with every path-like or `user@host` token replaced: it reaches the session start text."""
+    tokens = ("(redacted)" if "/" in t or "@" in t else t for t in reason.split())
+    return " ".join(tokens)[:REASON_CAP]
 
 
 def record_commit_result(store: Path, failure: str | None) -> None:
@@ -156,7 +165,7 @@ def record_commit_result(store: Path, failure: str | None) -> None:
         if failure is None:
             path.unlink(missing_ok=True)
         else:
-            safe_io.replace_file(path, failure.encode("utf-8"))
+            safe_io.replace_file(path, _scrubbed(failure).encode("utf-8"))
     except OSError:
         logger.debug("recording the commit result failed", exc_info=True)
 
