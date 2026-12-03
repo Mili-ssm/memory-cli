@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 
 import pytest
 import yaml
@@ -23,6 +24,20 @@ from memory_cli.memories.lifetimes import MAX_BYTES
         ("", None),
         ("https://github.com", None),
         ("github.com", None),
+        ("alice:s3cret@github.com:o/r", None),
+        ("https://user:tok/en@github.com/o/r", None),
+        ("https://a@b@github.com/O/R", "github.com/o/r"),
+        ("file:/home/me/repo", None),
+        ("mailto:x@y.com", None),
+        ("rel:path", None),
+        ("localhost:o/r", "localhost/o/r"),
+        ("https://github.com/o/r.GIT", "github.com/o/r"),
+        ("https://github.com/o/%72", None),
+        ("https://github.com/o/../r", None),
+        ("https://github.com/o//r", None),
+        ("https://[::1]/o/r", None),
+        ("https://github.com/o/r s", None),
+        ("git@github.com:o/r?x", None),
     ],
 )
 def test_normalize_remote(url, expected):
@@ -44,6 +59,8 @@ def test_normalize_remote_never_keeps_a_credential(url):
         (None, "a_b!c-d", "abc-d"),
         (None, "", "project"),
         (None, "!!!", "project"),
+        ("github.com/" + "o" * 40 + "/" + "r" * 40, "x", ("o" * 40 + "-" + "r" * 19)),
+        ("github.com/o/" + "r" * 58 + "-x", "x", "o-" + "r" * 58),
     ],
 )
 def test_slug_from(remote, folder, expected):
@@ -89,6 +106,52 @@ def test_read_links(tmp_path):
 
 def test_read_links_without_projects_dir(tmp_path):
     assert pl.read_links(tmp_path) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("value", "expected", "problem"),
+    [
+        ('"2026-12-01"', datetime.date(2026, 12, 1), False),
+        ("2026-12-01", datetime.date(2026, 12, 1), False),
+        ("2026-12-01T10:00:00", datetime.date(2026, 12, 1), False),
+        ("yesterday", datetime.date.min, True),
+        ("true", datetime.date.min, True),
+        ("[1]", datetime.date.min, True),
+        ('"2026-13-01"', datetime.date.min, True),
+    ],
+)
+def test_unlinked_values(tmp_path, value, expected, problem):
+    _put(tmp_path, "p", f"link:\n  remotes: [github.com/o/r]\n  unlinked: {value}\n")
+    links, problems = pl.read_links(tmp_path)
+    assert [link.unlinked for link in links] == [expected]
+    assert bool(problems) is problem
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+def test_read_links_reports_an_unlistable_projects_dir(tmp_path):
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "projects").chmod(0)
+    try:
+        links, problems = pl.read_links(tmp_path)
+    finally:
+        (tmp_path / "projects").chmod(0o700)
+    assert links == []
+    assert len(problems) == 1
+    assert str(tmp_path / "projects") in problems[0]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+def test_read_links_reports_an_unreadable_entry_folder(tmp_path):
+    folder = _put(tmp_path, "locked", {"link": {"remotes": ["github.com/o/r"]}})
+    _put(tmp_path, "fine", {"link": {"remotes": ["github.com/o/s"]}})
+    folder.chmod(0)
+    try:
+        links, problems = pl.read_links(tmp_path)
+    finally:
+        folder.chmod(0o700)
+    assert [link.slug for link in links] == ["fine"]
+    assert len(problems) == 1
+    assert str(folder) in problems[0]
 
 
 def test_find_by_remote_first_slug_wins_and_returns_unlinked(tmp_path):
@@ -151,6 +214,9 @@ def test_write_link_creates_the_file(tmp_path):
         ),
         ("github.com/mili-ssm/x", ["!github.com/mili-ssm/secret"], False),
         ("github.com/mili-ssm/x", [], False),
+        ("github.com/o/r", ["github.com/*", "! github.com/o/r"], False),
+        ("#x", ["#*"], False),
+        ("", [""], False),
     ],
 )
 def test_matches_pattern(remote, patterns, expected):

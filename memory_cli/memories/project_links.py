@@ -32,6 +32,12 @@ _SCP_FORM = re.compile(
     r"^(?:[^@/:]+@)?([^/:@]{2,}):(?!//)(.+)$"
 )  # user@host:path; one letter is a drive
 _SLUG_CHARS = re.compile(r"[^a-z0-9-]")
+_SLUG_MAX = 60
+_HOST = re.compile(r"^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+|localhost)$")
+_SEGMENT = re.compile(r"^[a-z0-9._~-]+$")
+UNLINKED_INVALID = (
+    datetime.date.min
+)  # an `unlinked` value that is no date: the link still does not resolve
 
 
 @dataclass(frozen=True)
@@ -60,16 +66,20 @@ def _host_and_path(url: str) -> tuple[str, str] | None:
 
 def normalize_remote(url: str) -> str | None:
     """`host/path` in lower case: no scheme, user, password, token, port, `.git` or trailing slash; None when
-    the text has no host and path (a local path, `file://`, empty)."""
+    the text has no host and path (a local path, `file://`, empty) or the result is not a plain dotted host with
+    `[a-z0-9._~-]` path segments: it fails closed, because a wrong identity reaches the synced store."""
     found = _host_and_path(url.strip())
     if found is None:
         return None
     host, path = found
-    path = path.strip().strip("/")
-    path = path.removesuffix(".git").strip("/")
-    if not host or not path or "\\" in path:
+    host = host.lower()
+    path = path.strip().lower().strip("/").removesuffix(".git").strip("/")
+    segments = path.split("/")
+    if not _HOST.match(host) or not all(
+        _SEGMENT.match(part) and part not in {".", ".."} for part in segments
+    ):
         return None
-    return f"{host}/{path}".lower()
+    return f"{host}/{path}"
 
 
 def slug_from(remote: str | None, folder_name: str) -> str:
@@ -79,7 +89,7 @@ def slug_from(remote: str | None, folder_name: str) -> str:
         candidates.append("-".join(remote.split("/")[-2:]))
     candidates.append(folder_name)
     for text in candidates:
-        slug = _SLUG_CHARS.sub("", text.lower()).strip("-")
+        slug = _SLUG_CHARS.sub("", text.lower())[:_SLUG_MAX].strip("-")
         if slug:
             return slug
     return "project"
@@ -89,12 +99,31 @@ def _strings(value: object) -> tuple[str, ...]:
     return tuple(item for item in value if isinstance(item, str)) if isinstance(value, list) else ()
 
 
-def _link_of(slug: str, folder: Path, mapping: dict) -> Link:
+def _unlinked(value: object) -> tuple[datetime.date | None, bool]:
+    """(the tombstone date, whether the value is valid); a value that is no date still tombstones."""
+    if value is None:
+        return None, True
+    if isinstance(value, datetime.datetime):
+        return value.date(), True
+    if isinstance(value, datetime.date):
+        return value, True
+    if isinstance(value, str):
+        try:
+            return datetime.date.fromisoformat(value.strip()), True
+        except ValueError:
+            pass
+    return UNLINKED_INVALID, False
+
+
+def _link_of(slug: str, folder: Path, mapping: dict) -> tuple[Link, str | None]:
     name = mapping.get("name")
-    unlinked = mapping.get("unlinked")
-    if isinstance(unlinked, datetime.datetime) or not isinstance(unlinked, datetime.date):
-        unlinked = None
-    return Link(
+    unlinked, valid = _unlinked(mapping.get("unlinked"))
+    problem = (
+        None
+        if valid
+        else f"{folder / PROJECT_FILE}: `unlinked` must be a date; the link is unlinked"
+    )
+    link = Link(
         slug,
         folder,
         _strings(mapping.get("remotes")),
@@ -102,6 +131,7 @@ def _link_of(slug: str, folder: Path, mapping: dict) -> Link:
         name if isinstance(name, str) else None,
         unlinked,
     )
+    return link, problem
 
 
 def _document(path: Path) -> tuple[dict | None, str | None]:
@@ -120,24 +150,42 @@ def _document(path: Path) -> tuple[dict | None, str | None]:
     return doc, None
 
 
+def _read_folder(folder: Path) -> tuple[Link | None, list[str]]:
+    """The link of one project folder, if it has one, and its problems."""
+    try:  # `is_file` hides a permission error as "missing"
+        (folder / PROJECT_FILE).lstat()
+    except FileNotFoundError:
+        return None, []
+    except OSError as error:
+        return None, [f"{folder}: unreadable ({type(error).__name__})"]
+    doc, problem = _document(folder / PROJECT_FILE)
+    problems = [problem] if problem else []
+    mapping = (doc or {}).get("link")
+    if isinstance(mapping, dict):
+        link, link_problem = _link_of(folder.name, folder, mapping)
+        return link, [*problems, *([link_problem] if link_problem else [])]
+    if mapping is not None:
+        problems.append(f"{folder / PROJECT_FILE}: `link` must be a mapping")
+    return None, problems
+
+
 def read_links(store: Path) -> tuple[list[Link], list[str]]:
-    """Every `store/projects/*/mem-project.yaml` with a `link:` mapping, by slug, and a problem per bad file."""
+    """Every `store/projects/*/mem-project.yaml` with a `link:` mapping, by slug, and a problem per bad file
+    or unreadable folder."""
     links: list[Link] = []
     problems: list[str] = []
     root = store / PROJECTS_DIR
     try:
         folders = sorted(path for path in root.iterdir() if path.is_dir())
-    except OSError:
+    except FileNotFoundError:
         return links, problems
+    except OSError as error:
+        return links, [f"{root}: unreadable ({type(error).__name__})"]
     for folder in folders:
-        doc, problem = _document(folder / PROJECT_FILE)
-        if problem:
-            problems.append(problem)
-        mapping = (doc or {}).get("link")
-        if isinstance(mapping, dict):
-            links.append(_link_of(folder.name, folder, mapping))
-        elif mapping is not None:
-            problems.append(f"{folder / PROJECT_FILE}: `link` must be a mapping")
+        link, found = _read_folder(folder)
+        problems.extend(found)
+        if link is not None:
+            links.append(link)
     return links, problems
 
 
@@ -161,7 +209,8 @@ def find_by_name(links: Sequence[Link], text: str) -> Link | None:
 
 
 def write_link(folder: Path, link: Link) -> None:
-    """Set the `link:` key of `folder/mem-project.yaml`; other keys stay (comments do not survive a rewrite)."""
+    """Set the `link:` key of `folder/mem-project.yaml`; other keys stay. The file is rewritten through
+    `safe_dump`: YAML comments are lost."""
     path = folder / PROJECT_FILE
     doc, problem = _document(path)
     if problem:
@@ -186,7 +235,8 @@ def matches_pattern(remote: str, patterns: Sequence[str]) -> bool:
         if not line or line.startswith("#"):
             continue
         negated = line.startswith("!")
-        if fnmatch.fnmatchcase(remote.lower(), (line[1:] if negated else line).lower()):
+        pattern = line[1:].strip() if negated else line
+        if fnmatch.fnmatchcase(remote.lower(), pattern.lower()):
             if negated:
                 return False
             included = True
