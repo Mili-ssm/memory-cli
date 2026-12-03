@@ -295,7 +295,6 @@ def _stage(
     warn: Callable[[str], None],
     on_held: Callable[[list[str]], None],
 ) -> None:
-    _drop_stale_index_lock(store)
     _git(store, "add", "-A", "--", ".", *(f":(exclude,literal){rel}" for rel in _oversized(store)))
     if validate is None:
         return
@@ -340,6 +339,9 @@ def _commit(
     try:
         if integration_in_progress(store):
             raise GitError(IN_PROGRESS_TEXT)
+        _drop_stale_index_lock(
+            store
+        )  # before the recovery: it needs the index as much as the staging does
         finish_interrupted_merge(store)
         _stage(store, validate, warn, on_held)
         return _commit_staged(store, message)
@@ -769,7 +771,11 @@ def _push_locked(store: Path, target: _Target) -> str | None:
 
 
 def _clear_pending_if_level(store: Path) -> None:
-    after = _plan(store)
+    """A push that went through stays one when there is no time to check: the marker waits for the next commit point."""
+    try:
+        after = _plan(store)
+    except GitTimeoutError:
+        return
     if after is not None and not after[1]:  # another session may have committed during the push
         _clear_pending(store)
 
@@ -920,13 +926,15 @@ def _index_holds(store: Path, rev: str) -> bool:
 def _roll_back(store: Path, merge: _Merge) -> None:
     """Undo what a `read-tree` that failed may have written, then the marker goes; the index is the old head's again.
 
-    A file the merge wrote (it equals the new blob and not the old one) goes back to the old blob; every other file is
+    The index goes first: a stop at any later step leaves the index at the old head and some files at the new
+    commit, the half-applied case this rolls back again. The reverse order leaves the files old under an index
+    that holds the merge, which a commit would turn into a revert. A file the merge wrote (it equals the new blob and not the old one) goes back to the old blob; every other file is
     a writer's and stays. A timeout keeps the marker, so the next commit point repeats this."""
+    if not _index_holds(store, merge.old):
+        _git(store, "read-tree", merge.old)
     if _readable(store, merge.new):
         for change in _changes(store, merge):
             _undo_write(store, change)
-    if not _index_holds(store, merge.old):
-        _git(store, "read-tree", merge.old)
     (store / ".git" / MERGING_NAME).unlink(missing_ok=True)
 
 
@@ -939,12 +947,29 @@ def _roll_back_or_report(store: Path, merge: _Merge) -> None:
         raise GitError(INTERRUPTED_TEXT) from None
 
 
-def _finish_or_roll_back(store: Path, merge: _Merge) -> None:
+def _tree_behind_index(store: Path, merge: _Merge) -> bool:
+    """Whether the index holds the new commit while a path it changes still has the old content in the files.
+
+    Going forward would then leave the index and HEAD at the merge over files at the old head: the next commit would
+    revert it. Only a rollback cut after it undid the files leaves this state; it is rolled back again."""
+    if not _index_holds(store, merge.new):
+        return False
+    return any(_work_blob(store, change.path) == change.old for change in _changes(store, merge))
+
+
+def _read_tree_forward(store: Path, merge: _Merge) -> bool:
+    """Whether `read-tree -m -u` applied the merge to the index and the files."""
     try:
         _git(store, "read-tree", "-m", "-u", merge.old, merge.new)
     except GitTimeoutError:
         raise
     except GitError:
+        return False
+    return True
+
+
+def _finish_or_roll_back(store: Path, merge: _Merge) -> None:
+    if _tree_behind_index(store, merge) or not _read_tree_forward(store, merge):
         _roll_back_or_report(store, merge)
         return
     try:
@@ -1015,6 +1040,7 @@ def _compute(store: Path, target: _Target) -> _Merge | str:
 def _apply_merge(store: Path, merge: _Merge) -> str | None:
     """Step 2 of a sync, under the commit lock: None once HEAD is the new commit, else `busy` or `other`."""
     git_dir = store / ".git"
+    _drop_stale_index_lock(store)
     finish_interrupted_merge(store)
     if _rev(store, "HEAD") != merge.old:
         return "busy"  # a commit landed since step 1: the next commit point retries

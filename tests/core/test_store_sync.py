@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -398,6 +399,110 @@ def test_a_dirty_file_makes_the_apply_busy_and_leaves_everything_as_it_was(pair)
     assert not (b / ".git" / store_git.MERGING_NAME).exists()
 
 
+def reverts_the_merge(repo: Path, path: str) -> bool:
+    """Whether some commit drops `path` that its parent holds."""
+    for line in git(repo, "rev-list", "--parents", "HEAD").splitlines():
+        commit_id, *parents = line.split()
+        if parents and path in files(repo, parents[0]) and path not in files(repo, commit_id):
+            return True
+    return False
+
+
+def test_an_index_at_the_merge_over_an_old_tree_never_becomes_a_revert(pair, monkeypatch):
+    a, b, _ = pair
+    new = interrupted_merge(a, b, monkeypatch)
+    old = head(b)
+    git(
+        b, "read-tree", new
+    )  # what a rollback cut after the files went back, before the index did, left
+    assert not (b / "memories" / "second.md").exists()
+    store_git.commit_if_changed(b, "mem test")
+    assert not reverts_the_merge(b, "memories/second.md")
+    assert head(b) in {old, new}
+    assert not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert store_git.sync(b) == store_git.PUSHED
+    assert "memories/second.md" in files(b)
+
+
+def test_a_rollback_resets_the_index_before_it_undoes_the_files(pair, monkeypatch):
+    a, b, _ = pair
+    new = interrupted_merge(a, b, monkeypatch)
+    old = head(b)
+    git(
+        b, "read-tree", "-m", "-u", old, new
+    )  # index and files at the merge, `update-ref` never ran
+    real, real_bytes = store_git._git, store_git._git_bytes
+
+    def stops_in_the_undo(store, *args):
+        if args[:2] == ("read-tree", "-m"):
+            raise store_git.GitError("git read-tree failed")  # the forward way is shut: roll back
+        return real(store, *args)
+
+    def no_blob(store, *args):
+        raise store_git.GitError("stopped while undoing the files")
+
+    monkeypatch.setattr(store_git, "_git", stops_in_the_undo)
+    monkeypatch.setattr(store_git, "_git_bytes", no_blob)
+    reported: list[str] = []
+    assert store_git.commit_if_changed(b, "mem test", report=reported.append) is None
+    monkeypatch.setattr(store_git, "_git", real)
+    monkeypatch.setattr(store_git, "_git_bytes", real_bytes)
+    assert reported == [store_git.INTERRUPTED_TEXT]
+    assert (b / ".git" / store_git.MERGING_NAME).exists() and head(b) == old
+    assert not git(
+        b, "diff", "--cached"
+    )  # already the old head's: the files still at the merge are a half-applied one
+    store_git.commit_if_changed(b, "mem test")  # the next recovery finishes the rollback
+    assert not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert not reverts_the_merge(b, "memories/second.md")
+
+
+def test_a_rollback_step_that_fails_commits_nothing_and_keeps_the_marker(pair, monkeypatch):
+    a, b, _ = pair
+    new = interrupted_merge(a, b, monkeypatch)
+    old = head(b)
+    git(b, "read-tree", new)
+    real = store_git._git
+
+    def no_reset(store, *args):
+        if args[0] == "read-tree":
+            raise store_git.GitError("git read-tree failed")
+        return real(store, *args)
+
+    monkeypatch.setattr(store_git, "_git", no_reset)
+    reported: list[str] = []
+    assert store_git.commit_if_changed(b, "mem test", report=reported.append) is None
+    assert reported == [store_git.INTERRUPTED_TEXT]
+    assert head(b) == old and (b / ".git" / store_git.MERGING_NAME).exists()
+
+
+def age_lock(store: Path, seconds: float = 3600) -> Path:
+    lock = store / ".git" / "index.lock"
+    lock.write_text("", encoding="utf-8")
+    old = time.time() - seconds
+    os.utime(lock, (old, old))
+    return lock
+
+
+def test_a_stale_index_lock_does_not_block_the_recovery_of_a_commit(pair, monkeypatch):
+    a, b, _ = pair
+    new = interrupted_merge(a, b, monkeypatch)
+    git(b, "read-tree", new)
+    lock = age_lock(b)
+    store_git.commit_if_changed(b, "mem test")
+    assert not lock.exists() and not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert not reverts_the_merge(b, "memories/second.md")
+
+
+def test_a_stale_index_lock_does_not_block_the_apply_of_a_sync(pair, monkeypatch):
+    a, b, _ = pair
+    interrupted_merge(a, b, monkeypatch)
+    lock = age_lock(b)
+    assert store_git.sync(b) in {store_git.PUSHED, "busy"}  # busy: the recovery itself moved HEAD
+    assert not lock.exists() and not (b / ".git" / store_git.MERGING_NAME).exists()
+    assert "memories/second.md" in files(b)
+
+
 @pytest.mark.parametrize("step", ["diff-tree", "hash-object", "read-tree"])
 def test_a_timeout_inside_the_recovery_keeps_the_marker(pair, monkeypatch, step):
     a, b, _ = pair
@@ -572,3 +677,20 @@ def test_a_hook_commit_that_finds_the_commit_lock_busy_exits_0_and_the_next_poin
     assert head(b) == before
     assert mem.main(["history", "commit", "--hook"]) == 0
     assert "scratch.txt" in files(b)
+
+
+def test_a_push_that_succeeded_is_pushed_even_when_the_level_check_has_no_time(pair, monkeypatch):
+    _, b, remote = pair
+    observe(b, "2026-11-12")
+    clock = Clock(monkeypatch)
+    real = store_git._run_push
+
+    def spends_the_budget(*args):
+        result = real(*args)
+        clock.now += 24  # the push went through; 1 s is left, under the 2 a step needs
+        return result
+
+    monkeypatch.setattr(store_git, "_run_push", spends_the_budget)
+    assert store_git.sync(b) == store_git.PUSHED
+    assert head(remote) == head(b) and pending(b)  # left for the next commit point to clear
+    assert store_git.sync(b) is None and not pending(b)
