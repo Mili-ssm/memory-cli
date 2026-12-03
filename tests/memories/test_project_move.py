@@ -121,8 +121,17 @@ def test_the_settings_merge_is_reported_with_kept_added_and_dropped_keys(sides):
     put(local, "mem-project.yaml", "lifetimes: {forget_after: 7}\nnotes: mine\n")
     put(folder, "mem-project.yaml", "lifetimes: {forget_after: 30}\nlink: {remotes: []}\n")
     (merge,) = project_move.into_store(local, folder).merged
-    assert (merge.kept, merge.added) == (["lifetimes"], ["notes"])
+    assert (merge.kept, merge.added) == (["lifetimes"], [])
     assert merge.dropped == {"lifetimes": ({"forget_after": 7}, {"forget_after": 30})}
+
+
+def test_only_known_settings_keys_come_from_a_repository_and_the_rest_are_listed(sides):
+    local, folder = sides
+    put(local, "mem-project.yaml", "lifetimes: {forget_after: 7}\nnotes: mine\nextra: 1\n")
+    report = project_move.into_store(local, folder)
+    doc = yaml.safe_load((folder / "mem-project.yaml").read_text(encoding="utf-8"))
+    assert doc == {"lifetimes": {"forget_after": 7}}
+    assert report.unknown_keys == {"mem-project.yaml": ["notes", "extra"]}
 
 
 def test_an_unreadable_local_settings_file_stays_and_is_reported_as_left_behind(sides):
@@ -260,8 +269,49 @@ def test_an_oversized_local_settings_file_is_left_and_not_merged(sides):
 
 def test_preflight_refuses_settings_that_cannot_hold_the_link(sides):
     local, folder = sides
-    put(local, "mem-project.yaml", "notes: " + "x" * 4050 + "\n")
+    put(local, "mem-project.yaml", "lifetimes: {forget_after: " + "x" * 4000 + "}\n")
     link = project_links.Link("p", folder, ("h.io/o/r",), (), None)
     with pytest.raises(ValueError, match="4 KiB"):
         project_move.preflight(local, folder, link)
     assert tree(folder) == {}
+
+
+def test_preflight_keeps_headroom_under_the_limit(sides):
+    local, folder = sides
+    link = project_links.Link("p", folder, ("h.io/o/r",), (), None)
+    size = len(project_links.link_text({"lifetimes": {"forget_after": "x"}}, link)) - 1
+    fits = project_move.MAX_BYTES - project_move.HEADROOM
+    put(local, "mem-project.yaml", "lifetimes: {forget_after: " + "x" * (fits - size) + "}\n")
+    project_move.preflight(local, folder, link)  # exactly at the line
+    put(local, "mem-project.yaml", "lifetimes: {forget_after: " + "x" * (fits - size + 1) + "}\n")
+    with pytest.raises(ValueError, match="room to grow"):
+        project_move.preflight(local, folder, link)
+
+
+def test_preflight_ignores_the_size_of_keys_that_will_be_dropped(sides):
+    local, folder = sides
+    put(local, "mem-project.yaml", "lifetimes: {forget_after: 7}\nnotes: " + "x" * 3900 + "\n")
+    project_move.preflight(local, folder, project_links.Link("p", folder, ("h.io/o/r",), (), None))
+
+
+def test_preflight_refuses_a_file_name_longer_than_200_bytes(sides):
+    local, folder = sides
+    put(local, "a" * 197 + ".md", "ok")
+    link = project_links.Link("p", folder, (), (), None)
+    project_move.preflight(local, folder, link)
+    put(local, "syntheses/" + "b" * 198 + ".md", "long")
+    with pytest.raises(ValueError, match="200 bytes"):
+        project_move.preflight(local, folder, link)
+
+
+@pytest.mark.parametrize("rel", ["big.md", ".curation-log", "syntheses/s.md", "workspace.toml"])
+def test_a_file_over_a_mebibyte_is_left_behind_with_its_reason(sides, rel):
+    local, folder = sides
+    big = local / rel
+    big.parent.mkdir(parents=True, exist_ok=True)
+    with big.open("wb") as handle:
+        handle.truncate(project_move.MAX_FILE_BYTES + 1)  # sparse
+    put(local, "ok.md", "ok")
+    report = project_move.into_store(local, folder)
+    assert report.left == [rel] and "larger than 1024 KiB" in report.why[rel]
+    assert big.is_file() and not (folder / rel).exists() and (folder / "ok.md").is_file()

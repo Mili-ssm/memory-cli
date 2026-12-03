@@ -316,21 +316,11 @@ def _linked_record(
     return link, current is not None
 
 
-def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
-    print(
-        f"{verb} {len(report.moved)}, identical {len(report.skipped)}, "
-        f"renamed {len(report.renamed)}, left behind {len(report.left) + len(report.ignored)}"
-    )
-    for before, after in report.renamed:
-        print(f"renamed\t{before}\t{after}")
-    for rel in report.left:
+def _print_settings(report: project_move.MoveReport) -> None:
+    for rel, keys in report.unknown_keys.items():
         print(
-            f"mem: left behind: {rel} differs from the store's, which was kept; yours stays in .memory/.",
-            file=sys.stderr,
-        )
-    for rel in report.ignored:
-        print(
-            f"mem: left behind: {rel} is not a file a project folder holds; yours stays in .memory/.",
+            f"mem: {rel}: only {', '.join(sorted(project_move.KNOWN_KEYS))} is read from a repository's "
+            f"settings; dropped: {', '.join(keys)}.",
             file=sys.stderr,
         )
     for merge in report.merged:
@@ -344,6 +334,24 @@ def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
                 f"(the store's {json.dumps(kept, default=str)} was kept).",
                 file=sys.stderr,
             )
+
+
+def _print_move(report: project_move.MoveReport, verb: str = "moved") -> None:
+    print(
+        f"{verb} {len(report.moved)}, identical {len(report.skipped)}, "
+        f"renamed {len(report.renamed)}, left behind {len(report.left) + len(report.ignored)}"
+    )
+    for before, after in report.renamed:
+        print(f"renamed\t{before}\t{after}")
+    for rel in report.left:
+        why = report.why.get(rel, project_move.DIFFERS)
+        print(f"mem: left behind: {rel} {why}; yours stays in .memory/.", file=sys.stderr)
+    for rel in report.ignored:
+        print(
+            f"mem: left behind: {rel} is not a file a project folder holds; yours stays in .memory/.",
+            file=sys.stderr,
+        )
+    _print_settings(report)
 
 
 def link_current(
@@ -454,14 +462,15 @@ def _projects_unlink(args: argparse.Namespace, data: Path) -> int:
     link = _link_to_leave(project, store)
     local = project_move.local_folder(project)
     project_move.refuse_unsafe(local, link.folder)
+    unlinked = dataclasses.replace(link, unlinked=datetime.date.today())
+    if link.unlinked is None:
+        project_links.check_link_fits(link.folder, unlinked)  # before anything is copied back
     locations.ensure_excluded(
         project
     )  # before `.memory/` exists: it only adds the line while it is missing
     report = project_move.back(link.folder, local)
     if link.unlinked is None:
-        project_links.write_link(
-            link.folder, dataclasses.replace(link, unlinked=datetime.date.today())
-        )
+        project_links.write_link(link.folder, unlinked)
     locations.set_registry_link(os.environ, project, None)
     locations.forget_resolution()
     print(f"unlinked {link.slug}\t{local}")

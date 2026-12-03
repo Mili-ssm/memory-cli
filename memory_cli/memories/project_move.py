@@ -5,8 +5,8 @@ keeps it). A source is never removed before its bytes are verified at the target
 every file in at least one place and a second run finishes. Equal files are skipped; a differing memory (a top-level
 `*.md`) is stored under the next free name (`-2`, as the engine names clashing memories); any other differing file
 keeps the target's version and the source stays, listed as left behind. `mem-project.yaml` is merged instead: the
-target's keys win, a key only the source has is added, and the repository's `link:` is never copied (a repository
-cannot name a link, D5); the report names what was kept, added and dropped, because the source file is then removed.
+target's keys win, a key only the source has is added when it is in `KNOWN_KEYS` (any other is dropped and listed),
+and the repository's `link:` is never copied (a repository cannot name a link, D5); the report names what was kept, added and dropped, because the source file is then removed.
 Only the files `_allowed` names move; any other file stays at the source and is listed (`ignored`). A
 `mem-project.yaml` over 4 KiB, a symlink or invalid is left behind, never merged; `preflight` refuses a merge the
 store could not hold before anything moves.
@@ -31,6 +31,15 @@ from memory_cli.memories.project_file import MAX_BYTES, PROJECT_FILE, read_small
 
 TEMP_SUFFIX = ".mem-move.tmp"
 _LINK_KEY = "link"
+KNOWN_KEYS = frozenset({
+    "lifetimes"
+})  # the only settings a repository's `mem-project.yaml` may bring
+HEADROOM = (
+    512  # the merged settings leave this much room under `MAX_BYTES` for the link's later growth
+)
+MAX_FILE_BYTES = 1024 * 1024  # a larger file is left behind, never read whole
+MAX_NAME_BYTES = 200
+DIFFERS = "differs from the store's, which was kept"
 
 
 class MoveInterruptedError(OSError):
@@ -68,6 +77,12 @@ class MoveReport:
     ignored: list[str] = field(
         default_factory=list
     )  # not a file the store takes (see `_allowed`): never copied, still at the source
+    why: dict[str, str] = field(
+        default_factory=dict
+    )  # why a `left` file was left, when not `DIFFERS`
+    unknown_keys: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # a repository's settings keys that are not `KNOWN_KEYS`, dropped
 
 
 def local_folder(project: Path) -> Path:
@@ -162,8 +177,12 @@ def _merge_project_file(source: Path, target: Path, report: MoveReport, rel: str
     old = _mapping(target) if target.exists() else {}
     if new is None or old is None:
         report.left.append(rel)
+        report.why[rel] = "cannot be read as settings"
         return False
-    new = {k: v for k, v in new.items() if k != _LINK_KEY}
+    unknown = [k for k in new if k not in KNOWN_KEYS and k != _LINK_KEY]
+    if unknown:
+        report.unknown_keys[rel] = unknown
+    new = {k: v for k, v in new.items() if k in KNOWN_KEYS}
     merged = {**old, **{k: v for k, v in new.items() if k not in old}}
     if target.exists():
         report.merged.append(
@@ -217,6 +236,10 @@ def _place(source_root: Path, target_root: Path, rel: Path, report: MoveReport) 
     source, key = source_root / rel, PurePosixPath(rel).as_posix()
     if not _allowed(rel):
         report.ignored.append(key)
+        return False
+    if rel.name != PROJECT_FILE and source.stat().st_size > MAX_FILE_BYTES:
+        report.left.append(key)
+        report.why[key] = f"is larger than {MAX_FILE_BYTES // 1024} KiB"
         return False
     if rel.as_posix() == PROJECT_FILE:
         return _merge_project_file(source, target_root / rel, report, key)
@@ -314,10 +337,17 @@ def preflight(local: Path, folder: Path, link: project_links.Link) -> None:
     if old is None:
         raise ValueError(f"{folder / PROJECT_FILE} cannot be read, so nothing was moved.")
     new = _mapping(local / PROJECT_FILE) if (local / PROJECT_FILE).exists() else None
-    added = {k: v for k, v in (new or {}).items() if k != _LINK_KEY and k not in old}
+    added = {k: v for k, v in (new or {}).items() if k in KNOWN_KEYS and k not in old}
     text = project_links.link_text({**old, **added}, link)
-    if len(text.encode("utf-8")) > MAX_BYTES:
+    if len(text.encode("utf-8")) > MAX_BYTES - HEADROOM:
         raise ValueError(
-            f"the settings of the project would be larger than {MAX_BYTES // 1024} KiB with its link, "
-            "so nothing was moved; shorten .memory/mem-project.yaml."
+            f"the settings of the project would be larger than {MAX_BYTES // 1024} KiB minus "
+            f"{HEADROOM} bytes of room to grow with its link, so nothing was moved; "
+            "shorten .memory/mem-project.yaml."
         )
+    if local.is_dir():
+        for rel in _files(local):
+            if any(len(part.encode("utf-8")) > MAX_NAME_BYTES for part in rel.parts):
+                raise ValueError(
+                    f"{rel} has a name longer than {MAX_NAME_BYTES} bytes, so nothing was moved."
+                )

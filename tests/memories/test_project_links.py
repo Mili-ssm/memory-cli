@@ -191,6 +191,26 @@ def test_write_link_keeps_the_rest(tmp_path):
     assert links == [link]
 
 
+def test_write_link_never_writes_past_the_limit(tmp_path):
+    folder = tmp_path / "p"
+    folder.mkdir()
+    link = pl.Link("p", folder, ("github.com/o/r",), (), None)
+    base = len(pl.link_text({"lifetimes": {"forget_after": "x"}}, link)) - 1
+    pad = "x" * (MAX_BYTES - base)
+    path = folder / "mem-project.yaml"
+    path.write_text(
+        yaml.safe_dump({"lifetimes": {"forget_after": pad}, "link": {}}), encoding="utf-8"
+    )
+    pl.write_link(folder, link)  # exactly at the limit is written
+    assert len(path.read_bytes()) == MAX_BYTES
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="nothing was written"):
+        pl.write_link(
+            folder, pl.Link("p", folder, link.remotes, (), None, datetime.date(2026, 1, 1))
+        )
+    assert path.read_bytes() == before
+
+
 def test_write_link_creates_the_file(tmp_path):
     folder = tmp_path / "new"
     folder.mkdir()

@@ -21,7 +21,7 @@ import yaml
 from memory_cli.core import safe_io
 from memory_cli.core.config import PROJECTS_DIR
 from memory_cli.core.yaml_load import safe_load
-from memory_cli.memories.project_file import PROJECT_FILE, read_small_file
+from memory_cli.memories.project_file import MAX_BYTES, PROJECT_FILE, read_small_file
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -220,14 +220,31 @@ def link_text(doc: dict | None, link: Link) -> str:
     )
 
 
-def write_link(folder: Path, link: Link) -> None:
-    """Set the `link:` key of `folder/mem-project.yaml`; other keys stay. The file is rewritten through
-    `safe_dump`: YAML comments are lost."""
+def _file_bytes(folder: Path, link: Link) -> bytes:
+    """What `write_link` would write; ValueError when the file cannot be read or the result would pass `MAX_BYTES`
+    (a larger file is never parsed again, so the store would refuse every link command)."""
     path = folder / PROJECT_FILE
     doc, problem = _document(path)
     if problem:
         raise ValueError(problem)
-    safe_io.replace_file(path, link_text(doc, link).encode("utf-8"))
+    data = link_text(doc, link).encode("utf-8")
+    if len(data) > MAX_BYTES:
+        raise ValueError(
+            f"{path} would be {len(data)} bytes with the link, over the {MAX_BYTES // 1024} KiB limit; "
+            "nothing was written."
+        )
+    return data
+
+
+def check_link_fits(folder: Path, link: Link) -> None:
+    """Raise ValueError when `write_link(folder, link)` would refuse; nothing is written."""
+    _file_bytes(folder, link)
+
+
+def write_link(folder: Path, link: Link) -> None:
+    """Set the `link:` key of `folder/mem-project.yaml`; other keys stay. The file is rewritten through
+    `safe_dump`: YAML comments are lost. It is never written larger than `MAX_BYTES`."""
+    safe_io.replace_file(folder / PROJECT_FILE, _file_bytes(folder, link))
 
 
 def matches_pattern(remote: str, patterns: Sequence[str]) -> bool:

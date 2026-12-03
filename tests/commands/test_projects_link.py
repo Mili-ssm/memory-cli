@@ -12,7 +12,7 @@ import yaml
 from memory_cli import mem
 from memory_cli.commands import projects
 from memory_cli.core import auto_state, jobs
-from memory_cli.memories import locations, project_links, project_move
+from memory_cli.memories import locations, project_file, project_links, project_move
 from support.linked import git
 
 REMOTE = "github.com/acme/app"
@@ -284,7 +284,9 @@ def refuse_attributes(world: World, monkeypatch) -> None:
 
 
 def refuse_big_settings(world: World, monkeypatch) -> None:
-    world.local("mem-project.yaml", f"notes: {'x' * 4050}\n")  # fits alone, not with the link
+    world.local(
+        "mem-project.yaml", f"lifetimes: {{forget_after: {'x' * 4000}}}\n"
+    )  # fits alone, not with the link
 
 
 def refuse_symlink(world: World, monkeypatch) -> None:
@@ -358,6 +360,33 @@ def test_unlink_copies_back_only_known_files(world, capsys):
     assert ".gitattributes" in err and "left behind 1" in out
     assert not (world.project / ".memory" / ".gitattributes").exists()
     assert (world.project / ".memory" / "a.md").is_file()
+
+
+def test_unlink_that_would_push_the_settings_past_the_limit_refuses_before_copying_back(
+    world, capsys
+):
+    world.local("a.md", "a\n")
+    assert run(capsys, "projects", "link")[0] == 0
+    doc = world.link_doc()
+    base = len(yaml.safe_dump({"lifetimes": {"forget_after": "x"}, "link": doc["link"]}))
+    pad = "x" * (project_file.MAX_BYTES - base - 1)
+    text = yaml.safe_dump({"lifetimes": {"forget_after": pad}, "link": doc["link"]})
+    (world.folder / "mem-project.yaml").write_text(text, encoding="utf-8")
+    code, _, err = run(capsys, "projects", "unlink")
+    assert code != 0 and "nothing was written" in err
+    assert not (world.project / ".memory" / "a.md").exists()
+    assert (world.folder / "mem-project.yaml").read_text(encoding="utf-8") == text
+
+
+def test_an_oversized_file_is_left_behind_and_the_line_gives_the_real_reason(world, capsys):
+    world.local("a.md", "a\n")
+    with world.local("big.md", "").open("wb") as handle:
+        handle.truncate(project_move.MAX_FILE_BYTES + 1)
+    code, out, err = run(capsys, "projects", "link")
+    assert code == 0, err
+    assert "left behind 1" in out
+    assert "big.md is larger than 1024 KiB" in err and "differs" not in err
+    assert (world.project / ".memory" / "big.md").is_file()
 
 
 def test_a_tracked_memory_that_is_a_symlink_refuses_the_link(world, capsys):
@@ -498,22 +527,23 @@ def test_list_is_unchanged_when_the_store_holds_no_link(world, capsys):
 def test_link_merges_the_settings_file_and_says_what_it_kept_added_and_dropped(world, capsys):
     world.folder.mkdir(parents=True)
     (world.folder / "mem-project.yaml").write_text(
-        f"notes: store-value\nonly_store: 1\nlink: {{remotes: [{REMOTE}], aliases: []}}\n",
+        f"lifetimes: {{forget_after: 30}}\nonly_store: 1\nlink: {{remotes: [{REMOTE}], aliases: []}}\n",
         encoding="utf-8",
     )
-    world.local("mem-project.yaml", "# mine\nnotes: local-value\nonly_local: 2\n")
+    world.local("mem-project.yaml", "# mine\nlifetimes: {forget_after: 7}\nonly_local: 2\n")
     code, out, err = run(capsys, "projects", "link")
     assert code == 0, err
     doc = world.link_doc()
-    assert doc["notes"] == "store-value" and doc["only_local"] == 2 and doc["only_store"] == 1
+    assert doc["lifetimes"] == {"forget_after": 30} and doc["only_store"] == 1
+    assert "only_local" not in doc
     assert doc["link"]["remotes"] == [REMOTE]
     assert not (world.project / ".memory").exists()
     assert (
-        "merged\tmem-project.yaml\tkept from the store: notes, only_store; added from yours: only_local"
+        "merged\tmem-project.yaml\tkept from the store: lifetimes, only_store; added from yours: -"
         in out
     )
-    assert "your value of notes was dropped" in err and '"local-value"' in err
-    assert "only_local" not in err
+    assert "your value of lifetimes was dropped" in err and '{"forget_after": 7}' in err
+    assert "dropped: only_local" in err
 
 
 def test_link_to_a_read_only_store_is_refused_before_moving_anything(world, capsys):
