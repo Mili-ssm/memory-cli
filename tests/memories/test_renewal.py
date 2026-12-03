@@ -71,3 +71,9 @@ def test_add_sighting_with_a_counted_source_renews_nothing(tmp_path):
     m = seed(tmp_path, kind="lesson", origin="transcript", weight="medium", sources=["session a"])
     again, added = records.add_sighting(m, "session a", day(30), lifetimes=table("{lesson: 365}"))
     assert not added and again.valid_until == m.valid_until
+
+
+def test_add_sighting_with_a_counted_plain_source_on_a_finding_renews_nothing(tmp_path):
+    m = seed(tmp_path, kind="finding", sources=["session a"])
+    again, added = records.add_sighting(m, "session a", day(30), lifetimes=table("{finding: 365}"))
+    assert not added and again.valid_until == m.valid_until == day(90)

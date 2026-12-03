@@ -151,3 +151,21 @@ def test_observing_an_ended_unmarked_record_renews_it_and_prints_the_new_end(
     out = capsys.readouterr().out
     assert load(folder).valid_until == days(90)
     assert f"valid until {days(90).isoformat()}" in out
+
+
+def test_confirm_by_owner_on_a_manual_expired_record_says_the_date_is_manual(world, capsys):
+    folder, _ = world
+    seed(
+        folder,
+        kind="lesson",
+        origin="transcript",
+        weight="medium",
+        sources=["session a", "session b"],
+        valid_until=days(-5),
+        valid_until_set="manual",
+    )
+    capsys.readouterr()
+    assert mem.main(["confirm", "m:a-claim", "--by-owner"]) == 0
+    out = capsys.readouterr().out
+    assert "confirmed by the owner" in out
+    assert "manual" in out and "--for" in out and "--until" in out

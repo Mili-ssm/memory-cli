@@ -101,6 +101,22 @@ def test_collect_reads_the_lapsed_lifetime_of_the_settings(tmp_path):
     assert lessons_of([p]) == []
 
 
+def test_collect_reads_the_lapsed_lifetime_of_the_store(tmp_path, monkeypatch):
+    p = project(tmp_path, "one")
+    put(
+        records.project_dir(p),
+        "project",
+        "ten days lapsed",
+        valid_until=TODAY - datetime.timedelta(days=10),
+    )
+    assert len(lessons_of([p])) == 1
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "mem-store.yaml").write_text("format: 1\nlifetimes: {lapsed: 5}\n")
+    monkeypatch.setenv("MEM_STORE", str(store))
+    assert lessons_of([p]) == []
+
+
 def test_collect_lapsed_and_cut(tmp_path, monkeypatch):
     p = project(tmp_path, "one")
     f = records.project_dir(p)

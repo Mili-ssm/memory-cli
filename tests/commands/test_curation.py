@@ -18,9 +18,6 @@ __all__ = ["gfolder"]  # re-exported: pytest finds the fixture in this module by
 EXIT_REFUSED = 2  # mem's exit code for a refused or invalid command
 EXIT_FORBIDDEN_TERM = 4  # mem's exit code when a global text holds a forbidden term
 HUB_PAIRS = 6  # pairs among the four notes of the hub block
-FORGOTTEN_LINE = (
-    "1 forgotten memories match: add --all-memories\n"  # what search says about a forgotten match
-)
 SUMMARY = (
     "{c} cold and {f} forgotten by date: mem memories --dead lists them, "
     "mem observe <handle> renews one\n"
@@ -562,7 +559,7 @@ def test_chain_with_a_forgotten_replacement_stays_hidden(project, capsys):
     run(capsys, "supersede", "m:old", "m:new")
     assert run(capsys, "forget", "m:new")[0] == 0
     assert run(capsys, "memories")[1] == "0 memories\n"
-    assert run(capsys, "search", "--scope", "memories", "alpha beta gamma")[1] == FORGOTTEN_LINE
+    assert not run(capsys, "search", "--scope", "memories", "alpha beta gamma")[1]
     assert (
         run(capsys, "search", "--scope", "memories", "--all-memories", "alpha beta gamma")[1].count(
             "m:"
@@ -578,7 +575,7 @@ def test_dead_statuses_leave_search_and_return_with_all_memories(project, capsys
         ("f", "Forgotten quartz claim", "forgotten"),
     ]:
         put(project, h, claim, status=st)
-    assert run(capsys, "search", "--scope", "memories", "quartz claim")[1] == FORGOTTEN_LINE
+    assert not run(capsys, "search", "--scope", "memories", "quartz claim")[1]
     out = run(capsys, "search", "--scope", "memories", "--all-memories", "quartz claim")[1]
     assert all(f"m:{h}" in out for h in "rsf") and "forgotten]" in out
 

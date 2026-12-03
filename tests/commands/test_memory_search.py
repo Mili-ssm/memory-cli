@@ -308,7 +308,9 @@ def test_forgotten_matches_are_hidden_and_counted_once(hub_root, project, gfolde
     put(project, "Attention live claim")
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
     assert out.count("m:") == 1
-    assert out.splitlines()[-1] == "3 forgotten memories match: add --all-memories"
+    assert (
+        out.splitlines()[-1] == "2 forgotten memories match: add --all-memories"
+    )  # not the status one
     _, out, _ = run(
         capsys,
         "--root",

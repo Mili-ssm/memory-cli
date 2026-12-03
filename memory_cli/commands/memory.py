@@ -934,7 +934,7 @@ def _confirm_by_owner(
         owner_confirmed=today,
         **records.standing_changes(m, after, today, options.lifetimes),
     )
-    return [f"m:{m.handle}\tconfirmed by the owner"], False
+    return [f"m:{m.handle}\tconfirmed by the owner", *_manual_end_note(options, m, today)], False
 
 
 def _confirm_check_source(options: _ConfirmOptions, m: records.Memory) -> None:

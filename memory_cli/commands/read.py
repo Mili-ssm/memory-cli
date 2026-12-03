@@ -1062,11 +1062,14 @@ def _forgotten_matches(
     tokens: list[str],
     lifetimes: lifetimes_settings.Lifetimes,
 ) -> int:
-    """How many memories of `loaded` match and are forgotten (by date or by status): search hides them."""
+    """How many memories of `loaded` match and are forgotten by date (status `active`, ended longer ago than
+    `forget_after`): search hides them. A memory with status `forgotten` is an explicit act and stays silent."""
     found = records.match_memories(
         loaded, tokens, ctx.today, tokenize=records.tokenize, limit=len(loaded), include_dead=True
     )
-    return sum(stages.stage(m, ctx.today, lifetimes) == "forgotten" for m in found)
+    return sum(
+        m.status == "active" and stages.stage(m, ctx.today, lifetimes) == "forgotten" for m in found
+    )
 
 
 def _search_scope_hits(
