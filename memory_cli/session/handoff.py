@@ -28,7 +28,7 @@ _UNRECORDED = "not yet recorded:"
 _PLAN_TOKEN = re.compile(r"[^\s'\"`\[\]()<>,;*]+\.md(?!\w)", re.IGNORECASE)
 _NO_BLOCK = "The summary has no handoff block: state the task, its state and the next step before you continue."
 _MAX_VALUE = 500  # bounds the regex work on hostile text
-_NONE = {"none", "nothing"}
+_NONE = re.compile(r"^[\s*`(\[]*(?:none|nothing)\b[\s*`.:;,!)\]]*(?:\(.*)?$", re.IGNORECASE)
 _MARKER_LINE = 40
 _MAX_TOKEN = 60  # keeps the whole line under 150 characters
 
@@ -82,7 +82,9 @@ def unrecorded(summary: str) -> int:
         head = stripped.lstrip("-* \t")
         if head.lower().startswith(_UNRECORDED):
             rest = head[len(_UNRECORDED) :].strip("*` \t")
-            none = rest.rstrip(".").strip("*` \t").lower() in _NONE
+            none = (
+                _NONE.match(rest) is not None
+            )  # "none (all recorded)" says none; "none of the caches" is an item
             if rest and not none:
                 count += 1
             in_list = not rest  # only a bare header opens a list; "none" closes it

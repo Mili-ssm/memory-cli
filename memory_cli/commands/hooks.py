@@ -621,6 +621,11 @@ def _compact_entry(
     }
 
 
+def _unrecorded_nudge(items: int) -> str:
+    noun = "1 item" if items == 1 else f"{items} items"
+    return f'The summary lists {noun} marked "not yet recorded": record each with mem remember before you continue.'
+
+
 def _compact_log(args: argparse.Namespace, started: float) -> None:
     data = _hook_input() if args.hook else {}
     summary = data.get("compact_summary")
@@ -630,8 +635,10 @@ def _compact_log(args: argparse.Namespace, started: float) -> None:
     cwd = _hook_cwd(data)
     found = handoff.parse(text)
     lines = handoff.mismatches(found, cwd)
-    if lines:
-        print("\n".join(lines)[:_COMPACT_OUT_LIMIT])
+    items = handoff.unrecorded(text)
+    out = [_unrecorded_nudge(items), *lines] if items else lines
+    if out:
+        print("\n".join(out)[:_COMPACT_OUT_LIMIT])
     if args.hook:
         common._log_hook(_compact_entry(data, summary, found, lines, started))
 

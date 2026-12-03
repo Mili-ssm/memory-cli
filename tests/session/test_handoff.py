@@ -157,6 +157,17 @@ def test_unrecorded_none_is_not_an_item():
     assert handoff.unrecorded("not yet recorded: none of the caches expire") == 1
 
 
+def test_unrecorded_none_with_a_remark_is_not_an_item():
+    for text in (
+        "not yet recorded: none (all recorded)",
+        "- not yet recorded: (nothing)",
+        "not yet recorded: Nothing.",
+        "**not yet recorded:** none",
+    ):
+        assert handoff.unrecorded(text) == 0
+    assert handoff.unrecorded("not yet recorded: a\n- not yet recorded: b") == TWO_LINES
+
+
 def test_a_none_header_ends_the_list():
     assert handoff.unrecorded("not yet recorded: none\n- tests pass\n- lint clean") == 0
 

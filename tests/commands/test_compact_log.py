@@ -9,6 +9,7 @@ from support.launch import mem_run
 SUMMARY_CHARS = 5_000_000
 TIME_LIMIT = 2
 OUT_LIMIT = 300
+NUDGE = 'The summary lists {n} marked "not yet recorded": record each with mem remember before you continue.'
 
 BLOCK = "Earlier text\nnot yet recorded: the cache key ignores the locale\nHANDOFF\ntask: add the retry\nstate: tests written\nnext: implement backoff\nverified: unit tests pass\nunverified: staging\nplan: docs/plans/p.md\n"
 
@@ -44,7 +45,7 @@ def test_logs_one_line_without_text(tmp_path):
         "cwd": str(proj),
         "compact_summary": BLOCK,
     })
-    assert r.returncode == 0 and not r.stdout
+    assert r.returncode == 0 and r.stdout == NUDGE.format(n="1 item") + "\n"  # BLOCK has one item
     raw, entry = last_log(tmp_path)
     entry.pop("t")
     entry.pop("ms")
@@ -73,8 +74,9 @@ def test_a_mismatch_is_printed(tmp_path):
     })
     out = r.stdout.strip("\n")
     assert (
-        r.returncode == 0 and "\n" not in out and "does not exist" in out and len(out) < OUT_LIMIT
-    )
+        r.returncode == 0 and out.count("\n") == 1 and len(out) < OUT_LIMIT
+    )  # nudge, then mismatch
+    assert "does not exist" in out.split("\n")[1]
     assert last_log(tmp_path)[1]["mismatches"] == 1
 
 
@@ -135,3 +137,29 @@ def test_a_summary_without_a_block_prints_the_request(tmp_path):
     )
     entry = last_log(tmp_path)[1]
     assert entry["handoff"] == [] and entry["mismatches"] == 1 and entry["marker"] is False
+
+
+@pytest.mark.parametrize(("items", "noun"), [(2, "2 items"), (1, "1 item")])
+def test_unrecorded_items_get_a_nudge_first(tmp_path, items, noun):
+    proj = project(tmp_path, plan=False)  # the plan line must still follow the nudge
+    lines = "".join(f"not yet recorded: item {i}\n" for i in range(items))
+    r = run_compact({
+        "session_id": "s",
+        "trigger": "auto",
+        "cwd": str(proj),
+        "compact_summary": lines + BLOCK.split("\n", 2)[2],
+    })
+    out = r.stdout.strip("\n").split("\n")
+    assert out[0] == NUDGE.format(n=noun)
+    assert "does not exist" in out[1] and len(r.stdout.strip("\n")) <= OUT_LIMIT
+
+
+def test_no_nudge_without_items(tmp_path):
+    proj = project(tmp_path)
+    r = run_compact({
+        "session_id": "s",
+        "trigger": "auto",
+        "cwd": str(proj),
+        "compact_summary": "not yet recorded: none\n" + BLOCK.split("\n", 2)[2],
+    })
+    assert not r.stdout
