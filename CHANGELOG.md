@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
 - Capture now reads a window of 10,000 characters or more even when it holds fewer than 3 owner lines, so long stretches of autonomous work (one prompt, hours of agent work) are no longer skipped at session end or by the sweep. Shorter windows still need 3 owner lines. Such windows now start a model session (Haiku), about 0.12 USD each in a trial of 17 tails; turn `auto_capture` off to avoid it.
 
 ## [0.4.0] - 2026-12-02
