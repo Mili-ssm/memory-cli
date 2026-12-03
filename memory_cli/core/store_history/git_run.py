@@ -23,6 +23,15 @@ _GIT_FLAGS = [
 ]  # a user's signing or hooks cannot hang a commit
 
 
+_FALLBACK_IDENTITY = ["-c", "user.name=mem", "-c", "user.email=mem@localhost"]
+_NO_IDENTITY = (
+    "unable to auto-detect",
+    "auto-detection is disabled",
+    "empty ident",
+    "Author identity unknown",
+)
+
+
 class GitError(Exception):
     pass
 
@@ -100,3 +109,15 @@ def is_repo(store: Path) -> bool:
 
 def _rev(store: Path, rev: str) -> str:
     return _git(store, "rev-parse", "--verify", rev).strip()
+
+
+def _git_commit(store: Path, message: str) -> None:
+    """`git commit`; when git has no identity for the store, once more with a fallback one.
+
+    Retrying on that error costs nothing in the usual case, and a configured identity is never replaced."""
+    try:
+        _git(store, "commit", "-q", "-m", message)
+    except GitError as exc:
+        if not any(text in str(exc) for text in _NO_IDENTITY):
+            raise
+        _git(store, *_FALLBACK_IDENTITY, "commit", "-q", "-m", message)

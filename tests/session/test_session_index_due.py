@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli.commands import hooks
+from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.memories import records
 from memory_cli.notes import due
@@ -41,6 +42,18 @@ def test_index_reports_held_back(hub_root):
     assert "History: 2 changed files held back from the last commit: run mem check." in index(
         hub_root
     )
+
+
+def test_index_reports_a_failed_hook_commit_until_a_commit_succeeds(hub_root):
+    (hub_root / ".git").mkdir(exist_ok=True)
+    history_commit.record_commit_result(hub_root, "git commit failed: disk full")
+    line = (
+        "History: the last automatic commit failed (git commit failed: disk full): "
+        "run mem history commit to see more."
+    )
+    assert line in index(hub_root).splitlines()
+    history_commit.record_commit_result(hub_root, None)
+    assert line not in index(hub_root).splitlines()
 
 
 UNPUSHED = (

@@ -388,6 +388,14 @@ def _push_after(
             warn(f"held back: {', '.join(held)}")
 
 
+def _record_commit_result(store: Path, failed: list[str], quiet: bool) -> None:
+    """A silent (hook) failure is kept for the next session start; any good commit drops it."""
+    if not failed:
+        history_commit.record_commit_result(store, None)
+    elif quiet:
+        history_commit.record_commit_result(store, failed[0])
+
+
 def _commit_points(
     store: Path,
     message: str | Callable[[int], str],
@@ -430,6 +438,7 @@ def _commit_points(
         history_commit.IN_PROGRESS_TEXT not in failed
     ):  # a stopped merge is not a push failure: one line only
         _push_after(store, pushed, warn, start)
+    _record_commit_result(store, failed, quiet)
     return commit, bool(failed)
 
 

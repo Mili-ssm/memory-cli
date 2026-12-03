@@ -568,10 +568,12 @@ def cmd_session_index(args: argparse.Namespace) -> int:
     started = time.monotonic()
     data = _hook_input() if args.hook else {}
     stats: dict[str, int] = {}
+    error: str | None = None
     try:
         text = _session_text(args, data, stats)
-    except Exception:
+    except Exception as exc:
         logger.debug("building the session start text failed", exc_info=True)
+        error = f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"
         text = _INDEX_RULES_CODEX if _host() == "codex" else _INDEX_RULES
         stats.clear()
     if args.hook:
@@ -592,6 +594,7 @@ def cmd_session_index(args: argparse.Namespace) -> int:
             "rules": stats.get("rules", 0),
             "rules_left": stats.get("rules_left", 0),
             "rules_chars": stats.get("rules_chars", 0),
+            **({"error": error} if error else {}),
         })
     return 0
 

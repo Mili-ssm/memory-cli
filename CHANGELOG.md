@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Parallel `mem confirm`, `mem remember` and other commands that rewrite a memory no longer lose updates (20 parallel confirms left `observed: 16`): they take a write lock in the state folder and wait up to 2 s; a busy lock exits with code 6 and a message, nothing written.
+- History commits no longer fail on a machine with no git identity: when git has no `user.name`/`user.email` for the store, `mem` commits as `mem <mem@localhost>`; a configured identity is never replaced.
+- A failed automatic (hook) history commit is no longer silent: the next session start says so in one line (`History: the last automatic commit failed (...)`) until a commit succeeds. When the session start text itself fails, the hook log record carries an `error` field.
+- `mem-capture auto` and `sweep` started with unusable hook input (malformed JSON, missing `transcript_path` or `cwd`) leave one line in `capture/log.jsonl` (`skipped`) instead of nothing.
 
 ## [0.7.0] - 2026-12-03
 

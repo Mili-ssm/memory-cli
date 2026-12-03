@@ -254,12 +254,15 @@ def test_cwd_outside_a_project_skips(world):
 @pytest.mark.parametrize("stdin", ["", "[]", "not json"])
 def test_bad_input_is_quiet(world, stdin):
     done = auto(world, stdin=stdin)
-    assert done.returncode == 0 and not done.stdout and not world.cdir.exists()
+    assert done.returncode == 0 and not done.stdout and world.calls() == []
+    (line,) = log_lines(world)  # quiet on the terminal, but one log line says the run had no input
+    assert line["trigger"] == "session-end" and line["skipped"].startswith("hook input")
 
 
 def test_a_missing_transcript_is_quiet(world):
     done = auto(world, stdin=hook(world, transcript=world.tmp / "nope.jsonl"))
-    assert done.returncode == 0 and not world.cdir.exists() and world.calls() == []
+    assert done.returncode == 0 and world.calls() == []
+    assert log_lines(world)[-1]["skipped"].startswith("hook input")
 
 
 def test_shrunk_transcript_resets_offset(world):
@@ -376,9 +379,8 @@ def test_a_missing_or_bad_cwd_ends_the_run(world, cwd):
     done = run_raw(
         world, json.dumps(data), world.project
     )  # the process's own folder is a project: it must not be used
-    assert (
-        done.returncode == 0 and not done.stdout and world.calls() == [] and not world.cdir.exists()
-    )
+    assert done.returncode == 0 and not done.stdout and world.calls() == []
+    assert log_lines(world)[-1]["skipped"].startswith("hook input")
 
 
 def test_a_path_stays_out_of_the_log_line(world):
@@ -429,8 +431,9 @@ def test_an_unexpected_error_leaves_a_log_line(world):
     assert line["failed"] and "/" not in line["failed"] and world.calls() == []
 
 
-def test_an_error_on_unusable_input_creates_nothing(world):
-    assert auto(world, stdin="[]").returncode == 0 and not world.cdir.exists()
+def test_an_error_on_unusable_input_leaves_only_a_log_line(world):
+    assert auto(world, stdin="[]").returncode == 0
+    assert [p.name for p in world.cdir.iterdir()] == ["log.jsonl"] and len(log_lines(world)) == 1
 
 
 def test_a_success_clears_an_earlier_failure(world):

@@ -779,13 +779,28 @@ def window_failure(res: dict, code: int) -> str | None:
     return None
 
 
+def log_unusable_hook(trigger: str, reason: str) -> None:
+    """One log line for a hook run that had no usable input, so the run is not invisible. Never raises."""
+    with contextlib.suppress(OSError, ValueError):
+        append_log(
+            cs.capture_dir(data_dir()),
+            {
+                "t": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                "trigger": trigger,
+                "skipped": reason,
+            },
+        )
+
+
 def auto(trigger: str, claude: str | None) -> None:
     """What a hook starts: read the hook JSON, then `auto_run`. Never raises and never prints."""
     if os.environ.get(cs.OPTION) != "true":
         return
     given = hook_input()
-    if given is not None:
-        auto_run(trigger, given[0], given[1], claude)
+    if given is None:
+        log_unusable_hook(trigger, "hook input: no JSON with a readable transcript_path and cwd")
+        return
+    auto_run(trigger, given[0], given[1], claude)
 
 
 def start_corroboration(claude: str | None) -> None:
@@ -1295,9 +1310,15 @@ def _sweep_found(store: Path, now: float, setup: tuple, claude: str | None) -> N
 def _sweep(claude: str | None) -> None:
     if os.environ.get(cs.OPTION) != "true":
         return
-    hook = json.load(sys.stdin)
+    try:
+        hook = json.load(sys.stdin)
+    except ValueError:
+        hook = {}
     transcript = _swept_transcript(hook)
     if transcript is None:
+        log_unusable_hook(
+            "sweep-input", "hook input: no JSON with a transcript_path in an existing folder"
+        )
         return
     store, now = data_dir(), time.time()
     setup = _sweep_start(store, transcript, hook, now)

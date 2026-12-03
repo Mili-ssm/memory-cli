@@ -143,6 +143,8 @@ def test_bad_input_is_quiet(world, mod, monkeypatch, stdin, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     mod.sweep(str(world.fake))
     assert swept(world) == [] and capsys.readouterr() == ("", "")
+    (line,) = log_lines(world)  # quiet on the terminal, but one log line says the run had no input
+    assert line["trigger"] == "sweep-input" and line["skipped"].startswith("hook input")
 
 
 def test_the_first_cwd_is_found_without_reading_the_whole_file(world, mod):

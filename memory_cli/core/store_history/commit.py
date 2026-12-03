@@ -137,6 +137,30 @@ def held_back(store: Path) -> list[str]:
     return [ln for ln in text.split("\n") if ln]
 
 
+FAILED_NAME = "mem-commit-failed"
+
+
+def commit_failure(store: Path) -> str | None:
+    """The reason the last hook-mode commit failed; None when it did not, or no repository."""
+    try:
+        text = (Path(store) / ".git" / FAILED_NAME).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return " ".join(text.split())[:200] or "unknown"
+
+
+def record_commit_result(store: Path, failure: str | None) -> None:
+    """Keep the reason of a failed commit for the session start; a successful commit drops it. Never raises."""
+    path = Path(store) / ".git" / FAILED_NAME
+    try:
+        if failure is None:
+            path.unlink(missing_ok=True)
+        else:
+            safe_io.replace_file(path, failure.encode("utf-8"))
+    except OSError:
+        logger.debug("recording the commit result failed", exc_info=True)
+
+
 def _replace_held(path: Path, held: list[str]) -> None:
     if not held:
         path.unlink(missing_ok=True)
@@ -237,7 +261,7 @@ def _commit_staged(store: Path, message: str | Callable[[int], str]) -> str | No
         raise GitError("git diff failed: " + (staged.stderr.strip() or f"exit {staged.returncode}"))
     if callable(message):
         message = message(len(git_run._git(store, "diff", "--cached", "--name-only").splitlines()))
-    git_run._git(store, "commit", "-q", "-m", message)
+    git_run._git_commit(store, message)
     return git_run._git(store, "rev-parse", "--short", "HEAD").strip()
 
 
