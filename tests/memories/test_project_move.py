@@ -125,6 +125,15 @@ def test_the_settings_merge_is_reported_with_kept_added_and_dropped_keys(sides):
     assert merge.dropped == {"lifetimes": ({"forget_after": 7}, {"forget_after": 30})}
 
 
+def test_an_unreadable_local_settings_file_stays_and_is_reported_as_left_behind(sides):
+    local, folder = sides
+    put(local, "mem-project.yaml", "lifetimes: [unclosed\n")
+    put(folder, "mem-project.yaml", "lifetimes: {forget_after: 30}\n")
+    report = project_move.into_store(local, folder)
+    assert report.left == ["mem-project.yaml"]
+    assert (local / "mem-project.yaml").is_file()
+
+
 def test_a_failure_part_way_loses_nothing_and_a_second_run_finishes(sides, monkeypatch):
     local, folder = sides
     for name in ("a.md", "b.md", "c.md"):

@@ -167,8 +167,9 @@ path changes and the git remote does not. The **link** is a `link:` mapping in `
 | `mem projects unlink --drop SLUG` | deletes the store folder of a link that is marked unlinked |
 | `mem projects list` | one line per project: name, live memories, path, `linked <slug>` or `unlinked <date>`, remotes; the projects the store links that have no folder on this machine; `leftovers: N files in .memory/` for a linked project; a remote two live links claim |
 
-Flags: `--name` sets the slug (default: `<owner>-<repo>` of the first remote, else the folder name, lower case, `[a-z0-9-]`, at most
-60 characters; a taken slug gets `-2`, `-3`), `--alias` adds a name `--project` accepts (repeatable, case ignored), `--add-remote`
+Flags: `--name` sets the slug when the link is created (default: `<owner>-<repo>` of the first remote, else the folder name, lower
+case, `[a-z0-9-]`, at most 60 characters; a taken slug gets `-2`, `-3`); on a project that is already linked it changes only the
+stored display name, never the slug. `--alias` adds a name `--project` accepts (repeatable, case ignored), `--add-remote`
 links one more git remote besides the repository's own (repeatable).
 
 `link` moves each file of `.memory/` with a copy that is verified before the source goes, so an interrupted run leaves every file
@@ -186,8 +187,13 @@ already holds a file of the same name:
 exist or is not writable; a capture or curation run holds the store; `.memory/` holds a symlink, a special file or any file the
 repository tracks (untrack it first; git unable to say also refuses); the store's link files cannot be read (a damaged one could
 hide an unlinked mark); git cannot report the remotes; `--add-remote` is not a URL with a host and path; or the store's clone does
-not yet route `projects/*/*.md` to the merge driver (run `mem history sync`). `unlink` copies back by the same rules and keeps the
-store's folder; with the same refusals for the sandbox, the store and a running run.
+not yet route `projects/*/*.md` to the merge driver (run `mem history sync`). `unlink` copies back with the same rules for files
+(identical skipped, a differing memory stored as `-2`, another differing file left in the store's version and listed as left behind)
+except `mem-project.yaml`: it is never merged, it is written to `.memory/` only when none exists there (the store's settings
+without `link:`), and an existing local one is left as it is. It keeps the store's folder and has the same refusals for the
+sandbox, the store and a running run. Both commands end with a summary line, `moved N, identical N, renamed N, left behind N` for
+`link` and `copied back N, identical N, renamed N, left behind N` for `unlink`; a `mem-project.yaml` that cannot be read as YAML
+is counted as left behind and stays in `.memory/`.
 
 ### Identity
 
@@ -201,7 +207,7 @@ A project is the store folder its **slug** names. `mem` finds it in this order, 
 
 A remote is reduced to `host/path` in lower case, with no scheme, user, password, token, port, `.git` or trailing slash:
 `git@GitHub.com:Owner/Repo.git` and `https://token@github.com/owner/repo` are both `github.com/owner/repo`. A remote that does not
-reduce to a dotted host and plain path segments (a local path, `file://`) is ignored. The folder name never identifies a project on
+reduce to a dotted host (or `localhost`) and plain path segments (a local path, `file://`) is ignored. The folder name never identifies a project on
 its own. Nothing inside the repository can declare a link: a repository's `mem-project.yaml` never carries one.
 
 ### Automatic linking
@@ -224,7 +230,12 @@ The first `mem remember` in a project links it when all of these hold; any doubt
 8. The link itself succeeds (the same refusals as `mem projects link`).
 
 It prints `mem: linked this project to the store as <slug> (its remote matches link-remotes); undo with mem projects unlink` on
-stderr, after the lines `link` prints about files left behind or renamed. A refused automatic link writes in `.memory/` as before.
+stderr; the summary and the other lines of `link` are not printed. Condition 7 means the link always goes into a new store folder,
+so no memory is renamed, merged or left behind. A refused automatic link writes in `.memory/` as before.
+
+> ⚠️ A repository whose every remote matches `link-remotes` is linked even if it holds work data, for example a fork of a work
+> repository under your own account with no upstream remote. Exclude such repositories with a `!` line, and undo a link with
+> `mem projects unlink`.
 
 ### What is read where
 

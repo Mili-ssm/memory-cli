@@ -138,10 +138,12 @@ def _mapping(path: Path) -> dict | None:
 
 def _merge_project_file(source: Path, target: Path, report: MoveReport, rel: str) -> bool:
     """Merge the repository's `mem-project.yaml` into the store's: the store's keys stay, the source adds those
-    the store lacks, never `link:`. False when a file cannot be read as a mapping (the caller keeps both)."""
+    the store lacks, never `link:`. False when a file cannot be read as a mapping: both stay and the source is
+    reported as left behind."""
     new = _mapping(source)
     old = _mapping(target) if target.exists() else {}
     if new is None or old is None:
+        report.left.append(rel)
         return False
     new = {k: v for k, v in new.items() if k != _LINK_KEY}
     merged = {**old, **{k: v for k, v in new.items() if k not in old}}
