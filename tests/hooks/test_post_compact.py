@@ -232,8 +232,10 @@ def test_the_limit_counts_the_stdin_wait(tmp_path, capsys, monkeypatch):
         assert not capsys.readouterr().out
     finally:
         release.set()
-        os.close(read_end)
+        # write end first: EOF ends the reader thread's `os.read`; on Windows, closing the read end while that read
+        # is pending blocks on the descriptor's lock and hangs the test
         os.close(write_end)
+        os.close(read_end)
 
 
 @pytest.mark.parametrize("complete", [True, False])
