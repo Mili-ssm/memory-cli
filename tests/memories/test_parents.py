@@ -241,7 +241,9 @@ def test_memory_of_another_user_is_skipped(home, env, monkeypatch):
     assert parents.find_parents(inner, env) == parents.Parents((), ())
 
 
-@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX owner ids; Windows trusts the profile ACL")
+@pytest.mark.skipif(
+    not hasattr(os, "getuid"), reason="POSIX owner ids; Windows trusts the profile ACL"
+)
 def test_memory_of_another_uid_is_skipped_by_the_real_owner_check(home, env, monkeypatch):
     memory(repo(home / "outer"))
     inner = repo(home / "outer" / "inner")
