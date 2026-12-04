@@ -115,7 +115,9 @@ def mem_env(store: Path) -> dict[str, str]:
         if k not in {"MEM_STORE", "MEM_PROJECT"} and not k.startswith("CLAUDE_PLUGIN_OPTION_")
     }
     env["PATH"] = os.pathsep.join(
-        p for p in env.get("PATH", "").split(os.pathsep) if "/plugins/cache/" not in p
+        p
+        for p in env.get("PATH", "").split(os.pathsep)
+        if "/plugins/cache/" not in p.replace("\\", "/")
     )
     env["MEM_STORE"] = str(store)
     return env
@@ -135,7 +137,11 @@ def file_cmd(claude: str, prompt: str, work: Path, settings: Path, max_budget: f
             effort="medium",
             settings=settings,
             tools=("Read", "Write", "Edit"),
-            allowed=(f"Read(/{work}/**)", f"Write(/{work}/**)", f"Edit(/{work}/**)"),
+            allowed=(
+                f"Read({headless.permission_path(work)}/**)",
+                f"Write({headless.permission_path(work)}/**)",
+                f"Edit({headless.permission_path(work)}/**)",
+            ),
             max_budget=max_budget,
         )
     )

@@ -101,7 +101,11 @@ def session_spec(
         settings=settings,
         effort="medium",
         # `//` is an absolute path
-        allowed=(f"Read(/{work}/**)", f"Write(/{work}/**)", f"Edit(/{work}/**)"),
+        allowed=(
+            f"Read({headless.permission_path(work)}/**)",
+            f"Write({headless.permission_path(work)}/**)",
+            f"Edit({headless.permission_path(work)}/**)",
+        ),
         disallowed=("Bash", "WebSearch", "WebFetch"),
         max_budget=max_budget,
     )
@@ -486,9 +490,10 @@ def _check_tools(tmp: Path) -> None:
         not any(t.startswith("Bash") for t in allowed)
         and "Bash" in cmd[cmd.index("--disallowedTools") + 1 :]
     )
-    assert all(t.startswith(("Read(", "Write(", "Edit(")) and f"{tmp}/w" in t for t in allowed), (
-        allowed
-    )
+    assert all(
+        t.startswith(("Read(", "Write(", "Edit(")) and f"{headless.permission_path(tmp)}/w" in t
+        for t in allowed
+    ), allowed
 
 
 def self_check() -> int:

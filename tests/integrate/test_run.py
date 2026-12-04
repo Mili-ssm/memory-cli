@@ -16,7 +16,7 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     world,
 )
 from memory_cli import mem
-from memory_cli.core import auto_state, jobs, mem_child
+from memory_cli.core import auto_state, headless, jobs, mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
 
@@ -53,7 +53,7 @@ def test_every_session_argv_allows_read_of_the_work_folder(world):
     for c in sessions:
         (allowed,) = c["allowed_tools"]
         assert allowed.startswith("Read(//") and allowed.endswith("/work/0/**)")
-        assert str(world.folder) in allowed
+        assert headless.permission_path(world.folder) in allowed
 
 
 def test_session_has_no_write_or_shell_tools(world):

@@ -97,6 +97,16 @@ def _prompt_on_stdin(cmd: list[str]) -> tuple[list[str], str | None]:
     return [*cmd[:at], *cmd[at + 1 :]], cmd[at]
 
 
+def permission_path(path: str | Path) -> str:
+    """`path` (absolute) as Claude Code matches it in a `Read(...)`, `Write(...)` or `Edit(...)` rule: `//` and the path
+    in POSIX form, and on Windows `//c/Users/...` (the drive letter lowercase, as Claude Code's own normalization
+    writes it). A rule with one `/` is relative to the project, not absolute."""
+    text = str(path)
+    if len(text) > 1 and text[1] == ":":
+        text = "/" + text[0].lower() + text[2:]
+    return "/" + text.replace("\\", "/")
+
+
 def run_raw(
     cmd: list[str],
     *,

@@ -132,12 +132,12 @@ def _allowed_tools(work: Path, read_roots: Sequence[Path]) -> list[str]:
     return [
         *(f"Bash(mem {sub}*)" for sub in MEM_ALLOWED),
         *(
-            f"{tool}(/{root}/**)"
+            f"{tool}({headless.permission_path(root)}/**)"
             for root in (*read_roots, *([SKILL.parent] if SKILL else []))
             for tool in ("Read", "Grep", "Glob")
         ),
-        f"Write(/{work}/**)",
-        f"Edit(/{work}/**)",
+        f"Write({headless.permission_path(work)}/**)",
+        f"Edit({headless.permission_path(work)}/**)",
     ]
 
 

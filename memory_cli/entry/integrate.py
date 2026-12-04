@@ -120,7 +120,7 @@ def session_spec(
         settings=settings,
         effort="medium",
         tools=("Read",),
-        allowed=(f"Read(/{work}/**)",),
+        allowed=(f"Read({headless.permission_path(work)}/**)",),
         disallowed=("Bash", "WebSearch", "WebFetch"),
         max_budget=max_budget,
     )

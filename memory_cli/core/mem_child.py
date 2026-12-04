@@ -54,7 +54,9 @@ def session_env(store: Path) -> dict:
         and not k.startswith("CLAUDE_PLUGIN_OPTION_")
     }
     env["PATH"] = os.pathsep.join(
-        p for p in env.get("PATH", "").split(os.pathsep) if "/plugins/cache/" not in p
+        p
+        for p in env.get("PATH", "").split(os.pathsep)
+        if "/plugins/cache/" not in p.replace("\\", "/")
     )
     env["MEM_STORE"] = str(store)
     return env

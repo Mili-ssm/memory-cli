@@ -30,10 +30,9 @@ def _check_parsers() -> None:
     assert run.attach_lines(answer) == [("knowledge/a/b.md", "s:x#part-one")], run.attach_lines(
         answer
     )
-    assert (
-        "/plugins/cache/" not in mem_child.session_env(Path("/x"))["PATH"]
-        and mem_child.session_env(Path("/x"))["MEM_STORE"] == "/x"
-    )
+    assert "/plugins/cache/" not in mem_child.session_env(Path("/x"))[
+        "PATH"
+    ] and mem_child.session_env(Path("/x"))["MEM_STORE"] == str(Path("/x"))
     rows = [
         {
             **topics.new_row("t"),

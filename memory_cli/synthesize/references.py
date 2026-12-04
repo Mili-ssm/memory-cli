@@ -91,7 +91,10 @@ def session_cmd(
             settings=options["settings"],
             tools=("Read",),
             # --tools says which tools exist; a headless session still needs the permission to call them
-            allowed=(f"Read(/{work}/**)", f"Read(/{store}/**)"),
+            allowed=(
+                f"Read({headless.permission_path(work)}/**)",
+                f"Read({headless.permission_path(store)}/**)",
+            ),
             max_budget=options["max_budget"],
         )
     )

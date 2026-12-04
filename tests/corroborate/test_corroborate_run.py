@@ -733,7 +733,10 @@ def test_the_status_keeps_a_fixed_reason_and_the_detail_stays_in_the_run_log(w):
     cdir = data / "corroborate"
     failure = jobs.read_json(cdir / "status.json")["failure"]
     assert failure["reason"] == "registry unreadable"
-    assert "quokka" not in (cdir / "status.json").read_text().replace(failure["log"], "")
+    escaped_log = json.dumps(failure["log"])[
+        1:-1
+    ]  # the file holds the path JSON-escaped: backslashes doubled
+    assert "quokka" not in (cdir / "status.json").read_text().replace(escaped_log, "")
     assert "quokka" not in (cdir / "log.jsonl").read_text()
     assert "quokka" in (Path(failure["log"]) / "log.txt").read_text()
 

@@ -13,10 +13,16 @@ if TYPE_CHECKING:
     import pytest
 
 
+# `MEM_UNSUPPORTED_OS_OK` lets the engine start on native Windows while the port is unfinished
+# (`memory_cli/__init__.py`). `SYSTEMROOT` is what Python needs there to load its socket module (WinError 10106
+# otherwise) and `USERPROFILE` is where `Path.home()` looks (the autouse fixture points it at the test home).
+_CHILD_BASICS = ("MEM_UNSUPPORTED_OS_OK", "SYSTEMROOT", "USERPROFILE")
+
+
 def os_gate() -> dict[str, str]:
-    """The variable that lets the engine start on native Windows while the port is unfinished (`memory_cli/__init__.py`).
-    A child whose environment a test builds from scratch needs it, or the child stops at the gate."""
-    return {k: v for k, v in os.environ.items() if k == "MEM_UNSUPPORTED_OS_OK"}
+    """The variables a child needs when a test builds its environment from scratch: the import gate, and on
+    Windows the system and home variables Python itself requires. Nothing else leaks in."""
+    return {k: v for k, v in os.environ.items() if k in _CHILD_BASICS}
 
 
 def set_home(monkeypatch: pytest.MonkeyPatch, home: str | Path | None) -> None:

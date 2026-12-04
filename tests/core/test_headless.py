@@ -235,3 +235,17 @@ def test_a_cmd_launcher_gets_the_prompt_on_standard_input_not_as_an_argument(
 def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
     cmd = headless.command(Session("/bin/claude", "p\nq", "m", Path("s")))
     assert headless._prompt_on_stdin(cmd) == (cmd, None)
+
+
+@pytest.mark.parametrize(
+    ("path", "rule_path"),
+    [
+        ("/home/u/work", "//home/u/work"),
+        ("C:\\Users\\u\\Temp\\work", "//c/Users/u/Temp/work"),
+        ("D:/a/b", "//d/a/b"),
+    ],
+)
+def test_permission_path_is_the_absolute_form_claude_code_matches(
+    path: str, rule_path: str
+) -> None:
+    assert headless.permission_path(path) == rule_path
