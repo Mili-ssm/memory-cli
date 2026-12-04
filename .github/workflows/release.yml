@@ -178,6 +178,8 @@ jobs:
 
           # A new terminal: only the bin folder from `uv tool dir --bin` is added to PATH.
           $env:PATH = "$bin;$env:PATH"
+          $found = (Get-Command mem -CommandType Application).Source
+          if ($found -ne "$bin\mem.exe") { throw "mem resolves to $found, not the uv launcher $bin\mem.exe" }
           $store = "$sandbox\store"
           Get-Command mem | Out-Null
           Invoke-Native mem init $store
@@ -202,6 +204,8 @@ jobs:
           Write-Host "uv refusal message:"; Get-Content refusal.txt
           if (-not (Select-String -Path refusal.txt -Pattern "already exists" -Quiet)) { throw "refused for another reason" }
           if (-not (Select-String -Path "$bin\mem.exe" -Pattern "agent-memory launcher" -Quiet)) { throw "launcher was replaced" }
+          # The refusal above left a non-zero $LASTEXITCODE on purpose; the runner's pwsh wrapper would end the step with it.
+          exit 0
 
   publish-testpypi:
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
