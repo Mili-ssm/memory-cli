@@ -18,16 +18,17 @@ if TYPE_CHECKING:
 
     from memory_cli.memories.model import Memory
 
+UNMARKED = (
+    "A lesson without a mark was confirmed by the user; a mark tells how widely another one held."
+)
 HEADER = (
     "memory: lessons learned in earlier sessions. Apply them with judgment: follow one unless you have a reason "
-    "not to, and mention a skipped one only when it matters to the user. "
-    "A lesson without a mark was confirmed by the user; a mark tells how widely another one held."
+    f"not to, and mention a skipped one only when it matters to the user. {UNMARKED}"
 )
 RULES_LIMIT = 3200
 INDEX_LIMIT = 1600
 # characters of topic headings printed; a heading is at most digest.HEADING_LIMIT
 HEADINGS_LIMIT = 800
-TOPICS_NAMED = 4
 ONE_SIGHTING = 1
 PROJECT_FIRST = 3
 # a project lesson loads once this many sessions held it, unless the owner confirmed it
@@ -69,25 +70,14 @@ def _rank(m: Memory) -> tuple:
     )
 
 
-def standing_words(m: Memory) -> str:
-    if m.from_repository:
-        return "(from repository)"
-    if m.owner_confirmed:
-        return "(the user vouched for it)"
-    n, unit = (
-        (len(sightings.projects(m)), "project")
-        if m.scope == "global"
-        else (len(sightings.sessions(m)), "session")
-    )
-    return f"(held in {n} {unit}{'' if n == 1 else 's'})"
-
-
-# a trailing hedge the lesson text may carry; it contradicts a mark that reports more than one sighting
-_STALE_TAIL = re.compile(r"[;,]?\s*(?:this is provisional|provisional|seen once)\.?$")
-
-
 def _sightings_count(m: Memory) -> int:
     return len(sightings.projects(m) if m.scope == "global" else sightings.sessions(m))
+
+
+# a separate trailing hedge clause, after a semicolon or a comma, that contradicts a mark of several sightings
+_STALE_TAIL = re.compile(
+    r"\s*[;,]\s*(?:this is provisional(?: and seen once)?|provisional|seen once)\s*\.?\s*$"
+)
 
 
 def mark_of(m: Memory) -> str:
@@ -96,22 +86,26 @@ def mark_of(m: Memory) -> str:
         return "(from repository)"
     if m.owner_confirmed:
         return ""
-    words = standing_words(m)[1:-1]
+    n = _sightings_count(m)
+    unit = "project" if m.scope == "global" else "session"
+    words = f"held in {n} {unit}{'' if n == 1 else 's'}"
     if m.last_observed:
         words += f", last {m.last_observed.isoformat()}"
     return f"({words})"
 
 
-def _text_for(text: str, m: Memory) -> str:
-    """The lesson text; a trailing "seen once" or "provisional" clause goes when the mark reports several sightings."""
+def shown_text(text: str, m: Memory) -> str:
+    """The lesson text; a trailing `; seen once` or `; provisional` clause goes when the mark reports several sightings."""
     if m.owner_confirmed or m.from_repository or _sightings_count(m) <= ONE_SIGHTING:
         return text
-    cut = _STALE_TAIL.sub("", text.rstrip()).rstrip()
-    return f"{cut}." if cut != text.rstrip() and cut else text
+    cut = _STALE_TAIL.sub("", text)
+    if cut == text or not cut.strip():
+        return text
+    return cut.rstrip(" .") + "."
 
 
 def _entry(text: str, m: Memory) -> str:
-    return " ".join(x for x in (f"- {_text_for(text, m)}", mark_of(m)) if x)
+    return " ".join(x for x in (f"- {shown_text(text, m)}", mark_of(m)) if x)
 
 
 def line(m: Memory) -> str:
@@ -274,53 +268,54 @@ def not_fitted(choice: Choice) -> list[tuple[Memory, str]]:
     return [(m, why) for m, why in choice.left if why in {OVER, INDEX}]
 
 
+def _more_text(names: Sequence[tuple[str, int]], entries: Sequence[str]) -> str:
+    """The one line both paths print: `More lessons (mem rules --more <topic>): topic N, ...`. `entries` are the printed
+    forms of `names`; the topics that do not fit the index limit are summed as `and N more in M topics`."""
+    top = "More lessons (mem rules --more <topic>):"
+    for kept in range(len(entries), 0, -1):
+        rest = names[kept:]
+        tail = (
+            f", and {sum(n for _, n in rest)} more in {len(rest)} topic{'' if len(rest) == 1 else 's'}"
+            if rest
+            else ""
+        )
+        text = f"{top} {', '.join(entries[:kept])}{tail}"
+        if len(text) <= INDEX_LIMIT:
+            return text
+    return f"{top} {entries[0]}"  # one topic always prints, even past the limit
+
+
+def _left_counts(left: Sequence[tuple[Memory, str]]) -> list[tuple[str, int]]:
+    counts = dict(topic_counts(Choice(left=list(left))))
+    if other := sum(1 for m, _ in left if not m.topic):
+        counts["other"] = other
+    return sorted(counts.items(), key=lambda t: (-t[1], t[0]))
+
+
 def more_line(choice: Choice) -> str | None:
+    """The one line for the lessons that did not fit, without headings; the path of a store with no fresh digest."""
     left = not_fitted(choice)
-    total = len(left)
-    if not total:
+    if not left:
         return None
-    noun = "lesson" if total == 1 else "lessons"
-    topics = topic_counts(Choice(left=left))
-    if not topics:
-        return f"{total} more {noun}: mem rules --more"
-    named = topics[:TOPICS_NAMED]
-    while True:
-        other = total - sum(n for _, n in named)
-        parts = [f"{t} {n}" for t, n in named] + ([f"other {other}"] if other else [])
-        text = f"{total} more {noun} by topic: {', '.join(parts)} (mem rules --more <topic>, when a topic fits your task)"
-        if len(text) <= INDEX_LIMIT or not named:
-            break
-        named = named[:-1]
-    return text if named else f"{total} more {noun}: mem rules --more"
+    names = _left_counts(left)
+    return _more_text(names, [f"{t} {n}" for t, n in names])
 
 
 def index_lines(
     choice: Choice, *, digest: dict | None = None, topics: dict | None = None
 ) -> list[str]:
-    """The lines after the block for the lessons that did not fit: a line per topic when a fresh heading names one, else `more_line`."""
+    """The line after the block for the lessons that did not fit, with a fresh heading after each topic not shown
+    above; `more_line` when no heading is fresh."""
     left = not_fitted(choice)
     if left and digest and topics:
-        counts = dict(topic_counts(Choice(left=left)))
-        if other := sum(1 for m, _ in left if not m.topic):
-            counts["other"] = other
-        heads = {t: fingerprints.heading(digest, t, topics[t]) for t in counts if t in topics}
+        names = _left_counts(left)
+        heads = {t: fingerprints.heading(digest, t, topics[t]) for t, _ in names if t in topics}
         if any(h is not None for h in heads.values()):
             shown = {m.topic or "other" for m in choice.loaded}
-            names = sorted(counts.items(), key=lambda t: (-t[1], t[0]))
             entries = [
                 f"{t} {n} ({heads[t]})" if heads.get(t) and t not in shown else f"{t} {n}"
                 for t, n in names
             ]
-            top = "More lessons (mem rules --more <topic>):"
-            for kept in range(len(entries), 0, -1):
-                rest = names[kept:]
-                tail = (
-                    f", and {sum(n for _, n in rest)} more in {len(rest)} topic{'' if len(rest) == 1 else 's'}"
-                    if rest
-                    else ""
-                )
-                text = f"{top} {', '.join(entries[:kept])}{tail}"
-                if len(text) <= INDEX_LIMIT:
-                    return [text]
+            return [_more_text(names, entries)]
     more = more_line(choice)
     return [more] if more else []

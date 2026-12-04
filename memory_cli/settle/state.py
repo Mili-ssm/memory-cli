@@ -4,7 +4,6 @@ session start swallows its errors, because it must never fail what it rides on."
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import logging
 import subprocess
@@ -15,6 +14,7 @@ from memory_cli.core import jobs, resources
 from memory_cli.settle import verdicts as settle_verdicts
 
 if TYPE_CHECKING:
+    import datetime
     from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
@@ -49,24 +49,22 @@ def failure_line(data: Path | None, store: Path | None, now: float) -> str | Non
 
 
 _WORDS = {"merge": "merged", "supersede": "superseded"}  # the settlings that changed a record
-NOTICE_DAYS = 7
 
 
-def settled_line(folder: Path | None, today: datetime.date) -> str | None:
-    """One line while recent settlings that changed a record, not acknowledged and not undone, exist. Reads only: it
-    never creates the state file, so a store that never settled stays untouched. Settlings that left the records as
-    they were (kept distinct, left) stay in `mem settle log`."""
+def settled_line(folder: Path | None) -> str | None:
+    """One line while settlings that changed a record, not acknowledged and not undone, exist: until `mem settle ack`,
+    however old, because it is the only notice of an automatic merge. Reads only: it never creates the state file, so a
+    store that never settled stays untouched. Settlings that left the records as they were (kept distinct, left) stay
+    in `mem settle log`."""
     if folder is None or not (folder / settle_verdicts.LOG_NAME).is_file():
         return None
     acked = jobs.read_json(folder / settle_verdicts.STATE_NAME).get("acked", 0)
-    oldest = (today - datetime.timedelta(days=NOTICE_DAYS - 1)).isoformat()
     fresh = [
         s
         for s in settle_verdicts.settlings(folder)
         if s["seq"] > (acked if isinstance(acked, int) else 0)
         and not s["undone"]
         and s.get("decision") in _WORDS
-        and str(s.get("date", "")) >= oldest
     ]
     if not fresh:
         return None

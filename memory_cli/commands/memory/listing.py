@@ -361,8 +361,8 @@ def _rules_unready_sentence(choice: rules.Choice, stuck: int) -> str:
 
 def _rules_more_line(m: records.Memory, why: str) -> str:
     """One row of `mem rules --more`: a lesson that was left out, and why."""
-    claim = _preview(m.claim)
-    return f"m:{m.handle}\t{m.scope}\t{why}\t{rules.standing_words(m)}\t{m.topic or '-'}\t{claim}\t{records.mark_words(m) or '-'}"
+    claim = _preview(rules.shown_text(m.claim, m))
+    return f"m:{m.handle}\t{m.scope}\t{why}\t{rules.mark_of(m)}\t{m.topic or '-'}\t{claim}\t{records.mark_words(m) or '-'}"
 
 
 def _rules_more(more: str | bool, choice: rules.Choice, unready: str) -> int:
@@ -374,6 +374,8 @@ def _rules_more(more: str | bool, choice: rules.Choice, unready: str) -> int:
         if topic is None or (m.topic or "other") == topic or (topic == "other" and not m.topic)
     ]
     order = [t for t, _ in rules.topic_counts(choice)] + [None]
+    if shown:
+        print(rules.UNMARKED)
     for group in order:
         for m, why in (x for x in shown if x[0].topic == group):
             print(_rules_more_line(m, why))

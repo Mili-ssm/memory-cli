@@ -1,9 +1,8 @@
 """Golden `mem session-index` output on a fixture store, with the failure and settled lines of the background jobs.
 
 Pinned at plan base (A14, Task 3) before the capture, settle, digest and session modules moved: the expected text is a
-literal and stays unchanged across the moves."""
+literal; only the settled date is a fixed placeholder."""
 
-import datetime
 import json
 from pathlib import Path
 
@@ -12,7 +11,7 @@ from memory_cli import mem
 from memory_cli.settle import state as settle_state
 from memory_cli.settle import verdicts as settle_verdicts
 
-DAY = datetime.date.today().isoformat()  # inside the notice window
+DAY = "2026-11-20"  # an old merge still shows: the notice stays until `mem settle ack`
 FAILED_AT = 1_700_049_600  # 2023-11-15 12:00 UTC; the test runs in UTC (`utc_zone`): the line shows the local date
 
 EXPECTED = (

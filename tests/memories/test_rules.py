@@ -2,6 +2,7 @@ import dataclasses
 import datetime
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import TypedDict, Unpack
@@ -77,6 +78,14 @@ def _write_args(claim, options):
 def write(claim, **options: Unpack[WriteOptions]):
     """A transcript lesson; each session is seen in its own project, so a global one holds in two projects."""
     assert mem.main(_write_args(claim, options)) == 0
+    for path in Path(os.environ["MEM_MEMORIES"]).glob(
+        "*.md"
+    ):  # `remember` leaves no date last seen
+        text = path.read_text(encoding="utf-8")
+        if "last_observed:" not in text:
+            path.write_text(
+                text.replace("---\n", f"---\nlast_observed: '{TODAY}'\n", 1), encoding="utf-8"
+            )
     for m in records.load_memories(records.Path(os.environ["MEM_MEMORIES"]), "global"):
         if m.triage == "pending" and not options.get(
             "pending"
@@ -262,7 +271,16 @@ def test_only_a_lesson_not_vouched_for_is_marked_and_the_mark_carries_the_date_l
         ("Check it; seen once.", "- Check it. (held in 2 projects)"),
         ("Check it; this is provisional.", "- Check it. (held in 2 projects)"),
         ("Check it, provisional.", "- Check it. (held in 2 projects)"),
-        ("Check it provisional.", "- Check it. (held in 2 projects)"),
+        ("Check it; this is provisional and seen once.", "- Check it. (held in 2 projects)"),
+        ("Check it; seen once", "- Check it. (held in 2 projects)"),
+        ("Do X. provisional", "- Do X. provisional (held in 2 projects)"),
+        ("Keep X and provisional", "- Keep X and provisional (held in 2 projects)"),
+        (
+            "Treat the ruling as provisional.",
+            "- Treat the ruling as provisional. (held in 2 projects)",
+        ),
+        ("Run it unseen once", "- Run it unseen once (held in 2 projects)"),
+        ("Check it provisional.", "- Check it provisional. (held in 2 projects)"),
         (
             "Seen once on a Tuesday, check it.",
             "- Seen once on a Tuesday, check it. (held in 2 projects)",
@@ -360,10 +378,7 @@ def test_the_line_after_the_rules_counts_only_what_did_not_fit():
     over = dataclasses.replace(base, handle="o", topic="shell")
     assert rules.more_line(rules.Choice(left=[(waiting, rules.PENDING)])) is None
     text = rules.more_line(rules.Choice(left=[(waiting, rules.PENDING), (over, rules.OVER)]))
-    assert (
-        text
-        == "1 more lesson by topic: shell 1 (mem rules --more <topic>, when a topic fits your task)"
-    )
+    assert text == "More lessons (mem rules --more <topic>): shell 1"
     assert "waiting" not in text
 
 
@@ -447,25 +462,23 @@ def test_more_line_names_topics_by_frequency_and_fits():
     choice = _left(topics)
     assert (
         rules.more_line(choice)
-        == "7 more lessons by topic: testing 3, process 2, shell 1, other 1 (mem rules --more <topic>, when a topic fits your task)"
+        == "More lessons (mem rules --more <topic>): testing 3, process 2, other 1, shell 1"
     )
     five = _left(["a"] * 5 + ["b"] * 4 + ["c"] * 3 + ["d"] * 2 + ["e"])
     assert (
-        rules.more_line(five)
-        == "15 more lessons by topic: a 5, b 4, c 3, d 2, other 1 (mem rules --more <topic>, when a topic fits your task)"
+        rules.more_line(five) == "More lessons (mem rules --more <topic>): a 5, b 4, c 3, d 2, e 1"
     )
-    long = _left([f"{c}" * 24 for c in "abcdefg" for _ in range(2)])
-    text = rules.more_line(long)
+    many = _left([f"topic{i:03}" + "x" * 20 for i in range(100) for _ in range(2)])
+    text = rules.more_line(many)
     assert text is not None
-    assert len(text) <= rules.INDEX_LIMIT and "other" in text
+    assert len(text) <= rules.INDEX_LIMIT and re.search(r", and \d+ more in \d+ topics$", text)
 
 
-def test_more_line_singular_and_without_topics():
-    assert rules.more_line(_left([None])) == "1 more lesson: mem rules --more"
-    assert rules.more_line(_left([None, None])) == "2 more lessons: mem rules --more"
-    singular = rules.more_line(_left(["testing"]))
-    assert singular is not None
-    assert singular.startswith("1 more lesson by topic: testing 1")
+def test_more_line_prints_one_form_with_or_without_topics():
+    assert rules.more_line(_left([None])) == "More lessons (mem rules --more <topic>): other 1"
+    assert (
+        rules.more_line(_left(["testing"])) == "More lessons (mem rules --more <topic>): testing 1"
+    )
 
 
 def test_nothing_qualifies_gives_an_empty_block_and_no_line():
@@ -480,16 +493,17 @@ def test_more_with_a_topic_prints_only_that_group(project, gfolder, capsys):
     capsys.readouterr()
     assert mem.main(["rules", "--more", "testing"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == THREE_LINES and all(
-        x.split("\t")[2] == "over the limit" and x.split("\t")[4] == "testing" for x in out[:2]
+    assert out[0] == rules.UNMARKED
+    assert len(out) == THREE_LINES + 1 and all(
+        x.split("\t")[2] == "over the limit" and x.split("\t")[4] == "testing" for x in out[1:3]
     )
-    assert out[2] == "mem show m:<handle> prints a whole lesson."
+    assert out[3] == "mem show m:<handle> prints a whole lesson."
     assert mem.main(["rules", "--more", "shell"]) == 0
-    assert len(capsys.readouterr().out.splitlines()) == TWO_LINES
+    assert len(capsys.readouterr().out.splitlines()) == TWO_LINES + 1
     assert mem.main(["rules", "--more", "other"]) == 0
     assert capsys.readouterr().out == "No lessons left out under other.\n"
     assert mem.main(["rules", "--more"]) == 0
-    assert [x.split("\t")[4] for x in capsys.readouterr().out.splitlines()[:-1]] == [
+    assert [x.split("\t")[4] for x in capsys.readouterr().out.splitlines()[1:-1]] == [
         "testing",
         "testing",
         "shell",
@@ -519,18 +533,19 @@ def test_mem_rules_and_more(project, gfolder, capsys):
     assert (
         out[0] == rules.HEADER
         and len(out) == 1 + FIT_HELD + 1
-        and out[-1].startswith("2 more lessons")
+        and out[-1].startswith("More lessons (mem rules --more <topic>): ")
     )
-    assert all(x.endswith("(held in 2 projects)") for x in out[1 : 1 + FIT_HELD])
+    assert all(x.endswith(f"(held in 2 projects, last {TODAY})") for x in out[1 : 1 + FIT_HELD])
     assert mem.main(["rules", "--more"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == 2 + 1 + 1
+    assert out[0] == rules.UNMARKED and len(out) == 1 + 2 + 1 + 1
     assert all(
         x.startswith("m:")
-        and x.split("\t")[1:4] == ["global", "over the limit", "(held in 2 projects)"]
-        for x in out[:2]
+        and x.split("\t")[1:4]
+        == ["global", "over the limit", f"(held in 2 projects, last {TODAY})"]
+        for x in out[1:3]
     )
-    assert out[2] == "mem show m:<handle> prints a whole lesson."
+    assert out[3] == "mem show m:<handle> prints a whole lesson."
     assert out[-1].startswith("1 established lesson has no short form")
     assert mem.main(["rules", "--more", "nonexistent"]) == 0
     assert "No lessons left out under nonexistent." in capsys.readouterr().out
@@ -578,10 +593,7 @@ def test_an_index_only_lesson_never_loads_and_is_counted_with_its_reason():
     ]
     assert choice.unready == 0
     assert [m.handle for m, _ in rules.not_fitted(choice)] == ["i", "n"]
-    assert (
-        rules.more_line(choice)
-        == "2 more lessons by topic: shell 1, other 1 (mem rules --more <topic>, when a topic fits your task)"
-    )
+    assert rules.more_line(choice) == "More lessons (mem rules --more <topic>): other 1, shell 1"
 
 
 def test_mem_rules_more_lists_index_only_lessons(project, gfolder, capsys):
@@ -595,13 +607,36 @@ def test_mem_rules_more_lists_index_only_lessons(project, gfolder, capsys):
     assert (
         len(out) == THREE_LINES
         and "Niche" not in "".join(out[:2])
-        and out[-1]
-        == "1 more lesson by topic: docs 1 (mem rules --more <topic>, when a topic fits your task)"
+        and out[-1] == "More lessons (mem rules --more <topic>): docs 1"
     )
     assert mem.main(["rules", "--more", "docs"]) == 0
-    row, closing = capsys.readouterr().out.splitlines()
-    assert row.split("\t")[:5] == [f"m:{h}", "global", "index only", "(held in 2 projects)", "docs"]
+    sentence, row, closing = capsys.readouterr().out.splitlines()
+    assert sentence == rules.UNMARKED
+    assert row.split("\t")[:5] == [
+        f"m:{h}",
+        "global",
+        "index only",
+        f"(held in 2 projects, last {TODAY})",
+        "docs",
+    ]
     assert closing == "mem show m:<handle> prints a whole lesson."
+
+
+def test_more_rows_use_the_session_marks_and_the_hedge_rule(project, gfolder, capsys):
+    for claim, topic in (("Held one; seen once.", "docs"), ("Vouched one; seen once.", "docs")):
+        write(claim, short="Short rule; seen once.", topic=topic)
+        h = load(gfolder, "global")[claim].handle
+        assert mem.main(["memory", "edit", f"m:{h}", "--global", "--index-only"]) == 0
+    confirm(load(gfolder, "global")["Vouched one; seen once."].handle)
+    capsys.readouterr()
+    assert mem.main(["rules", "--more", "docs"]) == 0
+    sentence, *rows, _ = capsys.readouterr().out.splitlines()
+    by_claim = {r.split("\t")[5]: r.split("\t")[3] for r in rows}
+    assert sentence == rules.UNMARKED
+    assert by_claim == {
+        "Held one.": f"(held in 2 projects, last {TODAY})",
+        "Vouched one; seen once.": "",
+    }
 
 
 def test_an_index_only_global_lesson_does_not_hide_its_twin_in_the_project():
@@ -626,7 +661,7 @@ def test_mem_rules_prints_the_index_line_when_no_rule_loads(project, gfolder, ca
     out = capsys.readouterr().out
     assert out.splitlines() == [
         "No rules loaded.",
-        "1 more lesson by topic: shell 1 (mem rules --more <topic>, when a topic fits your task)",
+        "More lessons (mem rules --more <topic>): shell 1",
     ]
 
 
