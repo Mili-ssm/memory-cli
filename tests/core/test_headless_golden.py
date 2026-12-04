@@ -17,6 +17,7 @@ from memory_cli.corroborate import run as corroborate_run
 from memory_cli.research import pipeline as research_pipeline
 from memory_cli.synthesize import pipeline as synth_pipeline
 from memory_cli.synthesize import references as backfill
+from support.executables import write_fake
 
 BUDGET = 0.25
 PROMPT = "the prompt"
@@ -381,8 +382,7 @@ def crafted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, str]:
     )
     for folder in (with_mem, cache, plain):
         folder.mkdir(parents=True)
-    (with_mem / "mem").write_text("#!/bin/sh\n")
-    (with_mem / "mem").chmod(0o755)
+    write_fake(with_mem, "mem", "")
     path = os.pathsep.join([str(with_mem), "", str(cache), str(plain)])
     values = {
         "MEM_X": "1",

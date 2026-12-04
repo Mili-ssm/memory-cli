@@ -3,7 +3,6 @@
 import datetime
 import json
 import os
-import shlex
 import subprocess
 
 import pytest
@@ -31,6 +30,7 @@ from memory_cli.core import jobs
 from memory_cli.corroborate import reword as corroborate_reword
 from memory_cli.corroborate import run as corroborate_run
 from memory_cli.memories import records
+from support.executables import write_wrapper
 
 __all__ = ["w"]  # re-exported: pytest finds the fixture in this module by its name
 
@@ -382,21 +382,13 @@ def project_lessons(w):
     return records.load_memories(records.project_dir(w.pa), "project")
 
 
-def fake_mem(w, mp, shell):
-    """The step's `mem` calls go through a wrapper: `shell` runs first (REAL is the real command), then the real one."""
-    script = w.tmp / "mem-fake"
-    script.write_text(
-        "#!/bin/sh\n"
-        + shell.replace("REAL", shlex.join(corroborate_run.MEM))
-        + f'\nexec {shlex.join(corroborate_run.MEM)} "$@"\n'
-    )
-    script.chmod(0o755)
+def fake_mem(w, mp, body):
+    """The step's `mem` calls go through a wrapper: `body` (Python, see `write_wrapper`) runs first, then the real command."""
+    script = write_wrapper(w.tmp, "mem-fake", corroborate_run.MEM, body)
     mp.setattr(corroborate_run, "MEM", [str(script)])
 
 
-EDIT_EXITS = (
-    'if [ "$1" = memory ] && [ "$2" = edit ]; then case "$*" in *--short=*) exit %d;; esac; fi'
-)
+EDIT_EXITS = 'if argv[:2] == ["memory", "edit"] and "--short=" in " ".join(argv):\n    sys.exit(%d)'
 
 
 @pytest.mark.slow
@@ -454,7 +446,8 @@ def test_a_failed_give_up_is_retried_without_a_session(w, monkeypatch):
     fake_mem(
         w,
         monkeypatch,
-        f'case "$*" in *--reword-failed*) if [ ! -f {marker} ]; then touch {marker}; exit 2; fi;; esac',
+        f'if "--reword-failed" in " ".join(argv) and not Path({str(marker)!r}).is_file():\n'
+        f"    Path({str(marker)!r}).touch()\n    sys.exit(2)",
     )
     assert reword(w)["gave_up"] == 0
     second = reword(w)

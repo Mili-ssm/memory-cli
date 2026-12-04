@@ -9,8 +9,9 @@ appends `{argv, env, cwd, prompt}` to the log file."""
 from __future__ import annotations
 
 import json
-import stat
 from typing import TYPE_CHECKING
+
+from support.executables import write_fake
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -19,8 +20,7 @@ if TYPE_CHECKING:
 
 OUTPUT_TOKENS = 5
 
-SCRIPT = f"""#!/usr/bin/env python3
-import json, os, sys
+SCRIPT = f"""import json, os, sys
 plan = json.load(open(os.environ["FAKE_CODEX_PLAN"]))
 count_file = os.environ["FAKE_CODEX_COUNT"]
 n = int(open(count_file).read()) if os.path.exists(count_file) else 0
@@ -54,12 +54,10 @@ sys.exit(step.get("exit", 0))
 
 class FakeCodex:
     def __init__(self, folder: Path) -> None:
-        self.binary = folder / "fake-codex"
         self.plan_file = folder / "codex-plan.json"
         self.count_file = folder / "codex-count"
         self.log_file = folder / "codex-log.jsonl"
-        self.binary.write_text(SCRIPT, encoding="utf-8")
-        self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
+        self.binary = write_fake(folder, "fake-codex", SCRIPT)
 
     def plan(self, *steps: dict) -> None:
         self.plan_file.write_text(json.dumps(list(steps)), encoding="utf-8")

@@ -3,7 +3,6 @@
 import datetime
 import json
 import os
-import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,6 +14,7 @@ from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import reword as corroborate_reword
 from memory_cli.entry import corroborate
 from memory_cli.memories import records
+from support.executables import write_fake, write_wrapper
 from support.launch import dispatch_mem, run_entry, unique_run_folders
 from support.launch import mem_run as launch_mem_run
 from support.paths import PACKAGE
@@ -24,8 +24,7 @@ MEM = resources.mem_command()
 TODAY = datetime.date.today()
 OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 
-FAKE = """#!/usr/bin/env python3
-import json, os, re, shutil, sys
+FAKE = """import json, os, re, shutil, sys
 mode = os.environ.get("FAKE_MODE", "good")
 if mode == "never":
     sys.exit("the fake must not be called")
@@ -72,9 +71,7 @@ def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     w = World()
     w.tmp = tmp_path
     w.patch = monkeypatch
-    w.fake = tmp_path / "fake-claude"
-    w.fake.write_text(FAKE)
-    w.fake.chmod(0o755)
+    w.fake = write_fake(tmp_path, "fake-claude", FAKE)
     w.calls_file = tmp_path / "calls"
     w.gmem = tmp_path / "gmem"
     w.gmem.mkdir()
@@ -270,18 +267,14 @@ def two_projects(w):
 # ---- fix round: failures against refusals, silent non-work, repeatable undo, process ----------------------------
 
 
-def fake_plugin(w, shell):
-    """A copy of the engine whose `mem` calls go through a wrapper: `shell` runs first, then the real `mem` (REAL is
-    its command). The copy holds its own `memory_cli` package with `corroborate.run.MEM` pointed at the wrapper; it is
+def fake_plugin(w, body):
+    """A copy of the engine whose `mem` calls go through a wrapper: `body` (Python, see `write_wrapper`) runs first, then the real `mem`. The copy holds its own `memory_cli` package with `corroborate.run.MEM` pointed at the wrapper; it is
     the `corr` folder of `run`, which puts it first on `PYTHONPATH`."""
     plug = w.tmp / "plug"
     (plug / "bin").mkdir(parents=True)
     package = plug / "memory_cli"
     shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("__pycache__"))
-    real = shlex.join(MEM)
-    wrapper = plug / "bin" / "mem"
-    wrapper.write_text("#!/bin/sh\n" + shell.replace("REAL", real) + f'\nexec {real} "$@"\n')
-    wrapper.chmod(0o755)
+    wrapper = write_wrapper(plug / "bin", "mem", MEM, body)
     target = package / "corroborate" / "run.py"
     text = target.read_text(encoding="utf-8")
     assert text.count("\nMEM = resources.mem_command()\n") == 1

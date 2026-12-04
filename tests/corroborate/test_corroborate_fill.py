@@ -1328,8 +1328,10 @@ def test_a_failed_case_call_still_counts_the_sighting(w):
     n = w.tmp / "confirms"
     broken = fake_plugin(
         w,
-        f'if [ "$1" = confirm ]; then echo x >> {n}; '
-        f'if [ "$(wc -l < {n})" -eq 2 ]; then echo boom >&2; exit 2; fi; fi',
+        f'if argv[:1] == ["confirm"]:\n'
+        f'    open({str(n)!r}, "a").write("x\\n")\n'
+        f"    if len(open({str(n)!r}).read().splitlines()) == 2:\n"
+        f'        print("boom", file=sys.stderr)\n        sys.exit(2)',
     )
     assert run(w, corr=broken).returncode == 0
     line = log_lines(w)[-1]
@@ -1341,7 +1343,9 @@ def test_a_failed_case_call_after_a_global_write_still_counts_the_write(w):
     _with_log(w, w.pa, BRIEF, "s1", ["2026-11-20 session s1 failed"])
     _with_log(w, w.pb, BRIEF2, "s2", ["2026-11-21 session s2 worked"])
     model(w, [group(ident(w, "Brief the subagent"), ident(w, "Give a subagent"))])
-    broken = fake_plugin(w, 'if [ "$1" = confirm ]; then echo boom >&2; exit 2; fi')
+    broken = fake_plugin(
+        w, 'if argv[:1] == ["confirm"]:\n    print("boom", file=sys.stderr)\n    sys.exit(2)'
+    )
     assert run(w, corr=broken).returncode == 0
     line = log_lines(w)[-1]
     assert len(globals_(w)) == 1  # the record exists

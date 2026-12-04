@@ -38,6 +38,7 @@ from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.entry import corroborate
 from memory_cli.memories import records
+from support.executables import write_fake
 
 __all__ = ["w"]  # re-exported: pytest finds the fixture in this module by its name
 
@@ -450,7 +451,9 @@ def test_a_failing_mem_call_is_a_failure_not_a_refusal(w):
     model(w, [group(a, b)])
     flag = w.tmp / "flag"
     broken = fake_plugin(
-        w, f'if [ "$1" = promote ] && [ ! -e {flag} ]; then touch {flag}; echo boom >&2; exit 2; fi'
+        w,
+        f'if argv[:1] == ["promote"] and not Path({str(flag)!r}).exists():\n'
+        f'    Path({str(flag)!r}).touch()\n    print("boom", file=sys.stderr)\n    sys.exit(2)',
     )
     assert run(w, corr=broken).returncode == 0
     line = log_lines(w)[-1]
@@ -662,8 +665,7 @@ def test_the_session_has_only_read_and_write_and_no_mem(w):
     model(w, [group(a, b)])
     plugin_bin = w.tmp / "plugin" / "bin"  # a `mem` on PATH, as a plugin's launchers put one there
     plugin_bin.mkdir(parents=True)
-    (plugin_bin / "mem").write_text("#!/bin/sh\nexit 0\n")
-    (plugin_bin / "mem").chmod(0o755)
+    write_fake(plugin_bin, "mem", "import sys\nsys.exit(0)\n")
     path = f"{plugin_bin}:{os.environ['PATH']}"
     assert run(w, env={"PATH": path, "CLAUDE_PLUGIN_ROOT": str(plugin_bin.parent)}).returncode == 0
     for row in map(json.loads, w.calls_file.read_text().splitlines()):
@@ -712,7 +714,10 @@ def test_the_log_line_holds_a_fixed_reason_only(w):
 def test_undecodable_mem_output_is_not_a_failure(w):
     a, b = two_projects(w)
     model(w, [group(a, b)])
-    noisy = fake_plugin(w, r'if [ "$1" = promote ]; then printf "\377\376 bad"; fi')
+    noisy = fake_plugin(
+        w,
+        'if argv[:1] == ["promote"]:\n    sys.stdout.buffer.write(b"\\xff\\xfe bad")\n    sys.stdout.buffer.flush()',
+    )
     assert run(w, corr=noisy).returncode == 0
     line = log_lines(w)[-1]
     assert (line["links"], line["failed_actions"], line["failed"]) == (2, 0, None)
@@ -735,7 +740,9 @@ def test_the_status_keeps_a_fixed_reason_and_the_detail_stays_in_the_run_log(w):
 
 
 def always_failing_promote(w):
-    return fake_plugin(w, 'if [ "$1" = promote ]; then echo boom >&2; exit 2; fi')
+    return fake_plugin(
+        w, 'if argv[:1] == ["promote"]:\n    print("boom", file=sys.stderr)\n    sys.exit(2)'
+    )
 
 
 @pytest.mark.slow

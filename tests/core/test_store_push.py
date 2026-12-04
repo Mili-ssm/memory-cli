@@ -1,5 +1,6 @@
 """The opt-in push of a store's history (ADR 0048 of Agent-Skills): local bare repositories as remotes, no network."""
 
+import ctypes
 import json
 import os
 import signal
@@ -13,6 +14,7 @@ from memory_cli import mem
 from memory_cli.core.platform import locks, processes
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
+from support.executables import write_fake
 from support.paths import ENGINE
 from support.push import add_remote, git, head, list_store
 from support.store import FULL_TAIL, NOTE
@@ -289,19 +291,17 @@ def test_a_commit_made_during_the_push_keeps_the_marker(store, remote, capsys, m
     assert "mem: history: pushed" in err and pending(store)
 
 
-HANG = """#!/bin/sh
-sleep 300 &
-echo $! > "{pidfile}"
-wait
+HANG = """import subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+open({pidfile!r}, "w").write(str(child.pid))
+child.wait()
 """
 
 
 @pytest.fixture
 def hanging_remote(store, remote, tmp_path):
     pidfile = tmp_path / "child.pid"
-    script = tmp_path / "ssh-hang"
-    script.write_text(HANG.format(pidfile=pidfile), encoding="utf-8")
-    script.chmod(0o755)
+    script = write_fake(tmp_path, "ssh-hang", HANG.format(pidfile=str(pidfile)))
     git(store, "config", "remote.origin.url", "ssh://example.invalid/x.git")
     git(store, "config", "core.sshCommand", str(script))
     return pidfile
@@ -317,6 +317,15 @@ def wait_for(condition, seconds=10):
 
 
 def alive(pid):
+    if sys.platform == "win32":  # `os.kill(pid, 0)` would terminate the process there
+        kernel32 = ctypes.windll.kernel32  # pyright: ignore[reportAttributeAccessIssue]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -350,8 +359,11 @@ def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
     store, remote, capsys, monkeypatch
 ):
     pidfile = remote.parent / "hook.pid"
-    hook = remote / "hooks" / "pre-receive"
-    hook.write_text(f'#!/bin/sh\nsleep 300 &\necho $! > "{pidfile}"\nwait\n', encoding="utf-8")
+    fake = write_fake(remote.parent, "hook-hang", HANG.format(pidfile=str(pidfile)))
+    hook = (
+        remote / "hooks" / "pre-receive"
+    )  # git runs hooks through its own sh, which starts the fake
+    hook.write_text(f'#!/bin/sh\nexec "{fake.as_posix()}"\n', encoding="utf-8")
     hook.chmod(0o755)
     listed(store)
     monkeypatch.setattr(history_sync, "PUSH_TIMEOUT", 1)

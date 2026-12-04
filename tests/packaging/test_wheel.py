@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from support import installed_jobs
 from support.capture import SPEC, lines_for
+from support.executables import write_fake
 from support.paths import ENGINE
 
 pytestmark = [
@@ -163,9 +164,7 @@ def test_an_installed_entry_point_refuses_an_unsupported_protocol(venv, clean, t
 def test_a_child_entry_point_uses_the_installed_package_not_a_mem_on_path(venv, clean, tmp_path):
     shim = tmp_path / "shim"
     shim.mkdir()
-    fake = shim / "mem"
-    fake.write_text(f"#!/bin/sh\nexit {EXIT_FAKE_MEM}\n")
-    fake.chmod(0o755)
+    write_fake(shim, "mem", f"import sys\nsys.exit({EXIT_FAKE_MEM})\n")
     env = {**clean, "PATH": f"{shim}{os.pathsep}{clean['PATH']}"}
     (tmp_path / "child-store").mkdir()  # `mem_child.mem` runs in the store folder
     code = (
