@@ -77,7 +77,12 @@ def shell_mem() -> str:
     root = plugin_root()
     if root is not None:
         return str(root / "bin" / "mem")
-    beside = executables.find_in(Path(sys.executable).parent, "mem")
-    if beside is None and sys.platform == "win32":
-        beside = executables.find_in(Path(sys.executable).parent / "Scripts", "mem")
+    if sys.platform == "win32":
+        beside = executables.find_in(Path(sys.executable).parent, "mem") or executables.find_in(
+            Path(sys.executable).parent / "Scripts", "mem"
+        )
+    else:
+        # POSIX: a file named exactly `mem`, whatever its mode
+        beside = Path(sys.executable).parent / "mem"
+        beside = beside if beside.is_file() else None
     return str(beside) if beside else shutil.which("mem") or "mem"

@@ -14,6 +14,7 @@ from pathlib import Path
 _WINDOWS = sys.platform == "win32"
 SCRIPT_SUFFIXES = (".cmd", ".bat")
 _SUFFIXES = (".exe", *SCRIPT_SUFFIXES)
+_CMD_SPECIAL = frozenset("&|<>^%\"\n\r")
 
 
 def candidates(name: str) -> list[str]:
@@ -40,6 +41,21 @@ def find_in(folder: str | Path, name: str) -> Path | None:
         found = Path(folder) / file_name
         if is_executable(found):
             return found
+    return None
+
+
+def on_windows() -> bool:
+    """The engine runs on Windows (one place to fake in a test)."""
+    return _WINDOWS
+
+
+def script_unsafe_char(args: list[str]) -> str | None:
+    """The first character in `args` that `cmd.exe` would re-read when it runs a `.cmd`/`.bat` (`& | < > ^ % "` or a
+    newline), or None. Python quotes only spaces and tabs, so these cannot be passed safely."""
+    for arg in args:
+        for char in arg:
+            if char in _CMD_SPECIAL:
+                return char
     return None
 
 

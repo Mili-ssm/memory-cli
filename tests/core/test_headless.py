@@ -240,12 +240,48 @@ def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
 @pytest.mark.parametrize(
     ("path", "rule_path"),
     [
-        ("/home/u/work", "//home/u/work"),
         ("C:\\Users\\u\\Temp\\work", "//c/Users/u/Temp/work"),
         ("D:/a/b", "//d/a/b"),
+        ("/home/u/work", "//home/u/work"),
     ],
 )
-def test_permission_path_is_the_absolute_form_claude_code_matches(
-    path: str, rule_path: str
+def test_permission_path_on_windows_is_the_absolute_form_claude_code_matches(
+    path: str, rule_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
     assert headless.permission_path(path) == rule_path
+
+
+def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", False)
+    assert headless.permission_path("/home/u/work") == "//home/u/work"
+    # a backslash is a legal file name character there: it must survive
+    assert headless.permission_path("/home/u/a\\b") == "//home/u/a\\b"
+
+
+@pytest.mark.parametrize("char", list('&|<>^%"') + ["\n"])
+def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_character(
+    char: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    ran: list[object] = []
+    monkeypatch.setattr(headless.subprocess, "run", lambda *a, **k: ran.append(a))
+    cmd = ["claude.cmd", "-p", "prompt", "--allowedTools", f"Read(x{char}y)"]
+    with pytest.raises(OSError, match=r"claude\.exe"):
+        headless.run_raw(cmd, cwd=tmp_path, env={}, timeout=1)
+    assert not ran
+
+
+def test_an_exe_launcher_is_not_checked_for_cmd_special_characters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    seen: list[object] = []
+
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(headless.subprocess, "run", fake_run)
+    headless.run_raw(["claude.exe", "--x", "a&b"], cwd=tmp_path, env={}, timeout=1)
+    assert seen

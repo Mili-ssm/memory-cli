@@ -102,6 +102,8 @@ def permission_path(path: str | Path) -> str:
     in POSIX form, and on Windows `//c/Users/...` (the drive letter lowercase, as Claude Code's own normalization
     writes it). A rule with one `/` is relative to the project, not absolute."""
     text = str(path)
+    if not executables.on_windows():
+        return f"/{text}"
     if len(text) > 1 and text[1] == ":":
         text = "/" + text[0].lower() + text[2:]
     return "/" + text.replace("\\", "/")
@@ -117,6 +119,11 @@ def run_raw(
 ) -> Raw:
     """Run a session; a timeout returns the partial stdout with `timed_out=True`, an `OSError` propagates."""
     cmd, prompt = _prompt_on_stdin(cmd)
+    if executables.is_script(cmd[0]) and (char := executables.script_unsafe_char(cmd[1:])):
+        raise OSError(
+            f"cannot launch {cmd[0]} through cmd.exe: an argument holds {char!r}, which cmd.exe would re-read as syntax; "
+            "install the native claude.exe (https://claude.ai/install.ps1) instead of the npm .cmd launcher"
+        )
     # Bytes, decoded here as UTF-8 whatever the locale: a text-mode timeout on Windows hands back the partial output
     # already decoded, past the point where a half-read multibyte character can be dropped.
     kwargs: dict[str, Any] = {
