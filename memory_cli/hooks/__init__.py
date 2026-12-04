@@ -2,6 +2,9 @@
 
 `registry`: the handlers by event name (the plugin's hook name, not the host's event name) and the list `mem protocol` prints
 `input`: what a handler receives: the host, the stdin JSON read under a deadline, the project folder
+`store_env`: which store and memories folder a hook hands to `mem` (the option, the `store` config file, a marked default store)
+`codex_options`: on Codex, the plugin options read from one config file each
+`hook_record`: the `.hook` record of a config file the session-start hook wrote, so a hand-written one stays
 `dispatch`: runs one event; it never breaks the host session (exit 0 and one stderr line on any failure)
 
 Light on purpose: `mem hook` must start without the heavy command modules (`memory_cli.launcher` routes it before `mem` loads).
