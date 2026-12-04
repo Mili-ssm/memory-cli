@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -52,9 +53,9 @@ def test_a_run_killed_with_its_intent_on_disk_is_reconciled_by_the_next_trigger(
     while time.time() < end and not intent.exists() and proc.poll() is None:
         time.sleep(0.002)
     assert intent.exists(), "the run ended before it wrote its intent"
-    proc.send_signal(signal.SIGKILL)
+    proc.kill()  # SIGKILL on POSIX, TerminateProcess on Windows
     proc.wait(timeout=WAIT)
-    assert proc.returncode == -signal.SIGKILL
+    assert proc.returncode == (-signal.SIGKILL if sys.platform != "win32" else 1)
     state_dir = auto_state.auto_dir(Path(os.environ["MEM_DATA"]), world.store.root)
     assert jobs.read_json(state_dir / jobs.STATUS_NAME)["retry"] == ["integrate"]
     # no new records and a threshold nothing reaches: only the mark triggers this run, and it runs integration alone

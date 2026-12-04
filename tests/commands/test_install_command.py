@@ -3,6 +3,7 @@
 import io
 import os
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -144,7 +145,9 @@ def test_codex_hint_only_for_codex_without_a_command_on_path(
     mem_cmd = shlex.quote(str(plugin / "bin" / "mem"))
     hint = f"memory: mem is not installed as a command; run it as {mem_cmd}, or install the CLI once: uv tool install memory-cli"
     assert hint in _codex_text(monkeypatch, capsys)
-    launcher = _launcher(home / "bin", "mem")
+    launcher = _launcher(
+        home / "bin", "mem.cmd" if sys.platform == "win32" else "mem"
+    )  # PATHEXT on Windows
     launcher.chmod(0o755)
     monkeypatch.setenv("PATH", os.pathsep.join([str(launcher.parent), "/usr/bin", "/bin"]))
     assert "not installed as a command" not in _codex_text(monkeypatch, capsys)

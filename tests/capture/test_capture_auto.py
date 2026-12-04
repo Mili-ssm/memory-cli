@@ -198,7 +198,10 @@ def test_no_claude_binary_is_a_skip_with_no_retry(world, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
     shims = world.tmp / "noclaude"  # git only: no claude on PATH
     shims.mkdir()
-    (shims / "git").symlink_to(shutil.which("git"))
+    real_git = Path(shutil.which("git") or "git")
+    (shims / f"git{real_git.suffix}").symlink_to(
+        real_git
+    )  # `git.exe` on Windows, where PATH lookup needs it
     done = run_main(
         ["auto", "--trigger", "session-end"],
         env_of(world, extra={"PATH": str(shims)}),

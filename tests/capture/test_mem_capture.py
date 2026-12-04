@@ -189,7 +189,9 @@ def test_the_session_gets_no_bash_and_no_hooks(mem_world):
         and args[args.index("--max-budget-usd") + 1] == "0.2500"
     )
     prompt = args[args.index("-p") + 1]
-    prompt_work = prompt.split("Files in ", 1)[1].split(":", 1)[0]
+    prompt_work = prompt.split("Files in ", 1)[1].split(":\n", 1)[
+        0
+    ]  # not ":": a Windows drive has one
     assert (
         os.path.realpath(prompt_work) == os.path.realpath(work) and WORK_PLACEHOLDER not in prompt
     )
