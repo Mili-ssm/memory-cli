@@ -140,7 +140,7 @@ class Progress:
 
 def append_run_log(run: Path, text: str) -> None:
     fd = os.open(run / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
+    with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
         f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
 

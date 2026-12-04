@@ -128,7 +128,9 @@ def write(data: Path, digest: dict) -> None:
     tmp = data / f"{FILE}.{os.getpid()}.tmp"
     try:
         tmp.write_text(
-            json.dumps(digest, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8"
+            json.dumps(digest, ensure_ascii=False, indent=1, sort_keys=True),
+            encoding="utf-8",
+            newline="\n",
         )
         files.replace(tmp, data / FILE)
     finally:

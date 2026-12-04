@@ -68,7 +68,7 @@ def ensure_terms_file(env: Mapping[str, str]) -> Path | None:
     path = forbidden_file(env)
     if path is not None and not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("x", encoding="utf-8") as f:
+        with path.open("x", encoding="utf-8", newline="\n") as f:
             f.write(TERMS_HEADER)
     return path
 

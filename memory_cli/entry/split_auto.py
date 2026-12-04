@@ -85,7 +85,9 @@ class Run:
         self.halted = False  # a session spent what we cannot account for: no further step
         jobs.private_dir(self.root)
         self.settings = self.root / "settings.json"
-        self.settings.write_text(json.dumps({"disableAllHooks": True}), encoding="utf-8")
+        self.settings.write_text(
+            json.dumps({"disableAllHooks": True}), encoding="utf-8", newline="\n"
+        )
 
     @property
     def intent(self) -> Path:
@@ -93,7 +95,7 @@ class Run:
 
     def log(self, text: str) -> None:
         fd = os.open(self.root / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
     @property
@@ -173,7 +175,7 @@ class Run:
         raw = headless.run_raw(
             headless.command(spec), cwd=self.root, env=self.env, timeout=integrate.SESSION_TIMEOUT
         ).stdout
-        (self.root / f"{name}.jsonl").write_text(raw, encoding="utf-8")
+        (self.root / f"{name}.jsonl").write_text(raw, encoding="utf-8", newline="\n")
         done = headless.parse(raw)
         remaining = self.remaining()
         self.result.cost += done["cost"]

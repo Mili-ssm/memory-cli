@@ -161,7 +161,7 @@ class _BackfillRun:
     def _apply(self, proposals: list[str]) -> bool:
         """Apply the proposals with `mem synthesis refs`; False when the command failed (`status` says so)."""
         file = self.work / "proposals.txt"
-        file.write_text("".join(f"{ln}\n" for ln in proposals), encoding="utf-8")
+        file.write_text("".join(f"{ln}\n" for ln in proposals), encoding="utf-8", newline="\n")
         out = mem_child.mem(
             self.store, self.env, "synthesis", "refs", f"s:{self.handle}", "--file", str(file)
         )
@@ -364,7 +364,7 @@ def _backfill_sessions(
     )
     settings = root / "settings.json"
     settings.write_text(
-        json.dumps({"disableAllHooks": True}), encoding="utf-8"
+        json.dumps({"disableAllHooks": True}), encoding="utf-8", newline="\n"
     )  # no session-end hook may commit between our two
     label = ", ".join(due)
     mem_child.history_commit(store, env, f"mem-synthesize: before backfill {label}", log)

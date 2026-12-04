@@ -115,12 +115,17 @@ def hub_root(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def lf_fixture_files(monkeypatch):
-    """`Path.write_text` writes LF as is on every system: in text mode Windows writes CRLF, which the engine
-    refuses in a note and a merge reads as a conflict. A test that wants CRLF writes bytes."""
+    """`Path.write_text` called from test code writes LF as is on every system: in text mode Windows writes CRLF,
+    which the engine refuses in a note and a merge reads as a conflict. A test that wants CRLF writes bytes.
+    A call from `memory_cli` keeps Python's own default: the engine states its newline itself, and a test must
+    show it does (`tests/architecture/test_text_encoding.py`)."""
     write_text = Path.write_text
 
     def write_lf(self, data, encoding=None, errors=None, newline=None):
-        return write_text(self, data, encoding, errors, "\n" if newline is None else newline)
+        caller = sys._getframe(1).f_globals.get("__name__", "")
+        if newline is None and not caller.startswith("memory_cli"):
+            newline = "\n"
+        return write_text(self, data, encoding, errors, newline)
 
     monkeypatch.setattr(Path, "write_text", write_lf)
 

@@ -109,7 +109,7 @@ class Journal:
                 write_private_bytes(folder_b / self.before_name(path), old)
         row = {"action": action, "file": key, "created": self.seen[key], "hash": digest(now)}
         fd = os.open(self.run / "journal.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 

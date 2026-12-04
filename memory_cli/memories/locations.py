@@ -139,7 +139,9 @@ def _registry_name(
 def _write_registry(data: Path, reg: dict[str, dict[str, str]]) -> None:
     tmp = data / f"{REGISTRY_FILE}.{os.getpid()}.tmp"
     try:
-        tmp.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.write_text(
+            json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+        )
         files.replace(tmp, data / REGISTRY_FILE)
     finally:
         tmp.unlink(missing_ok=True)
@@ -315,7 +317,7 @@ def ensure_excluded(project: Path) -> bool:
         return False
     exclude.parent.mkdir(parents=True, exist_ok=True)
     sep = "" if not existing or existing.endswith("\n") else "\n"
-    exclude.write_text(f"{existing}{sep}{PROJECT_DIR}/\n", encoding="utf-8")
+    exclude.write_text(f"{existing}{sep}{PROJECT_DIR}/\n", encoding="utf-8", newline="\n")
     return True
 
 

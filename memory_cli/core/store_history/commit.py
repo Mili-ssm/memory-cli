@@ -165,7 +165,7 @@ def _replace_held(path: Path, held: list[str]) -> None:
         return
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=HELD_NAME + ".")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write("".join(f"{p}\n" for p in held))
         files.replace(tmp, path)
     except OSError:

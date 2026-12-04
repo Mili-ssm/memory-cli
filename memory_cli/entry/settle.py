@@ -119,7 +119,7 @@ def session(cmd: list[str], work: Path, env: dict, log: Path) -> dict:
     """Runs a `session_cmd` command in `work`; the stream goes to `log`."""
     start = time.monotonic()
     raw = headless.run_raw(cmd, cwd=work, env=env, timeout=SESSION_TIMEOUT).stdout
-    log.write_text(raw, encoding="utf-8")
+    log.write_text(raw, encoding="utf-8", newline="\n")
     result = headless.parse(raw)
     result["wall"] = time.monotonic() - start
     return result
@@ -136,7 +136,7 @@ def codex_session(claude: str, work: Path, brief: str, settings: Path, log: Path
         writes=True,
         timeout=SESSION_TIMEOUT,
     )
-    log.write_text(done["raw"] if done["has_result"] else "", encoding="utf-8")
+    log.write_text(done["raw"] if done["has_result"] else "", encoding="utf-8", newline="\n")
     done["wall"] = time.monotonic() - start
     return done
 
@@ -181,7 +181,7 @@ class Job:
 
     def log(self, text: str) -> None:
         fd_log = os.open(self.root / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd_log, "a", encoding="utf-8") as f:
+        with os.fdopen(fd_log, "a", encoding="utf-8", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
 
@@ -208,10 +208,12 @@ def _pending_pairs(job: Job) -> list | None:
 def _ask_model(job: Job, claude: str, budget: float, pairs: list) -> Path | None:
     """The session; the verdicts file it wrote, or None (a failure recorded)."""
     pairs_file, verdicts_file = job.work / "pairs.json", job.work / "verdicts.json"
-    pairs_file.write_text(json.dumps(pairs, ensure_ascii=False, indent=1), encoding="utf-8")
+    pairs_file.write_text(
+        json.dumps(pairs, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+    )
     settings = job.root / "settings.json"
     settings.write_text(
-        json.dumps({"disableAllHooks": True}), encoding="utf-8"
+        json.dumps({"disableAllHooks": True}), encoding="utf-8", newline="\n"
     )  # no hook of the session may commit or start a run
     brief = sp.brief("settle", PAIRS_FILE=str(pairs_file), VERDICTS_FILE=str(verdicts_file))
     log = job.root / "session.jsonl"

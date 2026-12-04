@@ -62,10 +62,12 @@ def write_input(path: Path, parts: list[dict], work: Path) -> tuple[Path, Path]:
         if inside:
             lines.append(line)
     units, notes = work / "units-backfill.md", work / "notes-backfill.md"
-    units.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    units.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     seen = dict.fromkeys(t for p in parts for t in p["sources"])
     notes.write_text(
-        "".join(f"{t} -> {document._resolved(path.parent, t)}\n" for t in seen), encoding="utf-8"
+        "".join(f"{t} -> {document._resolved(path.parent, t)}\n" for t in seen),
+        encoding="utf-8",
+        newline="\n",
     )
     return units, notes
 
@@ -98,7 +100,7 @@ def session_cmd(
 def run_session(cmd: list[str], work: Path, env: dict, log: Path) -> dict:
     start = time.monotonic()
     raw = headless.run_raw(cmd, cwd=work, env=env, timeout=TIMEOUT).stdout
-    log.write_text(raw, encoding="utf-8")
+    log.write_text(raw, encoding="utf-8", newline="\n")
     result = headless.parse(raw)
     result["wall"] = time.monotonic() - start
     return result
@@ -161,5 +163,7 @@ def save_done(path: Path, store: str, handle: str, entries: dict[str, str]) -> N
         raise ValueError(f"{path} is not a readable done list")
     data.setdefault(store, {}).setdefault(handle, {}).update(entries)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.write_text(
+        json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
     files.replace(tmp, path)

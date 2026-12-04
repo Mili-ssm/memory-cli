@@ -54,10 +54,13 @@ def _store(cache: Path, key: str, today: str, counts: tuple[int, int]) -> None:
         prefix=cache.name + ".",
         suffix=".tmp",
         delete=False,
+        newline="\n",
     ) as handle:
         tmp = handle.name
     try:
-        Path(tmp).write_text(json.dumps(known, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        Path(tmp).write_text(
+            json.dumps(known, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
         files.replace(tmp, cache)
     except OSError:
         Path(tmp).unlink(missing_ok=True)  # a failed write leaves no temp file behind

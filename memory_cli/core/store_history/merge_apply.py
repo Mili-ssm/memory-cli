@@ -43,7 +43,9 @@ def _move_head(store: Path, merge: _Merge) -> None:
 
 
 def _write_marker(store: Path, merge: _Merge) -> None:
-    (store / ".git" / MERGING_NAME).write_text(f"{merge.old} {merge.new}\n", encoding="utf-8")
+    (store / ".git" / MERGING_NAME).write_text(
+        f"{merge.old} {merge.new}\n", encoding="utf-8", newline="\n"
+    )
 
 
 def _read_marker(marker: Path) -> _Merge | None:

@@ -637,7 +637,7 @@ class _Run:
         if self.run is None:
             return
         fd = os.open(self.run / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8", errors="replace") as f:
+        with os.fdopen(fd, "a", encoding="utf-8", errors="replace", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
 

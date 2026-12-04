@@ -92,7 +92,7 @@ def part_of(note: Path) -> str | None:
 
 def _file_logger(log_file: Path) -> Callable[[str], None]:
     def log(text: str) -> None:
-        with log_file.open("a", encoding="utf-8") as f:
+        with log_file.open("a", encoding="utf-8", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
     return log

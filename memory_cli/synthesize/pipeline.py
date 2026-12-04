@@ -178,7 +178,7 @@ def run_session(
     }
     start = time.monotonic()
     raw = _stream(cmd, work, env, options.get("timeout", 1500))
-    options["log"].write_text(raw, encoding="utf-8")
+    options["log"].write_text(raw, encoding="utf-8", newline="\n")
     result = headless.parse(raw)
     result["wall"] = time.monotonic() - start
     return result
@@ -201,7 +201,7 @@ def units_text(synthesis: Path) -> str:
 
 
 def write_units(synthesis: Path, target: Path) -> None:
-    target.write_text(units_text(synthesis), encoding="utf-8")
+    target.write_text(units_text(synthesis), encoding="utf-8", newline="\n")
 
 
 def _ref_text(ln: str) -> str | None:
@@ -538,7 +538,7 @@ class _Loop:
         if not lines:
             return
         proposals = self.work / f"refs-{n}.txt"
-        proposals.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
+        proposals.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8", newline="\n")
         try:
             done = mem_child.mem(
                 self.store,
