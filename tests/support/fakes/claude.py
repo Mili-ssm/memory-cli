@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from support.executables import write_fake
+from support.executables import WINDOWS, write_fake
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,7 +66,9 @@ class FakeClaude:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.binary = folder / "fake-claude"  # the launcher `install` writes: `.cmd` on Windows
+        self.binary = folder / (
+            "fake-claude.exe" if WINDOWS else "fake-claude"
+        )  # what `install` writes
         self.plan_file = folder / "claude-plan.json"
         self.count_file = folder / "claude-count"
         self.log_file = folder / "claude-log.jsonl"

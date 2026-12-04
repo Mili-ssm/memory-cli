@@ -32,7 +32,8 @@ argv = sys.argv[1:]
 prompt = argv[1]
 kind = "web" if "WebSearch,WebFetch" in argv else "memory" if "need.json" in prompt else "verdict"
 mine = {k: v for k, v in os.environ.items() if k.startswith(("MEM_", "CLAUDE_PLUGIN"))}
-path = [p for p in os.environ.get("PATH", "").split(os.pathsep) if any(os.path.exists(os.path.join(p, "mem" + e)) for e in ("", ".cmd", ".exe"))]
+found = lambda p: any(os.path.exists(os.path.join(p, "mem" + e)) for e in (".exe", ".cmd")) if os.name == "nt" else os.access(os.path.join(p, "mem"), os.X_OK)
+path = [p for p in os.environ.get("PATH", "").split(os.pathsep) if found(p)]
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"kind": kind, "argv": argv, "env": mine, "mem_on_path": path, "cwd": os.getcwd()}) + "\\n")
 text = ""

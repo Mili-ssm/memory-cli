@@ -1,12 +1,12 @@
 """Fake executables the engine starts, written as Python and runnable the platform's way.
 
-POSIX starts a script through its `#!` line; Windows cannot, so the logic goes to `name.py` and a `name.cmd`
-launches it: `shutil.which(name)` finds the `.cmd` through PATHEXT and a direct path to it runs too.
+The logic is Python in `name.py`. POSIX runs it through a `/bin/sh` script `name` that execs the interpreter (a
+`#!` line would break on an interpreter path with a space). Windows gets a real `name.exe`, the launcher pip uses for
+console scripts (distlib): a `.cmd` would cut arguments at a newline and re-read `& | < > ^ %`.
 """
 
 from __future__ import annotations
 
-import stat
 import sys
 from typing import TYPE_CHECKING
 
@@ -14,22 +14,28 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    from distlib.scripts import ScriptMaker  # pyright: ignore[reportMissingImports]  # a Windows-only dev dependency
 
 
 def write_fake(folder: Path, name: str, python_source: str) -> Path:
-    """Write the fake `name` in `folder` and return the path to give the engine (the `.cmd` on Windows)."""
+    """Write the fake `name` in `folder` and return the path to give the engine (`name.exe` on Windows)."""
     source = python_source
     if source.startswith("#!"):
         source = source.split("\n", 1)[1] if "\n" in source else ""
+    script = folder / f"{name}.py"
     if WINDOWS:
-        (folder / f"{name}.py").write_text(source, encoding="utf-8")
-        launcher = folder / f"{name}.cmd"
-        launcher.write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', encoding="utf-8")
-        return launcher
-    script = folder / name
-    script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return script
+        script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
+        maker = ScriptMaker(str(folder), str(folder))
+        maker.variants = {""}
+        maker.clobber = True
+        maker.make(str(script))
+        return folder / f"{name}.exe"
+    script.write_text(source, encoding="utf-8")
+    launcher = folder / name
+    launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$0.py" "$@"\n', encoding="utf-8")
+    launcher.chmod(0o755)
+    return launcher
 
 
 def write_wrapper(folder: Path, name: str, real: list[str], body: str) -> Path:
