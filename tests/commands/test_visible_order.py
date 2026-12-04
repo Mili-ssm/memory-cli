@@ -100,7 +100,7 @@ def test_show_without_parents_skips_them(world, capsys):
     handle = world.put("near", "far")
     opt_out(world.at("project"))
     _, out, err = run(capsys, "show", handle)
-    assert "(not found)" in out and f"no memory {handle}" in err
+    assert not out and f"no memory {handle}" in err
     world.put("global")
     _, out, _ = run(capsys, "show", handle)
     assert first_line(out) == f"== {handle} (global)"
@@ -109,8 +109,8 @@ def test_show_without_parents_skips_them(world, capsys):
 def test_show_stops_the_walk_at_a_parent_that_opts_out(world, capsys):
     handle = world.put("far")
     opt_out(world.at("near"))
-    _, out, _ = run(capsys, "show", handle)
-    assert "(not found)" in out
+    _, out, err = run(capsys, "show", handle)
+    assert not out and f"no memory {handle}" in err
     world.put("near")
     _, out, _ = run(capsys, "show", handle)
     assert first_line(out) == f"== {handle} (parent: ws)"

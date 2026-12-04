@@ -5,7 +5,7 @@ import shlex
 
 import pytest
 from memory_cli import mem
-from support.store import gfolder, put
+from support.store import add, gfolder, put
 
 __all__ = ["gfolder"]  # re-exported: pytest finds the fixture in this module by its name
 
@@ -53,3 +53,84 @@ def test_no_line_when_every_match_is_shown(gfolder, hub_root, capsys):
     put(gfolder, "ruffy-0", "Ruff rule needs a pinned version")
     _, out, _ = run(capsys, hub_root, "search", "--scope", "memories", "ruff pinned")
     assert "more memor" not in out
+
+
+def test_paths_mode_prints_memory_handles_when_only_memories_match(many, capsys):
+    code, out, err = run(capsys, many, "search", "--detail", "paths", "ruff pinned version")
+    assert code == 0 and "no matches" not in err
+    handles = out.splitlines()
+    assert len(handles) == 3
+    assert all(h.startswith("m:ruffy-") for h in handles)
+    assert "more memories" in err and "more memories" not in out
+    code, shown, _ = run(capsys, many, "show", handles[0])
+    assert code == 0 and "Ruff rule" in shown
+
+
+def test_paths_mode_keeps_memories_out_when_notes_match(many, capsys):
+    add(many, "pin", "Ruff needs a pinned version", "Ruff pinned version.")
+    _, out, _ = run(capsys, many, "search", "--detail", "paths", "ruff pinned version")
+    assert out.splitlines() == ["knowledge/computing/pin.md"]
+
+
+def test_paths_mode_still_says_no_matches_when_nothing_matched(many, capsys):
+    _, out, err = run(capsys, many, "search", "--detail", "paths", "zebra")
+    assert not out and "no matches" in err
+
+
+def test_snippet_skips_a_body_line_equal_to_the_title(hub_root, capsys):
+    add(hub_root, "dup", "Zebra stripes", "Zebra stripes\n\nStripes confuse the tsetse fly.")
+    _, out, _ = run(capsys, hub_root, "search", "--detail", "snippet", "zebra")
+    assert "  Stripes confuse the tsetse fly." in out.splitlines()
+    assert "  Zebra stripes" not in out.splitlines()
+
+
+def test_show_names_the_next_command_for_a_missing_memory_in_one_line(gfolder, hub_root, capsys):
+    code, out, err = run(capsys, hub_root, "show", "m:nope")
+    assert code == 1 and not out
+    assert err.splitlines() == ['mem: no memory m:nope; find it with: mem search "<words>"']
+
+
+def test_show_resolves_a_unique_memory_prefix(gfolder, hub_root, capsys):
+    put(gfolder, "alpha-one", "Alpha one claim")
+    put(gfolder, "beta-two", "Beta two claim")
+    code, out, _ = run(capsys, hub_root, "show", "m:alp")
+    assert code == 0 and "Alpha one claim" in out
+
+
+def test_show_lists_the_candidates_of_an_ambiguous_memory_prefix(gfolder, hub_root, capsys):
+    put(gfolder, "alpha-one", "Alpha one claim")
+    put(gfolder, "alpha-two", "Alpha two claim")
+    code, out, err = run(capsys, hub_root, "show", "m:alp")
+    assert code == 1 and not out
+    assert err.splitlines() == [
+        "ambiguous: m:alp matches 2 memories:",
+        "m:alpha-one",
+        "m:alpha-two",
+    ]
+
+
+def test_a_writer_does_not_resolve_a_memory_prefix(gfolder, hub_root, capsys):
+    put(gfolder, "alpha-one", "Alpha one claim")
+    code, _, err = run(capsys, hub_root, "confirm", "m:alp")
+    assert code != 0 and "no memory named m:alp" in err
+
+
+def test_related_says_it_works_on_notes_only(gfolder, hub_root, capsys):
+    put(gfolder, "alpha-one", "Alpha one claim")
+    code, out, err = run(capsys, hub_root, "related", "m:alpha-one")
+    assert code == 1 and not out
+    assert err.splitlines() == [
+        (
+            "mem: related works on notes only; for a memory, search its words: "
+            'mem search --scope memories "<words>"'
+        )
+    ]
+
+
+def test_no_paging_footer_when_only_notes_under_the_cutoff_remain(hub_root, capsys):
+    add(hub_root, "strong", "Zebra stripes tsetse", "Zebra stripes tsetse " * 3)
+    add(hub_root, "weak", "Zebra", "Zebra. " + "Filler words about nothing. " * 12)
+    _, _, err = run(
+        capsys, hub_root, "search", "--scope", "notes", "--limit", "1", "zebra stripes tsetse"
+    )
+    assert "lower-scoring note hidden" in err and "next: --offset" not in err

@@ -616,25 +616,36 @@ def _named_memories(folder: Path | None) -> list[records.Memory]:
     )
 
 
-def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
-    """An exact handle and the list it was found in (`project`, `parent: <folder>` or `global`): the project
-    scope wins, then the parents nearest first, then the global one. `--project` looks at that project only."""
+def _memory_pools(args: argparse.Namespace) -> list[tuple[str, list[records.Memory]]]:
+    """The lists a handle is looked up in, in the order they win: `--project` looks at that project only."""
     named = getattr(args, "project", None)
     if named:  # an explicit, read-only look at another project
-        found = next(
-            (m for m in _named_memories(_named_folder(named)) if m.handle == handle),
-            None,
-        )
-        return ("project", found) if found else None
+        return [("project", _named_memories(_named_folder(named)))]
+    return _memory_lists(args)
+
+
+def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
+    """An exact handle and the list it was found in (`project`, `parent: <folder>` or `global`): the project
+    scope wins, then the parents nearest first, then the global one."""
     return next(
         (
             (label, m)
-            for label, memories in _memory_lists(args)
+            for label, memories in _memory_pools(args)
             for m in memories
             if m.handle == handle
         ),
         None,
     )
+
+
+def _memory_handles_by_prefix(args: argparse.Namespace, prefix: str) -> list[str]:
+    """The sorted handles that start with `prefix`, each once, over the lists `_locate_memory` reads."""
+    return sorted({
+        m.handle
+        for _, memories in _memory_pools(args)
+        for m in memories
+        if m.handle.startswith(prefix)
+    })
 
 
 def _find_memory(args: argparse.Namespace, handle: str) -> records.Memory | None:

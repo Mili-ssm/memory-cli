@@ -118,14 +118,17 @@ def snippet(
 ) -> str:
     """The body line (not blank, heading, table separator or inside a fenced code block) with the highest
     total weight of its distinct `terms` (`weights`, else 1 each), earliest on ties; else the first such line.
+    A line equal to the note's title is skipped: the hit line already shows it.
     Whitespace is collapsed and text over `width` is cut with an ellipsis."""
     body = note.body.splitlines()
     fenced = link_rules._in_fence(body)
+    title = " ".join(note_search._title(note).split())
     lines = [
         line
         for line, inside in zip(body, fenced, strict=False)
         if not inside
         and line.strip()
+        and " ".join(line.split()) != title
         and not line.lstrip().startswith("#")
         and not set(line.strip()) <= set("|-: ")
     ]
@@ -732,10 +735,22 @@ def _show_project_handle(args: argparse.Namespace, arg: str) -> _ShowPart | None
 
 
 def _show_memory_handle(args: argparse.Namespace, arg: str) -> _ShowPart:
-    located = common._locate_memory(args, arg.removeprefix("m:"))
+    handle = arg.removeprefix("m:")
+    located = common._locate_memory(args, handle)
+    if located is None and handle:  # as for notes, a unique prefix of a handle names the memory
+        candidates = common._memory_handles_by_prefix(args, handle)
+        if len(candidates) > 1:
+            print(
+                f"ambiguous: {arg} matches {len(candidates)} memories:",
+                *[f"m:{h}" for h in candidates[:10]],
+                sep="\n",
+                file=sys.stderr,
+            )
+            return _ShowPart([], [], ok=False)
+        located = common._locate_memory(args, candidates[0]) if candidates else None
     if located is None:
-        print(f"mem: no memory {arg}", file=sys.stderr)
-        return _ShowPart([f"== {arg}\n(not found)"], [], ok=False)
+        print(f'mem: no memory {arg}; find it with: mem search "<words>"', file=sys.stderr)
+        return _ShowPart([], [], ok=False)
     label, found = located
     if found.error is not None:
         print(
@@ -798,7 +813,8 @@ def cmd_show(args: argparse.Namespace) -> int:
                 ranges=args.ranges,
             )
         )
-    print("\n\n".join(part.blocks))
+    if part.blocks:
+        print("\n\n".join(part.blocks))
     if part.ok:
         common.log_usage(
             args.root,
@@ -1079,8 +1095,10 @@ def _search_context(
     corpus: note_search.Corpus | None,
     others: list[tuple[str, Path]],
     default_type: str | None,
-    memory_cap: int,
+    options: tuple[int, bool],
 ) -> _SearchContext:
+    """`options`: the memory cap per scope, and whether any query found a note."""
+    memory_cap, notes_found = options
     filters = _search_filters(args)
     with_notes = args.scope != "memories"
     names = short_handles(args.root) if args.handles and with_notes else {}
@@ -1091,7 +1109,7 @@ def _search_context(
         if args.scope != "notes"
         and not args.offset
         and not filters
-        and (args.detail != "paths" or not with_notes)
+        and (args.detail != "paths" or not with_notes or not notes_found)
         else ([], [])
     )
     # like memories, syntheses stay out of any narrowed, paged or path-only listing; they follow the notes
@@ -1350,7 +1368,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     except (note_files.FrontmatterError, OSError) as exc:
         print(f"mem: cannot search: {exc}", file=sys.stderr)
         return 1
-    ctx = _search_context(args, corpus, others, default_type, memory_cap)
+    ctx = _search_context(args, corpus, others, default_type, (memory_cap, any(ranks)))
     more = False
     for query, ranked, linked, hidden in zip(queries, ranks, linkeds, hiddens, strict=False):
         more = _search_one(ctx, query, ranked, linked, more)
@@ -1442,6 +1460,13 @@ def _related_print(
 
 
 def cmd_related(args: argparse.Namespace) -> int:
+    if args.path.startswith("m:"):
+        print(
+            "mem: related works on notes only; for a memory, search its words: "
+            'mem search --scope memories "<words>"',
+            file=sys.stderr,
+        )
+        return 1
     path = common.resolve_note(args.root, args.path)
     if isinstance(path, list):
         common._ambiguous(args.path, path)
