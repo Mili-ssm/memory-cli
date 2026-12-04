@@ -25,12 +25,20 @@ def write_fake(folder: Path, name: str, python_source: str) -> Path:
         source = source.split("\n", 1)[1] if "\n" in source else ""
     script = folder / f"{name}.py"
     if WINDOWS:
+        # ScriptMaker copies source to target and skips a copy that is not newer, so the source lives apart: with
+        # one folder for both it would compare the file with itself and write no `.exe`.
+        sources = folder / ".fake-sources"
+        sources.mkdir(exist_ok=True)
+        script = sources / f"{name}.py"
         script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
-        maker = ScriptMaker(str(folder), str(folder))  # pyright: ignore[reportPossiblyUnboundVariable]
+        maker = ScriptMaker(str(sources), str(folder))  # pyright: ignore[reportPossiblyUnboundVariable]
         maker.variants = {""}
         maker.clobber = True
-        maker.make(str(script))
-        return folder / f"{name}.exe"
+        made = maker.make(str(script))
+        exe = folder / f"{name}.exe"
+        if not exe.is_file():
+            raise RuntimeError(f"ScriptMaker wrote {made}, not {exe}")
+        return exe
     script.write_text(source, encoding="utf-8")
     launcher = folder / name
     launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$0.py" "$@"\n', encoding="utf-8")
