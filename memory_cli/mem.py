@@ -131,7 +131,7 @@ def _parser_add_search(sub: Any) -> None:
     find_parser = sub.add_parser("find", help="list notes matching all filters")
     search_parser = sub.add_parser("search", help="rank notes by BM25 relevance to a query")
     search_parser.add_argument("query")
-    search_parser.add_argument("--limit", type=_limit, default=10)
+    search_parser.add_argument("--limit", type=_limit, default=None, help=read.LIMIT_HELP)
     search_parser.add_argument(
         "--offset", type=_offset, default=0, help="skip the first N results (default: 0)"
     )

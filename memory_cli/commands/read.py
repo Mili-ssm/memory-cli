@@ -8,6 +8,7 @@ import datetime
 import math
 import os
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from functools import cached_property
@@ -37,6 +38,12 @@ if TYPE_CHECKING:
 _SECTION_LEVEL = 2  # the heading level of a `## ` section
 
 
+MEMORY_CAP = 3  # memories shown per scope unless `--scope memories --limit N` raises it
+NOTE_LIMIT = 10
+LIMIT_HELP = (
+    f"print at most N notes (default: {NOTE_LIMIT}); with --scope memories, at most N memories "
+    f"per scope (default: {MEMORY_CAP} per scope in every scope)"
+)
 _SPARSE_HITS = 3  # fewer hits than this makes a search look for more
 
 
@@ -925,6 +932,7 @@ class _SearchContext:
     default_type: str | None
     filters: dict[str, Any]
     today: datetime.date
+    memory_cap: int = MEMORY_CAP
 
     @cached_property
     def full_corpus(self) -> note_search.Corpus:
@@ -948,6 +956,11 @@ class _QueryHits:
     linked: list[tuple[note_files.Note, float]]
     printed: list[tuple[str, str]]  # (handle, scope kind: project, parent or global)
     sections: list[tuple[document.Synthesis, document.Section]]
+
+
+def _memory_cap(args: argparse.Namespace) -> int:
+    """Memories shown per scope: `--limit` when only memories are searched, else the default cap."""
+    return args.limit if args.scope == "memories" and args.limit else MEMORY_CAP
 
 
 def _search_check_args(args: argparse.Namespace, queries: list[str]) -> None:
@@ -1064,10 +1077,11 @@ def _search_load_memories(
 def _search_context(
     args: argparse.Namespace,
     corpus: note_search.Corpus | None,
-    filters: dict[str, Any],
     others: list[tuple[str, Path]],
     default_type: str | None,
+    memory_cap: int,
 ) -> _SearchContext:
+    filters = _search_filters(args)
     with_notes = args.scope != "memories"
     names = short_handles(args.root) if args.handles and with_notes else {}
     today = datetime.date.today()
@@ -1102,6 +1116,7 @@ def _search_context(
         default_type=default_type,
         filters=filters,
         today=today,
+        memory_cap=memory_cap,
     )
 
 
@@ -1148,19 +1163,51 @@ def _forgotten_matches(
 
 def _search_scope_hits(
     ctx: _SearchContext, loaded: list[records.Memory], tokens: list[str]
-) -> tuple[list[records.Memory], int, lifetimes_settings.Lifetimes]:
-    """The hits of one scope, the forgotten matches it hides (none with `--all-memories`, which shows them), and
-    the lifetimes that name the stage of its ended hits."""
+) -> tuple[list[records.Memory], int, int, lifetimes_settings.Lifetimes]:
+    """The hits of one scope (at most the cap), how many more match, the forgotten matches it hides (none with
+    `--all-memories`, which shows them), and the lifetimes that name the stage of its ended hits."""
     lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
     if ctx.args.all_memories:
-        hits = records.match_memories(
-            loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, include_dead=True
+        found = records.match_memories(
+            loaded,
+            tokens,
+            ctx.today,
+            tokenize=records.tokenize,
+            limit=len(loaded),
+            include_dead=True,
         )
-        return hits, 0, lifetimes
-    hits = records.match_memories(
-        loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, lifetimes=lifetimes
-    )
-    return hits, _forgotten_matches(ctx, loaded, tokens, lifetimes), lifetimes
+        forgotten = 0
+    else:
+        found = records.match_memories(
+            loaded,
+            tokens,
+            ctx.today,
+            tokenize=records.tokenize,
+            limit=len(loaded),
+            lifetimes=lifetimes,
+        )
+        forgotten = _forgotten_matches(ctx, loaded, tokens, lifetimes)
+    hits = found[: ctx.memory_cap]
+    return hits, len(found) - len(hits), forgotten, lifetimes
+
+
+def _print_more_memories(
+    ctx: _SearchContext, query: str, scope: str, counts: tuple[int, int]
+) -> None:
+    """Under a scope's memories, when `counts` (shown, more) has more: how many more match and the command that
+    shows them. In paths mode it goes to stderr, so stdout stays one handle per line."""
+    shown, more = counts
+    if not more:
+        return
+    args = ctx.args
+    flags = ["--scope", "memories", "--limit", str(shown + more)]
+    flags += ["--all-memories"] * args.all_memories + ["--children"] * args.children
+    flags += ["--all-projects"] * args.all_projects
+    flags += [part for name in args.project or [] for part in ("--project", name)]
+    noun = "memory" if more == 1 else "memories"
+    command = shlex.join(["mem", "search", *flags, "--", query])
+    line = f"-- {more} more {noun} match in {scope}; show: {command} --"
+    print(line, file=sys.stderr if args.detail == "paths" else sys.stdout)
 
 
 def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str, str]], bool]:
@@ -1174,11 +1221,12 @@ def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str
     for scope, loaded in [*ctx.memories, *ctx.other_memories]:
         if not loaded:
             continue
-        hits, hidden, lifetimes = _search_scope_hits(ctx, loaded, tokens)
+        hits, more, hidden, lifetimes = _search_scope_hits(ctx, loaded, tokens)
         forgotten += hidden
         if not hits:
             continue
         _search_print_memory_hits(ctx, scope, hits, lifetimes)
+        _print_more_memories(ctx, query, scope, (len(hits), more))
         if scope.startswith("project:"):
             from_others = True
         else:
@@ -1294,14 +1342,15 @@ def cmd_search(args: argparse.Namespace) -> int:
     )
     if others is None:
         return 2
-    filters = _search_filters(args)
+    memory_cap = _memory_cap(args)
+    args.limit = args.limit or NOTE_LIMIT
     default_type = None if args.deep or args.type else "knowledge"
     try:
         corpus, ranks, linkeds, hiddens = _search_rank(args, queries, default_type)
     except (note_files.FrontmatterError, OSError) as exc:
         print(f"mem: cannot search: {exc}", file=sys.stderr)
         return 1
-    ctx = _search_context(args, corpus, filters, others, default_type)
+    ctx = _search_context(args, corpus, others, default_type, memory_cap)
     more = False
     for query, ranked, linked, hidden in zip(queries, ranks, linkeds, hiddens, strict=False):
         more = _search_one(ctx, query, ranked, linked, more)

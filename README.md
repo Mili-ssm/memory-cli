@@ -50,6 +50,8 @@ uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 
 `mem search` lists the notes scoring at least half the top note's score; a line on stderr after the results says how many lower-scoring notes it hid (and names a note that is the only one holding a query term), and `--all-notes` lists them. Another line names the query terms no note holds. The paging footer counts only the notes shown. The engine's own research pass asks for the uncut list.
 
+`mem search` shows at most 3 memories per scope (project, each parent, global). When more match, a line under that scope's memories says how many and gives the command that shows them; `--scope memories --limit N` raises the cap to N per scope (without `--scope memories`, `--limit` counts notes only).
+
 Exit code 6 of `mem`: another `mem` command was writing memories for more than 2 s (the write lock in the state folder); nothing was written, run the command again. The engine's own background passes retry a child that exits 6 twice, one second apart, and log a final 6 as a failure of that pass; they never count it as a refusal.
 
 ## Memories of parent and child projects

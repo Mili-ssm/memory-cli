@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - `mem search` no longer lists unrelated notes under the relevant ones: it hides notes scoring under half the top note's score (a query with three strong matches printed medicine and economics notes after them). A line on stderr says how many it hid and names a note that is the only one holding a query term; `--all-notes` lists them all. Another line names query terms no note holds. The `-- 1-10 of N` footer counts only the notes above the cut-off. `mem-research` keeps the uncut list. Ranking in `related`, `--deep` and multi-query search is unchanged.
+- `mem search` no longer hides memories silently: it shows at most 3 per scope as before, and when more match a line under that scope says how many (`-- 2 more memories match in global; show: mem search ... --`) with the command that shows them. `--scope memories --limit N` raises the cap to N per scope; `--limit` still counts notes only otherwise. The help text states both defaults.
 
 ### Fixed
 
