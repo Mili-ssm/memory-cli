@@ -37,6 +37,25 @@ PAGES = {
         "H1 H2 c1 c2",
     ),
     "unclosed script": ("<p>shown</p><script>swallowed to the end", "shown"),
+    "implied end of p": (
+        '<div><p aria-hidden="true">Note<p>Visible para</p></div><p>after</p>',
+        "Visible para after",
+    ),
+    "implied end of li": ("<ul><li hidden>SECRET<li>two<li>three</ul>", "two three"),
+    "implied end of dt and dd": ("<dl><dt hidden>SECRET<dd>def<dt>term</dl>", "def term"),
+    "implied end of tr and td": (
+        "<table><tr><td hidden>SECRET<td>b<tr hidden><td>SECRET2<tr><td>c</table>",
+        "b c",
+    ),
+    "implied end of tbody": (
+        "<table><thead hidden><tr><td>SECRET<tbody><tr><td>body</table>",
+        "body",
+    ),
+    "nested li stays hidden": (
+        "<ul><li hidden>SECRET<ul><li>inner</ul></li></ul><p>after</p>",
+        "after",
+    ),
+    "hidden p closes with its parent": ("<div><p hidden>SECRET</div><p>after</p>", "after"),
 }
 
 
@@ -45,6 +64,19 @@ def test_both_callers_read_the_same_visible_text(markup, expected):
     """The quote check (`html_text`) and the stored source text (`html_to_text`) hide the same things."""
     assert checks.normalize(web.html_text(markup)) == expected
     assert " ".join(sources.html_to_text(markup.encode()).split()) == expected
+
+
+def test_line_breaks_survive_only_inside_pre_and_textarea():
+    assert web.html_text("<pre>line one\n\nline two\nline three</pre>").strip("\n") == (
+        "line one\n\nline two\nline three"
+    )
+    assert web.html_text("<textarea>a\nb</textarea>").strip("\n") == "a\nb"
+    assert web.html_text("<span>a\nb</span>") == "a b"
+
+
+def test_an_option_ends_where_the_next_one_opens():
+    page = "<select><option hidden>SECRET<option>two</select><p>after</p>"
+    assert checks.normalize(web.html_text(page)) == "two after"
 
 
 def test_only_the_stored_text_drops_page_furniture():

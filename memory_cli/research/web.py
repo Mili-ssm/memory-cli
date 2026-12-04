@@ -140,6 +140,9 @@ _BLOCK = {
     "li",
     "ul",
     "ol",
+    "dl",
+    "dt",
+    "dd",
     "tr",
     "td",
     "th",
@@ -197,6 +200,50 @@ _VOID = {
 }
 
 
+# Elements whose end tag is optional, with the start tags that imply it (a tolerant parser's rule, not a full HTML
+# parser): an open one is closed, with what it holds, when such a tag opens. `p` closes on any block-level start tag.
+_P_CLOSERS = (_BLOCK - {"br", "title", "body", "head"}) | {
+    "dl",
+    "dt",
+    "dd",
+    "hr",
+    "form",
+    "aside",
+    "nav",
+    "main",
+}
+_SECTIONS = {"thead", "tbody", "tfoot"}
+_CLOSES_ON: dict[str, set[str]] = {
+    "p": _P_CLOSERS,
+    "li": {"li"},
+    "dt": {"dt", "dd"},
+    "dd": {"dt", "dd"},
+    "tr": {"tr"} | _SECTIONS,
+    "td": {"td", "th", "tr"} | _SECTIONS,
+    "th": {"td", "th", "tr"} | _SECTIONS,
+    "option": {"option", "optgroup"},
+    "optgroup": {"optgroup"},
+    "thead": _SECTIONS,
+    "tbody": _SECTIONS,
+    "tfoot": _SECTIONS,
+}
+# an element of these opens a new scope: an optional-end element outside it is not closed by what opens inside
+_SCOPE = {
+    "ul",
+    "ol",
+    "dl",
+    "table",
+    "select",
+    "div",
+    "body",
+    "section",
+    "article",
+    "blockquote",
+    "button",
+}
+_PREFORMATTED = {"pre", "textarea"}
+
+
 _HIDING_STYLE = re.compile(r"display:none|visibility:hidden")
 
 
@@ -225,6 +272,8 @@ class _Text(html.parser.HTMLParser):
         self.raw_tag: str | None = None
         self.raw: list[str] = []
 
+    # A visible child of a hidden parent (`<span style="visibility:visible">` in a `visibility:hidden` one) stays
+    # dropped: rare, and the stored text loses nothing a reader could rely on.
     def _open_chrome(self, tag: str) -> None:
         if not self.drop_chrome:
             return
@@ -239,9 +288,25 @@ class _Text(html.parser.HTMLParser):
         if tag in self.chrome:
             del self.chrome[len(self.chrome) - 1 - self.chrome[::-1].index(tag) :]
 
+    def _close_implied(self, tag: str) -> None:
+        """Close the open elements whose optional end tag `tag` implies (hidden ones stop hiding)."""
+        closed = True
+        while closed:
+            closed = False
+            for index in range(len(self.open) - 1, -1, -1):
+                name = self.open[index][0]
+                if tag in _CLOSES_ON.get(name, ()):
+                    self.hidden -= sum(h for _, h in self.open[index:])
+                    del self.open[index:]
+                    closed = True
+                    break
+                if name in _SCOPE:
+                    break
+
     def handle_starttag(self, tag: str, attrs: Any) -> None:
         if tag in {"script", "style"}:
             self.raw_tag, self.raw = tag, []
+        self._close_implied(tag)
         self._open_chrome(tag)
         if tag in _SKIP:
             self.skip += 1
@@ -271,9 +336,12 @@ class _Text(html.parser.HTMLParser):
         if self.raw_tag:
             self.raw.append(data)
         if not self.skip and not self.hidden and not self.chrome:
-            self.parts.append(
-                re.sub(r"\s+", " ", data)
-            )  # a newline inside the markup is not a line break
+            if any(tag in _PREFORMATTED for tag, _ in self.open):
+                self.parts.append(data)  # line breaks count inside <pre> and <textarea>
+            else:
+                self.parts.append(
+                    re.sub(r"\s+", " ", data)
+                )  # a newline inside the markup is not a line break
 
 
 _PAST_RAW = re.compile(r"<[a-z/]", re.IGNORECASE)
@@ -311,7 +379,7 @@ PDFTOTEXT = [
     "-q",
     "-enc",
     "UTF-8",
-]  # every call asks for UTF-8: the default follows the locale
+]  # every call passes `-enc UTF-8`, and `_pdf_text` decodes the output as UTF-8
 
 
 def pdftotext_installed() -> bool:
