@@ -246,6 +246,10 @@ def test_memory_and_note_modules_never_import_synthesize():
 FROZEN_EDGES = {
     ("corroborate", "capture"),
     ("corroborate", "digest"),
+    (
+        "hooks",
+        "session",
+    ),  # `mem hook post-compact` runs the handoff check of `session` without the commands
 }
 PLANNED_PACKAGES = {
     "corroborate", "research", "capture", "settle", "digest", "session", "core", "memories", "syntheses", "notes", "synthesize", "entry", "commands", "integrate", "hooks",
@@ -291,7 +295,7 @@ PACKAGE_DEPENDENCIES = {
     "digest": {"core", "memories"},
     "session": {"core", "notes"},
     "research": {"core", "memories", "notes", "synthesize"},
-    "hooks": {"core"},
+    "hooks": {"core", "session"},
     "entry": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
     "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate", "hooks"},
 }  # fmt: skip
@@ -303,7 +307,7 @@ PACKAGE_IMPORTERS = {
     "settle": {"mem", "commands"},
     "integrate": {"mem", "commands"},
     "digest": {"mem", "corroborate", "commands"},
-    "session": {"mem", "commands"},
+    "session": {"mem", "commands", "hooks"},
     "hooks": {"commands", "launcher"},
     "entry": {"__main__"},
     "commands": {"mem"},

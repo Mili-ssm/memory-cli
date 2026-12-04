@@ -7,8 +7,9 @@
 `hook_record`: the `.hook` record of a config file the session-start hook wrote, so a hand-written one stays
 `offload_policy`: the session-start hook that prints the plugin's offload table
 `subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
+`post_compact`: the post-compact hook, the handoff check of a compaction summary, bounded to 4 s
 `dispatch`: runs one event; it never breaks the host session (exit 0 and one stderr line on any failure)
 
 Light on purpose: `mem hook` must start without the heavy command modules (`memory_cli.launcher` routes it before `mem` loads).
-Imports stdlib and `core` only.
+Imports stdlib, `core` and `session` (the compaction check) only.
 """

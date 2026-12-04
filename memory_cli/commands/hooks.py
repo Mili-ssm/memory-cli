@@ -19,7 +19,7 @@ from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, frontmatter, jobs, resources
 from memory_cli.memories import children, project_move, records, relatives, rules
-from memory_cli.session import handoff
+from memory_cli.session import compact_log
 from memory_cli.session import notices as session_notices
 from memory_cli.settle import state as settle_state
 
@@ -597,58 +597,14 @@ def cmd_session_index(args: argparse.Namespace) -> int:
     return 0
 
 
-_COMPACT_PARSE_LIMIT = 1_000_000
-_COMPACT_OUT_LIMIT = 300
-_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-
-
-def _compact_entry(
-    data: dict[str, Any], summary: str, found: dict[str, str], lines: list[str], started: float
-) -> dict[str, Any]:
-    """The hook log line of a compaction: counts and flags only."""
-    text = summary[:_COMPACT_PARSE_LIMIT]
-    trigger, session = data.get("trigger"), data.get("session_id")
-    return {
-        "hook": "post-compact",
-        "trigger": trigger if isinstance(trigger, str) and trigger in {"manual", "auto"} else None,
-        "session": session if isinstance(session, str) and _SESSION_ID.fullmatch(session) else None,
-        "chars": len(summary),
-        "marker": handoff.has_marker(text),
-        "handoff": [f for f in handoff.FIELDS if f in found],
-        "plan_named": handoff.names_plan(found.get("plan", "")),
-        "unrecorded": handoff.unrecorded(text),
-        "mismatches": len(lines),
-        "ms": int((time.monotonic() - started) * 1000),
-    }
-
-
-def _unrecorded_nudge(items: int) -> str:
-    noun = "1 item" if items == 1 else f"{items} items"
-    return f'The summary lists {noun} marked "not yet recorded": record each with mem remember before you continue.'
-
-
-def _compact_log(args: argparse.Namespace, started: float) -> None:
-    data = _hook_input() if args.hook else {}
-    summary = data.get("compact_summary")
-    if not isinstance(summary, str):
-        return
-    text = summary[:_COMPACT_PARSE_LIMIT]
-    cwd = _hook_cwd(data)
-    found = handoff.parse(text)
-    lines = handoff.mismatches(found, cwd)
-    items = handoff.unrecorded(text)
-    out = [_unrecorded_nudge(items), *lines] if items else lines
-    if out:
-        print("\n".join(out)[:_COMPACT_OUT_LIMIT])
-    if args.hook:
-        common._log_hook(_compact_entry(data, summary, found, lines, started))
-
-
 def cmd_compact_log(args: argparse.Namespace) -> int:
     """Never fails and prints nothing on bad input. Prints the handoff mismatch lines and logs counts only."""
     started = time.monotonic()
     try:
-        _compact_log(args, started)
+        data = _hook_input() if args.hook else {}
+        text = compact_log.check(data, os.environ, _hook_cwd(data), started, log=args.hook)
+        if text:
+            print(text)
     except Exception:
         logger.debug("logging the compact summary failed", exc_info=True)
     return 0

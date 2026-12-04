@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from memory_cli.core import config, frontmatter, jobs, resources, safe_io
+from memory_cli.core import config, frontmatter, hook_log, jobs, resources, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
@@ -304,24 +304,9 @@ def _read_only_store(store: Path | None, path: Path) -> bool:
     )
 
 
-def _append_hook_log(entry: dict[str, Any]) -> None:
-    folder = data_dir(os.environ)
-    if folder is None:
-        return
-    log_path = folder / "hooks" / "log.jsonl"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        os.write(fd, (json.dumps(entry) + "\n").encode("ascii"))
-    finally:
-        os.close(fd)
-
-
 def _log_hook(entry: dict[str, Any]) -> None:
     """Append one line to the hook log in the data folder; never raises. Holds no text and no path."""
-    entry = {"t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), **entry}
-    with contextlib.suppress(OSError, ValueError, TypeError):
-        _append_hook_log(entry)
+    hook_log.append(entry, os.environ)
 
 
 def _check_terms(texts: Sequence[str], kind: str, approved: bool) -> int:

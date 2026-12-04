@@ -11,6 +11,7 @@
 `codex_pass`: one Codex session of a pass in the shape the builders read, the token cap, the refusal text
 `file_journal`: private rollback journals for file operations
 `mem_child`: running `mem` from a job: the command, a child call with retry, the session environment, the default store, the history commit
+`hook_log`: the hook log, one JSON line per hook run in the data folder
 `jobs`: generic job pieces: status and lock files, run lock, private JSON
 `store_limits`: the folder names and the file size a store keeps out of git
 `safe_io`: writes into memory folders that never follow a symlink
