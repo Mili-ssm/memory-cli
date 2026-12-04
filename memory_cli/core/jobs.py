@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from memory_cli.core import config, safe_io
-from memory_cli.core.platform import files, locks
+from memory_cli.core.platform import files, locks, modes
 
 STALE_RUNNING_SECONDS = 3600  # a `running` status older than this is a run that was killed
 LOCK_NAME = "run.lock"
@@ -136,7 +136,7 @@ def write_private(path: Path, text: str) -> None:
     """Never follows a symlink at `path`; the mode is set on the descriptor before anything is written."""
     fd = files.open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
-        os.fchmod(f.fileno(), 0o600)
+        modes.chmod_fd(f.fileno(), 0o600)
         f.write(text)
 
 

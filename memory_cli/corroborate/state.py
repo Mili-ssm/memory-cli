@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from memory_cli.core import jobs, safe_io
-from memory_cli.core.platform import files, locks
+from memory_cli.core.platform import files, locks, modes
 
 DEFAULT_BUDGET = 0.25  # USD per session
 
@@ -116,7 +116,7 @@ class Journal:
 def write_private_bytes(path: Path, data: bytes) -> None:
     fd = files.open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
-        os.fchmod(f.fileno(), 0o600)
+        modes.chmod_fd(f.fileno(), 0o600)
         f.write(data)
 
 

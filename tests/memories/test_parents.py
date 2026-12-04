@@ -237,7 +237,18 @@ def test_symlinked_memory_is_skipped_silently(home, env):
 def test_memory_of_another_user_is_skipped(home, env, monkeypatch):
     memory(repo(home / "outer"))
     inner = repo(home / "outer" / "inner")
-    monkeypatch.setattr(os, "getuid", lambda: os.stat(home).st_uid + 1)
+    monkeypatch.setattr(parents.modes, "owned_by_me", lambda info: False)
+    assert parents.find_parents(inner, env) == parents.Parents((), ())
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "getuid"), reason="POSIX owner ids; Windows trusts the profile ACL"
+)
+def test_memory_of_another_uid_is_skipped_by_the_real_owner_check(home, env, monkeypatch):
+    memory(repo(home / "outer"))
+    inner = repo(home / "outer" / "inner")
+    other = os.stat(home).st_uid + 1
+    monkeypatch.setattr(os, "getuid", lambda: other)
     assert parents.find_parents(inner, env) == parents.Parents((), ())
 
 

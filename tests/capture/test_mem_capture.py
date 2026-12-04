@@ -17,6 +17,7 @@ from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
 from support.launch import dispatch_mem, mem_run, run_entry
 from support.markers import needs_uv
+from support.privileges import running_as_root
 
 CAPTURE = resources.mem_command("mem-capture")
 MODE_FILE = 0o600
@@ -1323,7 +1324,7 @@ def test_a_retired_parent_record_is_not_listed(parented):
     assert PARENT_OTHER in text and PARENT_ECHO not in text
 
 
-@pytest.mark.skipif(os.getuid() == 0, reason="root reads any file")
+@pytest.mark.skipif(running_as_root(), reason="root reads any file")
 def test_an_unreadable_parent_record_is_skipped_silently(parented):
     parent_remember(parented, PARENT_OTHER)
     file = next(records.project_dir(parented.parent).glob("*.md"))

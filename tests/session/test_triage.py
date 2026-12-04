@@ -1,6 +1,5 @@
 import datetime
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,6 +8,7 @@ from memory_cli import mem
 from memory_cli.commands import hooks
 from memory_cli.core import safe_io
 from memory_cli.memories import records
+from support.privileges import running_as_root
 
 TODAY = datetime.date.today()
 CLAIM = "Zebra caches expire silently under load."
@@ -411,7 +411,7 @@ def test_the_quarantine_count_includes_a_lapsed_record_and_skips_a_forgotten_one
 
 
 def test_reject_refuses_when_a_project_folder_has_no_read_permission(world, capsys):
-    if os.geteuid() == 0:
+    if running_as_root():
         pytest.skip("root reads any folder")
     m = released(capsys)
     ok = link(world, m.handle, world.pa)

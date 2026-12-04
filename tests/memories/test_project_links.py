@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import datetime
-import os
 
 import pytest
 import yaml
 from memory_cli.memories import project_links as pl
 from memory_cli.memories.project_file import MAX_BYTES
+from support.privileges import running_as_root
 
 
 @pytest.mark.parametrize(
@@ -127,7 +127,7 @@ def test_unlinked_values(tmp_path, value, expected, problem):
     assert bool(problems) is problem
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+@pytest.mark.skipif(running_as_root(), reason="root ignores permissions")
 def test_read_links_reports_an_unlistable_projects_dir(tmp_path):
     (tmp_path / "projects").mkdir()
     (tmp_path / "projects").chmod(0)
@@ -140,7 +140,7 @@ def test_read_links_reports_an_unlistable_projects_dir(tmp_path):
     assert str(tmp_path / "projects") in problems[0]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+@pytest.mark.skipif(running_as_root(), reason="root ignores permissions")
 def test_read_links_reports_an_unreadable_entry_folder(tmp_path):
     folder = _put(tmp_path, "locked", {"link": {"remotes": ["github.com/o/r"]}})
     _put(tmp_path, "fine", {"link": {"remotes": ["github.com/o/s"]}})

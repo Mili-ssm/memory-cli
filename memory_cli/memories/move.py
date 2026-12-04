@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from memory_cli.core import safe_io
+from memory_cli.core.platform import modes
 from memory_cli.memories import journal, locations, project_links
 from memory_cli.memories.children import find_children
 from memory_cli.memories.model import MAX_FILE_BYTES, PROJECT_DIR
@@ -153,9 +154,7 @@ def _publish(tmp: Path, path: Path) -> None:
 
 def _written_mode() -> int:
     """The mode a memory file gets from `mem remember`: `0o666 & ~umask`, not the 0600 of a temporary file."""
-    mask = os.umask(0)
-    os.umask(mask)
-    return 0o666 & ~mask
+    return 0o666 & ~modes.umask()
 
 
 def _publish_copy(source: Memory, path: Path, came_from: str, today: datetime.date) -> Memory:
@@ -166,7 +165,7 @@ def _publish_copy(source: Memory, path: Path, came_from: str, today: datetime.da
         with os.fdopen(
             fd, "wb"
         ) as out:  # owns the descriptor: closed before the link, as Windows needs
-            os.fchmod(out.fileno(), _written_mode())
+            modes.chmod_fd(out.fileno(), _written_mode())
             out.write(data)
         update(_parse(tmp, "project"), today, moved_from=came_from, moved_on=today)
         _publish(tmp, path)

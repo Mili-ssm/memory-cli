@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from memory_cli.core.platform import files
+from memory_cli.core.platform import files, modes
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -79,12 +79,6 @@ def _open_regular(path: Path, follow_symlinks: bool) -> Generator[BinaryIO]:
         os.close(fd)
 
 
-def _umask() -> int:
-    mask = os.umask(0)
-    os.umask(mask)
-    return mask
-
-
 def _close_quietly(fd: int) -> None:
     with contextlib.suppress(OSError):  # fdopen may already have closed it; keep the original error
         os.close(fd)
@@ -95,8 +89,8 @@ def _default_mode(path: Path) -> int:
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return 0o666 & ~_umask()
-    return stat.S_IMODE(st.st_mode) if stat.S_ISREG(st.st_mode) else 0o666 & ~_umask()
+        return 0o666 & ~modes.umask()
+    return stat.S_IMODE(st.st_mode) if stat.S_ISREG(st.st_mode) else 0o666 & ~modes.umask()
 
 
 def _write_fd(fd: int, data: bytes) -> None:
