@@ -12,6 +12,7 @@ from memory_cli.core import resources
 from memory_cli.entry import research
 from memory_cli.memories import records
 from memory_cli.research import pipeline as rp
+from support.executables import write_fake
 from support.launch import dispatch_mem, run_entry
 from support.markers import needs_uv
 
@@ -26,13 +27,12 @@ FAKE_TOKEN = "ghp_" + "a" * 36  # built from parts: obviously fake
 LEAKY = "Internal builds ship with the key " + FAKE_TOKEN
 ANSWER = "ANSWERMARK from memory (attention-replaces-recurrence)"
 
-FAKE = """#!/usr/bin/env python3
-import json, os, shutil, sys
+FAKE = """import json, os, shutil, sys
 argv = sys.argv[1:]
 prompt = argv[1]
 kind = "web" if "WebSearch,WebFetch" in argv else "memory" if "need.json" in prompt else "verdict"
 mine = {k: v for k, v in os.environ.items() if k.startswith(("MEM_", "CLAUDE_PLUGIN"))}
-path = [p for p in os.environ.get("PATH", "").split(os.pathsep) if os.access(os.path.join(p, "mem"), os.X_OK)]
+path = [p for p in os.environ.get("PATH", "").split(os.pathsep) if any(os.path.exists(os.path.join(p, "mem" + e)) for e in ("", ".cmd", ".exe"))]
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"kind": kind, "argv": argv, "env": mine, "mem_on_path": path, "cwd": os.getcwd()}) + "\\n")
 text = ""
@@ -98,9 +98,7 @@ def world(hub_root, tmp_path, server, monkeypatch):
     w.dir.mkdir()
     w.calls = tmp_path / "calls"
     w.gmem = tmp_path / "gmem"
-    w.fake = tmp_path / "fake-claude"
-    w.fake.write_text(FAKE)
-    w.fake.chmod(0o755)
+    w.fake = write_fake(tmp_path, "fake-claude", FAKE)
     note = (hub_root / "knowledge/computing" / f"{HANDLE}.md").read_text()
     (hub_root / "knowledge/computing/leaky-note.md").write_text(
         note.replace(CLAIM, LEAKY).replace("[llm, deep-learning, ml, computing]", "[computing]")
@@ -514,10 +512,7 @@ def test_the_run_stops_and_reports_when_the_budget_is_passed(world):
 
 
 def test_a_session_that_reports_no_cost_stops_the_run(world, tmp_path):
-    broken = tmp_path / "broken"
-    broken.write_text("#!/bin/sh\necho nothing\n")
-    broken.chmod(0o755)
-    world.fake = broken
+    world.fake = write_fake(tmp_path, "broken", 'print("nothing")\n')
     done = go(world)
     assert "Stopped: " + rp.headless.NO_COST in done.stdout
 

@@ -15,6 +15,7 @@ from memory_cli.memories import records
 from memory_cli.notes import note as note_files
 from memory_cli.research import checks as rc
 from memory_cli.research import web
+from support.executables import write_fake
 
 HANDLE = "attention-replaces-recurrence"
 LONG = "The invented gadget survives ten thousand folding cycles"
@@ -378,13 +379,12 @@ def test_pdf_is_not_checked_without_pdftotext(server, fetch_local, monkeypatch):
 
 
 def test_pdf_is_read_through_pdftotext(server, fetch_local, monkeypatch, tmp_path):
-    fake = tmp_path / "bin" / "pdftotext"
-    fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\ncat >/dev/null\necho 'text of the fake pdf'\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    write_fake(folder, "pdftotext", "import sys\nsys.stdin.read()\nprint('text of the fake pdf')\n")
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     assert fetch_local(f"{server}/pdf").strip() == "text of the fake pdf"
-    fake.write_text("#!/bin/sh\nexit 1\n")
+    write_fake(folder, "pdftotext", "import sys\nsys.exit(1)\n")
     with pytest.raises(web.NotCheckedError, match="pdf unreadable"):
         fetch_local(f"{server}/pdf")
 
