@@ -246,10 +246,6 @@ def test_memory_and_note_modules_never_import_synthesize():
 FROZEN_EDGES = {
     ("corroborate", "capture"),
     ("corroborate", "digest"),
-    (
-        "hooks",
-        "session",
-    ),  # `mem hook post-compact` runs the handoff check of `session` without the commands
 }
 PLANNED_PACKAGES = {
     "corroborate", "research", "capture", "settle", "digest", "session", "core", "memories", "syntheses", "notes", "synthesize", "entry", "commands", "integrate", "hooks",
@@ -282,7 +278,11 @@ ENTRY_PACKAGE = "entry"
 COMMANDS_PACKAGE = (
     "commands"  # the `mem` command handlers (A5, ADR 0028): a top layer, imported only by `mem`
 )
-TOP_LAYERS = {ENTRY_PACKAGE, COMMANDS_PACKAGE}
+TOP_LAYERS = {
+    ENTRY_PACKAGE,
+    COMMANDS_PACKAGE,
+    "hooks",
+}  # `mem hook` handlers call feature packages, like the commands
 PACKAGE_DEPENDENCIES = {
     "core": set(),
     "memories": {"core"},
