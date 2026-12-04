@@ -50,7 +50,6 @@ answer = plan[n] if n < len(plan) else "none"
 print(json.dumps({{"type": "result", "is_error": False, "result": answer,
                   "total_cost_usd": 0.0, "modelUsage": {{}}}}))
 """
-KEEP_GATE = "MEM_UNSUPPORTED_OS_OK"  # the import gate of `memory_cli` (Windows): children of the check need it
 CHECK_PART = "Values have exactly one owner.[old-note](../knowledge/notes/old-note.md)"
 NOTE_BODY = (
     "## Claim\n\n{claim}\n\n## Evidence\n\nObserved.\n\n## Applies when\n\nAlways.\n\n"
@@ -135,10 +134,8 @@ def _fake_claude(tmp: Path, replies: list[str]) -> Path:
 def _isolate(tmp: Path) -> None:
     """Point every state folder at `tmp`, so the check never touches the owner's data. Changes `os.environ`:
     call it inside `mock.patch.dict(os.environ)`."""
-    for name in [k for k in os.environ if k.startswith("MEM_") and k != KEEP_GATE]:
-        os.environ.pop(
-            name
-        )  # every one the check does not set below; the import gate's variable stays for children
+    for name in [k for k in os.environ if k.startswith("MEM_")]:
+        os.environ.pop(name)  # every one the check does not set below
     for name, folder in (
         ("MEM_DATA", "data"),
         ("XDG_DATA_HOME", "share"),

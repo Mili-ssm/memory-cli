@@ -16,7 +16,7 @@ from memory_cli.core import auto_state, headless, jobs, mem_child, resources
 from memory_cli.entry import auto as auto_entry
 from memory_cli.synthesize import pipeline as sp
 from support.executables import write_fake
-from support.isolation import os_gate
+from support.isolation import child_basics
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
 from support.markers import needs_uv, posix_permissions
 from support.modes import assert_mode
@@ -64,7 +64,7 @@ def world(tmp_path, hub_root):
     home = tmp_path / "home"
     home.mkdir()
     env = {
-        **os_gate(),
+        **child_basics(),
         "PATH": os.environ["PATH"],
         "HOME": str(home),
         "MEM_DATA": os.environ["MEM_DATA"],
