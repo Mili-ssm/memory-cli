@@ -232,6 +232,18 @@ def _print_new_problems(args: argparse.Namespace, problems: Sequence[str]) -> No
             print(f"mem: {problem}", file=sys.stderr)
 
 
+def counted(n: int, noun: str) -> str:
+    """`1 file`, `2 files`: a count with its noun in the right number."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def broken_pipe_status() -> int:
+    """A reader closed the pipe (`mem ... | head`): quiet the flush at exit and return the conventional 128 + SIGPIPE."""
+    with contextlib.suppress(OSError, ValueError):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return 141
+
+
 def refusal_code(exc: Exception) -> int:
     """Say why a command stopped, on one stderr line, and its exit code: a symlink where a command refuses one (2), a
     linked project whose store folder cannot be reached (1); nothing was written."""

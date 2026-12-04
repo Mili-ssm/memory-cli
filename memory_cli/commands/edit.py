@@ -892,7 +892,10 @@ def cmd_rename(args: argparse.Namespace) -> int:
         print(f"mem: {exc}", file=sys.stderr)
         return 1
     print(path.relative_to(args.root.resolve()).as_posix())
-    print(f"rewrote {links} links in {files} files", file=sys.stderr)
+    print(
+        f"rewrote {common.counted(links, 'link')} in {common.counted(files, 'file')}",
+        file=sys.stderr,
+    )
     return 0
 
 

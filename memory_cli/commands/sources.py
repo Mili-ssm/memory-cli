@@ -695,8 +695,8 @@ def _import_report(
         f"files: {len(plan.todo)} copied, {len(plan.same)} identical, {len(plan.conflicts)} conflicts"
     )
     print(f"topics: {len(plan.added)} added, {len(plan.kept)} kept as they were")
-    print(f"check: {len(problems)} problems")
-    print(f"flagged: {len(flagged)} files")
+    print(f"check: {common.counted(len(problems), 'problem')}")
+    print(f"flagged: {common.counted(len(flagged), 'file')}")
     for header, items in (
         ("skipped symlinks:", sorted(plan.skipped)),
         ("conflicts:", plan.conflicts),

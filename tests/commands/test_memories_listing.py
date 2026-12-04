@@ -66,8 +66,8 @@ def test_the_default_is_one_search_line_per_memory(project, capsys):
     put(project, "z1", "No topic here", kind="state", created=days_ago(1))
     out = run(capsys, "memories")[1]
     assert out == (
-        f"m:z1\t[memory: state, observed 1, {days_ago(1)}]\tNo topic here\n"
-        f"m:a1\t[memory: lesson, observed 1, {days_ago(2)}]\tAlpha claim with gaps\n\n"
+        f"m:z1\t[memory: state, observed 1, created {days_ago(1)}]\tNo topic here\n"
+        f"m:a1\t[memory: lesson, observed 1, created {days_ago(2)}]\tAlpha claim with gaps\n\n"
         "2 memories · 1 topic (1 without topic)\n"
     )
 

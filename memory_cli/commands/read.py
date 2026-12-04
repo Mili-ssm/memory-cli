@@ -554,10 +554,13 @@ def _memory_line(
     dead = common._memory_status(m, today, lifetimes, named=True)
     if dead == "forgotten" and m.status == "active" and m.valid_until:
         dead += f", ended {m.valid_until.isoformat()}"
-    created = m.created.isoformat() if m.created else "undated"
+    created = f"created {m.created.isoformat()}" if m.created else "undated"
+    until = (
+        f", until {m.valid_until.isoformat()}" if m.valid_until and m.valid_until > today else ""
+    )
     claim = " ".join(m.claim.split())  # a hand-edited tab or newline must not add a column
     return (
-        f"m:{m.handle}\t[memory: {m.kind}, observed {m.observed}, {created}{common._unconfirmed(m)}"
+        f"m:{m.handle}\t[memory: {m.kind}, observed {m.observed}, {created}{until}{common._unconfirmed(m)}"
         f"{', ' + dead if dead else ''}{', ' + FROM_REPOSITORY if m.from_repository else ''}]\t{claim}"
     )
 
@@ -886,8 +889,9 @@ def _stats_memory_line(args: argparse.Namespace) -> str | None:
     if not any(counts):
         return None
     counts = [[m for m in group if not records.quarantined(m)] for group in counts]
-    live = sum(records.is_live(m, today) for group in counts for m in group)
-    return f"memories: {len(counts[0])} project, {len(counts[1])} global ({live} live)"
+    live = [sum(records.is_live(m, today) for m in group) for group in counts]
+    dead = sum(map(len, counts)) - sum(live)
+    return f"memories: {live[0]} live project, {live[1]} live global ({dead} dead)"
 
 
 def _stats_usage_entries() -> int:

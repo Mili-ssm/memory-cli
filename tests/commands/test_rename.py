@@ -1,5 +1,6 @@
 import pytest
 from memory_cli import mem
+from memory_cli.commands import common
 from memory_cli.notes import check as check_rules
 
 EXIT_USAGE = 2
@@ -279,3 +280,8 @@ def test_unify_then_rename_is_undone_by_two_restores_in_reverse_order(hub_root, 
     assert restore(hub_root, "mica-sheets-flex") == 0
     assert snapshot(hub_root) == start
     assert check_rules.check(hub_root) == []
+
+
+@pytest.mark.parametrize(("n", "text"), [(0, "0 files"), (1, "1 file"), (2, "2 files")])
+def test_counted_agrees_the_noun_with_the_number(n, text):
+    assert common.counted(n, "file") == text

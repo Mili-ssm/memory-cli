@@ -31,12 +31,8 @@ from memory_cli.commands.install import add_parser as _parser_add_install
 from memory_cli.commands.lifetimes import add_parser as _parser_add_lifetimes
 from memory_cli.core import config, protocol, safe_io
 from memory_cli.memories import records, rules
-from memory_cli.notes.fields import (
-    LEVELS,
-)
-from memory_cli.notes.index import (
-    INDEX_FOLDERS,
-)
+from memory_cli.notes.fields import LEVELS
+from memory_cli.notes.index import INDEX_FOLDERS
 from memory_cli.syntheses import project as project_syntheses
 
 if TYPE_CHECKING:
@@ -884,9 +880,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     protocol.require()
     try:
-        return _dispatch(argv)
+        code = _dispatch(argv)
+        sys.stdout.flush()  # a closed pipe raises here, not in the interpreter's exit flush
+        return code
     except (safe_io.UnsafePath, records.LinkUnreachableError) as exc:
         return common.refusal_code(exc)
+    except BrokenPipeError:
+        return common.broken_pipe_status()
 
 
 def _no_store_folder(root: Path | None) -> bool:

@@ -397,7 +397,7 @@ def test_history_commit_hook_commits_a_session_message_of_the_point(repo, point,
     (repo / "scratch-a.txt").write_text("a\n", encoding="utf-8")
     assert mem.main(["history", "commit", "--hook", *argv]) == 0
     assert commits(repo)[0].startswith(f"session {point} ")
-    assert commits(repo)[0].endswith(": 1 files")
+    assert commits(repo)[0].endswith(": 1 file")
 
 
 def hook_records(name):
