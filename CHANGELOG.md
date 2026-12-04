@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The stored source text (`mem fetch-sources`, `--text-only`) and the research quote check now read a page with the same rules, in `research/web.py`: text a reader cannot see (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`, `template`) no longer counts as source text, table cells and list items keep their word breaks, and every `pdftotext` call asks for UTF-8 (a PDF text no longer depends on the locale). Source texts already stored are not rewritten.
 - Notes and memories with CRLF line endings or a BOM are read and edited by every command: `mem check` accepted such a note while the commands that set a field (`mem edit` and others) refused it. One frontmatter grammar now serves every reader (LF or CRLF, an optional BOM, trailing spaces after the closing `---`, no newline after it), and an edit of one field (a note, a memory or a synthesis, `mem attach` and `updated:` included) keeps the file's line endings, BOM, blank lines and closing fence.
 - `mem ... | head` no longer prints a `BrokenPipeError` traceback: `mem` exits quietly with status 141 when the reader closes the pipe.
 - Counts read right in singular: `1 file` in a history commit message, `rewrote 1 link in 1 file`, `flagged: 1 file`, `check: 1 problem` (`mem curate` commit messages keep `1 files` for now).

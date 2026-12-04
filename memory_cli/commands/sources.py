@@ -1,4 +1,4 @@
-"""The `fetch-sources` and `import` handlers (A5, ADR 0028): downloads, HTML and PDF text extraction, and the store import.
+"""The `fetch-sources` and `import` handlers (A5, ADR 0028): downloads, source text (`research.web` does the HTML and PDF extraction), and the store import.
 
 `mem.py` imports it at start-up like every command module (a local import is forbidden by Ruff; ADR 0028), so
 `http.client` and `html.parser` load on every run, about 18 ms."""
@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import html.parser
 import http.client
 import os
 import re
@@ -29,7 +28,7 @@ from memory_cli.memories import records
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import index as index_files
 from memory_cli.notes import note as note_files
-from memory_cli.research import checks as research_checks
+from memory_cli.research import web
 
 if TYPE_CHECKING:
     import argparse
@@ -66,9 +65,9 @@ _SUFFIX_EXT = {".pdf": "pdf", ".html": "html", ".htm": "html", ".txt": "txt"}
 
 def _download(url: str) -> tuple[bytes, str]:
     """(body, Content-Type) of a URL, redirects followed. Goes through the address-checked transport of
-    `research_checks`: a host that resolves to a non-public address, at any hop, is refused."""
+    `research.web`: a host that resolves to a non-public address, at any hop, is refused."""
     try:
-        return research_checks.fetch_raw(
+        return web.fetch_raw(
             url,
             lambda _: FETCH_MAX_BYTES,
             over="fail",
@@ -77,7 +76,7 @@ def _download(url: str) -> tuple[bytes, str]:
             max_redirects=10,
             timeout=FETCH_TIMEOUT,
         )
-    except research_checks.FetchError as exc:
+    except web.FetchError as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -89,76 +88,12 @@ def _source_extension(url: str, content_type: str) -> str:
     return _SUFFIX_EXT.get(suffix, "html")
 
 
-_SKIP_TAGS = {
-    "script",
-    "style",
-    "noscript",
-    "nav",
-    "header",
-    "footer",
-    "aside",
-    "svg",
-    "title",
-    "select",
-    "button",
-    "option",
-}
-
-
-_BLOCK_TAGS = {
-    "p",
-    "div",
-    "br",
-    "li",
-    "tr",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "table",
-    "section",
-    "article",
-    "blockquote",
-    "pre",
-}
-
-
 _CHARSET = re.compile(rb"""charset\s*=\s*["']?([\w.:-]+)""", re.IGNORECASE)
 
 
 MIN_TEXT_WORDS = (
     200  # a shorter conversion is a shell page (script-rendered, paywalled), not a source text
 )
-
-
-class _TextExtractor(html.parser.HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.out: list[str] = []
-        self.skip: list[str] = []
-        self.main = 0  # open article/main elements: a header inside one is part of the text
-
-    def handle_starttag(self, tag: str, attrs: list) -> None:
-        self.main += tag in {"article", "main"}
-        if tag in _SKIP_TAGS and not (tag == "header" and self.main):
-            self.skip.append(tag)
-        if tag in _BLOCK_TAGS:
-            self.out.append("\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        self.main = max(0, self.main - (tag in {"article", "main"}))
-        if tag in self.skip:
-            del self.skip[len(self.skip) - 1 - self.skip[::-1].index(tag) :]
-        if tag in _BLOCK_TAGS:
-            self.out.append("\n")
-
-    def handle_data(self, data: str) -> None:
-        if not self.skip:
-            self.out.append(
-                re.sub(r"\s+", " ", data)
-            )  # a newline inside the markup is not a line break
 
 
 def html_to_text(data: bytes) -> str:
@@ -170,10 +105,7 @@ def html_to_text(data: bytes) -> str:
         text = data.decode(match.group(1).decode("ascii") if match else "utf-8")
     except (UnicodeDecodeError, LookupError):
         text = data.decode("latin-1")
-    parser = _TextExtractor()
-    parser.feed(text)
-    parser.close()
-    lines = [" ".join(line.split()) for line in "".join(parser.out).split("\n")]
+    lines = [" ".join(line.split()) for line in web.html_text(text, drop_chrome=True).split("\n")]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n"
 
 
@@ -213,15 +145,10 @@ def _text_from_page(folder: Path, page: Path) -> str | None:
 
 def _text_from_pdf(folder: Path, pdf: Path) -> str | None:
     """Write `source.txt` from a PDF copy with `pdftotext`: None when written, else the reason."""
-    if not shutil.which("pdftotext"):
+    if not web.pdftotext_installed():
         return "pdftotext is not installed"
     try:
-        done = subprocess.run(
-            ["pdftotext", str(pdf), str(folder / "source.txt")],
-            check=False,
-            timeout=60,
-            capture_output=True,
-        )
+        done = web.run_pdftotext(str(pdf), str(folder / "source.txt"), 60)
     except (OSError, subprocess.SubprocessError) as exc:
         return f"pdftotext failed: {exc}"
     if done.returncode == 0:
@@ -328,14 +255,9 @@ def _download_source(folder: Path, url: str) -> str:
 
 def _fetched_line(note: note_files.Note, folder: Path, ext: str) -> str:
     """The output line of a fetched note; an HTML copy is converted to text, and a failure noted."""
-    if ext == "pdf" and shutil.which("pdftotext") and not _txt_files(folder):
+    if ext == "pdf" and web.pdftotext_installed() and not _txt_files(folder):
         with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["pdftotext", str(folder / "source.pdf"), str(folder / "source.txt")],
-                check=False,
-                timeout=60,
-                capture_output=True,
-            )
+            web.run_pdftotext(str(folder / "source.pdf"), str(folder / "source.txt"), 60)
     line = f"fetched {note.rel}"
     if ext != "html":
         return line

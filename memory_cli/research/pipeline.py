@@ -32,6 +32,7 @@ from memory_cli.core import runner as runners
 from memory_cli.memories.records import tokenize
 from memory_cli.notes.note import FrontmatterError, split_frontmatter
 from memory_cli.research import checks as rc
+from memory_cli.research import web as web_pages
 
 logger = logging.getLogger(__name__)
 
@@ -728,7 +729,7 @@ def web_and_verdicts(
     checked = rc.check_rows(
         rows,
         rc.item_ids(web.items),
-        functools.partial(rc.fetch_text, allow_hosts=step.get("allow_hosts", [])),
+        functools.partial(web_pages.fetch_text, allow_hosts=step.get("allow_hosts", [])),
         max_urls=PAGES[depth],
     )
     state["dropped"] += [

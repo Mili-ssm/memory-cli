@@ -5,7 +5,7 @@ import pytest
 from memory_cli import mem
 from memory_cli.commands import read, sources
 from memory_cli.notes import note as notes_mod
-from memory_cli.research import checks as research_checks
+from memory_cli.research import web
 from support.store import write_note
 
 A = "literature/computing/2017-vaswani-attention.md"
@@ -36,7 +36,7 @@ def calls(monkeypatch):
 
     monkeypatch.setattr(sources, "_download", download)
     monkeypatch.setattr(sources, "time", SimpleNamespace(sleep=lambda _: None))
-    monkeypatch.setattr(sources.shutil, "which", lambda _: None)
+    monkeypatch.setattr(web.shutil, "which", lambda _: None)
     log.responses = responses
     return log
 
@@ -118,9 +118,9 @@ def test_only_given_paths_are_fetched(hub_root, calls, capsys):
 
 def test_pdftotext_runs_next_to_a_pdf_when_available(hub_root, calls, capsys, monkeypatch):
     calls.responses[url_of(hub_root, A)] = (b"%PDF", "application/pdf")
-    monkeypatch.setattr(sources.shutil, "which", lambda _: "/usr/bin/pdftotext")
+    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/pdftotext")
     ran = []
-    monkeypatch.setattr(sources.subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw)))
+    monkeypatch.setattr(web.subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw)))
     run(hub_root, capsys)
     cmd, kw = ran[0]
     assert cmd[0] == "pdftotext" and cmd[-1].endswith("source.txt") and kw["check"] is False
@@ -137,7 +137,7 @@ def test_force_replaces_copies_of_another_type(hub_root, calls, capsys):
 
 
 class FakeConnection:
-    """Stands in for `research_checks._connection`: answers each request from `replies` (status, headers, body)."""
+    """Stands in for `web._connection`: answers each request from `replies` (status, headers, body)."""
 
     def __init__(self, replies, seen):
         self.replies, self.seen, self.sock = replies, seen, None
@@ -170,21 +170,19 @@ def wire(monkeypatch):
     """Every name resolves to a public address; connections come from `replies`. Returns (replies, requests seen)."""
     replies, seen = [], []
     monkeypatch.setattr(
-        research_checks.socket,
+        web.socket,
         "getaddrinfo",
         lambda host, port, *a, **k: [
             (2, 1, 6, "", ("127.0.0.1" if host == "127.0.0.1" else "93.184.216.34", port))
         ],
     )
-    monkeypatch.setattr(
-        research_checks, "_connection", lambda *a, **k: FakeConnection(replies, seen)
-    )
+    monkeypatch.setattr(web, "_connection", lambda *a, **k: FakeConnection(replies, seen))
     return replies, seen
 
 
 def test_download_refuses_a_private_address(monkeypatch):
     monkeypatch.setattr(
-        research_checks.socket,
+        web.socket,
         "getaddrinfo",
         lambda host, port, *a, **k: [(2, 1, 6, "", ("169.254.169.254", port))],
     )
@@ -293,15 +291,15 @@ def test_text_only_runs_pdftotext_with_an_argument_list(hub_root, calls, capsys,
 
         return Done()
 
-    monkeypatch.setattr(sources.shutil, "which", lambda _: "/usr/bin/pdftotext")
-    monkeypatch.setattr(sources.subprocess, "run", fake_run)
+    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/pdftotext")
+    monkeypatch.setattr(web.subprocess, "run", fake_run)
     make_folder(hub_root, "2017-vaswani-attention", source_pdf=b"%PDF")
     _code, out = run(hub_root, capsys, A, "--text-only")
     assert out[0] == f"text {A} (3 words)"
     cmd, kw = seen[0]
     assert (
         cmd[0] == "pdftotext"
-        and cmd[1].endswith("source.pdf")
+        and cmd[-2].endswith("source.pdf")
         and kw["timeout"] == TEXT_ONLY_TIMEOUT
         and "shell" not in kw
     )
@@ -367,7 +365,7 @@ def test_html_to_text_keeps_forms_and_headers_in_articles_and_drops_form_control
         b"<title>Tab</title><header>top</header><form><p>whole page</p><select><option>opt</option></select>"
         b"<button>go</button></form><article><header>kept head</header><p>body</p></article>"
     )
-    assert sources.html_to_text(page) == "whole page\n\nkept head\nbody\n"
+    assert sources.html_to_text(page) == "whole page\n\nkept head\n\nbody\n"
 
 
 def test_text_only_falls_back_to_the_pdf_and_captures_pdftotext_stderr(
@@ -384,8 +382,8 @@ def test_text_only_falls_back_to_the_pdf_and_captures_pdftotext_stderr(
 
         return Done()
 
-    monkeypatch.setattr(sources.shutil, "which", lambda _: "/usr/bin/pdftotext")
-    monkeypatch.setattr(sources.subprocess, "run", fake_run)
+    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/pdftotext")
+    monkeypatch.setattr(web.subprocess, "run", fake_run)
     make_folder(hub_root, "2017-vaswani-attention", source_html=b"<p>tiny</p>", source_pdf=b"%PDF")
     _code, out = run(hub_root, capsys, "--text-only")
     assert out[0] == f"text {A} (3 words)" and seen[0]["capture_output"] is True
@@ -404,7 +402,7 @@ def test_text_only_reports_a_write_error(hub_root, calls, capsys, monkeypatch):
 def test_download_keeps_its_socket_timeout_and_accepts_any_type(monkeypatch):
     seen = {}
     monkeypatch.setattr(
-        research_checks,
+        web,
         "fetch_raw",
         lambda url, limit_for, **kw: seen.update(kw) or (b"x", "text/plain"),
     )
