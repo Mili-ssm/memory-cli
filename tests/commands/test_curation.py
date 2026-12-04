@@ -1533,3 +1533,24 @@ def test_moved_source_is_never_listed(project, capsys):
     )
     assert _moved_lines(capsys) == []
     assert not curate._decisions(_load(project), TODAY).moved
+
+
+def test_curate_cuts_long_claims_and_keeps_the_differing_words_visible(project, capsys):
+    long = "Retries need idempotency keys on payment calls " * 8
+    put(project, "a", f"{long}in 12 regions")
+    put(project, "b", f"{long}in 13 regions never")
+    out = run(capsys, "curate", "--project")[1]
+    lines = out.splitlines()
+    assert all(len(ln) < curate._CLAIM_PREVIEW_CHARS + 60 for ln in lines)
+    assert "…" in lines[1] and "…" in lines[2]
+    # the numbers sit past the cut: they stay listed, with the word the claims differ in
+    assert lines[3] == "      differ in: 12, 13, never"
+
+
+def test_differ_in_drops_numbers_the_claims_show_and_is_omitted_when_none_is_left(project, capsys):
+    put(project, "a", "Retries need idempotency keys on payment calls in 12 regions")
+    put(project, "b", "Retries need idempotency keys on payment calls in 13 regions")
+    out = run(capsys, "curate", "--project")[1]
+    assert "differ in" not in out and "m:a" in out and "m:b" in out
+    put(project, "c", "Retries need idempotency keys on payment calls in 12 regions never")
+    assert "differ in: never" in run(capsys, "curate", "--project")[1]

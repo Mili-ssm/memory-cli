@@ -11,13 +11,14 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.commands import common, edit
-from memory_cli.commands.memory.listing import _flat, _loaded
+from memory_cli.commands.memory.listing import _CLAIM_PREVIEW_CHARS, _flat, _loaded
 from memory_cli.commands.memory.pairs import cmd_merge
 from memory_cli.commands.memory.shared import _memory_of
 from memory_cli.core import auto_state, safe_io
@@ -133,14 +134,52 @@ def _write_marks(env: Mapping[str, str], covered: Mapping[Path, Collection[str]]
     safe_io.replace_file(path, (json.dumps(known, indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
 
+def _preview(claim: str) -> str:
+    """The claim on one line, cut to `_CLAIM_PREVIEW_CHARS` with an ellipsis: `mem show` prints it whole."""
+    flat = _flat(claim)
+    return (
+        flat if len(flat) <= _CLAIM_PREVIEW_CHARS else flat[: _CLAIM_PREVIEW_CHARS - 1] + "\u2026"
+    )
+
+
 def _tagged(m: records.Memory, extra: str = "") -> str:
     created = m.created.isoformat() if m.created else "undated"
-    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {_flat(m.claim)}"
+    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {_preview(m.claim)}"
 
 
 def _differ_in(a: str, b: str) -> str:
     words = records.differing_words(a, b)
     return f"differ in: {', '.join(words)}" if words else "differ in: wording only"
+
+
+def _memory_differ_in(a: str, b: str) -> str | None:
+    """The `differ in` line of a memory pair; None when only numbers differ and the cut claims show them (the line
+    would add nothing), `wording only` when no word differs. A number the cut hides stays listed, because it may
+    be what makes the pair opposite."""
+    found = records.differing_words(a, b)
+    if not found:
+        return "differ in: wording only"
+    seen = f"{_preview(a)} {_preview(b)}"
+    words = [w for w in found if not (w.isdigit() and re.search(rf"(?<!\w){w}(?!\w)", seen))]
+    return f"differ in: {', '.join(words)}" if words else None
+
+
+def _by_reason(items: Sequence[tuple[str, str, str, Sequence[str]]]) -> list[str]:
+    """Items as (reason, handle, claim, extra lines): a reason shared by two or more is printed once as a heading
+    line with the items under it, in the order of first appearance; a reason held by one stays on its line."""
+    groups: dict[str, list[tuple[str, str, Sequence[str]]]] = {}
+    for reason, handle, claim, extra in items:
+        groups.setdefault(reason, []).append((handle, claim, extra))
+    out: list[str] = []
+    for reason, members in groups.items():
+        if len(members) == 1:
+            handle, claim, extra = members[0]
+            out += [f"  {handle}  {reason}  {claim}", *extra]
+            continue
+        out.append(f"  {reason}:")
+        for handle, claim, extra in members:
+            out += [f"    {handle}  {claim}", *extra]
+    return out
 
 
 _DECISION_LABELS = {
@@ -345,7 +384,9 @@ def _most_paired(pairs: _MemoryPairs) -> tuple[str, str]:
 
 def _pairs_of_member(
     left: _MemoryPairs, top: tuple[str, str]
-) -> tuple[records.Memory, list[tuple[str, str, str]], list[tuple[records.Memory, records.Memory]]]:
+) -> tuple[
+    records.Memory, list[tuple[str, str, str | None]], list[tuple[records.Memory, records.Memory]]
+]:
     """The memory `top`, the lines of its partners (handle, tag and claim, differ line) and the pairs that do not hold it."""
     rest = []
     head = left[0][0]  # overwritten: `top` is a member of some pair
@@ -358,11 +399,8 @@ def _pairs_of_member(
         else:
             rest.append((a, b))
             continue
-        lines.append((
-            other.handle,
-            f"  {_tagged(other)}",
-            f"      {_differ_in(head.claim, other.claim)}",
-        ))
+        differ = _memory_differ_in(head.claim, other.claim)
+        lines.append((other.handle, f"  {_tagged(other)}", f"      {differ}" if differ else None))
     return head, lines, rest
 
 
@@ -374,8 +412,8 @@ def _grouped_pairs(pairs: _MemoryPairs) -> list[str]:
     while left:
         head, lines, left = _pairs_of_member(left, _most_paired(left))
         out.append(_tagged(head))
-        for _, line, differ in sorted(lines):
-            out += [line, differ]
+        for _, line, differ in sorted(lines, key=lambda x: (x[0], x[1])):
+            out += [line, *([differ] if differ else [])]
     return out
 
 
@@ -600,20 +638,7 @@ def _curate_project_syntheses(
     if broken:
         out.append("-- project syntheses: unreadable --")
         out += [f"{path}\t{error}" for path, error in broken]
-    states = [
-        (name, part, project_syntheses.freshness(tree, part.stamp))
-        for name, parts in found.items()
-        for part in parts
-    ]
-    stale = [
-        (name, part, state) for name, part, state in states if state != project_syntheses.FRESH
-    ]
-    if stale:
-        out.append("-- project syntheses: possibly stale --")
-        out += [
-            f"p:{name}#{part.handle}\t{project_syntheses.describe(state)}"
-            for name, part, state in stale
-        ]
+    out += _stale_part_lines(found, tree)
     active = sum(
         1
         for scope, _, loaded in scopes
@@ -626,6 +651,26 @@ def _curate_project_syntheses(
             "-- project syntheses: none yet --",
             f"{active} active memories and no project synthesis: organize them (see the memory-curation skill).",
         ]
+    return out
+
+
+def _stale_part_lines(
+    found: Mapping[str, Sequence[project_syntheses.Part]], tree: Path
+) -> list[str]:
+    """The possibly stale parts, one reason printed once with the `p:` ids under it when several share it."""
+    reasons: dict[str, list[str]] = {}
+    for name, parts in found.items():
+        for part in parts:
+            state = project_syntheses.freshness(tree, part.stamp)
+            if state != project_syntheses.FRESH:
+                reasons.setdefault(project_syntheses.describe(state), []).append(
+                    f"p:{name}#{part.handle}"
+                )
+    if not reasons:
+        return []
+    out = ["-- project syntheses: possibly stale --"]
+    for reason, ids in reasons.items():
+        out += [f"{ids[0]}\t{reason}"] if len(ids) == 1 else [reason, *(f"  {i}" for i in ids)]
     return out
 
 
@@ -1031,7 +1076,7 @@ def _curate_seen_lines(found: Sequence[Decisions]) -> list[str]:
     if not frequent:
         return []
     out = [f"seen {_FREQUENT} times or more: general enough for a global lesson? (mem promote <h>)"]
-    out += [f"  m:{m.handle}  observed {m.observed}  {_flat(m.claim)}" for m in frequent]
+    out += [f"  m:{m.handle}  observed {m.observed}  {_preview(m.claim)}" for m in frequent]
     return out
 
 
@@ -1041,7 +1086,7 @@ def _curate_stale_lines(found: Sequence[Decisions]) -> list[str]:
         return []
     out = [f"not confirmed in {_STALE_DAYS} days (decide: mem confirm <h> or mem forget <h>)"]
     out += [
-        f"  m:{m.handle}  {m.created.isoformat()}  {_flat(m.claim)}"
+        f"  m:{m.handle}  {m.created.isoformat()}  {_preview(m.claim)}"
         for m in stale
         if m.created is not None
     ]
@@ -1058,15 +1103,17 @@ def _curate_awaiting_lines(live: Sequence[records.Memory]) -> list[str]:
             "reject <h>, or reword it with mem memory edit <h> --global and then accept)"
         )
     ]
+    items = []
     for m in awaiting:
         n, p = len(records.sessions(m)), len(records.projects(m))
-        out.append(
-            f"  m:{m.handle}  {n} session{'' if n == 1 else 's'}, {p} project{'' if p == 1 else 's'}  "
-            f"{_flat(m.claim)}"
-        )
-        if m.triage_reason:
-            out.append(f"    held: {m.triage_reason}")
-    return out
+        held = [f"    held: {m.triage_reason}"] if m.triage_reason else []
+        items.append((
+            f"{n} session{'' if n == 1 else 's'}, {p} project{'' if p == 1 else 's'}",
+            f"m:{m.handle}",
+            _preview(m.claim),
+            held,
+        ))
+    return out + _by_reason(items)
 
 
 def _curate_worse_lines(
@@ -1100,7 +1147,7 @@ def _curate_worse_lines(
             "rules off" if common._rules_off() else "loaded" if loaded else "left out by the cap"
         )
         note = records.reword_note(m)
-        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {_flat(m.claim)}")
+        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {_preview(m.claim)}")
         found = records.tallies(m)[-2:]
         ends = [t.since for t in found[1:]] + [today]
         out += [f"    {common._tally_line(t, end)}" for t, end in zip(found, ends, strict=False)]
@@ -1131,17 +1178,22 @@ def _curate_unconfirmed_lines(live: Sequence[records.Memory], unconfirmed: set[s
             "when another session shows it)"
         )
     ]
+    items = []
     for m in waiting:
         n = len(records.sessions(m))
-        out.append(
-            f"  m:{m.handle}  {m.weight or 'medium'}, {n} session{'' if n == 1 else 's'}  {_flat(m.claim)}"
-        )
-    return out
+        reason = f"{m.weight or 'medium'}, {n} session{'' if n == 1 else 's'}"
+        items.append((reason, f"m:{m.handle}", _preview(m.claim), []))
+    return out + _by_reason(items)
 
 
 def _curate_unread_lines(live: Sequence[records.Memory]) -> list[str]:
     unread = [m for m in live if m.short_by == "model" and m.short]
     return [f"short forms nobody read: {len(unread)} (mem rules --unread)"] if unread else []
+
+
+def _moved_reason(m: records.Memory) -> str:
+    since = m.moved_on.isoformat() if m.moved_on else "?"
+    return f"moved from {move.moved_project(m.moved_from or '')}, not reviewed since {since}"
 
 
 def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
@@ -1151,12 +1203,15 @@ def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
     out = [
         "moved here, not reviewed (decide: mem confirm <h> if it still holds, or mem supersede / mem forget)"
     ]
-    out += [
-        f"  m:{m.handle}  moved from {move.moved_project(m.moved_from or '')}, not reviewed since "
-        f"{m.moved_on.isoformat() if m.moved_on else '?'}  {_flat(m.claim)}"
+    return out + _by_reason([
+        (
+            _moved_reason(m),
+            f"m:{m.handle}",
+            _preview(m.claim),
+            [],
+        )
         for m in moved
-    ]
-    return out
+    ])
 
 
 def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
@@ -1171,7 +1226,7 @@ def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
             "--topic <t>, with --global for a global lesson; add --user-read only when the owner wrote or read the text)"
         )
     ]
-    out += [f"  m:{m.handle}  {_flat(m.claim)}" for m in nofill]
+    out += [f"  m:{m.handle}  {_preview(m.claim)}" for m in nofill]
     return out
 
 

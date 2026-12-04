@@ -272,7 +272,10 @@ def test_curate_lists_unconfirmed_transcript_memories(project, capsys):
     head = "from a transcript, not confirmed yet"
     assert head in out and "it is confirmed only when another session shows it" in out
     section = out[out.index(head) :]
-    assert f"m:{waiting.handle}  medium, 1 session  " in section
+    assert (
+        "  medium, 1 session:\n" in section
+    )  # two share the reason: one heading line, the items under it
+    assert f"    m:{waiting.handle}  Waiting lesson about queues" in section
     assert "indexes" not in out and "mutexes" not in out
     assert "expired" not in out and "not confirmed in 90 days" not in out
     assert lapsed.handle not in section  # lapsed: not live, so not waiting either

@@ -88,7 +88,7 @@ when a session starts in it (or a memory is written there). Children are never s
 - The copy carries `moved_from` and `moved_on`; the source stays as a superseded record with `moved_to`, so a search still finds where it went. Writes to a moved source refuse and name the live place.
 - Refused: a name the target already uses, a symlink in either memory folder, a target outside the parent and child set, and a linked project moving into a local folder (the copy would not reach the other machines).
 - `mem restore` refuses after a chain of moves or when the copy was reworded, and says what to undo first. A move and its undo are never replayed from `.curation-log`.
-- `mem curate` lists the copy as `moved from <path>, not reviewed since <date>` until `mem confirm` (it holds as is), a reworded `mem supersede`, or an undo.
+- `mem curate` lists the copy as `moved from <path>, not reviewed since <date>` (one heading line when several share it, the handles under it) until `mem confirm` (it holds as is), a reworded `mem supersede`, or an undo.
 
 ## Lifetimes and end dates
 
