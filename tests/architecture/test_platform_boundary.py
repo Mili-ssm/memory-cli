@@ -1,0 +1,42 @@
+"""OS-specific modules stay behind `core/platform/`: the rest of the engine imports no `fcntl` or `msvcrt`, so one
+seam decides what runs on POSIX and on Windows (ADR 0059 in Agent-Skills)."""
+
+import ast
+
+from support.paths import PACKAGE
+
+OS_ONLY = {"fcntl", "msvcrt"}
+SEAM = PACKAGE / "core" / "platform"
+
+
+def _os_imports(tree: ast.AST) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            found.add(node.module.split(".")[0])
+        elif (
+            isinstance(node, ast.Call)
+            and getattr(node.func, "attr", getattr(node.func, "id", ""))
+            in {"import_module", "__import__"}
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            found.add(node.args[0].value.split(".")[0])
+    return found & OS_ONLY
+
+
+def test_the_seam_exists():
+    assert (SEAM / "locks.py").is_file()
+
+
+def test_no_engine_module_outside_the_seam_imports_an_os_only_module():
+    found = {
+        path.relative_to(PACKAGE).as_posix(): sorted(hit)
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and (hit := _os_imports(ast.parse(path.read_text(encoding="utf-8"))))
+    }
+    assert not found, f"import {sorted(OS_ONLY)} only inside core/platform/: {found}"

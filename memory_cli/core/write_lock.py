@@ -20,14 +20,13 @@ Rules:
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import functools
-import os
 import sys
 import time
 from typing import TYPE_CHECKING, Any
 
 from memory_cli.core import jobs
+from memory_cli.core.platform import locks
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -64,21 +63,21 @@ def _take(wait: float) -> int | None:
     try:
         folder = jobs.state_dir()
         jobs.private_dir(folder)
-        fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+        fd = locks.open_lock(folder / LOCK_NAME)
     except OSError as exc:
         raise _UnusableError(str(exc)) from exc
     deadline = time.monotonic() + wait
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.try_lock(fd)
             return fd
         except BlockingIOError:
             if time.monotonic() >= deadline:
-                os.close(fd)
+                locks.release(fd)
                 return None
             time.sleep(0.02)
         except BaseException:
-            os.close(fd)
+            locks.release(fd)
             raise
 
 
@@ -101,7 +100,7 @@ def held(wait: float | None = None) -> Generator[None]:
     try:
         yield
     finally:
-        os.close(_held.pop())  # closing releases the flock
+        locks.release(_held.pop())
 
 
 def exits_busy[**P](command: Callable[P, int]) -> Callable[P, int]:

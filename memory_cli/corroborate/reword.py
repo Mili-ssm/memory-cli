@@ -15,6 +15,7 @@ from typing import NamedTuple, TypedDict, Unpack
 
 from memory_cli.core import jobs
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import locks
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import job as corroborate_job
 from memory_cli.corroborate import run as corroborate_run
@@ -174,7 +175,7 @@ def _reword_guarded(params: _Params, result: dict) -> dict:
     try:
         return _reword_locked(params, cdir, result)
     finally:
-        os.close(lock)
+        locks.release(lock)
 
 
 def _reword_applier(cdir: Path, gfolder: Path | None) -> corroborate_run.Applier:

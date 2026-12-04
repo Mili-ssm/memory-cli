@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import os
 import re
 import shlex
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.core import config, safe_io
+from memory_cli.core.platform import locks
 from memory_cli.core.store_history import commit, git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 from memory_cli.core.store_history.merge_apply import _Merge
@@ -303,19 +303,19 @@ def _run_fetch(store: Path, target: _Target) -> str | None:
 def _under_push_lock(store: Path, run: Callable[[], str | None]) -> str | None:
     """`run` under the push lock; None (skipped) when another push or sync holds it."""
     try:
-        fd = os.open(store / ".git" / PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
+        fd = locks.open_lock(store / ".git" / PUSH_LOCK_NAME, 0o644)
     except OSError:
         return "other"
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.try_lock(fd)
         except BlockingIOError:
             return None
         except OSError:
             return "other"
         return run()
     finally:
-        os.close(fd)
+        locks.release(fd)
 
 
 def _clear_pending_if_level(store: Path) -> None:
@@ -432,7 +432,7 @@ def _apply_locked(store: Path, merge: _Merge) -> str | None:
         return "other"
     finally:
         git_run._DEADLINE.reset(token)
-        os.close(fd)
+        locks.release(fd)
 
 
 def _integrate(store: Path, target: _Target) -> str | None:

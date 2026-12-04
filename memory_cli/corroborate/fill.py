@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from memory_cli.core import jobs
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import locks
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import job as corroborate_job
 from memory_cli.corroborate import run as corroborate_run
@@ -370,7 +371,7 @@ def fill_items(args) -> int:
         print(f"mem-corroborate: fill failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     finally:
-        os.close(lock)
+        locks.release(lock)
 
 
 def _fill_state(cdir: Path) -> dict:
@@ -429,7 +430,7 @@ def fill_auto(claude: str | None, budget: float, runner: str | None = None) -> d
     try:
         return _fill_locked(claude, budget, cdir, result, runner)
     finally:
-        os.close(lock)
+        locks.release(lock)
 
 
 class _SessionError(Exception):

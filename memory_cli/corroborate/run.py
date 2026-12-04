@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from memory_cli.capture import state as cs
 from memory_cli.core import codex_pass, headless, jobs, resources, write_lock
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import locks
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import job as corroborate_job
 from memory_cli.corroborate import state as corroborate_state
@@ -1023,7 +1024,7 @@ def _release(ctx: _Run, lock: int | None) -> None:
         except Exception:  # pruning is housekeeping
             logger.debug("could not prune the run folders", exc_info=True)
     if lock is not None:
-        os.close(lock)
+        locks.release(lock)
     if ctx.scratch is not None:
         shutil.rmtree(ctx.scratch, ignore_errors=True)
 

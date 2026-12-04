@@ -1,6 +1,5 @@
 """The opt-in push of a store's history (ADR 0048 of Agent-Skills): local bare repositories as remotes, no network."""
 
-import fcntl
 import json
 import os
 import signal
@@ -11,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
+from memory_cli.core.platform import locks
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from support.paths import ENGINE
@@ -265,12 +265,12 @@ def test_an_upstream_in_the_same_repository_is_refused(store, capsys):
 
 def test_a_busy_push_lock_skips_the_push(store, remote, capsys):
     listed(store)
-    fd = os.open(store / ".git" / history_sync.PUSH_LOCK_NAME, os.O_RDWR | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    fd = locks.open_lock(store / ".git" / history_sync.PUSH_LOCK_NAME)
+    locks.try_lock(fd)
     try:
         code, _, err = commit_by_hand(store, capsys)
     finally:
-        os.close(fd)
+        locks.release(fd)
     assert code == 0 and "push" not in err
     assert head(remote) != head(store) and pending(store)
 

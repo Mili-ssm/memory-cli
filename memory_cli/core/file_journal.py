@@ -10,11 +10,11 @@ import base64
 import contextlib
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.core import jobs, safe_io
+from memory_cli.core.platform import locks
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -60,7 +60,7 @@ class FileJournal:
         try:
             yield
         finally:
-            os.close(fd)
+            locks.release(fd)
 
     def pending(self) -> bool:
         self._check_journal()

@@ -3,10 +3,10 @@ both take the same locks (`flock`, exclusive, on the files below): renaming a fi
 breaks mutual exclusion with that copy while both are installed (ADR 0043 in Agent-Skills). Change one only together
 with the other.
 
-Each test takes the lock through the engine and then tries the same file with a raw `fcntl.flock`: that proves the
-file name and the primitive in one step, and a switch to `lockf` or `O_EXCL` files makes the raw attempt succeed."""
+Each test takes the lock through the engine and then tries the same file through the lock seam (`flock` on POSIX):
+that proves the file name and the primitive in one step, and a switch to `lockf` or `O_EXCL` files makes the second
+attempt succeed."""
 
-import fcntl
 import os
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.commands.split_transaction import split_status
 from memory_cli.core import auto_state, jobs
 from memory_cli.core.file_journal import FileJournal
+from memory_cli.core.platform import locks
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.settle import state as settle_state
@@ -47,7 +48,11 @@ def test_the_job_state_folders_are_pinned(monkeypatch, tmp_path):
 
 
 def _raw_flock_is_refused(path: Path) -> bool:
-    """True when another descriptor of this process cannot take an exclusive `flock` on `path` without waiting."""
+    """True when another descriptor of this process cannot take an exclusive lock on `path` without waiting,
+    checked with the raw OS primitive, not the seam under test."""
+    fcntl = pytest.importorskip(
+        "fcntl", reason="no raw oracle on Windows: the seam is its only lock code"
+    )
     fd = os.open(path, os.O_RDWR)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -68,7 +73,7 @@ def test_the_run_lock_is_an_exclusive_flock_on_run_lock(tmp_path):
         assert jobs.take_run_lock(folder) is None
         assert jobs.lock_held(folder)
     finally:
-        os.close(fd)
+        locks.release(fd)
     assert not _raw_flock_is_refused(folder / "run.lock")
 
 
@@ -88,7 +93,7 @@ def test_the_commit_lock_is_an_exclusive_flock_on_the_git_folder(tmp_path):
     try:
         assert _raw_flock_is_refused(store / ".git" / "mem-commit.lock")
     finally:
-        os.close(fd)
+        locks.release(fd)
     assert not _raw_flock_is_refused(store / ".git" / "mem-commit.lock")
 
 
@@ -103,11 +108,13 @@ def test_a_file_journal_takes_run_lock_in_its_folder(tmp_path, folder):
 def test_split_status_reads_under_a_shared_flock_on_the_same_file(tmp_path):
     folder = tmp_path / ".split-recovery"
     folder.mkdir()
-    fd = os.open(folder / "run.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fd = locks.open_lock(folder / "run.lock")
     try:
-        fcntl.flock(fd, fcntl.LOCK_SH)  # another reader: a shared lock does not block a shared read
+        locks.try_lock(
+            fd, shared=True
+        )  # another reader: a shared lock does not block a shared read
         assert split_status(tmp_path) == (False, [])
     finally:
-        os.close(fd)
+        locks.release(fd)
     with FileJournal(tmp_path, ".split-recovery").locked(), pytest.raises(BlockingIOError):
         split_status(tmp_path)  # a writer holds it exclusively: the read is refused, not waited for

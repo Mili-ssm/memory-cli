@@ -44,6 +44,7 @@ from memory_cli.core import (
     runner,
 )
 from memory_cli.core.file_journal import FileJournal
+from memory_cli.core.platform import locks
 from memory_cli.entry import integrate_self_check
 from memory_cli.integrate import answers, plan
 from memory_cli.integrate import state as run_state
@@ -534,7 +535,7 @@ def cmd_run(store: Path, claude: str | None, budget_arg: str | None) -> int:
     try:
         report(run_locked(store, claude, budget_of(budget_arg)))
     finally:
-        os.close(fd)
+        locks.release(fd)
     return 0
 
 
@@ -594,7 +595,7 @@ def cmd_undo(store: Path, run_id: str) -> int:
             store, state_folder(store), run_id, lambda *args: mem_child.mem(store, env, *args)
         )
     finally:
-        os.close(fd)
+        locks.release(fd)
     for group_id in result.already_restored:
         print(f"already restored: group {group_id}")
     print(f"undone: {result.undone}")

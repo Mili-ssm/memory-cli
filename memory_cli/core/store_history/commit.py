@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime
-import fcntl
 import fnmatch
 import json
 import logging
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.core import config, safe_io
+from memory_cli.core.platform import locks
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
 from memory_cli.core.store_limits import LOCAL_DIRS, MAX_FILE_BYTES
@@ -92,15 +92,15 @@ def integration_in_progress(store: Path) -> bool:
 
 
 def _lock(store: Path, wait: float | None = None):
-    fd = os.open(store / ".git" / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = locks.open_lock(store / ".git" / LOCK_NAME, 0o644)
     deadline = time.monotonic() + (LOCK_WAIT if wait is None else wait)  # read at call time
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.try_lock(fd)
             return fd
         except BlockingIOError:
             if time.monotonic() >= deadline:
-                os.close(fd)
+                locks.release(fd)
                 raise GitError("the commit lock stayed busy for 10 s") from None
             time.sleep(0.05)
 
@@ -286,7 +286,7 @@ def _commit(
     except (OSError, subprocess.SubprocessError) as exc:
         raise GitError(str(exc)) from exc
     finally:
-        os.close(fd)  # closing releases the flock
+        locks.release(fd)
 
 
 def _print_reason(reason: str) -> None:
@@ -423,4 +423,4 @@ def trim_logs_locked(store: Path) -> int:
     try:
         return trim_logs(store)
     finally:
-        os.close(fd)
+        locks.release(fd)
