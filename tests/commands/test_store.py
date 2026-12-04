@@ -5,6 +5,7 @@ import pytest
 from memory_cli import mem
 from memory_cli.commands import common
 from memory_cli.memories import records
+from support.isolation import set_home
 from support.store import usage_log_path
 
 EXIT_USAGE = 2
@@ -169,7 +170,7 @@ def test_read_commands_need_no_permission(hub_root, monkeypatch):
 
 
 def test_tilde_is_expanded(monkeypatch):
-    monkeypatch.setenv("HOME", "/h")
+    set_home(monkeypatch, "/h")
     assert common.resolve_root("~/x", {}) == Path("/h/x")
 
 

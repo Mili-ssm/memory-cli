@@ -6,7 +6,11 @@ computed at import. A run that crosses midnight (or one that starts a minute bef
 Only the in-process clock is pinned: a spawned engine still reads the real one.
 """
 
+import ctypes
 import datetime
+import os
+import sys
+import time
 
 _REAL_DATE = datetime.date
 _day: datetime.date = _REAL_DATE.today()
@@ -32,3 +36,16 @@ class _PinnedDate(_REAL_DATE, metaclass=_SameAsRealDate):
 
 def pin_today() -> None:
     datetime.date = _PinnedDate  # type: ignore[misc]
+
+
+def set_zone(value: str | None) -> None:
+    """Make the process read `value` as `TZ` (None: unset it). `time.tzset` does not exist on Windows, where the C
+    runtime is told to re-read `TZ` instead; use POSIX offset syntax (`KIT-14`), not an IANA name, which it ignores."""
+    if value is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = value
+    if sys.platform == "win32":
+        ctypes.CDLL("ucrtbase")._tzset()
+    else:
+        time.tzset()

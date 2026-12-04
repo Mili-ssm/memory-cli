@@ -11,6 +11,7 @@ import pytest
 from memory_cli.capture import state as capture_state
 from memory_cli.capture import sweep as capture_sweep
 from memory_cli.core import jobs
+from support import clock
 
 OFFSET = 42
 PRIVATE_FILE = 0o600
@@ -178,8 +179,10 @@ def _utc(day, hour, minute, second):
 
 def test_the_daily_sweep_count_resets_at_utc_midnight(tmp_path, monkeypatch):
     # a zone far from UTC, so a local-day count would split the days elsewhere on any host
-    monkeypatch.setenv("TZ", "Pacific/Kiritimati")
-    time.tzset()
+    monkeypatch.setenv(
+        "TZ", "KIT-14"
+    )  # Pacific/Kiritimati as an offset: the Windows C runtime ignores IANA names
+    clock.set_zone("KIT-14")
     try:
         before_midnight = _utc(1, 23, 59, 59)
         midnight = _utc(2, 0, 0, 0)
@@ -197,7 +200,7 @@ def test_the_daily_sweep_count_resets_at_utc_midnight(tmp_path, monkeypatch):
         )  # the file now holds the new day
     finally:
         monkeypatch.undo()
-        time.tzset()
+        clock.set_zone(os.environ.get("TZ"))
 
 
 def test_a_corrupt_sweep_day_file_counts_zero(tmp_path):

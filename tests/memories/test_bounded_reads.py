@@ -7,6 +7,7 @@ import pytest
 from memory_cli.commands.memory import moves as memory_command
 from memory_cli.core import safe_io
 from memory_cli.memories import journal, model, parse
+from support.markers import posix_fifo
 
 GOOD = "---\nkind: lesson\nclaim: A claim that is long enough to be a claim.\n---\nBody\n"
 
@@ -55,6 +56,7 @@ def test_a_memory_file_just_over_the_cap_is_refused_and_one_at_the_cap_is_read(t
     assert found["over"].error is not None
 
 
+@posix_fifo
 def test_a_fifo_named_as_a_memory_is_not_read(tmp_path):
     folder = tmp_path / ".memory"
     folder.mkdir()
@@ -116,7 +118,7 @@ def test_a_curation_log_larger_than_the_tail_is_read_from_its_end(tmp_path, monk
     assert entry["skipped"] == 0
 
 
-def test_a_curation_log_that_is_a_symlink_or_not_a_regular_file_is_refused(tmp_path):
+def test_a_curation_log_that_is_a_symlink_is_refused(tmp_path):
     memory = tmp_path / "m.md"
     memory.write_text(GOOD, encoding="utf-8")
     real = tmp_path / "real.log"
@@ -124,8 +126,13 @@ def test_a_curation_log_that_is_a_symlink_or_not_a_regular_file_is_refused(tmp_p
     log = tmp_path / journal.CURATION_LOG
     log.symlink_to(real)
     assert journal.last_log_entry(Logged(memory)) is None
-    log.unlink()
-    os.mkfifo(log)
+
+
+@posix_fifo
+def test_a_curation_log_that_is_a_fifo_is_refused(tmp_path):
+    memory = tmp_path / "m.md"
+    memory.write_text(GOOD, encoding="utf-8")
+    os.mkfifo(tmp_path / journal.CURATION_LOG)
     assert journal.last_log_entry(Logged(memory)) is None
 
 

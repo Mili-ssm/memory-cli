@@ -1,5 +1,6 @@
 """Background sessions run in a sandbox: scoped reads, a `mem` allow-list, no network, body files under the roots."""
 
+import os
 import subprocess
 
 from memory_cli.core import headless
@@ -39,5 +40,5 @@ def test_run_session_scopes_reads_and_sets_the_sandbox(monkeypatch, tmp_path):
     )
     assert not any(c.startswith(("Bash(mem import", "Bash(mem fetch")) for c in cmd)
     assert seen["env"]["MEM_SANDBOX"] == "1"
-    assert seen["env"]["MEM_SANDBOX_ROOTS"].split(":") == [str(store), str(work)]
+    assert seen["env"]["MEM_SANDBOX_ROOTS"].split(os.pathsep) == [str(store), str(work)]
     assert "MEM_SANDBOX" not in env  # the caller's environment is left alone

@@ -10,10 +10,12 @@ from memory_cli.core.headless import Raw, Session
 from support.executables import write_fake
 
 BANNED = ("override", "batched", "TypeAliasType")
+SETTINGS = Path("/s.json")  # the engine passes `str(path)`: backslashes on Windows
+PLUGIN = Path("/plug")
 
 
 def test_command_minimal() -> None:
-    session = Session("claude", "hi", "haiku", Path("/s.json"))
+    session = Session("claude", "hi", "haiku", SETTINGS)
     assert headless.command(session) == [
         "claude",
         "-p",
@@ -21,7 +23,7 @@ def test_command_minimal() -> None:
         "--model",
         "haiku",
         "--settings",
-        "/s.json",
+        str(SETTINGS),
         "--setting-sources",
         "project",
         "--strict-mcp-config",
@@ -37,9 +39,9 @@ def test_command_full() -> None:
         "claude",
         "hi",
         "sonnet",
-        Path("/s.json"),
+        SETTINGS,
         effort="low",
-        plugin_dir=Path("/plug"),
+        plugin_dir=PLUGIN,
         tools=("Read", "Write"),
         allowed=("Read", "Write(/w/*)"),
         disallowed=("Bash",),
@@ -55,9 +57,9 @@ def test_command_full() -> None:
         "--effort",
         "low",
         "--plugin-dir",
-        "/plug",
+        str(PLUGIN),
         "--settings",
-        "/s.json",
+        str(SETTINGS),
         "--setting-sources",
         "project",
         "--tools",

@@ -8,6 +8,7 @@ import pytest
 import yaml
 from memory_cli.memories import project_links as pl
 from memory_cli.memories.project_file import MAX_BYTES
+from support.markers import posix_permissions
 from support.privileges import running_as_root
 
 
@@ -128,6 +129,7 @@ def test_unlinked_values(tmp_path, value, expected, problem):
 
 
 @pytest.mark.skipif(running_as_root(), reason="root ignores permissions")
+@posix_permissions
 def test_read_links_reports_an_unlistable_projects_dir(tmp_path):
     (tmp_path / "projects").mkdir()
     (tmp_path / "projects").chmod(0)
@@ -141,6 +143,7 @@ def test_read_links_reports_an_unlistable_projects_dir(tmp_path):
 
 
 @pytest.mark.skipif(running_as_root(), reason="root ignores permissions")
+@posix_permissions
 def test_read_links_reports_an_unreadable_entry_folder(tmp_path):
     folder = _put(tmp_path, "locked", {"link": {"remotes": ["github.com/o/r"]}})
     _put(tmp_path, "fine", {"link": {"remotes": ["github.com/o/s"]}})

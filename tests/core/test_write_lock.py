@@ -5,6 +5,7 @@ import multiprocessing
 import os
 import subprocess
 import threading
+from multiprocessing.context import ForkContext, SpawnContext
 from typing import NamedTuple
 
 import pytest
@@ -13,7 +14,11 @@ from memory_cli.core import write_lock
 from memory_cli.memories import locations, records, write
 
 CLAIM = "Retries need idempotency keys."
-CONTEXT = multiprocessing.get_context("fork")
+# `fork` carries the monkeypatched environment and modules into the child; Windows has only `spawn`, where the child
+# re-imports this module and inherits the environment, which is all these tests rely on.
+CONTEXT: SpawnContext | ForkContext = multiprocessing.get_context(
+    "fork" if hasattr(os, "fork") else "spawn"
+)  # type: ignore[assignment]
 
 
 @pytest.fixture
@@ -57,6 +62,10 @@ def child(handle: str, i: int, barrier, codes) -> None:
     codes.put(confirm(handle, i))
 
 
+def confirm_into(handle: str, i: int, codes) -> None:
+    codes.put(confirm(handle, i))
+
+
 def run_all(targets: list) -> None:
     for p in targets:
         p.start()
@@ -81,7 +90,7 @@ def test_parallel_confirms_count_every_source(handle, monkeypatch):
         write_lock, "LOCK_WAIT", 30.0
     )  # a slow runner queues the processes; none may give up
     codes = CONTEXT.Queue()
-    run_all([CONTEXT.Process(target=lambda i=i: codes.put(confirm(handle, i))) for i in range(n)])
+    run_all([CONTEXT.Process(target=confirm_into, args=(handle, i, codes)) for i in range(n)])
     assert [codes.get(timeout=5) for _ in range(n)] == [0] * n
     m = only()
     assert m.observed == n + 1  # the remember, then one per confirm

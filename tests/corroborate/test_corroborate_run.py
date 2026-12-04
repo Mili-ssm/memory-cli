@@ -3,7 +3,6 @@
 import datetime
 import json
 import os
-import stat
 from pathlib import Path
 
 import pytest
@@ -39,6 +38,7 @@ from memory_cli.corroborate import state as corroborate_state
 from memory_cli.entry import corroborate
 from memory_cli.memories import records
 from support.executables import write_fake
+from support.modes import assert_mode
 
 __all__ = ["w"]  # re-exported: pytest finds the fixture in this module by its name
 
@@ -404,7 +404,7 @@ def test_no_project_name_or_path_in_log_and_lessons_file(w):
     ]
     for text in texts:
         assert "alpha" not in text and "beta" not in text and str(w.tmp) not in text
-    assert oct(run_dir.stat().st_mode & 0o777) == "0o700"
+    assert_mode(run_dir, 0o700)
 
 
 def test_promote_done_to_names_an_existing_global_record(w):
@@ -604,7 +604,7 @@ def test_restored_files_are_private(w):
     done = run_main(w, Path(status(w)["log"]).name, cmd="undo", claude=False)
     assert done.returncode == 0, done.stderr
     for p in records.project_dir(w.pa).glob("*.md"):
-        assert stat.S_IMODE(p.stat().st_mode) == PRIVATE_FILE_MODE
+        assert_mode(p, PRIVATE_FILE_MODE)
 
 
 def runs_of(w):
@@ -694,9 +694,8 @@ def test_dry_run_out_is_private_even_when_it_exists(w):
     out.write_text("old")
     out.chmod(0o644)
     assert run_main(w, "--dry-run", "--out", str(out)).returncode == 0
-    assert stat.S_IMODE(out.stat().st_mode) == PRIVATE_FILE_MODE and "plan" in json.loads(
-        out.read_text()
-    )
+    assert_mode(out, PRIVATE_FILE_MODE)
+    assert "plan" in json.loads(out.read_text())
 
 
 def test_the_log_line_holds_a_fixed_reason_only(w):

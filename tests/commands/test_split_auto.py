@@ -13,6 +13,7 @@ from memory_cli import mem
 from memory_cli.core import headless, mem_child
 from memory_cli.entry import split_auto
 from split_world import world  # ruff: ignore[unused-import]
+from support.isolation import os_gate
 
 pytestmark = pytest.mark.slow
 
@@ -86,7 +87,7 @@ def test_valid_proposal_applies_and_undo_restores(world, monkeypatch):
     assert models == ["sonnet", "haiku"]
     for argv in fake.argvs:
         assert not argv[argv.index("--tools") + 1]
-    undone = mem_child.mem(root, {}, "synthesis", "split", "--undo", result.group)
+    undone = mem_child.mem(root, os_gate(), "synthesis", "split", "--undo", result.group)
     assert undone.returncode == 0
     after = snapshot(root)
     skip = {".split-history", ".split-recovery"}
@@ -123,9 +124,13 @@ def test_declined_candidate_is_proposed_again_after_its_snapshot_changes(world, 
     Fake(monkeypatch, editor(body), abstain)
     run(root)
     note = root / "knowledge/test/n5.md"
-    before = mem_child.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child")
+    before = mem_child.mem(
+        root, os_gate(), "synthesis", "split", "--candidate", "s:parent#part", "child"
+    )
     note.write_text(note.read_text() + "\nA new line.\n")
-    after = mem_child.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child")
+    after = mem_child.mem(
+        root, os_gate(), "synthesis", "split", "--candidate", "s:parent#part", "child"
+    )
     if (
         json.loads(before.stdout)["proposal"]["expected"]
         == json.loads(after.stdout)["proposal"]["expected"]
@@ -234,7 +239,7 @@ def test_committed_group_is_reported_not_reapplied(world, monkeypatch, tmp_path)
     root, body, _ = world
     proposal = json.loads(
         mem_child.mem(
-            root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child"
+            root, os_gate(), "synthesis", "split", "--candidate", "s:parent#part", "child"
         ).stdout
     )["proposal"]
     proposal.update(parent_text=PARENT, child_heading="Details", child_text=body)
@@ -242,7 +247,7 @@ def test_committed_group_is_reported_not_reapplied(world, monkeypatch, tmp_path)
     file.write_text(json.dumps(proposal))
     assert (
         mem_child.mem(
-            root, {}, "synthesis", "split", "--apply", str(file), "--group", GROUP
+            root, os_gate(), "synthesis", "split", "--apply", str(file), "--group", GROUP
         ).returncode
         == 0
     )
@@ -260,7 +265,7 @@ def test_committed_group_is_reported_not_reapplied(world, monkeypatch, tmp_path)
 def prepared_file(root, body, tmp_path):
     proposal = json.loads(
         mem_child.mem(
-            root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child"
+            root, os_gate(), "synthesis", "split", "--candidate", "s:parent#part", "child"
         ).stdout
     )["proposal"]
     proposal.update(parent_text=PARENT, child_heading="Details", child_text=body)
@@ -302,7 +307,7 @@ def test_pending_journal_is_recovered(world, monkeypatch, tmp_path):
     root, body, _ = world
     before = snapshot(root)
     crash_apply(root, prepared_file(root, body, tmp_path), GROUP)
-    status = mem_child.mem(root, {}, "synthesis", "split", "--status")
+    status = mem_child.mem(root, os_gate(), "synthesis", "split", "--status")
     assert json.loads(status.stdout)["pending"]
     intent = write_intent(root, GROUP)
     real, after_recover = mem_child.mem, []
@@ -318,7 +323,7 @@ def test_pending_journal_is_recovered(world, monkeypatch, tmp_path):
     Fake(monkeypatch, editor(body), approve)
     result = run(root)
     assert after_recover == [before]
-    assert not json.loads(real(root, {}, "synthesis", "split", "--status").stdout)["pending"]
+    assert not json.loads(real(root, os_gate(), "synthesis", "split", "--status").stdout)["pending"]
     assert not intent.exists() and result.group and result.group != GROUP
 
 

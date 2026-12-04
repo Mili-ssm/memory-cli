@@ -18,6 +18,7 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
 from memory_cli.core import mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
+from support.modes import assert_mode_value, mode_of
 from support.paths import ENGINE
 
 pytestmark = pytest.mark.slow
@@ -194,7 +195,7 @@ def test_intent_is_written_private_and_removed_after_a_normal_apply(world, monke
 
     def wrapper(store, env, *args, **kw):
         if _is_apply(args):
-            seen["mode"] = _intent_file(world).stat().st_mode & 0o777
+            seen["mode"] = mode_of(_intent_file(world))
             seen["argv"] = args
         return real(store, env, *args, **kw)
 
@@ -202,7 +203,7 @@ def test_intent_is_written_private_and_removed_after_a_normal_apply(world, monke
     row = world.row("n-new")
     world.answers(row, row)
     world.run()
-    assert seen["mode"] == 0o600
+    assert_mode_value(seen["mode"], 0o600)
     assert "--group" in seen["argv"] and "--expect-notes" in seen["argv"]
     assert world.attached("n-new") and not _intent_file(world).exists()
     assert "n-new" in run_state.read_done(world.folder)

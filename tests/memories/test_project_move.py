@@ -9,6 +9,7 @@ import pytest
 import yaml
 from memory_cli.core import safe_io
 from memory_cli.memories import project_links, project_move
+from support.markers import posix_permissions
 
 
 def put(root: Path, rel: str, text: str) -> Path:
@@ -189,6 +190,7 @@ def test_a_file_copied_but_not_yet_removed_is_finished_by_the_next_run(sides, mo
     assert report.skipped == ["a.md"] and not local.exists()
 
 
+@posix_permissions
 def test_a_read_only_target_leaves_the_source_whole(sides):
     local, folder = sides
     put(local, "a.md", "A")

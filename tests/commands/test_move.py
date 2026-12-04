@@ -10,6 +10,7 @@ from memory_cli import mem
 from memory_cli.commands.memory import moves as commands
 from memory_cli.core import safe_io
 from memory_cli.memories import move, parse
+from support.modes import assert_mode
 
 RC_REFUSED = 2
 HANDLE = "kiln-keys"
@@ -562,5 +563,4 @@ def test_a_published_copy_has_the_mode_of_a_written_memory(world, monkeypatch, c
         assert run(capsys, "move", f"m:{HANDLE}", "--to", "parent")[0] == 0
     finally:
         os.umask(mask)
-    mode = (world.ws / ".memory" / f"{HANDLE}.md").stat().st_mode & 0o777
-    assert mode == 0o644
+    assert_mode(world.ws / ".memory" / f"{HANDLE}.md", 0o644)

@@ -12,6 +12,7 @@ from memory_cli import mem
 from memory_cli.commands import hooks
 from memory_cli.memories import records, rules
 from support.lessons import FIT, pad, write
+from support.markers import posix_permissions
 from support.store import gfolder
 
 __all__ = ["gfolder"]  # re-exported: pytest finds the fixture in this module by its name
@@ -146,6 +147,7 @@ def test_a_failure_while_choosing_changes_nothing_else(project, gfolder, capsys,
     ]
 
 
+@posix_permissions
 def test_an_unreadable_global_folder_keeps_the_text(project, gfolder, capsys):
     write("A lesson.", short="A rule that loads.")
     assert mem.main(["remember", "--kind", "lesson", "--claim", "A project memory."]) == 0

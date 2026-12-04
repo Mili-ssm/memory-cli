@@ -11,6 +11,7 @@ from memory_cli.notes import index as index_files
 from memory_cli.research import web
 from memory_cli.settle import verdicts as settle_verdicts
 from memory_cli.syntheses import project as ps
+from support.modes import assert_mode
 
 TODAY = datetime.date(2026, 11, 24)
 MODE_GROUP_READABLE = 0o644
@@ -53,9 +54,9 @@ def test_replace_file_keeps_the_mode(tmp_path):
     f.write_text("x")
     f.chmod(0o644)
     safe_io.replace_file(f, b"y")
-    assert stat.S_IMODE(f.stat().st_mode) == MODE_GROUP_READABLE
+    assert_mode(f, MODE_GROUP_READABLE)
     safe_io.replace_file(f, b"z", mode=0o600)
-    assert stat.S_IMODE(f.stat().st_mode) == MODE_PRIVATE
+    assert_mode(f, MODE_PRIVATE)
     assert [p.name for p in tmp_path.iterdir()] == ["a.md"]
 
 
@@ -185,9 +186,9 @@ def test_note_restore_does_not_follow_a_planted_temp_symlink(hub_root, tmp_path,
 def test_state_files_stay_private(tmp_path):
     path = tmp_path / "state.json"
     jobs.write_json(path, {"a": 1})
-    assert stat.S_IMODE(path.stat().st_mode) == MODE_PRIVATE
+    assert_mode(path, MODE_PRIVATE)
     jobs.write_json(path, {"a": 2})
-    assert stat.S_IMODE(path.stat().st_mode) == MODE_PRIVATE
+    assert_mode(path, MODE_PRIVATE)
     assert jobs.read_json(path) == {"a": 2}
 
 
@@ -355,7 +356,7 @@ def test_append_text_creates_a_new_file_with_the_default_mode_and_appends(tmp_pa
     assert log.read_text() == "a\nb"
     mask = os.umask(0)
     os.umask(mask)
-    assert stat.S_IMODE(log.stat().st_mode) == MODE_GROUP_READABLE & ~mask
+    assert_mode(log, MODE_GROUP_READABLE & ~mask)
 
 
 def test_append_text_refuses_a_symlink_target_and_a_dangling_one(tmp_path):

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from memory_cli.core import config
+from support.isolation import set_home
 
 
 def _marked(folder: Path) -> Path:
@@ -74,7 +75,7 @@ def test_unmarked_default_and_homeless_environments_have_no_store(tmp_path):
 
 
 def test_config_path_is_stripped_and_tilde_expanded(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", "/h")
+    set_home(monkeypatch, "/h")
     cfg = tmp_path / "agent-memory"
     cfg.mkdir()
     (cfg / "store").write_text("  ~/x  \n", encoding="utf-8")
