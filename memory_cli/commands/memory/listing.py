@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 _CLAIM_PREVIEW_CHARS = 160  # a claim longer than this is cut in a listing
+_DEFAULT_PAGE = 50  # memories a listing prints without --limit (--names and --limit 0 print all)
 
 
 def _loaded(
@@ -40,13 +41,6 @@ def _flat(text: str) -> str:
     return " ".join(
         text.split()
     )  # a hand-edited tab or newline must not split the claim's paragraph
-
-
-def _positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError("must be 1 or more")
-    return value
 
 
 def _non_negative(text: str) -> int:
@@ -78,7 +72,10 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
         help="print each memory's whole text under a heading, not one line per memory",
     )
     parser.add_argument(
-        "--limit", type=_positive, metavar="N", help="list at most N memories (default: all)"
+        "--limit",
+        type=_non_negative,
+        metavar="N",
+        help=f"list at most N memories (default: {_DEFAULT_PAGE}; 0 lists all; --names always lists all)",
     )
     parser.add_argument(
         "--offset", type=_non_negative, metavar="N", default=0, help="skip the first N memories"
@@ -134,16 +131,25 @@ def _memories_body(
     return "\n".join(read._memory_line(m, today, common.memory_lifetimes(args, m)) for m in items)
 
 
+def _page_size(args: argparse.Namespace) -> int | None:
+    """Memories per page; None prints them all (`--names` and `--limit 0`)."""
+    if args.limit is None:
+        return None if args.names else _DEFAULT_PAGE
+    return args.limit or None
+
+
 def _more_line(left: int, args: argparse.Namespace, end: int) -> str:
     noun = "memory" if left == 1 else "memories"
     flags = f"--offset {end}" + (f" --limit {args.limit}" if args.limit else "")
-    return f"-- {left} more {noun}; continue with: {flags}"
+    names = "--names lists them all by handle; " if args.limit is None else ""
+    return f"-- {left} more {noun}; {names}continue with: {flags}"
 
 
 def _print_memories(
     matched: list[records.Memory], args: argparse.Namespace, today: datetime.date
 ) -> None:
-    end = args.offset + args.limit if args.limit else len(matched)
+    size = _page_size(args)
+    end = args.offset + size if size else len(matched)
     shown = matched[args.offset : end]
     if args.pretty:
         text = "\n\n".join(

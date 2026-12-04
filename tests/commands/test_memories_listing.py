@@ -108,8 +108,37 @@ def test_limit_and_offset_page_the_list_and_say_how_to_continue(project, capsys)
 
 
 def test_limit_and_offset_refuse_a_value_out_of_range(project, capsys):
-    for flags in (["--limit", "0"], ["--offset", "-1"], ["--limit", "x"]):
+    for flags in (["--limit", "-1"], ["--offset", "-1"], ["--limit", "x"]):
         with pytest.raises(SystemExit) as raised:
             mem.main(["memories", *flags])
         assert raised.value.code == 2
     assert "must be" in capsys.readouterr().err
+
+
+def test_the_default_page_is_50_and_names_the_overview_and_the_continuation(project, capsys):
+    for i in range(52):
+        put(project, f"m{i:02d}", f"Claim {i}", created=days_ago(i + 1))
+    out = run(capsys, "memories")[1]
+    assert out.count("\nm:") + out.startswith("m:") == 50
+    assert (
+        "-- 2 more memories; --names lists them all by handle; continue with: --offset 50\n"
+        "50 memories" in out
+    )
+    out = run(capsys, "memories", "--offset", "50")[1]
+    assert out.count("\nm:") + out.startswith("m:") == 2 and "more memor" not in out
+
+
+def test_limit_zero_and_names_print_everything(project, capsys):
+    for i in range(52):
+        put(project, f"m{i:02d}", f"Claim {i}", created=days_ago(i + 1))
+    for flags in (["--limit", "0"], ["--names"], ["--pretty", "--names"]):
+        out = run(capsys, "memories", *flags)[1]
+        assert out.count("m:m") == 52 and "more memor" not in out
+        assert out.endswith("52 memories · 0 topics (52 without topic)\n")
+
+
+def test_filters_apply_before_the_default_page(project, capsys):
+    for i in range(52):
+        put(project, f"m{i:02d}", f"Claim {i}", kind="state" if i < 3 else "lesson")
+    out = run(capsys, "memories", "--kind", "state")[1]
+    assert out.count("m:m") == 3 and "more memor" not in out
