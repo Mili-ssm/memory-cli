@@ -210,11 +210,9 @@ def _index_due_line(due: dict[str, int], complete: bool) -> list[str]:
         if _host() == "codex"
         else "dispatch memory:memory-curator"
     )
+    count = f"{total}{'' if complete else '+'}"
     return [
-        (
-            f"Curation due: {'' if complete else 'at least '}{total} {'item' if total == 1 else 'items'} "
-            f"({parts}) (after the current task: {action})."
-        )
+        f"Curation due: {count} {'item' if total == 1 else 'items'} ({parts}); after the current task {action}."
     ]
 
 
@@ -488,7 +486,7 @@ def _session_notices(store: Path | None, memories: Path | None) -> str | None:
         lambda: settle_state.failure_line(common.data_dir(os.environ), store, time.time()),
         lambda: capture_state.failure_line(common.data_dir(os.environ), time.time()),
         lambda: _corroborate_failure_line(common.data_dir(os.environ), time.time()),
-        lambda: settle_state.settled_line(memories),
+        lambda: settle_state.settled_line(memories, datetime.date.today()),
     ):
         found = _session_notice(make)
         if found:

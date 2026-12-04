@@ -224,10 +224,7 @@ def test_lines_carry_the_standing_written_by_code():
     project_three = dataclasses.replace(
         base, scope="project", short="Y.", sources=_sources("s1", "s2", "s3", keys=(K1, K1, K1))
     )
-    assert (
-        rules.line(confirmed)
-        == "- Run the checks before reporting a change. (the user vouched for it)"
-    )
+    assert rules.line(confirmed) == "- Run the checks before reporting a change."
     assert rules.line(global_two_projects).endswith("(held in 2 projects)")
     assert rules.line(project_three).endswith("(held in 3 sessions)")
     one_project = dataclasses.replace(
@@ -238,6 +235,75 @@ def test_lines_carry_the_standing_written_by_code():
     )
     assert rules.line(one_project).endswith("(held in 1 project)")
     assert rules.line(one_session).endswith("(held in 1 session)")
+
+
+def test_only_a_lesson_not_vouched_for_is_marked_and_the_mark_carries_the_date_last_seen():
+    base = _base()
+    seen = datetime.date(2026, 11, 28)
+    held = dataclasses.replace(
+        base,
+        scope="global",
+        short="X.",
+        sources=_sources("s1", "s2", keys=(K1, K2)),
+        last_observed=seen,
+    )
+    undated = dataclasses.replace(held, last_observed=None)
+    vouched = dataclasses.replace(held, owner_confirmed=TODAY)
+    assert rules.line(held) == "- X. (held in 2 projects, last 2026-11-28)"
+    assert rules.line(undated) == "- X. (held in 2 projects)"
+    assert rules.line(vouched) == "- X."
+    assert "unmarked lessons were" not in rules.HEADER
+    assert "without a mark was confirmed by the user" in rules.HEADER
+
+
+@pytest.mark.parametrize(
+    ("short", "shown"),
+    [
+        ("Check it; seen once.", "- Check it. (held in 2 projects)"),
+        ("Check it; this is provisional.", "- Check it. (held in 2 projects)"),
+        ("Check it, provisional.", "- Check it. (held in 2 projects)"),
+        ("Check it provisional.", "- Check it. (held in 2 projects)"),
+        (
+            "Seen once on a Tuesday, check it.",
+            "- Seen once on a Tuesday, check it. (held in 2 projects)",
+        ),
+        ("Check it; provisional in CI.", "- Check it; provisional in CI. (held in 2 projects)"),
+    ],
+)
+def test_a_trailing_hedge_that_contradicts_the_mark_is_not_printed(short, shown):
+    m = dataclasses.replace(
+        _base(), scope="global", short=short, sources=_sources("s1", "s2", keys=(K1, K2))
+    )
+    assert rules.line(m) == shown
+
+
+def test_the_hedge_stays_where_the_mark_agrees_or_is_absent():
+    base = _base()
+    one = dataclasses.replace(
+        base, scope="global", short="Check it; seen once.", sources=_sources("s1", keys=(K1,))
+    )
+    vouched = dataclasses.replace(
+        base, scope="global", short="Check it; provisional.", owner_confirmed=TODAY
+    )
+    assert rules.line(one) == "- Check it; seen once. (held in 1 project)"
+    assert rules.line(vouched) == "- Check it; provisional."
+
+
+def test_every_layout_prints_the_same_marks():
+    base = _base()
+    held = dataclasses.replace(
+        base,
+        scope="global",
+        short="X; seen once.",
+        topic="t",
+        sources=_sources("s1", "s2", keys=(K1, K2)),
+    )
+    vouched = dataclasses.replace(held, handle="v", short="Y.", owner_confirmed=TODAY)
+    choice = rules.Choice(loaded=[held, vouched])
+    for layout in rules.LAYOUTS:
+        lines = rules.block(choice, layout)
+        assert "- X. (held in 2 projects)" in lines and "- Y." in lines
+        assert "seen once" not in "\n".join(lines)
 
 
 def test_loaded_lines_never_pass_the_limit_of_characters():
@@ -261,7 +327,7 @@ def test_no_limit_of_number_only_of_characters():
         dataclasses.replace(
             base, handle=f"g{i:02}", short=pad(f"Rule {i:02}"), owner_confirmed=TODAY
         )
-        for i in range(30)
+        for i in range(FIT + 4)
     ]
     choice = rules.choose([], many, TODAY)
     assert (rules.RULES_LIMIT, rules.INDEX_LIMIT) == (3200, 1600)
@@ -270,7 +336,7 @@ def test_no_limit_of_number_only_of_characters():
     assert sum(len(rules.line(m)) + 1 for m in choice.loaded) <= rules.RULES_LIMIT
     assert [m.handle for m in choice.loaded] == [f"g{i:02}" for i in range(FIT)]
     assert [(m.handle, why) for m, why in choice.left] == [
-        (f"g{i:02}", "over the limit") for i in range(FIT, 30)
+        (f"g{i:02}", "over the limit") for i in range(FIT, FIT + 4)
     ]
 
 

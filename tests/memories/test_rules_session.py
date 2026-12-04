@@ -99,7 +99,7 @@ def test_rules_block_and_more_line_are_in_the_text_in_order(project, gfolder, ca
         < out.index("- Run the checks")
         < out.index("1 more lesson")
     )
-    assert out.count("\n- Other rule") == FIT - 1 and out.count("(the user vouched for it)") == FIT
+    assert out.count("\n- Other rule") == FIT - 1 and "(the user vouched for it)" not in out
 
 
 def test_project_rows_keep_their_own_limit(project, gfolder, capsys):
@@ -142,7 +142,7 @@ def test_a_failure_while_choosing_changes_nothing_else(project, gfolder, capsys,
     assert out.split("\n") == [
         line
         for line in with_rules.split("\n")
-        if line not in {"- A rule that loads. (the user vouched for it)", rules.HEADER}
+        if line not in {"- A rule that loads.", rules.HEADER}
     ]
 
 

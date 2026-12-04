@@ -501,7 +501,7 @@ def test_a_changed_lesson_and_a_failed_edit_count_nothing(project, gfolder, word
 def test_a_lesson_cut_only_by_the_cap_is_a_candidate(project, gfolder):
     for n in range(
         FIT
-    ):  # these rank first: the vouched-for strong lessons; FIT lines of 132 characters leave 32, less than a line of "First text."
+    ):  # these rank first: the vouched-for strong lessons; FIT lines of 100 characters leave none, less than a line of "First text."
         m = global_lesson(
             f"Filler lesson number {n}.", versions=[(10, "First text.")], short=pad(f"Filler {n}.")
         )

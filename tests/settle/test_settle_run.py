@@ -1,5 +1,6 @@
 """Background settling: `bin/mem-settle`, the write-path trigger, the hooks and the session start lines."""
 
+import datetime
 import json
 import os
 import subprocess
@@ -189,6 +190,46 @@ def test_the_session_start_text_has_one_settled_line_until_ack_or_undo(world, ca
     )
     assert mem.main(["--root", str(world.store), "settle", "ack"]) == 0
     assert "settled since" not in text_of(world, capsys)
+
+
+def _logged(folder, *entries):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / settle_verdicts.LOG_NAME).write_text(
+        "".join(json.dumps({"seq": i, **e}) + "\n" for i, e in enumerate(entries, 1)),
+        encoding="utf-8",
+    )
+
+
+def test_the_settled_notice_counts_only_recent_settlings_that_changed_a_record(tmp_path):
+    today = datetime.date(2026, 12, 4)
+    day = lambda n: (today - datetime.timedelta(days=n)).isoformat()
+    _logged(
+        tmp_path,
+        {"decision": "distinct", "date": day(0)},
+        {"decision": "left", "date": day(0)},
+        {"decision": "merge", "date": day(8)},
+        {"decision": "merge", "date": day(6)},
+        {"decision": "supersede", "date": day(1)},
+        {"decision": "merge", "date": day(2)},
+    )
+    assert settle_state.settled_line(tmp_path, today) == (
+        f"memory: settled since {day(6)}: 2 merged, 1 superseded; "
+        "see mem settle log (undo: mem settle undo <n>; hide: mem settle ack)."
+    )
+
+
+def test_the_settled_notice_is_absent_for_kept_distinct_old_and_acknowledged_settlings(tmp_path):
+    today = datetime.date(2026, 12, 4)
+    _logged(
+        tmp_path,
+        {"decision": "distinct", "date": today.isoformat()},
+        {"decision": "merge", "date": (today - datetime.timedelta(days=7)).isoformat()},
+    )
+    assert settle_state.settled_line(tmp_path, today) is None
+    _logged(tmp_path, {"decision": "merge", "date": today.isoformat()})
+    assert settle_state.settled_line(tmp_path, today) is not None
+    settle_verdicts.save_state(tmp_path, {**settle_verdicts.load_state(tmp_path), "acked": 1})
+    assert settle_state.settled_line(tmp_path, today) is None
 
 
 # ---- the trigger in the write path ----

@@ -945,7 +945,7 @@ def test_done_clears_the_count_and_a_new_pair_counts_one(project, gfolder, capsy
     run(capsys, "curate", "--done")
     put(project, "n1", "Retries never need idempotency keys on payment calls", created=days_ago(0))
     assert _first(capsys).endswith(
-        "Curation due: 1 item (1 same or opposite) (after the current task: dispatch memory:memory-curator)."
+        "Curation due: 1 item (1 same or opposite); after the current task dispatch memory:memory-curator."
     )
     run(capsys, "curate", "--done")
     assert "Curation due" not in run(capsys, "session-index")[1]
@@ -1016,8 +1016,8 @@ def test_count_names_its_parts(project, gfolder, capsys):
     put(project, "e2", "Seat belts fastened early", created=days_ago(120))
     put(project, "s", "Gizmo habits repeat often", observed=4)
     assert _first(capsys).endswith(
-        "Curation due: 4 items (1 same or opposite, 1 seen often, 2 not confirmed in 90 days) "
-        "(after the current task: dispatch memory:memory-curator)."
+        "Curation due: 4 items (1 same or opposite, 1 seen often, 2 not confirmed in 90 days); "
+        "after the current task dispatch memory:memory-curator."
     )
 
 
@@ -1122,9 +1122,7 @@ def test_past_the_budget_found_items_say_at_least_and_none_say_nothing(
     assert "Curation due: 1 item" in _session(project, gfolder)
     put(project, "e1", "Cache warmup takes long", created=days_ago(120))
     monkeypatch.setattr(hooks, "PAIR_WORK", 3)
-    assert "Curation due: at least 1 item (1 not confirmed in 90 days)" in _session(
-        project, gfolder
-    )
+    assert "Curation due: 1+ item (1 not confirmed in 90 days)" in _session(project, gfolder)
 
 
 def test_count_failure_keeps_the_rules(project, gfolder, monkeypatch):
@@ -1225,7 +1223,7 @@ def test_a_folder_whose_count_failed_says_at_least(project, gfolder, monkeypatch
     monkeypatch.setattr(curate, "_decisions", flaky)
     text = _session(project, gfolder)
     assert (
-        "Curation due: at least 1 item (1 not confirmed in 90 days)" in text
+        "Curation due: 1+ item (1 not confirmed in 90 days)" in text
         and "This project: 2 memories." in text
     )
 

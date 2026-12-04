@@ -88,7 +88,7 @@ def test_untracked_owner_confirmed_lesson_keeps_its_mark(repo, capsys):
     lesson(sessions=0)
     out = index(capsys)
     (line,) = [x for x in out.splitlines() if SHORT in x]
-    assert line.endswith("(the user vouched for it)")
+    assert line == f"- {SHORT}"
 
 
 def test_submodule_memory_folder_counts_as_tracked(repo, tmp_path, capsys):

@@ -5,6 +5,7 @@ The standing after each rule is computed here from the record, never taken from 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -19,13 +20,15 @@ if TYPE_CHECKING:
 
 HEADER = (
     "memory: lessons learned in earlier sessions. Apply them with judgment: follow one unless you have a reason "
-    "not to, and mention a skipped one only when it matters to the user."
+    "not to, and mention a skipped one only when it matters to the user. "
+    "A lesson without a mark was confirmed by the user; a mark tells how widely another one held."
 )
 RULES_LIMIT = 3200
 INDEX_LIMIT = 1600
 # characters of topic headings printed; a heading is at most digest.HEADING_LIMIT
 HEADINGS_LIMIT = 800
 TOPICS_NAMED = 4
+ONE_SIGHTING = 1
 PROJECT_FIRST = 3
 # a project lesson loads once this many sessions held it, unless the owner confirmed it
 MIN_SESSIONS = 2
@@ -79,8 +82,40 @@ def standing_words(m: Memory) -> str:
     return f"(held in {n} {unit}{'' if n == 1 else 's'})"
 
 
+# a trailing hedge the lesson text may carry; it contradicts a mark that reports more than one sighting
+_STALE_TAIL = re.compile(r"[;,]?\s*(?:this is provisional|provisional|seen once)\.?$")
+
+
+def _sightings_count(m: Memory) -> int:
+    return len(sightings.projects(m) if m.scope == "global" else sightings.sessions(m))
+
+
+def mark_of(m: Memory) -> str:
+    """The mark printed after a lesson: none when the user vouched for it, else the standing with the date last seen."""
+    if m.from_repository:
+        return "(from repository)"
+    if m.owner_confirmed:
+        return ""
+    words = standing_words(m)[1:-1]
+    if m.last_observed:
+        words += f", last {m.last_observed.isoformat()}"
+    return f"({words})"
+
+
+def _text_for(text: str, m: Memory) -> str:
+    """The lesson text; a trailing "seen once" or "provisional" clause goes when the mark reports several sightings."""
+    if m.owner_confirmed or m.from_repository or _sightings_count(m) <= ONE_SIGHTING:
+        return text
+    cut = _STALE_TAIL.sub("", text.rstrip()).rstrip()
+    return f"{cut}." if cut != text.rstrip() and cut else text
+
+
+def _entry(text: str, m: Memory) -> str:
+    return " ".join(x for x in (f"- {_text_for(text, m)}", mark_of(m)) if x)
+
+
 def line(m: Memory) -> str:
-    return f"- {m.short} {standing_words(m)}"
+    return _entry(m.short or "", m)
 
 
 def _sorted_out(candidates: Sequence[Memory], out: Choice) -> list[Memory]:
@@ -200,7 +235,7 @@ def _printed(plan: Sequence[tuple[str, str | None, list[tuple[Memory, str | None
             short = pending.pop(0)
             printed = line(m)
             if text is not None and lines_open:
-                digested = f"- {text} {standing_words(m)}"
+                digested = _entry(text, m)
                 if used + len(digested) + 1 + sum(pending) <= RULES_LIMIT:
                     printed, short = digested, len(digested) + 1
                 else:
@@ -270,22 +305,22 @@ def index_lines(
             counts["other"] = other
         heads = {t: fingerprints.heading(digest, t, topics[t]) for t in counts if t in topics}
         if any(h is not None for h in heads.values()):
+            shown = {m.topic or "other" for m in choice.loaded}
             names = sorted(counts.items(), key=lambda t: (-t[1], t[0]))
             entries = [
-                f"- {t} ({n}): {heads[t]}" if heads.get(t) else f"- {t} ({n})" for t, n in names
+                f"{t} {n} ({heads[t]})" if heads.get(t) and t not in shown else f"{t} {n}"
+                for t, n in names
             ]
-            top = "More lessons, by topic (mem rules --more <topic>):"
-            for kept in range(len(entries), -1, -1):
+            top = "More lessons (mem rules --more <topic>):"
+            for kept in range(len(entries), 0, -1):
                 rest = names[kept:]
                 tail = (
-                    [
-                        f"- and {sum(n for _, n in rest)} more in {len(rest)} topic{'' if len(rest) == 1 else 's'}"
-                    ]
+                    f", and {sum(n for _, n in rest)} more in {len(rest)} topic{'' if len(rest) == 1 else 's'}"
                     if rest
-                    else []
+                    else ""
                 )
-                lines = [top, *entries[:kept], *tail]
-                if len("\n".join(lines)) <= INDEX_LIMIT:
-                    return lines
+                text = f"{top} {', '.join(entries[:kept])}{tail}"
+                if len(text) <= INDEX_LIMIT:
+                    return [text]
     more = more_line(choice)
     return [more] if more else []
