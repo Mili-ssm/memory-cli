@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_cli.core import config, headless
-from memory_cli.core.platform import files, processes
+from memory_cli.core.platform import executables, files, processes
 
 if TYPE_CHECKING:
     import argparse
@@ -99,7 +99,7 @@ def find_codex(env: Mapping[str, str] | None = None) -> str | None:
     Found at run time, never stored; a `MEM_CODEX` that is missing or not executable falls through."""
     env = os.environ if env is None else env
     chosen = env.get("MEM_CODEX")
-    if chosen and Path(chosen).is_file() and os.access(chosen, os.X_OK):
+    if chosen and executables.is_executable(chosen):
         return chosen
     on_path = shutil.which("codex", path=env.get("PATH"))
     if on_path:
@@ -107,8 +107,9 @@ def find_codex(env: Mapping[str, str] | None = None) -> str | None:
     home = Path(env["HOME"]) if env.get("HOME") else Path.home()
     found = [
         p
-        for p in home.glob(".vscode*/extensions/openai.chatgpt-*/bin/*/codex")
-        if p.is_file() and os.access(p, os.X_OK)
+        for name in executables.candidates("codex")
+        for p in home.glob(f".vscode*/extensions/openai.chatgpt-*/bin/*/{name}")
+        if executables.is_executable(p)
     ]
     return str(max(found, key=_extension_version)) if found else None
 

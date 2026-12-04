@@ -11,6 +11,7 @@ Pure: every function takes the environment as a mapping and imports no engine mo
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -21,24 +22,39 @@ STORE_MARKER = "mem-store.yaml"
 APP_DIR = "agent-memory"
 PROJECTS_DIR = "projects"  # the store folder that holds one folder per linked project
 
+_WINDOWS = sys.platform == "win32"  # tests flip it to check both branches
+
 StoreSource = Literal["--root", "MEM_STORE", "config file", "default"]
 
 
+def _local_app(env: Mapping[str, str], kind: str) -> Path | None:
+    """Windows without an XDG variable: `%LOCALAPPDATA%/agent-memory/<kind>` (`config`, `state` or `data`), one subfolder
+    each because a config file and the default store share names (`store`). None on POSIX or without LOCALAPPDATA."""
+    if _WINDOWS and env.get("LOCALAPPDATA"):
+        return Path(env["LOCALAPPDATA"]) / APP_DIR / kind
+    return None
+
+
 def config_dir(env: Mapping[str, str]) -> Path | None:
-    """`agent-memory` under XDG_CONFIG_HOME, else under ~/.config; None without either variable."""
+    """`agent-memory` under XDG_CONFIG_HOME, else under ~/.config (Windows: `%LOCALAPPDATA%/agent-memory/config`);
+    None without any."""
     if env.get("XDG_CONFIG_HOME"):
         return Path(env["XDG_CONFIG_HOME"]) / APP_DIR
+    if local := _local_app(env, "config"):
+        return local
     if env.get("HOME"):
         return Path(env["HOME"]) / ".config" / APP_DIR
     return None
 
 
 def data_dir(env: Mapping[str, str]) -> Path | None:
-    """The machine's data folder: MEM_DATA, else `agent-memory` under XDG_STATE_HOME, else under ~/.local/state; None without any."""
+    """The machine's data folder: MEM_DATA, else `agent-memory` under XDG_STATE_HOME, else under ~/.local/state (Windows: `%LOCALAPPDATA%/agent-memory/state`); None without any."""
     if env.get("MEM_DATA"):
         return Path(env["MEM_DATA"])
     if env.get("XDG_STATE_HOME"):
         return Path(env["XDG_STATE_HOME"]) / APP_DIR
+    if local := _local_app(env, "state"):
+        return local
     if env.get("HOME"):
         return Path(env["HOME"]) / ".local" / "state" / APP_DIR
     return None
@@ -59,6 +75,8 @@ def default_store_path(env: Mapping[str, str]) -> Path | None:
     """Where the default store lives (`mem init` creates it there), whether or not it exists."""
     if env.get("XDG_DATA_HOME"):
         return Path(env["XDG_DATA_HOME"]) / APP_DIR / "store"
+    if local := _local_app(env, "data"):
+        return local / "store"
     if env.get("HOME"):
         return Path(env["HOME"]) / ".local" / "share" / APP_DIR / "store"
     return None

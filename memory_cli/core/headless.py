@@ -11,11 +11,13 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
+
+from memory_cli.core.platform import executables
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 SESSION_VARS = (
     "CLAUDE_ENV_FILE",
@@ -84,6 +86,17 @@ def command(session: Session) -> list[str]:
     ]
 
 
+def _prompt_on_stdin(cmd: list[str]) -> tuple[list[str], str | None]:
+    """For a Windows `.cmd`/`.bat` launcher (npm's `claude.cmd`), `cmd` without the `-p` prompt and that prompt: `cmd.exe`
+    cuts an argument at its first newline. Any other `cmd` comes back unchanged with None."""
+    if not executables.is_script(cmd[0]) or "-p" not in cmd[1:]:
+        return cmd, None
+    at = cmd.index("-p", 1) + 1
+    if at >= len(cmd):
+        return cmd, None
+    return [*cmd[:at], *cmd[at + 1 :]], cmd[at]
+
+
 def run_raw(
     cmd: list[str],
     *,
@@ -93,6 +106,7 @@ def run_raw(
     errors: str | None = None,
 ) -> Raw:
     """Run a session; a timeout returns the partial stdout with `timed_out=True`, an `OSError` propagates."""
+    cmd, prompt = _prompt_on_stdin(cmd)
     kwargs: dict[str, Any] = {
         "cwd": cwd,
         "env": env,
@@ -101,6 +115,9 @@ def run_raw(
         "text": True,
         "timeout": timeout,
     }
+    if prompt is not None:
+        # `claude -p` with no prompt argument reads it from standard input, as UTF-8 whatever the console code page
+        kwargs.update(stdin=None, input=prompt, encoding="utf-8")
     if errors is not None:
         kwargs["errors"] = errors
     try:
@@ -116,10 +133,7 @@ def run_raw(
 
 
 def has_mem(folder: str) -> bool:
-    try:
-        return os.access(Path(folder) / "mem", os.X_OK) and (Path(folder) / "mem").is_file()
-    except OSError:
-        return False
+    return executables.find_in(folder, "mem") is not None
 
 
 def session_env() -> dict[str, str]:

@@ -4,9 +4,10 @@ else in `memory_cli` imports `fcntl` or `msvcrt` (`tests/architecture/test_platf
 `locks`: file locks, `flock` on POSIX and `LockFileEx` on Windows.
 `files`: opens that refuse symlinks, and a `replace` that retries on Windows.
 `modes`: file modes, umask and owner checks (no-ops or fixed answers on Windows).
+`executables`: finding `mem`, `claude`, `codex` by name (`.exe`, `.cmd`) and launchers for the engine's own stubs.
 `processes`: detached children, killing a process tree, catchable signals.
 """
 
-from memory_cli.core.platform import files, locks, modes, processes
+from memory_cli.core.platform import executables, files, locks, modes, processes
 
-__all__ = ["files", "locks", "modes", "processes"]
+__all__ = ["executables", "files", "locks", "modes", "processes"]

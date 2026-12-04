@@ -1,12 +1,15 @@
 import ast
+import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from memory_cli.core import headless
 from memory_cli.core.headless import Raw, Session
+from memory_cli.core.platform import executables
 from support.executables import write_fake
 
 BANNED = ("override", "batched", "TypeAliasType")
@@ -207,3 +210,33 @@ def test_source_is_python_311_safe() -> None:
     for name in BANNED:
         assert not re.search(rf"\b{re.escape(name)}\b", source), name
     assert "except*" not in source
+
+
+def test_a_cmd_launcher_gets_the_prompt_on_standard_input_not_as_an_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`cmd.exe` cuts an argument at its first newline, so a `.cmd`/`.bat` target reads the prompt from stdin."""
+    out = tmp_path / "seen.json"
+    name = (
+        "claude" if sys.platform == "win32" else "claude.cmd"
+    )  # the launcher writer adds `.cmd` on Windows
+    launcher = executables.write_python_launcher(
+        tmp_path,
+        name,
+        "import json, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'stdin': sys.stdin.read()}}, open({str(out)!r}, 'w'))\n",
+    )
+    monkeypatch.setattr(
+        executables, "_WINDOWS", True
+    )  # real on Windows; here only the suffix rule matters
+    prompt = "line one\nline two & more | ^ %PATH%\nünï"
+    session = Session(str(launcher), prompt, "m", tmp_path / "s.json")
+    headless.run_raw(headless.command(session), cwd=tmp_path, env=dict(os.environ), timeout=30)
+    seen = json.loads(out.read_text(encoding="utf-8"))
+    assert seen["stdin"] == prompt
+    assert prompt not in seen["argv"] and seen["argv"][0] == "-p" and seen["argv"][1] == "--model"
+
+
+def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
+    cmd = headless.command(Session("/bin/claude", "p\nq", "m", Path("s")))
+    assert headless._prompt_on_stdin(cmd) == (cmd, None)

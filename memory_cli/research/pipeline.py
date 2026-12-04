@@ -29,6 +29,7 @@ from typing import Any, Required, TypedDict, Unpack
 
 from memory_cli.core import codex_pass, config, headless, jobs, mem_child, resources
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import executables
 from memory_cli.memories.records import tokenize
 from memory_cli.notes.note import FrontmatterError, split_frontmatter
 from memory_cli.research import checks as rc
@@ -799,8 +800,11 @@ def self_check() -> int:
     with tempfile.TemporaryDirectory(prefix="mem-research-check-") as tmp_name:
         tmp = Path(tmp_name)
         (tmp / "bin").mkdir()
-        (tmp / "bin" / "mem").write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
-        (tmp / "bin" / "mem").chmod(0o755)
+        stub = (
+            tmp / "bin" / executables.candidates("mem")[0]
+        )  # `mem.exe` on Windows: any file with the name
+        stub.write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
         os.environ.update({
             "MEM_STORE": "x",
             "CLAUDE_PLUGIN_ROOT": "x",

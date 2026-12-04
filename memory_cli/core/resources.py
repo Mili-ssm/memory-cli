@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from memory_cli.core import jobs
+from memory_cli.core.platform import executables
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 TEMPLATES = PACKAGE_DIR / "templates"
@@ -76,5 +77,7 @@ def shell_mem() -> str:
     root = plugin_root()
     if root is not None:
         return str(root / "bin" / "mem")
-    beside = Path(sys.executable).parent / "mem"
-    return str(beside) if beside.is_file() else shutil.which("mem") or "mem"
+    beside = executables.find_in(Path(sys.executable).parent, "mem")
+    if beside is None and sys.platform == "win32":
+        beside = executables.find_in(Path(sys.executable).parent / "Scripts", "mem")
+    return str(beside) if beside else shutil.which("mem") or "mem"
