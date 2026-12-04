@@ -1,7 +1,7 @@
 """`python -m memory_cli [--bin NAME] ARGS`: runs the entry of one console script, or `mem` without `--bin`.
 
 The `plugin/bin/` launchers and the children the engine starts for itself
-(`core.resources.mem_command`) both come here. `mem` is imported only for the default path, so Python caches mem.pyc.
+(`core.resources.mem_command`) both come here. `launcher` is imported only for the default path; it loads `mem` for every command but `hook`.
 """
 
 import sys
@@ -41,9 +41,9 @@ if __name__ == "__main__":
         print(f"memory_cli: unknown --bin name: {name!r}", file=sys.stderr)
         sys.exit(2)
     else:
-        from memory_cli import mem
+        from memory_cli import launcher
 
-        main = mem.main
+        main = launcher.main
     if name:
         sys.argv = [name, *sys.argv[3:]]
     sys.exit(main())

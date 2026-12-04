@@ -360,7 +360,8 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 
 | Variable or command | Meaning |
 |---|---|
-| `mem protocol` | one JSON line `{"version": "0.2.0", "protocols": [1]}`; no store access, no writes; 0.1.0 lacks it |
+| `mem protocol` | one JSON line `{"version": "0.2.0", "protocols": [1, 2], "hook_events": []}`; no store access, no writes; 0.1.0 lacks it. Revision 2 means `mem hook` exists; `hook_events` lists the events it handles, and a plugin runs its own hook for any other |
+| `mem hook <event> [--host claude\|codex]` | runs one plugin hook (`<event>` is the plugin's hook name) with the host's JSON on standard input, read for at most 2 s; the host defaults to `$MEM_HOST`, else `claude`. It never exits 2 (that blocks in Claude Code): an unknown event, bad JSON or a failing handler exits 0 with one `memory:` line on stderr. It starts without loading the other commands |
 | `MEM_REQUIRE_PROTOCOL=N` | every entry point exits 78 with one stderr line unless it speaks revision N; unset or empty skips the check |
 | `MEM_PLUGIN_ROOT=DIR` | the plugin folder (must hold `hooks/`) for the synthesize skill, diagnostics and hooks; else the source tree, else the folder in `<state dir>/plugin-root` |
 

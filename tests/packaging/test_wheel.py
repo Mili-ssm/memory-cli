@@ -153,14 +153,14 @@ def test_install_command_no_longer_creates_launchers(venv, clean, tmp_path):
 def test_the_installed_mem_reports_its_version_and_protocols(venv, clean, tmp_path):
     done = _run([str(_scripts(venv) / "mem"), "protocol"], env=clean, cwd=tmp_path)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"version": VERSION, "protocols": [1]}
+    assert json.loads(done.stdout) == {"version": VERSION, "protocols": [1, 2], "hook_events": []}
 
 
 def test_an_installed_entry_point_refuses_an_unsupported_protocol(venv, clean, tmp_path):
-    env = {**clean, "MEM_REQUIRE_PROTOCOL": "2"}
+    env = {**clean, "MEM_REQUIRE_PROTOCOL": "3"}
     done = _run([str(_scripts(venv) / "mem-settle"), "--help"], env=env, cwd=tmp_path)
     assert done.returncode == EXIT_UNSUPPORTED
-    assert "the plugin needs 2;" in done.stderr
+    assert "the plugin needs 3;" in done.stderr
     assert not done.stdout
 
 

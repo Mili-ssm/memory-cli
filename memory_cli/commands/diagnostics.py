@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from memory_cli.commands import common
 from memory_cli.core import config, protocol, resources, runner
+from memory_cli.hooks import registry
 
 if TYPE_CHECKING:
     import argparse
@@ -124,7 +125,11 @@ def cmd_diagnostics(args: Any) -> int:
 
 def cmd_protocol(_args: argparse.Namespace) -> int:
     print(
-        json.dumps({"version": protocol.package_version(), "protocols": list(protocol.PROTOCOLS)})
+        json.dumps({
+            "version": protocol.package_version(),
+            "protocols": list(protocol.PROTOCOLS),
+            "hook_events": registry.events(),
+        })
     )
     return 0
 

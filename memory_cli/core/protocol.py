@@ -1,13 +1,13 @@
 """The host contract a plugin adapter relies on: which command-surface revisions this `mem` speaks.
 
-Revision 1 is introduced with memory-cli 0.2.0 (0.1.0 has no `mem protocol`, which is how an adapter rejects it). A plugin sets `MEM_REQUIRE_PROTOCOL=<N>` before it starts any
+Revision 1 is introduced with memory-cli 0.2.0 (0.1.0 has no `mem protocol`, which is how an adapter rejects it). Revision 2 means `mem hook` exists; `mem protocol` lists the hook events it handles in `hook_events`. A plugin sets `MEM_REQUIRE_PROTOCOL=<N>` before it starts any
 entry point; an entry that does not speak N refuses with exit 78 (EX_CONFIG) instead of failing in the middle of a command.
 """
 
 import os
 import sys
 
-PROTOCOLS = (1,)
+PROTOCOLS = (1, 2)
 REQUIRE_ENV = "MEM_REQUIRE_PROTOCOL"
 EXIT_UNSUPPORTED = 78
 _DIST = "memory-cli"

@@ -9,6 +9,7 @@ from importlib.metadata import PackageNotFoundError
 import pytest
 from memory_cli import mem
 from memory_cli.core import protocol, resources
+from memory_cli.hooks import registry
 from support.paths import ENGINE
 
 REFUSED = 78
@@ -29,7 +30,9 @@ def test_protocol_prints_one_json_line_without_a_store(monkeypatch, capsys):
     assert json.loads(out) == {
         "version": protocol.package_version(),
         "protocols": list(protocol.PROTOCOLS),
+        "hook_events": registry.events(),
     }
+    assert 2 in protocol.PROTOCOLS  # revision 2: `mem hook` exists
 
 
 def test_the_version_is_unknown_without_package_metadata(monkeypatch):
@@ -51,7 +54,7 @@ def test_mem_runs_when_the_requirement_is_unset_or_supported(monkeypatch, capsys
 @pytest.mark.parametrize(
     ("value", "hint"),
     [
-        ("2", "run: uv tool install --upgrade memory-cli"),
+        ("3", "run: uv tool install --upgrade memory-cli"),
         ("banana", "run: uv tool install --upgrade memory-cli"),
         ("1.5", "run: uv tool install --upgrade memory-cli"),
         ("0", "update the plugin or install an older memory-cli"),
@@ -86,7 +89,7 @@ def _process(argv, **env) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("value", ["2", "garbage"])
+@pytest.mark.parametrize("value", ["3", "garbage"])
 @pytest.mark.parametrize(
     "argv",
     [
@@ -156,7 +159,7 @@ def test_protocol_works_with_an_absent_store_and_writes_nothing(tmp_path, monkey
     monkeypatch.setenv("MEM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     assert mem.main(["protocol"]) == 0
-    assert json.loads(capsys.readouterr().out)["protocols"] == [1]
+    assert json.loads(capsys.readouterr().out)["protocols"] == [1, 2]
     assert list(tmp_path.iterdir()) == []
 
 

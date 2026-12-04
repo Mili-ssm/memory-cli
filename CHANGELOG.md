@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Native Windows support: `mem` and the background commands (`mem-auto`, `mem-settle`, ...) run on Windows with `uv tool install memory-cli`, with the same behavior as on Linux and macOS. Without `MEM_*` or `XDG_*` variables, config, state and the default store live under `%LOCALAPPDATA%\agent-memory`. The suite runs on Windows in CI.
 - Background runs that start Claude Code on Windows: a `claude.cmd` launcher (the npm install) gets the prompt on standard input and refuses arguments that contain `cmd.exe` metacharacters; the native `claude.exe` has no such limit.
 
+- `mem hook <event> [--host claude|codex]`: the entry the plugin hooks will run so they work on native Windows. It reads the host's JSON from standard input for at most 2 s (an open pipe never hangs a session), never exits 2, and starts without loading the other commands. No event is handled yet; `mem protocol` now prints `"protocols": [1, 2]` and a `hook_events` list of the events handled (empty for now), so a plugin keeps its own hook for any event not listed. `MEM_REQUIRE_PROTOCOL=2` is accepted.
+
 ### Changed
 
 - Store git calls force `core.autocrlf=false` and `core.eol=lf`, text read from a child process is decoded as UTF-8, and paths on different Windows drives print as absolute paths, so the engine behaves the same on every system. Linux and macOS are unchanged.
