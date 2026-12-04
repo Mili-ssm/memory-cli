@@ -15,6 +15,8 @@ from memory_cli.core.store_history import sync as history_sync
 from support.push import REAL_RUN, add_remote, clone, git, head, list_store
 from support.store import put
 
+REAL_SYNC_BUDGET = history_sync.SYNC_BUDGET  # read at import, before any test patches it
+
 
 @pytest.fixture(autouse=True)
 def isolated_git(monkeypatch, tmp_path):
@@ -25,9 +27,10 @@ def isolated_git(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
     if os.name == "nt":
-        # a loaded Windows runner can take over 10 s for one `git init` or `commit` of the fixtures; the sync's own
-        # deadline, which the timeout tests exercise, is untouched
+        # a loaded Windows runner can take over 10 s for one `git init` or `commit`, and over the 25 s budget for a
+        # whole sync; the budget tests run on the fake `Clock`, which restores the real budget
         monkeypatch.setattr(git_run, "TIMEOUT", 60)
+        monkeypatch.setattr(history_sync, "SYNC_BUDGET", 120)
 
 
 @pytest.fixture
@@ -692,6 +695,9 @@ class Clock:
     def __init__(self, monkeypatch):
         self.now = 1000.0
         monkeypatch.setattr(git_run, "_clock", lambda: self.now)
+        monkeypatch.setattr(
+            history_sync, "SYNC_BUDGET", REAL_SYNC_BUDGET
+        )  # fake time: the real budget again
 
     def slow(self, monkeypatch, step: str, seconds: float) -> None:
         """Make `step` (a `store_history.sync` function) take `seconds` of the fake time."""
