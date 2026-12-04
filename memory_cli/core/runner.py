@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_cli.core import config, headless
+from memory_cli.core.platform import files
 
 if TYPE_CHECKING:
     import argparse
@@ -197,7 +198,7 @@ def sync_auth(run_dir: Path) -> bool:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
         Path(tmp).chmod(0o600)
-        Path(tmp).replace(real)
+        files.replace(tmp, real)
     except OSError:
         Path(tmp).unlink(missing_ok=True)
         return False

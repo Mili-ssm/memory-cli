@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from memory_cli.core import jobs
+from memory_cli.core.platform.files import is_link
 
 MAX_WINDOWS = 3  # windows read in one trigger
 MAX_NEW_PER_TRIGGER = 5  # new memories one trigger may write
@@ -171,9 +172,7 @@ def prune_runs(runs: Path, keep: int, max_age_days: int, now: float) -> None:
     """Delete run folders beyond the newest `keep` and any older than `max_age_days`."""
     try:
         folders = [
-            (p.stat().st_mtime, p)
-            for p in Path(runs).iterdir()
-            if p.is_dir() and not p.is_symlink()
+            (p.stat().st_mtime, p) for p in Path(runs).iterdir() if p.is_dir() and not is_link(p)
         ]
     except OSError:
         return

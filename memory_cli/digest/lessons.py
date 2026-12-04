@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
+from memory_cli.core.platform import files
 from memory_cli.memories import model, records, rules
 from memory_cli.memories.fingerprints import heading, heading_print, line, line_print
 
@@ -129,7 +130,7 @@ def write(data: Path, digest: dict) -> None:
         tmp.write_text(
             json.dumps(digest, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8"
         )
-        os.replace(tmp, data / FILE)
+        files.replace(tmp, data / FILE)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -24,6 +24,7 @@ import yaml
 
 from memory_cli.commands import common, edit, import_recovery
 from memory_cli.core import safe_io
+from memory_cli.core.platform.files import is_link
 from memory_cli.memories import records
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import index as index_files
@@ -130,7 +131,7 @@ def _txt_files(folder: Path) -> list[Path]:
 
 def _largest_copy(folder: Path, *patterns: str) -> Path | None:
     """The largest regular file of the folder matching a pattern (ties by name), symlinks left out."""
-    found = [p for pat in patterns for p in folder.glob(pat) if p.is_file() and not p.is_symlink()]
+    found = [p for pat in patterns for p in folder.glob(pat) if p.is_file() and not is_link(p)]
     return max(found, key=lambda p: (p.stat().st_size, p.name), default=None)
 
 
@@ -174,7 +175,7 @@ def _write_text_copy(folder: Path) -> str | None:
 def _folder_text_status(folder: Path) -> tuple[str | None, int] | None:
     """(reason it has no text, words of its text) for a source folder after trying to build `source.txt`;
     None when the folder already held a `.txt`."""
-    if folder.is_symlink():
+    if is_link(folder):
         return f"{common.SOURCES_DIR}/{folder.name} is a symlink", 0
     if _txt_files(folder):
         return None
@@ -225,9 +226,9 @@ class _FetchOutcome:
 
 def _fetch_refusal(note: note_files.Note, folder: Path, force: bool) -> tuple[str, str] | None:
     """(counter, output line) when a note's folder rules out a download: a symlink or a cached copy."""
-    if folder.is_symlink():
+    if is_link(folder):
         return "failed", f"failed {note.rel}: {common.SOURCES_DIR}/{folder.name} is a symlink"
-    if not force and folder.is_dir() and any(not p.is_symlink() for p in folder.iterdir()):
+    if not force and folder.is_dir() and any(not is_link(p) for p in folder.iterdir()):
         return "skipped", f"skipped {note.rel} (already cached)"
     return None
 
@@ -374,7 +375,7 @@ def _import_files(
     found: list[str] = []
     roots = [*_IMPORT_FOLDERS, *([".sources"] if with_sources else [])]
     for top in roots:
-        if (src / top).is_symlink():
+        if is_link(src / top):
             _import_refused(src, src / top, skipped)
             continue
         found += _import_listed(src, top, research_data, skipped)
@@ -434,7 +435,7 @@ def _flag_import(src: Path, files: Sequence[str]) -> list[str]:
 def _union_topics(src: Path, dest: Path) -> tuple[list[str], list[str], str]:
     """(ids added, ids kept as they were, text to append to the destination's topics.yaml)."""
     path = src / "topics.yaml"
-    if path.is_symlink() or not path.is_file():
+    if is_link(path) or not path.is_file():
         return [], [], ""
     try:
         theirs = note_files.load_yaml(note_files._read_text(path))
@@ -513,7 +514,7 @@ def _import_plan(
 ) -> _ImportPlan:
     """List the source and sort its files by what an import does with them."""
     skipped: list[str] = []
-    if (src / "topics.yaml").is_symlink():
+    if is_link(src / "topics.yaml"):
         skipped.append("topics.yaml")
     files = _import_files(src, args.with_sources, args.research_data, skipped)
     groups: dict[str, list[str]] = {"copy": [], "same": [], "conflict": [], "skipped": skipped}

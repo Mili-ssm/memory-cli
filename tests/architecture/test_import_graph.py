@@ -288,7 +288,7 @@ PACKAGE_DEPENDENCIES = {
     "capture": {"core", "memories"},
     "settle": {"core", "memories"},
     "integrate": {"core", "memories", "syntheses", "notes"},
-    "digest": {"memories"},
+    "digest": {"core", "memories"},
     "session": {"core", "notes"},
     "research": {"core", "memories", "notes", "synthesize"},
     "entry": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},

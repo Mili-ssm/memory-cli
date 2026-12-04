@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from memory_cli.core import jobs, resources, safe_io
+from memory_cli.core.platform.files import is_link
 
 if TYPE_CHECKING:
     import argparse
@@ -55,7 +56,7 @@ def record_root() -> None:
 
 def _is_ours(path: Path) -> bool:
     try:
-        if path.is_symlink():
+        if is_link(path):
             return False
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -67,7 +68,7 @@ def _remove_one(bin_dir: Path, name: str) -> bool:
     """Delete the launcher `name` when it is ours; a file that is not ours stays, with a note on stderr.
     False when the removal failed."""
     target = bin_dir / name
-    exists = target.exists() or target.is_symlink()
+    exists = target.exists() or is_link(target)
     if exists and not _is_ours(target):
         print(
             f"mem: {target} exists and is not an agent-memory launcher; left untouched",

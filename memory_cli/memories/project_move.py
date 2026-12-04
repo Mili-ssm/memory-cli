@@ -25,6 +25,8 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from memory_cli.core import safe_io
+from memory_cli.core.platform import files
+from memory_cli.core.platform.files import is_link
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories import project_links
 from memory_cli.memories.locations import project_dir
@@ -97,7 +99,7 @@ def _entries(folder: Path) -> list[tuple[Path, bool]]:
     with os.scandir(folder) as scan:
         for entry in scan:
             path = Path(entry.path)
-            if entry.is_symlink():
+            if is_link(path):
                 raise safe_io.UnsafePathError(f"{path} is a symlink")
             is_dir = entry.is_dir(follow_symlinks=False)
             if not is_dir and not entry.is_file(follow_symlinks=False):
@@ -123,7 +125,7 @@ def _files(root: Path) -> list[Path]:
 def refuse_unsafe(*folders: Path) -> None:
     """Raise `UnsafePathError` for a folder that is a symlink or holds one; a missing folder is fine."""
     for folder in folders:
-        if folder.is_symlink():
+        if is_link(folder):
             raise safe_io.UnsafePathError(f"{folder} is a symlink")
         if folder.is_dir():
             _files(folder)
@@ -145,7 +147,7 @@ def _copy_verified(source: Path, target: Path) -> None:
         shutil.copymode(source, temp)
         if temp.read_bytes() != source.read_bytes():
             raise OSError(f"{target}: the copy differs from {source}")
-        os.replace(temp, target)
+        files.replace(temp, target)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -267,7 +269,7 @@ def remove_temporaries(root: Path) -> None:
     """Delete the `*.mem-move.tmp` files a killed move left under `root`."""
     if root.is_dir():
         for path in root.rglob(f"*{TEMP_SUFFIX}"):
-            if path.is_file() and not path.is_symlink():
+            if path.is_file() and not is_link(path):
                 path.unlink(missing_ok=True)
 
 
@@ -326,7 +328,7 @@ def leftovers(project: Path) -> int:
     return sum(
         1
         for p in local.rglob("*")
-        if p.is_file() and not p.is_symlink() and not p.name.endswith(TEMP_SUFFIX)
+        if p.is_file() and not is_link(p) and not p.name.endswith(TEMP_SUFFIX)
     )
 
 

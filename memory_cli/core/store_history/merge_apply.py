@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.core import safe_io, write_lock
+from memory_cli.core.platform.files import is_link
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 
@@ -95,7 +96,7 @@ def _work_blob(store: Path, path: str) -> str | None:
     target = store / path
     if not os.path.lexists(target):
         return None
-    if target.is_symlink() or not target.is_file():
+    if is_link(target) or not target.is_file():
         return "?"
     return git_run._git(store, "hash-object", "--", path).strip()
 

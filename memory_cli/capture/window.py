@@ -15,6 +15,7 @@ from memory_cli.capture import extract as capture
 from memory_cli.capture.apply import apply_all
 from memory_cli.capture.prompt import PARENT_LINE, _listed, recorded_lines, rules_text, session_cmd
 from memory_cli.core import headless, jobs
+from memory_cli.core.platform.files import is_link
 from memory_cli.memories import records
 
 SESSION_TIMEOUT = 600
@@ -134,7 +135,7 @@ def _out_refusal(out_path: Path, allow_out_in_repo: bool) -> str | None:
     repo = None if allow_out_in_repo else jobs.repo_above(out_path.parent.resolve())
     if repo is not None:
         return f"--out is inside a repository ({repo}); the result holds session text"
-    if out_path.is_symlink():
+    if is_link(out_path):
         return "--out is a symlink; refusing to write through it"
     return None
 

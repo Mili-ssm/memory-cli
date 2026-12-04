@@ -1,8 +1,8 @@
 """Writes into memory folders that never follow a symlink.
 
 A cloned repository can ship a `.memory/` folder with planted symlinks; a write that follows one would
-overwrite a file elsewhere. Files are replaced through an unpredictable temporary name (`os.replace` swaps a
-symlink at the target itself, never what it points to) and logs are appended with `O_NOFOLLOW`."""
+overwrite a file elsewhere. Files are replaced through an unpredictable temporary name (a replace swaps a
+symlink at the target itself, never what it points to) and logs are appended without following one."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ import stat
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
+
+from memory_cli.core.platform import files
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -60,9 +62,8 @@ def read_tail(path: Path, limit: int) -> bytes:
 
 @contextlib.contextmanager
 def _open_regular(path: Path, follow_symlinks: bool) -> Generator[BinaryIO]:
-    flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow_symlinks else os.O_NOFOLLOW)
     try:
-        fd = os.open(path, flags)
+        fd = files.open_read(path, follow_symlinks=follow_symlinks)
     except FileNotFoundError:
         raise
     except OSError as error:
@@ -118,7 +119,7 @@ def replace_file(path: Path, data: bytes, mode: int | None = None) -> None:
     try:
         _write_fd(fd, data)
         os.chmod(name, mode)
-        os.replace(name, path)
+        files.replace(name, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(name)
@@ -127,7 +128,7 @@ def replace_file(path: Path, data: bytes, mode: int | None = None) -> None:
 
 def append_text(path: Path, text: str) -> None:
     """Append `text` to `path`, creating it; a symlink at `path` raises OSError."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    fd = files.open_nofollow(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
         f = os.fdopen(fd, "w", encoding="utf-8", newline="")
     except BaseException:
@@ -139,7 +140,7 @@ def append_text(path: Path, text: str) -> None:
 
 def refuse_symlink_chain(root: Path, path: Path) -> None:
     """Raise UnsafePath when `root` or any component of `path` below `root` is a symlink."""
-    if root.is_symlink():
+    if files.is_link(root):
         raise UnsafePathError(f"{root} is a symlink")
     current = root
     try:
@@ -148,7 +149,7 @@ def refuse_symlink_chain(root: Path, path: Path) -> None:
         raise UnsafePathError(f"{path} is not under {root}") from None
     for part in parts:
         current /= part
-        if current.is_symlink():
+        if files.is_link(current):
             raise UnsafePathError(f"{current} is a symlink")
 
 
