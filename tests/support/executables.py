@@ -26,7 +26,7 @@ def write_fake(folder: Path, name: str, python_source: str) -> Path:
     script = folder / f"{name}.py"
     if WINDOWS:
         script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
-        maker = ScriptMaker(str(folder), str(folder))
+        maker = ScriptMaker(str(folder), str(folder))  # pyright: ignore[reportPossiblyUnbound]
         maker.variants = {""}
         maker.clobber = True
         maker.make(str(script))
