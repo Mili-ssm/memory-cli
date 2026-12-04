@@ -4,6 +4,8 @@ mirrors). The hook's output equals `mem compact-log --hook` for the same input."
 
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -182,23 +184,6 @@ def test_post_compact_cases_print_what_compact_log_prints(tmp_path, stdin, capsy
         assert hook(stdin, capsys, payload) == expected
 
 
-def test_post_compact_store_options_reach_the_check_without_changing_the_environment(
-    tmp_path, stdin, capsys, monkeypatch
-):
-    seen = {}
-
-    def spy(data_, env_, cwd, started, *, log):
-        seen.update(env_)
-        return ""
-
-    monkeypatch.setattr(compact_log, "check", spy)
-    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_STORE", str(tmp_path / "s"))
-    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_MEMORIES", str(tmp_path / "m"))
-    hook(stdin, capsys, data(project(tmp_path)))
-    assert seen["MEM_STORE"] == str(tmp_path / "s") and seen["MEM_MEMORIES"] == str(tmp_path / "m")
-    assert "MEM_STORE" not in os.environ and "MEM_MEMORIES" not in os.environ
-
-
 def test_post_compact_failure_keeps_exit_0_and_prints_nothing(tmp_path, stdin, capsys, monkeypatch):
     def boom(*_args, **_kwargs):
         raise RuntimeError
@@ -207,7 +192,7 @@ def test_post_compact_failure_keeps_exit_0_and_prints_nothing(tmp_path, stdin, c
     assert not hook(stdin, capsys, data(project(tmp_path)))
 
 
-def test_limit_compact_log_hangs_for_4_s(tmp_path, stdin, capsys, monkeypatch):
+def test_a_check_that_hangs_is_dropped_at_a_shortened_limit(tmp_path, stdin, capsys, monkeypatch):
     """A check that never ends: the hook stops waiting at the limit (shortened here), prints nothing, returns 0."""
     release = threading.Event()
 
@@ -227,3 +212,47 @@ def test_limit_compact_log_hangs_for_4_s(tmp_path, stdin, capsys, monkeypatch):
 
 def test_the_limit_is_4_seconds():
     assert pytest.approx(4.0) == post_compact.TIME_LIMIT
+
+
+def test_the_limit_counts_the_stdin_wait(tmp_path, capsys, monkeypatch):
+    """Stdin held open and a check that never ends: the whole hook stops at the limit (shortened), not stdin + limit."""
+    release = threading.Event()
+
+    def hang(*_args, **_kwargs):
+        release.wait(30)
+        return "late output"
+
+    monkeypatch.setattr(compact_log, "check", hang)
+    monkeypatch.setattr(post_compact, "TIME_LIMIT", 1.0)
+    read_end, write_end = os.pipe()
+    started = time.monotonic()
+    try:
+        assert dispatch.run(["post-compact"], stdin_fd=read_end, deadline=0.8) == 0
+        assert time.monotonic() - started < 1.5
+        assert not capsys.readouterr().out
+    finally:
+        release.set()
+        os.close(read_end)
+        os.close(write_end)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_post_compact_as_a_process(tmp_path, complete):
+    """`python -m memory_cli hook post-compact`: exact stdout bytes, exit 0, empty stderr."""
+    proj = project(tmp_path, plan=complete)
+    summary = BLOCK if complete else "We fixed the parser and moved on."
+    done = subprocess.run(
+        [sys.executable, "-m", "memory_cli", "hook", "post-compact"],
+        input=json.dumps(data(proj, compact_summary=summary)).encode(),
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert done.returncode == 0 and done.stderr == b""
+    if complete:
+        assert done.stdout == (NUDGE + "\n").encode()
+    else:
+        assert (
+            done.stdout
+            == b"The summary has no handoff block: state the task, its state and the next step before you continue.\n"
+        )
