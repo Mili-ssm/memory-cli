@@ -33,7 +33,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from memory_cli.core import auto_state, codex_pass, headless, jobs, protocol, resources, runner
+from memory_cli.core import (
+    auto_state,
+    codex_pass,
+    headless,
+    jobs,
+    mem_child,
+    protocol,
+    resources,
+    runner,
+)
 from memory_cli.core.file_journal import FileJournal
 from memory_cli.entry import integrate_self_check
 from memory_cli.integrate import answers, plan
@@ -42,7 +51,6 @@ from memory_cli.integrate import undo as run_undo
 from memory_cli.integrate.log import log_entries
 from memory_cli.integrate.rows import row_line
 from memory_cli.synthesize import pipeline as sp
-from memory_cli.synthesize import run as synth_run
 
 if TYPE_CHECKING:
     from memory_cli.integrate.rows import Row
@@ -73,13 +81,7 @@ COLUMNS = ("synthesis", "notes", "placed", "checked", "applied", "refused", "cos
 
 
 def budget_of(value: str | float | None) -> float:
-    if value is None:
-        return DEFAULT_BUDGET
-    try:
-        number = float(value)
-    except ValueError:
-        return DEFAULT_BUDGET
-    return number if number > 0 else DEFAULT_BUDGET
+    return jobs.budget_of(value, DEFAULT_BUDGET)
 
 
 def _budget_arg(text: str) -> str:
@@ -96,12 +98,12 @@ def _budget_arg(text: str) -> str:
 def state_folder(store: Path) -> Path:
     """`<state folder>/integrate/<id>`: the done list and one folder per run."""
     ident = hashlib.sha1(str(store.resolve()).encode()).hexdigest()[:12]
-    return synth_run.state_dir() / "integrate" / ident
+    return jobs.state_dir() / "integrate" / ident
 
 
 def run_env(store: Path) -> dict:
     """The `mem` calls and the sessions: aimed at `store`; a configured memories folder is kept."""
-    env = synth_run.session_env(store)
+    env = mem_child.session_env(store)
     if os.environ.get("MEM_MEMORIES"):
         env["MEM_MEMORIES"] = os.environ["MEM_MEMORIES"]
     return env
@@ -217,14 +219,14 @@ class Job:
         if not self.accept_spend(name, done, remaining):
             return None
         if not done["has_result"] or done["error"]:
-            self.fail(f"{name} session {'failed' if done['has_result'] else sp.NO_COST}")
+            self.fail(f"{name} session {'failed' if done['has_result'] else headless.NO_COST}")
             return None
         return done["answer"], done["cost"]
 
     def accept_spend(self, name: str, done: dict, remaining: float) -> bool:
         if not done["cost_known"]:
             self.spend_halted = True
-            self.fail(f"{name} session {sp.NO_COST}")
+            self.fail(f"{name} session {headless.NO_COST}")
             return False
         if done["cost"] > remaining + EPSILON:
             self.spend_halted = True
@@ -236,16 +238,16 @@ class Job:
         return self.budget - self.record.cost <= EPSILON
 
     def run_session(self, work: Path, brief: str, settings: Path, log: Path) -> dict:
-        """One session, its stream written to `log`; the `sp.parse` dict."""
+        """One session, its stream written to `log`; the `headless.parse` dict."""
         cmd = session_cmd(self.claude, work, brief, settings, self.budget - self.record.cost)
         raw = headless.run_raw(cmd, cwd=work, env=self.env, timeout=SESSION_TIMEOUT).stdout
         log.write_text(raw, encoding="utf-8")
-        return sp.parse(raw)
+        return headless.parse(raw)
 
 
 def candidates(job: Job) -> list[dict] | None:
     """The synthesis candidates minus the notes the done list holds; None (a failure recorded) when `mem` gave none."""
-    found = sp.mem(job.store, job.env, "synthesis", "integrate", "--candidates")
+    found = mem_child.mem(job.store, job.env, "synthesis", "integrate", "--candidates")
     try:
         data = json.loads(found.stdout) if found.returncode == 0 else None
     except ValueError:
@@ -324,7 +326,7 @@ def apply_rows(
         job.unresolved = True
         job.fail(f"{synthesis}: {exc}"[:FAILURE_CUT])
         return None
-    found = sp.mem(
+    found = mem_child.mem(
         job.store,
         job.env,
         "synthesis",
@@ -356,7 +358,7 @@ def _recover(job: Job) -> bool:
     """Rolls back a pending integration journal; False (a failure recorded) when that failed."""
     if not FileJournal(job.store.resolve(), ".integrate-recovery").pending():
         return True
-    found = sp.mem(job.store, job.env, "synthesis", "integrate", "--recover")
+    found = mem_child.mem(job.store, job.env, "synthesis", "integrate", "--recover")
     job.log(f"recover: exit {found.returncode} {found.stdout.strip()} {found.stderr.strip()}")
     if found.returncode:
         text = (found.stderr or found.stdout).strip()[:FAILURE_CUT]
@@ -525,7 +527,7 @@ def run_locked(
 
 
 def cmd_run(store: Path, claude: str | None, budget_arg: str | None) -> int:
-    fd = jobs.take_run_lock(auto_state.auto_dir(synth_run.state_dir(), store))
+    fd = jobs.take_run_lock(auto_state.auto_dir(jobs.state_dir(), store))
     if fd is None:
         print("mem-integrate: a run holds the lock")
         return 0
@@ -538,7 +540,7 @@ def cmd_run(store: Path, claude: str | None, budget_arg: str | None) -> int:
 
 def _guarded(job: Job) -> None:
     try:
-        synth_run.history_commit(job.store, job.env, "mem-integrate: before", job.log)
+        mem_child.history_commit(job.store, job.env, "mem-integrate: before", job.log)
         work_steps(job)
     except (
         Exception
@@ -546,13 +548,13 @@ def _guarded(job: Job) -> None:
         logger.debug("integrate run failed", exc_info=True)
         job.fail(f"{type(exc).__name__}: {exc}"[:FAILURE_CUT])
     finally:
-        synth_run.history_commit(job.store, job.env, "mem-integrate: after", job.log)
+        mem_child.history_commit(job.store, job.env, "mem-integrate: after", job.log)
 
 
 def cmd_dry_run(store: Path, budget_arg: str | None) -> int:
     """Lists what a run would do; starts no session and changes nothing."""
     env = run_env(store)
-    found = sp.mem(store, env, "synthesis", "integrate", "--candidates")
+    found = mem_child.mem(store, env, "synthesis", "integrate", "--candidates")
     try:
         data = json.loads(found.stdout) if found.returncode == 0 else None
     except ValueError:
@@ -571,7 +573,7 @@ def cmd_dry_run(store: Path, budget_arg: str | None) -> int:
                 f"{cand['synthesis']}: {len(notes)} notes, 2 sessions (place, check), "
                 f"place input about {size // CHARS_PER_TOKEN} tokens"
             )
-    if jobs.lock_held(auto_state.auto_dir(synth_run.state_dir(), store)):
+    if jobs.lock_held(auto_state.auto_dir(jobs.state_dir(), store)):
         print("would not start: a run holds the lock")
     print(f"budget: {budget_of(budget_arg):.2f} USD per run; nothing was started or changed")
     return 0
@@ -582,14 +584,14 @@ UNDO_REFUSED = 2
 
 def cmd_undo(store: Path, run_id: str) -> int:
     """Undoes the groups of run `run_id`; exit 2 on a refusal (stderr names the file) or an unknown run."""
-    fd = jobs.take_run_lock(auto_state.auto_dir(synth_run.state_dir(), store))
+    fd = jobs.take_run_lock(auto_state.auto_dir(jobs.state_dir(), store))
     if fd is None:
         print("mem-integrate: a run holds the lock; nothing was undone", file=sys.stderr)
         return UNDO_REFUSED
     env = run_env(store)
     try:
         result = run_undo.undo(
-            store, state_folder(store), run_id, lambda *args: sp.mem(store, env, *args)
+            store, state_folder(store), run_id, lambda *args: mem_child.mem(store, env, *args)
         )
     finally:
         os.close(fd)
@@ -678,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     ) is not None:
         return refused
-    store = args.store.expanduser().resolve() if args.store else synth_run.default_store()
+    store = args.store.expanduser().resolve() if args.store else mem_child.default_store()
     if store is None or not (store / "mem-store.yaml").is_file():
         print(f"mem-integrate: no store at {store}", file=sys.stderr)
         return 2

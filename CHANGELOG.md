@@ -4,6 +4,54 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+### Added
+
+- `mem search --all-notes` lists the notes the cut-off hides (see Changed). `--also` applies the cut-off to each query.
+- `mem memories --limit N` and `--offset N` page any list (`--limit 0` prints everything); `--full` prints the previous long form, a heading and the whole text of each memory.
+- Exit code 6: another `mem` command was writing memories for more than 2 s and nothing was written. Run the command again. The engine's background passes retry such a child twice and log a final 6 as a failure of the pass.
+- `mem search --scope memories --limit N` raises the cap of memories shown per scope from 3 to N.
+- `mem diagnostics` adds a `hint` field when the host is unknown (outside a plugin hook): host, trust and manifest are known only inside a hook. No key changed.
+- The session start text says `History: the last automatic commit failed (...)` until a commit succeeds. The reason is capped and carries no path or `user@host`. When the session start text itself fails, the hook log record carries an `error` field.
+- `mem-capture auto` and `sweep` started with unusable hook input (malformed JSON, missing `transcript_path` or `cwd`) leave one `skipped` line in `capture/log.jsonl`.
+
+### Changed
+
+- `mem search` hides notes scoring under half the top note's score, so unrelated notes no longer follow the relevant ones. Run it with `--all-notes` to see them. The footer `-- 1-10 of N` counts only the notes above the cut-off.
+- A line on stderr says how many notes the cut-off hid. It names a note that alone holds a query term only when that note is among the hidden ones. Another line names query terms no note holds, when some term is held.
+- The cut-off covers what `mem search` prints (`--deep` and `--also` included). `--links` never lists a note the cut hides. `mem-research`, `related` and `search-eval` keep the uncut list.
+- `mem search` shows at most 3 memories per scope, as before, and now says when more match: `-- 2 more memories match in global; show them with: mem search ...`. The line ends with the command that shows them.
+- `mem memories` prints one line per memory: handle, `[memory: kind, observed, created date]` and the claim. Before it printed a heading and the whole text (about 50k tokens on 480 memories). Pass `--full` to restore the long form. `topic: none` is no longer printed.
+- `mem memories` without `--limit`, `--kind` or `--names` prints the first 50 memories (state memories first, then newest). A final line gives the count that remains, and the command for the next page with the call's filters.
+- That `mem memories` continuation line also points to `--names` (all handles), but only when neither `--limit` nor `--names` was given. `--names` and `--kind` print everything unless `--limit N` is given. A quarantined memory is marked `quarantine`.
+- Scripts that read the old `mem memories` headings must pass `--full`, and `--limit 0` to read every memory.
+- The memory line (`mem search`, `mem memories`) labels its date `created <date>` and adds `until <date>` when an end date is still ahead. A script that parses the bracket must expect the `created ` prefix.
+- `mem curate` prints about half as much: a reason shared by several items is printed once as a heading with the items under it. Claims are cut to about 160 characters (`mem show` prints them whole).
+- In `mem curate`, a memory pair's `differ in:` line leaves out numbers the cut claims still show; it is omitted when nothing is left (`wording only` stays). Handles, `p:` ids and action hints are unchanged, and `mem curate --notes` keeps its format.
+- `mem stats` counts live memories per scope (`memories: 700 live project, 327 live global (12 dead)`), the live global count the session start text prints as `Global memories`. Before it printed the stored global count beside a live total of both scopes.
+- The session start text spends its characters on content. A lesson the user vouched for has no mark; another carries its evidence and last-seen date (`(held in 2 projects, last 2026-11-28)`). `mem rules --more` rows use the same marks.
+- In the session start text, the lessons left out are one line, `More lessons (mem rules --more <topic>): process 4, docs 2, ...`. The curation line states its count once (`Curation due: 4 items (...)`, `1+ item` when partial). The 3,200-character lesson budget is unchanged, so more lessons fit.
+- The settled notice in the session start text counts every settling that changed a record (merged, superseded) and was not undone, from the oldest one's date until `mem settle ack`; there is no time window. Kept-distinct settlings stay in `mem settle log`.
+- `mem show m:<prefix>` resolves a unique prefix of a memory handle and lists the candidates of an ambiguous one. `mem confirm`, `forget` and the other writers still need the exact handle.
+- A missing memory prints one line on stderr, `mem: no memory m:x; find it with: mem search "<words>"`, instead of the `== m:x` / `(not found)` block on stdout; a missing note prints the same kind of line. The exit code is 1 as before.
+- `mem search --detail snippet` skips a body line equal to the note's title and prints the first different line.
+- `mem related m:<handle>` says that `related` works on notes only and points to `mem search --scope memories`.
+- The stored source text (`mem fetch-sources`, `--text-only`) and the research quote check read a page with one rule set. Hidden text (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`, `template`) no longer counts, and elements whose end tag is implied (`<p>`, `<li>`, `<td>`, ...) stop hiding at the next sibling.
+- Stored source text keeps line breaks inside `<pre>` and `<textarea>`, and table cells and list items keep their word breaks. Every `pdftotext` call asks for UTF-8, so PDF text no longer depends on the locale. Source texts already stored are not rewritten.
+
+### Fixed
+
+- Parallel `mem confirm`, `mem remember` and other commands that rewrite a memory no longer lose updates (20 parallel confirms left `observed: 16`). They take a write lock in the state folder around load, apply and write, and wait up to 2 s; a busy lock exits with code 6 (see README, Commands).
+- The write lock is never held across linking, the history commit or a push. `mem projects link` and `unlink` hold it only while files move, so a parallel `confirm` cannot write into the folder being emptied. `mem settle due`, `log`, `pending` and `ack` take no lock. The sync merge takes it around each write of memory files.
+- History commits no longer fail on a machine with no git identity: when git has no `user.name` or `user.email` for the store, `mem` commits as `mem <mem@localhost>`. A configured name or email is never replaced.
+- Notes and memories with CRLF line endings or a BOM are read and edited by every command. Before, `mem check` accepted such a note while commands that set a field (`mem edit` and others) refused it.
+- An edit of one field (a note, a memory or a synthesis, `mem attach` and `updated:` included) keeps the file's line endings, BOM, blank lines and closing fence.
+- `mem ... | head` no longer prints a `BrokenPipeError` traceback: `mem` exits quietly with status 141 when the reader closes the pipe.
+- Counts read right in singular: `1 file` in history and `mem curate` commit messages, `rewrote 1 link in 1 file`, `flagged: 1 file`, `check: 1 problem`.
+- `mem search --detail paths` printed `no matches` and exited 0 when only memories matched. It now prints their handles (`m:<handle>`, as `mem show` takes them) after the note paths, and `no matches` only when nothing matched.
+- `--budget 1e999`, `inf` and `nan` (the CLI flag and the plugin option of automatic passes) are no longer passed to the session as an infinite budget: a budget must be finite and above 0, else the default applies.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

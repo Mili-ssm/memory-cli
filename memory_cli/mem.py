@@ -31,12 +31,8 @@ from memory_cli.commands.install import add_parser as _parser_add_install
 from memory_cli.commands.lifetimes import add_parser as _parser_add_lifetimes
 from memory_cli.core import config, protocol, safe_io
 from memory_cli.memories import records, rules
-from memory_cli.notes.fields import (
-    LEVELS,
-)
-from memory_cli.notes.index import (
-    INDEX_FOLDERS,
-)
+from memory_cli.notes.fields import LEVELS
+from memory_cli.notes.index import INDEX_FOLDERS
 from memory_cli.syntheses import project as project_syntheses
 
 if TYPE_CHECKING:
@@ -131,7 +127,7 @@ def _parser_add_search(sub: Any) -> None:
     find_parser = sub.add_parser("find", help="list notes matching all filters")
     search_parser = sub.add_parser("search", help="rank notes by BM25 relevance to a query")
     search_parser.add_argument("query")
-    search_parser.add_argument("--limit", type=_limit, default=10)
+    search_parser.add_argument("--limit", type=_limit, default=None, help=read.LIMIT_HELP)
     search_parser.add_argument(
         "--offset", type=_offset, default=0, help="skip the first N results (default: 0)"
     )
@@ -140,7 +136,7 @@ def _parser_add_search(sub: Any) -> None:
         action="append",
         default=[],
         metavar="QUERY",
-        help="another query over the same corpus (repeatable); each list is headed `== <query> ==`",
+        help="another query over the same corpus (repeatable); each list is headed `== <query> ==` and the note cut-off applies to each query (--all-notes shows all)",
     )
     search_parser.add_argument(
         "--links",
@@ -164,7 +160,7 @@ def _parser_add_search(sub: Any) -> None:
         action="store_true",
         help="also match refuted, superseded, cold and forgotten memories",
     )
-    read.add_project_arguments(search_parser)
+    read.add_search_arguments(search_parser)
     search_parser.set_defaults(func=read.cmd_search)
     for filtered in (find_parser, search_parser):
         filtered.add_argument("--type", choices=INDEX_FOLDERS)
@@ -884,9 +880,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     protocol.require()
     try:
-        return _dispatch(argv)
+        code = _dispatch(argv)
+        sys.stdout.flush()  # a closed pipe raises here, not in the interpreter's exit flush
+        return code
     except (safe_io.UnsafePath, records.LinkUnreachableError) as exc:
         return common.refusal_code(exc)
+    except BrokenPipeError:
+        return common.broken_pipe_status()
 
 
 def _no_store_folder(root: Path | None) -> bool:

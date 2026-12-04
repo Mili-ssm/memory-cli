@@ -1,4 +1,4 @@
-"""The command lines `bin/` launchers start through `engine/run.py --bin NAME`: one module per launcher.
+"""The command lines `bin/` launchers start through `python -m memory_cli --bin NAME`: one module per launcher.
 
 `auto`: `bin/mem-auto`, one bounded curation run in the background
 `capture`: `bin/mem-capture`, the offline trial and the automatic capture of a session

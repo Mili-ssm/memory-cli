@@ -8,7 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from memory_cli.core import resources
+from memory_cli.capture import apply as capture_apply
+from memory_cli.capture import prompt as capture_prompt
+from memory_cli.capture import window as capture_window
+from memory_cli.core import resources, write_lock
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
@@ -467,7 +470,7 @@ def test_the_project_flag_wins_over_mem_project_and_only_its_name_is_recorded(me
 
 
 def test_a_huge_instruction_file_is_read_only_up_to_the_cap(mem_world, monkeypatch):
-    module = capture_entry
+    module = capture_prompt
     (mem_world.project / "CLAUDE.md").write_text("x" * 100_000)
     seen = []
     real = Path.open
@@ -607,8 +610,8 @@ def test_a_new_lesson_is_written_with_its_fields(mem_world):
     assert w[0]["claim"] == GOOD["claim"][:80]
     listed = mem(mem_world, "memories").stdout
     assert (
-        f"### {w[0]['handle']}\n" in listed
-        and "from transcript · unconfirmed" in listed
+        f"{w[0]['handle']}\t[memory:" in listed
+        and "from transcript, unconfirmed" in listed
         and GOOD["claim"] in listed
     )
     (path,) = files(mem_world)
@@ -652,7 +655,7 @@ def test_same_as_adds_this_session_and_establishes_a_medium_record(mem_world):
         and "Seen again (owner_correction)" in text
     )
     listed = mem(mem_world, "memories").stdout
-    assert "· from transcript\n" in listed and "unconfirmed" not in listed  # listed, now confirmed
+    assert ", from transcript]\t" in listed and "unconfirmed" not in listed  # listed, now confirmed
     assert "written 0 new, 1 sightings, 0 skipped" in done.stdout
 
 
@@ -924,7 +927,7 @@ def test_global_transcript_records_are_listed_by_their_lapse_and_state(mem_world
 
 
 def apply_direct(mem_world, monkeypatch, handle, mem=None):
-    mod = _load_module(monkeypatch)
+    mod = capture_apply
     if mem is not None:
         monkeypatch.setattr(mod, "MEM", [str(mem)])
     monkeypatch.setenv("MEM_COUNT_TEMP_PROJECTS", "1")
@@ -968,7 +971,7 @@ def test_a_superseded_global_record_is_skipped_without_calling_mem(mem_world, mo
 
 
 def test_the_brief_keeps_its_leave_out_rule(mem_world, monkeypatch):
-    brief = _load_module(monkeypatch).BRIEF
+    brief = capture_prompt.BRIEF
     assert "what the code, the git history or the project's documents already state" in brief
     assert "Only what a (general) line" not in brief
 
@@ -1048,7 +1051,7 @@ def test_run_forward_reports_more(mem_world):
 
 
 def test_run_window_is_importable_and_quiet(mem_world, capsys, monkeypatch):
-    mod = capture_entry
+    mod = capture_window
     transcript(mem_world.transcript, [OWNER, "go on"])
     result_dict, code = mod.run_window(
         mem_world.transcript,
@@ -1066,12 +1069,8 @@ def test_run_window_is_importable_and_quiet(mem_world, capsys, monkeypatch):
     assert not capsys.readouterr().out and result(mem_world)["reason"] == "too short"
 
 
-def _load_module(monkeypatch):
-    return capture_entry
-
-
 def test_run_window_allow_out_in_repo_only_skips_the_repository_refusal(mem_world, monkeypatch):
-    mod = _load_module(monkeypatch)
+    mod = capture_window
     transcript(mem_world.transcript, [OWNER, "go on"])
     repo = mem_world.tmp / "repo"
     (repo / ".git").mkdir(parents=True)
@@ -1110,7 +1109,7 @@ def test_run_window_allow_out_in_repo_only_skips_the_repository_refusal(mem_worl
 
 
 def test_run_window_refuses_a_symlinked_out_even_when_allowed(mem_world, monkeypatch):
-    mod = _load_module(monkeypatch)
+    mod = capture_window
     transcript(mem_world.transcript, [OWNER, "go on"])
     target = mem_world.tmp / "target.json"
     link = mem_world.tmp / "link.json"
@@ -1133,7 +1132,7 @@ def test_run_window_refuses_a_symlinked_out_even_when_allowed(mem_world, monkeyp
 
 
 def test_run_window_early_refusal_carries_the_printed_text(mem_world, capsys, monkeypatch):
-    mod = _load_module(monkeypatch)
+    mod = capture_window
     refused, code = mod.run_window(
         mem_world.transcript,
         mem_world.out,
@@ -1338,18 +1337,36 @@ def test_an_unreadable_parent_record_is_skipped_silently(parented):
 
 
 def test_recorded_txt_lists_at_most_100_parent_lines_and_counts_the_rest(parented, monkeypatch):
-    monkeypatch.setattr(capture_entry, "MAX_PARENT_LINES", 2)
+    monkeypatch.setattr(capture_prompt, "MAX_PARENT_LINES", 2)
     for claim in (PARENT_OTHER, PARENT_ECHO, PARENT_PARAPHRASE):
         parent_remember(parented, claim)
     parent_lines = [x for x in recorded_of(parented).splitlines() if x.startswith("(parent)")]
     assert len(parent_lines) == 3
     assert parent_lines[-1] == "(parent)\t... 1 more parent claims are known"
-    assert capture_entry.BRIEF.count("more parent claims are known") == 2
+    assert capture_prompt.BRIEF.count("more parent claims are known") == 2
 
 
 def test_the_drop_checks_every_parent_claim_beyond_the_listed_ones(parented, monkeypatch):
-    monkeypatch.setattr(capture_entry, "MAX_PARENT_LINES", 0)
+    monkeypatch.setattr(capture_prompt, "MAX_PARENT_LINES", 0)
     parent_remember(parented, GOOD["claim"])
     assert run(parented).returncode == 0
     r = result(parented)
     assert r["candidates"] == [] and r["dropped"][0]["reason"] == "echo of a parent record"
+
+
+def test_a_mem_child_busy_on_the_write_lock_is_retried_then_skipped_with_its_reason(monkeypatch):
+    monkeypatch.setattr(write_lock, "BUSY_PAUSE", 0)
+    answers = [6, 6, 6]
+    runs: list[int] = []
+
+    def fake_run(cmd, **kwargs):
+        runs.append(1)
+        return subprocess.CompletedProcess(cmd, answers[len(runs) - 1], "", "busy")
+
+    monkeypatch.setattr(capture_apply.subprocess, "run", fake_run)
+    done = capture_apply._run_mem(["mem", "confirm"], {})
+    assert done is not None
+    assert len(runs) == 1 + write_lock.BUSY_RETRIES
+    outcome, handle, reason = capture_apply._mem_result({"same_as": None}, done)
+    assert (outcome, handle) == ("skipped", None)
+    assert reason is not None and "write lock" in reason

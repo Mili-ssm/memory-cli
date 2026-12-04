@@ -519,7 +519,7 @@ def test_a_session_that_reports_no_cost_stops_the_run(world, tmp_path):
     broken.chmod(0o755)
     world.fake = broken
     done = go(world)
-    assert "Stopped: " + rp.sp.NO_COST in done.stdout
+    assert "Stopped: " + rp.headless.NO_COST in done.stdout
 
 
 # ---- helpers ----

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -31,30 +30,12 @@ def corroborate_dir(data: Path) -> Path:
 
 
 def budget_of(value) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return DEFAULT_BUDGET
-    return number if math.isfinite(number) and number > 0 else DEFAULT_BUDGET
-
-
-def save_status(cdir: Path, **changes) -> dict:
-    jobs.private_dir(cdir)
-    data = {**jobs.read_json(cdir / jobs.STATUS_NAME), **changes}
-    for key in [k for k, v in data.items() if k == "failure" and v is None]:
-        del data[key]
-    jobs.write_json(cdir / jobs.STATUS_NAME, data)
-    return data
+    return jobs.budget_of(value, DEFAULT_BUDGET)
 
 
 append_log = jobs.append_log
-
-
-def write_private(path: Path, text: str) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(text)
+save_status = jobs.save_status
+write_private = jobs.write_private
 
 
 def digest(data: bytes | None) -> str | None:
@@ -284,17 +265,4 @@ def cmd_status() -> int:
 
 
 def cmd_ack() -> int:
-    cdir = corroborate_dir(data_dir())
-    current = jobs.read_json(cdir / jobs.STATUS_NAME)
-    if current:
-        changes: dict = {"failure": None}
-        started = current.get("started")
-        if (
-            current.get("state") == "running"
-            and isinstance(started, (int, float))
-            and time.time() - started > jobs.STALE_RUNNING_SECONDS
-        ):
-            changes["state"] = "failed"
-        save_status(cdir, **changes)
-    print("acknowledged: the failure line is cleared")
-    return 0
+    return jobs.ack(corroborate_dir(data_dir()))

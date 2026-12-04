@@ -9,13 +9,12 @@ from unittest import mock
 
 import pytest
 from memory_cli import mem
-from memory_cli.commands import memory
-from memory_cli.core import jobs
+from memory_cli.commands.memory import settle as settle_command
+from memory_cli.core import jobs, mem_child, write_lock
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.entry import settle
 from memory_cli.memories import records
 from memory_cli.settle import verdicts as settle_verdicts
-from memory_cli.synthesize import pipeline as synth_pipeline
 from settle_world import supersede_all
 from support.fakes import claude as claude_fake
 from support.store import days_ago, gfolder, put
@@ -101,6 +100,19 @@ def test_non_session_records_are_never_the_new_side(gfolder, run, extra):
     seeded(gfolder, run, extra=extra)
     assert not run("pending")[1]
     assert run("due", "--minutes", "0")[0] == 1
+
+
+def test_read_only_subcommands_do_not_wait_for_the_write_lock(gfolder, run, monkeypatch):
+    seeded(gfolder, run)
+    monkeypatch.setattr(write_lock, "LOCK_WAIT", 0.05)
+    fd = write_lock._take(1)
+    assert fd is not None
+    try:
+        assert run("due", "--minutes", "0")[0] in {0, 1}  # an answer, never the busy exit
+        assert run("log")[0] == 0
+        assert run("undo", "1")[0] == write_lock.BUSY_EXIT  # a write does wait, then refuses
+    finally:
+        os.close(fd)
 
 
 def test_inactive_records_are_ignored(gfolder, run):
@@ -411,7 +423,8 @@ def test_settle_never_touches_the_automatic_run_state(gfolder, run, tmp_path, mo
     )
     run("undo", "1")
     assert (auto / "status.json").read_text(encoding="utf-8") == '{"finished": 123}'
-    assert [p.name for p in data.rglob("*") if p.is_file()] == ["status.json"]
+    files = [p.name for p in data.rglob("*") if p.is_file() and p.name != "memory-write.lock"]
+    assert files == ["status.json"]  # the write lock file is the only other one a settle leaves
 
 
 def test_settle_state_files_are_ignored_by_the_store_repository():
@@ -458,13 +471,13 @@ def test_a_failure_after_a_file_changed_is_logged_as_partial_and_can_be_undone(
     put(gfolder, "new-one", NEW, created=days_ago(1), body="New body.\n")
     run("pending")
     before = snapshot(gfolder)
-    real = memory._merge_pair
+    real = settle_command._merge_pair
 
     def broken(keep, drop, today, *_):
         real(keep, drop, today, *_)
         raise OSError("disk went away")
 
-    monkeypatch.setattr(memory, "_merge_pair", broken)
+    monkeypatch.setattr(settle_command, "_merge_pair", broken)
     out = run(
         "apply",
         "--verdicts",
@@ -580,13 +593,13 @@ def test_a_programming_error_still_logs_the_changed_record_then_propagates(
     put(gfolder, "new-one", NEW, created=days_ago(1), body="New body.\n")
     run("pending")
     before = snapshot(gfolder)
-    real = memory._merge_pair
+    real = settle_command._merge_pair
 
     def broken(keep, drop, today, *_):
         real(keep, drop, today, *_)
         raise KeyError("bug")
 
-    monkeypatch.setattr(memory, "_merge_pair", broken)
+    monkeypatch.setattr(settle_command, "_merge_pair", broken)
     with pytest.raises(KeyError):
         run(
             "apply",
@@ -690,7 +703,7 @@ def status_file(settle_store):
 @pytest.fixture
 def fake_mem(monkeypatch):
     """An autospec double for the `mem` dispatcher: `due` and `pending` succeed; `apply` answers as configured."""
-    double = mock.create_autospec(synth_pipeline.mem)
+    double = mock.create_autospec(mem_child.mem)
     apply = {"returncode": 0, "stdout": "applied\told-one\tnew-one\n", "stderr": ""}
     due = {"returncode": 0, "stdout": "1 waiting", "stderr": ""}
     pending = {"returncode": 0, "stdout": json.dumps([PAIR]), "stderr": ""}
@@ -708,7 +721,7 @@ def fake_mem(monkeypatch):
 
     double.side_effect = answer
     double.apply, double.due, double.pending = apply, due, pending
-    monkeypatch.setattr(synth_pipeline, "mem", double)
+    monkeypatch.setattr(mem_child, "mem", double)
     return double
 
 
@@ -818,11 +831,15 @@ def test_a_run_without_a_claude_binary_is_a_failure(cli, fake_mem):
         ("x", settle.DEFAULT_BUDGET),
         ("0", settle.DEFAULT_BUDGET),
         ("-1", settle.DEFAULT_BUDGET),
+        ("1e999", settle.DEFAULT_BUDGET),
+        ("inf", settle.DEFAULT_BUDGET),
+        ("nan", settle.DEFAULT_BUDGET),
+        ("abc", settle.DEFAULT_BUDGET),
         ("0.6", 0.6),
         (0.3, 0.3),
     ],
 )
-def test_the_budget_falls_back_to_the_default_unless_positive(value, budget):
+def test_the_budget_falls_back_to_the_default_unless_finite_and_positive(value, budget):
     assert settle.budget_of(value) == budget
 
 

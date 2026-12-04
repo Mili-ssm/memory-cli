@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 
+from memory_cli.core import headless, jobs, mem_child
 from memory_cli.synthesize import backfill
 from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import references as bf
@@ -156,7 +157,7 @@ class _TopicRun:
             return
         self._attach(answer)
         self.row["parts"] = sr.count_parts(self.synthesis)
-        self.row["mem_check"] = sp.mem(self.store, self.env, "check").returncode
+        self.row["mem_check"] = mem_child.mem(self.store, self.env, "check").returncode
         if self.references:
             self.ref_cost = add_topic_references(
                 self.claude,
@@ -201,7 +202,7 @@ class _TopicRun:
 
     def _writer_status(self, writer: dict, answer: str) -> str:
         if self.budget_left is not None and not writer["has_result"]:
-            return f"failed: {sp.NO_COST}"
+            return f"failed: {headless.NO_COST}"
         if not self.sessions[-1]["ok"]:
             return "failed: writer session"
         if answer.startswith("STOP"):
@@ -249,7 +250,7 @@ class _TopicRun:
         if current and not current.startswith(f"{self.topic}#"):
             self.log(f"{self.topic}: attach skipped, {rel} is part of s:{current}")
             return False
-        out = sp.mem(self.store, self.env, "synthesis", "attach", rel, target)
+        out = mem_child.mem(self.store, self.env, "synthesis", "attach", rel, target)
         if out.returncode:
             self.log(f"{self.topic}: attach failed {rel} {target}: {out.stderr.strip()}")
         return out.returncode == 0
@@ -438,7 +439,7 @@ class _TopicBatch:
         )
         self.spent += row["cost"]
         self.log(f"{topic}: {row}")
-        if sp.NO_COST in row["status"]:
+        if headless.NO_COST in row["status"]:
             self.unknown = True
         return row
 
@@ -454,7 +455,7 @@ def _synthesize(
     out = options.get("out", sr.say)
     root = (
         options.get("root")
-        or sr.state_dir() / f"synthesize-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+        or jobs.state_dir() / f"synthesize-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     )
     root.mkdir(mode=0o700, parents=True)  # the sessions' transcripts are private
     log_file = root / "log.txt"
@@ -471,7 +472,7 @@ def _synthesize(
         encoding="utf-8",
     )  # no session-end hook may commit between our two
     label = ", ".join(topics)
-    sr.history_commit(store, env, f"mem-synthesize: before {label}", log)
+    mem_child.history_commit(store, env, f"mem-synthesize: before {label}", log)
     batch = _TopicBatch(
         claude=claude,
         env=env,
@@ -484,7 +485,7 @@ def _synthesize(
         rows_out=options.get("rows_out"),
     )
     batch.run(topics)
-    sr.history_commit(store, env, f"mem-synthesize: after {label}", log)
+    mem_child.history_commit(store, env, f"mem-synthesize: after {label}", log)
     out(table(batch.rows))
     out(f"total cost USD {batch.spent:.3f}; log {log_file}")
     return (
@@ -503,9 +504,9 @@ def run(
     """`root`: the run folder (default: a new one in the state folder, mode 0700); `rows_out` receives the rows;
     `references=False` skips the last step (adding references)."""
     out = options.get("out", sr.say)
-    env = sr.session_env(store)
+    env = mem_child.session_env(store)
     if not topics:
-        found = sp.mem(store, env, "curate", "--notes")
+        found = mem_child.mem(store, env, "curate", "--notes")
         if found.returncode:
             print(
                 f"mem-synthesize: mem curate --notes failed: {found.stderr.strip()}",

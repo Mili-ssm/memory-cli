@@ -10,10 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 from memory_cli import mem
-from memory_cli.core import resources
+from memory_cli.core import mem_child, resources
 from memory_cli.entry import settle
 from memory_cli.settle import state as settle_state
-from memory_cli.synthesize import pipeline
 from support.fakes import claude as claude_fake
 from support.launch import inprocess_mem, run_entry, unique_run_folders
 
@@ -52,7 +51,9 @@ def put(folder, handle, claim, created):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline, "mem", inprocess_mem)  # what `settle` looks up as `sp.mem`
+    monkeypatch.setattr(
+        mem_child, "mem", inprocess_mem
+    )  # what `settle` looks up as `mem_child.mem`
     unique_run_folders(monkeypatch)
     store = tmp_path / "store"
     assert mem.main(["init", str(store)]) == 0

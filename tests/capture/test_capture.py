@@ -696,7 +696,7 @@ def test_a_step_the_owner_asked_for_that_paid_off_needs_the_owners_words():
 
 
 def test_the_brief_names_every_signal_and_the_amended_exclusion():
-    mod = importlib.import_module("memory_cli.entry.capture")
+    mod = importlib.import_module("memory_cli.capture.prompt")
     for name in capture_extract.SIGNALS:
         assert f'"{name}"' in mod.BRIEF
     assert (

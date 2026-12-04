@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import datetime
 import logging
-import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from memory_cli.core import safe_io
+from memory_cli.core import frontmatter, safe_io
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import (
     KINDS,
@@ -51,13 +50,13 @@ def _date(value, name: str) -> datetime.date | None:
 
 
 def _split(text: str) -> tuple[dict, str]:
-    m = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.DOTALL)
-    if not m:
+    parts = frontmatter.split(text)
+    if parts is None:
         raise ValueError("no YAML frontmatter")
-    meta = safe_load(m.group(1))
+    meta = safe_load(parts.head)
     if not isinstance(meta, dict):
         raise FieldTypeError("frontmatter is not a mapping")
-    return meta, text[m.end() :]
+    return meta, parts.body
 
 
 def _checked_kind(meta: dict) -> str:

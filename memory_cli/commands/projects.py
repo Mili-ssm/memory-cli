@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.capture import state as capture_state
 from memory_cli.commands import common
-from memory_cli.core import auto_state, jobs
+from memory_cli.core import auto_state, jobs, write_lock
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.memories import children, locations, project_links, project_move, records, stages
@@ -442,7 +442,8 @@ def link_current(
     project_move.preflight(local, link.folder, link)
     link.folder.mkdir(parents=True, exist_ok=True)
     try:
-        report = project_move.into_store(local, link.folder)
+        with write_lock.held():  # a `mem confirm` must not write into the folder being emptied
+            report = project_move.into_store(local, link.folder)
     except project_move.MoveInterruptedError as exc:
         raise _RefusedError(
             f"could not move {exc.rel} into the store ({exc.reason}); "
@@ -532,7 +533,8 @@ def _projects_unlink(args: argparse.Namespace, data: Path) -> int:
     locations.ensure_excluded(
         project
     )  # before `.memory/` exists: it only adds the line while it is missing
-    report = project_move.back(link.folder, local)
+    with write_lock.held():  # a `mem confirm` must not update the store copy after it was copied
+        report = project_move.back(link.folder, local)
     if link.unlinked is None:
         project_links.write_link(link.folder, unlinked)
     locations.set_registry_link(os.environ, project, None)
@@ -551,6 +553,7 @@ _PROJECTS_HANDLERS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
 }  # any other subcommand is `remove`
 
 
+@write_lock.exits_busy
 def cmd_projects(args: argparse.Namespace) -> int:
     data = common.data_dir(os.environ)
     if data is None:

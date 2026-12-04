@@ -1,11 +1,11 @@
-"""`support.launch.inprocess_mem` answers as `pipeline.mem` does (the real `bin/mem` process), and leaves nothing behind."""
+"""`support.launch.inprocess_mem` answers as `mem_child.mem` does (the real `bin/mem` process), and leaves nothing behind."""
 
 import os
 from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.synthesize.pipeline import (
+from memory_cli.core.mem_child import (
     mem as process_mem,
 )  # bound at import, before `world` swaps the module attribute
 from settle_world import seed, world

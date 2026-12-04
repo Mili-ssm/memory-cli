@@ -40,7 +40,7 @@ def cmd_run(args) -> int:
         )
         return 2
     if args.dry_run:
-        repo = corroborate_run.repo_above(Path(args.out).expanduser().resolve().parent)
+        repo = jobs.repo_above(Path(args.out).expanduser().resolve().parent)
         if repo is not None:
             print(
                 f"mem-corroborate: --out is inside a repository ({repo}); the result holds memory text",
@@ -86,7 +86,7 @@ def cmd_reword(args) -> int:
         return 2
     sheet = Path(args.sheet).expanduser() if args.sheet else None
     if sheet is not None:
-        repo = corroborate_run.repo_above(sheet.resolve().parent)
+        repo = jobs.repo_above(sheet.resolve().parent)
         if repo is not None:
             print(
                 f"mem-corroborate: --sheet is inside a repository ({repo}); the sheet holds memory text",
@@ -108,7 +108,7 @@ def cmd_reword(args) -> int:
 def cmd_digest(args) -> int:
     sheet = Path(args.sheet).expanduser() if args.sheet else None
     if sheet is not None:
-        repo = corroborate_run.repo_above(sheet.resolve().parent)
+        repo = jobs.repo_above(sheet.resolve().parent)
         if repo is not None:
             print(
                 f"mem-corroborate: --sheet is inside a repository ({repo}); the sheet holds memory text",

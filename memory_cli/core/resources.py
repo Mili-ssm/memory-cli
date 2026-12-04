@@ -3,7 +3,7 @@
 Three kinds of lookup, so a caller names its need and never counts `parents[N]`:
 
 - package data (`TEMPLATES`, the `*_BRIEFS` folders) ships inside the wheel and is always there;
-- the plugin folder (`plugin_root`): `MEM_PLUGIN_ROOT`, else the plugin's source tree (`engine/..`), else the folder the
+- the plugin folder (`plugin_root`): `MEM_PLUGIN_ROOT`, else the folder the
   state record names, each only when it holds `hooks/`; an installed `memory-cli` that no plugin ever ran has none;
 - a child entry point (`mem_command`, `child_env`) always starts from the running installation: its interpreter and
   `-m memory_cli`, never a `mem` found on `PATH`, which may be an older copy.
@@ -41,11 +41,10 @@ def _recorded_root() -> Path | None:
 
 def plugin_root() -> Path | None:
     """The plugin folder, first that holds `hooks/`: `MEM_PLUGIN_ROOT` (a plugin adapter starting an installed CLI),
-    the source tree's own (`engine/..`), the folder the state record names (a bare installed `mem` run by an agent),
+    the folder the state record names (a bare installed `mem` run by an agent),
     else None."""
     for candidate in (
         Path(given) if (given := os.environ.get("MEM_PLUGIN_ROOT")) else None,
-        PACKAGE_DIR.parent.parent,
         _recorded_root(),
     ):
         if candidate is not None and _holds_hooks(candidate):

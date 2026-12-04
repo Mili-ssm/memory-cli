@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from memory_cli import mem
 from memory_cli.memories import parents as parents_module
-from memory_cli.memories import records
+from memory_cli.memories import records, visible
 
 TODAY = datetime.date(2026, 12, 2)
 CLAIM = "Retries need idempotency keys."
@@ -71,7 +71,7 @@ def test_search_prints_own_then_parents_nearest_first_then_global(world, capsys)
         "-- memories (parent: org) --",
         "-- memories (global) --",
     ]
-    line = f"m:{world.near.handle}\t[memory: lesson, observed 1, 2026-12-02]\t{CLAIM}"
+    line = f"m:{world.near.handle}\t[memory: lesson, observed 1, created 2026-12-02]\t{CLAIM}"
     assert line in rows(out)
 
 
@@ -81,9 +81,9 @@ def test_without_parents_the_output_is_what_it_was(world, capsys):
     assert code == 0 and not err
     assert out == (
         "-- memories (project) --\n"
-        f"m:{world.own.handle}\t[memory: lesson, observed 1, 2026-12-02]\t{OWN}\n"
+        f"m:{world.own.handle}\t[memory: lesson, observed 1, created 2026-12-02]\t{OWN}\n"
         "-- memories (global) --\n"
-        f"m:{world.glob.handle}\t[memory: lesson, observed 1, 2026-12-02]\t{GLOBAL}\n"
+        f"m:{world.glob.handle}\t[memory: lesson, observed 1, created 2026-12-02]\t{GLOBAL}\n"
     )
     _, shown, _ = run(capsys, "show", f"m:{world.own.handle}")
     assert shown.splitlines()[0] == f"== m:{world.own.handle} (project)"
@@ -190,10 +190,14 @@ def test_show_without_a_parent_holding_it_falls_to_global(world, capsys):
 def test_show_loads_each_scope_once(world, capsys, monkeypatch):
     calls = []
     real = records.load_memories
-    monkeypatch.setattr(
-        "memory_cli.commands.common.records.load_memories",
-        lambda folder, scope: calls.append(folder) or real(folder, scope),
-    )
+
+    def counted(folder, scope):
+        calls.append(folder)
+        return real(folder, scope)
+
+    # each module binds its own name: patch every one that loads the memory files
+    monkeypatch.setattr(records, "load_memories", counted)
+    monkeypatch.setattr(visible, "load_memories", counted)
     run(capsys, "show", world.near.handle)  # a bare handle is tried as a memory, then shown
     assert len(calls) == len(set(calls)) == 2  # own project and global; the parents load apart
 
@@ -237,9 +241,10 @@ def test_a_record_git_tracks_in_a_parent_is_marked_everywhere(world, capsys):
     untracked = write(world.ws / ".memory", "project", "Retries of the parent stay local.")
     _, out, _ = run(capsys, "search", "--scope", "memories", "retries")
     assert (
-        f"m:{world.near.handle}\t[memory: lesson, observed 1, 2026-12-02, from repository]" in out
+        f"m:{world.near.handle}\t[memory: lesson, observed 1, created 2026-12-02, from repository]"
+        in out
     )
-    assert f"m:{untracked.handle}\t[memory: lesson, observed 1, 2026-12-02]\t" in out
+    assert f"m:{untracked.handle}\t[memory: lesson, observed 1, created 2026-12-02]\t" in out
     _, out, _ = run(capsys, "search", "--scope", "memories", "--detail", "paths", "retries")
     assert f"m:{world.near.handle}\tfrom repository" in rows(out)
     assert f"m:{untracked.handle}" in rows(out)
@@ -279,7 +284,8 @@ def test_a_failing_git_counts_as_tracked(world, capsys):
     (world.ws / ".git").mkdir()  # present, not a repository: git fails
     _, out, _ = run(capsys, "search", "--scope", "memories", "retries")
     assert (
-        f"m:{world.near.handle}\t[memory: lesson, observed 1, 2026-12-02, from repository]" in out
+        f"m:{world.near.handle}\t[memory: lesson, observed 1, created 2026-12-02, from repository]"
+        in out
     )
     _, out, _ = run(capsys, "search", "--scope", "memories", "--detail", "paths", "retries")
     assert f"m:{world.near.handle}\tfrom repository" in rows(out)

@@ -675,9 +675,7 @@ def test_index_names_the_headings_of_topics_left_out():
     a, b = _two(), [_lesson("b1", topic="b")]
     left = rules.Choice(left=[(m, rules.OVER) for m in [*a, *b]])
     assert rules.index_lines(left, digest=_full(a), topics={"a": a}) == [
-        "More lessons, by topic (mem rules --more <topic>):",
-        "- a (2): when doing x",
-        "- b (1)",
+        "More lessons (mem rules --more <topic>): a 2 (when doing x), b 1"
     ]
     assert rules.index_lines(left) == [rules.more_line(left)]
     assert rules.index_lines(left, digest={"topics": {}}, topics={"a": a}) == [
@@ -686,15 +684,24 @@ def test_index_names_the_headings_of_topics_left_out():
     assert rules.index_lines(rules.Choice(), digest=_full(a), topics={"a": a}) == []
 
 
+def test_a_topic_already_shown_in_the_block_prints_no_heading_again():
+    a, b = _two(), [_lesson("b1", topic="b")]
+    heads = {**_full(a)["topics"], **_full(b, "b", "when doing y")["topics"]}
+    choice = rules.Choice(loaded=[_lesson("a0")], left=[(m, rules.OVER) for m in [*a, *b]])
+    assert rules.index_lines(choice, digest={"topics": heads}, topics={"a": a, "b": b}) == [
+        "More lessons (mem rules --more <topic>): a 2, b 1 (when doing y)"
+    ]
+
+
 def test_the_index_sums_the_topics_left_out_in_the_singular_or_the_plural():
     groups = dict(list(_forty().items())[:17])
     left = rules.Choice(left=[(m, rules.OVER) for ls in groups.values() for m in ls])
     tails = set()
-    for size in range(60, 81):  # the longer the headings, the fewer topics fit
+    for size in range(70, 100):  # the longer the headings, the fewer topics fit
         got = rules.index_lines(left, digest=_digest_of(groups, "h" * size), topics=groups)
-        if got[-1].startswith("- and "):
-            tails.add(got[-1])
-    assert "- and 2 more in 1 topic" in tails and "- and 4 more in 2 topics" in tails
+        if ", and " in got[0]:
+            tails.add(got[0].rsplit(", and ", 1)[1])
+    assert "2 more in 1 topic" in tails and "4 more in 2 topics" in tails
     assert not any(" in 1 topics" in t for t in tails)
 
 
@@ -717,13 +724,9 @@ def test_index_stays_within_its_limit():
     groups = _forty()
     left = rules.Choice(left=[(m, rules.OVER) for ls in groups.values() for m in ls])
     got = rules.index_lines(left, digest=_digest_of(groups), topics=groups)
-    assert (
-        len("\n".join(got)) <= rules.INDEX_LIMIT
-        and got[-1].startswith("- and ")
-        and got[-1].endswith(" topics")
-    )
-    named = sum(2 for x in got[1:-1])
-    assert named + int(got[-1].split()[2]) == INDEX_TOPICS
+    assert len(got) == 1 and len(got[0]) <= rules.INDEX_LIMIT and got[0].endswith(" topics")
+    shown, tail = got[0].rsplit(", and ", 1)
+    assert 2 * shown.count(" 2 (") + int(tail.split()[0]) == INDEX_TOPICS
 
 
 def test_digest_lines_stay_within_the_limit_of_lesson_lines():
@@ -887,5 +890,5 @@ def test_session_start_text_stays_printable(tmp_path, monkeypatch, capsys):
     digest_lessons.write(data, full)
     monkeypatch.setenv("MEM_RULES_LAYOUT", "digest")
     text = _run(capsys, "session-index")
-    assert "mem rules --more" in text and "- and " in text and "h" * 80 in text
+    assert "mem rules --more" in text and ", and " in text and "h" * 80 in text
     assert len(text) < TEXT_LIMIT

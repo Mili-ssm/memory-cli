@@ -20,6 +20,7 @@
 `sightings`: sightings, cases and versions of a memory
 `stages`: the live, cold or forgotten stage of a memory, computed when it is read
 `terms`: forbidden terms, secret patterns, global-scope checks
+`visible`: the memories visible from a folder in one order: project, parents nearest first, global; holders in parents and children
 `write`: render a memory file, new memories, field updates
 
 A base layer like `core`: imports stdlib, `core` and `memories` only (never `notes`).

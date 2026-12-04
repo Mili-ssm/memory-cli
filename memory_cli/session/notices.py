@@ -119,10 +119,8 @@ def _sync_lines(store: Path) -> list[str]:
     return [UNPUSHED_LINE] * pending
 
 
-def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -> list[str]:
-    """Lines for files held back from the last history commit, the sync state and for notes past their review date; none at zero.
-
-    Never raises: a failing count leaves its line out so the session start goes on."""
+def _history_lines(store: Path) -> list[str]:
+    """The lines for files held back from the last commit and for a failed automatic commit."""
     lines = []
     # Broad on purpose: one unreadable note or file must cost only its line, never the whole session index.
     try:
@@ -135,6 +133,23 @@ def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -
             f"History: {held} changed {'file' if held == 1 else 'files'} held back from the last "
             "commit: run mem check."
         )
+    try:
+        failure = history_commit.commit_failure(store)
+    except Exception:
+        logger.debug("commit failure check failed", exc_info=True)
+        failure = None
+    if failure:
+        lines.append(
+            f"History: the last automatic commit failed ({failure}): run mem history commit to see more."
+        )
+    return lines
+
+
+def store_due_lines(store: Path, today: datetime.date, cache_dir: Path | None) -> list[str]:
+    """Lines for files held back from the last history commit, the sync state and for notes past their review date; none at zero.
+
+    Never raises: a failing count leaves its line out so the session start goes on."""
+    lines = _history_lines(store)
     lines += _sync_lines(store)
     try:
         retests, rereads = cached_due_counts(store, today, cache_dir)

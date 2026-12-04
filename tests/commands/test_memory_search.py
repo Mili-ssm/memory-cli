@@ -5,6 +5,7 @@ from typing import TypedDict, Unpack
 import pytest
 from commands_world import NOTE, REL
 from memory_cli import mem
+from memory_cli.commands import hooks
 from memory_cli.memories import records
 from support.store import days_ago, usage_log_path, write_note
 
@@ -90,7 +91,10 @@ def test_line_format_order_and_notes_separator(hub_root, project, capsys):
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--deep")
     lines = out.splitlines()
     assert lines[0] == "-- memories (project) --"
-    assert lines[1] == f"m:{slug}\t[memory: pitfall, observed 3, 2026-01-05]\tAttention needs care"
+    assert (
+        lines[1]
+        == f"m:{slug}\t[memory: pitfall, observed 3, created 2026-01-05]\tAttention needs care"
+    )
     assert lines[2] == "-- notes --"
     assert lines[3].startswith("literature/")
 
@@ -134,9 +138,9 @@ def test_scopes(hub_root, project, capsys):
     assert "-- memories" not in out and "-- notes --" not in out and out.startswith("literature/")
 
 
-def test_no_memory_section_with_offset_filter_or_paths(hub_root, project, capsys):
+def test_no_memory_section_with_offset_or_filter(hub_root, project, capsys):
     put(project, "Attention memory")
-    for extra in (["--offset", "1"], ["--type", "knowledge"], ["--detail", "paths"]):
+    for extra in (["--offset", "1"], ["--type", "knowledge"]):
         _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", *extra)
         assert "m:" not in out and "-- " not in out
     _, out, _ = run(
@@ -233,7 +237,10 @@ def test_stats_counts_memories(hub_root, project, gfolder, capsys):
     put(gfolder, "Two", status="refuted")
     _, out, _ = run(capsys, "--root", str(hub_root), "stats")
     lines = out.splitlines()
-    assert lines[0].startswith("store:") and lines[1] == "memories: 1 project, 1 global (1 live)"
+    assert (
+        lines[0].startswith("store:")
+        and lines[1] == "memories: 1 live project, 0 live global (1 dead)"
+    )
 
 
 def test_show_broken_memory_reports_and_fails(hub_root, project, capsys):
@@ -280,7 +287,7 @@ def test_document_listing_and_show_sources_line(project, capsys):
     )
     (project / "vendor-spec-says-x.md").write_text(text)
     assert mem.main(["search", "vendor", "--scope", "memories"]) == 0
-    assert "[memory: document, observed 1, 2026-01-05]" in capsys.readouterr().out
+    assert "[memory: document, observed 1, created 2026-01-05]" in capsys.readouterr().out
     assert mem.main(["show", "m:vendor-spec-says-x"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert (
@@ -293,6 +300,29 @@ def ended(days):
     return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
 
 
+def future(days):
+    return (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+
+
+def test_the_line_labels_its_date_and_shows_an_end_still_ahead(hub_root, project, capsys):
+    put(project, "Attention ends soon", valid_until=future(9))
+    put(project, "Attention has no end")
+    _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
+    assert f"[memory: lesson, observed 1, created 2026-01-05, until {future(9)}]" in out
+    assert "[memory: lesson, observed 1, created 2026-01-05]\tAttention has no end" in out
+
+
+def test_stats_and_the_session_index_count_the_same_live_global_memories(
+    hub_root, project, gfolder, capsys
+):
+    put(gfolder, "Live one")
+    put(gfolder, "Live two")
+    put(gfolder, "Dead by date", valid_until=ended(90))
+    _, out, _ = run(capsys, "--root", str(hub_root), "stats")
+    assert "memories: 0 live project, 2 live global (1 dead)" in out
+    assert "Global memories: 2." in hooks.session_index(None, None, gfolder, datetime.date.today())
+
+
 def test_cold_matches_follow_live_ones_marked_with_their_end_date(hub_root, project, capsys):
     put(project, "Attention cold claim here", valid_until=ended(5))
     put(project, "Attention live claim")
@@ -302,8 +332,8 @@ def test_cold_matches_follow_live_ones_marked_with_their_end_date(hub_root, proj
     assert code == 0 and not err
     lines = out.splitlines()
     assert lines[0] == "-- memories (project) --"
-    assert ", 2026-01-05]\tAttention live claim" in lines[1]
-    assert f", 2026-01-05, cold, ended {ended(5)}]\tAttention cold claim here" in lines[2]
+    assert ", created 2026-01-05]\tAttention live claim" in lines[1]
+    assert f", created 2026-01-05, cold, ended {ended(5)}]\tAttention cold claim here" in lines[2]
     assert "forgotten" not in out
 
 
@@ -346,7 +376,8 @@ def test_unconfirmed_global_record_stays_hidden_and_uncounted(hub_root, project,
     path.write_text(
         path.read_text().replace("status: active\n", "status: active\norigin: transcript\n")
     )
-    assert run(capsys, "memories", "--global", "--quarantine", "--dead")[1].count("m:") == 1
+    listed = run(capsys, "memories", "--global", "--quarantine", "--dead")[1]
+    assert listed.count("m:") == 1 and ", quarantine" in listed.split("\t")[1]  # the compact mark
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
     assert not out
 

@@ -8,7 +8,7 @@ from memory_cli import mem
 from memory_cli.core import jobs, safe_io
 from memory_cli.memories import records
 from memory_cli.notes import index as index_files
-from memory_cli.research import checks as research_checks
+from memory_cli.research import web
 from memory_cli.settle import verdicts as settle_verdicts
 from memory_cli.syntheses import project as ps
 
@@ -397,8 +397,8 @@ def test_sandbox_refuses_network_import_urls_and_outside_body_files(
     monkeypatch.setenv("MEM_SANDBOX", "1")
     monkeypatch.setenv("MEM_SANDBOX_ROOTS", str(inside))
     monkeypatch.chdir(inside)
-    with pytest.raises(research_checks.FetchRefusedError, match="network access is off"):
-        research_checks.fetch_raw("http://example.com/", lambda _: 10)
+    with pytest.raises(web.FetchRefusedError, match="network access is off"):
+        web.fetch_raw("http://example.com/", lambda _: 10)
     assert mem.main(["--root", str(hub_root), "import", str(outside)]) == USAGE_ERROR
     assert mem.main(["--root", str(hub_root), "fetch-sources"]) == USAGE_ERROR
     assert (
@@ -479,9 +479,9 @@ def test_sandbox_refuses_network_import_urls_and_outside_body_files(
     )  # a symlink out of the roots is outside
     monkeypatch.delenv("MEM_SANDBOX")
     with pytest.raises(
-        research_checks.FetchError
+        web.FetchError
     ):  # without the sandbox the call goes on (refused later: no host)
-        research_checks.fetch_raw("ftp://example.com/", lambda _: 10)
+        web.fetch_raw("ftp://example.com/", lambda _: 10)
 
 
 @pytest.mark.parametrize(

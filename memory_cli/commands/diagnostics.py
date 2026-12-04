@@ -114,6 +114,10 @@ def cmd_diagnostics(args: Any) -> int:
             "codex": runner.find_codex(env),
         },
     }
+    if host == "unknown":
+        result["hint"] = (
+            "host, trust and manifest are known only inside a plugin hook; pass --host claude or --host codex to read a manifest"
+        )
     print(json.dumps(result, indent=2))
     return 0
 

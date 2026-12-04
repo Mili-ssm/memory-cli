@@ -8,6 +8,7 @@ import datetime
 import math
 import os
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from functools import cached_property
@@ -15,9 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
-from memory_cli.core import resources
-from memory_cli.memories import children as child_projects
-from memory_cli.memories import move, records, stages
+from memory_cli.core import frontmatter, resources
+from memory_cli.memories import matching, move, records, stages, visible
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
 from memory_cli.notes import index as index_files
@@ -30,7 +30,7 @@ from memory_cli.syntheses import project as project_syntheses
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from memory_cli.memories import lifetimes as lifetimes_settings
 
@@ -38,6 +38,13 @@ if TYPE_CHECKING:
 _SECTION_LEVEL = 2  # the heading level of a `## ` section
 
 
+MEMORY_CAP = 3  # memories shown per scope unless `--scope memories --limit N` raises it
+NOTE_LIMIT = 10
+LIMIT_HELP = (
+    f"print at most N notes (default: {NOTE_LIMIT}); with --scope memories, at most N memories "
+    f"per scope (default: {MEMORY_CAP} per scope)"
+)
+_SOLE_HOLDERS = 3  # sole-holder terms a cut-off line names before "+K more"
 _SPARSE_HITS = 3  # fewer hits than this makes a search look for more
 
 
@@ -112,14 +119,17 @@ def snippet(
 ) -> str:
     """The body line (not blank, heading, table separator or inside a fenced code block) with the highest
     total weight of its distinct `terms` (`weights`, else 1 each), earliest on ties; else the first such line.
+    A line equal to the note's title is skipped: the hit line already shows it.
     Whitespace is collapsed and text over `width` is cut with an ellipsis."""
     body = note.body.splitlines()
     fenced = link_rules._in_fence(body)
+    title = " ".join(note_search._title(note).split())
     lines = [
         line
         for line, inside in zip(body, fenced, strict=False)
         if not inside
         and line.strip()
+        and " ".join(line.split()) != title
         and not line.lstrip().startswith("#")
         and not set(line.strip()) <= set("|-: ")
     ]
@@ -258,10 +268,12 @@ class _ShowMode:
     ranges: bool
 
 
-def _show_unresolved(arg: str, found: list[str] | None) -> str:
-    """The block for an argument that names no single note; prints the ambiguity to stderr."""
+def _show_unresolved(arg: str, found: list[str] | None) -> str | None:
+    """The block for an argument that names no single note; prints the ambiguity to stderr. A note that does
+    not exist has no block: one stderr line names the next command, as for a missing memory."""
     if found is None:
-        return f"== {arg}\n(not found)"
+        print(f'mem: no note {arg}; find it with: mem search "<words>"', file=sys.stderr)
+        return None
     common._ambiguous(arg, found)
     return f"== {arg}\n(ambiguous: {len(found)} notes match)"
 
@@ -325,7 +337,8 @@ def show(
     for arg in paths:
         path = common.resolve_note(root, arg)
         if not isinstance(path, Path):
-            blocks.append(_show_unresolved(arg, path))
+            if (block := _show_unresolved(arg, path)) is not None:
+                blocks.append(block)
             ok = False
             continue
         rel = path.relative_to(root.resolve()).as_posix()
@@ -401,6 +414,35 @@ def _scopes(root: Path, paths: list[str]) -> list[str]:
 
 def _in_scopes(rel: str, scopes: list[str]) -> bool:
     return not scopes or any(s in {".", rel} or rel.startswith(s + "/") for s in scopes)
+
+
+def _cutoff_notices(
+    corpus: note_search.Corpus,
+    query: str,
+    hidden: list[tuple[note_files.Note, float]],
+    names: dict[str, str],
+) -> None:
+    """On stderr, beside the paging footer: the query terms no note holds, and what the cut-off hides (how many,
+    the notes that are the only ones holding a term, and the flag that shows them). Stop words are left out."""
+    terms = [t for t in dict.fromkeys(records.tokenize(query)) if t not in matching.STOPWORDS]
+    held = note_search.holders(corpus, terms)
+    missing = [t for t, notes in held.items() if not notes]
+    if missing and len(missing) < len(terms):  # no term held: `no matches` says it
+        print(f"-- no note holds: {', '.join(missing)} --", file=sys.stderr)
+    if not hidden:
+        return
+    parts = [f"{common.counted(len(hidden), 'lower-scoring note')} hidden"]
+    hidden_rels = {n.rel for n, _ in hidden}
+    sole = [
+        f'only note with "{term}": {names.get(notes[0].rel, notes[0].rel)}'
+        for term, notes in held.items()
+        if len(notes) == 1 and notes[0].rel in hidden_rels
+    ]
+    parts += sole[:_SOLE_HOLDERS]
+    if len(sole) > _SOLE_HOLDERS:
+        parts.append(f"+{len(sole) - _SOLE_HOLDERS} more")
+    parts.append("show: --all-notes")
+    print(f"-- {'; '.join(parts)} --", file=sys.stderr)
 
 
 def _page_footer(offset: int, shown: int, total: int) -> None:
@@ -511,11 +553,14 @@ def _memory_line(
     dead = common._memory_status(m, today, lifetimes, named=True)
     if dead == "forgotten" and m.status == "active" and m.valid_until:
         dead += f", ended {m.valid_until.isoformat()}"
-    created = m.created.isoformat() if m.created else "undated"
+    created = f"created {m.created.isoformat()}" if m.created else "undated"
+    until = (
+        f", until {m.valid_until.isoformat()}" if m.valid_until and m.valid_until > today else ""
+    )
     claim = " ".join(m.claim.split())  # a hand-edited tab or newline must not add a column
     return (
-        f"m:{m.handle}\t[memory: {m.kind}, observed {m.observed}, {created}{common._unconfirmed(m)}"
-        f"{', ' + dead if dead else ''}{', ' + FROM_REPOSITORY if m.from_repository else ''}]\t{claim}"
+        f"m:{m.handle}\t[memory: {m.kind}, observed {m.observed}, {created}{until}{common._unconfirmed(m)}"
+        f"{', quarantine' if records.quarantined(m) else ''}{', ' + dead if dead else ''}{', ' + FROM_REPOSITORY if m.from_repository else ''}]\t{claim}"
     )
 
 
@@ -602,8 +647,8 @@ def _synthesis_section_block(
 
 def _synthesis_body_lines(args: argparse.Namespace, text: str, lines: list[str]) -> list[str]:
     """The lines of a whole synthesis `mem show` prints: its outline, the chosen sections or the file."""
-    frontmatter = cast("re.Match[str]", document._FRONTMATTER.match(text))  # `syn` parsed this text
-    first = text[: frontmatter.end()].count("\n")
+    parts = cast("frontmatter.Parts", frontmatter.split(text))  # `syn` parsed this text
+    first = text[: parts.end].count("\n")
     body = lines[first:]
     if args.outline and not args.ranges:
         return [f"{first + 1 + i}: {line}" for i, _, line in _headings(body)]
@@ -701,10 +746,22 @@ def _show_project_handle(args: argparse.Namespace, arg: str) -> _ShowPart | None
 
 
 def _show_memory_handle(args: argparse.Namespace, arg: str) -> _ShowPart:
-    located = common._locate_memory(args, arg.removeprefix("m:"))
+    handle = arg.removeprefix("m:")
+    located = common._locate_memory(args, handle)
+    if located is None and handle:  # as for notes, a unique prefix of a handle names the memory
+        candidates = common._memory_handles_by_prefix(args, handle)
+        if len(candidates) > 1:
+            print(
+                f"ambiguous: {arg} matches {len(candidates)} memories:",
+                *[f"m:{h}" for h in candidates[:10]],
+                sep="\n",
+                file=sys.stderr,
+            )
+            return _ShowPart([], [], ok=False)
+        located = common._locate_memory(args, candidates[0]) if candidates else None
     if located is None:
-        print(f"mem: no memory {arg}", file=sys.stderr)
-        return _ShowPart([f"== {arg}\n(not found)"], [], ok=False)
+        print(f'mem: no memory {arg}; find it with: mem search "<words>"', file=sys.stderr)
+        return _ShowPart([], [], ok=False)
     label, found = located
     if found.error is not None:
         print(
@@ -767,7 +824,8 @@ def cmd_show(args: argparse.Namespace) -> int:
                 ranges=args.ranges,
             )
         )
-    print("\n\n".join(part.blocks))
+    if part.blocks:
+        print("\n\n".join(part.blocks))
     if part.ok:
         common.log_usage(
             args.root,
@@ -830,8 +888,9 @@ def _stats_memory_line(args: argparse.Namespace) -> str | None:
     if not any(counts):
         return None
     counts = [[m for m in group if not records.quarantined(m)] for group in counts]
-    live = sum(records.is_live(m, today) for group in counts for m in group)
-    return f"memories: {len(counts[0])} project, {len(counts[1])} global ({live} live)"
+    live = [sum(records.is_live(m, today) for m in group) for group in counts]
+    dead = sum(map(len, counts)) - sum(live)
+    return f"memories: {live[0]} live project, {live[1]} live global ({dead} dead)"
 
 
 def _stats_usage_entries() -> int:
@@ -901,6 +960,7 @@ class _SearchContext:
     default_type: str | None
     filters: dict[str, Any]
     today: datetime.date
+    memory_cap: int = MEMORY_CAP
 
     @cached_property
     def full_corpus(self) -> note_search.Corpus:
@@ -926,6 +986,11 @@ class _QueryHits:
     sections: list[tuple[document.Synthesis, document.Section]]
 
 
+def _memory_cap(args: argparse.Namespace) -> int:
+    """Memories shown per scope: `--limit` when only memories are searched, else the default cap."""
+    return args.limit if args.scope == "memories" and args.limit else MEMORY_CAP
+
+
 def _search_check_args(args: argparse.Namespace, queries: list[str]) -> None:
     if not all(records.tokenize(q) for q in queries):
         raise common.UsageError("query has no searchable words: use letters or digits")
@@ -947,10 +1012,12 @@ def _search_rank(
     note_search.Corpus | None,
     list[list[tuple[note_files.Note, float]]],
     list[list[tuple[note_files.Note, float]]],
+    list[list[tuple[note_files.Note, float]]],
 ]:
-    """The corpus, and per query its ranked notes and the notes linked to them (none without notes)."""
+    """The corpus, and per query its ranked notes above the cut-off (all with `--all-notes`), the notes linked to
+    them (none without notes) and the notes the cut-off hides."""
     if args.scope == "memories":
-        return None, [[] for _ in queries], [[] for _ in queries]
+        return None, [[] for _ in queries], [[] for _ in queries], [[] for _ in queries]
     corpus = note_search.build_corpus(
         args.root,
         type=args.type or default_type,
@@ -962,11 +1029,29 @@ def _search_rank(
         superseded=args.superseded,
     )
     ranks = [note_search.rank(corpus, q, limit=len(corpus.notes)) for q in queries]
+    cut = [
+        ((r, []) if args.all_notes else note_search.split_by_cutoff(r)) for r in ranks
+    ]  # links are scored from the full ranking, but never name a note the cut-off hides
     linkeds = [
-        note_search.linked_notes(args.root, corpus, r, args.limit) if args.links else []
-        for r in ranks
+        note_search.linked_notes(
+            args.root, corpus, r, args.limit, exclude={n.rel for n, _ in hidden}
+        )
+        if args.links
+        else []
+        for r, (_, hidden) in zip(ranks, cut, strict=True)
     ]
-    return corpus, ranks, linkeds
+    return corpus, [kept for kept, _ in cut], linkeds, [hidden for _, hidden in cut]
+
+
+def add_search_arguments(parser: argparse.ArgumentParser) -> None:
+    """The flags of `mem search` besides its query, paging and note filters."""
+    parser.add_argument(
+        "--all-notes",
+        action="store_true",
+        help="also list notes scoring under half the top note's score (hidden by default; "
+        "a line after the results says how many)",
+    )
+    add_project_arguments(parser)
 
 
 def add_project_arguments(parser: argparse.ArgumentParser) -> None:
@@ -990,46 +1075,22 @@ def add_project_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _child_memories(
-    args: argparse.Namespace, asked_paths: set[Path]
-) -> list[tuple[str, list[records.Memory]]]:
-    """The memories of every child of the current project, labelled `child: <name>`; none unless asked for."""
-    if not args.children:
-        return []
-    try:
-        project = records.project_root(Path.cwd(), os.environ)
-    except OSError:
-        return []
-    if project is None:
-        return []
-    loaded = child_projects.load_child_memories(child_projects.find_children(project, os.environ))
-    # a child asked for by name prints once, as that project
-    return [
-        (label, [m for m in found if m.path.resolve() not in asked_paths])
-        for label, found in loaded
-    ]
-
-
 def _search_load_memories(
     args: argparse.Namespace, others: list[tuple[str, Path]]
 ) -> tuple[list[tuple[str, list[records.Memory]]], list[tuple[str, list[records.Memory]]]]:
     """The memories of this project and the global ones, then those of the other projects asked for."""
-    own, global_ = common._memory_folders(args)
-    parent_lists = common._parent_memories(args)
-    # a parent that was asked for by name prints once, as that project, with the marks of the parent
+    # a project asked for by name prints once, as that project; a parent keeps its marks
     asked = [(f"project: {n}", common._named_memories(f)) for n, f in others]
     asked_paths = {m.path.resolve() for _, loaded in asked for m in loaded}
-    parents = [
-        (p.label, [m for m in p.memories if m.path.resolve() not in asked_paths])
-        for p in parent_lists
-    ]
-    scoped = [
-        (own[0], records.load_memories(own[1], "project")),
-        *parents,
-        *_child_memories(args, asked_paths),
-        (global_[0], records.load_memories(global_[1], "global")),
-        *asked,
-    ]
+    scoped, messages = visible.search_lists(
+        visible.working_folder(),
+        os.environ,
+        common._optional_store(args),
+        children=args.children,
+        exclude=asked_paths,
+    )
+    common._print_parent_messages(messages)
+    scoped = [*scoped, *asked]
     memories: list[tuple[str, list[records.Memory]]] = []
     other_memories: list[tuple[str, list[records.Memory]]] = []
     for scope, found in scoped:
@@ -1047,20 +1108,19 @@ def _search_load_memories(
 def _search_context(
     args: argparse.Namespace,
     corpus: note_search.Corpus | None,
-    filters: dict[str, Any],
     others: list[tuple[str, Path]],
     default_type: str | None,
+    memory_cap: int,
 ) -> _SearchContext:
+    """`memory_cap`: the memories shown per scope."""
+    filters = _search_filters(args)
     with_notes = args.scope != "memories"
     names = short_handles(args.root) if args.handles and with_notes else {}
     today = datetime.date.today()
-    # memories stay out of any narrowed, paged or path-only note listing, unless they are all that was asked for
+    # memories stay out of any narrowed or paged note listing
     memories, other_memories = (
         _search_load_memories(args, others)
-        if args.scope != "notes"
-        and not args.offset
-        and not filters
-        and (args.detail != "paths" or not with_notes)
+        if args.scope != "notes" and not args.offset and not filters
         else ([], [])
     )
     # like memories, syntheses stay out of any narrowed, paged or path-only listing; they follow the notes
@@ -1085,6 +1145,7 @@ def _search_context(
         default_type=default_type,
         filters=filters,
         today=today,
+        memory_cap=memory_cap,
     )
 
 
@@ -1093,17 +1154,18 @@ def _search_print_memory_hits(
     scope: str,
     hits: list[records.Memory],
     lifetimes: lifetimes_settings.Lifetimes | None,
+    emit: Callable[[str], object],
 ) -> None:
     if ctx.args.detail == "paths":
-        print(
+        emit(
             "\n".join(
                 f"m:{m.handle}\t{FROM_REPOSITORY}" if m.from_repository else f"m:{m.handle}"
                 for m in hits
             )
         )
     else:
-        print(f"-- memories ({scope}) --")
-        print("\n".join(_memory_line(m, ctx.today, lifetimes) for m in hits))
+        emit(f"-- memories ({scope}) --")
+        emit("\n".join(_memory_line(m, ctx.today, lifetimes) for m in hits))
 
 
 def _scope_kind(scope: str) -> str:
@@ -1131,23 +1193,57 @@ def _forgotten_matches(
 
 def _search_scope_hits(
     ctx: _SearchContext, loaded: list[records.Memory], tokens: list[str]
-) -> tuple[list[records.Memory], int, lifetimes_settings.Lifetimes]:
-    """The hits of one scope, the forgotten matches it hides (none with `--all-memories`, which shows them), and
-    the lifetimes that name the stage of its ended hits."""
+) -> tuple[list[records.Memory], int, int, lifetimes_settings.Lifetimes]:
+    """The hits of one scope (at most the cap), how many more match, the forgotten matches it hides (none with
+    `--all-memories`, which shows them), and the lifetimes that name the stage of its ended hits."""
     lifetimes = common.memory_lifetimes(ctx.args, loaded[0])
     if ctx.args.all_memories:
-        hits = records.match_memories(
-            loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, include_dead=True
+        found = records.match_memories(
+            loaded,
+            tokens,
+            ctx.today,
+            tokenize=records.tokenize,
+            limit=len(loaded),
+            include_dead=True,
         )
-        return hits, 0, lifetimes
-    hits = records.match_memories(
-        loaded, tokens, ctx.today, tokenize=records.tokenize, limit=3, lifetimes=lifetimes
-    )
-    return hits, _forgotten_matches(ctx, loaded, tokens, lifetimes), lifetimes
+        forgotten = 0
+    else:
+        found = records.match_memories(
+            loaded,
+            tokens,
+            ctx.today,
+            tokenize=records.tokenize,
+            limit=len(loaded),
+            lifetimes=lifetimes,
+        )
+        forgotten = _forgotten_matches(ctx, loaded, tokens, lifetimes)
+    hits = found[: ctx.memory_cap]
+    return hits, len(found) - len(hits), forgotten, lifetimes
 
 
-def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str, str]], bool]:
-    """Print the memories matching `query`: their handles with the kind of scope (this project, its parents and
+def _print_more_memories(
+    ctx: _SearchContext, query: str, scope: str, counts: tuple[int, int]
+) -> None:
+    """Under a scope's memories, when `counts` (shown, more) has more: how many more match and the command that
+    shows them. In paths mode it goes to stderr, so stdout stays one handle per line."""
+    shown, more = counts
+    if not more:
+        return
+    args = ctx.args
+    flags = ["--scope", "memories", "--limit", str(shown + more)]
+    flags += ["--all-memories"] * args.all_memories + ["--children"] * args.children
+    flags += ["--all-projects"] * args.all_projects
+    flags += [part for name in args.project or [] for part in ("--project", name)]
+    noun = "memory" if more == 1 else "memories"
+    command = shlex.join(["mem", "search", *flags, "--", query])
+    line = f"-- {more} more {noun} match in {scope}; show them with: {command}"
+    print(line, file=sys.stderr if args.detail == "paths" else sys.stdout)
+
+
+def _search_memory_hits(
+    ctx: _SearchContext, query: str, emit: Callable[[str], object] = print
+) -> tuple[list[tuple[str, str]], bool]:
+    """Print (through `emit`) the memories matching `query`: their handles with the kind of scope (this project, its parents and
     global), and whether any came from another project. Live matches come first, then cold ones; forgotten ones
     are counted in one last line unless `--all-memories` shows them."""
     printed: list[tuple[str, str]] = []
@@ -1157,11 +1253,12 @@ def _search_memory_hits(ctx: _SearchContext, query: str) -> tuple[list[tuple[str
     for scope, loaded in [*ctx.memories, *ctx.other_memories]:
         if not loaded:
             continue
-        hits, hidden, lifetimes = _search_scope_hits(ctx, loaded, tokens)
+        hits, more, hidden, lifetimes = _search_scope_hits(ctx, loaded, tokens)
         forgotten += hidden
         if not hits:
             continue
-        _search_print_memory_hits(ctx, scope, hits, lifetimes)
+        _search_print_memory_hits(ctx, scope, hits, lifetimes, emit)
+        _print_more_memories(ctx, query, scope, (len(hits), more))
         if scope.startswith("project:"):
             from_others = True
         else:
@@ -1225,7 +1322,7 @@ def _search_log(ctx: _SearchContext, query: str, hits: _QueryHits) -> None:
 def _search_print_query(ctx: _SearchContext, query: str, hits: _QueryHits, found: bool) -> None:
     """Print the notes, the linked notes and the syntheses of one query after its memories."""
     args = ctx.args
-    if ctx.with_notes and found and hits.result:
+    if ctx.with_notes and found and hits.result and args.detail != "paths":
         print("-- notes --")
     if not hits.result and not found and not args.offset:
         print("no matches", file=sys.stderr)
@@ -1244,23 +1341,32 @@ def _search_print_query(ctx: _SearchContext, query: str, hits: _QueryHits, found
 def _search_one(
     ctx: _SearchContext,
     query: str,
-    ranked: list[tuple[note_files.Note, float]],
+    cut: tuple[list[tuple[note_files.Note, float]], list[tuple[note_files.Note, float]]],
     linked: list[tuple[note_files.Note, float]],
     more: bool,
 ) -> bool:
-    """Run one query; True when a --deep search would show more (`more` carries earlier queries)."""
+    """Run one query; True when a --deep search would show more (`more` carries earlier queries). The sparse check
+    counts the notes that matched before the cut-off. `cut` is (kept, hidden)."""
     args = ctx.args
+    ranked, hidden = cut
     result = ranked[args.offset : args.offset + args.limit]
     if args.also:
         print(f"== {query} ==")
-    printed, from_others = _search_memory_hits(ctx, query)
+    # paths mode lists a query's memory handles after its note paths
+    after_notes: list[str] = []
+    printed, from_others = _search_memory_hits(
+        ctx, query, after_notes.append if args.detail == "paths" else print
+    )
     sections = synthesis_edit.match_sections(
         ctx.all_syntheses, records.tokenize(query), tokenize=records.tokenize
     )
     hits = _QueryHits(result, linked, printed, sections)
     _search_print_query(ctx, query, hits, bool(printed or from_others))
-    if ctx.default_type and ctx.with_notes and len(result) < _SPARSE_HITS and not more:
-        more = _deeper_hit(ctx, query, len(result))
+    if after_notes:
+        print("\n".join(after_notes))
+    matched = len((ranked + hidden)[args.offset : args.offset + args.limit])
+    if ctx.default_type and ctx.with_notes and matched < _SPARSE_HITS and not more:
+        more = _deeper_hit(ctx, query, matched)
     if not args.also and ctx.with_notes:  # a footer names --offset, which applies to every query
         _page_footer(args.offset, len(result), len(ranked))
     _search_log(ctx, query, hits)
@@ -1277,17 +1383,20 @@ def cmd_search(args: argparse.Namespace) -> int:
     )
     if others is None:
         return 2
-    filters = _search_filters(args)
+    memory_cap = _memory_cap(args)
+    args.limit = args.limit or NOTE_LIMIT
     default_type = None if args.deep or args.type else "knowledge"
     try:
-        corpus, ranks, linkeds = _search_rank(args, queries, default_type)
+        corpus, ranks, linkeds, hiddens = _search_rank(args, queries, default_type)
     except (note_files.FrontmatterError, OSError) as exc:
         print(f"mem: cannot search: {exc}", file=sys.stderr)
         return 1
-    ctx = _search_context(args, corpus, filters, others, default_type)
+    ctx = _search_context(args, corpus, others, default_type, memory_cap)
     more = False
-    for query, ranked, linked in zip(queries, ranks, linkeds, strict=False):
-        more = _search_one(ctx, query, ranked, linked, more)
+    for query, ranked, linked, hidden in zip(queries, ranks, linkeds, hiddens, strict=False):
+        more = _search_one(ctx, query, (ranked, hidden), linked, more)
+        if corpus is not None and records.tokenize(query):
+            _cutoff_notices(corpus, query, hidden, ctx.names)
     if more:
         print("mem: more in sources and syntheses: repeat with --deep.", file=sys.stderr)
     return 0
@@ -1374,6 +1483,13 @@ def _related_print(
 
 
 def cmd_related(args: argparse.Namespace) -> int:
+    if args.path.startswith("m:"):
+        print(
+            "mem: related works on notes only; for a memory, search its words: "
+            'mem search --scope memories "<words>"',
+            file=sys.stderr,
+        )
+        return 1
     path = common.resolve_note(args.root, args.path)
     if isinstance(path, list):
         common._ambiguous(args.path, path)

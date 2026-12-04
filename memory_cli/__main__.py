@@ -1,6 +1,6 @@
 """`python -m memory_cli [--bin NAME] ARGS`: runs the entry of one console script, or `mem` without `--bin`.
 
-`engine/run.py` (the PEP 723 launcher behind `plugin/bin/`) and the children the engine starts for itself
+The `plugin/bin/` launchers and the children the engine starts for itself
 (`core.resources.mem_command`) both come here. `mem` is imported only for the default path, so Python caches mem.pyc.
 """
 

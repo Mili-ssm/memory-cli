@@ -18,24 +18,13 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 from memory_cli.core import config, safe_io
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
+from memory_cli.core.store_limits import LOCAL_DIRS, MAX_FILE_BYTES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
-# Same values as mem.py (_LOCAL_DIRS, MAX_FILE_BYTES); mem.py cannot be imported from here (it imports this module, and `engine/run.py` runs it)
-# and a test keeps both copies equal.
-LOCAL_DIRS = frozenset({
-    "__pycache__",
-    ".venv",
-    "target",
-    "node_modules",
-    ".pytest_cache",
-    ".sources",
-    ".playwright-mcp",
-})
-MAX_FILE_BYTES = 5 * 1024 * 1024
 SETTLE_FILES = (".settle-log", ".settle-state.json", ".settle-lock")
 IGNORED_FILES = (
     "research/*/data/",
@@ -135,6 +124,39 @@ def held_back(store: Path) -> list[str]:
     except (OSError, UnicodeDecodeError):
         return []
     return [ln for ln in text.split("\n") if ln]
+
+
+FAILED_NAME = "mem-commit-failed"
+
+
+def commit_failure(store: Path) -> str | None:
+    """The reason the last hook-mode commit failed; None when it did not, or no repository."""
+    try:
+        text = (Path(store) / ".git" / FAILED_NAME).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return " ".join(text.split())[:REASON_CAP] or "unknown"
+
+
+REASON_CAP = 200
+
+
+def _scrubbed(reason: str) -> str:
+    """`reason` on one line, capped, with every path-like or `user@host` token replaced: it reaches the session start text."""
+    tokens = ("(redacted)" if "/" in t or "@" in t else t for t in reason.split())
+    return " ".join(tokens)[:REASON_CAP]
+
+
+def record_commit_result(store: Path, failure: str | None) -> None:
+    """Keep the reason of a failed commit for the session start; a successful commit drops it. Never raises."""
+    path = Path(store) / ".git" / FAILED_NAME
+    try:
+        if failure is None:
+            path.unlink(missing_ok=True)
+        else:
+            safe_io.replace_file(path, _scrubbed(failure).encode("utf-8"))
+    except OSError:
+        logger.debug("recording the commit result failed", exc_info=True)
 
 
 def _replace_held(path: Path, held: list[str]) -> None:
@@ -237,7 +259,7 @@ def _commit_staged(store: Path, message: str | Callable[[int], str]) -> str | No
         raise GitError("git diff failed: " + (staged.stderr.strip() or f"exit {staged.returncode}"))
     if callable(message):
         message = message(len(git_run._git(store, "diff", "--cached", "--name-only").splitlines()))
-    git_run._git(store, "commit", "-q", "-m", message)
+    git_run._git_commit(store, message)
     return git_run._git(store, "rev-parse", "--short", "HEAD").strip()
 
 

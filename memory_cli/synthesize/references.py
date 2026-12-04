@@ -98,7 +98,7 @@ def run_session(cmd: list[str], work: Path, env: dict, log: Path) -> dict:
     start = time.monotonic()
     raw = headless.run_raw(cmd, cwd=work, env=env, timeout=TIMEOUT).stdout
     log.write_text(raw, encoding="utf-8")
-    result = sp.parse(raw)
+    result = headless.parse(raw)
     result["wall"] = time.monotonic() - start
     return result
 

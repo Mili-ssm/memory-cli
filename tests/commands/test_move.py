@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from children_world import World
 from memory_cli import mem
-from memory_cli.commands import memory as commands
+from memory_cli.commands.memory import moves as commands
 from memory_cli.core import safe_io
 from memory_cli.memories import move, parse
 

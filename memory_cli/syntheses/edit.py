@@ -11,12 +11,11 @@ from typing import TYPE_CHECKING, TypedDict
 
 import yaml
 
-from memory_cli.core import safe_io
+from memory_cli.core import frontmatter, safe_io
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories import journal
 from memory_cli.memories.matching import STOPWORDS
 from memory_cli.syntheses.document import (
-    _FRONTMATTER,
     _HANDLE,
     SUMMARY,
     _links,
@@ -89,17 +88,17 @@ def _check_body(text: str) -> None:
 
 
 def _bump(text: str, today: datetime.date) -> str:
-    m = _FRONTMATTER.match(text)
-    if not m:
+    parts = frontmatter.split(text)
+    if not parts:
         return text
     head = re.sub(
-        r"^updated:[ \t]*.*$",
+        r"^updated:[ \t]*[^\r\n]*(?=\r?$)",
         f"updated: '{today.isoformat()}'",
-        m.group(0),
+        text[: parts.end],
         count=1,
         flags=re.MULTILINE,
     )
-    return head + text[m.end() :]
+    return head + parts.body
 
 
 def bumped(text: str, today: datetime.date) -> str:
@@ -523,8 +522,8 @@ def _topics_range(lines: list[str], path: Path) -> tuple[int, int]:
 
 
 def _check_topics(path: Path, new: str, topics: Sequence[str]) -> None:
-    head = _FRONTMATTER.match(new)
-    meta = safe_load(head.group(1)) if head else None
+    head = frontmatter.split(new)
+    meta = safe_load(head.head) if head else None
     got = meta.get("topics") if isinstance(meta, dict) else None
     if got != list(topics):
         raise ValueError(
@@ -538,18 +537,18 @@ def with_topics(path: Path, topics: Sequence[str], today: datetime.date) -> tupl
     syn = load_one(path)
     if syn.error:
         raise ValueError(f"{path.name}: {syn.error}")
-    m = _FRONTMATTER.match(old)
-    if m is None:
+    parts = frontmatter.split(old)
+    if parts is None:
         raise ValueError(f"{path.name}: no YAML frontmatter")
-    if "\r" in m.group(0):
+    if "\r" in old[: parts.end]:
         raise ValueError(f"{path.name} has CRLF line ends: convert it to LF first")
-    lines = m.group(1).split("\n")
+    lines = parts.lines
     start, end = _topics_range(lines, path)
     rendered = yaml.safe_dump(
         list(topics), allow_unicode=True, default_flow_style=True, width=YAML_WIDTH
     ).split("\n")[0]
     lines[start:end] = [f"topics: {rendered}"]
-    new = _bump("---\n" + "\n".join(lines) + "\n---\n" + old[m.end() :], today)
+    new = _bump(frontmatter.join(lines, parts.body, parts), today)
     _check_topics(path, new, topics)
     return old, new
 

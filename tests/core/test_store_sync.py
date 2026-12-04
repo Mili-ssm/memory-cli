@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from memory_cli import mem
 from memory_cli.commands import common
+from memory_cli.core import write_lock
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history import sync as history_sync
@@ -351,6 +352,26 @@ def test_a_merge_that_cannot_be_finished_blocks_the_commit(pair, monkeypatch):
     assert head(b) == old and (b / ".git" / merge_apply.MERGING_NAME).exists()
 
 
+def test_a_merge_waits_for_the_write_lock_so_a_confirm_in_flight_loses_nothing(pair, monkeypatch):
+    """A `mem confirm` holds the write lock from its load to its write: the merge, which rewrites memory files under
+    the commit lock, must not write meanwhile. A busy lock acts as a timeout: files and HEAD stay, the marker stays,
+    and the next commit finishes the merge once the confirm is done."""
+    a, b, _ = pair
+    behind_and_ahead(a, b)
+    old, mine = head(b), text(b)
+    monkeypatch.setattr(write_lock, "LOCK_WAIT", 0.05)
+    fd = write_lock._take(1)  # the confirm, paused between its load and its write
+    assert fd is not None
+    try:
+        assert history_sync.sync(b) == "timeout"
+        assert text(b) == mine and head(b) == old
+        assert (b / ".git" / merge_apply.MERGING_NAME).exists()
+    finally:
+        os.close(fd)
+    assert history_commit.commit_if_changed(b, "mem test") is None
+    assert not (b / ".git" / merge_apply.MERGING_NAME).exists() and head(b) != old
+
+
 def test_a_killed_read_tree_keeps_the_marker_and_is_a_timeout(pair, monkeypatch):
     a, b, _ = pair
     behind_and_ahead(a, b)
@@ -592,6 +613,19 @@ def test_a_stopped_merge_makes_the_commit_point_print_the_refusal_only(pair, cap
     assert capsys.readouterr().err.splitlines() == [
         f"mem: history: {history_commit.IN_PROGRESS_TEXT}"
     ]
+
+
+def test_a_stopped_merge_is_not_kept_as_a_failed_automatic_commit(pair):
+    a, b, _ = pair
+    observe(a, "2026-11-11", "Claim of A")
+    assert history_sync.sync(a) == history_sync.PUSHED
+    observe(b, "2026-11-12", "Claim of B")
+    git(b, "fetch", "-q", "origin")
+    REAL_RUN(["git", "-C", str(b), "merge", "-q", "origin/main"], capture_output=True, check=False)
+    history_commit.record_commit_result(b, "an older failure")
+    _, failed = common._commit_points(b, "mem b", quiet=True)
+    assert failed
+    assert history_commit.commit_failure(b) is None
 
 
 def test_a_file_held_back_for_conflict_markers_blocks_the_sync_until_it_is_fixed(

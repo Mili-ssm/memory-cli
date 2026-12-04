@@ -8,11 +8,11 @@ from memory_cli import mem
 from memory_cli.memories import records, rules
 
 K1, K2 = "0123456789ab", "ba9876543210"
-# Lessons are limited by characters only. A short form of LONG characters makes a line of 132 characters
-# when the owner vouched for the lesson (25 for the standing words, 2 for "- ", 1 for the newline plus the space),
-# and 127 when it is held in 2 projects or sessions; FIT is how many of the first fit in RULES_LIMIT.
-LONG = 103
-FIT = rules.RULES_LIMIT // (LONG + 29)
+# Lessons are limited by characters only. A short form of LONG characters makes a line of 100 characters
+# when the owner vouched for the lesson (no mark: 2 for "- " and 1 for the newline), and more when another
+# standing mark follows; FIT is how many of the first fit in RULES_LIMIT.
+LONG = 97
+FIT = rules.RULES_LIMIT // (LONG + 3)
 
 
 def pad(text, size=LONG):

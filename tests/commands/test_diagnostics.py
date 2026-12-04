@@ -67,3 +67,16 @@ def test_diagnostics_reports_no_plugin_or_manifest_for_standalone(tmp_path, monk
     assert report["plugin_path"] is None
     assert report["hooks"]["manifest"] is None
     assert report["hooks"]["configured"] == {}
+
+
+def test_diagnostics_hints_that_host_facts_need_a_hook_only_when_the_host_is_unknown(
+    tmp_path, monkeypatch, capsys
+):
+    for var in ("MEM_HOST", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(var, raising=False)
+    assert mem.main(["diagnostics"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["host"] == "unknown" and "only inside a plugin hook" in report["hint"]
+    monkeypatch.setenv("MEM_HOST", "claude")
+    assert mem.main(["diagnostics"]) == 0
+    assert "hint" not in json.loads(capsys.readouterr().out)

@@ -97,9 +97,9 @@ def test_rules_block_and_more_line_are_in_the_text_in_order(project, gfolder, ca
         out.index("To remember:")
         < out.index(rules.HEADER)
         < out.index("- Run the checks")
-        < out.index("1 more lesson")
+        < out.index("More lessons (mem rules")
     )
-    assert out.count("\n- Other rule") == FIT - 1 and out.count("(the user vouched for it)") == FIT
+    assert out.count("\n- Other rule") == FIT - 1 and "(the user vouched for it)" not in out
 
 
 def test_project_rows_keep_their_own_limit(project, gfolder, capsys):
@@ -142,7 +142,7 @@ def test_a_failure_while_choosing_changes_nothing_else(project, gfolder, capsys,
     assert out.split("\n") == [
         line
         for line in with_rules.split("\n")
-        if line not in {"- A rule that loads. (the user vouched for it)", rules.HEADER}
+        if line not in {"- A rule that loads.", rules.HEADER}
     ]
 
 
@@ -211,13 +211,14 @@ def test_the_option_off_removes_the_block_and_nothing_else(project, gfolder, cap
     for i in range(FIT):
         write(f"Other lesson {i}.", short=pad(f"Other rule {i}."))
     on = run(capsys)
-    assert rules.HEADER in on and "more lesson" in on
+    assert rules.HEADER in on and "More lessons (mem rules" in on
     monkeypatch.setenv("MEM_LOADED_RULES", "off")
     off = run(capsys)
     assert off.split("\n") == [
         x
         for x in on.split("\n")
-        if x != rules.HEADER and not x.startswith(("- A rule", "- Other rule", "1 more lesson"))
+        if x != rules.HEADER
+        and not x.startswith(("- A rule", "- Other rule", "More lessons (mem rules"))
     ]
     stats = {}
     hooks.session_index(

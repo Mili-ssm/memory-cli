@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from memory_cli.core import safe_io
+from memory_cli.core import frontmatter, safe_io
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.syntheses.units import (
     _FENCE,
@@ -42,7 +42,6 @@ logger = logging.getLogger(__name__)
 
 SYNTHESES_DIR = "syntheses"
 SUMMARY = "summary"
-_FRONTMATTER = re.compile(r"---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", re.DOTALL)
 _H2 = re.compile(r"^## +(\S.*?)\s*$")
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 _HANDLE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -107,8 +106,8 @@ def _write(path: Path, text: str) -> None:
 def _scan(text: str) -> tuple[list[str], list[tuple[int, str]]]:
     """The file's lines (split on LF only) and (index, heading) of each `## ` line after the frontmatter, outside code."""
     lines = text.split("\n")
-    m = _FRONTMATTER.match(text)
-    first = text[: m.end()].count("\n") if m else 0
+    parts = frontmatter.split(text)
+    first = text[: parts.end].count("\n") if parts else 0
     found: list[tuple[int, str]] = []
     fence = None
     for i in range(first, len(lines)):
@@ -132,10 +131,10 @@ def _sources_line(text: str) -> str | None:
 
 
 def _meta_of(text: str) -> dict[str, object]:
-    m = _FRONTMATTER.match(text)
-    if not m:
+    parts = frontmatter.split(text)
+    if not parts:
         raise ValueError("no YAML frontmatter")
-    meta = safe_load(m.group(1))
+    meta = safe_load(parts.head)
     if not isinstance(meta, dict):
         raise _invalid("frontmatter is not a mapping")
     return meta
@@ -361,8 +360,8 @@ def shown(text: str, numbers: Mapping[str, int] | None = None) -> str:
 def shown_file(text: str) -> str:
     """`shown` for each part of a whole synthesis file; the frontmatter and the headings stay as stored."""
     lines, heads = _scan(text)
-    m = _FRONTMATTER.match(text)
-    first = text[: m.end()].count("\n") if m else 0
+    parts = frontmatter.split(text)
+    first = text[: parts.end].count("\n") if parts else 0
     bounds = [first] + [i + 1 for i, _ in heads]
     ends = [i for i, _ in heads] + [len(lines)]
     out = lines[:first]

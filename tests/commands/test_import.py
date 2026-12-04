@@ -212,7 +212,7 @@ def test_a_link_outside_the_three_folders_is_a_check_problem_not_a_failure(sourc
     )
     code, out, _ = run(dest, source, capsys)
     assert code == 0
-    assert "check: 1 problems" in out
+    assert "check: 1 problem" in out
     assert "check problems (first 20):\n" in out
     assert "docs/spec.md" in out.split("check problems (first 20):\n")[1]
 
@@ -225,7 +225,7 @@ def test_a_file_with_a_secret_is_flagged_and_still_copied(source, dest, capsys):
     )
     code, out, _ = run(dest, source, capsys)
     assert code == 0
-    assert "flagged: 1 files" in out
+    assert "flagged: 1 file" in out
     assert (
         out.split("flagged:\n")[1].splitlines()[0].strip()
         == "knowledge/computing/attention-replaces-recurrence.md"

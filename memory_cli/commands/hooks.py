@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
-from memory_cli.core import auto_state, jobs, resources
+from memory_cli.core import auto_state, frontmatter, jobs, resources
 from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import handoff
 from memory_cli.session import notices as session_notices
@@ -74,8 +74,8 @@ def _is_superseded_file(path: Path) -> bool:
             head = f.read(16384)
     except OSError:
         return False
-    m = re.match(r"---\r?\n(.*?)\r?\n---", head, re.DOTALL)
-    return m is not None and _SUPERSEDED_LINE.search(m.group(1)) is not None
+    parts = frontmatter.split(head)
+    return parts is not None and _SUPERSEDED_LINE.search(parts.head) is not None
 
 
 def _count_notes(store: Path) -> int:
@@ -210,11 +210,9 @@ def _index_due_line(due: dict[str, int], complete: bool) -> list[str]:
         if _host() == "codex"
         else "dispatch memory:memory-curator"
     )
+    count = f"{total}{'' if complete else '+'}"
     return [
-        (
-            f"Curation due: {'' if complete else 'at least '}{total} {'item' if total == 1 else 'items'} "
-            f"({parts}) (after the current task: {action})."
-        )
+        f"Curation due: {count} {'item' if total == 1 else 'items'} ({parts}); after the current task {action}."
     ]
 
 
@@ -568,10 +566,12 @@ def cmd_session_index(args: argparse.Namespace) -> int:
     started = time.monotonic()
     data = _hook_input() if args.hook else {}
     stats: dict[str, int] = {}
+    error: str | None = None
     try:
         text = _session_text(args, data, stats)
-    except Exception:
+    except Exception as exc:
         logger.debug("building the session start text failed", exc_info=True)
+        error = f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"
         text = _INDEX_RULES_CODEX if _host() == "codex" else _INDEX_RULES
         stats.clear()
     if args.hook:
@@ -592,6 +592,7 @@ def cmd_session_index(args: argparse.Namespace) -> int:
             "rules": stats.get("rules", 0),
             "rules_left": stats.get("rules_left", 0),
             "rules_chars": stats.get("rules_chars", 0),
+            **({"error": error} if error else {}),
         })
     return 0
 

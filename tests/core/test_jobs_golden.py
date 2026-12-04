@@ -16,7 +16,6 @@ from memory_cli.core import auto_state, jobs
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.research import pipeline as research_pipeline
 from memory_cli.settle import state as settle_state
-from memory_cli.synthesize import run as sr
 
 pytestmark = pytest.mark.usefixtures("utc_zone")
 
@@ -33,7 +32,7 @@ ENV_NAMES = ("MEM_DATA", "XDG_STATE_HOME", "HOME")
 
 ENTRIES = {
     "mem-auto": "memory_cli.entry.auto",
-    "mem-capture": "memory_cli.entry.capture",
+    "mem-capture": "memory_cli.capture.auto",
     "mem-settle": "memory_cli.entry.settle",
 }  # the module each console entry runs
 
@@ -59,7 +58,7 @@ def mem_settle() -> Any:
 
 @pytest.fixture(scope="module")
 def mem_synthesize() -> Any:
-    return sr
+    return jobs
 
 
 # ---- row 1: state folder (identical in all four copies) ----

@@ -11,12 +11,16 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from memory_cli.commands import common, edit, memory
+from memory_cli.commands import common, edit
+from memory_cli.commands.memory.listing import _flat, _loaded, preview
+from memory_cli.commands.memory.pairs import cmd_merge
+from memory_cli.commands.memory.shared import _memory_of
 from memory_cli.core import auto_state, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
@@ -132,12 +136,42 @@ def _write_marks(env: Mapping[str, str], covered: Mapping[Path, Collection[str]]
 
 def _tagged(m: records.Memory, extra: str = "") -> str:
     created = m.created.isoformat() if m.created else "undated"
-    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {memory._flat(m.claim)}"
+    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {preview(m.claim)}"
 
 
 def _differ_in(a: str, b: str) -> str:
     words = records.differing_words(a, b)
     return f"differ in: {', '.join(words)}" if words else "differ in: wording only"
+
+
+def _memory_differ_in(a: str, b: str) -> str | None:
+    """The `differ in` line of a memory pair; None when only numbers differ and the cut claims show them (the line
+    would add nothing), `wording only` when no word differs. A number the cut hides stays listed, because it may
+    be what makes the pair opposite."""
+    found = records.differing_words(a, b)
+    if not found:
+        return "differ in: wording only"
+    seen = f"{preview(a)} {preview(b)}"
+    words = [w for w in found if not (w.isdigit() and re.search(rf"(?<!\w){w}(?!\w)", seen))]
+    return f"differ in: {', '.join(words)}" if words else None
+
+
+def _by_reason(items: Sequence[tuple[str, str, str, Sequence[str]]]) -> list[str]:
+    """Items as (reason, handle, claim, extra lines): a reason shared by two or more is printed once as a heading
+    line with the items under it, in the order of first appearance; a reason held by one stays on its line."""
+    groups: dict[str, list[tuple[str, str, Sequence[str]]]] = {}
+    for reason, handle, claim, extra in items:
+        groups.setdefault(reason, []).append((handle, claim, extra))
+    out: list[str] = []
+    for reason, members in groups.items():
+        if len(members) == 1:
+            handle, claim, extra = members[0]
+            out += [f"  {handle}  {reason}  {claim}", *extra]
+            continue
+        out.append(f"  {reason}:")
+        for handle, claim, extra in members:
+            out += [f"    {handle}  {claim}", *extra]
+    return out
 
 
 _DECISION_LABELS = {
@@ -342,7 +376,9 @@ def _most_paired(pairs: _MemoryPairs) -> tuple[str, str]:
 
 def _pairs_of_member(
     left: _MemoryPairs, top: tuple[str, str]
-) -> tuple[records.Memory, list[tuple[str, str, str]], list[tuple[records.Memory, records.Memory]]]:
+) -> tuple[
+    records.Memory, list[tuple[str, str, str | None]], list[tuple[records.Memory, records.Memory]]
+]:
     """The memory `top`, the lines of its partners (handle, tag and claim, differ line) and the pairs that do not hold it."""
     rest = []
     head = left[0][0]  # overwritten: `top` is a member of some pair
@@ -355,11 +391,8 @@ def _pairs_of_member(
         else:
             rest.append((a, b))
             continue
-        lines.append((
-            other.handle,
-            f"  {_tagged(other)}",
-            f"      {_differ_in(head.claim, other.claim)}",
-        ))
+        differ = _memory_differ_in(head.claim, other.claim)
+        lines.append((other.handle, f"  {_tagged(other)}", f"      {differ}" if differ else None))
     return head, lines, rest
 
 
@@ -371,8 +404,8 @@ def _grouped_pairs(pairs: _MemoryPairs) -> list[str]:
     while left:
         head, lines, left = _pairs_of_member(left, _most_paired(left))
         out.append(_tagged(head))
-        for _, line, differ in sorted(lines):
-            out += [line, differ]
+        for _, line, differ in sorted(lines, key=lambda x: (x[0], x[1])):
+            out += [line, *([differ] if differ else [])]
     return out
 
 
@@ -385,7 +418,7 @@ TOPIC_LOOSE = 5  # of them, knowledge notes not yet part of any synthesis
 def _note_line(note: note_files.Note) -> str:
     return (
         f"  {note_files._handle(note.rel)}  [{note.meta.get('confidence', '')}, {note.meta.get('updated', '')}]  "
-        f"{memory._flat(str(note.meta.get('claim', '')))}"
+        f"{_flat(str(note.meta.get('claim', '')))}"
     )
 
 
@@ -433,7 +466,7 @@ def _curate_notes_unattached(
         return None
     return (
         f"  {name}  \u2192  {', '.join('s:' + x.handle for x in covering)}  "
-        f"{memory._flat(str(note.meta.get('claim', '')))}"
+        f"{_flat(str(note.meta.get('claim', '')))}"
     )
 
 
@@ -459,7 +492,7 @@ def _curate_notes_file(
         return
     if note_fields._disputed(note.meta.get("disputed")) is None:
         queues.disputed.append(
-            f"  {note_files._handle(note.rel)}  {memory._flat(str(note.meta.get('claim', '')))}  "
+            f"  {note_files._handle(note.rel)}  {_flat(str(note.meta.get('claim', '')))}  "
             f"(source: {note.meta['disputed'][0]['source']})"
         )
     part = note.meta.get("part_of")
@@ -597,20 +630,7 @@ def _curate_project_syntheses(
     if broken:
         out.append("-- project syntheses: unreadable --")
         out += [f"{path}\t{error}" for path, error in broken]
-    states = [
-        (name, part, project_syntheses.freshness(tree, part.stamp))
-        for name, parts in found.items()
-        for part in parts
-    ]
-    stale = [
-        (name, part, state) for name, part, state in states if state != project_syntheses.FRESH
-    ]
-    if stale:
-        out.append("-- project syntheses: possibly stale --")
-        out += [
-            f"p:{name}#{part.handle}\t{project_syntheses.describe(state)}"
-            for name, part, state in stale
-        ]
+    out += _stale_part_lines(found, tree)
     active = sum(
         1
         for scope, _, loaded in scopes
@@ -623,6 +643,26 @@ def _curate_project_syntheses(
             "-- project syntheses: none yet --",
             f"{active} active memories and no project synthesis: organize them (see the memory-curation skill).",
         ]
+    return out
+
+
+def _stale_part_lines(
+    found: Mapping[str, Sequence[project_syntheses.Part]], tree: Path
+) -> list[str]:
+    """The possibly stale parts, one reason printed once with the `p:` ids under it when several share it."""
+    reasons: dict[str, list[str]] = {}
+    for name, parts in found.items():
+        for part in parts:
+            state = project_syntheses.freshness(tree, part.stamp)
+            if state != project_syntheses.FRESH:
+                reasons.setdefault(project_syntheses.describe(state), []).append(
+                    f"p:{name}#{part.handle}"
+                )
+    if not reasons:
+        return []
+    out = ["-- project syntheses: possibly stale --"]
+    for reason, ids in reasons.items():
+        out += [f"{ids[0]}\t{reason}"] if len(ids) == 1 else [reason, *(f"  {i}" for i in ids)]
     return out
 
 
@@ -685,7 +725,7 @@ def _safe_merge(args: argparse.Namespace, keep: str, drop: str) -> str | None:
     """None after the merge ran; else why it was left. Only equal claims, both active, in one scope; never --force."""
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        found = memory._memory_of(args, [keep, drop])
+        found = _memory_of(args, [keep, drop])
     if found is None:
         return _last_error(err, "memories not found")
     refusal = _curate_merge_refusal(*found)
@@ -694,7 +734,7 @@ def _safe_merge(args: argparse.Namespace, keep: str, drop: str) -> str | None:
     ns = argparse.Namespace(**{**vars(args), "keep": keep, "drop": drop, "force": False})
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = memory.cmd_merge(ns)
+        code = cmd_merge(ns)
     return None if code == 0 else _last_error(err, "the merge was refused")
 
 
@@ -914,7 +954,7 @@ def _curate_record_pass(passed: _CuratePass, today: datetime.date) -> int:
         return 2
     for folder in sorted(passed.covered, key=lambda f: passed.labels[f] != "global"):
         n = len(passed.keys[folder])
-        print(f"recorded {n} {'item' if n == 1 else 'items'} ({passed.labels[folder]})")
+        print(f"recorded {common.counted(n, 'item')} ({passed.labels[folder]})")
     return 0
 
 
@@ -922,7 +962,7 @@ def _curate_commit_pass(store: Path | None, today: datetime.date) -> None:
     """Commit the store after a pass and trim its logs."""
     if store is not None and git_run.is_repo(store):
         _, failed = common._commit_points(
-            store, lambda n: f"curation pass {today.isoformat()}: {n} files"
+            store, lambda n: f"curation pass {today.isoformat()}: {common.counted(n, 'file')}"
         )
         # git holds the older states now: the logs keep 30 days. Not while an automatic run may be appending
         # to them, and under the commit lock so a commit never sees a half-written log.
@@ -1028,7 +1068,7 @@ def _curate_seen_lines(found: Sequence[Decisions]) -> list[str]:
     if not frequent:
         return []
     out = [f"seen {_FREQUENT} times or more: general enough for a global lesson? (mem promote <h>)"]
-    out += [f"  m:{m.handle}  observed {m.observed}  {memory._flat(m.claim)}" for m in frequent]
+    out += [f"  m:{m.handle}  observed {m.observed}  {preview(m.claim)}" for m in frequent]
     return out
 
 
@@ -1038,7 +1078,7 @@ def _curate_stale_lines(found: Sequence[Decisions]) -> list[str]:
         return []
     out = [f"not confirmed in {_STALE_DAYS} days (decide: mem confirm <h> or mem forget <h>)"]
     out += [
-        f"  m:{m.handle}  {m.created.isoformat()}  {memory._flat(m.claim)}"
+        f"  m:{m.handle}  {m.created.isoformat()}  {preview(m.claim)}"
         for m in stale
         if m.created is not None
     ]
@@ -1055,15 +1095,17 @@ def _curate_awaiting_lines(live: Sequence[records.Memory]) -> list[str]:
             "reject <h>, or reword it with mem memory edit <h> --global and then accept)"
         )
     ]
+    items = []
     for m in awaiting:
         n, p = len(records.sessions(m)), len(records.projects(m))
-        out.append(
-            f"  m:{m.handle}  {n} session{'' if n == 1 else 's'}, {p} project{'' if p == 1 else 's'}  "
-            f"{memory._flat(m.claim)}"
-        )
-        if m.triage_reason:
-            out.append(f"    held: {m.triage_reason}")
-    return out
+        held = [f"    held: {m.triage_reason}"] if m.triage_reason else []
+        items.append((
+            f"{common.counted(n, 'session')}, {common.counted(p, 'project')}",
+            f"m:{m.handle}",
+            preview(m.claim),
+            held,
+        ))
+    return out + _by_reason(items)
 
 
 def _curate_worse_lines(
@@ -1097,7 +1139,7 @@ def _curate_worse_lines(
             "rules off" if common._rules_off() else "loaded" if loaded else "left out by the cap"
         )
         note = records.reword_note(m)
-        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {memory._flat(m.claim)}")
+        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {preview(m.claim)}")
         found = records.tallies(m)[-2:]
         ends = [t.since for t in found[1:]] + [today]
         out += [f"    {common._tally_line(t, end)}" for t, end in zip(found, ends, strict=False)]
@@ -1112,7 +1154,7 @@ def _curate_quarantine_lines(every: Sequence[records.Memory]) -> list[str]:
         return []
     return [
         (
-            f"in quarantine: {held} general lesson{'' if held == 1 else 's'}, not shown to a reader until corroborated "
+            f"in quarantine: {common.counted(held, 'general lesson')}, not shown to a reader until corroborated "
             "(mem memories --global --quarantine)"
         )
     ]
@@ -1128,17 +1170,22 @@ def _curate_unconfirmed_lines(live: Sequence[records.Memory], unconfirmed: set[s
             "when another session shows it)"
         )
     ]
+    items = []
     for m in waiting:
         n = len(records.sessions(m))
-        out.append(
-            f"  m:{m.handle}  {m.weight or 'medium'}, {n} session{'' if n == 1 else 's'}  {memory._flat(m.claim)}"
-        )
-    return out
+        reason = f"{m.weight or 'medium'}, {common.counted(n, 'session')}"
+        items.append((reason, f"m:{m.handle}", preview(m.claim), []))
+    return out + _by_reason(items)
 
 
 def _curate_unread_lines(live: Sequence[records.Memory]) -> list[str]:
     unread = [m for m in live if m.short_by == "model" and m.short]
     return [f"short forms nobody read: {len(unread)} (mem rules --unread)"] if unread else []
+
+
+def _moved_reason(m: records.Memory) -> str:
+    since = m.moved_on.isoformat() if m.moved_on else "?"
+    return f"moved from {move.moved_project(m.moved_from or '')}, not reviewed since {since}"
 
 
 def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
@@ -1148,12 +1195,15 @@ def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
     out = [
         "moved here, not reviewed (decide: mem confirm <h> if it still holds, or mem supersede / mem forget)"
     ]
-    out += [
-        f"  m:{m.handle}  moved from {move.moved_project(m.moved_from or '')}, not reviewed since "
-        f"{m.moved_on.isoformat() if m.moved_on else '?'}  {memory._flat(m.claim)}"
+    return out + _by_reason([
+        (
+            _moved_reason(m),
+            f"m:{m.handle}",
+            preview(m.claim),
+            [],
+        )
         for m in moved
-    ]
-    return out
+    ])
 
 
 def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
@@ -1168,7 +1218,7 @@ def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
             "--topic <t>, with --global for a global lesson; add --user-read only when the owner wrote or read the text)"
         )
     ]
-    out += [f"  m:{m.handle}  {memory._flat(m.claim)}" for m in nofill]
+    out += [f"  m:{m.handle}  {preview(m.claim)}" for m in nofill]
     return out
 
 
@@ -1218,7 +1268,7 @@ def cmd_curate(args: argparse.Namespace) -> int:
     folders = common._memory_folders(args)
     if args.is_project or args.is_global:
         folders = [f for f in folders if (f[0] == "global") == args.is_global]
-    scopes = memory._loaded(folders)
+    scopes = _loaded(folders)
     attempts = common._fill_attempts(os.environ)
     if args.done:
         return _curate_done(args, scopes, attempts, today)

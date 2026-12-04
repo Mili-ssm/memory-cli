@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 
+from memory_cli.core import headless, jobs, mem_child
 from memory_cli.syntheses import document
 from memory_cli.syntheses import units as synthesis_units
 from memory_cli.synthesize import pipeline as sp
@@ -48,7 +49,7 @@ class BackfillBatchOptions(TypedDict, total=False):
 
 
 def done_file() -> Path:
-    return run.state_dir() / "backfill-done.json"
+    return jobs.state_dir() / "backfill-done.json"
 
 
 def _backfill_row(handle: str, parts: int, units: int, status: str = "ok") -> dict:
@@ -134,7 +135,7 @@ class _BackfillRun:
     @staticmethod
     def _session_failure(session: dict) -> str | None:
         if not session["has_result"]:
-            return f"failed: {sp.NO_COST}"
+            return f"failed: {headless.NO_COST}"
         if session["error"]:
             return "failed: session error"
         return None
@@ -161,7 +162,7 @@ class _BackfillRun:
         """Apply the proposals with `mem synthesis refs`; False when the command failed (`status` says so)."""
         file = self.work / "proposals.txt"
         file.write_text("".join(f"{ln}\n" for ln in proposals), encoding="utf-8")
-        out = sp.mem(
+        out = mem_child.mem(
             self.store, self.env, "synthesis", "refs", f"s:{self.handle}", "--file", str(file)
         )
         total = sp.REFS_TOTAL.findall(out.stdout)
@@ -223,7 +224,7 @@ def backfill_one(
         logger.debug("synthesis %s: backfill failed", handle, exc_info=True)
         step.row["status"] = f"failed: {type(exc).__name__}: {exc}"[:100]
     finally:
-        step.row["mem_check"] = sp.mem(store, env, "check").returncode
+        step.row["mem_check"] = mem_child.mem(store, env, "check").returncode
         step.log(f"{handle}: {step.row}")
     return step.row
 
@@ -304,7 +305,7 @@ class _BackfillBatch:
         self.spent += row["cost"]
         if self.done[n]:
             self._save_done(n, row)
-        self.unknown = sp.NO_COST in row["status"]
+        self.unknown = headless.NO_COST in row["status"]
         return row
 
     def _save_done(self, n: str, row: dict) -> None:
@@ -319,10 +320,10 @@ class _BackfillBatch:
 
 def _backfill_root(root: Path | None) -> Path:
     if root is None:
-        run.state_dir().mkdir(parents=True, exist_ok=True)
+        jobs.state_dir().mkdir(parents=True, exist_ok=True)
         return Path(
             tempfile.mkdtemp(
-                prefix=f"backfill-{time.strftime('%Y%m%d-%H%M%S')}-", dir=run.state_dir()
+                prefix=f"backfill-{time.strftime('%Y%m%d-%H%M%S')}-", dir=jobs.state_dir()
             )
         )  # mode 0700
     root.mkdir(mode=0o700, parents=True)
@@ -366,7 +367,7 @@ def _backfill_sessions(
         json.dumps({"disableAllHooks": True}), encoding="utf-8"
     )  # no session-end hook may commit between our two
     label = ", ".join(due)
-    run.history_commit(store, env, f"mem-synthesize: before backfill {label}", log)
+    mem_child.history_commit(store, env, f"mem-synthesize: before backfill {label}", log)
     batch = _BackfillBatch(
         claude=claude,
         env=env,
@@ -379,7 +380,7 @@ def _backfill_sessions(
         rows_out=options.get("rows_out"),
     )
     batch.run(due)
-    run.history_commit(store, env, f"mem-synthesize: after backfill {label}", log)
+    mem_child.history_commit(store, env, f"mem-synthesize: after backfill {label}", log)
     out(backfill_table(batch.rows))
     out(f"total cost USD {batch.spent:.3f}; log {log_file}")
     return 0 if all(r["status"] == "ok" for r in batch.rows) else 1
@@ -395,7 +396,7 @@ def run_backfill(
 ) -> int:
     """Backfill inline references. `handles`: `s:<handle>` or bare handles; none means every synthesis of the store."""
     out = options.get("out", run.say)
-    env = run.session_env(store)
+    env = mem_child.session_env(store)
     names = [h.removeprefix("s:") for h in handles] or [
         s.path.stem for s in document.load(store / "syntheses")
     ]

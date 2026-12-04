@@ -11,7 +11,7 @@ import pytest
 import yaml
 from memory_cli import mem
 from memory_cli.commands import projects
-from memory_cli.core import auto_state, jobs
+from memory_cli.core import auto_state, jobs, write_lock
 from memory_cli.memories import locations, project_file, project_links, project_move
 from support.linked import git
 
@@ -657,3 +657,53 @@ def test_a_store_that_cannot_be_used_is_named_without_its_path(
     monkeypatch.setenv("MEM_STORE", str(tmp_path / "nowhere"))
     code, _, err = run(capsys, "projects", "link")
     assert code == 2 and str(tmp_path) not in err and "the store" in err
+
+
+@pytest.mark.parametrize(("command", "mover"), [("link", "into_store"), ("unlink", "back")])
+def test_the_file_move_runs_under_the_write_lock_and_the_lookups_before_it_do_not(
+    world, capsys, monkeypatch, command, mover
+):
+    """A `mem confirm` between the load and the write of a memory would write into the folder being emptied."""
+    fill(world)
+    if command == "unlink":
+        assert run(capsys, "projects", "link")[0] == 0
+    seen: dict[str, bool] = {}
+    real = getattr(project_move, mover)
+
+    def moving(*args, **kwargs):
+        seen["move"] = bool(write_lock._held)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(project_move, mover, moving)
+    real_remotes = locations.remotes_of
+
+    def remotes(*args, **kwargs):
+        seen["lookup"] = bool(write_lock._held)
+        return real_remotes(*args, **kwargs)
+
+    monkeypatch.setattr(locations, "remotes_of", remotes)
+    assert run(capsys, "projects", command)[0] == 0
+    assert seen["move"] is True
+    assert seen.get("lookup", False) is False
+
+
+@pytest.mark.parametrize("command", ["link", "unlink"])
+def test_a_busy_write_lock_stops_the_move_before_any_file_moves(
+    world, capsys, monkeypatch, command
+):
+    fill(world)
+    if command == "unlink":
+        assert run(capsys, "projects", "link")[0] == 0
+    before = world.files(world.project / ".memory")
+    stored = world.files(world.folder)
+    monkeypatch.setattr(write_lock, "LOCK_WAIT", 0.1)
+    fd = write_lock._take(1)
+    assert fd is not None
+    try:
+        code, _, err = run(capsys, "projects", command)
+    finally:
+        os.close(fd)
+    assert code == write_lock.BUSY_EXIT
+    assert "another mem command is writing memories" in err
+    assert world.files(world.project / ".memory") == before
+    assert world.files(world.folder) == stored

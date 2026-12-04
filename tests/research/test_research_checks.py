@@ -14,6 +14,7 @@ from memory_cli.core import resources
 from memory_cli.memories import records
 from memory_cli.notes import note as note_files
 from memory_cli.research import checks as rc
+from memory_cli.research import web
 
 HANDLE = "attention-replaces-recurrence"
 LONG = "The invented gadget survives ten thousand folding cycles"
@@ -109,7 +110,7 @@ def server():
 
 @pytest.fixture
 def fetch_local():
-    return functools.partial(rc.fetch_text, allow_hosts=["127.0.0.1"])
+    return functools.partial(web.fetch_text, allow_hosts=["127.0.0.1"])
 
 
 # ---- step 2 ----
@@ -154,8 +155,8 @@ def test_html_reduced_to_visible_text(server, fetch_local):
 
 
 def test_loopback_refused_without_allow_hosts(server):
-    with pytest.raises(rc.FetchRefusedError):
-        rc.fetch_text(f"{server}/page")
+    with pytest.raises(web.FetchRefusedError):
+        web.fetch_text(f"{server}/page")
 
 
 @pytest.mark.parametrize(
@@ -172,12 +173,12 @@ def test_loopback_refused_without_allow_hosts(server):
     ],
 )
 def test_private_and_foreign_urls_refused(url):
-    with pytest.raises(rc.FetchRefusedError):
-        rc.fetch_text(url)
+    with pytest.raises(web.FetchRefusedError):
+        web.fetch_text(url)
 
 
 def test_redirect_to_a_private_address_is_refused(server, fetch_local):
-    with pytest.raises(rc.FetchRefusedError, match="non-public"):
+    with pytest.raises(web.FetchRefusedError, match="non-public"):
         fetch_local(f"{server}/redir-private")
 
 
@@ -227,10 +228,10 @@ def test_the_pinned_tls_connection_uses_the_checked_address_and_the_host_name(mo
         return raw
 
     monkeypatch.setattr(socket, "create_connection", create_connection)
-    monkeypatch.setattr(rc.ssl, "create_default_context", create_context)
-    parts = rc.urllib.parse.urlsplit("https://pinned.example/page")
-    conn = rc._connection(parts, "93.184.216.34", 443, timeout=7)
-    assert isinstance(conn, rc.http.client.HTTPSConnection)
+    monkeypatch.setattr(web.ssl, "create_default_context", create_context)
+    parts = web.urllib.parse.urlsplit("https://pinned.example/page")
+    conn = web._connection(parts, "93.184.216.34", 443, timeout=7)
+    assert isinstance(conn, web.http.client.HTTPSConnection)
     assert (conn.host, conn.port) == ("pinned.example", 443)
     conn.connect()
     assert calls["connect"] == (("93.184.216.34", 443), 7)
@@ -241,30 +242,30 @@ def test_the_pinned_tls_connection_uses_the_checked_address_and_the_host_name(mo
 
 def test_relative_redirect_is_followed_and_rechecked(public_name):
     base, lookups = public_name
-    assert LONG in rc.fetch_text(f"{base}/redir-page")
+    assert LONG in web.fetch_text(f"{base}/redir-page")
     assert lookups == ["public.example", "public.example"]
 
 
 def test_redirects_are_capped_at_three(public_name):
     base, _ = public_name
-    assert LONG in rc.fetch_text(f"{base}/chain/7")  # 3 redirects
-    with pytest.raises(rc.FetchRefusedError, match="redirects"):
-        rc.fetch_text(f"{base}/chain/6")  # 4
-    with pytest.raises(rc.FetchRefusedError, match="redirects"):
-        rc.fetch_text(f"{base}/redir-loop")
+    assert LONG in web.fetch_text(f"{base}/chain/7")  # 3 redirects
+    with pytest.raises(web.FetchRefusedError, match="redirects"):
+        web.fetch_text(f"{base}/chain/6")  # 4
+    with pytest.raises(web.FetchRefusedError, match="redirects"):
+        web.fetch_text(f"{base}/redir-loop")
 
 
 @pytest.mark.parametrize("path", ["/redir-file", "/redir-ftp"])
 def test_redirect_to_a_foreign_scheme_is_refused(public_name, path):
-    with pytest.raises(rc.FetchRefusedError, match="only http"):
-        rc.fetch_text(public_name[0] + path)
+    with pytest.raises(web.FetchRefusedError, match="only http"):
+        web.fetch_text(public_name[0] + path)
 
 
 def test_allow_hosts_covers_only_the_first_hop(server, fetch_local):
     assert LONG in fetch_local(f"{server}/page")
-    with pytest.raises(rc.FetchRefusedError, match="non-public"):
+    with pytest.raises(web.FetchRefusedError, match="non-public"):
         fetch_local(f"{server}/redir-other")
-    with pytest.raises(rc.FetchRefusedError, match="non-public"):
+    with pytest.raises(web.FetchRefusedError, match="non-public"):
         fetch_local(f"{server}/redir-page")  # a relative redirect to the same host too
 
 
@@ -274,14 +275,14 @@ def test_host_with_one_private_address_is_refused(monkeypatch):
         "getaddrinfo",
         lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 80)), (2, 1, 6, "", ("10.0.0.1", 80))],
     )
-    with pytest.raises(rc.FetchRefusedError, match="non-public"):
-        rc.fetch_text("http://mixed.example/")
+    with pytest.raises(web.FetchRefusedError, match="non-public"):
+        web.fetch_text("http://mixed.example/")
 
 
 def test_a_dripping_server_hits_the_total_deadline(server, fetch_local, monkeypatch):
-    monkeypatch.setattr(rc, "TOTAL_DEADLINE", 0.6)
+    monkeypatch.setattr(web, "TOTAL_DEADLINE", 0.6)
     started = time.monotonic()
-    with pytest.raises(rc.FetchFailedError):
+    with pytest.raises(web.FetchFailedError):
         fetch_local(f"{server}/drip")
     assert time.monotonic() - started < DRIP_BUDGET
 
@@ -295,22 +296,24 @@ def test_fetch_raw_omitted_options_match_defaults(public_name):
 
         def limit_for(ctype):
             limits.append(ctype)
-            return rc.MAX_BYTES
+            return web.MAX_BYTES
 
-        result = rc.fetch_raw(f"{base}/redir-page", limit_for, **options)
+        result = web.fetch_raw(f"{base}/redir-page", limit_for, **options)
         return result, limits, list(lookups)
 
-    explicit: rc.FetchOptions = {
+    explicit: web.FetchOptions = {
         "over": "truncate",
         "headers": None,
         "deadline": None,
-        "max_redirects": rc.MAX_REDIRECTS,
+        "max_redirects": web.MAX_REDIRECTS,
         "allow_hosts": (),
-        "timeout": rc.TIMEOUT,
+        "timeout": web.TIMEOUT,
     }
     assert run() == run(**explicit)
-    limit_for = lambda ctype: rc.MAX_BYTES
-    assert rc._call(limit_for, {})._replace(end=0) == rc._call(limit_for, explicit)._replace(end=0)
+    limit_for = lambda ctype: web.MAX_BYTES
+    assert web._call(limit_for, {})._replace(end=0) == web._call(limit_for, explicit)._replace(
+        end=0
+    )
 
 
 @pytest.mark.parametrize(
@@ -327,11 +330,11 @@ def test_fetch_raw_omitted_options_match_defaults(public_name):
     ],
 )
 def test_ipv6_embedding_a_private_ipv4_is_not_public(address):
-    assert not rc._public(address)
+    assert not web._public(address)
 
 
 def test_ipv6_embedding_a_public_ipv4_stays_public_where_it_is_global():
-    assert rc._public("64:ff9b::5db8:d822") and rc._public("2606:4700:4700::1111")
+    assert web._public("64:ff9b::5db8:d822") and web._public("2606:4700:4700::1111")
 
 
 def test_hidden_text_is_not_returned():
@@ -341,7 +344,7 @@ def test_hidden_text_is_not_returned():
         '<span style="visibility:  hidden">HID6<b>HID7</b></span><p>shown three<br/>and <img src=x>more</p>'
         "<div aria-hidden='false'>shown four</div><script>SCRIPTONLY</script>"
     )
-    text = rc.html_text(markup)
+    text = web.html_text(markup)
     assert "HID" not in text and "SCRIPTONLY" not in text
     for word in ("shown one", "shown two", "shown three", "and", "more", "shown four"):
         assert word in text
@@ -350,27 +353,27 @@ def test_hidden_text_is_not_returned():
 def test_an_unclosed_script_or_style_does_not_hide_the_page():
     for tag in ("script", "style"):
         markup = f"<html><head><{tag}>var JSONLY = 1;</head><body><p>{LONG}, said the maker.</p></body></html>"
-        text = rc.html_text(markup)
+        text = web.html_text(markup)
         assert LONG in text and "JSONLY" not in text
-    assert "after" in rc.html_text("<html><head><script>x<1</head><BODY>after</body>")
-    assert "swallowed" not in rc.html_text("<p>shown</p><script>swallowed to the end")
+    assert "after" in web.html_text("<html><head><script>x<1</head><BODY>after</body>")
+    assert "swallowed" not in web.html_text("<p>shown</p><script>swallowed to the end")
 
 
 def test_an_unclosed_script_or_style_in_the_body_keeps_the_next_tag_text():
     for tag in ("script", "style"):
-        text = rc.html_text(f"<p>before</p><{tag}>var a=1;<p>QUOTE SENTENCE here</p>")
+        text = web.html_text(f"<p>before</p><{tag}>var a=1;<p>QUOTE SENTENCE here</p>")
         assert "before" in text and "QUOTE SENTENCE here" in text
 
 
 def test_size_cap_and_plain_text(server, fetch_local):
     assert fetch_local(f"{server}/plain").startswith("plain text")
     big = fetch_local(f"{server}/big")
-    assert len(big) == rc.MAX_BYTES and "TAILMARK" not in big
+    assert len(big) == web.MAX_BYTES and "TAILMARK" not in big
 
 
 def test_pdf_is_not_checked_without_pdftotext(server, fetch_local, monkeypatch):
-    monkeypatch.setattr(rc.shutil, "which", lambda name: None)
-    with pytest.raises(rc.NotCheckedError, match="not checked: application/pdf"):
+    monkeypatch.setattr(web.shutil, "which", lambda name: None)
+    with pytest.raises(web.NotCheckedError, match="not checked: application/pdf"):
         fetch_local(f"{server}/pdf")
 
 
@@ -382,19 +385,19 @@ def test_pdf_is_read_through_pdftotext(server, fetch_local, monkeypatch, tmp_pat
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
     assert fetch_local(f"{server}/pdf").strip() == "text of the fake pdf"
     fake.write_text("#!/bin/sh\nexit 1\n")
-    with pytest.raises(rc.NotCheckedError, match="pdf unreadable"):
+    with pytest.raises(web.NotCheckedError, match="pdf unreadable"):
         fetch_local(f"{server}/pdf")
 
 
 def test_http_error_is_a_failure(server, fetch_local):
-    with pytest.raises(rc.FetchFailedError):
+    with pytest.raises(web.FetchFailedError):
         fetch_local(f"{server}/missing")
 
 
 def test_hostname_resolving_to_loopback_is_refused(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("127.0.0.1", 80))])
-    with pytest.raises(rc.FetchRefusedError):
-        rc.fetch_text("http://innocent.example/")
+    with pytest.raises(web.FetchRefusedError):
+        web.fetch_text("http://innocent.example/")
 
 
 # ---- step 4: quotes ----
@@ -485,11 +488,11 @@ def test_check_rows_fetches_once_and_drops_with_reasons():
     def fetch(url):
         calls.append(url)
         if url == "http://p/refused":
-            raise rc.FetchRefusedError("non-public address")
+            raise web.FetchRefusedError("non-public address")
         if url == "http://p/pdf":
-            raise rc.NotCheckedError("not checked: application/pdf")
+            raise web.NotCheckedError("not checked: application/pdf")
         if url == "http://p/down":
-            raise rc.FetchFailedError("HTTP 500")
+            raise web.FetchFailedError("HTTP 500")
         if url == "http://p/off":
             return "A page about something else entirely, nothing shared."
         return f"intro\n\n{LONG} in the lab\n\nthe end of it all"

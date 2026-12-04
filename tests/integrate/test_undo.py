@@ -13,6 +13,7 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     store_with_part,
     world,
 )
+from memory_cli.core import mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
 from memory_cli.integrate import undo as run_undo
@@ -231,7 +232,7 @@ def test_undo_reports_a_partial_restore(world):
 def test_cli_partial_restore_exits_2(world, monkeypatch):
     _applied(world)
     monkeypatch.setattr(
-        entry.sp, "mem", lambda _store, _env, *a: CompletedProcess(a, 2, "", "mem: disk full")
+        mem_child, "mem", lambda _store, _env, *a: CompletedProcess(a, 2, "", "mem: disk full")
     )
     out = world.undo()
     assert out.rc == REFUSED and "partly restored" in out.err and "remaining: 1" in out.out
@@ -243,7 +244,7 @@ def test_undo_refuses_a_group_id_the_log_does_not_know(world, monkeypatch):
     record.groups[0].group_id = "f" * 32
     run_state.write_record(world.folder, record)
     mem = FakeMem()
-    monkeypatch.setattr(entry.sp, "mem", lambda _store, _env, *argv: mem(*argv))
+    monkeypatch.setattr(mem_child, "mem", lambda _store, _env, *argv: mem(*argv))
     out = world.undo()
     assert out.rc == REFUSED and "f" * 32 in out.err
     assert not mem.calls
@@ -254,7 +255,7 @@ def test_undo_never_restores_when_the_check_refuses(world, monkeypatch):
     _applied(world)
     world.edit_note("n-new")
     calls = []
-    monkeypatch.setattr(entry.sp, "mem", lambda _store, _env, *a: calls.append(a))
+    monkeypatch.setattr(mem_child, "mem", lambda _store, _env, *a: calls.append(a))
     assert world.undo().rc == REFUSED
     assert not calls
 
@@ -298,7 +299,7 @@ def _mark_restored(world, group_id, handle):
 
 def _watch_mem(world, monkeypatch):
     mem = FakeMem()
-    monkeypatch.setattr(entry.sp, "mem", lambda _store, _env, *argv: mem(*argv))
+    monkeypatch.setattr(mem_child, "mem", lambda _store, _env, *argv: mem(*argv))
     return mem
 
 

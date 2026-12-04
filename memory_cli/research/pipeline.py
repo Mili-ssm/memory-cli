@@ -27,12 +27,12 @@ import time
 from pathlib import Path
 from typing import Any, Required, TypedDict, Unpack
 
-from memory_cli.core import codex_pass, config, headless, jobs
+from memory_cli.core import codex_pass, config, headless, jobs, mem_child, resources
 from memory_cli.core import runner as runners
 from memory_cli.memories.records import tokenize
 from memory_cli.notes.note import FrontmatterError, split_frontmatter
 from memory_cli.research import checks as rc
-from memory_cli.synthesize import pipeline as sp
+from memory_cli.research import web as web_pages
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ def web_events(raw: str) -> dict[str, list[str]]:
 
 def render(name: str, **values: str) -> str:
     """A brief with its `{PLACEHOLDER}`s filled in one pass, so a value that holds braces is never read as one."""
-    text = (sp.BRIEFS / f"{name}-brief.md").read_text()
+    text = (resources.SYNTHESIZE_BRIEFS / f"{name}-brief.md").read_text()
     return re.sub(r"\{([A-Z_]+)\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
@@ -269,7 +269,7 @@ class Run:
         except OSError as exc:
             raw, failed = "", f"cannot start claude: {exc}"
         (folder / "session.jsonl").write_text(raw)
-        result = sp.parse(raw)
+        result = headless.parse(raw)
         result["raw"] = raw
         self.cost += result["cost"]
         self.sessions.append({
@@ -284,7 +284,7 @@ class Run:
         if failed:
             raise StopError(failed)
         if not result["has_result"]:
-            raise StopError(sp.NO_COST)
+            raise StopError(headless.NO_COST)
         if result["error"]:
             raise StopError(
                 f"the {name} session failed: {' '.join(result['answer'].split())[:150]}"
@@ -304,7 +304,7 @@ class Run:
 
 
 def mem_text(store: Path, *args: str) -> str:
-    done = sp.mem(store, mem_env(store), *args)
+    done = mem_child.mem(store, mem_env(store), *args)
     return (
         done.stdout
         if done.returncode == 0
@@ -314,7 +314,7 @@ def mem_text(store: Path, *args: str) -> str:
 
 def search_block(store: Path, query: str, shown: set[str]) -> str:
     """`mem search` for one query (one argument, no shell) and `mem show` for its first knowledge results."""
-    found = mem_text(store, "search", "--limit", str(SEARCH_LIMIT), "--", query)
+    found = mem_text(store, "search", "--all-notes", "--limit", str(SEARCH_LIMIT), "--", query)
     block = [f"## search: {query}", found[:RESULT_CHARS] or "(no results)"]
     for handle in RESULT_LINE.findall(found):
         if len(shown) >= SHOWN:
@@ -729,7 +729,7 @@ def web_and_verdicts(
     checked = rc.check_rows(
         rows,
         rc.item_ids(web.items),
-        functools.partial(rc.fetch_text, allow_hosts=step.get("allow_hosts", [])),
+        functools.partial(web_pages.fetch_text, allow_hosts=step.get("allow_hosts", [])),
         max_urls=PAGES[depth],
     )
     state["dropped"] += [
@@ -763,7 +763,7 @@ def web_and_verdicts(
         checked.entries,
         checked.pages,
         state["sent"],
-        mem_cmd=sp.MEM,
+        mem_cmd=mem_child.MEM,
         root=store,
         env=mem_env(store),
     )
@@ -779,13 +779,7 @@ def web_and_verdicts(
 
 
 def budget_of(value: str | float | None, depth: str) -> float:
-    if value is None:
-        return LIMITS[depth][0]
-    try:
-        number = float(value)
-    except ValueError:
-        return LIMITS[depth][0]
-    return number if number > 0 else LIMITS[depth][0]
+    return jobs.budget_of(value, LIMITS[depth][0])
 
 
 def self_check() -> int:

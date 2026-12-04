@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 
 import yaml
 
-from memory_cli.core import safe_io
+from memory_cli.core import frontmatter, safe_io
 from memory_cli.memories.lifetimes import Lifetimes
 from memory_cli.memories.model import (
     KINDS,
@@ -94,7 +94,7 @@ def _render(m: Memory, extra: Mapping[str, str] | None = None) -> str:
     head = yaml.safe_dump(
         meta, sort_keys=False, allow_unicode=True, default_flow_style=False, width=10**6
     )
-    return f"---\n{head}---\n{m.body}"
+    return frontmatter.join(head, m.body)
 
 
 class WriteOptions(TypedDict, total=False):
@@ -262,7 +262,8 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
     The reserved name `body` replaces the body instead. Keys this module does not know and the rest of the body
     survive; the file is replaced through a temporary one. `today` is the date of the action: callers put it into
     the keys they change, as dates are written as ISO strings. Returns the memory read back from the file."""
-    meta, body = _split(read_memory_text(memory.path, memory.scope))
+    text = read_memory_text(memory.path, memory.scope)
+    meta, body = _split(text)
     body = changes.pop("body", body)
     new_short = changes.get("short")
     if new_short is not None:
@@ -291,7 +292,9 @@ def update(memory: Memory, today: datetime.date, **changes) -> Memory:
     head = yaml.safe_dump(
         meta, sort_keys=False, allow_unicode=True, default_flow_style=False, width=10**6
     )
-    safe_io.replace_file(memory.path, f"---\n{head}---\n{body}".encode())
+    safe_io.replace_file(
+        memory.path, frontmatter.join(head, body, frontmatter.split(text)).encode()
+    )
     return _parse(memory.path, memory.scope)
 
 

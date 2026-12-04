@@ -48,6 +48,14 @@ uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 
 `<command> --help` lists the options. The background commands run a headless `claude` or `codex` session (`--runner`).
 
+`mem search` lists the notes scoring at least half the top note's score; a line on stderr after the results says how many lower-scoring notes it hid (and names a note that is the only one holding a query term, when that note is among the hidden ones), and `--all-notes` lists them. Another line names the query terms no note holds. The paging footer counts only the notes shown. The engine's own research pass asks for the uncut list.
+
+`mem memories` prints one line per memory (the line `mem search` prints); `--full` prints each memory's whole text under a `### m:<handle>` heading, `--names` only the handles. Without `--limit` and `--kind` a listing prints the first 50 memories (state first, then newest first); a line under it says how many remain, names `--names` and ends with the whole command that prints the next page (every filter and form flag repeated, plus `--offset`). `--names` and `--kind` print everything unless `--limit N` is given; `--limit N` and `--offset N` page any list, `--limit 0` prints everything.
+
+`mem search` shows at most 3 memories per scope (project, each parent, global). When more match, a line under that scope's memories says how many and gives the command that shows them; `--scope memories --limit N` raises the cap to N per scope (without `--scope memories`, `--limit` counts notes only). With `--detail paths`, each query's matching memories follow its note paths as `m:<handle>` lines. `mem show m:<prefix>` takes a unique prefix of a memory handle; the writers (`confirm`, `forget`, ...) need the exact handle. `mem related` is for notes only.
+
+Exit code 6 of `mem`: another `mem` command was writing memories for more than 2 s (the write lock in the state folder); nothing was written, run the command again. The engine's own background passes retry a child that exits 6 twice, one second apart, and log a final 6 as a failure of that pass; they never count it as a refusal.
+
 ## Memories of parent and child projects
 
 A project is the git root (or `MEM_PROJECT`). `mem search` and `mem show` also read the `.memory/` of the folders above it, nearest
@@ -80,7 +88,7 @@ when a session starts in it (or a memory is written there). Children are never s
 - The copy carries `moved_from` and `moved_on`; the source stays as a superseded record with `moved_to`, so a search still finds where it went. Writes to a moved source refuse and name the live place.
 - Refused: a name the target already uses, a symlink in either memory folder, a target outside the parent and child set, and a linked project moving into a local folder (the copy would not reach the other machines).
 - `mem restore` refuses after a chain of moves or when the copy was reworded, and says what to undo first. A move and its undo are never replayed from `.curation-log`.
-- `mem curate` lists the copy as `moved from <path>, not reviewed since <date>` until `mem confirm` (it holds as is), a reworded `mem supersede`, or an undo.
+- `mem curate` lists the copy as `moved from <path>, not reviewed since <date>` (one heading line when several share it, the handles under it) until `mem confirm` (it holds as is), a reworded `mem supersede`, or an undo.
 
 ## Lifetimes and end dates
 

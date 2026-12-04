@@ -29,11 +29,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
-from memory_cli.core import codex_pass, headless, jobs, protocol, resources
+from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.settle import state as ss
 from memory_cli.synthesize import pipeline as sp
-from memory_cli.synthesize import run as synth_run
 
 DEFAULT_BUDGET = 0.25  # USD per run
 KEEP_SECONDS = 30 * 86400
@@ -59,17 +58,7 @@ SESSION_VARS = (
 
 
 def budget_of(value: str | float | None) -> float:
-    if value is None:
-        return DEFAULT_BUDGET
-    try:
-        number = float(value)
-    except ValueError:
-        return DEFAULT_BUDGET
-    return number if number > 0 else DEFAULT_BUDGET
-
-
-def stamp(seconds: float | None) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(seconds)) if seconds else "never"
+    return jobs.budget_of(value, DEFAULT_BUDGET)
 
 
 class State:
@@ -77,7 +66,7 @@ class State:
 
     def __init__(self, store: Path):
         self.store = store
-        self.dir = ss.settle_dir(synth_run.state_dir(), store)
+        self.dir = ss.settle_dir(jobs.state_dir(), store)
 
     def status(self) -> dict:
         return jobs.read_json(self.dir / jobs.STATUS_NAME)
@@ -91,7 +80,7 @@ class State:
 
 def run_env(store: Path) -> dict:
     """The `mem` calls and the session: aimed at `store`; a configured memories folder is kept."""
-    env = synth_run.session_env(store)
+    env = mem_child.session_env(store)
     if os.environ.get("MEM_MEMORIES"):
         env["MEM_MEMORIES"] = os.environ["MEM_MEMORIES"]
     return env
@@ -130,7 +119,7 @@ def session(cmd: list[str], work: Path, env: dict, log: Path) -> dict:
     start = time.monotonic()
     raw = headless.run_raw(cmd, cwd=work, env=env, timeout=SESSION_TIMEOUT).stdout
     log.write_text(raw, encoding="utf-8")
-    result = sp.parse(raw)
+    result = headless.parse(raw)
     result["wall"] = time.monotonic() - start
     return result
 
@@ -201,7 +190,7 @@ def _problem(found: subprocess.CompletedProcess[str], what: str) -> str:
 
 def _pending_pairs(job: Job) -> list | None:
     """The look-alike pairs `mem settle pending` found; None (a failure recorded) when it gave none."""
-    found = sp.mem(job.state.store, job.env, "settle", "pending", "--json")
+    found = mem_child.mem(job.state.store, job.env, "settle", "pending", "--json")
     if found.returncode:
         job.out.failures.append(_problem(found, "mem settle pending"))
         return None
@@ -247,7 +236,7 @@ def _ask_model(job: Job, claude: str, budget: float, pairs: list) -> Path | None
         job.out.failures.append(
             "the session ended without a result" + codex_pass.reason(done)
             if job.runner == "codex"
-            else sp.NO_COST
+            else headless.NO_COST
         )
         return None
     if done["error"]:
@@ -269,7 +258,9 @@ def _summary(lines: list[str]) -> str:
 
 
 def _apply(job: Job, verdicts_file: Path) -> None:
-    applied = sp.mem(job.state.store, job.env, "settle", "apply", "--verdicts", str(verdicts_file))
+    applied = mem_child.mem(
+        job.state.store, job.env, "settle", "apply", "--verdicts", str(verdicts_file)
+    )
     job.log(f"apply: exit {applied.returncode}\n{applied.stdout.strip()}\n{applied.stderr.strip()}")
     if applied.returncode:
         job.out.failures.append(_problem(applied, "mem settle apply"))
@@ -303,7 +294,7 @@ def work_steps(job: Job, claude: str | None, budget: float) -> None:
 
 def due_check(store: Path, minutes: float) -> tuple[bool, str]:
     """(due, why not or the error): `mem settle due` exits 0 when work waits, 1 when none."""
-    done = sp.mem(store, run_env(store), "settle", "due", "--minutes", str(minutes))
+    done = mem_child.mem(store, run_env(store), "settle", "due", "--minutes", str(minutes))
     if done.returncode == 0:
         return True, done.stdout.strip()
     if done.returncode == 1:
@@ -467,7 +458,7 @@ def cmd_status(store: Path) -> int:
     if shown == "running" and now - float(data.get("started") or 0) > jobs.STALE_RUNNING_SECONDS:
         shown = "failed (a run that did not finish)"
     print(
-        f"last run: {stamp(data.get('started'))}, state {shown}, cost {float(data.get('cost') or 0):.3f} USD, "
+        f"last run: {jobs.stamp(data.get('started'))}, state {shown}, cost {float(data.get('cost') or 0):.3f} USD, "
         f"pairs {data.get('pairs', 0)}"
     )
     if data.get("summary"):
@@ -482,15 +473,7 @@ def cmd_status(store: Path) -> int:
 
 
 def cmd_ack(store: Path) -> int:
-    state = State(store)
-    data = state.status()
-    if data:
-        changes: dict = {"failure": None}
-        if jobs.failure({"state": data.get("state"), "started": data.get("started")}, time.time()):
-            changes["state"] = "failed"  # a stale `running` is closed
-        state.save_status(**changes)
-    print("acknowledged: the failure line is cleared")
-    return 0
+    return jobs.ack_state(State(store))
 
 
 def _check_tools(tmp: Path) -> None:
@@ -525,7 +508,7 @@ def self_check() -> int:
         os.environ.pop("MEM_MEMORIES", None)
         store = tmp / "store"
         init = subprocess.run(
-            [*sp.MEM, "init", str(store)],
+            [*mem_child.MEM, "init", str(store)],
             env=resources.child_env(),
             capture_output=True,
             text=True,
@@ -544,7 +527,7 @@ def self_check() -> int:
             "ran with nothing new"
         )
         (store / "memories").mkdir(exist_ok=True)
-        found = sp.mem(store, dict(os.environ), "settle", "log")
+        found = mem_child.mem(store, dict(os.environ), "settle", "log")
         assert found.returncode == 0, found.stderr
         _check_tools(tmp)
     print("self-check passed")
@@ -581,7 +564,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _requested_store(args: argparse.Namespace) -> Path | None:
-    return args.store.expanduser().resolve() if args.store else synth_run.default_store()
+    return args.store.expanduser().resolve() if args.store else mem_child.default_store()
 
 
 def _no_store(command: str, store: Path | None) -> int:

@@ -4,7 +4,7 @@ import json
 import os
 
 import pytest
-from memory_cli.commands import memory as memory_command
+from memory_cli.commands.memory import moves as memory_command
 from memory_cli.core import safe_io
 from memory_cli.memories import journal, model, parse
 

@@ -61,3 +61,19 @@ def test_every_console_script_entry_has_a_bin_name_and_vice_versa():
     scripts = set(re.findall(r'^(mem-[a-z]+) = "memory_cli', pyproject, re.MULTILINE))
     assert scripts, "no console scripts found in pyproject.toml"
     assert names == scripts
+
+
+def test_a_closed_pipe_ends_quietly_with_the_sigpipe_status(tmp_path):
+    reader_closed = subprocess.Popen(
+        [*resources.mem_command(), "diagnostics"],
+        env=resources.child_env(_env(tmp_path)),
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert reader_closed.stdout
+    reader_closed.stdout.close()  # `mem ... | head` after head has read its lines
+    _, err = reader_closed.communicate()
+    assert not err
+    assert reader_closed.returncode == 141  # 128 + SIGPIPE

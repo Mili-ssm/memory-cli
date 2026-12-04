@@ -55,7 +55,7 @@ def _dry_run_refusal(args, spend: corroborate_run.Spend) -> int | None:
             f"mem-corroborate: --out: {folder} is not a folder that can be written", file=sys.stderr
         )
         return 2
-    repo = corroborate_run.repo_above(folder)
+    repo = jobs.repo_above(folder)
     if repo is not None:
         print(
             f"mem-corroborate: --out is inside a repository ({repo}); the result holds memory text",

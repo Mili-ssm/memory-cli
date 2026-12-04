@@ -20,11 +20,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from memory_cli.core import headless, jobs, resources, safe_io
+from memory_cli.core import headless, jobs, mem_child, resources, safe_io
 from memory_cli.entry import integrate
 from memory_cli.notes import note as note_files
 from memory_cli.synthesize import pipeline as sp
-from memory_cli.synthesize import run as synth_run
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,7 +56,7 @@ class SplitResult:
 def state_folder(store: Path) -> Path:
     """`<state folder>/split/<id>`: the intent file and one folder per run."""
     ident = hashlib.sha1(str(store.resolve()).encode()).hexdigest()[:12]
-    return synth_run.state_dir() / "split" / ident
+    return jobs.state_dir() / "split" / ident
 
 
 def undo_command(group: str) -> str:
@@ -128,7 +127,7 @@ class Run:
         self.log(f"failure: {text}")
 
     def mem(self, *args: str):
-        found = sp.mem(self.store, self.env, "synthesis", "split", *args)
+        found = mem_child.mem(self.store, self.env, "synthesis", "split", *args)
         self.log(
             f"mem synthesis split {args[0]}: exit {found.returncode} "
             f"{(found.stderr or found.stdout).strip()[:FAILURE_CUT]!r}"
@@ -175,7 +174,7 @@ class Run:
             headless.command(spec), cwd=self.root, env=self.env, timeout=integrate.SESSION_TIMEOUT
         ).stdout
         (self.root / f"{name}.jsonl").write_text(raw, encoding="utf-8")
-        done = sp.parse(raw)
+        done = headless.parse(raw)
         remaining = self.remaining()
         self.result.cost += done["cost"]
         self.log(
@@ -185,7 +184,7 @@ class Run:
         if not self.accept_spend(name, done, remaining):
             return None
         if not done["has_result"] or done["error"]:
-            self.fail(f"{name} session {'failed' if done['has_result'] else sp.NO_COST}")
+            self.fail(f"{name} session {'failed' if done['has_result'] else headless.NO_COST}")
             return None
         return done["answer"]
 
@@ -194,7 +193,7 @@ class Run:
         if not done["cost_known"]:
             self.result.cost_known = False
             self.halted = True
-            self.fail(f"{name} session {sp.NO_COST}")
+            self.fail(f"{name} session {headless.NO_COST}")
             return False
         if done["cost"] > remaining + integrate.EPSILON:
             self.halted = True
@@ -291,7 +290,7 @@ def reconcile(run: Run) -> bool:
 
 
 def candidate_lines(run: Run) -> list[tuple[str, str]] | None:
-    found = sp.mem(run.store, run.env, "curate", "--notes")
+    found = mem_child.mem(run.store, run.env, "curate", "--notes")
     if found.returncode:
         run.fail(
             f"mem curate --notes failed: {(found.stderr or found.stdout).strip()[:FAILURE_CUT]}"

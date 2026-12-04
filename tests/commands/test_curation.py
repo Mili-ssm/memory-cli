@@ -9,6 +9,7 @@ from typing import TypedDict, Unpack
 import pytest
 from memory_cli import mem
 from memory_cli.commands import common, curate, hooks
+from memory_cli.commands.memory import listing
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import records
 from support.store import TODAY, days_ago, gfolder, put
@@ -74,7 +75,7 @@ def run(capsys, *argv):
             ),
         ),
         (
-            ["--pretty", "--kind", "state"],
+            ["--pretty", "--full", "--kind", "state"],
             (
                 "## beta (1)\n\n### m:b1\nstate · topic: beta · observed 1 · {d}\n\nBeta thing\n\n"
                 "1 memory · 1 topic\n"
@@ -97,7 +98,9 @@ def test_memories_pretty_wraps_claims_to_the_terminal_width(project, capsys, mon
     claim = "A long claim about retries and idempotency keys that cannot fit on one narrow line"
     put(project, "long", claim, created=days_ago(1))
     monkeypatch.setenv("COLUMNS", "30")
-    body = run(capsys, "memories", "--pretty")[1].split("\n\n")[2]  # heading, block head, claim
+    body = run(capsys, "memories", "--pretty", "--full")[1].split("\n\n")[
+        2
+    ]  # heading, block head, claim
     assert all(len(line) <= 30 for line in body.splitlines()) and " ".join(body.split()) == claim
 
 
@@ -116,25 +119,24 @@ def test_memories_order_kind_dead_and_scope(project, gfolder, capsys):
     put(project, "st", "A state thing", kind="state", created=days_ago(9))
     put(project, "dead", "Gone thing now", status="forgotten", created=days_ago(2))
     put(gfolder, "gl", "Global lesson", created=days_ago(1))
-    code, out, _ = run(capsys, "memories")
+    code, out, _ = run(capsys, "memories", "--full")
     assert code == 0
     assert out == (
-        f"### m:st\nstate · topic: none · observed 1 · {days_ago(9)}\n\nA state thing\n\n"
-        f"### m:new\nlesson · topic: none · observed 1 · {days_ago(1)}\n\nNewer lesson here\n\n"
-        f"### m:old\nlesson · topic: none · observed 1 · {days_ago(5)}\n\nOlder lesson here\n\n"
+        f"### m:st\nstate · observed 1 · {days_ago(9)}\n\nA state thing\n\n"
+        f"### m:new\nlesson · observed 1 · {days_ago(1)}\n\nNewer lesson here\n\n"
+        f"### m:old\nlesson · observed 1 · {days_ago(5)}\n\nOlder lesson here\n\n"
         "3 memories · 0 topics (3 without topic)\n"
     )
     assert run(capsys, "memories", "--kind", "state", "--names")[1] == (
         "m:st\n\n1 memory · 0 topics (1 without topic)\n"
     )
-    dead = run(capsys, "memories", "--dead")[1]
+    dead = run(capsys, "memories", "--dead", "--full")[1]
     assert (
-        f"### m:dead\nlesson · topic: none · observed 1 · {days_ago(2)} · forgotten\n\nGone thing now"
-        in dead
+        f"### m:dead\nlesson · observed 1 · {days_ago(2)} · forgotten\n\nGone thing now" in dead
         and "m:old" in dead
     )
-    assert run(capsys, "memories", "--global")[1] == (
-        f"### m:gl\nlesson · topic: none · observed 1 · {days_ago(1)}\n\nGlobal lesson\n\n"
+    assert run(capsys, "memories", "--global", "--full")[1] == (
+        f"### m:gl\nlesson · observed 1 · {days_ago(1)}\n\nGlobal lesson\n\n"
         "1 memory · 0 topics (1 without topic)\n"
     )
     assert (
@@ -943,7 +945,7 @@ def test_done_clears_the_count_and_a_new_pair_counts_one(project, gfolder, capsy
     run(capsys, "curate", "--done")
     put(project, "n1", "Retries never need idempotency keys on payment calls", created=days_ago(0))
     assert _first(capsys).endswith(
-        "Curation due: 1 item (1 same or opposite) (after the current task: dispatch memory:memory-curator)."
+        "Curation due: 1 item (1 same or opposite); after the current task dispatch memory:memory-curator."
     )
     run(capsys, "curate", "--done")
     assert "Curation due" not in run(capsys, "session-index")[1]
@@ -1014,8 +1016,8 @@ def test_count_names_its_parts(project, gfolder, capsys):
     put(project, "e2", "Seat belts fastened early", created=days_ago(120))
     put(project, "s", "Gizmo habits repeat often", observed=4)
     assert _first(capsys).endswith(
-        "Curation due: 4 items (1 same or opposite, 1 seen often, 2 not confirmed in 90 days) "
-        "(after the current task: dispatch memory:memory-curator)."
+        "Curation due: 4 items (1 same or opposite, 1 seen often, 2 not confirmed in 90 days); "
+        "after the current task dispatch memory:memory-curator."
     )
 
 
@@ -1120,9 +1122,7 @@ def test_past_the_budget_found_items_say_at_least_and_none_say_nothing(
     assert "Curation due: 1 item" in _session(project, gfolder)
     put(project, "e1", "Cache warmup takes long", created=days_ago(120))
     monkeypatch.setattr(hooks, "PAIR_WORK", 3)
-    assert "Curation due: at least 1 item (1 not confirmed in 90 days)" in _session(
-        project, gfolder
-    )
+    assert "Curation due: 1+ item (1 not confirmed in 90 days)" in _session(project, gfolder)
 
 
 def test_count_failure_keeps_the_rules(project, gfolder, monkeypatch):
@@ -1223,7 +1223,7 @@ def test_a_folder_whose_count_failed_says_at_least(project, gfolder, monkeypatch
     monkeypatch.setattr(curate, "_decisions", flaky)
     text = _session(project, gfolder)
     assert (
-        "Curation due: at least 1 item (1 not confirmed in 90 days)" in text
+        "Curation due: 1+ item (1 not confirmed in 90 days)" in text
         and "This project: 2 memories." in text
     )
 
@@ -1403,7 +1403,7 @@ def test_stuck_short_form_counts_as_due_until_a_pass_marks_it(project, gfolder, 
 def test_memories_dead_names_the_stage_of_an_ended_memory(project, capsys):
     put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
     put(project, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
-    out = run(capsys, "memories", "--dead")[1]
+    out = run(capsys, "memories", "--dead", "--full")[1]
     cold = out.split("### m:cold")[1].split("###")[0]
     gone = out.split("### m:gone")[1].split("###")[0]
     assert cold.splitlines()[1].endswith(f" · cold, ended {days_ago(5)}")
@@ -1472,9 +1472,9 @@ def test_summary_names_the_invocation_that_lists_the_counted_set(
         "Live thing here" in listed
     )  # the listing also holds live memories: only the staged ones count
     ended = {
-        part.split("\n")[0]
-        for part in listed.split("### m:")[1:]
-        if " · cold, ended " in part or " · forgotten" in part
+        line.split("\t")[0].removeprefix("m:")
+        for line in listed.splitlines()
+        if ", cold, ended " in line or ", forgotten" in line
     }
     assert ended == expected
 
@@ -1532,3 +1532,24 @@ def test_moved_source_is_never_listed(project, capsys):
     )
     assert _moved_lines(capsys) == []
     assert not curate._decisions(_load(project), TODAY).moved
+
+
+def test_curate_cuts_long_claims_and_keeps_the_differing_words_visible(project, capsys):
+    long = "Retries need idempotency keys on payment calls " * 8
+    put(project, "a", f"{long}in 12 regions")
+    put(project, "b", f"{long}in 13 regions never")
+    out = run(capsys, "curate", "--project")[1]
+    lines = out.splitlines()
+    assert all(len(ln) < listing._CLAIM_PREVIEW_CHARS + 60 for ln in lines)
+    assert "…" in lines[1] and "…" in lines[2]
+    # the numbers sit past the cut: they stay listed, with the word the claims differ in
+    assert lines[3] == "      differ in: 12, 13, never"
+
+
+def test_differ_in_drops_numbers_the_claims_show_and_is_omitted_when_none_is_left(project, capsys):
+    put(project, "a", "Retries need idempotency keys on payment calls in 12 regions")
+    put(project, "b", "Retries need idempotency keys on payment calls in 13 regions")
+    out = run(capsys, "curate", "--project")[1]
+    assert "differ in" not in out and "m:a" in out and "m:b" in out
+    put(project, "c", "Retries need idempotency keys on payment calls in 12 regions never")
+    assert "differ in: never" in run(capsys, "curate", "--project")[1]

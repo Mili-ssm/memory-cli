@@ -16,14 +16,14 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from memory_cli.core import config, jobs, resources, safe_io
+from memory_cli.core import config, frontmatter, jobs, resources, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import lifetimes as lifetimes_settings
-from memory_cli.memories import project_file, project_links, records, stages
-from memory_cli.memories.parents import load_parent_memories, mark_if_parent
+from memory_cli.memories import project_file, project_links, records, stages, visible
+from memory_cli.memories.parents import mark_if_parent
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import note as note_files
 from memory_cli.syntheses import document
@@ -32,8 +32,6 @@ from memory_cli.syntheses import project as project_syntheses
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable, Mapping, Sequence
-
-    from memory_cli.memories.parents import ParentMemories
 
 
 logger = logging.getLogger(__name__)
@@ -101,17 +99,13 @@ def _ambiguous(arg: str, found: list[str]) -> None:
     print(f"ambiguous: {arg} matches {len(found)} notes:", *found[:10], sep="\n", file=sys.stderr)
 
 
-def _split_frontmatter_block(text: str) -> re.Match | None:
-    return re.match(r"---\n(.*?)\n---[ \t]*(?:\n|$)", text, re.DOTALL)
-
-
 def _set_field(text: str, key: str, value: Any) -> str:
     """`text` with the frontmatter field `key` set (in place when present, else last) or, for None, removed;
-    every other byte stays."""
-    m = _split_frontmatter_block(text)
-    if m is None:
+    every other byte stays (the BOM, the line endings and the closing fence included)."""
+    parts = frontmatter.split(text)
+    if parts is None:
         raise ValueError("the note has no frontmatter")
-    lines = m.group(1).split("\n")
+    lines = parts.lines
     start = next((i for i, ln in enumerate(lines) if re.match(rf"{re.escape(key)}:", ln)), None)
     end = start
     if start is not None:
@@ -127,7 +121,7 @@ def _set_field(text: str, key: str, value: Any) -> str:
     )
     new = [] if value is None else [f"{key}: {rendered}"]
     new_lines = lines[:start] + new + lines[end:] if start is not None else lines + new
-    return "---\n" + "\n".join(new_lines) + "\n---\n" + text[m.end() :]
+    return frontmatter.join(new_lines, parts.body, parts)
 
 
 def _usage_log(env: Mapping[str, str]) -> Path | None:
@@ -232,6 +226,18 @@ def _print_new_problems(args: argparse.Namespace, problems: Sequence[str]) -> No
         if problem not in printed:
             printed.add(problem)
             print(f"mem: {problem}", file=sys.stderr)
+
+
+def counted(n: int, noun: str) -> str:
+    """`1 file`, `2 files`: a count with its noun in the right number."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def broken_pipe_status() -> int:
+    """A reader closed the pipe (`mem ... | head`): quiet the flush at exit and return the conventional 128 + SIGPIPE."""
+    with contextlib.suppress(OSError, ValueError):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return 141
 
 
 def refusal_code(exc: Exception) -> int:
@@ -388,6 +394,16 @@ def _push_after(
             warn(f"held back: {', '.join(held)}")
 
 
+def _record_commit_result(store: Path, failed: list[str], quiet: bool) -> None:
+    """A silent (hook) failure is kept for the next session start; any good commit drops it."""
+    # a stopped merge has its own session-start line: not a second one as a failure
+    real = [reason for reason in failed if reason != history_commit.IN_PROGRESS_TEXT]
+    if not real:
+        history_commit.record_commit_result(store, None)
+    elif quiet:
+        history_commit.record_commit_result(store, real[0])
+
+
 def _commit_points(
     store: Path,
     message: str | Callable[[int], str],
@@ -430,6 +446,7 @@ def _commit_points(
         history_commit.IN_PROGRESS_TEXT not in failed
     ):  # a stopped merge is not a push failure: one line only
         _push_after(store, pushed, warn, start)
+    _record_commit_result(store, failed, quiet)
     return commit, bool(failed)
 
 
@@ -441,14 +458,10 @@ SOURCES_DIR = ".sources"
 
 
 def _memory_folders(args: argparse.Namespace) -> list[tuple[str, Path | None]]:
-    try:
-        project = records.project_root(Path.cwd(), os.environ)
-    except OSError:
-        project = None
-    return [
-        ("project", records.memory_folder(project, os.environ) if project else None),
-        ("global", records.memories_root(os.environ, _optional_store(args))),
-    ]
+    project, global_ = visible.own_folders(
+        visible.working_folder(), os.environ, _optional_store(args)
+    )
+    return [("project", project), ("global", global_)]
 
 
 def _stored_link(name: str) -> project_links.Link | None:
@@ -586,38 +599,17 @@ def _tally_line(tally: records.Tally, until: datetime.date) -> str:
 _LISTS_CACHE = "_memory_lists_cache"
 
 
-def _parent_memories(args: argparse.Namespace) -> list[ParentMemories]:
-    """The parents' memories of the project here, nearest first; the resolver's messages and the lines about
-    dropped parents are printed on the first load. `_memory_lists` memoizes them on `args`."""
-    try:
-        loaded, messages = load_parent_memories(Path.cwd(), os.environ)
-    except OSError:
-        loaded, messages = [], ()
+def _print_parent_messages(messages: Sequence[str]) -> None:
     for message in messages:
         print(f"mem: {message}", file=sys.stderr)
-    return loaded
 
 
 def _memory_lists(args: argparse.Namespace) -> list[tuple[str, list[records.Memory]]]:
     """Own project, parents (nearest first, labelled `parent: <folder>`), global: each loaded once per call."""
     cached = getattr(args, _LISTS_CACHE, None)
     if cached is None:
-        project = records.project_root(Path.cwd(), os.environ)
-        cached = [
-            (
-                "project",
-                records.load_memories(
-                    records.memory_folder(project, os.environ) if project else None, "project"
-                ),
-            ),
-            *((p.label, p.memories) for p in _parent_memories(args)),
-            (
-                "global",
-                records.load_memories(
-                    records.memories_root(os.environ, _optional_store(args)), "global"
-                ),
-            ),
-        ]
+        cached, messages = visible.read_lists(Path.cwd(), os.environ, _optional_store(args))
+        _print_parent_messages(messages)
         setattr(args, _LISTS_CACHE, cached)
     return cached
 
@@ -632,25 +624,36 @@ def _named_memories(folder: Path | None) -> list[records.Memory]:
     )
 
 
-def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
-    """An exact handle and the list it was found in (`project`, `parent: <folder>` or `global`): the project
-    scope wins, then the parents nearest first, then the global one. `--project` looks at that project only."""
+def _memory_pools(args: argparse.Namespace) -> list[tuple[str, list[records.Memory]]]:
+    """The lists a handle is looked up in, in the order they win: `--project` looks at that project only."""
     named = getattr(args, "project", None)
     if named:  # an explicit, read-only look at another project
-        found = next(
-            (m for m in _named_memories(_named_folder(named)) if m.handle == handle),
-            None,
-        )
-        return ("project", found) if found else None
+        return [("project", _named_memories(_named_folder(named)))]
+    return _memory_lists(args)
+
+
+def _locate_memory(args: argparse.Namespace, handle: str) -> tuple[str, records.Memory] | None:
+    """An exact handle and the list it was found in (`project`, `parent: <folder>` or `global`): the project
+    scope wins, then the parents nearest first, then the global one."""
     return next(
         (
             (label, m)
-            for label, memories in _memory_lists(args)
+            for label, memories in _memory_pools(args)
             for m in memories
             if m.handle == handle
         ),
         None,
     )
+
+
+def _memory_handles_by_prefix(args: argparse.Namespace, prefix: str) -> list[str]:
+    """The sorted handles that start with `prefix`, each once, over the lists `_locate_memory` reads."""
+    return sorted({
+        m.handle
+        for _, memories in _memory_pools(args)
+        for m in memories
+        if m.handle.startswith(prefix)
+    })
 
 
 def _find_memory(args: argparse.Namespace, handle: str) -> records.Memory | None:

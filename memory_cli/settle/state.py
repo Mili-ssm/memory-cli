@@ -48,30 +48,34 @@ def failure_line(data: Path | None, store: Path | None, now: float) -> str | Non
     return jobs.failure_line(settle_dir(data, store), "settling", "mem-settle", now)
 
 
-_WORDS = {"merge": "merged", "supersede": "superseded", "distinct": "kept distinct", "left": "left"}
+_WORDS = {"merge": "merged", "supersede": "superseded"}  # the settlings that changed a record
 
 
 def settled_line(folder: Path | None) -> str | None:
-    """One line while settlings the owner has not acknowledged (and not undone) exist. Reads only: it never creates
-    the state file, so a store that never settled stays untouched."""
+    """One line while settlings that changed a record, not acknowledged and not undone, exist: until `mem settle ack`,
+    however old, because it is the only notice of an automatic merge. Reads only: it never creates the state file, so a
+    store that never settled stays untouched. Settlings that left the records as they were (kept distinct, left) stay
+    in `mem settle log`."""
     if folder is None or not (folder / settle_verdicts.LOG_NAME).is_file():
         return None
     acked = jobs.read_json(folder / settle_verdicts.STATE_NAME).get("acked", 0)
     fresh = [
         s
         for s in settle_verdicts.settlings(folder)
-        if s["seq"] > (acked if isinstance(acked, int) else 0) and not s["undone"]
+        if s["seq"] > (acked if isinstance(acked, int) else 0)
+        and not s["undone"]
+        and s.get("decision") in _WORDS
     ]
     if not fresh:
         return None
     counts: dict[str, int] = {}
     for s in fresh:
-        counts[s.get("decision", "")] = counts.get(s.get("decision", ""), 0) + 1
+        counts[s["decision"]] = counts.get(s["decision"], 0) + 1
     parts = [f"{counts[d]} {word}" for d, word in _WORDS.items() if counts.get(d)]
-    since = min(str(s.get("date", "")) for s in fresh)
+    since = min(str(s["date"]) for s in fresh)
     return (
-        f"memory: settled since {since}: {', '.join(parts)}; see `mem settle log`, undo with "
-        "`mem settle undo <n>`, hide with `mem settle ack`."
+        f"memory: settled since {since}: {', '.join(parts)}; see mem settle log "
+        "(undo: mem settle undo <n>; hide: mem settle ack)."
     )
 
 

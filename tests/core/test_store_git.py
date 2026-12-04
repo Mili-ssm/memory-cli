@@ -162,11 +162,6 @@ def test_concurrent_commits_both_land(repo):
     assert not git(repo, "status", "--porcelain")
 
 
-def test_constants_match_mem():
-    assert history_commit.LOCAL_DIRS == check_rules._LOCAL_DIRS
-    assert history_commit.MAX_FILE_BYTES == check_rules.MAX_FILE_BYTES
-
-
 def test_an_oversized_ignored_file_does_not_break_the_commit(repo, monkeypatch):
     monkeypatch.setattr(history_commit, "MAX_FILE_BYTES", 100)
     (repo / "syntheses" / ".curation-log").write_bytes(b"x" * 500)
@@ -397,7 +392,7 @@ def test_history_commit_hook_commits_a_session_message_of_the_point(repo, point,
     (repo / "scratch-a.txt").write_text("a\n", encoding="utf-8")
     assert mem.main(["history", "commit", "--hook", *argv]) == 0
     assert commits(repo)[0].startswith(f"session {point} ")
-    assert commits(repo)[0].endswith(": 1 files")
+    assert commits(repo)[0].endswith(": 1 file")
 
 
 def hook_records(name):
@@ -954,3 +949,66 @@ def test_git_runs_with_a_c_locale_whatever_the_users(repo, monkeypatch):
     monkeypatch.setattr(subprocess, "run", spy)
     git_run._git(repo, "status")
     assert seen and all(env is not None and env["LC_ALL"] == "C" for env in seen)
+
+
+def test_a_store_without_any_git_identity_still_commits(repo, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    git(repo, "config", "--unset", "user.name")
+    git(repo, "config", "--unset", "user.email")
+    git(repo, "config", "user.useConfigOnly", "true")  # git must not guess one from the host
+    (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "msg") is not None
+    assert git(repo, "log", "-1", "--format=%an <%ae>").strip() == "mem <mem@localhost>"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("user.name", "Ada", "Ada <mem@localhost>"),
+        ("user.email", "ada@example.org", "mem <ada@example.org>"),
+    ],
+)
+def test_the_fallback_identity_fills_only_the_key_that_is_unset(
+    repo, monkeypatch, key, value, expected
+):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    git(repo, "config", "--unset", "user.name")
+    git(repo, "config", "--unset", "user.email")
+    git(repo, "config", "user.useConfigOnly", "true")
+    git(repo, "config", key, value)
+    (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "msg") is not None
+    assert git(repo, "log", "-1", "--format=%an <%ae>").strip() == expected
+
+
+def test_a_configured_identity_is_never_replaced(repo):
+    git(repo, "config", "user.name", "Ada")
+    git(repo, "config", "user.email", "ada@example.org")
+    (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
+    assert history_commit.commit_if_changed(repo, "msg") is not None
+    assert git(repo, "log", "-1", "--format=%an <%ae>").strip() == "Ada <ada@example.org>"
+
+
+def test_a_failed_hook_commit_is_kept_until_the_next_good_one(repo, monkeypatch):
+    (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
+    real = subprocess.run
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, *a, **k: (_ for _ in ()).throw(FileNotFoundError("git"))
+    )
+    assert mem.main(["history", "commit", "--hook"]) == 0
+    assert "git" in (history_commit.commit_failure(repo) or "")
+    monkeypatch.setattr(subprocess, "run", real)
+    assert mem.main(["history", "commit", "--hook"]) == 0
+    assert history_commit.commit_failure(repo) is None
+
+
+def test_the_recorded_failure_is_capped_and_holds_no_path_or_login(repo):
+    reason = (
+        "git commit failed: fatal: cannot open /home/ada/store/.git/x for 'ada@laptop' " + "w" * 300
+    )
+    history_commit.record_commit_result(repo, reason)
+    stored = (repo / ".git" / history_commit.FAILED_NAME).read_text(encoding="utf-8")
+    assert len(stored) <= history_commit.REASON_CAP
+    assert "/home" not in stored and "ada@laptop" not in stored and "(redacted)" in stored

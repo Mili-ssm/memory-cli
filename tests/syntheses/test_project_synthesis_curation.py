@@ -176,3 +176,15 @@ def test_curate_checks_freshness_in_the_sessions_linked_worktree(
     monkeypatch.chdir(linked)
     out = run(capsys, "curate")[1]
     assert STALE_HEAD in out and "p:organization#where-the-engine-lives" in out
+
+
+def test_curate_prints_a_shared_stale_reason_once(proj, tmp_path, capsys):
+    add(tmp_path)
+    add(tmp_path, name="plans", heading="Active plans")
+    capsys.readouterr()
+    (proj / "src" / "a.py").write_text("a = 2\n")
+    git(proj, "commit", "-qam", "second")
+    out = run(capsys, "curate", "--project")[1]
+    assert out == (
+        f"{STALE_HEAD}\n{ps.describe(ps.CHANGED)}\n  p:organization#where-the-engine-lives\n  p:plans#active-plans\n"
+    )

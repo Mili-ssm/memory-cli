@@ -17,7 +17,7 @@ from memory_cli.notes import links as link_rules
 from memory_cli.notes import note as note_files
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
 
 _KEY_VALUE_CELLS = 2  # a two-cell table row: name and value
@@ -207,6 +207,33 @@ def rank(corpus: Corpus, query: str, *, limit: int = 10) -> list[tuple[note_file
     return scored[:limit]
 
 
+CUTOFF = 0.5  # `mem search` hides notes scoring under this share of the top note's score
+
+
+def split_by_cutoff(
+    ranked: list[tuple[note_files.Note, float]],
+) -> tuple[list[tuple[note_files.Note, float]], list[tuple[note_files.Note, float]]]:
+    """(kept, hidden): `ranked` (best first) split at `CUTOFF` of the top score. Only the `mem search` printer
+    cuts: `rank` stays whole for `related`, `search-eval`, `--deep` and multi-query search."""
+    if not ranked:
+        return [], []
+    floor = ranked[0][1] * CUTOFF
+    kept = [r for r in ranked if r[1] >= floor]
+    return kept, ranked[len(kept) :]
+
+
+def holders(corpus: Corpus, terms: Iterable[str]) -> dict[str, list[note_files.Note]]:
+    """The notes of `corpus` that hold each term in any field (an empty list: no note holds it)."""
+    return {
+        term: [
+            note
+            for note, fields in zip(corpus.notes, corpus.counts, strict=False)
+            if any(term in counts for counts in fields.values())
+        ]
+        for term in terms
+    }
+
+
 def search(
     root: Path, query: str, *, limit: int = 10, **filters: Unpack[NoteFilters]
 ) -> list[tuple[str, float, str]]:
@@ -221,10 +248,15 @@ LINK_SEEDS = LINK_EXTRA = 10
 
 
 def linked_notes(
-    root: Path, corpus: Corpus, ranked: list[tuple[note_files.Note, float]], shown: int
+    root: Path,
+    corpus: Corpus,
+    ranked: list[tuple[note_files.Note, float]],
+    shown: int,
+    exclude: Collection[str] = (),
 ) -> list[tuple[note_files.Note, float]]:
     """Up to `LINK_EXTRA` notes of `corpus` linked to or from the first `LINK_SEEDS` printed results of `ranked` (the full
-    ranking), not among its first `shown`, as (note, own score; 0 when it does not match the query).
+    ranking), not among its first `shown` nor in `exclude` (paths of notes that matched but the cut-off hides), as
+    (note, own score; 0 when it does not match the query).
 
     Order, as measured (tools/README.md): the scores of the seeds a note is linked with, summed, plus its own
     score, ties by path. Links are those `related` reads between typed notes."""
@@ -241,7 +273,7 @@ def linked_notes(
     for note, score in ranked[
         : min(shown, LINK_SEEDS)
     ]:  # seeds are printed results, so "above" holds
-        for rel in graph[note.rel] - printed:
+        for rel in graph[note.rel] - printed - set(exclude):
             support[rel] = support.get(rel, 0.0) + score
     best = sorted(support, key=lambda rel: (-(support[rel] + own.get(rel, 0.0)), rel))[:LINK_EXTRA]
     by_rel = {n.rel: n for n in corpus.notes}

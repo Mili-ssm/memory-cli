@@ -124,7 +124,7 @@ def _history_message(args: argparse.Namespace, hook: bool) -> str | Callable[[in
         return args.message
     now = datetime.datetime.now()
     label = f"session {args.point}" if hook else "manual commit"
-    return lambda n: f"{label} {now:%Y-%m-%d %H:%M}: {n} files"
+    return lambda n: f"{label} {now:%Y-%m-%d %H:%M}: {common.counted(n, 'file')}"
 
 
 def _print_commit_notes(held: list[str], pushed: list[str], failed: bool) -> None:

@@ -12,7 +12,7 @@ import pytest
 from support.paths import ENGINE
 from support.paths import PACKAGE as PACKAGE_DIR
 
-PACKAGE = "synthesize"
+SYNTHESIZE = "synthesize"
 
 
 ROOT = "memory_cli"
@@ -77,7 +77,20 @@ def test_note_module_imports_only_core_yaml_load():
     code = (
         "import sys; before = set(sys.modules); from memory_cli.notes import note; "
         f"engine = {sorted(f'memory_cli.{m}' for m in MODULES)!r}; "
-        "loaded = (set(sys.modules) - before) & set(engine) - {'memory_cli.notes', 'memory_cli.notes.note', 'memory_cli.core', 'memory_cli.core.yaml_load'}; assert not loaded, loaded"
+        "loaded = (set(sys.modules) - before) & set(engine) - {'memory_cli.notes', 'memory_cli.notes.note', 'memory_cli.core', 'memory_cli.core.yaml_load', 'memory_cli.core.frontmatter'}; assert not loaded, loaded"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.slow
+def test_frontmatter_module_imports_only_the_standard_library():
+    code = (
+        "import sys; before = set(sys.modules); from memory_cli.core import frontmatter; "
+        "loaded = {m for m in set(sys.modules) - before if m.startswith('memory_cli')}; "
+        "assert loaded <= {'memory_cli', 'memory_cli.core', 'memory_cli.core.frontmatter'}, loaded"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
@@ -222,7 +235,7 @@ def test_memory_and_note_modules_never_import_synthesize():
             for dep in graph[todo.pop()] - seen:
                 seen.add(dep)
                 todo.append(dep)
-        if hit := sorted(m for m in seen if m.split(".")[0] == PACKAGE):
+        if hit := sorted(m for m in seen if m.split(".")[0] == SYNTHESIZE):
             reached[store] = hit
     assert not reached, f"store modules reaching the synthesize package: {reached}"
 
@@ -233,8 +246,6 @@ def test_memory_and_note_modules_never_import_synthesize():
 FROZEN_EDGES = {
     ("corroborate", "capture"),
     ("corroborate", "digest"),
-    ("corroborate", "synthesize"),
-    ("research", "synthesize"),
 }
 PLANNED_PACKAGES = {
     "corroborate", "research", "capture", "settle", "digest", "session", "core", "memories", "syntheses", "notes", "synthesize", "entry", "commands", "integrate",
@@ -372,8 +383,11 @@ def test_package_docstring_maps_every_module():
         doc = ast.get_docstring(ast.parse(init.read_text(encoding="utf-8"))) or ""
         listed = set(re.findall(r"^`(\w+)`: \S", doc, re.MULTILINE))
         files = {p.stem for p in init.parent.glob("*.py")} - {"__init__"}
+        subpackages = {p.parent.name for p in init.parent.glob("*/__init__.py")}  # listed or not
         problems += [f"{package}: no entry for {name}" for name in sorted(files - listed)]
-        problems += [f"{package}: entry for missing {name}" for name in sorted(listed - files)]
+        problems += [
+            f"{package}: entry for missing {name}" for name in sorted(listed - files - subpackages)
+        ]
     assert not problems, problems
 
 
@@ -428,7 +442,13 @@ def test_the_data_folder_rule_is_written_only_in_core_config():
 
 def test_commands_memory_does_not_import_commands_admin():
     """The automatic link of a first write comes from `commands.projects`; `admin` is the store's own commands."""
-    deps = _imported_engine_modules(_trees()["commands.memory"], "commands.memory")
+    deps = set().union(
+        *(
+            _imported_engine_modules(tree, name)
+            for name, tree in _trees().items()
+            if name.startswith("commands.memory.")
+        )
+    )
     assert "commands.admin" not in deps
     assert "commands.projects" in deps
 
