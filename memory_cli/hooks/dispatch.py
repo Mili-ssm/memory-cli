@@ -36,6 +36,20 @@ def _host(argv: Sequence[str]) -> str | None:
     return "codex" if os.environ.get(HOST_ENV) == "codex" else "claude"
 
 
+def _emit(text: str) -> None:
+    """Write `text` as UTF-8 bytes with no newline translation (a Windows console encoding or text mode would change
+    the bytes the bash hooks print); `surrogateescape` returns bytes a handler read undecodable unchanged. A stream
+    without a byte buffer (a test double) gets the text."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return
+    sys.stdout.flush()
+    buffer.write(text.encode("utf-8", errors="surrogateescape"))
+    buffer.flush()
+
+
 def _hook(
     event: str, host: str, handler: registry.Handler, stdin_fd: int | None, deadline: float | None
 ) -> int:
@@ -61,8 +75,7 @@ def _hook(
         code = handler(hook)
     if code:
         return _fail(f"{event}: handler exited {code}")
-    sys.stdout.write(printed.getvalue())
-    sys.stdout.flush()
+    _emit(printed.getvalue())
     return 0
 
 

@@ -1,5 +1,6 @@
 """`mem hook` in a real process: the deadline on an open stdin, and the fast start (no heavy modules)."""
 
+import os
 import subprocess
 import sys
 import time
@@ -60,3 +61,23 @@ def test_an_open_stdin_does_not_block_a_hook(tmp_path):
     assert proc.returncode == 0, err
     assert out == "''\n"
     assert time.monotonic() - started < 10
+
+
+def test_hook_output_is_utf8_bytes_without_newline_translation_whatever_the_console_encoding():
+    """Non-ASCII text and an undecodable byte come out unchanged and newlines are not translated (byte identity)."""
+    code = (
+        "import sys; from memory_cli.hooks import dispatch, registry; "
+        "registry.HANDLERS['probe'] = lambda hook: print('caf\\u00e9\\n\\udcff end', end='') or 0; "
+        "sys.exit(dispatch.run(['probe'], deadline=0.3))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ENGINE,
+        input=b"{}",
+        capture_output=True,
+        check=False,
+        timeout=30,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "café\n".encode() + b"\xff end"

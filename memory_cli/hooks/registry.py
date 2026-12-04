@@ -18,8 +18,8 @@ HANDLERS: dict[str, Handler] = {
     "subagent-start": subagent_start.handle,
 }
 # Events whose handler also takes stdin that is not JSON (`payload` is None, `raw` holds the text): the plugin's bash
-# hook for the event answers such input, so the dispatcher must not reject it first.
-RAW_INPUT = {"subagent-start"}
+# hook for the event answers such input (offload-policy never reads it), so the dispatcher must not reject it first.
+RAW_INPUT = {"offload-policy", "subagent-start"}
 
 
 def events() -> list[str]:

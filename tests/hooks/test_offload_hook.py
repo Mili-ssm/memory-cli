@@ -2,9 +2,11 @@
 `plugins/memory/tests/hooks/golden/golden_cases.py` (each test is named after the plugin test it mirrors)."""
 
 import os
+import shutil
 
 import pytest
 from memory_cli.hooks import dispatch
+from support.paths import ENGINE
 
 HEADING = "### Offload policy: memory plugin (main conversation only)"
 POLICY = "table row\nmemory:memory-curator, in the background, without asking first\n"
@@ -13,6 +15,7 @@ CODEX_POLICY = (
     "If it is unavailable, do that work inline with mem.\n"
 )
 OPTION = "CLAUDE_PLUGIN_OPTION_OFFLOAD_TABLE"
+REAL_POLICY = ENGINE.parent.parent / "plugins" / "memory" / "user-config" / "offload-policy.md"
 
 
 @pytest.fixture
@@ -188,3 +191,41 @@ def test_codex_policy_missing_role_fallback(run):
 def test_codex_ignores_the_claude_only_switches(run):
     """`offload-codex-*`: the eval marker and the Claude file play no part on Codex."""
     assert run("codex", CLAUDE_CODE_EVAL_CONFINED="1", **{OPTION: "true"}) == CODEX_POLICY
+
+
+def test_input_that_is_not_json_still_prints_the_table(plugin, tmp_path, capsys):
+    """The bash hook never reads standard input."""
+    stdin = tmp_path / "stdin"
+    stdin.write_text("not json", encoding="utf-8", newline="\n")
+    fd = os.open(stdin, os.O_RDONLY)
+    try:
+        assert dispatch.run(["offload-policy"], stdin_fd=fd, deadline=2) == 0
+    finally:
+        os.close(fd)
+    out = capsys.readouterr()
+    assert out.out == POLICY and not out.err
+
+
+def test_policy_bytes_that_are_not_utf8_pass_through_unchanged(plugin, tmp_path, capfdbinary):
+    (plugin / "user-config" / "offload-policy.md").write_bytes(b"row \xff \xc3\xa9\r\n")
+    stdin = tmp_path / "stdin"
+    stdin.write_text("{}", encoding="utf-8", newline="\n")
+    fd = os.open(stdin, os.O_RDONLY)
+    try:
+        assert dispatch.run(["offload-policy"], stdin_fd=fd, deadline=2) == 0
+    finally:
+        os.close(fd)
+    assert capfdbinary.readouterr().out == b"row \xff \xc3\xa9\r\n"
+
+
+@pytest.mark.skipif(
+    not REAL_POLICY.is_file(), reason="the plugin sources are not beside this package"
+)
+def test_codex_rewrite_of_the_real_policy(run, plugin):
+    shutil.copy(REAL_POLICY, plugin / "user-config" / "offload-policy.md")
+    output = run("codex", **{OPTION: "true"})
+    assert output.count(HEADING) == 1
+    assert "`memory-researcher`" in output
+    assert "memory:memory-" not in output
+    assert "SendMessage" not in output
+    assert output.endswith(CODEX_POLICY[CODEX_POLICY.index("\nUse a listed") :])

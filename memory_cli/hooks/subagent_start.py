@@ -28,7 +28,7 @@ OWN_AGENTS = (
 _OWN = "|".join(OWN_AGENTS)
 _OWN_TYPE = re.compile(rf"(memory:)?({_OWN})")
 _ANY_OWN = re.compile(_OWN)
-_AGENT_TYPE = re.compile(r'"agent_type"\s*:\s*"([^"]*)"')
+_AGENT_TYPE = re.compile(r'"agent_type"\s*:\s*"([^"]*)"', re.ASCII)
 # The bash heredoc, written as a template: `json.dumps` would not keep its spacing and escapes. `{cmd}` is `mem`, or the plugin launcher path on Codex when `mem` is not a command.
 _TEXT = (
     "memory: a store holds past decisions, constraints and pitfalls the files miss. With a shell, search on an "
@@ -41,9 +41,7 @@ _JSON = '{{"hookSpecificOutput": {{"hookEventName": "SubagentStart", "additional
 
 
 def _agent_type(hook: HookInput) -> str | None:
-    """The `agent_type` field: from the parsed JSON, else (non-JSON input, other shapes) the first such field in the text."""
-    if hook.payload is not None and isinstance(value := hook.payload.get("agent_type"), str):
-        return value
+    """The first `"agent_type": "..."` in the raw text, wherever it is nested: what the bash hook matches."""
     match = _AGENT_TYPE.search(hook.raw)
     return match.group(1) if match else None
 

@@ -35,7 +35,7 @@ CODEX_TAIL = (
 
 def _read(path: Path) -> str | None:
     try:
-        with path.open(encoding="utf-8", errors="replace", newline="\n") as handle:
+        with path.open(encoding="utf-8", errors="surrogateescape", newline="\n") as handle:
             return handle.read()
     except OSError:
         return None

@@ -75,6 +75,11 @@ def test_subagent_start_claude_output_is_byte_identical_to_the_original(run):
         ("not json", False),
         ('not json "agent_type": "memory-curator"', True),
         ('not json "agent_type": "Explore" memory-curator', False),
+        (
+            '{"tool_input": {"agent_type": "memory-curator"}, "agent_type": "Explore"}',
+            True,
+        ),  # the first match wins
+        ('{"tool_input": {"agent_type": "Explore"}, "agent_type": "memory-curator"}', False),
     ],
 )
 def test_the_hook_skips_the_plugins_own_subagents_by_agent_type(run, payload, silent):
@@ -108,7 +113,7 @@ def test_subagent_start_names_the_plugin_launcher_for_codex_without_mem(run, tmp
     assert f"{launcher} search" in text and f"{launcher} show" in text
     assert "Never run mem remember" not in text
     escaped = launcher.replace("\\", "\\\\").replace('"', '\\"')
-    assert escaped.replace('"', '\\"') in out or escaped in out  # the raw output is JSON-escaped
+    assert f"{escaped} search " in out  # the raw output is JSON-escaped once
     assert "mem search" in run("", MEM_PLUGIN_ROOT=str(odd))  # Claude: the plain text
 
 
