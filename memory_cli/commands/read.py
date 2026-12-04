@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
 from memory_cli.core import resources
-from memory_cli.memories import move, records, stages, visible
+from memory_cli.memories import matching, move, records, stages, visible
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
 from memory_cli.notes import index as index_files
@@ -400,6 +400,31 @@ def _scopes(root: Path, paths: list[str]) -> list[str]:
 
 def _in_scopes(rel: str, scopes: list[str]) -> bool:
     return not scopes or any(s in {".", rel} or rel.startswith(s + "/") for s in scopes)
+
+
+def _cutoff_notices(
+    corpus: note_search.Corpus,
+    query: str,
+    hidden: list[tuple[note_files.Note, float]],
+    names: dict[str, str],
+) -> None:
+    """On stderr, beside the paging footer: the query terms no note holds, and what the cut-off hides (how many,
+    the notes that are the only ones holding a term, and the flag that shows them). Stop words are left out."""
+    terms = [t for t in dict.fromkeys(records.tokenize(query)) if t not in matching.STOPWORDS]
+    held = note_search.holders(corpus, terms)
+    missing = [t for t, notes in held.items() if not notes]
+    if missing and len(missing) < len(terms):  # no term held: `no matches` says it
+        print(f"-- no note holds: {', '.join(missing)} --", file=sys.stderr)
+    if not hidden:
+        return
+    noun = "note" if len(hidden) == 1 else "notes"
+    parts = [f"{len(hidden)} lower-scoring {noun} hidden"]
+    hidden_rels = {n.rel for n, _ in hidden}
+    for term, notes in held.items():
+        if len(notes) == 1 and notes[0].rel in hidden_rels:
+            parts.append(f'only note with "{term}": {names.get(notes[0].rel, notes[0].rel)}')
+    parts.append("show: --all-notes")
+    print(f"-- {'; '.join(parts)} --", file=sys.stderr)
 
 
 def _page_footer(offset: int, shown: int, total: int) -> None:
@@ -946,10 +971,12 @@ def _search_rank(
     note_search.Corpus | None,
     list[list[tuple[note_files.Note, float]]],
     list[list[tuple[note_files.Note, float]]],
+    list[list[tuple[note_files.Note, float]]],
 ]:
-    """The corpus, and per query its ranked notes and the notes linked to them (none without notes)."""
+    """The corpus, and per query its ranked notes above the cut-off (all with `--all-notes`), the notes linked to
+    them (none without notes) and the notes the cut-off hides."""
     if args.scope == "memories":
-        return None, [[] for _ in queries], [[] for _ in queries]
+        return None, [[] for _ in queries], [[] for _ in queries], [[] for _ in queries]
     corpus = note_search.build_corpus(
         args.root,
         type=args.type or default_type,
@@ -961,11 +988,26 @@ def _search_rank(
         superseded=args.superseded,
     )
     ranks = [note_search.rank(corpus, q, limit=len(corpus.notes)) for q in queries]
+    hiddens: list[list[tuple[note_files.Note, float]]] = [[] for _ in queries]
+    if not args.all_notes:
+        cut = [note_search.split_by_cutoff(r) for r in ranks]
+        ranks, hiddens = [kept for kept, _ in cut], [hidden for _, hidden in cut]
     linkeds = [
         note_search.linked_notes(args.root, corpus, r, args.limit) if args.links else []
         for r in ranks
     ]
-    return corpus, ranks, linkeds
+    return corpus, ranks, linkeds, hiddens
+
+
+def add_search_arguments(parser: argparse.ArgumentParser) -> None:
+    """The flags of `mem search` besides its query, paging and note filters."""
+    parser.add_argument(
+        "--all-notes",
+        action="store_true",
+        help="also list notes scoring under half the top note's score (hidden by default; "
+        "a line after the results says how many)",
+    )
+    add_project_arguments(parser)
 
 
 def add_project_arguments(parser: argparse.ArgumentParser) -> None:
@@ -1255,14 +1297,16 @@ def cmd_search(args: argparse.Namespace) -> int:
     filters = _search_filters(args)
     default_type = None if args.deep or args.type else "knowledge"
     try:
-        corpus, ranks, linkeds = _search_rank(args, queries, default_type)
+        corpus, ranks, linkeds, hiddens = _search_rank(args, queries, default_type)
     except (note_files.FrontmatterError, OSError) as exc:
         print(f"mem: cannot search: {exc}", file=sys.stderr)
         return 1
     ctx = _search_context(args, corpus, filters, others, default_type)
     more = False
-    for query, ranked, linked in zip(queries, ranks, linkeds, strict=False):
+    for query, ranked, linked, hidden in zip(queries, ranks, linkeds, hiddens, strict=False):
         more = _search_one(ctx, query, ranked, linked, more)
+        if corpus is not None and records.tokenize(query):
+            _cutoff_notices(corpus, query, hidden, ctx.names)
     if more:
         print("mem: more in sources and syntheses: repeat with --deep.", file=sys.stderr)
     return 0

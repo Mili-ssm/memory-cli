@@ -314,7 +314,7 @@ def mem_text(store: Path, *args: str) -> str:
 
 def search_block(store: Path, query: str, shown: set[str]) -> str:
     """`mem search` for one query (one argument, no shell) and `mem show` for its first knowledge results."""
-    found = mem_text(store, "search", "--limit", str(SEARCH_LIMIT), "--", query)
+    found = mem_text(store, "search", "--all-notes", "--limit", str(SEARCH_LIMIT), "--", query)
     block = [f"## search: {query}", found[:RESULT_CHARS] or "(no results)"]
     for handle in RESULT_LINE.findall(found):
         if len(shown) >= SHOWN:

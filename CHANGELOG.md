@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `mem search` no longer lists unrelated notes under the relevant ones: it hides notes scoring under half the top note's score (a query with three strong matches printed medicine and economics notes after them). A line on stderr says how many it hid and names a note that is the only one holding a query term; `--all-notes` lists them all. Another line names query terms no note holds. The `-- 1-10 of N` footer counts only the notes above the cut-off. `mem-research` keeps the uncut list. Ranking in `related`, `--deep` and multi-query search is unchanged.
+
 ### Fixed
 
 - Parallel `mem confirm`, `mem remember` and other commands that rewrite a memory no longer lose updates (20 parallel confirms left `observed: 16`): they take a write lock in the state folder for the load, apply and write only (never across linking, the history commit or a push) and wait up to 2 s; a busy lock exits with code 6 and a message, nothing written (see README, Commands). `mem settle due`, `log`, `pending` and `ack` take no write lock. The two-way sync merge takes it around each write of memory files, so a merge and a confirm do not lose each other's update. The engine's background passes retry a child that exits 6 twice, and report a final 6 as a failure of the pass instead of a refusal.

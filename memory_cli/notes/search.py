@@ -207,6 +207,33 @@ def rank(corpus: Corpus, query: str, *, limit: int = 10) -> list[tuple[note_file
     return scored[:limit]
 
 
+CUTOFF = 0.5  # `mem search` hides notes scoring under this share of the top note's score
+
+
+def split_by_cutoff(
+    ranked: list[tuple[note_files.Note, float]],
+) -> tuple[list[tuple[note_files.Note, float]], list[tuple[note_files.Note, float]]]:
+    """(kept, hidden): `ranked` (best first) split at `CUTOFF` of the top score. Only the `mem search` printer
+    cuts: `rank` stays whole for `related`, `search-eval`, `--deep` and multi-query search."""
+    if not ranked:
+        return [], []
+    floor = ranked[0][1] * CUTOFF
+    kept = [r for r in ranked if r[1] >= floor]
+    return kept, ranked[len(kept) :]
+
+
+def holders(corpus: Corpus, terms: Iterable[str]) -> dict[str, list[note_files.Note]]:
+    """The notes of `corpus` that hold each term in any field (an empty list: no note holds it)."""
+    return {
+        term: [
+            note
+            for note, fields in zip(corpus.notes, corpus.counts, strict=False)
+            if any(term in counts for counts in fields.values())
+        ]
+        for term in terms
+    }
+
+
 def search(
     root: Path, query: str, *, limit: int = 10, **filters: Unpack[NoteFilters]
 ) -> list[tuple[str, float, str]]:

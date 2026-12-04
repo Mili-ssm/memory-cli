@@ -164,7 +164,7 @@ def _parser_add_search(sub: Any) -> None:
         action="store_true",
         help="also match refuted, superseded, cold and forgotten memories",
     )
-    read.add_project_arguments(search_parser)
+    read.add_search_arguments(search_parser)
     search_parser.set_defaults(func=read.cmd_search)
     for filtered in (find_parser, search_parser):
         filtered.add_argument("--type", choices=INDEX_FOLDERS)
