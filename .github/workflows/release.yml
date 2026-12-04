@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
@@ -99,6 +99,7 @@ jobs:
           name: dist
           path: dist
       - name: Install, use, reinstall and uninstall as a user would
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -145,6 +146,62 @@ jobs:
           echo "uv refusal message:"; cat refusal.txt
           grep -q "already exists" refusal.txt  # refused because of the launcher, not for another reason
           grep -q "agent-memory launcher" "$bin_dir/mem"
+
+      # The same steps for Windows in PowerShell: the bash script above relies on HOME, /usr/bin, a login shell and
+      # an executable bit, none of which a Windows user has. The launcher is `mem.exe`; data defaults to
+      # `%LOCALAPPDATA%\agent-memory`, so the sandbox moves USERPROFILE and LOCALAPPDATA.
+      - name: Install, use, reinstall and uninstall as a user would (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Native {
+            param([string]$Exe)
+            & $Exe @args
+            if ($LASTEXITCODE -ne 0) { throw "$Exe $args exited with $LASTEXITCODE" }
+          }
+          $wheel = (Get-ChildItem "$PWD\dist\memory_cli-*.whl").FullName
+          $uv = (Get-Command uv).Source
+          $env:UV_CACHE_DIR = (& $uv cache dir)
+          $env:UV_PYTHON_INSTALL_DIR = (& $uv python dir)
+          $sandbox = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "rehearsal-$PID")).FullName
+          $env:USERPROFILE = "$sandbox\home"
+          $env:LOCALAPPDATA = "$sandbox\local"
+          $env:UV_TOOL_DIR = "$sandbox\uv-tools"
+          $env:UV_TOOL_BIN_DIR = "$sandbox\bin"
+          New-Item -ItemType Directory -Force $env:USERPROFILE, $env:LOCALAPPDATA, $env:UV_TOOL_BIN_DIR | Out-Null
+          Remove-Item Env:MEM_MEMORIES, Env:MEM_PROJECT -ErrorAction SilentlyContinue
+
+          Invoke-Native $uv tool install $wheel
+          $bin = (& $uv tool dir --bin)
+          if ($bin -ne $env:UV_TOOL_BIN_DIR) { throw "tool bin dir is $bin" }
+
+          # A new terminal: only the bin folder from `uv tool dir --bin` is added to PATH.
+          $env:PATH = "$bin;$env:PATH"
+          $store = "$sandbox\store"
+          Get-Command mem | Out-Null
+          Invoke-Native mem init $store
+          $env:MEM_MEMORIES = "$store\memories"
+          Invoke-Native mem remember --global --kind decision --claim "Rehearsal notes survive an uninstall."
+          Invoke-Native mem --root $store search survive | Tee-Object search.out
+          if (-not (Select-String -Path search.out -Pattern "m:rehearsal-notes-survive-an-uninstall" -Quiet)) { throw "search found no note" }
+          Remove-Item Env:MEM_MEMORIES
+
+          # Stands in for an upgrade until a previous release exists: reinstall over the installed tool.
+          Invoke-Native $uv tool install --reinstall $wheel
+          Invoke-Native mem --help | Out-Null
+
+          Invoke-Native $uv tool uninstall memory-cli
+          if (Test-Path "$bin\mem.exe") { throw "mem.exe survived the uninstall" }
+          if (-not (Get-ChildItem $store -Recurse -Filter *.md | Select-String -Pattern "Rehearsal notes survive" -Quiet)) { throw "notes were lost" }
+
+          # The collision `mem install-command` can leave: a plugin launcher owns the name, so uv must refuse.
+          Set-Content "$bin\mem.exe" "agent-memory launcher (mem install-command)"
+          & $uv tool install $wheel 2> refusal.txt
+          if ($LASTEXITCODE -eq 0) { throw "uv tool install overwrote a foreign launcher without --force" }
+          Write-Host "uv refusal message:"; Get-Content refusal.txt
+          if (-not (Select-String -Path refusal.txt -Pattern "already exists" -Quiet)) { throw "refused for another reason" }
+          if (-not (Select-String -Path "$bin\mem.exe" -Pattern "agent-memory launcher" -Quiet)) { throw "launcher was replaced" }
 
   publish-testpypi:
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'

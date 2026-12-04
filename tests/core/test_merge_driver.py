@@ -12,7 +12,7 @@ from memory_cli.commands import admin
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from support.executables import write_fake, write_wrapper
-from support.isolation import os_gate
+from support.isolation import child_basics
 from support.store import put
 
 REAL_RUN = subprocess.run
@@ -139,7 +139,7 @@ def test_merge_file_command_needs_no_store_and_treats_an_empty_base_as_none(tmp_
     put(tmp_path, "t", "Same claim", observed=2)
     ours.write_text((tmp_path / "o.md").read_text(encoding="utf-8"), encoding="utf-8")
     theirs.write_text((tmp_path / "t.md").read_text(encoding="utf-8"), encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")} | os_gate()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")} | child_basics()
     env["MEM_SANDBOX"] = "1"
     done = REAL_RUN(
         [
@@ -164,7 +164,7 @@ def test_merge_file_command_needs_no_store_and_treats_an_empty_base_as_none(tmp_
 
 
 def _run_driver(tmp_path, base, ours, theirs):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")} | os_gate()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")} | child_basics()
     env["MEM_SANDBOX"] = "1"
     return REAL_RUN(
         [sys.executable, "-I", "-m", "memory_cli.mem", "history", "merge-file", base, ours, theirs],

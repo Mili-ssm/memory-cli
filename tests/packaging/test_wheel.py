@@ -14,7 +14,7 @@ import pytest
 from support import installed_jobs
 from support.capture import SPEC, lines_for
 from support.executables import write_fake
-from support.isolation import os_gate
+from support.isolation import child_basics
 from support.paths import ENGINE
 
 pytestmark = [
@@ -86,7 +86,7 @@ def _scripts(venv: Path) -> Path:
 def clean(tmp_path) -> dict[str, str]:
     """Environment of a user outside the checkout: no `MEM_*`, no inherited `XDG_*`, everything under `tmp_path`."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MEM_", "XDG_", "PYTHON"))}
-    env |= os_gate()
+    env |= child_basics()
     home = tmp_path / "home"
     home.mkdir()
     env |= {

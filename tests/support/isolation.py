@@ -13,15 +13,14 @@ if TYPE_CHECKING:
     import pytest
 
 
-# `MEM_UNSUPPORTED_OS_OK` lets the engine start on native Windows while the port is unfinished
-# (`memory_cli/__init__.py`). `SYSTEMROOT` is what Python needs there to load its socket module (WinError 10106
-# otherwise) and `USERPROFILE` is where `Path.home()` looks (the autouse fixture points it at the test home).
-_CHILD_BASICS = ("MEM_UNSUPPORTED_OS_OK", "SYSTEMROOT", "USERPROFILE")
+# `SYSTEMROOT` is what Python needs on Windows to load its socket module (WinError 10106 otherwise) and
+# `USERPROFILE` is where `Path.home()` looks (the autouse fixture points it at the test home).
+_CHILD_BASICS = ("SYSTEMROOT", "USERPROFILE")
 
 
-def os_gate() -> dict[str, str]:
-    """The variables a child needs when a test builds its environment from scratch: the import gate, and on
-    Windows the system and home variables Python itself requires. Nothing else leaks in."""
+def child_basics() -> dict[str, str]:
+    """The variables a child needs when a test builds its environment from scratch: on Windows the system and
+    home variables Python itself requires (empty elsewhere). Nothing else leaks in."""
     return {k: v for k, v in os.environ.items() if k in _CHILD_BASICS}
 
 

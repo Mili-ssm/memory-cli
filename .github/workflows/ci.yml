@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"  # nightly: the Windows legs for the other supported Pythons
 
 permissions:
   contents: read
@@ -38,14 +40,11 @@ jobs:
       - run: uv sync --group dev --python ${{ matrix.python }}
       - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
 
-  # Native Windows port, stage 0 (ADR 0059 in Agent-Skills): a non-blocking probe whose log is the port's work list.
-  # Becomes a required leg when the port lands; until then a red probe never fails the run.
-  windows-probe:
+  # Native Windows (ADR 0059 in Agent-Skills): one Python is required on every pull request, the others run nightly.
+  test-windows:
+    name: test (windows-latest, py3.12)
     runs-on: windows-latest
     timeout-minutes: 30
-    continue-on-error: true
-    env:
-      MEM_UNSUPPORTED_OS_OK: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
@@ -53,15 +52,25 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --group dev --python 3.12
-      - name: mem --help
-        run: uv run mem --help
-        continue-on-error: true
-      - name: windows probe
-        shell: bash
-        run: uv run python .github/scripts/windows_probe.py | tee -a "$GITHUB_STEP_SUMMARY"
-        continue-on-error: true
-      - name: suite
-        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider -rfE --continue-on-collection-errors
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+
+  test-windows-nightly:
+    name: test nightly (windows-latest, py${{ matrix.python }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --group dev --python ${{ matrix.python }}
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
 
   lint:
     runs-on: ubuntu-latest
@@ -84,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0

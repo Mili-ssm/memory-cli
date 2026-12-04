@@ -16,7 +16,7 @@ Alpha, on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory 
 |---|---|
 | [uv](https://docs.astral.sh/uv/) | installs the commands in an isolated environment |
 | Python | 3.12 to 3.15 |
-| OS | Linux or macOS (Windows is not supported yet) |
+| OS | Linux, macOS or Windows (native; data lives under `%LOCALAPPDATA%\agent-memory` when `MEM_*` and `XDG_*` are unset) |
 | git | the store keeps its history in git |
 
 ## Install
@@ -380,7 +380,7 @@ The repository carries its own tool configuration (`ruff.toml`, `pyrightconfig.j
 ## Release
 
 Maintainers. The workflow `.github/workflows/release.yml` builds once, tests that wheel on Linux and macOS, rehearses an
-install, and publishes through PyPI Trusted Publishing (environments `pypi` and `testpypi`; no tokens).
+install (also on Windows), and publishes through PyPI Trusted Publishing (environments `pypi` and `testpypi`; no tokens).
 
 1. Rehearse: set `version` in `pyproject.toml` to a pre-release (`X.Y.ZrcN` or `X.Y.Z.devN`; an index accepts a version
    only once), merge to `main`, then run the workflow from `main` with `workflow_dispatch` (`target: testpypi`).

@@ -4,9 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Native Windows support: `mem` and the background commands (`mem-auto`, `mem-settle`, ...) run on Windows with `uv tool install memory-cli`, with the same behavior as on Linux and macOS. Without `MEM_*` or `XDG_*` variables, config, state and the default store live under `%LOCALAPPDATA%\agent-memory`. The suite runs on Windows in CI.
+- Background runs that start Claude Code on Windows: a `claude.cmd` launcher (the npm install) gets the prompt on standard input and refuses arguments that contain `cmd.exe` metacharacters; the native `claude.exe` has no such limit.
+
 ### Changed
 
-- On native Windows every command now stops with one line, "native Windows is not supported yet (a port is in progress); run it under WSL", instead of a traceback about `fcntl`. Linux and macOS are unchanged.
 - Store git calls force `core.autocrlf=false` and `core.eol=lf`, text read from a child process is decoded as UTF-8, and paths on different Windows drives print as absolute paths, so the engine behaves the same on every system. Linux and macOS are unchanged.
 
 ## [0.8.0] - 2026-12-04
