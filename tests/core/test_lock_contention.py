@@ -24,9 +24,10 @@ SECONDS = 120
 HOLD_PROBE_SECONDS = 1.5
 MEM = shlex.join(resources.mem_command())
 
-HOLDER = """import fcntl, os, sys
-fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
-fcntl.flock(fd, fcntl.LOCK_EX)
+HOLDER = """import sys
+from memory_cli.core.platform import locks
+fd = locks.open_lock(sys.argv[1], 0o644)
+locks.try_lock(fd)
 print("held", flush=True)
 sys.stdin.readline()
 """

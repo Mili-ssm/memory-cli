@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import fcntl
 import hashlib
 import json
 import os
@@ -14,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from memory_cli.core import jobs, safe_io
 from memory_cli.core.file_journal import FileJournal
+from memory_cli.core.platform import locks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -211,7 +211,7 @@ def split_status(root: Path) -> tuple[bool, list[str]]:  # ruff: ignore[complex-
         return False, []
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            locks.try_lock(fd, shared=True)
         except BlockingIOError as exc:
             raise BlockingIOError("another file operation or recovery is running") from exc
         if journal.pending():
@@ -227,4 +227,4 @@ def split_status(root: Path) -> tuple[bool, list[str]]:  # ruff: ignore[complex-
                     groups.append(group)
         return False, groups
     finally:
-        os.close(fd)
+        locks.release(fd)

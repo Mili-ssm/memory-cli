@@ -1,4 +1,3 @@
-import fcntl
 import multiprocessing
 import os
 import subprocess
@@ -9,6 +8,7 @@ from pathlib import Path
 import pytest
 from memory_cli import mem
 from memory_cli.core import auto_state, jobs
+from memory_cli.core.platform import locks
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
@@ -136,9 +136,9 @@ def test_a_stale_index_lock_is_removed_and_a_fresh_one_is_not(repo):
 
 
 def test_a_held_lock_is_waited_for(repo, monkeypatch):
-    fd = os.open(repo / ".git" / history_commit.LOCK_NAME, os.O_RDWR | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    threading.Timer(0.5, lambda: os.close(fd)).start()
+    fd = locks.open_lock(repo / ".git" / history_commit.LOCK_NAME)
+    locks.try_lock(fd)
+    threading.Timer(0.5, lambda: locks.release(fd)).start()
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     assert history_commit.commit_if_changed(repo, "mem a")
 

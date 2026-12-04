@@ -13,14 +13,13 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import json
 import logging
-import os
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack
 
 from memory_cli.core import jobs, safe_io
+from memory_cli.core.platform import locks
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.memories import records
@@ -80,18 +79,18 @@ NothingToUndo = NothingToUndoError
 @contextlib.contextmanager
 def locked(folder: Path):
     """Exclusive, non-blocking lock beside the state: two settle commands never change it at once."""
-    fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = locks.open_lock(folder / LOCK_NAME)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locks.try_lock(fd)
     except BlockingIOError:
-        os.close(fd)
+        locks.release(fd)
         raise BusyError(
             "another mem settle command is running: nothing was changed, try again later"
         ) from None
     try:
         yield
     finally:
-        os.close(fd)  # closing releases the flock
+        locks.release(fd)
 
 
 def load_state(folder: Path) -> dict:

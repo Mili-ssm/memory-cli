@@ -143,15 +143,15 @@ def test_a_flock_failure_closes_the_descriptor_and_does_not_run_unlocked(monkeyp
     closed: list[int] = []
     real_close = os.close
 
-    def failing(fd, op):
+    def failing(fd):
         raise OSError("flock failed")
 
     def close(fd):
         closed.append(fd)
         real_close(fd)
 
-    monkeypatch.setattr(write_lock.fcntl, "flock", failing)
-    monkeypatch.setattr(write_lock.os, "close", close)
+    monkeypatch.setattr(write_lock.locks, "try_lock", failing)
+    monkeypatch.setattr(os, "close", close)
     ran: list[int] = []
     with pytest.raises(OSError, match="flock failed"), write_lock.held():
         ran.append(1)
