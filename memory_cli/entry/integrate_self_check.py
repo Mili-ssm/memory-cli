@@ -92,6 +92,7 @@ def _build_store(tmp: Path) -> tuple[Path, dict]:
         cwd=tmp,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     _require(found.returncode == 0, f"mem init failed: {found.stderr.strip()[:200]}")

@@ -2,7 +2,8 @@
 seam decides what runs on POSIX and on Windows (ADR 0059 in Agent-Skills). The same goes for `os.O_NOFOLLOW`,
 `os.O_NONBLOCK` and `os.replace`, which behave differently on Windows; detaching a child, killing a process group
 and `creationflags` live in `core/platform/processes.py` the same way; `os.fchmod`, `os.umask`, `os.getuid` and
-`os.geteuid` live in `core/platform/modes.py`."""
+`os.geteuid` live in `core/platform/modes.py`; `os.path.relpath`, which raises across Windows drives, is
+`files.relpath`."""
 
 import ast
 
@@ -108,3 +109,21 @@ def test_no_engine_module_outside_the_seam_detaches_or_kills_a_process_group_its
         and (hit := _process_uses(ast.parse(path.read_text(encoding="utf-8"))))
     }
     assert not found, f"use core/platform/processes.py instead of {sorted(PROCESS_NAMES)}: {found}"
+
+
+def test_no_engine_module_outside_the_seam_calls_os_path_relpath():
+    found = [
+        path.relative_to(PACKAGE).as_posix()
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and any(
+            isinstance(node, ast.Attribute)
+            and node.attr == "relpath"
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr == "path"
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        )
+    ]
+    assert not found, (
+        f"use core/platform/files.relpath (drive-safe) instead of os.path.relpath: {found}"
+    )

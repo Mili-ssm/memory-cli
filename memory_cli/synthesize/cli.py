@@ -203,7 +203,12 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
     ), lines
     assert (store / "knowledge" / "keep.md").read_text(encoding="utf-8") == "kept\n"
     log = subprocess.run(
-        ["git", "log", "--format=%s"], cwd=store, capture_output=True, text=True, check=False
+        ["git", "log", "--format=%s"],
+        cwd=store,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     ).stdout
     assert "mem-synthesize: after one, two" in log and "mem-synthesize: before" not in log, (
         log
@@ -213,6 +218,7 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
         cwd=store,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     ).stdout
     assert "knowledge/notes/touched.md" in shown.splitlines(), shown  # not held back

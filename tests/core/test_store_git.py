@@ -1012,3 +1012,15 @@ def test_the_recorded_failure_is_capped_and_holds_no_path_or_login(repo):
     stored = (repo / ".git" / history_commit.FAILED_NAME).read_text(encoding="utf-8")
     assert len(stored) <= history_commit.REASON_CAP
     assert "/home" not in stored and "ada@laptop" not in stored and "(redacted)" in stored
+
+
+def test_a_users_autocrlf_cannot_change_the_line_ends_of_a_store_file(repo, tmp_path):
+    """Git for Windows sets `core.autocrlf=true`: a checkout would turn every note into CRLF, which the engine refuses."""
+    (tmp_path / "gitconfig").write_text("[core]\n\tautocrlf = true\n", encoding="utf-8")
+    note = repo / "knowledge" / "lf.md"
+    note.write_bytes(b"one\ntwo\n")
+    assert history_commit.commit_if_changed(repo, "mem test")
+    note.unlink()
+    git_run._git(repo, "checkout", "--", "knowledge/lf.md")
+    assert note.read_bytes() == b"one\ntwo\n"
+    assert "w/lf" in git_run._git(repo, "ls-files", "--eol", "--", "knowledge/lf.md")

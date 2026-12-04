@@ -249,6 +249,7 @@ def _commit_staged(store: Path, message: str | Callable[[int], str]) -> str | No
         ["git", "-C", str(store), *git_run._GIT_FLAGS, "diff", "--cached", "--quiet"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=git_run.TIMEOUT,
         env=git_run._env(),

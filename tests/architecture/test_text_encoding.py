@@ -1,0 +1,43 @@
+"""Text the engine reads from a child process or writes to a log is UTF-8 on every system: the Windows default is
+cp1252, which fails on bytes it cannot map. Ruff's PLW1514 covers `open` and `Path.read_text`; this covers the
+calls it does not see."""
+
+import ast
+
+from support.paths import PACKAGE
+
+SPAWNERS = {"run", "Popen", "check_output", "check_call"}
+
+
+def _missing_encoding(tree: ast.AST) -> list[int]:
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        keywords = {kw.arg for kw in node.keywords}
+        text_child = (
+            node.func.attr in SPAWNERS
+            and "text" in keywords
+            and any(
+                kw.arg == "text" and isinstance(kw.value, ast.Constant) and kw.value.value
+                for kw in node.keywords
+            )
+        )
+        text_fdopen = (
+            node.func.attr == "fdopen"
+            and len(node.args) > 1
+            and isinstance(node.args[1], ast.Constant)
+            and "b" not in str(node.args[1].value)
+        )
+        if (text_child or text_fdopen) and "encoding" not in keywords:
+            lines.append(node.lineno)
+    return lines
+
+
+def test_every_text_child_output_and_text_fdopen_states_utf8():
+    found = {
+        path.relative_to(PACKAGE).as_posix(): hit
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if (hit := _missing_encoding(ast.parse(path.read_text(encoding="utf-8"))))
+    }
+    assert not found, f'add encoding="utf-8": {found}'

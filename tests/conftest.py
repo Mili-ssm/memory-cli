@@ -114,6 +114,18 @@ def hub_root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def lf_fixture_files(monkeypatch):
+    """`Path.write_text` writes LF as is on every system: in text mode Windows writes CRLF, which the engine
+    refuses in a note and a merge reads as a conflict. A test that wants CRLF writes bytes."""
+    write_text = Path.write_text
+
+    def write_lf(self, data, encoding=None, errors=None, newline=None):
+        return write_text(self, data, encoding, errors, "\n" if newline is None else newline)
+
+    monkeypatch.setattr(Path, "write_text", write_lf)
+
+
+@pytest.fixture(autouse=True)
 def isolated_env(monkeypatch, tmp_path):
     drop_inherited_env(monkeypatch)
     monkeypatch.setenv("MEM_DATA", str(tmp_path / "mem-data"))

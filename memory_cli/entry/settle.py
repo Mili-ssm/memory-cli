@@ -181,7 +181,7 @@ class Job:
 
     def log(self, text: str) -> None:
         fd_log = os.open(self.root / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd_log, "a") as f:
+        with os.fdopen(fd_log, "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
 
@@ -513,6 +513,7 @@ def self_check() -> int:
             env=resources.child_env(),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert init.returncode == 0, init.stderr

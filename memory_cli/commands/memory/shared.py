@@ -13,6 +13,7 @@ import yaml
 
 from memory_cli.commands import common
 from memory_cli.core import safe_io
+from memory_cli.core.platform import files
 from memory_cli.memories import model, move, records, visible
 from memory_cli.memories.lifetimes import Lifetimes
 
@@ -162,7 +163,7 @@ def _parent_holders() -> dict[str, tuple[str, str]]:
 
 def _relative_to_here(folder: Path) -> str:
     """The path of a project folder from the working directory: the messages print no home path."""
-    return Path(os.path.relpath(folder, Path.cwd())).as_posix()
+    return Path(files.relpath(folder, Path.cwd())).as_posix()
 
 
 def _child_holders() -> dict[str, str]:

@@ -185,6 +185,7 @@ def _git(tree: Path, *args: str) -> subprocess.CompletedProcess | None:
             cwd=tree,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
             timeout=GIT_TIMEOUT,
             env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},

@@ -399,7 +399,7 @@ def _terms_add(args: argparse.Namespace, path: Path, terms: Sequence[records.Ter
         return 0
     records.ensure_terms_file(os.environ)
     existing = path.read_text(encoding="utf-8")
-    with path.open("a", encoding="utf-8") as f:
+    with path.open("a", encoding="utf-8", newline="\n") as f:
         f.write(("" if not existing or existing.endswith("\n") else "\n") + line + "\n")
     print(f"{_term_class(new)}\t{text}")
     return 0
@@ -412,7 +412,7 @@ def _terms_remove(args: argparse.Namespace, path: Path, _terms: Sequence[records
     if len(kept) == len(lines):
         print(f"mem: no term {text!r} in the list.", file=sys.stderr)
         return 2
-    path.write_text("".join(ln + "\n" for ln in kept), encoding="utf-8")
+    path.write_text("".join(ln + "\n" for ln in kept), encoding="utf-8", newline="\n")
     print(f"removed {len(lines) - len(kept)}")
     return 0
 

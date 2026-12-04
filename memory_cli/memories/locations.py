@@ -32,6 +32,7 @@ def _git_common_dir(cwd: Path) -> Path | None:
             ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
     except (OSError, ValueError):
@@ -48,6 +49,7 @@ def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
             ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout,
             check=False,
         )
@@ -71,6 +73,7 @@ def _toplevel(cwd: Path, timeout: float | None = None) -> Path | None:
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout,
             check=False,
         )
@@ -353,6 +356,7 @@ def _git_urls(project: Path, env: Mapping[str, str]) -> list[str] | None:
             ["git", "-C", str(project), "config", "--get-regexp", r"^remote\..*\.url$"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=GIT_TIMEOUT,
             check=False,
             env=git_env,
@@ -632,6 +636,7 @@ def _is_submodule(project: Path, env: Mapping[str, str]) -> bool:
             ["git", "-C", str(project), "rev-parse", "--show-superproject-working-tree"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=GIT_TIMEOUT,
             check=False,
             env=git_env,

@@ -120,3 +120,15 @@ def test_replace_gives_up_after_the_bound_and_posix_never_retries(monkeypatch):
     with pytest.raises(PermissionError):
         files.replace("a", "b")
     assert calls == [1]
+
+
+def test_relpath_is_relative_on_one_drive(tmp_path):
+    assert files.relpath(tmp_path / "a" / "b", tmp_path) == os.path.join("a", "b")
+
+
+def test_relpath_gives_the_absolute_path_when_the_drives_differ(tmp_path, monkeypatch):
+    def across_drives(path, start):
+        raise ValueError("path is on mount 'C:', start on mount 'D:'")
+
+    monkeypatch.setattr(files.os.path, "relpath", across_drives)
+    assert files.relpath(tmp_path / "x", "elsewhere") == os.path.abspath(tmp_path / "x")

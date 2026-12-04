@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from memory_cli.core import safe_io
-from memory_cli.core.platform import modes
+from memory_cli.core.platform import files, modes
 from memory_cli.memories import journal, locations, project_links
 from memory_cli.memories.children import find_children
 from memory_cli.memories.model import MAX_FILE_BYTES, PROJECT_DIR
@@ -34,7 +34,7 @@ PARENT = "parent"
 
 def relative_path(of: Path, start: Path) -> str:
     """The path of project `of` from project `start`, in POSIX form: what the frontmatter and messages carry."""
-    return PurePosixPath(Path(os.path.relpath(of, start)).as_posix()).as_posix()
+    return PurePosixPath(Path(files.relpath(of, start)).as_posix()).as_posix()
 
 
 def reference(root_of_target: Path, root_of_file: Path, handle: str) -> str:

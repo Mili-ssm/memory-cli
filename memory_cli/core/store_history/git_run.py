@@ -20,7 +20,11 @@ _GIT_FLAGS = [
     "commit.gpgsign=false",
     "-c",
     "core.hooksPath=",
-]  # a user's signing or hooks cannot hang a commit
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.eol=lf",
+]  # a user's signing or hooks cannot hang a commit, and git's line-end conversion (Git for Windows sets autocrlf) cannot change a store file
 
 
 _FALLBACK_IDENTITY = {"user.name": "mem", "user.email": "mem@localhost"}
@@ -76,6 +80,7 @@ def _run(store: Path, args: tuple[str, ...], *, text: bool) -> subprocess.Comple
             ["git", "-C", str(store), *_GIT_FLAGS, *args],
             capture_output=True,
             text=text,
+            encoding="utf-8" if text else None,
             check=False,
             timeout=timeout,
             env=_env(),
