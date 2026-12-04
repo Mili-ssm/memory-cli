@@ -511,11 +511,41 @@ def test_codex_env_copies_auth_with_mode_0600_when_symlinks_are_refused(
         raise OSError(1314, "A required privilege is not held by the client")
 
     monkeypatch.setattr(Path, "symlink_to", refuse)
+    monkeypatch.setattr(runner, "_WINDOWS", True)
     env = runner.codex_env(run_dir)
     copy = Path(env["CODEX_HOME"]) / "auth.json"
     assert not copy.is_symlink() and copy.read_text(encoding="utf-8") == OLD_AUTH
     if os.name == "posix":
         assert copy.stat().st_mode & 0o777 == 0o600
+
+
+def test_codex_env_on_posix_fails_when_the_symlink_is_refused_and_copies_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, real, _ = _auth_world(tmp_path, monkeypatch)
+    real.write_text(OLD_AUTH, encoding="utf-8")
+    shutil.rmtree(run_dir / "codex-home")
+
+    def refuse(self: Path, *args: object, **kwargs: object) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    monkeypatch.setattr(runner, "_WINDOWS", False)
+    with pytest.raises(PermissionError):
+        runner.codex_env(run_dir)
+    assert not (run_dir / "codex-home" / "auth.json").exists()
+
+
+def test_drop_codex_home_removes_an_unrefreshed_copy_beside_a_symlinked_real_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, real, fresh = _auth_world(tmp_path, monkeypatch)
+    target = real.with_name("auth-target.json")
+    real.rename(target)
+    real.symlink_to(target)
+    _replace_auth(fresh, OLD_AUTH)  # the Windows fallback copy, token not refreshed
+    runner.drop_codex_home(run_dir)
+    assert not (run_dir / "codex-home").exists()
 
 
 def test_drop_codex_home_retries_then_logs_instead_of_hiding_a_failure(

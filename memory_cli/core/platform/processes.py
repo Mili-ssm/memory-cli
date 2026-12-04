@@ -5,10 +5,14 @@ Windows: `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` detaches the child from t
 `CREATE_BREAKAWAY_FROM_JOB` takes it out of the host's job object, which would otherwise kill it when the host
 closes the job (stage 0 of ADR 0059, task 0a: without breakaway permission a detached grandchild dies with the
 job). A job that forbids breakaway makes CreateProcess fail with access denied, so `popen_detached` retries once
-without the flag. `kill_tree` runs `taskkill /T /F`, which walks the parent links, and falls back to the process.
+without the flag. `kill_tree` runs `taskkill /T /F`, which walks the parent links, and falls back to the process. It uses
+no job object (simpler): a timed-out child is alive when killed, so the walk reaches its descendants; a grandchild
+whose parent already exited is not reached.
 
-Signals: Windows defines SIGTERM, SIGINT and SIGBREAK (Ctrl+Break and a closing console) but no SIGHUP, so SIGBREAK
-is the stand-in for the hang-up of a closing terminal. `os.kill(os.getpid(), signum)` on Windows ends the process
+Signals: Windows defines SIGTERM, SIGINT and SIGBREAK (delivered on Ctrl+Break; Python does not promise delivery
+when the console closes) but no SIGHUP, so SIGBREAK is the nearest stand-in for the hang-up of a closing terminal.
+An external `TerminateProcess` skips Python handlers and `finally`, so a detached child may outlive its parent
+there. `os.kill(os.getpid(), signum)` on Windows ends the process
 through `TerminateProcess` with `signum` as exit code: the re-raise a handler does is a plain termination there."""
 
 from __future__ import annotations
@@ -52,10 +56,13 @@ def popen_detached(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen[Any]:
     return subprocess.Popen(cmd, **kwargs, **detached_kwargs(breakaway=False))
 
 
-def kill_tree(process: subprocess.Popen[Any]) -> None:
-    """Kill `process` and its descendants; a tree that is already gone is not an error."""
+def kill_tree(process: subprocess.Popen[Any], *, ignore_permission: bool = True) -> None:
+    """Kill `process` and its descendants; a tree that is already gone is not an error. On POSIX a
+    `PermissionError` is ignored too unless `ignore_permission` is False; Windows ignores every `OSError`."""
     if not _WINDOWS:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
+        with contextlib.suppress(
+            ProcessLookupError, *((PermissionError,) if ignore_permission else ())
+        ):
             os.killpg(process.pid, signal.SIGKILL)
         return
     with contextlib.suppress(OSError, subprocess.SubprocessError):

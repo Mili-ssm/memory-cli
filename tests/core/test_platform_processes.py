@@ -62,6 +62,7 @@ def test_popen_detached_does_not_retry_other_errors_or_other_systems(monkeypatch
     assert len(calls) == 1
 
 
+@pytest.mark.skipif(WINDOWS, reason="signal.SIGKILL does not exist on Windows")
 def test_kill_tree_on_posix_kills_the_group_and_ignores_a_gone_one(monkeypatch):
     monkeypatch.setattr(processes, "_WINDOWS", False)
     seen = []
@@ -75,6 +76,20 @@ def test_kill_tree_on_posix_kills_the_group_and_ignores_a_gone_one(monkeypatch):
     monkeypatch.setattr(os, "killpg", gone, raising=False)
     processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
     assert seen == [(42, signal.SIGKILL)]
+
+
+@pytest.mark.skipif(WINDOWS, reason="signal.SIGKILL does not exist on Windows")
+def test_kill_tree_on_posix_ignores_permission_errors_only_when_asked(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", False)
+
+    def denied(pid, sig):
+        raise PermissionError
+
+    monkeypatch.setattr(os, "killpg", denied, raising=False)
+    process = type("P", (), {"pid": 42})()
+    processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(PermissionError):
+        processes.kill_tree(process, ignore_permission=False)  # pyright: ignore[reportArgumentType]
 
 
 def test_kill_tree_on_windows_runs_taskkill_then_kills_the_process_itself(monkeypatch):

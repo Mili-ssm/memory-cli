@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 RUNNERS = ("claude", "codex")
 PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
+_WINDOWS = sys.platform == "win32"
 _REMOVE_TRIES = 5  # tries to remove the run's `codex-home` (Windows keeps a file busy for a moment)
 _REMOVE_DELAY = 0.2  # seconds between two tries
 
@@ -211,13 +212,19 @@ def sync_auth(run_dir: Path) -> bool:
 
 def drop_codex_home(run_dir: Path) -> None:
     """After `sync_auth`: remove the run's `codex-home`, so no copy of a credential outlives the run (run folders
-    are kept until pruned). Kept only when it holds a refreshed token that could not be synced because the real
-    `auth.json` is a symlink: deleting it would lose that token."""
+    are kept until pruned). Kept only when it holds a refreshed token (bytes differ from the real file's) that could
+    not be synced because the real `auth.json` is a symlink: deleting it would lose that token. An unchanged
+    regular file is the Windows fallback copy of `codex_env` and goes."""
     home = run_dir / "codex-home"
     fresh = home / "auth.json"
     real = _real_codex_home() / "auth.json"
     with contextlib.suppress(OSError):
-        if fresh.is_file() and not fresh.is_symlink() and real.is_symlink():
+        if (
+            fresh.is_file()
+            and not fresh.is_symlink()
+            and real.is_symlink()
+            and fresh.read_bytes() != real.read_bytes()
+        ):
             return
     _remove_tree(home)
 
@@ -266,9 +273,10 @@ def codex_env(run_dir: Path) -> dict[str, str]:
     if (real_codex / "auth.json").is_file() and not link.is_symlink():
         try:
             link.symlink_to(real_codex / "auth.json")
-        except (
-            OSError
-        ):  # Windows without the symlink privilege: a private copy, removed by `drop_codex_home`
+        except OSError:
+            if not _WINDOWS:
+                raise
+            # Windows without the symlink privilege: a private copy, removed by `drop_codex_home`
             _copy_private(real_codex / "auth.json", link)
     env["CODEX_HOME"] = str(clean)
     env["HOME"] = str(run_dir / "home")
@@ -311,7 +319,7 @@ def run_codex(
     try:
         stdout, stderr = process.communicate(prompt.encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        processes.kill_tree(process)
+        processes.kill_tree(process, ignore_permission=False)
         for pipe in (process.stdin, process.stdout, process.stderr):
             if pipe is not None:
                 pipe.close()
