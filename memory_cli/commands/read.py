@@ -44,6 +44,7 @@ LIMIT_HELP = (
     f"print at most N notes (default: {NOTE_LIMIT}); with --scope memories, at most N memories "
     f"per scope (default: {MEMORY_CAP} per scope in every scope)"
 )
+_SOLE_HOLDERS = 3  # sole-holder terms a cut-off line names before "+K more"
 _SPARSE_HITS = 3  # fewer hits than this makes a search look for more
 
 
@@ -430,9 +431,14 @@ def _cutoff_notices(
     noun = "note" if len(hidden) == 1 else "notes"
     parts = [f"{len(hidden)} lower-scoring {noun} hidden"]
     hidden_rels = {n.rel for n, _ in hidden}
-    for term, notes in held.items():
-        if len(notes) == 1 and notes[0].rel in hidden_rels:
-            parts.append(f'only note with "{term}": {names.get(notes[0].rel, notes[0].rel)}')
+    sole = [
+        f'only note with "{term}": {names.get(notes[0].rel, notes[0].rel)}'
+        for term, notes in held.items()
+        if len(notes) == 1 and notes[0].rel in hidden_rels
+    ]
+    parts += sole[:_SOLE_HOLDERS]
+    if len(sole) > _SOLE_HOLDERS:
+        parts.append(f"+{len(sole) - _SOLE_HOLDERS} more")
     parts.append("show: --all-notes")
     print(f"-- {'; '.join(parts)} --", file=sys.stderr)
 
@@ -1017,15 +1023,18 @@ def _search_rank(
         superseded=args.superseded,
     )
     ranks = [note_search.rank(corpus, q, limit=len(corpus.notes)) for q in queries]
-    hiddens: list[list[tuple[note_files.Note, float]]] = [[] for _ in queries]
-    if not args.all_notes:
-        cut = [note_search.split_by_cutoff(r) for r in ranks]
-        ranks, hiddens = [kept for kept, _ in cut], [hidden for _, hidden in cut]
+    cut = [
+        ((r, []) if args.all_notes else note_search.split_by_cutoff(r)) for r in ranks
+    ]  # links are scored from the full ranking, but never name a note the cut-off hides
     linkeds = [
-        note_search.linked_notes(args.root, corpus, r, args.limit) if args.links else []
-        for r in ranks
+        note_search.linked_notes(
+            args.root, corpus, r, args.limit, exclude={n.rel for n, _ in hidden}
+        )
+        if args.links
+        else []
+        for r, (_, hidden) in zip(ranks, cut, strict=True)
     ]
-    return corpus, ranks, linkeds, hiddens
+    return corpus, [kept for kept, _ in cut], linkeds, [hidden for _, hidden in cut]
 
 
 def add_search_arguments(parser: argparse.ArgumentParser) -> None:
@@ -1327,12 +1336,14 @@ def _search_print_query(ctx: _SearchContext, query: str, hits: _QueryHits, found
 def _search_one(
     ctx: _SearchContext,
     query: str,
-    ranked: list[tuple[note_files.Note, float]],
+    cut: tuple[list[tuple[note_files.Note, float]], list[tuple[note_files.Note, float]]],
     linked: list[tuple[note_files.Note, float]],
     more: bool,
 ) -> bool:
-    """Run one query; True when a --deep search would show more (`more` carries earlier queries)."""
+    """Run one query; True when a --deep search would show more (`more` carries earlier queries). The sparse check
+    counts the notes that matched before the cut-off. `cut` is (kept, hidden)."""
     args = ctx.args
+    ranked, hidden = cut
     result = ranked[args.offset : args.offset + args.limit]
     if args.also:
         print(f"== {query} ==")
@@ -1342,8 +1353,9 @@ def _search_one(
     )
     hits = _QueryHits(result, linked, printed, sections)
     _search_print_query(ctx, query, hits, bool(printed or from_others))
-    if ctx.default_type and ctx.with_notes and len(result) < _SPARSE_HITS and not more:
-        more = _deeper_hit(ctx, query, len(result))
+    matched = len((ranked + hidden)[args.offset : args.offset + args.limit])
+    if ctx.default_type and ctx.with_notes and matched < _SPARSE_HITS and not more:
+        more = _deeper_hit(ctx, query, matched)
     if not args.also and ctx.with_notes:  # a footer names --offset, which applies to every query
         _page_footer(args.offset, len(result), len(ranked))
     _search_log(ctx, query, hits)
@@ -1371,7 +1383,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     ctx = _search_context(args, corpus, others, default_type, (memory_cap, any(ranks)))
     more = False
     for query, ranked, linked, hidden in zip(queries, ranks, linkeds, hiddens, strict=False):
-        more = _search_one(ctx, query, ranked, linked, more)
+        more = _search_one(ctx, query, (ranked, hidden), linked, more)
         if corpus is not None and records.tokenize(query):
             _cutoff_notices(corpus, query, hidden, ctx.names)
     if more:

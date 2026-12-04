@@ -1,5 +1,6 @@
 """`mem search` hides notes under half the top note's score and says so; `rank` itself stays whole."""
 
+import pytest
 from memory_cli import mem
 from memory_cli.notes import search as note_search
 from support.store import add
@@ -56,7 +57,7 @@ def test_the_paging_footer_counts_only_notes_above_the_cutoff(hub_root, capsys):
     assert f"-- 1-2 of {len(kept)}; next: --offset 2 --" in err
 
 
-def test_a_term_only_a_hidden_note_holds_is_named_with_its_handle(hub_root, capsys):
+def test_a_term_only_a_hidden_note_holds_is_named_with_its_path(hub_root, capsys):
     add(hub_root, "strong", "Zebra stripes", "Zebra stripes " * 10)
     add(hub_root, "other", "Zebra stripes herd", "Zebra stripes herd " * 10)
     add(hub_root, "lone", "Plains animals", "Quagga " + "Filler words about nothing. " * 150)
@@ -67,6 +68,36 @@ def test_a_term_only_a_hidden_note_holds_is_named_with_its_handle(hub_root, caps
     out, err = run(hub_root, capsys, query, "--scope", "notes")
     assert not any(r.endswith("/lone.md") for r in rels(out))
     assert 'only note with "quagga": knowledge/computing/lone.md' in err
+
+
+def test_the_cut_off_names_at_most_three_sole_holders(hub_root, capsys):
+    add(hub_root, "strong", "Zebra stripes", "Zebra stripes " * 10)
+    add(hub_root, "other", "Zebra stripes herd", "Zebra stripes herd " * 10)
+    terms = ["quagga", "okapi", "gnu", "oryx", "eland"]
+    for term in terms:
+        add(
+            hub_root,
+            f"lone-{term}",
+            "Plains animals",
+            f"{term} " + "Filler words about nothing. " * 150,
+        )
+    _, err = run(hub_root, capsys, "zebra stripes " + " ".join(terms), "--scope", "notes")
+    assert err.count("only note with") == 3 and "+2 more" in err
+
+
+@pytest.mark.parametrize("limit", ["10", "1"])
+def test_links_never_name_a_note_the_cut_off_hides(hub_root, capsys, limit):
+    strong_and_weak(hub_root, weak=1)
+    path = "knowledge/computing/strong.md"
+    note = hub_root / path
+    note.write_text(
+        note.read_text(encoding="utf-8") + "\nSee [weak](weak-0.md).\n", encoding="utf-8"
+    )
+    assert scores(hub_root)[-1][0].endswith("/weak-0.md")
+    out, err = run(hub_root, capsys, QUERY, "--scope", "notes", "--links", "--limit", limit)
+    assert not any(r.endswith("/weak-0.md") for r in rels(out))
+    assert "linked to the results above" not in "\n".join(out)
+    assert "1 lower-scoring note hidden" in err
 
 
 def test_a_query_term_no_note_holds_is_named(hub_root, capsys):

@@ -17,7 +17,7 @@ from memory_cli.notes import links as link_rules
 from memory_cli.notes import note as note_files
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
 
 _KEY_VALUE_CELLS = 2  # a two-cell table row: name and value
@@ -248,10 +248,15 @@ LINK_SEEDS = LINK_EXTRA = 10
 
 
 def linked_notes(
-    root: Path, corpus: Corpus, ranked: list[tuple[note_files.Note, float]], shown: int
+    root: Path,
+    corpus: Corpus,
+    ranked: list[tuple[note_files.Note, float]],
+    shown: int,
+    exclude: Collection[str] = (),
 ) -> list[tuple[note_files.Note, float]]:
     """Up to `LINK_EXTRA` notes of `corpus` linked to or from the first `LINK_SEEDS` printed results of `ranked` (the full
-    ranking), not among its first `shown`, as (note, own score; 0 when it does not match the query).
+    ranking), not among its first `shown` nor in `exclude` (paths of notes that matched but the cut-off hides), as
+    (note, own score; 0 when it does not match the query).
 
     Order, as measured (tools/README.md): the scores of the seeds a note is linked with, summed, plus its own
     score, ties by path. Links are those `related` reads between typed notes."""
@@ -268,7 +273,7 @@ def linked_notes(
     for note, score in ranked[
         : min(shown, LINK_SEEDS)
     ]:  # seeds are printed results, so "above" holds
-        for rel in graph[note.rel] - printed:
+        for rel in graph[note.rel] - printed - set(exclude):
             support[rel] = support.get(rel, 0.0) + score
     best = sorted(support, key=lambda rel: (-(support[rel] + own.get(rel, 0.0)), rel))[:LINK_EXTRA]
     by_rel = {n.rel: n for n in corpus.notes}
