@@ -30,8 +30,11 @@ def write_fake(folder: Path, name: str, python_source: str) -> Path:
         sources = folder / ".fake-sources"
         sources.mkdir(exist_ok=True)
         script = sources / f"{name}.py"
-        script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
+        # A generic `#!python` line is what ScriptMaker recognizes as a Python script (it does not match
+        # `python.exe`); `executable` names the interpreter its launcher runs.
+        script.write_text(f"#!python\n{source}", encoding="utf-8")
         maker = ScriptMaker(str(sources), str(folder))  # pyright: ignore[reportPossiblyUnboundVariable]
+        maker.executable = sys.executable
         maker.variants = {""}
         maker.clobber = True
         made = maker.make(str(script))
