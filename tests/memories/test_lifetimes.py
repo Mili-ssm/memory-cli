@@ -3,6 +3,7 @@ import os
 
 import pytest
 from memory_cli.memories import lifetimes, model
+from support.markers import posix_fifo
 
 TODAY = datetime.date(2026, 12, 3)
 
@@ -163,7 +164,20 @@ def test_load_an_unreadable_file_is_a_problem(tmp_path):
     assert result.of("finding") == 90
 
 
-def test_a_settings_path_that_is_not_a_regular_file_is_a_problem_and_is_never_opened(tmp_path):
+def test_a_settings_path_that_is_a_directory_is_a_problem(tmp_path):
+    store = tmp_path / "store"
+    (store / "mem-store.yaml").mkdir(parents=True)
+    folder = tmp_path / "project" / ".memory" / "mem-project.yaml"
+    folder.mkdir(parents=True)
+
+    result = lifetimes.load({}, store, tmp_path / "project" / ".memory", "project")
+
+    assert result.days == dict(lifetimes.BUILTIN)
+    assert len(result.problems) == 2
+
+
+@posix_fifo
+def test_a_settings_path_that_is_a_fifo_is_a_problem_and_is_never_opened(tmp_path):
     store = tmp_path / "store"
     (store / "mem-store.yaml").mkdir(parents=True)
     fifo = tmp_path / "project" / ".memory" / "mem-project.yaml"

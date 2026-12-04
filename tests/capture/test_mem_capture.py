@@ -17,7 +17,8 @@ from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
 from support.executables import write_fake
 from support.launch import dispatch_mem, mem_run, run_entry
-from support.markers import needs_uv
+from support.markers import needs_uv, posix_permissions
+from support.modes import assert_mode
 from support.privileges import running_as_root
 
 CAPTURE = resources.mem_command("mem-capture")
@@ -161,9 +162,9 @@ def test_run_writes_validated_candidates(mem_world):
         and r["extract"]["cut"] is False
         and r["extract"]["lines"]["OWNER"] == OWNER_LINE
     )
-    assert (mem_world.out.stat().st_mode & 0o777) == MODE_FILE
-    assert (mem_world.out.parent.stat().st_mode & 0o777) == MODE_DIR
-    assert (mem_world.out.parent.parent.stat().st_mode & 0o777) == MODE_DIR
+    assert_mode(mem_world.out, MODE_FILE)
+    assert_mode(mem_world.out.parent, MODE_DIR)
+    assert_mode(mem_world.out.parent.parent, MODE_DIR)
 
 
 def test_the_session_gets_no_bash_and_no_hooks(mem_world):
@@ -271,7 +272,8 @@ def test_the_work_folder_is_removed(mem_world):
     )
     assert run(mem_world, "--keep-work").returncode == 0
     kept = Path(mem_world.calls()[1]["cwd"])
-    assert (kept / "candidates.json").is_file() and (kept.stat().st_mode & 0o777) == MODE_DIR
+    assert (kept / "candidates.json").is_file()
+    assert_mode(kept, MODE_DIR)
 
 
 def remember(w, *extra, claim):
@@ -317,9 +319,8 @@ def test_an_existing_regular_out_is_replaced_with_mode_0600(mem_world):
     mem_world.out.write_text("old")
     mem_world.out.chmod(0o644)
     assert run(mem_world).returncode == 0
-    assert (mem_world.out.stat().st_mode & 0o777) == MODE_FILE and result(mem_world)[
-        "transcript"
-    ] == "abc.jsonl"
+    assert_mode(mem_world.out, MODE_FILE)
+    assert result(mem_world)["transcript"] == "abc.jsonl"
 
 
 @pytest.mark.parametrize("claude", ["/nope/claude", "NOT-EXEC"])
@@ -1323,6 +1324,7 @@ def test_a_retired_parent_record_is_not_listed(parented):
 
 
 @pytest.mark.skipif(running_as_root(), reason="root reads any file")
+@posix_permissions
 def test_an_unreadable_parent_record_is_skipped_silently(parented):
     parent_remember(parented, PARENT_OTHER)
     file = next(records.project_dir(parented.parent).glob("*.md"))

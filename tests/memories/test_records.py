@@ -8,6 +8,7 @@ from typing import TypedDict, Unpack
 import pytest
 import yaml
 from memory_cli.memories import records
+from support.isolation import set_home
 
 TODAY = datetime.date(2026, 11, 17)
 RAW_OBSERVED = 3
@@ -144,7 +145,7 @@ def test_project_root_of_a_linked_worktree_is_the_main_one(repo, tmp_path):
 
 def test_project_root_outside_git_is_none(tmp_path):
     assert records.project_root(tmp_path, {}) is None
-    assert records.project_root(tmp_path, {"MEM_PROJECT": "/p"}) == Path("/p")
+    assert records.project_root(tmp_path, {"MEM_PROJECT": "/p"}) == Path("/p").resolve()
     assert records.project_root(tmp_path, {"MEM_PROJECT": ""}) is None
 
 
@@ -360,7 +361,7 @@ def test_project_root_of_a_submodule_is_its_own(tmp_path):
 
 
 def test_project_root_env_wins_over_git(repo):
-    assert records.project_root(repo, {"MEM_PROJECT": "/p"}) == Path("/p")
+    assert records.project_root(repo, {"MEM_PROJECT": "/p"}) == Path("/p").resolve()
 
 
 def test_observe_keeps_unknown_keys(tmp_path):
@@ -567,7 +568,7 @@ def test_ensure_excluded_raises_when_the_line_cannot_be_written(repo):
 
 
 def test_project_root_override_expands_home_and_resolves(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
     assert (
         records.project_root(tmp_path, {"MEM_PROJECT": "~/projX"}) == (tmp_path / "projX").resolve()
     )

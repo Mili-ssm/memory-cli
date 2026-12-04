@@ -14,6 +14,7 @@ from memory_cli.commands import projects
 from memory_cli.core import auto_state, jobs, write_lock
 from memory_cli.memories import locations, project_file, project_links, project_move
 from support.linked import git
+from support.markers import posix_permissions
 
 REMOTE = "github.com/acme/app"
 SECRET = "ghp_s3cr3tt0ken"
@@ -546,6 +547,7 @@ def test_link_merges_the_settings_file_and_says_what_it_kept_added_and_dropped(w
     assert "dropped: only_local" in err
 
 
+@posix_permissions
 def test_link_to_a_read_only_store_is_refused_before_moving_anything(world, capsys):
     world.local("a.md", "a\n")
     (world.store / "projects").mkdir()

@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import os
-import stat
 import subprocess
 from pathlib import Path
 
@@ -50,6 +49,7 @@ from memory_cli.corroborate import run as corroborate_run
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.memories import records
 from support.launch import RUN_STAMP
+from support.modes import assert_mode
 
 __all__ = ["w"]  # re-exported: pytest finds the fixture in this module by its name
 
@@ -1190,7 +1190,7 @@ def test_the_attempts_file_is_private_and_a_failed_write_keeps_the_old_one(w, mo
     answers(w, monkeypatch, checker=False)
     auto(w)
     path = w.cdir / "fill-attempts.json"
-    assert stat.S_IMODE(path.stat().st_mode) == PRIVATE_MODE
+    assert_mode(path, PRIVATE_MODE)
     before = path.read_text()
 
     def broken(*_args):

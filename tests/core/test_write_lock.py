@@ -5,7 +5,7 @@ import multiprocessing
 import os
 import subprocess
 import threading
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 from memory_cli import mem
@@ -13,7 +13,9 @@ from memory_cli.core import write_lock
 from memory_cli.memories import locations, records, write
 
 CLAIM = "Retries need idempotency keys."
-CONTEXT = multiprocessing.get_context("fork")
+# `fork` carries the monkeypatched environment and modules into the child; Windows has only `spawn`, where the child
+# re-imports this module and inherits the environment, which is all these tests rely on.
+CONTEXT: Any = multiprocessing.get_context("fork" if hasattr(os, "fork") else "spawn")
 
 
 @pytest.fixture
@@ -57,6 +59,13 @@ def child(handle: str, i: int, barrier, codes) -> None:
     codes.put(confirm(handle, i))
 
 
+def confirm_into(handle: str, i: int, codes, wait: float) -> None:
+    write_lock.LOCK_WAIT = (
+        wait  # a spawned child re-imports the module and loses the parent's monkeypatch
+    )
+    codes.put(confirm(handle, i))
+
+
 def run_all(targets: list) -> None:
     for p in targets:
         p.start()
@@ -75,13 +84,11 @@ def test_two_confirms_overlapping_between_load_and_write_lose_nothing(handle):
     assert len(m.sources) == 3
 
 
-def test_parallel_confirms_count_every_source(handle, monkeypatch):
+def test_parallel_confirms_count_every_source(handle):
     n = 4
-    monkeypatch.setattr(
-        write_lock, "LOCK_WAIT", 30.0
-    )  # a slow runner queues the processes; none may give up
+    wait = 30.0  # a slow runner queues the processes; none may give up
     codes = CONTEXT.Queue()
-    run_all([CONTEXT.Process(target=lambda i=i: codes.put(confirm(handle, i))) for i in range(n)])
+    run_all([CONTEXT.Process(target=confirm_into, args=(handle, i, codes, wait)) for i in range(n)])
     assert [codes.get(timeout=5) for _ in range(n)] == [0] * n
     m = only()
     assert m.observed == n + 1  # the remember, then one per confirm

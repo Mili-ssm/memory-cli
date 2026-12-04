@@ -15,6 +15,7 @@ from memory_cli.commands import common
 from memory_cli.core import mem_child
 from memory_cli.memories import records
 from memory_cli.research import pipeline as research_pipeline
+from support.isolation import set_home
 
 GLOBAL = records.GLOBAL_DIR
 SHARE = "share/agent-memory/store"  # XDG_DATA_HOME=share
@@ -292,6 +293,7 @@ def world(request, tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    set_home(monkeypatch, env.get("HOME"))  # `~` expands from USERPROFILE on Windows
     # no row depends on the machine: the passwd fallback lands in a folder of the test
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     return case, env, lambda rel: None if rel is None else tmp_path / rel

@@ -29,6 +29,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs
 from support.capture import GOOD, SPEC, entry, hook, lines_for, mem
 from support.markers import needs_uv
+from support.modes import assert_mode
 
 SECOND = {
     **GOOD,
@@ -92,9 +93,8 @@ def test_first_run_writes_and_saves_offset(world):
         and line["trigger"] == "session-end"
     )
     assert line["kept"] == 1 and line["offset"] == LINES and line["cost"] == pytest.approx(0.03)
-    assert (world.cdir.stat().st_mode & 0o777) == PRIVATE_DIR and (
-        (world.cdir / "status.json").stat().st_mode & 0o777
-    ) == PRIVATE_FILE
+    assert_mode(world.cdir, PRIVATE_DIR)
+    assert_mode(world.cdir / "status.json", PRIVATE_FILE)
     assert (Path(status(world)["log"]) / "log.txt").is_file()
 
 
@@ -389,7 +389,7 @@ def test_a_path_stays_out_of_the_log_line(world):
     assert auto(world).returncode == 0
     (line,) = log_lines(world)
     assert line["failed"] and "/" not in line["failed"]
-    assert "/nonexistent/claude" in status(world)["failure"]["reason"]
+    assert str(world.fake) in status(world)["failure"]["reason"]
 
 
 def stale_status(world, age, state="running"):

@@ -433,7 +433,7 @@ STATE_HOME_ALLOWED = {
 
 def test_the_data_folder_rule_is_written_only_in_core_config():
     found = {
-        str(path.relative_to(PACKAGE_DIR))
+        path.relative_to(PACKAGE_DIR).as_posix()
         for path in ENGINE_FILES
         if "XDG_STATE_HOME" in path.read_text(encoding="utf-8")
     }
@@ -463,7 +463,7 @@ def _string_constants(path: Path) -> set[str]:
 def test_the_project_settings_file_name_is_written_only_in_memories_project_file():
     owner = PACKAGE_DIR / "memories" / "project_file.py"
     found = [
-        str(path.relative_to(PACKAGE_DIR))
+        path.relative_to(PACKAGE_DIR).as_posix()
         for path in ENGINE_FILES
         if path != owner and "mem-project.yaml" in _string_constants(path)
     ]
@@ -485,7 +485,7 @@ PROJECTS_WORD_ALLOWED = {
 
 def test_the_stores_projects_folder_name_is_written_only_in_core_config():
     found = {
-        str(path.relative_to(PACKAGE_DIR))
+        path.relative_to(PACKAGE_DIR).as_posix()
         for path in ENGINE_FILES
         if any(v == "projects" or v.startswith("projects/") for v in _string_constants(path))
     }

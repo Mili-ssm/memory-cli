@@ -3,6 +3,7 @@
 import ctypes
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from memory_cli.core.platform import locks, processes
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from support.executables import write_fake
+from support.isolation import set_home
 from support.paths import ENGINE
 from support.push import add_remote, git, head, list_store
 from support.store import FULL_TAIL, NOTE
@@ -130,7 +132,7 @@ def _unlisted(store, tmp_path, monkeypatch):
 def _copy_of_a_listed_store(store, tmp_path, monkeypatch):
     listed(store)
     copy = tmp_path / "copy"
-    subprocess.run(["cp", "-a", str(store), str(copy)], check=True)
+    shutil.copytree(store, copy, symlinks=True)
     monkeypatch.setenv("MEM_STORE", str(copy))
     return copy
 
@@ -147,7 +149,7 @@ def _relative_line(store, tmp_path, monkeypatch):
 
 
 def _tilde_line(store, tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
     list_store(os.environ, f"~/{store.name}")
 
 
@@ -382,7 +384,9 @@ def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
     sys.platform == "win32",
     reason="negative exit codes and sh fakes are POSIX; the Windows handler is the seam's catchable_signals",
 )
-@pytest.mark.parametrize("signum", [signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)])
+@pytest.mark.parametrize(
+    "signum", [getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+)
 def test_a_signal_to_mem_leaves_no_push_process(store, hanging_remote, signum):
     listed(store)
     edit(store)

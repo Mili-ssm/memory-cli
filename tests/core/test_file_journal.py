@@ -188,15 +188,18 @@ def test_rollback_rejects_a_version_one_entry_without_a_digest(tmp_path: Path):
     assert tree(tmp_path) == before
 
 
+ABSOLUTE = Path("/tmp").resolve()  # `/tmp` alone has no drive, so it is not absolute on Windows
+
+
 @pytest.mark.parametrize(
     ("root", "directory", "version", "message"),
     [
         (Path("relative"), ".split-recovery", 2, "absolute and contained"),
-        (Path("/tmp/a/../b"), ".split-recovery", 2, "absolute and contained"),
-        (Path("/tmp"), "a/b", 2, "invalid journal directory"),
-        (Path("/tmp"), "", 2, "invalid journal directory"),
-        (Path("/tmp"), "..", 2, "invalid journal directory"),
-        (Path("/tmp"), ".split-recovery", 3, "invalid journal version"),
+        (ABSOLUTE / "a" / ".." / "b", ".split-recovery", 2, "absolute and contained"),
+        (ABSOLUTE, "a/b", 2, "invalid journal directory"),
+        (ABSOLUTE, "", 2, "invalid journal directory"),
+        (ABSOLUTE, "..", 2, "invalid journal directory"),
+        (ABSOLUTE, ".split-recovery", 3, "invalid journal version"),
     ],
 )
 def test_constructor_rejects_invalid_arguments(root, directory, version, message):

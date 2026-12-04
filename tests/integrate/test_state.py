@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import stat
 
 from integrate_store import (  # ruff: ignore[unused-import]  (fixtures)
     LONG_AGO,
@@ -22,6 +21,8 @@ from memory_cli.integrate.state import (
     write_done,
     write_record,
 )
+from support.markers import posix_permissions
+from support.modes import assert_mode
 
 CUTOFF = LONG_AGO + 1000
 FAILED_COST = 0.25
@@ -81,11 +82,12 @@ def test_record_ignores_unknown_keys(tmp_path):
     assert read_record(tmp_path, "r3") == record
 
 
+@posix_permissions
 def test_state_files_are_owner_only(tmp_path):
     write_record(tmp_path, RunRecord("r4", "t", [], 0.0, []))
     mark_done(tmp_path, "n1", "d1")
     for path in (tmp_path / "r4" / "record.json", tmp_path / "done.json"):
-        assert stat.S_IMODE(path.stat().st_mode) == OWNER_ONLY
+        assert_mode(path, OWNER_ONLY)
 
 
 def test_done_list_matches_handle_and_digest(tmp_path):

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli.core import headless, runner
+from support.modes import assert_mode
 
 
 def codex_file(path: Path) -> Path:
@@ -181,7 +182,7 @@ def test_codex_home_is_clean_with_only_an_auth_symlink(
     run = clean / "run"
     home = Path(runner.codex_env(run)["CODEX_HOME"])
     assert home == run / "codex-home"
-    assert stat.S_IMODE(home.stat().st_mode) == runner.PRIVATE_MODE
+    assert_mode(home, runner.PRIVATE_MODE)
     assert [p.name for p in home.iterdir()] == ["auth.json"]
     assert (home / "auth.json").is_symlink()
     assert (home / "auth.json").readlink() == real / "auth.json"
@@ -377,9 +378,8 @@ def test_sync_auth_rename_replace_updates_the_real_file(
     _replace_auth(fresh, NEW_AUTH)
     assert runner.sync_auth(run_dir) is True
     assert json.loads(real.read_text(encoding="utf-8")) == json.loads(NEW_AUTH)
-    assert (
-        stat.S_IMODE(real.stat().st_mode) == stat.S_IRUSR | stat.S_IWUSR and not real.is_symlink()
-    )
+    assert_mode(real, stat.S_IRUSR | stat.S_IWUSR)
+    assert not real.is_symlink()
     assert [p.name for p in real.parent.iterdir()] == ["auth.json"]
 
 

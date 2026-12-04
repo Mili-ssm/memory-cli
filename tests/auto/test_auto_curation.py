@@ -4,7 +4,6 @@ import datetime
 import importlib
 import json
 import os
-import stat
 import subprocess
 import time
 from pathlib import Path
@@ -17,8 +16,10 @@ from memory_cli.core import auto_state, headless, jobs, mem_child, resources
 from memory_cli.entry import auto as auto_entry
 from memory_cli.synthesize import pipeline as sp
 from support.executables import write_fake
+from support.isolation import os_gate
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
-from support.markers import needs_uv
+from support.markers import needs_uv, posix_permissions
+from support.modes import assert_mode
 
 PRIVATE_MODE = 0o700
 RETRY_CALLS = 2  # the failed run's integration, then the retry
@@ -63,6 +64,7 @@ def world(tmp_path, hub_root):
     home = tmp_path / "home"
     home.mkdir()
     env = {
+        **os_gate(),
         "PATH": os.environ["PATH"],
         "HOME": str(home),
         "MEM_DATA": os.environ["MEM_DATA"],
@@ -285,13 +287,14 @@ def test_the_subagent_start_text_has_no_failure_line(world):
     assert "Automatic curation" not in hooks.signal_text([], [])
 
 
+@posix_permissions
 def test_state_folders_are_private(world):
     memories(world, 3)
     run(world)
     runs = list((world.state / "runs").iterdir())
     assert len(runs) == 1
     for folder in (world.state, world.state / "runs", runs[0]):
-        assert stat.S_IMODE(folder.stat().st_mode) == PRIVATE_MODE, folder
+        assert_mode(folder, PRIVATE_MODE)
 
 
 def test_old_run_folders_are_pruned(world):

@@ -2,7 +2,6 @@ import os
 import shutil
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
@@ -26,7 +25,7 @@ UV_CACHE_VAR = "TEST_UV_CACHE_DIR"
 # The safety net under every per-test fixture: a test that calls `monkeypatch.undo()` restores the environment the
 # process had before the test, and that must never be the owner's real home, config, state or store.
 _NET_KEY = pytest.StashKey[tuple[str, dict[str, str | None]]]()
-_NET_SET = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME")
+_NET_SET = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME")
 _NET_DROP = ("MEM_STORE", "MEM_DATA", "MEM_PROJECT", "MEM_PROJECT_ID", "MEM_SANDBOX")
 
 
@@ -36,6 +35,7 @@ def _install_safety_net(config: pytest.Config) -> None:
     before = {name: os.environ.get(name) for name in (*_NET_SET, *_NET_DROP)}
     config.stash[_NET_KEY] = (root, before)
     os.environ["HOME"] = root
+    os.environ["USERPROFILE"] = root  # what `Path.home()` reads on Windows
     os.environ["XDG_CONFIG_HOME"] = f"{root}/.config"
     os.environ["XDG_STATE_HOME"] = f"{root}/.local/state"
     os.environ["XDG_DATA_HOME"] = f"{root}/.local/share"
@@ -92,14 +92,9 @@ def today_is(monkeypatch):
 def utc_zone():
     """Run in UTC: a golden date derived from a fixed timestamp reads the same on any host zone."""
     before = os.environ.get("TZ")
-    os.environ["TZ"] = "UTC"
-    time.tzset()
+    clock.set_zone("UTC0")  # the offset form: the Windows C runtime does not know the name alone
     yield
-    if before is None:
-        os.environ.pop("TZ", None)
-    else:
-        os.environ["TZ"] = before
-    time.tzset()
+    clock.set_zone(before)
 
 
 @pytest.fixture

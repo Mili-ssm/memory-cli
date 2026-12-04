@@ -8,6 +8,7 @@ from memory_cli import mem
 from memory_cli.commands import hooks
 from memory_cli.core import safe_io
 from memory_cli.memories import records
+from support.markers import posix_permissions
 from support.privileges import running_as_root
 
 TODAY = datetime.date.today()
@@ -410,6 +411,7 @@ def test_the_quarantine_count_includes_a_lapsed_record_and_skips_a_forgotten_one
     assert by_claim["Heron locks release early on timeouts."].handle not in listed
 
 
+@posix_permissions
 def test_reject_refuses_when_a_project_folder_has_no_read_permission(world, capsys):
     if running_as_root():
         pytest.skip("root reads any folder")
