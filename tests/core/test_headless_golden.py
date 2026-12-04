@@ -505,8 +505,6 @@ def test_corroborate_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "cwd": tmp_path,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
-        "errors": "replace",
         "timeout": SESSION_TIMEOUT,
         "check": False,
     }
@@ -529,7 +527,6 @@ def test_capture_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "cwd": tmp_path,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": SESSION_TIMEOUT,
         "check": False,
     }
@@ -545,7 +542,6 @@ def test_settle_runner_arguments(mem_settle: ModuleType, run: Recorder, tmp_path
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": SESSION_TIMEOUT,
         "check": False,
     }
@@ -567,7 +563,6 @@ def test_synthesis_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "env": {"E": "1", "MEM_SANDBOX": "1", "MEM_SANDBOX_ROOTS": ""},
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": SYNTH_TIMEOUT,
         "check": False,
     }
@@ -594,7 +589,6 @@ def test_backfill_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": BACKFILL_TIMEOUT,
     }
 
@@ -617,7 +611,6 @@ def test_research_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": RESEARCH_MIN_TIMEOUT,
         "check": False,
     }

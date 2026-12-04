@@ -107,29 +107,34 @@ def run_raw(
 ) -> Raw:
     """Run a session; a timeout returns the partial stdout with `timed_out=True`, an `OSError` propagates."""
     cmd, prompt = _prompt_on_stdin(cmd)
+    # Bytes, decoded here as UTF-8 whatever the locale: a text-mode timeout on Windows hands back the partial output
+    # already decoded, past the point where a half-read multibyte character can be dropped.
     kwargs: dict[str, Any] = {
         "cwd": cwd,
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": timeout,
     }
     if prompt is not None:
-        # `claude -p` with no prompt argument reads it from standard input, as UTF-8 whatever the console code page
-        kwargs.update(stdin=None, input=prompt, encoding="utf-8")
-    if errors is not None:
-        kwargs["errors"] = errors
+        # `claude -p` with no prompt argument reads it from standard input
+        kwargs.update(stdin=None, input=prompt.encode("utf-8"))
     try:
         done = subprocess.run(cmd, check=False, **kwargs)
     except subprocess.TimeoutExpired as exc:
-        partial = exc.stdout
-        if isinstance(partial, bytes):
-            # A cut inside a multibyte character drops that fragment only; other invalid bytes keep `errors`.
-            decoder = codecs.getincrementaldecoder("utf-8")(errors=errors or "strict")
-            partial = decoder.decode(partial, final=False)
-        return Raw(partial or "", True)
-    return Raw(done.stdout, False)
+        return Raw(_decode(exc.stdout, errors, final=False), True)
+    return Raw(_decode(done.stdout, errors, final=True), False)
+
+
+def _decode(data: bytes | str | None, errors: str | None, *, final: bool) -> str:
+    """Session output as text with universal newlines. A partial output (`final=False`) cut inside a multibyte
+    character drops that fragment only; other invalid bytes keep `errors`."""
+    if isinstance(data, str):
+        text = data
+    else:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors=errors or "strict")
+        text = decoder.decode(data or b"", final=final)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def has_mem(folder: str) -> bool:

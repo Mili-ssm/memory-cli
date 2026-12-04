@@ -131,33 +131,28 @@ def test_run_raw_missing_binary_raises(tmp_path: Path) -> None:
         headless.run_raw([str(tmp_path / "nope")], cwd=tmp_path, env={}, timeout=5)
 
 
-@pytest.mark.parametrize(
-    ("errors", "expected"),
-    [(None, {}), ("replace", {"errors": "replace"})],
-)
-def test_run_raw_passes_errors_only_when_given(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, errors: str | None, expected: dict
+def test_run_raw_reads_bytes_and_decodes_them_as_utf8_with_the_given_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen: dict = {}
 
-    def stub(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def stub(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         seen.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, "out", "")
+        return subprocess.CompletedProcess(cmd, 0, "caf\u00e9\r\nok \xff".encode("latin-1"), b"")
 
     monkeypatch.setattr(headless.subprocess, "run", stub)
     env = {"A": "1"}
-    assert headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3, errors=errors) == Raw(
-        "out", False
-    )
+    with pytest.raises(UnicodeDecodeError):
+        headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3)
+    raw = headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3, errors="replace")
+    assert raw == Raw("caf\ufffd\nok \ufffd", False)  # latin-1 bytes are not UTF-8; CRLF becomes LF
     assert seen == {
         "check": False,
         "cwd": tmp_path,
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": 3,
-        **expected,
     }
 
 

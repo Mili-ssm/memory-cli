@@ -12,6 +12,10 @@ from support.modes import assert_mode
 
 
 def codex_file(path: Path) -> Path:
+    if sys.platform == "win32":
+        path = path.with_name(
+            path.name + ".exe"
+        )  # Windows runs a file by its suffix, there is no execute bit
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\n", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
