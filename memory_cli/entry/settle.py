@@ -531,7 +531,11 @@ def self_check() -> int:
             "ran while locked"
         )
         locks.release(held)
-        assert (state.dir.stat().st_mode & 0o777) == PRIVATE_MODE, oct(state.dir.stat().st_mode)
+        assert sys.platform == "win32" or (state.dir.stat().st_mode & 0o777) == PRIVATE_MODE, (
+            oct(  # no POSIX modes on Windows
+                state.dir.stat().st_mode
+            )
+        )
         assert cmd_run(store, "/nonexistent", None, 0) == 0 and not state.status().get("state"), (
             "ran with nothing new"
         )

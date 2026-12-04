@@ -219,7 +219,7 @@ def test_a_cmd_launcher_gets_the_prompt_on_standard_input_not_as_an_argument(
         tmp_path,
         name,
         "import json, sys\n"
-        f"json.dump({{'argv': sys.argv[1:], 'stdin': sys.stdin.read()}}, open({str(out)!r}, 'w'))\n",
+        f"json.dump({{'argv': sys.argv[1:], 'stdin': sys.stdin.buffer.read().decode('utf-8')}}, open({str(out)!r}, 'w'))\n",
     )
     monkeypatch.setattr(
         executables, "_WINDOWS", True
@@ -259,7 +259,7 @@ def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.Mo
     assert headless.permission_path("/home/u/a\\b") == "//home/u/a\\b"
 
 
-@pytest.mark.parametrize("char", list('&|<>^%"') + ["\n"])
+@pytest.mark.parametrize("char", [*list('&|<>^%"'), "\n"])
 def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_character(
     char: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

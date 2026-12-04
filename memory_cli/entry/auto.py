@@ -573,7 +573,11 @@ def self_check() -> int:
         assert au.run_lock_held(Path(os.environ["MEM_DATA"]), store)
         locks.release(held)
         assert not au.run_lock_held(Path(os.environ["MEM_DATA"]), store)
-        assert (state.dir.stat().st_mode & 0o777) == DIR_MODE, oct(state.dir.stat().st_mode)
+        assert sys.platform == "win32" or (state.dir.stat().st_mode & 0o777) == DIR_MODE, (
+            oct(  # no POSIX modes on Windows
+                state.dir.stat().st_mode
+            )
+        )
         os.environ.pop(OPTION, None)
         assert cmd_run(store, "/nonexistent", "2", 1) == 0 and not state.status().get("state"), (
             "ran with the option unset"

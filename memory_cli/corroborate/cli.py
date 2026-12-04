@@ -226,7 +226,11 @@ def self_check() -> int:
         cdir = corroborate_state.corroborate_dir(tmp / "data")
         held = jobs.take_run_lock(cdir)
         assert held is not None and jobs.take_run_lock(cdir) is None
-        assert (cdir.stat().st_mode & 0o777) == _PRIVATE_MODE, oct(cdir.stat().st_mode)
+        assert sys.platform == "win32" or (cdir.stat().st_mode & 0o777) == _PRIVATE_MODE, (
+            oct(  # no POSIX modes on Windows
+                cdir.stat().st_mode
+            )
+        )
         locks.release(held)
         cmd = corroborate_run.session_cmd(
             "claude",

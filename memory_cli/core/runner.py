@@ -300,9 +300,10 @@ class CodexRaw(NamedTuple):
 
 
 def _text(data: str | bytes | None) -> str:
+    """`data` as text with universal newlines, as `headless` does (a Windows child writes CRLF)."""
     if isinstance(data, bytes):
-        return codecs.getincrementaldecoder("utf-8")(errors="replace").decode(data, final=False)
-    return data or ""
+        data = codecs.getincrementaldecoder("utf-8")(errors="replace").decode(data, final=False)
+    return (data or "").replace("\r\n", "\n")
 
 
 def run_codex(

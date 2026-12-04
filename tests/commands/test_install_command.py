@@ -1,6 +1,7 @@
 """`mem install-command` (refuses; `--remove` deletes old launchers) and the plugin-root record (ADR 0036)."""
 
 import io
+import os
 import shlex
 from pathlib import Path
 
@@ -145,7 +146,7 @@ def test_codex_hint_only_for_codex_without_a_command_on_path(
     assert hint in _codex_text(monkeypatch, capsys)
     launcher = _launcher(home / "bin", "mem")
     launcher.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{launcher.parent}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(launcher.parent), "/usr/bin", "/bin"]))
     assert "not installed as a command" not in _codex_text(monkeypatch, capsys)
     monkeypatch.delenv("MEM_HOST")
     monkeypatch.setenv("PATH", "/usr/bin:/bin")

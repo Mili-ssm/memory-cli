@@ -11,6 +11,11 @@ from memory_cli.core import headless, runner
 from support.modes import assert_mode
 
 
+def _link_target(link: Path) -> Path:
+    """Where a symlink points; Windows reports it with a long-path prefix."""
+    return Path(str(link.readlink()).removeprefix("\\\\?\\"))
+
+
 def codex_file(path: Path) -> Path:
     if sys.platform == "win32":
         path = path.with_name(
@@ -100,7 +105,9 @@ def test_find_codex_on_path_before_extension(clean: Path, monkeypatch: pytest.Mo
         / "codex"
     )
     monkeypatch.setenv("PATH", str(clean / "bin"))
-    assert runner.find_codex() == str(on_path)
+    assert os.path.normcase(runner.find_codex() or "") == os.path.normcase(
+        str(on_path)
+    )  # `which` returns PATHEXT case
 
 
 def test_find_codex_newest_extension(clean: Path) -> None:
@@ -162,8 +169,11 @@ def test_codex_command_writes(tmp_path: Path) -> None:
 def test_codex_env(clean: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real_bin = clean / "realbin"
     real_bin.mkdir()
-    (real_bin / "mem").write_text("", encoding="utf-8")
-    (real_bin / "mem").chmod(0o755)
+    mem = real_bin / (
+        "mem.exe" if sys.platform == "win32" else "mem"
+    )  # a Windows program is found by suffix
+    mem.write_text("", encoding="utf-8")
+    mem.chmod(0o755)
     monkeypatch.setenv("PATH", f"{real_bin}{os.pathsep}/usr/bin")
     monkeypatch.setenv("MEM_STORE", "/store")
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", "/p")
@@ -189,7 +199,7 @@ def test_codex_home_is_clean_with_only_an_auth_symlink(
     assert_mode(home, runner.PRIVATE_MODE)
     assert [p.name for p in home.iterdir()] == ["auth.json"]
     assert (home / "auth.json").is_symlink()
-    assert (home / "auth.json").readlink() == real / "auth.json"
+    assert _link_target(home / "auth.json") == real / "auth.json"
     runner.codex_env(run)  # a second call keeps the same folder
 
 
@@ -201,7 +211,7 @@ def test_codex_home_uses_an_explicit_real_codex_home(
     (elsewhere / "auth.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(elsewhere))
     env = runner.codex_env(clean / "run")
-    assert (Path(env["CODEX_HOME"]) / "auth.json").readlink() == elsewhere / "auth.json"
+    assert _link_target(Path(env["CODEX_HOME"]) / "auth.json") == elsewhere / "auth.json"
 
 
 def test_codex_home_without_a_real_auth_has_no_link(clean: Path) -> None:
@@ -228,7 +238,9 @@ def test_mem_codex_missing_or_not_executable_falls_through(
     plain.write_text("", encoding="utf-8")
     monkeypatch.setenv("MEM_CODEX", str(plain))
     on_path = codex_file(clean / "emptybin" / "codex")
-    assert runner.find_codex() == str(on_path)
+    assert os.path.normcase(runner.find_codex() or "") == os.path.normcase(
+        str(on_path)
+    )  # `which` returns PATHEXT case
 
 
 def stream(*events: dict) -> str:

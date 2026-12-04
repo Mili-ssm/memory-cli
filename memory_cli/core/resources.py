@@ -68,6 +68,9 @@ def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     result = dict(os.environ if env is None else env)
     parts = [str(PACKAGE_DIR.parent), *filter(None, result.get("PYTHONPATH", "").split(os.pathsep))]
     result["PYTHONPATH"] = os.pathsep.join(parts)
+    if sys.platform == "win32":
+        # a child's pipes and files are UTF-8, as the engine reads them (the Windows default is the ANSI code page)
+        result.setdefault("PYTHONUTF8", "1")
     return result
 
 

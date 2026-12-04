@@ -14,7 +14,7 @@ from pathlib import Path
 _WINDOWS = sys.platform == "win32"
 SCRIPT_SUFFIXES = (".cmd", ".bat")
 _SUFFIXES = (".exe", *SCRIPT_SUFFIXES)
-_CMD_SPECIAL = frozenset("&|<>^%\"\n\r")
+_CMD_SPECIAL = frozenset('&|<>^%"\n\r')
 
 
 def candidates(name: str) -> list[str]:

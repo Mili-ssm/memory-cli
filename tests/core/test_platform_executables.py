@@ -12,7 +12,8 @@ def test_posix_finds_only_an_executable_file_named_exactly(tmp_path: Path, monke
     monkeypatch.setattr(executables, "_WINDOWS", False)
     plain = tmp_path / "mem"
     plain.write_text("x", encoding="utf-8", newline="\n")
-    assert executables.find_in(tmp_path, "mem") is None  # no execute bit
+    if sys.platform != "win32":  # Windows has no execute bit: `os.access` accepts any file
+        assert executables.find_in(tmp_path, "mem") is None
     plain.chmod(0o755)
     assert executables.find_in(tmp_path, "mem") == plain
     (tmp_path / "other.exe").write_text("x", encoding="utf-8", newline="\n")

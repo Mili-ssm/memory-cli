@@ -103,6 +103,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CALLS", str(tmp_path / "calls"))
     monkeypatch.setenv("FAKE_CANDIDATES", str(cands))
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    monkeypatch.setenv("TEMP", str(tmp_path / "tmp"))  # Windows reads these two, not TMPDIR
+    monkeypatch.setenv("TMP", str(tmp_path / "tmp"))
     monkeypatch.setenv("MEM_MEMORIES", str(tmp_path / "gmem"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
