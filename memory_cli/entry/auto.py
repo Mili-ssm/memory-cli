@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 from memory_cli.core import auto_state as au
 from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import locks
 from memory_cli.entry import integrate, split_auto
 from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import run as synth_run
@@ -480,7 +481,7 @@ def cmd_run(
         except Exception:
             logger.debug("the end status could not be written", exc_info=True)
     finally:
-        os.close(fd)
+        locks.release(fd)
     return 0
 
 
@@ -568,7 +569,7 @@ def self_check() -> int:
         held = jobs.take_run_lock(state.dir)
         assert held is not None and jobs.take_run_lock(state.dir) is None
         assert au.run_lock_held(Path(os.environ["MEM_DATA"]), store)
-        os.close(held)
+        locks.release(held)
         assert not au.run_lock_held(Path(os.environ["MEM_DATA"]), store)
         assert (state.dir.stat().st_mode & 0o777) == DIR_MODE, oct(state.dir.stat().st_mode)
         os.environ.pop(OPTION, None)

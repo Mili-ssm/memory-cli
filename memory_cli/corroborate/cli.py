@@ -14,6 +14,7 @@ from pathlib import Path
 
 from memory_cli.capture import state as cs
 from memory_cli.core import jobs
+from memory_cli.core.platform import locks
 from memory_cli.corroborate import digest as corroborate_digest
 from memory_cli.corroborate import fill as corroborate_fill
 from memory_cli.corroborate import reword as corroborate_reword
@@ -226,7 +227,7 @@ def self_check() -> int:
         held = jobs.take_run_lock(cdir)
         assert held is not None and jobs.take_run_lock(cdir) is None
         assert (cdir.stat().st_mode & 0o777) == _PRIVATE_MODE, oct(cdir.stat().st_mode)
-        os.close(held)
+        locks.release(held)
         cmd = corroborate_run.session_cmd(
             "claude",
             tmp / "w",

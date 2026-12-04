@@ -25,10 +25,7 @@ if sys.platform == "win32":
     # winnt.h / fileapi.h: https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-lockfileex
     _FAIL_IMMEDIATELY = 0x1  # LOCKFILE_FAIL_IMMEDIATELY
     _EXCLUSIVE = 0x2  # LOCKFILE_EXCLUSIVE_LOCK
-    _BUSY_ERRORS = {
-        33,
-        997,
-    }  # ERROR_LOCK_VIOLATION, ERROR_IO_PENDING (what a refused immediate lock reports)
+    _BUSY_ERRORS = {33}  # ERROR_LOCK_VIOLATION: what a refused immediate lock reports
 
     class _Overlapped(ctypes.Structure):
         """OVERLAPPED: the 64-bit file offset of the locked region (the Offset/OffsetHigh union arm)."""

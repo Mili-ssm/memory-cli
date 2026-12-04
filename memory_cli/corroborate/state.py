@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from memory_cli.core import jobs, safe_io
+from memory_cli.core.platform import locks
 
 DEFAULT_BUDGET = 0.25  # USD per session
 
@@ -231,7 +232,7 @@ def cmd_undo(args) -> int:
             ):  # a fill run never touched the pass's `seen.json`
                 forget_run(cdir, run)
     finally:
-        os.close(lock)
+        locks.release(lock)
     print(f"mem-corroborate: {message}", file=sys.stdout if done else sys.stderr)
     return 0 if done else 1
 

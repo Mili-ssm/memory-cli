@@ -16,6 +16,7 @@ from pathlib import Path
 from memory_cli.capture import state as cs
 from memory_cli.capture.window import NO_CLAUDE, Window, run_window_of
 from memory_cli.core import jobs, resources
+from memory_cli.core.platform import locks
 from memory_cli.memories import records
 
 LOCK_POLL_SECONDS = 5.0
@@ -361,7 +362,7 @@ def auto_run(
         job.report_crash(exc)
     finally:
         if job.lock is not None:
-            os.close(job.lock)
+            locks.release(job.lock)
     if corroborate:
         start_corroboration(claude)
     return job.result

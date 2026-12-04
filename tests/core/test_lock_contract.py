@@ -48,16 +48,20 @@ def test_the_job_state_folders_are_pinned(monkeypatch, tmp_path):
 
 
 def _raw_flock_is_refused(path: Path) -> bool:
-    """True when another descriptor of this process cannot take an exclusive lock on `path` without waiting."""
+    """True when another descriptor of this process cannot take an exclusive lock on `path` without waiting,
+    checked with the raw OS primitive, not the seam under test."""
+    fcntl = pytest.importorskip(
+        "fcntl", reason="no raw oracle on Windows: the seam is its only lock code"
+    )
     fd = os.open(path, os.O_RDWR)
     try:
-        locks.try_lock(fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
     else:
         return False
     finally:
-        locks.release(fd)
+        os.close(fd)
 
 
 def test_the_run_lock_is_an_exclusive_flock_on_run_lock(tmp_path):
@@ -69,7 +73,7 @@ def test_the_run_lock_is_an_exclusive_flock_on_run_lock(tmp_path):
         assert jobs.take_run_lock(folder) is None
         assert jobs.lock_held(folder)
     finally:
-        os.close(fd)
+        locks.release(fd)
     assert not _raw_flock_is_refused(folder / "run.lock")
 
 
@@ -89,7 +93,7 @@ def test_the_commit_lock_is_an_exclusive_flock_on_the_git_folder(tmp_path):
     try:
         assert _raw_flock_is_refused(store / ".git" / "mem-commit.lock")
     finally:
-        os.close(fd)
+        locks.release(fd)
     assert not _raw_flock_is_refused(store / ".git" / "mem-commit.lock")
 
 

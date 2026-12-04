@@ -37,6 +37,7 @@ from memory_cli.capture.sweep import sweep
 from memory_cli.capture.window import Window, run_window_of
 from memory_cli.core import codex_pass, jobs, protocol
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import locks
 
 DEFAULT_MODEL = "haiku"
 
@@ -99,7 +100,7 @@ def cmd_exclude(args: argparse.Namespace) -> int:
         return 1
     finally:
         if job.lock is not None:
-            os.close(job.lock)
+            locks.release(job.lock)
     print("Automatic capture excluded for this transcript.")
     return 0
 

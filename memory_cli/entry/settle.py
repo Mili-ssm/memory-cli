@@ -31,6 +31,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import locks
 from memory_cli.settle import state as ss
 from memory_cli.synthesize import pipeline as sp
 
@@ -417,7 +418,7 @@ def cmd_run(
         except Exception:
             logger.debug("the end status could not be written", exc_info=True)
     finally:
-        os.close(fd)
+        locks.release(fd)
     return 0
 
 
@@ -521,7 +522,7 @@ def self_check() -> int:
         assert cmd_run(store, "/nonexistent", None, 0) == 0 and not state.status().get("state"), (
             "ran while locked"
         )
-        os.close(held)
+        locks.release(held)
         assert (state.dir.stat().st_mode & 0o777) == PRIVATE_MODE, oct(state.dir.stat().st_mode)
         assert cmd_run(store, "/nonexistent", None, 0) == 0 and not state.status().get("state"), (
             "ran with nothing new"

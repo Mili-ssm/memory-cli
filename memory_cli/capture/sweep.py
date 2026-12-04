@@ -14,6 +14,7 @@ from memory_cli.capture import codex_rollout
 from memory_cli.capture import state as cs
 from memory_cli.capture.auto import auto_run, count_lines, data_dir, log_unusable_hook
 from memory_cli.core import jobs
+from memory_cli.core.platform import locks
 from memory_cli.memories import records
 
 CWD_SCAN_LINES = 200  # lines of a transcript the sweep reads to find its working folder
@@ -222,7 +223,7 @@ def _sweep_start(store: Path, transcript: Path, hook: dict, now: float) -> tuple
         found = _idle_sessions(transcript, now, codex)
         return codex, project, found
     finally:
-        os.close(lock)
+        locks.release(lock)
 
 
 def _sweep_candidate(
@@ -240,7 +241,7 @@ def _sweep_candidate(
             cs.save_swept_size(store, item.stem, size)
         return eligible, cwd
     finally:
-        os.close(lock)
+        locks.release(lock)
 
 
 def _sweep_found(store: Path, now: float, setup: tuple, claude: str | None) -> None:
