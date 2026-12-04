@@ -1,7 +1,8 @@
 """OS-specific modules stay behind `core/platform/`: the rest of the engine imports no `fcntl` or `msvcrt`, so one
 seam decides what runs on POSIX and on Windows (ADR 0059 in Agent-Skills). The same goes for `os.O_NOFOLLOW`,
 `os.O_NONBLOCK` and `os.replace`, which behave differently on Windows; detaching a child, killing a process group
-and `creationflags` live in `core/platform/processes.py` the same way."""
+and `creationflags` live in `core/platform/processes.py` the same way; `os.fchmod`, `os.umask`, `os.getuid` and
+`os.geteuid` live in `core/platform/modes.py`."""
 
 import ast
 
@@ -44,7 +45,7 @@ def test_no_engine_module_outside_the_seam_imports_an_os_only_module():
     assert not found, f"import {sorted(OS_ONLY)} only inside core/platform/: {found}"
 
 
-OS_ATTRIBUTES = {"O_NOFOLLOW", "O_NONBLOCK", "replace"}
+OS_ATTRIBUTES = {"O_NOFOLLOW", "O_NONBLOCK", "replace", "fchmod", "umask", "getuid", "geteuid"}
 
 
 def _is_path_replace(node: ast.AST) -> bool:
@@ -81,7 +82,9 @@ def test_no_engine_module_outside_the_seam_uses_a_system_dependent_os_call():
         if SEAM not in path.parents
         and (hit := _os_attribute_uses(ast.parse(path.read_text(encoding="utf-8"))))
     }
-    assert not found, f"use core/platform/files.py instead of os.{sorted(OS_ATTRIBUTES)}: {found}"
+    assert not found, (
+        f"use core/platform/files.py or modes.py instead of os.{sorted(OS_ATTRIBUTES)}: {found}"
+    )
 
 
 PROCESS_NAMES = {"start_new_session", "killpg", "creationflags"}

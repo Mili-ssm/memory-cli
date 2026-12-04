@@ -1,6 +1,5 @@
 """Parents of a project: the folders above it that hold a `.memory/`, nearest first (workspaces design, § Resolution)."""
 
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -237,7 +236,7 @@ def test_symlinked_memory_is_skipped_silently(home, env):
 def test_memory_of_another_user_is_skipped(home, env, monkeypatch):
     memory(repo(home / "outer"))
     inner = repo(home / "outer" / "inner")
-    monkeypatch.setattr(os, "getuid", lambda: os.stat(home).st_uid + 1)
+    monkeypatch.setattr(parents.modes, "owned_by_me", lambda info: False)
     assert parents.find_parents(inner, env) == parents.Parents((), ())
 
 
