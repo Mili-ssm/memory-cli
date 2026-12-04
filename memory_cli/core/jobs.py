@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import fcntl
 import json
+import math
 import os
 import shutil
 import time
@@ -130,14 +131,14 @@ def failure_line(folder: Path, kind: str, ack: str, now: float) -> str | None:
 
 
 def budget_of(value: str | float | None, default: float) -> float:
-    """`value` as a budget in USD: a number above 0, else `default`."""
+    """`value` as a budget in USD: a finite number above 0, else `default`."""
     if value is None:
         return default
     try:
         number = float(value)
-    except ValueError:
+    except (TypeError, ValueError):
         return default
-    return number if number > 0 else default
+    return number if math.isfinite(number) and number > 0 else default
 
 
 def stamp(seconds: float | None) -> str:

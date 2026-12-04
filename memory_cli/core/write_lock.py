@@ -8,7 +8,8 @@ Rules:
 - The hold is short: load, apply, write. Nothing that can wait runs inside it: linking, remote lookups, the
   history commit and a push run before the lock is taken or after it is released. What may run inside: local `git`
   plumbing that takes milliseconds and touches no network (resolving the project, `exclude`, the sync merge's
-  `hash-object`, `cat-file` and `read-tree`, which is the write), and the detached start of a settle run, which
+  `hash-object`, `cat-file` and `read-tree`, which is the write), the local file move of `mem projects link` and
+  `unlink` (it empties or fills the folder a parallel `confirm` writes to), and the detached start of a settle run, which
   does not wait for its child (the child retries on `BUSY_EXIT`).
 - It is the innermost lock: code holding it never acquires another. The only nesting is commit lock
   (`core/store_history`) then write lock, taken by the sync merge around each write of memory files; no command

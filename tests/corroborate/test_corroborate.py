@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from memory_cli.corroborate import decide as corroborate_decide
+from memory_cli.corroborate import state as corroborate_state
 from memory_cli.memories import records
 
 TODAY = datetime.date(2026, 11, 22)
@@ -913,3 +914,8 @@ def test_cases_of_returns_the_earlier_day_of_a_repeated_case_first(tmp_path):
         "2026-11-21 session a worked",
         "2026-11-22 session a failed",
     ]
+
+
+@pytest.mark.parametrize("value", ["1e999", "inf", "nan", "-1", "0", None, "abc"])
+def test_a_budget_that_is_not_finite_and_positive_is_the_default(value):
+    assert corroborate_state.budget_of(value) == corroborate_state.DEFAULT_BUDGET

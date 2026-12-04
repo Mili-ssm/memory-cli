@@ -136,7 +136,7 @@ def _parser_add_search(sub: Any) -> None:
         action="append",
         default=[],
         metavar="QUERY",
-        help="another query over the same corpus (repeatable); each list is headed `== <query> ==`",
+        help="another query over the same corpus (repeatable); each list is headed `== <query> ==` and the note cut-off applies to each query (--all-notes shows all)",
     )
     search_parser.add_argument(
         "--links",

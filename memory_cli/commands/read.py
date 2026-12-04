@@ -431,8 +431,7 @@ def _cutoff_notices(
         print(f"-- no note holds: {', '.join(missing)} --", file=sys.stderr)
     if not hidden:
         return
-    noun = "note" if len(hidden) == 1 else "notes"
-    parts = [f"{len(hidden)} lower-scoring {noun} hidden"]
+    parts = [f"{common.counted(len(hidden), 'lower-scoring note')} hidden"]
     hidden_rels = {n.rel for n, _ in hidden}
     sole = [
         f'only note with "{term}": {names.get(notes[0].rel, notes[0].rel)}'

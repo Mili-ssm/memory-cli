@@ -831,11 +831,15 @@ def test_a_run_without_a_claude_binary_is_a_failure(cli, fake_mem):
         ("x", settle.DEFAULT_BUDGET),
         ("0", settle.DEFAULT_BUDGET),
         ("-1", settle.DEFAULT_BUDGET),
+        ("1e999", settle.DEFAULT_BUDGET),
+        ("inf", settle.DEFAULT_BUDGET),
+        ("nan", settle.DEFAULT_BUDGET),
+        ("abc", settle.DEFAULT_BUDGET),
         ("0.6", 0.6),
         (0.3, 0.3),
     ],
 )
-def test_the_budget_falls_back_to_the_default_unless_positive(value, budget):
+def test_the_budget_falls_back_to_the_default_unless_finite_and_positive(value, budget):
     assert settle.budget_of(value) == budget
 
 

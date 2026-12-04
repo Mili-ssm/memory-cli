@@ -46,7 +46,7 @@ def _flat(text: str) -> str:
     )  # a hand-edited tab or newline must not split the claim's paragraph
 
 
-def _preview(claim: str) -> str:
+def preview(claim: str) -> str:
     """The claim on one line, cut to `_CLAIM_PREVIEW_CHARS` with an ellipsis: `mem show` prints it whole."""
     flat = _flat(claim)
     return (
@@ -361,7 +361,7 @@ def _rules_unready_sentence(choice: rules.Choice, stuck: int) -> str:
 
 def _rules_more_line(m: records.Memory, why: str) -> str:
     """One row of `mem rules --more`: a lesson that was left out, and why."""
-    claim = _preview(rules.shown_text(m.claim, m))
+    claim = preview(rules.shown_text(m.claim, m))
     return f"m:{m.handle}\t{m.scope}\t{why}\t{rules.mark_of(m)}\t{m.topic or '-'}\t{claim}\t{records.mark_words(m) or '-'}"
 
 

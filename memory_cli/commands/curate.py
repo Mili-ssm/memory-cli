@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.commands import common, edit
-from memory_cli.commands.memory.listing import _flat, _loaded, _preview
+from memory_cli.commands.memory.listing import _flat, _loaded, preview
 from memory_cli.commands.memory.pairs import cmd_merge
 from memory_cli.commands.memory.shared import _memory_of
 from memory_cli.core import auto_state, safe_io
@@ -136,7 +136,7 @@ def _write_marks(env: Mapping[str, str], covered: Mapping[Path, Collection[str]]
 
 def _tagged(m: records.Memory, extra: str = "") -> str:
     created = m.created.isoformat() if m.created else "undated"
-    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {_preview(m.claim)}"
+    return f"  m:{m.handle}  [{m.kind}, {created}{extra}]  {preview(m.claim)}"
 
 
 def _differ_in(a: str, b: str) -> str:
@@ -151,7 +151,7 @@ def _memory_differ_in(a: str, b: str) -> str | None:
     found = records.differing_words(a, b)
     if not found:
         return "differ in: wording only"
-    seen = f"{_preview(a)} {_preview(b)}"
+    seen = f"{preview(a)} {preview(b)}"
     words = [w for w in found if not (w.isdigit() and re.search(rf"(?<!\w){w}(?!\w)", seen))]
     return f"differ in: {', '.join(words)}" if words else None
 
@@ -954,7 +954,7 @@ def _curate_record_pass(passed: _CuratePass, today: datetime.date) -> int:
         return 2
     for folder in sorted(passed.covered, key=lambda f: passed.labels[f] != "global"):
         n = len(passed.keys[folder])
-        print(f"recorded {n} {'item' if n == 1 else 'items'} ({passed.labels[folder]})")
+        print(f"recorded {common.counted(n, 'item')} ({passed.labels[folder]})")
     return 0
 
 
@@ -1068,7 +1068,7 @@ def _curate_seen_lines(found: Sequence[Decisions]) -> list[str]:
     if not frequent:
         return []
     out = [f"seen {_FREQUENT} times or more: general enough for a global lesson? (mem promote <h>)"]
-    out += [f"  m:{m.handle}  observed {m.observed}  {_preview(m.claim)}" for m in frequent]
+    out += [f"  m:{m.handle}  observed {m.observed}  {preview(m.claim)}" for m in frequent]
     return out
 
 
@@ -1078,7 +1078,7 @@ def _curate_stale_lines(found: Sequence[Decisions]) -> list[str]:
         return []
     out = [f"not confirmed in {_STALE_DAYS} days (decide: mem confirm <h> or mem forget <h>)"]
     out += [
-        f"  m:{m.handle}  {m.created.isoformat()}  {_preview(m.claim)}"
+        f"  m:{m.handle}  {m.created.isoformat()}  {preview(m.claim)}"
         for m in stale
         if m.created is not None
     ]
@@ -1100,9 +1100,9 @@ def _curate_awaiting_lines(live: Sequence[records.Memory]) -> list[str]:
         n, p = len(records.sessions(m)), len(records.projects(m))
         held = [f"    held: {m.triage_reason}"] if m.triage_reason else []
         items.append((
-            f"{n} session{'' if n == 1 else 's'}, {p} project{'' if p == 1 else 's'}",
+            f"{common.counted(n, 'session')}, {common.counted(p, 'project')}",
             f"m:{m.handle}",
-            _preview(m.claim),
+            preview(m.claim),
             held,
         ))
     return out + _by_reason(items)
@@ -1139,7 +1139,7 @@ def _curate_worse_lines(
             "rules off" if common._rules_off() else "loaded" if loaded else "left out by the cap"
         )
         note = records.reword_note(m)
-        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {_preview(m.claim)}")
+        out.append(f"  m:{m.handle}  {state}{'; ' + note if note else ''}  {preview(m.claim)}")
         found = records.tallies(m)[-2:]
         ends = [t.since for t in found[1:]] + [today]
         out += [f"    {common._tally_line(t, end)}" for t, end in zip(found, ends, strict=False)]
@@ -1154,7 +1154,7 @@ def _curate_quarantine_lines(every: Sequence[records.Memory]) -> list[str]:
         return []
     return [
         (
-            f"in quarantine: {held} general lesson{'' if held == 1 else 's'}, not shown to a reader until corroborated "
+            f"in quarantine: {common.counted(held, 'general lesson')}, not shown to a reader until corroborated "
             "(mem memories --global --quarantine)"
         )
     ]
@@ -1173,8 +1173,8 @@ def _curate_unconfirmed_lines(live: Sequence[records.Memory], unconfirmed: set[s
     items = []
     for m in waiting:
         n = len(records.sessions(m))
-        reason = f"{m.weight or 'medium'}, {n} session{'' if n == 1 else 's'}"
-        items.append((reason, f"m:{m.handle}", _preview(m.claim), []))
+        reason = f"{m.weight or 'medium'}, {common.counted(n, 'session')}"
+        items.append((reason, f"m:{m.handle}", preview(m.claim), []))
     return out + _by_reason(items)
 
 
@@ -1199,7 +1199,7 @@ def _curate_moved_lines(found: Sequence[Decisions]) -> list[str]:
         (
             _moved_reason(m),
             f"m:{m.handle}",
-            _preview(m.claim),
+            preview(m.claim),
             [],
         )
         for m in moved
@@ -1218,7 +1218,7 @@ def _curate_nofill_lines(found: Sequence[Decisions]) -> list[str]:
             "--topic <t>, with --global for a global lesson; add --user-read only when the owner wrote or read the text)"
         )
     ]
-    out += [f"  m:{m.handle}  {_preview(m.claim)}" for m in nofill]
+    out += [f"  m:{m.handle}  {preview(m.claim)}" for m in nofill]
     return out
 
 

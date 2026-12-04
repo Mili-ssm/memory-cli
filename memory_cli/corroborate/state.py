@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -31,11 +30,7 @@ def corroborate_dir(data: Path) -> Path:
 
 
 def budget_of(value) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return DEFAULT_BUDGET
-    return number if math.isfinite(number) and number > 0 else DEFAULT_BUDGET
+    return jobs.budget_of(value, DEFAULT_BUDGET)
 
 
 append_log = jobs.append_log

@@ -107,7 +107,7 @@ def _reject(found: list[records.Memory], today: datetime.date) -> list[str]:
         ) from exc
     return [
         f"m:{m.handle}\trejected",
-        f"unlinked {len(done)} project record{'' if len(done) == 1 else 's'}",
+        f"unlinked {common.counted(len(done), 'project record')}",
         *(f"{h}\tunlinked" for h in done),
     ]
 
