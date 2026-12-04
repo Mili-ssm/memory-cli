@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 from memory_cli.capture import state as capture_state
+from support.executables import write_fake
 from support.launch import mem_run
 
-FAKE = """#!/usr/bin/env python3
-import json, os, shutil, sys
+FAKE = """import json, os, shutil, sys
 mode = os.environ.get("FAKE_MODE", "good")
 if mode == "never":
     sys.exit("the fake must not be called")
@@ -97,9 +97,7 @@ class World:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    fake = tmp_path / "fake-claude"
-    fake.write_text(FAKE)
-    fake.chmod(0o755)
+    fake = write_fake(tmp_path, "fake-claude", FAKE)
     cands = tmp_path / "cands.json"
     cands.write_text(json.dumps([GOOD]))
     monkeypatch.setenv("FAKE_CALLS", str(tmp_path / "calls"))

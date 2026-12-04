@@ -16,6 +16,7 @@ from memory_cli.commands import hooks
 from memory_cli.core import auto_state, headless, jobs, mem_child, resources
 from memory_cli.entry import auto as auto_entry
 from memory_cli.synthesize import pipeline as sp
+from support.executables import write_fake
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
 from support.markers import needs_uv
 
@@ -25,14 +26,14 @@ RETURN_LIMIT = 5  # seconds a hook may take to return: the run must be detached
 AUTO = resources.mem_command("mem-auto")
 
 
-FAKE = """#!/bin/sh
-echo call >> "$FAKE_CALLS"
-if [ -n "$FAKE_FAIL" ]; then
-  echo '{"type":"result","is_error":true,"result":"boom","total_cost_usd":0.02}'
-else
-  echo '{"type":"result","is_error":false,"result":"applied 0, left 0","total_cost_usd":0.05}'
-fi
+FAKE = """import os, sys
+open(os.environ["FAKE_CALLS"], "a").write("call\\n")
+if os.environ.get("FAKE_FAIL"):
+    print('{"type":"result","is_error":true,"result":"boom","total_cost_usd":0.02}')
+else:
+    print('{"type":"result","is_error":false,"result":"applied 0, left 0","total_cost_usd":0.05}')
 """
+RECORD_ARGS = 'open(os.environ["FAKE_CALLS"] + ".args", "w").write(" ".join(sys.argv[1:]) + "\\n")\n'
 
 
 @pytest.fixture(autouse=True)
@@ -56,9 +57,7 @@ def world(tmp_path, hub_root):
     )
     assert done.returncode == 0, done.stderr
     (store / "memories").mkdir(exist_ok=True)
-    fake = tmp_path / "fake-claude"
-    fake.write_text(FAKE)
-    fake.chmod(0o755)
+    fake = write_fake(tmp_path, "fake-claude", FAKE)
     home = tmp_path / "home"
     home.mkdir()
     env = {
@@ -347,12 +346,12 @@ def test_curate_new_since_counts_memories_and_notes_and_honours_the_last_pass(
 
 # ---- unknown and partial spend, per-step caps ----
 
-NO_RESULT = '#!/bin/sh\necho call >> "$FAKE_CALLS"\necho "$@" > "$FAKE_CALLS.args"\n'
+NO_RESULT = 'import os, sys\nopen(os.environ["FAKE_CALLS"], "a").write("call\\n")\n' + RECORD_ARGS
 
 
 def test_a_session_without_a_result_event_ends_the_run_failed_with_no_more_sessions(world):
     memories(world, 3)
-    world.fake.write_text(NO_RESULT)
+    write_fake(world.tmp, "fake-claude", NO_RESULT)
     run(world)
     s = status(world)
     assert s["state"] == "failed" and s["reason"] == "a session ended without a cost report"
@@ -361,7 +360,7 @@ def test_a_session_without_a_result_event_ends_the_run_failed_with_no_more_sessi
 
 def test_every_session_gets_the_run_budget_as_its_cap(world):
     memories(world, 3)
-    world.fake.write_text(FAKE + 'echo "$@" > "$FAKE_CALLS.args"\n')
+    write_fake(world.tmp, "fake-claude", FAKE + RECORD_ARGS)
     auto(
         world,
         "run",

@@ -15,6 +15,7 @@ from memory_cli.core import resources, write_lock
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
+from support.executables import write_fake
 from support.launch import dispatch_mem, mem_run, run_entry
 from support.markers import needs_uv
 from support.privileges import running_as_root
@@ -49,9 +50,7 @@ def transcript(path, owners=(OWNER, "ok, continue", "run the suite again")):
 
 @pytest.fixture
 def mem_world(tmp_path, monkeypatch):
-    fake = tmp_path / "fake-claude"
-    fake.write_text(FAKE)
-    fake.chmod(0o755)
+    fake = write_fake(tmp_path, "fake-claude", FAKE)
     cands = tmp_path / "cands.json"
     cands.write_text(json.dumps([GOOD, PARAPHRASE]))
     monkeypatch.setenv("FAKE_CALLS", str(tmp_path / "calls"))
@@ -937,10 +936,7 @@ def apply_direct(mem_world, monkeypatch, handle, mem=None):
 
 
 def script(mem_world, body):
-    path = mem_world.tmp / "fake-mem"
-    path.write_text("#!/bin/sh\n" + body + "\n")
-    path.chmod(0o755)
-    return path
+    return write_fake(mem_world.tmp, "fake-mem", "import sys\nfrom pathlib import Path\n" + body + "\n")
 
 
 def test_a_global_record_removed_after_the_list_is_skipped_without_calling_mem(
@@ -949,7 +945,7 @@ def test_a_global_record_removed_after_the_list_is_skipped_without_calling_mem(
     g = global_lesson()
     g.path.unlink()
     marker = mem_world.tmp / "called"
-    fake = script(mem_world, f"touch {marker}")
+    fake = script(mem_world, f"Path({str(marker)!r}).touch()")
     assert apply_direct(mem_world, monkeypatch, g.handle, fake) == (
         "skipped",
         None,
@@ -962,7 +958,7 @@ def test_a_superseded_global_record_is_skipped_without_calling_mem(mem_world, mo
     g = global_lesson()
     records.update(g, datetime.date.today(), status="superseded")
     marker = mem_world.tmp / "called"
-    fake = script(mem_world, f"touch {marker}")
+    fake = script(mem_world, f"Path({str(marker)!r}).touch()")
     assert apply_direct(mem_world, monkeypatch, g.handle, fake) == (
         "skipped",
         None,
@@ -980,13 +976,13 @@ def test_the_brief_keeps_its_leave_out_rule(mem_world, monkeypatch):
 def test_a_global_sighting_reports_the_exit_code_of_a_failing_mem(mem_world, monkeypatch):
     g = global_lesson()
     for code in (2, 4):
-        fake = script(mem_world, f"exit {code}")
+        fake = script(mem_world, f"sys.exit({code})")
         assert apply_direct(mem_world, monkeypatch, g.handle, fake) == (
             "skipped",
             None,
             f"mem failed ({code})",
         )
-    assert apply_direct(mem_world, monkeypatch, g.handle, script(mem_world, "exit 3")) == (
+    assert apply_direct(mem_world, monkeypatch, g.handle, script(mem_world, "sys.exit(3)")) == (
         "skipped",
         None,
         "this session already counted",

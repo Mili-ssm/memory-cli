@@ -13,6 +13,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs, resources
 from memory_cli.entry import capture as capture_entry
 from support.capture import SPEC, hook
+from support.executables import write_fake
 from support.launch import dispatch_mem, mem_run, run_entry
 
 CAPTURE = resources.mem_command("mem-capture")
@@ -100,9 +101,11 @@ def load_capture(monkeypatch, world, started, detached=False):
     monkeypatch.setattr(subprocess, "run", dispatch_mem(subprocess.run))
     if not detached:
         monkeypatch.setattr(capture_auto, "start_corroboration", no_corroboration)
-    fake = world.tmp / "fake-corroborate"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {started}\n')
-    fake.chmod(0o755)
+    fake = write_fake(
+        world.tmp,
+        "fake-corroborate",
+        f'import sys\nopen({str(started)!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")\n',
+    )
     monkeypatch.setattr(capture_auto, "CORROBORATE", [str(fake)])
     for name, value in (("FAKE_MODE", "good"), (capture_state.OPTION, "true")):
         monkeypatch.setenv(name, value)
