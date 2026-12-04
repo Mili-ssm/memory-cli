@@ -376,7 +376,8 @@ def test_unconfirmed_global_record_stays_hidden_and_uncounted(hub_root, project,
     path.write_text(
         path.read_text().replace("status: active\n", "status: active\norigin: transcript\n")
     )
-    assert run(capsys, "memories", "--global", "--quarantine", "--dead")[1].count("m:") == 1
+    listed = run(capsys, "memories", "--global", "--quarantine", "--dead")[1]
+    assert listed.count("m:") == 1 and ", quarantine" in listed.split("\t")[1]  # the compact mark
     _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", "--scope", "memories")
     assert not out
 

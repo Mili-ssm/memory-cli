@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import shlex
 import shutil
 import sys
 import textwrap
@@ -21,7 +22,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 _CLAIM_PREVIEW_CHARS = 160  # a claim longer than this is cut in a listing
-_DEFAULT_PAGE = 50  # memories a listing prints without --limit (--names and --limit 0 print all)
+_DEFAULT_PAGE = (
+    50  # memories a listing prints without --limit or --kind (--names and --limit 0 print all)
+)
 
 
 def _loaded(
@@ -41,6 +44,14 @@ def _flat(text: str) -> str:
     return " ".join(
         text.split()
     )  # a hand-edited tab or newline must not split the claim's paragraph
+
+
+def _preview(claim: str) -> str:
+    """The claim on one line, cut to `_CLAIM_PREVIEW_CHARS` with an ellipsis: `mem show` prints it whole."""
+    flat = _flat(claim)
+    return (
+        flat if len(flat) <= _CLAIM_PREVIEW_CHARS else flat[: _CLAIM_PREVIEW_CHARS - 1] + "\u2026"
+    )
 
 
 def _non_negative(text: str) -> int:
@@ -75,7 +86,10 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
         "--limit",
         type=_non_negative,
         metavar="N",
-        help=f"list at most N memories (default: {_DEFAULT_PAGE}; 0 lists all; --names always lists all)",
+        help=(
+            f"list at most N memories (default: {_DEFAULT_PAGE} without --kind, all with --kind or "
+            "--names; 0 lists all)"
+        ),
     )
     parser.add_argument(
         "--offset", type=_non_negative, metavar="N", default=0, help="skip the first N memories"
@@ -132,17 +146,41 @@ def _memories_body(
 
 
 def _page_size(args: argparse.Namespace) -> int | None:
-    """Memories per page; None prints them all (`--names` and `--limit 0`)."""
+    """Memories per page; None prints them all (`--limit 0`, or no `--limit` with `--names` or `--kind`)."""
     if args.limit is None:
-        return None if args.names else _DEFAULT_PAGE
+        return None if args.names or args.kind else _DEFAULT_PAGE
     return args.limit or None
+
+
+def _continue_command(args: argparse.Namespace, end: int) -> str:
+    """The command that prints the next page: this call's scope, filters and form, from `end`."""
+    words = ["mem", "memories"]
+    if args.project:
+        words += ["--project", args.project]
+    words += [
+        flag
+        for flag, on in (
+            ("--global", args.is_global),
+            ("--all", args.all),
+            ("--dead", args.dead),
+            ("--quarantine", args.quarantine),
+            ("--names", args.names),
+            ("--pretty", args.pretty),
+            ("--full", args.full),
+        )
+        if on
+    ]
+    if args.kind:
+        words += ["--kind", args.kind]
+    if args.limit:
+        words += ["--limit", str(args.limit)]
+    return shlex.join([*words, "--offset", str(end)])
 
 
 def _more_line(left: int, args: argparse.Namespace, end: int) -> str:
     noun = "memory" if left == 1 else "memories"
-    flags = f"--offset {end}" + (f" --limit {args.limit}" if args.limit else "")
-    names = "--names lists them all by handle; " if args.limit is None else ""
-    return f"-- {left} more {noun}; {names}continue with: {flags}"
+    names = "--names lists them all by handle; " if args.limit is None and not args.names else ""
+    return f"-- {left} more {noun}; {names}continue with: {_continue_command(args, end)}"
 
 
 def _print_memories(
@@ -323,12 +361,7 @@ def _rules_unready_sentence(choice: rules.Choice, stuck: int) -> str:
 
 def _rules_more_line(m: records.Memory, why: str) -> str:
     """One row of `mem rules --more`: a lesson that was left out, and why."""
-    claim = _flat(m.claim)
-    claim = (
-        claim
-        if len(claim) <= _CLAIM_PREVIEW_CHARS
-        else claim[: _CLAIM_PREVIEW_CHARS - 1] + "\u2026"
-    )
+    claim = _preview(m.claim)
     return f"m:{m.handle}\t{m.scope}\t{why}\t{rules.standing_words(m)}\t{m.topic or '-'}\t{claim}\t{records.mark_words(m) or '-'}"
 
 

@@ -9,6 +9,7 @@ from typing import TypedDict, Unpack
 import pytest
 from memory_cli import mem
 from memory_cli.commands import common, curate, hooks
+from memory_cli.commands.memory import listing
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import records
 from support.store import TODAY, days_ago, gfolder, put
@@ -1541,7 +1542,7 @@ def test_curate_cuts_long_claims_and_keeps_the_differing_words_visible(project, 
     put(project, "b", f"{long}in 13 regions never")
     out = run(capsys, "curate", "--project")[1]
     lines = out.splitlines()
-    assert all(len(ln) < curate._CLAIM_PREVIEW_CHARS + 60 for ln in lines)
+    assert all(len(ln) < listing._CLAIM_PREVIEW_CHARS + 60 for ln in lines)
     assert "…" in lines[1] and "…" in lines[2]
     # the numbers sit past the cut: they stay listed, with the word the claims differ in
     assert lines[3] == "      differ in: 12, 13, never"

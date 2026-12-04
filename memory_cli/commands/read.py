@@ -561,7 +561,7 @@ def _memory_line(
     claim = " ".join(m.claim.split())  # a hand-edited tab or newline must not add a column
     return (
         f"m:{m.handle}\t[memory: {m.kind}, observed {m.observed}, {created}{until}{common._unconfirmed(m)}"
-        f"{', ' + dead if dead else ''}{', ' + FROM_REPOSITORY if m.from_repository else ''}]\t{claim}"
+        f"{', quarantine' if records.quarantined(m) else ''}{', ' + dead if dead else ''}{', ' + FROM_REPOSITORY if m.from_repository else ''}]\t{claim}"
     )
 
 

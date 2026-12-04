@@ -652,7 +652,7 @@ def test_same_as_adds_this_session_and_establishes_a_medium_record(mem_world):
         and "Seen again (owner_correction)" in text
     )
     listed = mem(mem_world, "memories").stdout
-    assert "from transcript]" in listed and "unconfirmed" not in listed  # listed, now confirmed
+    assert ", from transcript]\t" in listed and "unconfirmed" not in listed  # listed, now confirmed
     assert "written 0 new, 1 sightings, 0 skipped" in done.stdout
 
 

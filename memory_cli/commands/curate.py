@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.commands import common, edit
-from memory_cli.commands.memory.listing import _CLAIM_PREVIEW_CHARS, _flat, _loaded
+from memory_cli.commands.memory.listing import _flat, _loaded, _preview
 from memory_cli.commands.memory.pairs import cmd_merge
 from memory_cli.commands.memory.shared import _memory_of
 from memory_cli.core import auto_state, safe_io
@@ -132,14 +132,6 @@ def _write_marks(env: Mapping[str, str], covered: Mapping[Path, Collection[str]]
     known.update({str(f.resolve()): sorted(keys) for f, keys in covered.items()})
     path.parent.mkdir(parents=True, exist_ok=True)
     safe_io.replace_file(path, (json.dumps(known, indent=2, sort_keys=True) + "\n").encode("utf-8"))
-
-
-def _preview(claim: str) -> str:
-    """The claim on one line, cut to `_CLAIM_PREVIEW_CHARS` with an ellipsis: `mem show` prints it whole."""
-    flat = _flat(claim)
-    return (
-        flat if len(flat) <= _CLAIM_PREVIEW_CHARS else flat[: _CLAIM_PREVIEW_CHARS - 1] + "\u2026"
-    )
 
 
 def _tagged(m: records.Memory, extra: str = "") -> str:
@@ -970,7 +962,7 @@ def _curate_commit_pass(store: Path | None, today: datetime.date) -> None:
     """Commit the store after a pass and trim its logs."""
     if store is not None and git_run.is_repo(store):
         _, failed = common._commit_points(
-            store, lambda n: f"curation pass {today.isoformat()}: {n} files"
+            store, lambda n: f"curation pass {today.isoformat()}: {common.counted(n, 'file')}"
         )
         # git holds the older states now: the logs keep 30 days. Not while an automatic run may be appending
         # to them, and under the commit lock so a commit never sees a half-written log.
