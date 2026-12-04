@@ -163,8 +163,10 @@ def _publish_copy(source: Memory, path: Path, came_from: str, today: datetime.da
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(name)
     try:
-        os.fchmod(fd, _written_mode())
-        with os.fdopen(fd, "wb") as out:
+        with os.fdopen(
+            fd, "wb"
+        ) as out:  # owns the descriptor: closed before the link, as Windows needs
+            os.fchmod(out.fileno(), _written_mode())
             out.write(data)
         update(_parse(tmp, "project"), today, moved_from=came_from, moved_on=today)
         _publish(tmp, path)

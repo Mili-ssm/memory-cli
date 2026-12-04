@@ -43,11 +43,12 @@ def test_a_symlink_is_refused(tmp_path):
         link.symlink_to(target)
     except OSError as error:
         pytest.skip(f"this runner may not create symlinks: {error}")
-    with pytest.raises(OSError, match="symlink") as refused:
+    with pytest.raises(OSError) as refused:
         files.open_read(link, follow_symlinks=False)
     assert _is_refusal(refused.value)
-    with pytest.raises(OSError, match="symlink"):
+    with pytest.raises(OSError) as refused_write:
         files.open_nofollow(link, os.O_WRONLY | os.O_CREAT, 0o600)
+    assert _is_refusal(refused_write.value)
     assert files.is_link(link)
 
 
@@ -59,7 +60,7 @@ def test_a_junction_is_refused(tmp_path):
     link = tmp_path / "junction"
     _junction(link, folder)
     assert files.is_link(link)
-    with pytest.raises(OSError, match="symlink") as refused:
+    with pytest.raises(OSError) as refused:
         files.open_read(link, follow_symlinks=False)
     assert _is_refusal(refused.value)
 

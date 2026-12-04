@@ -46,8 +46,21 @@ def test_no_engine_module_outside_the_seam_imports_an_os_only_module():
 OS_ATTRIBUTES = {"O_NOFOLLOW", "O_NONBLOCK", "replace"}
 
 
+def _is_path_replace(node: ast.AST) -> bool:
+    """`x.replace(target)`: `str.replace` takes two arguments, so one positional argument and no keyword is a
+    `Path.replace`. Limit: a one-argument `replace` of another type would also match (none exists today)."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "replace"
+        and len(node.args) == 1
+        and not node.keywords
+        and not isinstance(node.args[0], ast.Starred)
+    )
+
+
 def _os_attribute_uses(tree: ast.AST) -> set[str]:
-    return {
+    uses = {
         node.attr
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute)
@@ -55,6 +68,9 @@ def _os_attribute_uses(tree: ast.AST) -> set[str]:
         and node.value.id == "os"
         and node.attr in OS_ATTRIBUTES
     }
+    if any(_is_path_replace(node) for node in ast.walk(tree)):
+        uses.add("Path.replace")
+    return uses
 
 
 def test_no_engine_module_outside_the_seam_uses_a_system_dependent_os_call():
