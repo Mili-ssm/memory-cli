@@ -1,0 +1,141 @@
+"""`core/platform/processes.py`: the seam is tested with fakes on every system; the real detach and tree kill run
+only on Windows, where the stage 0 findings (ADR 0059) say they differ."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from memory_cli.core.platform import processes
+
+WINDOWS = sys.platform == "win32"
+
+
+def test_detached_kwargs_on_posix_is_a_new_session(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", False)
+    assert processes.detached_kwargs() == {"start_new_session": True}
+
+
+def test_detached_kwargs_on_windows_breaks_away_unless_told_not_to(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", True)
+    for name, value in (
+        ("CREATE_NEW_PROCESS_GROUP", 0x200),
+        ("CREATE_NO_WINDOW", 0x08000000),
+        ("CREATE_BREAKAWAY_FROM_JOB", 0x01000000),
+    ):
+        monkeypatch.setattr(subprocess, name, value, raising=False)
+    assert processes.detached_kwargs() == {"creationflags": 0x200 | 0x08000000 | 0x01000000}
+    assert processes.detached_kwargs(breakaway=False) == {"creationflags": 0x200 | 0x08000000}
+
+
+def _fake_popen(monkeypatch, refuse_first):
+    calls = []
+
+    def popen(cmd, **kwargs):
+        calls.append(kwargs)
+        if refuse_first and len(calls) == 1:
+            err = OSError(13, "denied")
+            err.winerror = 5  # pyright: ignore[reportAttributeAccessIssue]
+            raise err
+        return "process"
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(processes, "detached_kwargs", lambda *, breakaway=True: {"b": breakaway})
+    return calls
+
+
+def test_popen_detached_retries_once_without_breakaway_when_the_job_denies_it(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", True)
+    calls = _fake_popen(monkeypatch, refuse_first=True)
+    assert processes.popen_detached(["x"], env={}) == "process"
+    assert [c["b"] for c in calls] == [True, False]
+
+
+def test_popen_detached_does_not_retry_other_errors_or_other_systems(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", False)
+    calls = _fake_popen(monkeypatch, refuse_first=True)
+    with pytest.raises(OSError):
+        processes.popen_detached(["x"])
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(WINDOWS, reason="signal.SIGKILL does not exist on Windows")
+def test_kill_tree_on_posix_kills_the_group_and_ignores_a_gone_one(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", False)
+    seen = []
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: seen.append((pid, sig)), raising=False)
+    process = type("P", (), {"pid": 42})()
+    processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
+
+    def gone(pid, sig):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(os, "killpg", gone, raising=False)
+    processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
+    assert seen == [(42, signal.SIGKILL)]
+
+
+@pytest.mark.skipif(WINDOWS, reason="signal.SIGKILL does not exist on Windows")
+def test_kill_tree_on_posix_ignores_permission_errors_only_when_asked(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", False)
+
+    def denied(pid, sig):
+        raise PermissionError
+
+    monkeypatch.setattr(os, "killpg", denied, raising=False)
+    process = type("P", (), {"pid": 42})()
+    processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(PermissionError):
+        processes.kill_tree(process, ignore_permission=False)  # pyright: ignore[reportArgumentType]
+
+
+def test_kill_tree_on_windows_runs_taskkill_then_kills_the_process_itself(monkeypatch):
+    monkeypatch.setattr(processes, "_WINDOWS", True)
+    ran = []
+
+    def run(cmd, **kwargs):
+        ran.append((cmd, kwargs["timeout"], kwargs["stdout"]))
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", run)
+    killed = []
+    process = type("P", (), {"pid": 7, "kill": lambda self: killed.append(True)})()
+    processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
+    assert ran == [(["taskkill", "/T", "/F", "/PID", "7"], 10, subprocess.DEVNULL)]
+    assert killed == [True]
+
+
+def test_catchable_signals_keeps_only_defined_and_unignored_ones(monkeypatch):
+    monkeypatch.setattr(processes, "_WANTED_SIGNALS", ("SIGTERM", "SIGNOPE", "SIGINT"))
+    monkeypatch.setattr(
+        signal, "getsignal", lambda s: signal.SIG_IGN if s == signal.SIGINT else None
+    )
+    assert processes.catchable_signals() == [signal.SIGTERM]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="creation flags and taskkill exist only on Windows")
+def test_a_detached_child_outlives_its_parent_and_kill_tree_takes_its_grandchild(tmp_path: Path):
+    marker = tmp_path / "pids"
+    grand = "import time; time.sleep(60)"
+    child = (
+        "import subprocess, sys, time, pathlib;"
+        f"g = subprocess.Popen([sys.executable, '-c', {grand!r}]);"
+        f"pathlib.Path({str(marker)!r}).write_text(str(g.pid));"
+        "time.sleep(60)"
+    )
+    parent = processes.popen_detached([sys.executable, "-c", child], stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + 15
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    grandchild = int(marker.read_text())
+    assert parent.poll() is None
+    processes.kill_tree(parent)
+    parent.wait(timeout=10)
+    time.sleep(1)
+    out = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {grandchild}"], capture_output=True, text=True, check=False
+    ).stdout
+    assert str(grandchild) not in out

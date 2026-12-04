@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import locks, processes
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from support.paths import ENGINE
@@ -366,7 +366,11 @@ def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="negative exit codes and sh fakes are POSIX; the Windows handler is the seam's catchable_signals",
+)
+@pytest.mark.parametrize("signum", [signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)])
 def test_a_signal_to_mem_leaves_no_push_process(store, hanging_remote, signum):
     listed(store)
     edit(store)
@@ -409,7 +413,8 @@ def test_the_push_is_never_forced_never_prompts_and_keeps_the_user_ssh_command(
     assert "GIT_SSH_COMMAND" not in env and env["GIT_TERMINAL_PROMPT"] == "0"
     assert not env["GIT_ASKPASS"] and env["SSH_ASKPASS_REQUIRE"] == "never"
     assert env["LC_ALL"] == "C"
-    assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["start_new_session"] is True
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert processes.detached_kwargs().items() <= kwargs.items()
 
 
 def _branch(store):

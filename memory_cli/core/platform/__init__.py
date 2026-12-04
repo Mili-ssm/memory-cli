@@ -3,8 +3,9 @@ else in `memory_cli` imports `fcntl` or `msvcrt` (`tests/architecture/test_platf
 
 `locks`: file locks, `flock` on POSIX and `LockFileEx` on Windows.
 `files`: opens that refuse symlinks, and a `replace` that retries on Windows.
+`processes`: detached children, killing a process tree, catchable signals.
 """
 
-from memory_cli.core.platform import files, locks
+from memory_cli.core.platform import files, locks, processes
 
-__all__ = ["files", "locks"]
+__all__ = ["files", "locks", "processes"]

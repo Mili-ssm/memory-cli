@@ -1,6 +1,7 @@
 """OS-specific modules stay behind `core/platform/`: the rest of the engine imports no `fcntl` or `msvcrt`, so one
 seam decides what runs on POSIX and on Windows (ADR 0059 in Agent-Skills). The same goes for `os.O_NOFOLLOW`,
-`os.O_NONBLOCK` and `os.replace`, which behave differently on Windows."""
+`os.O_NONBLOCK` and `os.replace`, which behave differently on Windows; detaching a child, killing a process group
+and `creationflags` live in `core/platform/processes.py` the same way."""
 
 import ast
 
@@ -81,3 +82,26 @@ def test_no_engine_module_outside_the_seam_uses_a_system_dependent_os_call():
         and (hit := _os_attribute_uses(ast.parse(path.read_text(encoding="utf-8"))))
     }
     assert not found, f"use core/platform/files.py instead of os.{sorted(OS_ATTRIBUTES)}: {found}"
+
+
+PROCESS_NAMES = {"start_new_session", "killpg", "creationflags"}
+
+
+def _process_uses(tree: ast.AST) -> set[str]:
+    """`start_new_session=` and `creationflags=` keywords, and `os.killpg` (attribute or imported name)."""
+    uses = {kw.arg for node in ast.walk(tree) if isinstance(node, ast.Call) for kw in node.keywords}
+    uses |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    uses |= {
+        n.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for n in node.names
+    }
+    return {name for name in uses if name in PROCESS_NAMES}
+
+
+def test_no_engine_module_outside_the_seam_detaches_or_kills_a_process_group_itself():
+    found = {
+        path.relative_to(PACKAGE).as_posix(): sorted(hit)
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and (hit := _process_uses(ast.parse(path.read_text(encoding="utf-8"))))
+    }
+    assert not found, f"use core/platform/processes.py instead of {sorted(PROCESS_NAMES)}: {found}"
