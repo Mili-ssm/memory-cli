@@ -27,3 +27,15 @@ def write_fake(folder: Path, name: str, python_source: str) -> Path:
     script.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return script
+
+
+def write_wrapper(folder: Path, name: str, real: list[str], body: str) -> Path:
+    """A fake that runs `body` (Python; `argv` is the call's arguments, `sys` and `Path` are in scope), then hands
+    the call to the `real` command with the same stdio and returns its exit code. `body` may exit first."""
+    source = (
+        "import subprocess, sys\nfrom pathlib import Path\n"
+        f"argv = sys.argv[1:]\n{body}\n"
+        "sys.stdout.flush()\n"
+        f"sys.exit(subprocess.run([*{real!r}, *argv], check=False).returncode)\n"
+    )
+    return write_fake(folder, name, source)
