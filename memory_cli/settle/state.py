@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex
 
 from memory_cli.core import jobs, resources
+from memory_cli.core.platform import processes
 from memory_cli.settle import verdicts as settle_verdicts
 
 if TYPE_CHECKING:
@@ -104,12 +105,11 @@ def _start(
         cmd += ["--store", str(store)]
     if environ.get(ENV_CLAUDE):
         cmd += ["--claude", environ[ENV_CLAUDE]]
-    subprocess.Popen(
+    processes.popen_detached(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
         env=resources.child_env(environ),
     )
     return True

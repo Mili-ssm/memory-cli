@@ -9,13 +9,12 @@ import shlex
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.core import config, safe_io
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import locks, processes
 from memory_cli.core.store_history import commit, git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 from memory_cli.core.store_history.merge_apply import _Merge
@@ -180,30 +179,18 @@ def _plan(store: Path) -> tuple[_Target, int] | None:
     return _Target(remote, ref), ahead
 
 
-def _kill_group(proc: subprocess.Popen[str]) -> None:
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(proc.pid, signal.SIGKILL)
-
-
-def _catchable_signals() -> list[signal.Signals]:
-    if threading.current_thread() is not threading.main_thread():
-        return []
-    wanted = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-    return [signum for signum in wanted if signal.getsignal(signum) != signal.SIG_IGN]
-
-
 @contextlib.contextmanager
 def _group_dies_with_us(proc: subprocess.Popen[str]) -> Generator[None]:
-    """SIGTERM, SIGINT and SIGHUP to `mem` kill the push's whole process group before they take effect (one that is
+    """SIGTERM, SIGINT and SIGHUP (SIGBREAK on Windows) to `mem` kill the push's whole process tree before they take effect (one that is
     ignored stays ignored); any exit but SIGKILL leaves none running. Handlers can only be set from the main thread."""
     previous: dict[int, object] = {}
 
     def handler(signum: int, frame: object) -> None:
-        _kill_group(proc)  # no reaping here: this runs inside the main thread's own wait
+        processes.kill_tree(proc)  # no reaping here: this runs inside the main thread's own wait
         signal.signal(signum, previous[signum])  # pyright: ignore[reportArgumentType]
         os.kill(os.getpid(), signum)
 
-    for signum in _catchable_signals():
+    for signum in processes.catchable_signals():
         previous[signum] = signal.signal(signum, handler) or signal.SIG_DFL
     try:
         yield
@@ -211,7 +198,7 @@ def _group_dies_with_us(proc: subprocess.Popen[str]) -> Generator[None]:
         for signum, old in previous.items():
             signal.signal(signum, old)  # pyright: ignore[reportArgumentType]
         if proc.poll() is None:
-            _kill_group(proc)
+            processes.kill_tree(proc)
             with contextlib.suppress(subprocess.SubprocessError, OSError):
                 proc.wait(timeout=PUSH_TIMEOUT)
 
@@ -246,7 +233,7 @@ def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
     cmd = ["git", "-C", str(store), *git_run._GIT_FLAGS, *args]
     timeout = git_run._step_timeout(timeout)
     try:
-        proc = subprocess.Popen(
+        proc = processes.popen_detached(
             cmd,
             env=_push_env(),
             stdin=subprocess.DEVNULL,
@@ -254,7 +241,6 @@ def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            start_new_session=True,
         )
     except OSError:
         return _Ran(-1, "", "")
@@ -262,7 +248,7 @@ def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            _kill_group(proc)
+            processes.kill_tree(proc)
             with contextlib.suppress(subprocess.SubprocessError, OSError):
                 proc.communicate(timeout=PUSH_TIMEOUT)
             return None

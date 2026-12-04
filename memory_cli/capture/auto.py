@@ -16,7 +16,7 @@ from pathlib import Path
 from memory_cli.capture import state as cs
 from memory_cli.capture.window import NO_CLAUDE, Window, run_window_of
 from memory_cli.core import jobs, resources
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import locks, processes
 from memory_cli.memories import records
 
 LOCK_POLL_SECONDS = 5.0
@@ -109,12 +109,11 @@ def start_corroboration(claude: str | None) -> None:
     """Start `mem-corroborate auto` detached; a failure to start it is swallowed."""
     with contextlib.suppress(Exception):
         cmd = [*CORROBORATE, "auto", *(["--claude", claude] if claude else [])]
-        subprocess.Popen(
+        processes.popen_detached(
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
             env=resources.child_env(),
         )
 

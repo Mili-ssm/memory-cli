@@ -1,0 +1,84 @@
+"""Detached children, killing a process tree and catchable signals, which differ between POSIX and Windows.
+
+POSIX: a child detached with `start_new_session` leads its own process group, and `killpg` takes the whole tree.
+Windows: `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` detaches the child from the console, and
+`CREATE_BREAKAWAY_FROM_JOB` takes it out of the host's job object, which would otherwise kill it when the host
+closes the job (stage 0 of ADR 0059, task 0a: without breakaway permission a detached grandchild dies with the
+job). A job that forbids breakaway makes CreateProcess fail with access denied, so `popen_detached` retries once
+without the flag. `kill_tree` runs `taskkill /T /F`, which walks the parent links, and falls back to the process.
+
+Signals: Windows defines SIGTERM, SIGINT and SIGBREAK (Ctrl+Break and a closing console) but no SIGHUP, so SIGBREAK
+is the stand-in for the hang-up of a closing terminal. `os.kill(os.getpid(), signum)` on Windows ends the process
+through `TerminateProcess` with `signum` as exit code: the re-raise a handler does is a plain termination there."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import signal
+import subprocess
+import sys
+import threading
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+_WINDOWS = sys.platform == "win32"
+_TASKKILL_TIMEOUT = 10  # seconds
+_WANTED_SIGNALS = ("SIGTERM", "SIGINT", "SIGHUP", "SIGBREAK")
+_ACCESS_DENIED = 5  # winerror of a CreateProcess refused by the job
+
+
+def detached_kwargs(*, breakaway: bool = True) -> dict[str, Any]:
+    """`Popen` keyword arguments that start the child outside the caller's session (POSIX) or console and job
+    (Windows). `breakaway=False` leaves out `CREATE_BREAKAWAY_FROM_JOB`; it only matters on Windows."""
+    if not _WINDOWS:
+        return {"start_new_session": True}
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW  # pyright: ignore[reportAttributeAccessIssue]
+    if breakaway:
+        flags |= subprocess.CREATE_BREAKAWAY_FROM_JOB  # pyright: ignore[reportAttributeAccessIssue]
+    return {"creationflags": flags}
+
+
+def popen_detached(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen[Any]:
+    """`subprocess.Popen(cmd, **kwargs)` detached per `detached_kwargs()`. On Windows a job that forbids breakaway
+    (access denied) makes it retry once without `CREATE_BREAKAWAY_FROM_JOB`; any other error propagates."""
+    try:
+        return subprocess.Popen(cmd, **kwargs, **detached_kwargs())
+    except OSError as exc:
+        if not _WINDOWS or getattr(exc, "winerror", None) != _ACCESS_DENIED:
+            raise
+    return subprocess.Popen(cmd, **kwargs, **detached_kwargs(breakaway=False))
+
+
+def kill_tree(process: subprocess.Popen[Any]) -> None:
+    """Kill `process` and its descendants; a tree that is already gone is not an error."""
+    if not _WINDOWS:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_TASKKILL_TIMEOUT,
+            check=False,
+        )
+    with contextlib.suppress(OSError):
+        process.kill()  # the child itself, when taskkill is missing or timed out
+
+
+def catchable_signals() -> list[signal.Signals]:
+    """The signals a long operation cleans up on that this system defines and the process has not ignored; none
+    off the main thread, where handlers cannot be set."""
+    if threading.current_thread() is not threading.main_thread():
+        return []
+    found = [getattr(signal, name, None) for name in _WANTED_SIGNALS]
+    return [
+        signum
+        for signum in found
+        if signum is not None and signal.getsignal(signum) != signal.SIG_IGN
+    ]

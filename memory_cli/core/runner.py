@@ -12,15 +12,16 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
+import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_cli.core import config, headless
-from memory_cli.core.platform import files
+from memory_cli.core.platform import files, processes
 
 if TYPE_CHECKING:
     import argparse
@@ -28,6 +29,9 @@ if TYPE_CHECKING:
 
 RUNNERS = ("claude", "codex")
 PRIVATE_MODE = 0o700
+PRIVATE_FILE_MODE = 0o600
+_REMOVE_TRIES = 5  # tries to remove the run's `codex-home` (Windows keeps a file busy for a moment)
+_REMOVE_DELAY = 0.2  # seconds between two tries
 
 # (claude tier, effort) -> (codex model, codex effort). A copy of what `scripts/port.py` derives from
 # `shared/models.toml` (the installed plugin has no `shared/`); `scripts/tests/test_runner_models.py` keeps them equal.
@@ -215,7 +219,34 @@ def drop_codex_home(run_dir: Path) -> None:
     with contextlib.suppress(OSError):
         if fresh.is_file() and not fresh.is_symlink() and real.is_symlink():
             return
-        shutil.rmtree(home)
+    _remove_tree(home)
+
+
+def _remove_tree(home: Path) -> None:
+    """`shutil.rmtree` retried a bounded number of times (Windows: a file the dying child still holds cannot be
+    deleted for a moment), then one line on stderr: a credential copy that stays must be visible."""
+    for attempt in range(_REMOVE_TRIES):
+        try:
+            shutil.rmtree(home)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if attempt == _REMOVE_TRIES - 1:
+                print(
+                    f"mem: could not remove {home} (a credential copy may remain): {exc}",
+                    file=sys.stderr,
+                )
+            else:
+                time.sleep(_REMOVE_DELAY)
+        else:
+            return
+
+
+def _copy_private(source: Path, target: Path) -> None:
+    """Copy `source` to `target` created with mode 0600, so the credential is never readable by others."""
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, PRIVATE_FILE_MODE)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(source.read_bytes())
 
 
 def codex_env(run_dir: Path) -> dict[str, str]:
@@ -225,14 +256,20 @@ def codex_env(run_dir: Path) -> dict[str, str]:
     (observed 2026-11-27); with HOME in the run folder it finds nothing. The real `CODEX_HOME` would also load the
     owner's `AGENTS.md` and plugins into the prompt (`project_doc_max_bytes=0` does not drop them), so
     `<run_dir>/codex-home` (mode 0700) holds only a symlink to the real `auth.json`; the credential is never
-    copied, and without a real `auth.json` the link is left out and Codex reports the missing login itself."""
+    copied unless the system refuses symlinks (Windows without the privilege: a 0600 copy that `sync_auth` writes
+    back and `drop_codex_home` removes), and without a real `auth.json` the link is left out and Codex reports the missing login itself."""
     env = headless.session_env()
     real_codex = _real_codex_home()
     clean = run_dir / "codex-home"
     clean.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
     link = clean / "auth.json"
     if (real_codex / "auth.json").is_file() and not link.is_symlink():
-        link.symlink_to(real_codex / "auth.json")
+        try:
+            link.symlink_to(real_codex / "auth.json")
+        except (
+            OSError
+        ):  # Windows without the symlink privilege: a private copy, removed by `drop_codex_home`
+            _copy_private(real_codex / "auth.json", link)
     env["CODEX_HOME"] = str(clean)
     env["HOME"] = str(run_dir / "home")
     for var, sub in (
@@ -263,20 +300,18 @@ def run_codex(
 ) -> CodexRaw:
     """Run a Codex session with the prompt on stdin (closed after it); output decoded as UTF-8 with replacement. A
     timeout returns the partial output with `timed_out=True` and no return code, an `OSError` propagates."""
-    process = subprocess.Popen(
+    process = processes.popen_detached(
         cmd,
         cwd=cwd,
         env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        start_new_session=True,
     )
     try:
         stdout, stderr = process.communicate(prompt.encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+        processes.kill_tree(process)
         for pipe in (process.stdin, process.stdout, process.stderr):
             if pipe is not None:
                 pipe.close()

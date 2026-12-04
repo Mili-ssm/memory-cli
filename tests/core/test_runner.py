@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import stat
 import sys
 import time
@@ -497,3 +498,58 @@ def test_codex_timeout_terminates_child_holding_pipe(tmp_path: Path) -> None:
             break
         time.sleep(0.02)
     assert state in {"gone", "Z"}
+
+
+def test_codex_env_copies_auth_with_mode_0600_when_symlinks_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, real, _ = _auth_world(tmp_path, monkeypatch)
+    real.write_text(OLD_AUTH, encoding="utf-8")
+    shutil.rmtree(run_dir / "codex-home")
+
+    def refuse(self: Path, *args: object, **kwargs: object) -> None:
+        raise OSError(1314, "A required privilege is not held by the client")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    env = runner.codex_env(run_dir)
+    copy = Path(env["CODEX_HOME"]) / "auth.json"
+    assert not copy.is_symlink() and copy.read_text(encoding="utf-8") == OLD_AUTH
+    if os.name == "posix":
+        assert copy.stat().st_mode & 0o777 == 0o600
+
+
+def test_drop_codex_home_retries_then_logs_instead_of_hiding_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, _ = _auth_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_REMOVE_DELAY", 0)
+    calls = []
+
+    def busy(path: object) -> None:
+        calls.append(path)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(runner.shutil, "rmtree", busy)
+    runner.drop_codex_home(run_dir)
+    assert len(calls) == runner._REMOVE_TRIES
+    assert "could not remove" in capsys.readouterr().err
+
+
+def test_drop_codex_home_succeeds_when_a_retry_gets_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, _ = _auth_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(runner, "_REMOVE_DELAY", 0)
+    real_rmtree = shutil.rmtree
+    calls = []
+
+    def flaky(path: Path) -> None:
+        calls.append(path)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        real_rmtree(path)
+
+    monkeypatch.setattr(runner.shutil, "rmtree", flaky)
+    runner.drop_codex_home(run_dir)
+    assert len(calls) == 3 and not (run_dir / "codex-home").exists()
+    assert not capsys.readouterr().err
