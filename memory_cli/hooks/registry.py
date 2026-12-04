@@ -43,6 +43,10 @@ RAW_INPUT = {
     "subagent-start",
 }
 
+# Events whose bash hook never read stdin: the dispatcher does not wait on it (a host that leaves it open would cost
+# up to the stdin deadline out of the hook's time-out); `raw` is empty and `payload` None.
+NO_INPUT = {"offload-policy", "session-env", "session-start-sync"}
+
 
 def events() -> list[str]:
     """The events `mem hook` handles, sorted: the plugin launcher runs its bash hook for any other."""

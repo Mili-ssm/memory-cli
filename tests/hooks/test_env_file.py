@@ -66,6 +66,21 @@ def test_a_quoted_value_reads_back_in_bash(value):
     assert done.stdout == value.encode()
 
 
+@pytest.mark.skipif(BASH is None, reason="bash is not installed")
+@pytest.mark.parametrize("value", VALUES, ids=repr)
+def test_an_exported_line_reads_back_in_bash(tmp_path, value):
+    """The file is sourced: `export NAME=VALUE`, as `export` written by the hook, gives the value back."""
+    path = tmp_path / "env"
+    env_file.export({"CLAUDE_ENV_FILE": str(path)}, "X", value)
+    done = subprocess.run(
+        [str(BASH), "-c", f'. {env_file.bash_quote(str(path))}; printf %s "$X"'],
+        env={"PATH": ""},
+        capture_output=True,
+        check=True,
+    )
+    assert done.stdout == value.encode()
+
+
 def test_export_appends_lines(tmp_path):
     path = tmp_path / "env"
     path.write_bytes(b"export OLD=1\n")

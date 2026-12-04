@@ -412,7 +412,7 @@ def test_an_init_that_hangs_is_killed_and_the_hook_goes_on(tmp_path, run, spy, m
 
 
 @pytest.mark.slow
-def test_limit_session_env_init_hangs_for_3_s(tmp_path, run, monkeypatch):
+def test_an_init_that_sleeps_past_a_shortened_limit_is_killed(tmp_path, run, monkeypatch):
     """A real process that sleeps is killed at the bound and the hook returns."""
     marker = tmp_path / "alive"
     script = f"import pathlib, time; time.sleep(1.5); pathlib.Path({str(marker)!r}).write_text('x')"
