@@ -1,6 +1,9 @@
 """The store and memories a hook hands to `mem`: ports of `plugins/memory/tests/hooks/test_hooks_store_env.py`
 (the cases that name a helper or the `session-env.sh` record rules; each test is named after the plugin test it mirrors)."""
 
+import os
+import sys
+
 import pytest
 from memory_cli.hooks import hook_record, store_env
 
@@ -29,10 +32,12 @@ def _cfg(tmp_path):
 
 
 def _sync(tmp_path, store=None, memories=None):
-    """What the SessionStart hook does to the two config files for the given options."""
+    """What the SessionStart hook does to the two config files for the given options; returns what it exports."""
     env = _env(tmp_path)
-    hook_record.sync_option_file(env, "store", store or "")
-    hook_record.sync_option_file(env, "memories", memories or "")
+    return [
+        hook_record.sync_option_file(env, "store", store or "", "MEM_STORE"),
+        hook_record.sync_option_file(env, "memories", memories or "", "MEM_MEMORIES"),
+    ]
 
 
 def test_the_option_is_handed_to_mem(tmp_path):
@@ -88,7 +93,7 @@ def test_an_empty_option_counts_as_unset(tmp_path):
 def test_session_env_option_cleared_keeps_a_file_it_has_no_record_of(tmp_path):
     cfg = _cfg(tmp_path)
     (cfg / "store").write_text("/old\n", encoding="utf-8")
-    _sync(tmp_path)
+    assert _sync(tmp_path) == [None, None]
     assert (cfg / "store").read_text(encoding="utf-8") == "/old\n"
     assert store_env.store_env(_env(tmp_path)) == {
         "MEM_STORE": "/old"
@@ -99,7 +104,7 @@ def test_session_env_keeps_a_hand_written_store_file(tmp_path):
     cfg = _cfg(tmp_path)
     (cfg / "store").write_text("/by/hand\n", encoding="utf-8")
     _default_store(tmp_path, marked=True)
-    _sync(tmp_path)
+    assert _sync(tmp_path) == [None, None]
     assert (cfg / "store").read_text(encoding="utf-8") == "/by/hand\n"
     assert store_env.store_env(_env(tmp_path)) == {
         "MEM_STORE": "/by/hand"
@@ -128,14 +133,17 @@ def test_session_env_clearing_the_option_removes_a_stale_record_only(tmp_path):
 def test_session_env_option_set_keeps_a_different_hand_written_file(tmp_path):
     cfg = _cfg(tmp_path)
     (cfg / "store").write_text("/by/hand\n", encoding="utf-8")
-    _sync(tmp_path, store="/opt")
+    assert _sync(tmp_path, store="/opt")[0] == (
+        "MEM_STORE",
+        "/opt",
+    )  # exported though the file stays
     assert (cfg / "store").read_text(encoding="utf-8") == "/by/hand\n"
     assert not (cfg / "store.hook").exists()
 
 
 def test_session_env_option_set_with_no_file_writes_file_and_record(tmp_path):
     cfg = _cfg(tmp_path)
-    _sync(tmp_path, store="/opt")
+    assert _sync(tmp_path, store="/opt")[0] == ("MEM_STORE", "/opt")
     assert (cfg / "store").read_text(encoding="utf-8") == "/opt\n"
     assert (cfg / "store.hook").read_text(encoding="utf-8") == "/opt\n"
 
@@ -157,7 +165,7 @@ def test_session_env_updates_a_file_it_wrote_when_the_option_changes(tmp_path):
 
 def test_session_env_memories_file_follows_the_same_rules(tmp_path):
     cfg = _cfg(tmp_path)
-    _sync(tmp_path, memories="/m")
+    assert _sync(tmp_path, memories="/m")[1] == ("MEM_MEMORIES", "/m")
     assert (cfg / "memories").read_text(encoding="utf-8") == "/m\n"
     assert (cfg / "memories.hook").read_text(encoding="utf-8") == "/m\n"
     _sync(tmp_path)
@@ -178,14 +186,42 @@ def test_session_env_does_not_overwrite_an_empty_file_it_has_no_record_of(tmp_pa
     assert not (cfg / "store.hook").exists()
 
 
-def test_session_env_without_a_config_folder_does_nothing(tmp_path):
-    hook_record.sync_option_file(
-        {}, "store", "/opt"
-    )  # no HOME, no XDG_CONFIG_HOME: no file, no failure
+def test_session_env_without_a_config_folder_does_nothing():
+    # no HOME, no XDG_CONFIG_HOME: no file, no failure; the option is still exported
+    assert hook_record.sync_option_file({}, "store", "/opt", "MEM_STORE") == ("MEM_STORE", "/opt")
+    assert hook_record.sync_option_file({}, "store", "", "MEM_STORE") is None
+
+
+def test_session_env_keeps_a_hand_written_file_larger_than_the_limit(tmp_path):
+    cfg = _cfg(tmp_path)
+    big = b"/" + b"x" * 2_000_000
+    (cfg / "store").write_bytes(big)
+    assert _sync(tmp_path, store="/opt")[0] == ("MEM_STORE", "/opt")
+    assert (cfg / "store").read_bytes() == big
+    assert not (cfg / "store.hook").exists()
+    _sync(tmp_path)
+    assert (cfg / "store").read_bytes() == big
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="file modes do not deny reads on Windows or to root",
+)
+def test_session_env_keeps_a_hand_written_file_it_cannot_read(tmp_path):
+    cfg = _cfg(tmp_path)
+    (cfg / "store").write_text("/by/hand\n", encoding="utf-8")
+    (cfg / "store").chmod(0)
+    try:
+        assert _sync(tmp_path, store="/opt")[0] == ("MEM_STORE", "/opt")
+        _sync(tmp_path)
+    finally:
+        (cfg / "store").chmod(0o600)
+    assert (cfg / "store").read_text(encoding="utf-8") == "/by/hand\n"
+    assert not (cfg / "store.hook").exists()
 
 
 def test_session_env_survives_a_config_folder_it_cannot_create(tmp_path):
     blocker = tmp_path / "cfg"
     blocker.write_text("a file where the folder goes", encoding="utf-8")
-    _sync(tmp_path, store="/opt")  # the hook stays silent
+    assert _sync(tmp_path, store="/opt")[0] == ("MEM_STORE", "/opt")  # the hook stays silent
     assert blocker.read_text(encoding="utf-8") == "a file where the folder goes"

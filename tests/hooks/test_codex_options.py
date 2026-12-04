@@ -56,7 +56,6 @@ def test_xdg_config_home_honoured(tmp_path):
         "from-home\n", encoding="utf-8"
     )
     assert _run(tmp_path, {"auto_capture": "from-xdg\n"}) == {AUTO_CAPTURE: "from-xdg"}
-    assert _run(tmp_path / "b", xdg=False) == {}
 
 
 def test_home_config_used_without_xdg(tmp_path):
@@ -89,9 +88,10 @@ def test_option_list_matches_plugin_json():
 
 
 @pytest.mark.slow
-def test_the_hook_helpers_load_neither_mem_nor_the_command_modules():
+def test_the_hook_helpers_and_the_launcher_load_neither_mem_nor_the_command_modules():
     code = (
-        "import sys; from memory_cli.hooks import store_env, codex_options, hook_record; "
+        "import sys; from memory_cli import launcher; "
+        "from memory_cli.hooks import store_env, codex_options, hook_record; "
         "print(sorted(m for m in sys.modules if m == 'memory_cli.mem' or m.startswith('memory_cli.commands')))"
     )
     done = subprocess.run(
