@@ -7,11 +7,11 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from memory_cli.core.platform import files
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from memory_cli.notes import due
@@ -58,7 +58,7 @@ def _store(cache: Path, key: str, today: str, counts: tuple[int, int]) -> None:
         tmp = handle.name
     try:
         Path(tmp).write_text(json.dumps(known, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(tmp, cache)
+        files.replace(tmp, cache)
     except OSError:
         Path(tmp).unlink(missing_ok=True)  # a failed write leaves no temp file behind
         raise

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from memory_cli.core import config
+from memory_cli.core.platform import files
+from memory_cli.core.platform.files import is_link
 from memory_cli.memories import project_links
 from memory_cli.memories.model import GLOBAL_DIR, PROJECT_DIR, PROJECT_KEY_LEN
 from memory_cli.memories.terms import store_is_writable
@@ -135,7 +137,7 @@ def _write_registry(data: Path, reg: dict[str, dict[str, str]]) -> None:
     tmp = data / f"{REGISTRY_FILE}.{os.getpid()}.tmp"
     try:
         tmp.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, data / REGISTRY_FILE)
+        files.replace(tmp, data / REGISTRY_FILE)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -224,7 +226,7 @@ def _tracked_names(project: Path) -> list[Path] | Literal["gitlink", "unknown"]:
     as a gitlink, "unknown" when git is missing, fails or times out."""
     folder = project / PROJECT_DIR
     try:
-        if folder.is_symlink() or (folder / ".git").exists():  # a symlink is never a safe folder
+        if is_link(folder) or (folder / ".git").exists():  # a symlink is never a safe folder
             return "gitlink"
         run = subprocess.run(
             [

@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from memory_cli.core import frontmatter, safe_io
+from memory_cli.core.platform.files import is_link
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import (
     KINDS,
@@ -253,7 +254,7 @@ def _memory_paths(paths: list[Path], scope: str) -> list[Path]:
     return [
         p
         for p in sorted(paths, key=lambda p: p.stem)
-        if p.is_file() and not (scope == "project" and p.is_symlink())
+        if p.is_file() and not (scope == "project" and is_link(p))
     ]
 
 
@@ -261,7 +262,7 @@ def _loadable(folder: Path, scope: str) -> bool:
     if not folder.is_dir():
         return False
     # a cloned repository's planted link; global folders may be synced links
-    return not (scope == "project" and folder.is_symlink())
+    return not (scope == "project" and is_link(folder))
 
 
 def load_memories(folder: Path | None, scope: str) -> list[Memory]:

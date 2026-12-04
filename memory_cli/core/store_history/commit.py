@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.core import config, safe_io
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import files, locks
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
 from memory_cli.core.store_limits import LOCAL_DIRS, MAX_FILE_BYTES
@@ -167,7 +167,7 @@ def _replace_held(path: Path, held: list[str]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write("".join(f"{p}\n" for p in held))
-        os.replace(tmp, path)
+        files.replace(tmp, path)
     except OSError:
         Path(tmp).unlink(missing_ok=True)
         raise

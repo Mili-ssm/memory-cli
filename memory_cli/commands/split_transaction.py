@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from memory_cli.core import jobs, safe_io
 from memory_cli.core.file_journal import FileJournal
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import files, locks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -206,7 +206,7 @@ def split_status(root: Path) -> tuple[bool, list[str]]:  # ruff: ignore[complex-
     lock = journal.folder / jobs.LOCK_NAME
     safe_io.refuse_symlink_chain(root, lock)
     try:
-        fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = files.open_nofollow(lock, os.O_RDONLY)
     except FileNotFoundError:
         return False, []
     try:

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
 from memory_cli.core import frontmatter, resources
+from memory_cli.core.platform.files import is_link
 from memory_cli.memories import matching, move, records, stages, visible
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
@@ -355,7 +356,7 @@ def source_text(root: Path, rel: str) -> Path | None:
     texts: list[Path] = []
     for pattern in ("*.txt", "*.md"):
         texts = (
-            [p for p in folder.glob(pattern) if p.is_file() and not p.is_symlink()]
+            [p for p in folder.glob(pattern) if p.is_file() and not is_link(p)]
             if folder.is_dir()
             else []
         )

@@ -14,6 +14,7 @@ import time
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, Unpack
 
 from memory_cli.core import headless
+from memory_cli.core.platform import files
 from memory_cli.syntheses import document
 from memory_cli.syntheses import units as synthesis_units
 from memory_cli.synthesize import pipeline as sp
@@ -161,4 +162,4 @@ def save_done(path: Path, store: str, handle: str, entries: dict[str, str]) -> N
     data.setdefault(store, {}).setdefault(handle, {}).update(entries)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    files.replace(tmp, path)

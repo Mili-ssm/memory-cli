@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
+from memory_cli.core.platform.files import is_link
 from memory_cli.memories.locations import (
     LinkUnreachableError,
     _main_worktree,
@@ -85,7 +86,7 @@ def _usable_memory(folder: Path, env: Mapping[str, str]) -> bool:
         info = mem.lstat()
     except (OSError, LinkUnreachableError):
         return False
-    return mem.is_dir() and not mem.is_symlink() and info.st_uid == os.getuid()
+    return mem.is_dir() and not is_link(mem) and info.st_uid == os.getuid()
 
 
 def _through_main_worktree(folder: Path) -> Path:
