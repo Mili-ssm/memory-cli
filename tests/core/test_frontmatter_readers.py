@@ -4,15 +4,18 @@ Each reader accepts LF or CRLF endings, a BOM, trailing spaces after the closing
 no newline after it. A writer that edits one field keeps the BOM, the line endings and the closing fence.
 """
 
+import datetime
 import pathlib
 from typing import NamedTuple
 
 import pytest
+import yaml
 from memory_cli.commands import common, edit, hooks
 from memory_cli.core import frontmatter
-from memory_cli.memories import parse
+from memory_cli.memories import parse, write
 from memory_cli.notes import note
 from memory_cli.syntheses import document
+from memory_cli.syntheses import edit as syn_edit
 from memory_cli.synthesize import run as synthesize_run
 
 HEAD = 'part_of: "x"\nsuperseded_by: y'
@@ -139,14 +142,94 @@ def test_editing_one_field_keeps_every_other_byte(name):
 def test_hooks_reads_a_closing_fence_cut_off_by_the_size_limit(tmp_path):
     """The hook reads the first 16 KB, so its closing `---` may be the last characters read."""
     path = tmp_path / "n.md"
-    path.write_text("---\nsuperseded_by: y\n---junk", encoding="utf-8")
+    path.write_text("---\nsuperseded_by: y\n---", encoding="utf-8")
     assert hooks._is_superseded_file(path) is True
 
 
-@pytest.mark.parametrize("name", VALID)
-def test_join_of_a_split_is_the_same_text(name):
-    text = INPUTS[name]
+def test_hooks_does_not_close_the_block_on_a_fence_with_text_after_it(tmp_path):
+    """`---x` is not a closing fence for the hook, as for every other reader."""
+    path = tmp_path / "n.md"
+    path.write_text("---\nsuperseded_by: y\n---x\n", encoding="utf-8")
+    assert hooks._is_superseded_file(path) is False
+    assert frontmatter.split(path.read_text(encoding="utf-8")) is None
+
+
+BOMS = {"no_bom": "", "bom": BOM}
+EOLS = {"lf": "\n", "crlf": "\r\n"}
+BLOCKS = {  # the lines of the block, joined by the line ending
+    "empty": [],
+    "one_key": ["a: 1"],
+    "block_scalar_blank": ["a: |", "  x", "", "  y"],
+    "trailing_blank": ["a: 1", ""],
+    "two_trailing_blank": ["a: 1", "", ""],
+    "only_blank": [""],
+    "dashes_in_scalar": ["a: |", "  ---   ", "  y"],
+}
+CLOSES = {"bare": "---", "spaces": "---  ", "no_final_newline": None}
+BODIES = {"empty": "", "text": "body\n", "dashes": "---\nmore\n"}
+
+
+@pytest.mark.parametrize("body", BODIES.values(), ids=BODIES)
+@pytest.mark.parametrize("close", CLOSES.values(), ids=CLOSES)
+@pytest.mark.parametrize("block", BLOCKS.values(), ids=BLOCKS)
+@pytest.mark.parametrize("eol", EOLS.values(), ids=EOLS)
+@pytest.mark.parametrize("bom", BOMS.values(), ids=BOMS)
+def test_join_of_a_split_is_the_same_text(bom, eol, block, close, body):
+    inner = "".join(ln + eol for ln in block)
+    if close is None:
+        if body:
+            pytest.skip("a closing fence with no newline ends the text")
+        fence = "---"
+    else:
+        fence = close + eol
+    text = f"{bom}---{eol}{inner}{fence}{body}"
     parts = frontmatter.split(text)
     assert parts is not None
     assert frontmatter.join(parts.head, parts.body, parts) == text
+    assert frontmatter.join(parts.lines, parts.body, parts) == text
     assert text[: parts.end] + parts.body == text
+
+
+def test_join_keeps_a_block_with_mixed_line_endings_when_the_head_is_unchanged():
+    text = "---\r\na: 1\nb: 2\r\n---\r\nbody"
+    parts = frontmatter.split(text)
+    assert parts is not None
+    assert frontmatter.join(parts.lines, parts.body, parts) == text
+
+
+def test_editing_a_field_keeps_a_trailing_blank_line():
+    assert common._set_field("---\na: 1\n\n---\nbody", "b", 2) == "---\na: 1\n\nb: 2\n---\nbody"
+
+
+def test_attach_keeps_a_blank_line_inside_a_block_scalar():
+    text = "---\ntitle: T\nnote: |\n  one\n\n  two\n---\nbody\n"
+    new = edit._set_part_of(text, "P", "H")
+    before, after = (yaml.safe_load(frontmatter.split(t).head) for t in (text, new))  # type: ignore[union-attr]
+    assert after.pop("part_of") == "P"
+    assert after.pop("part_of_hash") == "H"
+    assert after == before
+    assert "  one\n\n  two\n" in new
+
+
+@pytest.mark.parametrize("eol", EOLS.values(), ids=EOLS)
+def test_bumped_sets_updated_and_keeps_the_line_endings(eol):
+    text = eol.join(["---", "title: T", "updated: '2026-01-01'", "---", "body\n"])
+    new = syn_edit.bumped(text, datetime.date(2026, 12, 4))
+    assert new == text.replace("2026-01-01", "2026-12-04")
+
+
+MEMORY = ["---", "kind: lesson", "claim: a claim", "created: 2026-01-01", "---", "body\n"]
+
+
+@pytest.mark.parametrize("bom", BOMS.values(), ids=BOMS)
+@pytest.mark.parametrize("eol", EOLS.values(), ids=EOLS)
+def test_updating_a_memory_keeps_its_bom_and_line_endings(bom, eol, tmp_path):
+    path = tmp_path / "m.md"
+    path.write_bytes((bom + eol.join(MEMORY)).encode())
+    memory = parse._parse(path, "global")
+    write.update(memory, datetime.date(2026, 12, 4), context="ctx")
+    new = path.read_bytes().decode()
+    assert new.startswith(f"{bom}---{eol}kind: lesson{eol}")
+    assert f"context: ctx{eol}---{eol}" in new
+    assert new.endswith(eol.join(["", "body\n"]))
+    assert new.replace("\r\n", "\n").count("\r") == 0

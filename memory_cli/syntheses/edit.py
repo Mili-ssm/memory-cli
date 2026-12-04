@@ -92,7 +92,7 @@ def _bump(text: str, today: datetime.date) -> str:
     if not parts:
         return text
     head = re.sub(
-        r"^updated:[ \t]*[^\r\n]*$",
+        r"^updated:[ \t]*[^\r\n]*(?=\r?$)",
         f"updated: '{today.isoformat()}'",
         text[: parts.end],
         count=1,
@@ -542,13 +542,13 @@ def with_topics(path: Path, topics: Sequence[str], today: datetime.date) -> tupl
         raise ValueError(f"{path.name}: no YAML frontmatter")
     if "\r" in old[: parts.end]:
         raise ValueError(f"{path.name} has CRLF line ends: convert it to LF first")
-    lines = parts.head.split("\n")
+    lines = parts.lines
     start, end = _topics_range(lines, path)
     rendered = yaml.safe_dump(
         list(topics), allow_unicode=True, default_flow_style=True, width=YAML_WIDTH
     ).split("\n")[0]
     lines[start:end] = [f"topics: {rendered}"]
-    new = _bump(frontmatter.join("\n".join(lines), parts.body, parts), today)
+    new = _bump(frontmatter.join(lines, parts.body, parts), today)
     _check_topics(path, new, topics)
     return old, new
 

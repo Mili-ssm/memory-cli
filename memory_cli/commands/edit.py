@@ -669,12 +669,8 @@ def _set_part_of(text: str, part_of: str, digest: str) -> str:
     parts = frontmatter.split(text)
     if parts is None:
         raise ValueError("the note has no frontmatter")
-    kept = [ln for ln in parts.head.split("\n") if ln and not re.match(r"part_of(_hash)?:", ln)]
-    head = "\n".join([
-        *kept,
-        f"part_of: {json.dumps(part_of)}",
-        f"part_of_hash: {json.dumps(digest)}",
-    ])
+    kept = [ln for ln in parts.lines if not re.match(r"part_of(_hash)?:", ln)]
+    head = [*kept, f"part_of: {json.dumps(part_of)}", f"part_of_hash: {json.dumps(digest)}"]
     return frontmatter.join(head, parts.body, parts)
 
 

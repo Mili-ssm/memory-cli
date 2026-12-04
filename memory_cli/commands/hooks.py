@@ -74,7 +74,7 @@ def _is_superseded_file(path: Path) -> bool:
             head = f.read(16384)
     except OSError:
         return False
-    parts = frontmatter.split(head, open_end=True)
+    parts = frontmatter.split(head)
     return parts is not None and _SUPERSEDED_LINE.search(parts.head) is not None
 
 

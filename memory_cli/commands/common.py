@@ -105,7 +105,7 @@ def _set_field(text: str, key: str, value: Any) -> str:
     parts = frontmatter.split(text)
     if parts is None:
         raise ValueError("the note has no frontmatter")
-    lines = parts.head.split("\n") if parts.head else []
+    lines = parts.lines
     start = next((i for i, ln in enumerate(lines) if re.match(rf"{re.escape(key)}:", ln)), None)
     end = start
     if start is not None:
@@ -121,7 +121,7 @@ def _set_field(text: str, key: str, value: Any) -> str:
     )
     new = [] if value is None else [f"{key}: {rendered}"]
     new_lines = lines[:start] + new + lines[end:] if start is not None else lines + new
-    return frontmatter.join("\n".join(new_lines), parts.body, parts)
+    return frontmatter.join(new_lines, parts.body, parts)
 
 
 def _usage_log(env: Mapping[str, str]) -> Path | None:

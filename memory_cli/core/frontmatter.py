@@ -7,12 +7,13 @@ of the opening fence and the closing fence as written. Imports only the standard
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-_BLOCK = r"\A(?P<bom>﻿?)---(?P<eol>\r?\n)(?P<inner>(?:[^\n]*\n)*?)(?P<close>---[ \t]*{end})"
-_CLOSED = re.compile(_BLOCK.format(end=r"(?:\r?\n|\Z)"))
-# Reading a prefix of a file: a closing `---` is enough, the rest of the line may be cut off.
-_OPEN_END = re.compile(_BLOCK.format(end=""))
+# A text cut off at a size limit closes the same way: its closing `---` line ends where the text ends.
+_BLOCK = re.compile(
+    r"\A(?P<bom>﻿?)---(?P<eol>\r?\n)(?P<inner>(?:[^\n]*\n)*?)(?P<close>---[ \t]*(?:\r?\n|\Z))"
+)
 
 
 @dataclass(frozen=True)
@@ -25,8 +26,13 @@ class Parts:
 
     @property
     def head(self) -> str:
-        """The block's text with LF endings and no final newline (`a: 1` for a block holding one line)."""
-        return self.inner.replace("\r\n", "\n").removesuffix("\n")
+        """The block's text with LF endings, each line ending kept (`a: 1` then a newline for a one-line block)."""
+        return self.inner.replace("\r\n", "\n")
+
+    @property
+    def lines(self) -> list[str]:
+        """The block's lines without line endings (blank lines included); `[]` for an empty block."""
+        return self.head.split("\n")[:-1]
 
     @property
     def end(self) -> int:
@@ -39,26 +45,27 @@ class Parts:
         return 3 + self.inner.count("\n")
 
 
-def split(text: str, *, open_end: bool = False) -> Parts | None:
-    """The frontmatter block at the start of `text`, or None when there is none.
-
-    `open_end` takes a closing `---` without checking what follows it, for a text cut off at a size limit.
-    """
-    m = (_OPEN_END if open_end else _CLOSED).match(text)
+def split(text: str) -> Parts | None:
+    """The frontmatter block at the start of `text`, or None when there is none."""
+    m = _BLOCK.match(text)
     if m is None:
         return None
     return Parts(m["bom"], m["eol"], m["inner"], m["close"], text[m.end() :])
 
 
-def join(head: str, body: str, like: Parts | None = None) -> str:
-    """A text of `head` (with or without its final newline) then `body`.
+def join(head: str | Sequence[str], body: str, like: Parts | None = None) -> str:
+    """A text of the block `head` then `body`.
 
+    `head` is the block's text (one final newline optional: a second one is a blank line) or its lines.
     With `like`, the text keeps that block's BOM, line endings and closing fence, so editing one field of a CRLF
-    file leaves its other bytes alone. Without it the block is plain LF.
+    file leaves its other bytes alone; an unchanged head gives the stored block back. Without it the block is
+    plain LF.
     """
+    lines = head.split("\n") if isinstance(head, str) else list(head)
+    if isinstance(head, str) and not lines[-1]:
+        lines.pop()
     bom, eol, close = (like.bom, like.eol, like.close) if like else ("", "\n", "---\n")
+    inner = like.inner if like and lines == like.lines else "".join(f"{ln}{eol}" for ln in lines)
     if body and not close.endswith("\n"):
         close += eol
-    lines = head.removesuffix("\n")
-    inner = lines.replace("\n", eol) + eol if lines else ""
     return f"{bom}---{eol}{inner}{close}{body}"

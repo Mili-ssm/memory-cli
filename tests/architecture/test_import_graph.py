@@ -86,6 +86,19 @@ def test_note_module_imports_only_core_yaml_load():
 
 
 @pytest.mark.slow
+def test_frontmatter_module_imports_only_the_standard_library():
+    code = (
+        "import sys; before = set(sys.modules); from memory_cli.core import frontmatter; "
+        "loaded = {m for m in set(sys.modules) - before if m.startswith('memory_cli')}; "
+        "assert loaded <= {'memory_cli', 'memory_cli.core', 'memory_cli.core.frontmatter'}, loaded"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("module", PURE_CHECK_MODULES)
 def test_check_stays_pure(module):
     """The check family imports no git or subprocess code (a library it loads may use subprocess)."""
