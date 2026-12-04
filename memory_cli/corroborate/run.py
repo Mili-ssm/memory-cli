@@ -1086,14 +1086,6 @@ def save_done(cdir: Path, line: dict, failure: str | None, dry_run: bool, log: s
     corroborate_state.save_status(cdir, **end)
 
 
-def repo_above(folder: Path) -> Path | None:
-    """The nearest folder, `folder` or an ancestor, that holds an entry named `.git` (as `mem-capture run --out`)."""
-    for p in (folder, *folder.parents):
-        if os.path.lexists(p / ".git"):
-            return p
-    return None
-
-
 def _fill_world():
     """(data folder, registry, counted projects, global folder, project name of each path)."""
     data = corroborate_state.data_dir()

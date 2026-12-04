@@ -73,13 +73,7 @@ COLUMNS = ("synthesis", "notes", "placed", "checked", "applied", "refused", "cos
 
 
 def budget_of(value: str | float | None) -> float:
-    if value is None:
-        return DEFAULT_BUDGET
-    try:
-        number = float(value)
-    except ValueError:
-        return DEFAULT_BUDGET
-    return number if number > 0 else DEFAULT_BUDGET
+    return jobs.budget_of(value, DEFAULT_BUDGET)
 
 
 def _budget_arg(text: str) -> str:

@@ -134,14 +134,6 @@ def budget_arg(value: str) -> float:
     return number
 
 
-def repo_above(folder: Path) -> Path | None:
-    """The nearest folder, `folder` or an ancestor, that holds an entry named `.git`."""
-    for p in (folder, *folder.parents):
-        if os.path.lexists(p / ".git"):
-            return p
-    return None
-
-
 def private_dirs(folder: Path) -> None:
     """`folder` and the parents it lacks, mode 0700 (`mkdir(parents=True)` gives the parents the default mode)."""
     missing = []
@@ -151,14 +143,6 @@ def private_dirs(folder: Path) -> None:
         missing.append(p)
     for p in reversed(missing):
         p.mkdir(mode=0o700, exist_ok=True)
-
-
-def write_private(path: Path, text: str) -> None:
-    """Never follows a symlink at `path`; the mode is set on the descriptor before anything is written."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(text)
 
 
 def _one_line(text: str) -> str:
@@ -559,7 +543,7 @@ def _extract_info(text: str) -> dict:
 
 
 def _out_refusal(out_path: Path, allow_out_in_repo: bool) -> str | None:
-    repo = None if allow_out_in_repo else repo_above(out_path.parent.resolve())
+    repo = None if allow_out_in_repo else jobs.repo_above(out_path.parent.resolve())
     if repo is not None:
         return f"--out is inside a repository ({repo}); the result holds session text"
     if out_path.is_symlink():
@@ -585,7 +569,7 @@ def _summary_line(out: dict) -> str:
 def _finish(out: dict, out_path: Path, code: int, quiet: bool) -> tuple[dict, int]:
     try:
         private_dirs(out_path.parent)
-        write_private(out_path, json.dumps(out, ensure_ascii=False, indent=1) + "\n")
+        jobs.write_private(out_path, json.dumps(out, ensure_ascii=False, indent=1) + "\n")
     except OSError as exc:
         print(f"mem-capture: cannot write {out_path.name}: {exc.strerror or exc}", file=sys.stderr)
         return out, 1
@@ -612,11 +596,11 @@ def _model_session(cmd: list[str], work: Path, out: dict, claude: str) -> str | 
 def _write_work(work: Path, text: str, trial: Trial) -> tuple[list[str], dict[str, str]]:
     """The files the session reads; the recorded lines and their handles."""
     for number, piece in enumerate(capture.parts(text), 1):
-        write_private(work / f"extract-{number}.txt", piece + "\n")
+        jobs.write_private(work / f"extract-{number}.txt", piece + "\n")
     recorded, handles = recorded_lines(trial.project)
-    write_private(work / "recorded.txt", "".join(f"{c}\n" for c in _listed(recorded)))
+    jobs.write_private(work / "recorded.txt", "".join(f"{c}\n" for c in _listed(recorded)))
     rules, rules_cut = ("", False) if trial.opts.no_rules else rules_text(trial.project)
-    write_private(work / "rules.txt", rules)
+    jobs.write_private(work / "rules.txt", rules)
     trial.out["extract"]["rules_chars"], trial.out["extract"]["rules_cut"] = len(rules), rules_cut
     return recorded, handles
 
@@ -627,7 +611,7 @@ def _in_work_folder(root: Path, trial: Trial, claude: str, text: str) -> int:
     recorded, handles = _write_work(work, text, trial)
     settings = root / "settings.json"
     # no hook of the session may run anything
-    write_private(settings, json.dumps({"disableAllHooks": True}))
+    jobs.write_private(settings, json.dumps({"disableAllHooks": True}))
     opts, out = trial.opts, trial.out
     cmd = session_cmd(claude, work, settings, opts.model, opts.budget)
     out["reason"] = _model_session(cmd, work, out, claude)
@@ -737,15 +721,6 @@ def seconds_env(name: str, default: float) -> float:
     except (KeyError, ValueError):
         return default
     return value if math.isfinite(value) and value >= 0 else default
-
-
-def save_status(cdir: Path, **changes) -> dict:
-    jobs.private_dir(cdir)
-    data = {**jobs.read_json(cdir / jobs.STATUS_NAME), **changes}
-    for key in [k for k, v in data.items() if k == "failure" and v is None]:
-        del data[key]
-    jobs.write_json(cdir / jobs.STATUS_NAME, data)
-    return data
 
 
 append_log = jobs.append_log
@@ -1009,7 +984,7 @@ class AutoRun:
         """The windows, then the end status and the log line; whether the corroboration pass should start."""
         run = self.cdir / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
         jobs.private_dir(run)
-        save_status(self.cdir, state="running", started=time.time(), log=str(run))
+        jobs.save_status(self.cdir, state="running", started=time.time(), log=str(run))
         self.read_windows(project, run)
         progress, written = self.progress, self.line["written"]
         failed = progress.failed
@@ -1017,7 +992,7 @@ class AutoRun:
             progress.offset,
             without_paths(failed) if failed else None,
         )
-        save_status(self.cdir, **self.end_status(run))
+        jobs.save_status(self.cdir, **self.end_status(run))
         self.finish_log()
         cs.prune_runs(self.cdir / "runs", cs.KEEP_RUNS, cs.KEEP_RUN_DAYS, time.time())
         return not failed and bool(written["remembered"] or written["sighting"])
@@ -1043,7 +1018,7 @@ class AutoRun:
             reason = self.line["failed"] = type(exc).__name__
             log = str(jobs.read_json(self.cdir / jobs.STATUS_NAME).get("log") or "")
             failure = {"at": time.time(), "reason": reason, "log": log}
-            save_status(self.cdir, state="failed", finished=time.time(), failure=failure)
+            jobs.save_status(self.cdir, state="failed", finished=time.time(), failure=failure)
         if not self.logged and (self.usable or self.cdir.exists()):
             with contextlib.suppress(Exception):
                 self.finish_log()
@@ -1345,7 +1320,9 @@ def sweep(claude: str | None) -> None:
         except cs.ExclusionRegistryError as exc:
             now = time.time()
             cdir = cs.capture_dir(data_dir())
-            save_status(cdir, state="failed", finished=now, failure={"at": now, "reason": str(exc)})
+            jobs.save_status(
+                cdir, state="failed", finished=now, failure={"at": now, "reason": str(exc)}
+            )
 
 
 def cmd_sweep(args: argparse.Namespace) -> int:
@@ -1354,22 +1331,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
 
 
 def cmd_ack() -> int:
-    cdir = cs.capture_dir(data_dir())
-    current = jobs.read_json(cdir / jobs.STATUS_NAME)
-    if current:
-        changes: dict = {"failure": None}
-        started = current.get("started")
-        if (
-            current.get("state") == "running"
-            and isinstance(started, (int, float))
-            and time.time() - started > jobs.STALE_RUNNING_SECONDS
-        ):
-            changes["state"] = (
-                "failed"  # a run that was killed: without this its "did not finish" line would stay
-            )
-        save_status(cdir, **changes)
-    print("acknowledged: the failure line is cleared")
-    return 0
+    return jobs.ack(cs.capture_dir(data_dir()))
 
 
 def cmd_auto(args: argparse.Namespace) -> int:

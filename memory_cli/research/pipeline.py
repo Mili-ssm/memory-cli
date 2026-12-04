@@ -779,13 +779,7 @@ def web_and_verdicts(
 
 
 def budget_of(value: str | float | None, depth: str) -> float:
-    if value is None:
-        return LIMITS[depth][0]
-    try:
-        number = float(value)
-    except ValueError:
-        return LIMITS[depth][0]
-    return number if number > 0 else LIMITS[depth][0]
+    return jobs.budget_of(value, LIMITS[depth][0])
 
 
 def self_check() -> int:

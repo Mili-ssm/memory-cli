@@ -79,13 +79,7 @@ SESSION_VARS = (
 
 
 def budget_of(value: str | float | None) -> float:
-    if value is None:
-        return DEFAULT_BUDGET
-    try:
-        number = float(value)
-    except ValueError:
-        return DEFAULT_BUDGET
-    return number if number > 0 else DEFAULT_BUDGET
+    return jobs.budget_of(value, DEFAULT_BUDGET)
 
 
 def threshold_of(value: str | int | None) -> int:
@@ -96,10 +90,6 @@ def threshold_of(value: str | int | None) -> int:
     except ValueError:
         return DEFAULT_THRESHOLD
     return number if number > 0 else DEFAULT_THRESHOLD
-
-
-def stamp(seconds: float | None) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(seconds)) if seconds else "never"
 
 
 class State:
@@ -532,7 +522,7 @@ def cmd_status(store: Path) -> int:
     if shown == "running" and now - float(data.get("started") or 0) > jobs.STALE_RUNNING_SECONDS:
         shown = "failed (a run that did not finish)"
     print(
-        f"last run: {stamp(data.get('started'))}, state {shown}, cost {float(data.get('cost') or 0):.3f} USD"
+        f"last run: {jobs.stamp(data.get('started'))}, state {shown}, cost {float(data.get('cost') or 0):.3f} USD"
     )
     if data.get("reason"):
         print(f"reason: {data['reason']}")
@@ -546,15 +536,7 @@ def cmd_status(store: Path) -> int:
 
 
 def cmd_ack(store: Path) -> int:
-    state = State(store)
-    data = state.status()
-    if data:
-        changes: dict = {"failure": None}
-        if jobs.failure({"state": data.get("state"), "started": data.get("started")}, time.time()):
-            changes["state"] = "failed"  # a stale `running` is closed
-        state.save_status(**changes)
-    print("acknowledged: the failure line is cleared")
-    return 0
+    return jobs.ack_state(State(store))
 
 
 def self_check() -> int:
