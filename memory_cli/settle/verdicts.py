@@ -59,9 +59,6 @@ class BusyError(ValueError):
     pass
 
 
-Busy = BusyError
-
-
 class NoListingError(ValueError):
     """`apply` ran with no `pending` listing recorded; `lines` are the refusals, one per row."""
 

@@ -78,9 +78,6 @@ SESSION_VARS = (
 SETTLE_VARS = ("MEM_SETTLE_AUTO", "MEM_SETTLE_MINUTES", "MEM_SETTLE_CLAUDE")
 
 
-ANSWERS = ("same", "faithful", "general")
-
-
 MAX_RETRIES = 2  # runs that end with a failed action or an unusable answer on the same lessons before the run gives up
 
 

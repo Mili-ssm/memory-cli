@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from memory_cli.core.config import PROJECTS_DIR
 from memory_cli.core.conflict_markers import has_markers
+from memory_cli.core.store_limits import LOCAL_DIRS, MAX_FILE_BYTES, UNTRACKED_DIRS
 from memory_cli.memories.model import GLOBAL_DIR
 from memory_cli.memories.parse import load_memories
 from memory_cli.notes import index as index_mod
@@ -81,7 +82,7 @@ def _has_committable_file(folder: Path) -> bool:
     Its `data/` and the folders `.gitignore` names stay local, so a folder holding only those (left
     behind when its branch was checked out here) is not an investigation on this branch."""
     for dirpath, dirnames, filenames in os.walk(folder):
-        local = _LOCAL_DIRS | ({"data"} if Path(dirpath) == folder else set())
+        local = LOCAL_DIRS | ({"data"} if Path(dirpath) == folder else set())
         dirnames[:] = [d for d in dirnames if d not in local]
         if filenames:
             return True
@@ -543,20 +544,6 @@ def rule_placeholders(root: Path, notes: list[Note], topics: dict | None) -> lis
     ]
 
 
-MAX_FILE_BYTES = 5 * 1024 * 1024
-_UNTRACKED_DIRS = frozenset({
-    "__pycache__",
-    ".venv",
-    "target",
-    "node_modules",
-})  # .gitignore entries; hidden ones (.sources/) are skipped as hidden
-_LOCAL_DIRS = _UNTRACKED_DIRS | {
-    ".pytest_cache",
-    ".sources",
-    ".playwright-mcp",
-}  # every folder name .gitignore keeps out of git
-
-
 def _walked_files(root: Path) -> Iterator[Path]:
     """The visible files git could track: hidden names, ignored folders and research/*/data/ are skipped."""
     for dirpath, dirnames, filenames in os.walk(root):
@@ -566,7 +553,7 @@ def _walked_files(root: Path) -> Iterator[Path]:
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if not d.startswith(".") and d not in _UNTRACKED_DIRS and d not in local_data
+            if not d.startswith(".") and d not in UNTRACKED_DIRS and d not in local_data
         )
         for name in sorted(filenames):
             if not name.startswith("."):

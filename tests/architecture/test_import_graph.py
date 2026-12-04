@@ -12,7 +12,7 @@ import pytest
 from support.paths import ENGINE
 from support.paths import PACKAGE as PACKAGE_DIR
 
-PACKAGE = "synthesize"
+SYNTHESIZE = "synthesize"
 
 
 ROOT = "memory_cli"
@@ -222,7 +222,7 @@ def test_memory_and_note_modules_never_import_synthesize():
             for dep in graph[todo.pop()] - seen:
                 seen.add(dep)
                 todo.append(dep)
-        if hit := sorted(m for m in seen if m.split(".")[0] == PACKAGE):
+        if hit := sorted(m for m in seen if m.split(".")[0] == SYNTHESIZE):
             reached[store] = hit
     assert not reached, f"store modules reaching the synthesize package: {reached}"
 

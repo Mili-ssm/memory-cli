@@ -40,7 +40,7 @@ from memory_cli.core import protocol
 from memory_cli.core import runner as runners
 from memory_cli.corroborate import state as corroborate_state
 
-try:  # `auto` must still be able to write a failed status when the engine cannot be imported (e.g. no yaml)
+try:  # `auto` must still be able to write a failed status when the engine cannot be imported
     from memory_cli.corroborate import cli as corroborate_cli
 
     IMPORT_ERROR: Exception | None = None

@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 __all__ = ["DivergedError"]
 
 DIRECTORY = ".import-recovery"
-JOURNAL = "journal.json"
 
 
 def _journal(root: Path) -> FileJournal:

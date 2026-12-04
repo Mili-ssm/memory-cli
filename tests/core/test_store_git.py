@@ -162,11 +162,6 @@ def test_concurrent_commits_both_land(repo):
     assert not git(repo, "status", "--porcelain")
 
 
-def test_constants_match_mem():
-    assert history_commit.LOCAL_DIRS == check_rules._LOCAL_DIRS
-    assert history_commit.MAX_FILE_BYTES == check_rules.MAX_FILE_BYTES
-
-
 def test_an_oversized_ignored_file_does_not_break_the_commit(repo, monkeypatch):
     monkeypatch.setattr(history_commit, "MAX_FILE_BYTES", 100)
     (repo / "syntheses" / ".curation-log").write_bytes(b"x" * 500)

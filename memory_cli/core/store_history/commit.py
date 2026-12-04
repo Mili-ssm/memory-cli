@@ -18,24 +18,13 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 from memory_cli.core import config, safe_io
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
+from memory_cli.core.store_limits import LOCAL_DIRS, MAX_FILE_BYTES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
-# Same values as mem.py (_LOCAL_DIRS, MAX_FILE_BYTES); mem.py cannot be imported from here (it imports this module, and `engine/run.py` runs it)
-# and a test keeps both copies equal.
-LOCAL_DIRS = frozenset({
-    "__pycache__",
-    ".venv",
-    "target",
-    "node_modules",
-    ".pytest_cache",
-    ".sources",
-    ".playwright-mcp",
-})
-MAX_FILE_BYTES = 5 * 1024 * 1024
 SETTLE_FILES = (".settle-log", ".settle-state.json", ".settle-lock")
 IGNORED_FILES = (
     "research/*/data/",

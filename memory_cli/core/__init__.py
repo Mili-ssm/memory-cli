@@ -10,6 +10,7 @@
 `codex_pass`: one Codex session of a pass in the shape the builders read, the token cap, the refusal text
 `file_journal`: private rollback journals for file operations
 `jobs`: generic job pieces: status and lock files, run lock, private JSON
+`store_limits`: the folder names and the file size a store keeps out of git
 `safe_io`: writes into memory folders that never follow a symlink
 `write_lock`: the lock that serializes every load, apply and write of memory files; the busy exit code and the retry of a `mem` child
 `yaml_load`: the engine's YAML parser and plain `safe_load`
