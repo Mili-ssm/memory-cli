@@ -56,6 +56,10 @@ jobs:
       - name: mem --help
         run: uv run mem --help
         continue-on-error: true
+      - name: windows probe
+        shell: bash
+        run: uv run python .github/scripts/windows_probe.py | tee -a "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
       - name: suite
         run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider -rfE --continue-on-collection-errors
 
