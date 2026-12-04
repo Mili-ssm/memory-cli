@@ -165,7 +165,7 @@ def test_a_merge_unions_the_sessions(project):
 
 def line_of(capsys, handle):
     capsys.readouterr()
-    assert mem.main(["memories"]) == 0
+    assert mem.main(["memories", "--full"]) == 0
     lines = capsys.readouterr().out.splitlines()
     return lines[lines.index(f"### m:{handle}") + 1]  # the metadata line under the heading
 

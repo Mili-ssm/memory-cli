@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import os
 import shutil
@@ -10,14 +11,13 @@ import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from memory_cli.commands import common
+from memory_cli.commands import common, read
 from memory_cli.commands.memory.shared import _parent_holders, _parent_message
 from memory_cli.core import write_lock
 from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.memories import records, rules
 
 if TYPE_CHECKING:
-    import argparse
     from collections.abc import Sequence
 
 _CLAIM_PREVIEW_CHARS = 160  # a claim longer than this is cut in a listing
@@ -42,6 +42,20 @@ def _flat(text: str) -> str:
     )  # a hand-edited tab or newline must not split the claim's paragraph
 
 
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
+def _non_negative(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return value
+
+
 def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--kind", choices=records.KINDS)
     parser.add_argument(
@@ -54,7 +68,20 @@ def add_memories_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--names", action="store_true", help="list only the m:<handle> names")
     parser.add_argument(
-        "--pretty", action="store_true", help="group by topic and wrap claims to the terminal width"
+        "--pretty",
+        action="store_true",
+        help="group by topic (with --full, also wrap claims to the terminal width)",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="print each memory's whole text under a heading, not one line per memory",
+    )
+    parser.add_argument(
+        "--limit", type=_positive, metavar="N", help="list at most N memories (default: all)"
+    )
+    parser.add_argument(
+        "--offset", type=_non_negative, metavar="N", default=0, help="skip the first N memories"
     )
 
 
@@ -62,7 +89,7 @@ def _memory_meta(m: records.Memory, args: argparse.Namespace, today: datetime.da
     dead = common._memory_status(m, today, common.memory_lifetimes(args, m), named=True)
     created = m.created.isoformat() if m.created else "undated"
     return (
-        f"{m.kind} · topic: {m.topic or 'none'} · observed {m.observed} · {created}"
+        f"{m.kind}{f' · topic: {m.topic}' if m.topic else ''} · observed {m.observed} · {created}"
         f"{common._unconfirmed(m).replace(', ', ' · ')}"
         f"{' · quarantine' if args.quarantine else ''}"
         f"{' · ' + dead if dead else ''}"
@@ -92,7 +119,7 @@ def _memories_groups(shown: list[records.Memory]) -> list[tuple[str, list[record
 
 def _memory_entry(m: records.Memory, args: argparse.Namespace, today: datetime.date) -> str:
     claim = _flat(m.claim)
-    if args.pretty:
+    if args.pretty:  # only the full form has a paragraph to wrap
         claim = textwrap.fill(claim, width=shutil.get_terminal_size((100, 24)).columns)
     return f"### m:{m.handle}\n{_memory_meta(m, args, today)}\n\n{claim}"
 
@@ -102,12 +129,22 @@ def _memories_body(
 ) -> str:
     if args.names:
         return "\n".join(f"{'- ' if args.pretty else ''}m:{m.handle}" for m in items)
-    return "\n\n".join(_memory_entry(m, args, today) for m in items)
+    if args.full:
+        return "\n\n".join(_memory_entry(m, args, today) for m in items)
+    return "\n".join(read._memory_line(m, today, common.memory_lifetimes(args, m)) for m in items)
+
+
+def _more_line(left: int, args: argparse.Namespace, end: int) -> str:
+    noun = "memory" if left == 1 else "memories"
+    flags = f"--offset {end}" + (f" --limit {args.limit}" if args.limit else "")
+    return f"-- {left} more {noun}; continue with: {flags}"
 
 
 def _print_memories(
-    shown: list[records.Memory], args: argparse.Namespace, today: datetime.date
+    matched: list[records.Memory], args: argparse.Namespace, today: datetime.date
 ) -> None:
+    end = args.offset + args.limit if args.limit else len(matched)
+    shown = matched[args.offset : end]
     if args.pretty:
         text = "\n\n".join(
             f"## {topic} ({len(items)})\n\n{_memories_body(items, args, today)}"
@@ -117,6 +154,8 @@ def _print_memories(
         text = _memories_body(shown, args, today)
     if shown:
         print(f"{text}\n")
+    if end < len(matched):
+        print(_more_line(len(matched) - end, args, end))
     print(_memories_footer(shown))
 
 

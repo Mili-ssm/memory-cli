@@ -82,7 +82,7 @@ def test_first_run_writes_and_saves_offset(world):
     done = auto(world)
     assert done.returncode == 0 and not done.stdout and not done.stderr
     listing = mem(world, "memories")
-    assert GOOD["claim"] in listing and "from transcript · unconfirmed" in listing
+    assert GOOD["claim"] in listing and "from transcript, unconfirmed" in listing
     assert offset_of(world) == LINES and status(world)["state"] == "ok"
     (line,) = log_lines(world)
     assert (

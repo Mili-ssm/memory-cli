@@ -74,7 +74,7 @@ def test_memories_listing_hides_it_and_the_flag_shows_it(both, capsys):
     assert mem.main(["memories", "--global"]) == 0
     out = capsys.readouterr().out
     assert e.handle in out and q.handle not in out
-    assert mem.main(["memories", "--global", "--quarantine"]) == 0
+    assert mem.main(["memories", "--global", "--quarantine", "--full"]) == 0
     out = capsys.readouterr().out
     assert out.count("### m:") == 1 and f"### m:{q.handle}" in out and " · quarantine" in out
 

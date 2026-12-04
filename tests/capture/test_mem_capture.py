@@ -607,8 +607,8 @@ def test_a_new_lesson_is_written_with_its_fields(mem_world):
     assert w[0]["claim"] == GOOD["claim"][:80]
     listed = mem(mem_world, "memories").stdout
     assert (
-        f"### {w[0]['handle']}\n" in listed
-        and "from transcript · unconfirmed" in listed
+        f"{w[0]['handle']}\t[memory:" in listed
+        and "from transcript, unconfirmed" in listed
         and GOOD["claim"] in listed
     )
     (path,) = files(mem_world)
@@ -652,7 +652,7 @@ def test_same_as_adds_this_session_and_establishes_a_medium_record(mem_world):
         and "Seen again (owner_correction)" in text
     )
     listed = mem(mem_world, "memories").stdout
-    assert "· from transcript\n" in listed and "unconfirmed" not in listed  # listed, now confirmed
+    assert "from transcript]" in listed and "unconfirmed" not in listed  # listed, now confirmed
     assert "written 0 new, 1 sightings, 0 skipped" in done.stdout
 
 

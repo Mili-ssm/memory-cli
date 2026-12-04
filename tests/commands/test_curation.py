@@ -74,7 +74,7 @@ def run(capsys, *argv):
             ),
         ),
         (
-            ["--pretty", "--kind", "state"],
+            ["--pretty", "--full", "--kind", "state"],
             (
                 "## beta (1)\n\n### m:b1\nstate · topic: beta · observed 1 · {d}\n\nBeta thing\n\n"
                 "1 memory · 1 topic\n"
@@ -97,7 +97,9 @@ def test_memories_pretty_wraps_claims_to_the_terminal_width(project, capsys, mon
     claim = "A long claim about retries and idempotency keys that cannot fit on one narrow line"
     put(project, "long", claim, created=days_ago(1))
     monkeypatch.setenv("COLUMNS", "30")
-    body = run(capsys, "memories", "--pretty")[1].split("\n\n")[2]  # heading, block head, claim
+    body = run(capsys, "memories", "--pretty", "--full")[1].split("\n\n")[
+        2
+    ]  # heading, block head, claim
     assert all(len(line) <= 30 for line in body.splitlines()) and " ".join(body.split()) == claim
 
 
@@ -116,25 +118,24 @@ def test_memories_order_kind_dead_and_scope(project, gfolder, capsys):
     put(project, "st", "A state thing", kind="state", created=days_ago(9))
     put(project, "dead", "Gone thing now", status="forgotten", created=days_ago(2))
     put(gfolder, "gl", "Global lesson", created=days_ago(1))
-    code, out, _ = run(capsys, "memories")
+    code, out, _ = run(capsys, "memories", "--full")
     assert code == 0
     assert out == (
-        f"### m:st\nstate · topic: none · observed 1 · {days_ago(9)}\n\nA state thing\n\n"
-        f"### m:new\nlesson · topic: none · observed 1 · {days_ago(1)}\n\nNewer lesson here\n\n"
-        f"### m:old\nlesson · topic: none · observed 1 · {days_ago(5)}\n\nOlder lesson here\n\n"
+        f"### m:st\nstate · observed 1 · {days_ago(9)}\n\nA state thing\n\n"
+        f"### m:new\nlesson · observed 1 · {days_ago(1)}\n\nNewer lesson here\n\n"
+        f"### m:old\nlesson · observed 1 · {days_ago(5)}\n\nOlder lesson here\n\n"
         "3 memories · 0 topics (3 without topic)\n"
     )
     assert run(capsys, "memories", "--kind", "state", "--names")[1] == (
         "m:st\n\n1 memory · 0 topics (1 without topic)\n"
     )
-    dead = run(capsys, "memories", "--dead")[1]
+    dead = run(capsys, "memories", "--dead", "--full")[1]
     assert (
-        f"### m:dead\nlesson · topic: none · observed 1 · {days_ago(2)} · forgotten\n\nGone thing now"
-        in dead
+        f"### m:dead\nlesson · observed 1 · {days_ago(2)} · forgotten\n\nGone thing now" in dead
         and "m:old" in dead
     )
-    assert run(capsys, "memories", "--global")[1] == (
-        f"### m:gl\nlesson · topic: none · observed 1 · {days_ago(1)}\n\nGlobal lesson\n\n"
+    assert run(capsys, "memories", "--global", "--full")[1] == (
+        f"### m:gl\nlesson · observed 1 · {days_ago(1)}\n\nGlobal lesson\n\n"
         "1 memory · 0 topics (1 without topic)\n"
     )
     assert (
@@ -1403,7 +1404,7 @@ def test_stuck_short_form_counts_as_due_until_a_pass_marks_it(project, gfolder, 
 def test_memories_dead_names_the_stage_of_an_ended_memory(project, capsys):
     put(project, "cold", "Cold thing here", extra=f"valid_until: '{days_ago(5)}'\n")
     put(project, "gone", "Gone thing here", extra=f"valid_until: '{days_ago(90)}'\n")
-    out = run(capsys, "memories", "--dead")[1]
+    out = run(capsys, "memories", "--dead", "--full")[1]
     cold = out.split("### m:cold")[1].split("###")[0]
     gone = out.split("### m:gone")[1].split("###")[0]
     assert cold.splitlines()[1].endswith(f" · cold, ended {days_ago(5)}")
@@ -1472,9 +1473,9 @@ def test_summary_names_the_invocation_that_lists_the_counted_set(
         "Live thing here" in listed
     )  # the listing also holds live memories: only the staged ones count
     ended = {
-        part.split("\n")[0]
-        for part in listed.split("### m:")[1:]
-        if " · cold, ended " in part or " · forgotten" in part
+        line.split("\t")[0].removeprefix("m:")
+        for line in listed.splitlines()
+        if ", cold, ended " in line or ", forgotten" in line
     }
     assert ended == expected
 

@@ -46,7 +46,7 @@ def test_a_web_memory_is_marked_unconfirmed_in_search_and_memories(gfolder, hub_
     assert "[memory: lesson, observed 1, " in out
     assert ", web, unconfirmed]\tRetries need idempotency keys." in out
     assert "pipeline" not in out and "Idempotency keys expire daily." in out
-    assert mem.main(["memories", "--global"]) == 0
+    assert mem.main(["memories", "--global", "--full"]) == 0
     entries = capsys.readouterr().out.split("\n\n")
     marked = [e for e in entries if "web · unconfirmed" in e]
     assert len(marked) == 1 and marked[0].startswith("### m:retries-need-idempotency-keys\n")

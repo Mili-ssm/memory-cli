@@ -54,3 +54,62 @@ def test_every_listing_form_ends_with_the_count_line(project, capsys):
         out = run(capsys, "memories", *flags)[1]
         assert out.endswith("1 memory · 0 topics (1 without topic)\n")
     assert "m:only" in out
+
+
+def fill(project, count=5):
+    for i in range(count):
+        put(project, f"m{i}", f"Claim number {i}", created=days_ago(i + 1))
+
+
+def test_the_default_is_one_search_line_per_memory(project, capsys):
+    put(project, "a1", "Alpha  claim\twith gaps", extra="topic: alpha\n", created=days_ago(2))
+    put(project, "z1", "No topic here", kind="state", created=days_ago(1))
+    out = run(capsys, "memories")[1]
+    assert out == (
+        f"m:z1\t[memory: state, observed 1, {days_ago(1)}]\tNo topic here\n"
+        f"m:a1\t[memory: lesson, observed 1, {days_ago(2)}]\tAlpha claim with gaps\n\n"
+        "2 memories · 1 topic (1 without topic)\n"
+    )
+
+
+def test_the_default_marks_stages_and_pretty_groups_the_lines(project, capsys):
+    put(project, "gone", "Gone thing", status="forgotten", extra="topic: t\n")
+    out = run(capsys, "memories", "--dead", "--pretty")[1]
+    assert out.startswith("## t (1)\n\nm:gone\t[memory: lesson, observed 1, ")
+    assert out.splitlines()[2].endswith(", forgotten]\tGone thing")
+
+
+def test_full_prints_the_topic_only_when_there_is_one(project, capsys):
+    put(project, "a1", "Alpha", extra="topic: alpha\n", created=days_ago(2))
+    put(project, "z1", "No topic", created=days_ago(1))
+    out = run(capsys, "memories", "--full")[1]
+    assert f"### m:a1\nlesson · topic: alpha · observed 1 · {days_ago(2)}\n\nAlpha\n" in out
+    assert f"### m:z1\nlesson · observed 1 · {days_ago(1)}\n\nNo topic\n" in out
+    assert "topic: none" not in out
+
+
+def test_limit_and_offset_page_the_list_and_say_how_to_continue(project, capsys):
+    fill(project)
+    out = run(capsys, "memories", "--limit", "2")[1]
+    assert [ln.split("\t")[0] for ln in out.splitlines() if ln.startswith("m:")] == ["m:m0", "m:m1"]
+    assert "-- 3 more memories; continue with: --offset 2 --limit 2\n2 memories" in out
+    out = run(capsys, "memories", "--limit", "2", "--offset", "4")[1]
+    assert (
+        "m:m4" in out
+        and "more memor" not in out
+        and out.endswith("1 memory · 0 topics (1 without topic)\n")
+    )
+    out = run(capsys, "memories", "--offset", "4", "--names")[1]
+    assert out.startswith("m:m4\n")
+    out = run(capsys, "memories", "--limit", "4", "--full")[1]
+    assert (
+        out.count("### m:") == 4 and "-- 1 more memory; continue with: --offset 4 --limit 4" in out
+    )
+
+
+def test_limit_and_offset_refuse_a_value_out_of_range(project, capsys):
+    for flags in (["--limit", "0"], ["--offset", "-1"], ["--limit", "x"]):
+        with pytest.raises(SystemExit) as raised:
+            mem.main(["memories", *flags])
+        assert raised.value.code == 2
+    assert "must be" in capsys.readouterr().err
