@@ -5,8 +5,8 @@ import datetime
 from pathlib import Path
 
 import pytest
+from memory_cli.capture import prompt as capture
 from memory_cli.corroborate import decide
-from memory_cli.entry import capture
 from memory_cli.memories import lifetimes, records
 
 TODAY = datetime.date(2026, 12, 3)

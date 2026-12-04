@@ -6,8 +6,8 @@ import shutil
 import subprocess
 
 from memory_cli import mem
+from memory_cli.capture import prompt as capture
 from memory_cli.corroborate import decide
-from memory_cli.entry import capture
 from memory_cli.memories import locations
 from support.linked import linked_project
 

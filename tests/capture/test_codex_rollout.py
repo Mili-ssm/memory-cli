@@ -5,7 +5,7 @@ from pathlib import Path
 
 from memory_cli.capture import event_lines
 from memory_cli.capture import extract as capture_extract
-from memory_cli.entry import capture as capture_entry
+from memory_cli.capture import sweep as capture_sweep
 
 FIXTURE = Path(__file__).parent / "fixtures" / "codex-rollout.jsonl"
 STAMP = "2026-01-01T00:00:00.000Z"
@@ -165,14 +165,14 @@ def test_claude_transcript_unchanged(tmp_path):
 def test_first_cwd_from_session_meta(tmp_path):
     project = tmp_path / "proj"
     project.mkdir()
-    assert capture_entry.first_cwd(write(tmp_path, [meta(cwd=str(project))])) == project
+    assert capture_sweep.first_cwd(write(tmp_path, [meta(cwd=str(project))])) == project
 
 
 def test_first_cwd_falls_back_to_turn_context(tmp_path):
     project = tmp_path / "proj"
     project.mkdir()
     entries = [meta(cwd="/no/such/dir"), item("turn_context", {"cwd": str(project)})]
-    assert capture_entry.first_cwd(write(tmp_path, entries)) == project
+    assert capture_sweep.first_cwd(write(tmp_path, entries)) == project
 
 
 def test_every_observed_injected_wrapper_is_dropped(tmp_path):

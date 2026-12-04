@@ -23,6 +23,7 @@ from capture_world import (
     status,
     window,
 )
+from memory_cli.capture import auto as capture_auto
 from memory_cli.capture import extract as capture_extract
 from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs
@@ -468,8 +469,8 @@ def wait_for(path, seconds=10):
 @pytest.mark.slow
 def test_a_capture_that_wrote_starts_the_corroboration_pass(world, monkeypatch):
     started = world.tmp / "started"
-    module = load_capture(monkeypatch, world, started, detached=True)
-    module.auto_run("session-end", world.transcript, world.project, str(world.fake))
+    load_capture(monkeypatch, world, started, detached=True)
+    capture_auto.auto_run("session-end", world.transcript, world.project, str(world.fake))
     assert wait_for(started)
     assert started.read_text().split() == ["auto", "--claude", str(world.fake)]
     assert log_lines(world)[-1]["written"]["remembered"] == 1
@@ -478,9 +479,9 @@ def test_a_capture_that_wrote_starts_the_corroboration_pass(world, monkeypatch):
 @pytest.mark.slow
 def test_a_capture_that_wrote_nothing_does_not_start_it(world, monkeypatch):
     started = world.tmp / "started"
-    module = load_capture(monkeypatch, world, started, detached=True)
+    load_capture(monkeypatch, world, started, detached=True)
     set_cands(world, [])
-    module.auto_run("session-end", world.transcript, world.project, str(world.fake))
+    capture_auto.auto_run("session-end", world.transcript, world.project, str(world.fake))
     time.sleep(1)
     assert not started.exists() and log_lines(world)[-1]["written"] == {
         "remembered": 0,
@@ -492,17 +493,17 @@ def test_a_capture_that_wrote_nothing_does_not_start_it(world, monkeypatch):
 @pytest.mark.slow
 def test_a_failed_capture_does_not_start_it(world, monkeypatch):
     started = world.tmp / "started"
-    module = load_capture(monkeypatch, world, started, detached=True)
+    load_capture(monkeypatch, world, started, detached=True)
     monkeypatch.setenv("FAKE_MODE", "exit1")
-    module.auto_run("session-end", world.transcript, world.project, str(world.fake))
+    capture_auto.auto_run("session-end", world.transcript, world.project, str(world.fake))
     time.sleep(1)
     assert not started.exists() and status(world)["state"] == "failed"
 
 
 def test_a_pass_that_cannot_start_leaves_the_capture_result_alone(world, monkeypatch):
-    module = load_capture(monkeypatch, world, world.tmp / "started", detached=True)
-    monkeypatch.setattr(module, "CORROBORATE", [str(world.tmp / "does-not-exist")])
-    module.auto_run("session-end", world.transcript, world.project, str(world.fake))
+    load_capture(monkeypatch, world, world.tmp / "started", detached=True)
+    monkeypatch.setattr(capture_auto, "CORROBORATE", [str(world.tmp / "does-not-exist")])
+    capture_auto.auto_run("session-end", world.transcript, world.project, str(world.fake))
     assert (
         status(world)["state"] == "ok"
         and log_lines(world)[-1]["failed"] is None
@@ -512,12 +513,12 @@ def test_a_pass_that_cannot_start_leaves_the_capture_result_alone(world, monkeyp
 
 def test_the_pass_starts_after_the_lock_is_released(world, monkeypatch):
     started = world.tmp / "started"
-    module = load_capture(monkeypatch, world, started)
+    load_capture(monkeypatch, world, started)
     held = []
     monkeypatch.setattr(
-        module, "start_corroboration", lambda claude: held.append(au_lock_free(world))
+        capture_auto, "start_corroboration", lambda claude: held.append(au_lock_free(world))
     )
-    module.auto_run("session-end", world.transcript, world.project, str(world.fake))
+    capture_auto.auto_run("session-end", world.transcript, world.project, str(world.fake))
     assert held == [True]
 
 
@@ -531,16 +532,16 @@ def au_lock_free(world):
 
 @pytest.mark.parametrize("trigger", ["pre-compact", "session-end"])
 def test_the_older_triggers_keep_their_lock_wait(world, monkeypatch, trigger):
-    module = load_capture(monkeypatch, world, world.tmp / "started")
+    load_capture(monkeypatch, world, world.tmp / "started")
     monkeypatch.delenv("MEM_CAPTURE_LOCK_WAIT", raising=False)
     asked = []
-    real = module.seconds_env
+    real = capture_auto.seconds_env
     monkeypatch.setattr(
-        module,
+        capture_auto,
         "seconds_env",
         lambda name, default: (asked.append((name, default)), real(name, default))[1],
     )
-    module.auto_run(trigger, world.transcript, world.project, str(world.fake))
+    capture_auto.auto_run(trigger, world.transcript, world.project, str(world.fake))
     assert (
         "MEM_CAPTURE_LOCK_WAIT",
         capture_state.LOCK_WAIT_SECONDS,

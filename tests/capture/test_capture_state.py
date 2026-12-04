@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 from memory_cli.capture import state as capture_state
+from memory_cli.capture import sweep as capture_sweep
 from memory_cli.core import jobs
-from memory_cli.entry import capture as capture_entry
 
 OFFSET = 42
 PRIVATE_FILE = 0o600
@@ -217,9 +217,9 @@ def test_the_sweep_cap_stops_at_the_per_day_limit(tmp_path):
     limit = capture_state.SWEEP_MAX_PER_DAY
     for _ in range(limit - 1):
         capture_state.note_sweep(tmp_path, now)
-    assert not capture_entry._sweep_limit_reached(tmp_path, now, 0, 0)
+    assert not capture_sweep._sweep_limit_reached(tmp_path, now, 0, 0)
     capture_state.note_sweep(tmp_path, now)
-    assert capture_entry._sweep_limit_reached(tmp_path, now, 0, 0)
+    assert capture_sweep._sweep_limit_reached(tmp_path, now, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -239,5 +239,5 @@ def test_sweep_eligibility_boundaries_are_inclusive(tmp_path, age, swept):
     current.write_text("{}\n")
     other.write_text("{}\n")
     os.utime(other, (now - age, now - age))
-    found = capture_entry._idle_sessions(current, now, codex=False)
+    found = capture_sweep._idle_sessions(current, now, codex=False)
     assert [path for _, _, path in found] == ([other] if swept else [])

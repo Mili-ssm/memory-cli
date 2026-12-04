@@ -17,6 +17,7 @@ from capture_world import (
     status,
     swept,
 )
+from memory_cli.capture import auto as capture_auto
 from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs
 from support.capture import SPEC, entry, lines_for
@@ -152,7 +153,7 @@ def test_the_first_cwd_is_found_without_reading_the_whole_file(world, mod):
     with path.open("a") as f:
         f.write("x" * 5_000_000 + "\n")
     assert mod.first_cwd(path) == world.project
-    assert mod.count_lines(path) == SMALL_FILE_LINES
+    assert capture_auto.count_lines(path) == SMALL_FILE_LINES
 
 
 @pytest.mark.slow

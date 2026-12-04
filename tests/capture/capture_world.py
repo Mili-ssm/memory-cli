@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from memory_cli.capture import auto as capture_auto
 from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs, resources
 from memory_cli.entry import capture as capture_entry
@@ -49,7 +50,7 @@ def run_main(argv, env, stdin="", cwd=None, run_mem=mem_run):
     stays a process) and no detached pass starts."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(subprocess, "run", dispatch_mem(subprocess.run, run_mem))
-        patch.setattr(capture_entry, "start_corroboration", no_corroboration)
+        patch.setattr(capture_auto, "start_corroboration", no_corroboration)
         return run_entry(capture_entry.main, argv, env=env, cwd=cwd, stdin=stdin)
 
 
@@ -98,11 +99,11 @@ def load_capture(monkeypatch, world, started, detached=False):
     module = capture_entry
     monkeypatch.setattr(subprocess, "run", dispatch_mem(subprocess.run))
     if not detached:
-        monkeypatch.setattr(module, "start_corroboration", no_corroboration)
+        monkeypatch.setattr(capture_auto, "start_corroboration", no_corroboration)
     fake = world.tmp / "fake-corroborate"
     fake.write_text(f'#!/bin/sh\necho "$@" >> {started}\n')
     fake.chmod(0o755)
-    monkeypatch.setattr(module, "CORROBORATE", [str(fake)])
+    monkeypatch.setattr(capture_auto, "CORROBORATE", [str(fake)])
     for name, value in (("FAKE_MODE", "good"), (capture_state.OPTION, "true")):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("MEM_PROJECT", raising=False)
@@ -111,7 +112,7 @@ def load_capture(monkeypatch, world, started, detached=False):
 
 def start(module, w, monkeypatch, transcript=None, env=True):
     hook = {"transcript_path": str(transcript or w.transcript), "cwd": str(w.project)}
-    done = run_entry(module.main, ["sweep", "--claude", str(w.fake)], stdin=json.dumps(hook))
+    done = run_entry(capture_entry.main, ["sweep", "--claude", str(w.fake)], stdin=json.dumps(hook))
     assert done.returncode == 0, done.stderr
 
 

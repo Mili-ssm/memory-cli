@@ -10,6 +10,8 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
+from memory_cli.capture.prompt import session_cmd
+from memory_cli.capture.window import run_session
 from memory_cli.core import headless, mem_child
 from memory_cli.corroborate import run as corroborate_run
 from memory_cli.research import pipeline as research_pipeline
@@ -56,18 +58,12 @@ def flag_map(argv: list[str]) -> dict[str, tuple[str, ...]]:
 
 
 ENTRIES = {
-    "mem-capture": "memory_cli.entry.capture",
     "mem-settle": "memory_cli.entry.settle",
 }  # the module each console entry runs
 
 
 def load_bin(name: str) -> ModuleType:
     return importlib.import_module(ENTRIES[name])
-
-
-@pytest.fixture(scope="module")
-def mem_capture() -> ModuleType:
-    return load_bin("mem-capture")
 
 
 @pytest.fixture(scope="module")
@@ -157,9 +153,9 @@ def test_corroborate_command_line(tmp_path: Path) -> None:
     }
 
 
-def test_capture_command_line(mem_capture: ModuleType, tmp_path: Path) -> None:
+def test_capture_command_line(tmp_path: Path) -> None:
     work, settings = tmp_path / "work", tmp_path / "settings.json"
-    argv = mem_capture.session_cmd(CLAUDE, work, settings, "haiku", BUDGET)
+    argv = session_cmd(CLAUDE, work, settings, "haiku", BUDGET)
     assert argv[:2] == ["claude", "-p"]
     assert argv[2].startswith("You read the record of one coding session")
     assert f"Files in {work}:" in argv[2]
@@ -425,10 +421,8 @@ def test_research_session_env(crafted: dict[str, str]) -> None:
     assert env["PATH"] == os.pathsep.join([crafted["cache"], crafted["plain"]])
 
 
-def test_capture_session_env(
-    mem_capture: ModuleType, run: Recorder, crafted: dict[str, str], tmp_path: Path
-) -> None:
-    mem_capture.run_session(["claude"], tmp_path)
+def test_capture_session_env(run: Recorder, crafted: dict[str, str], tmp_path: Path) -> None:
+    run_session(["claude"], tmp_path)
     env = run.kwargs["env"]
     for gone in SESSION_VARS:
         assert gone not in env
@@ -527,8 +521,8 @@ def test_corroborate_session_env(run: Recorder, crafted: dict[str, str], tmp_pat
     assert crafted["with_mem"] not in env["PATH"].split(os.pathsep)
 
 
-def test_capture_runner_arguments(mem_capture: ModuleType, run: Recorder, tmp_path: Path) -> None:
-    mem_capture.run_session(["claude", "-p", "x"], tmp_path)
+def test_capture_runner_arguments(run: Recorder, tmp_path: Path) -> None:
+    run_session(["claude", "-p", "x"], tmp_path)
     kwargs = dict(run.kwargs)
     assert isinstance(kwargs.pop("env"), dict)
     assert kwargs == {

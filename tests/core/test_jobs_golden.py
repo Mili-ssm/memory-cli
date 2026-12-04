@@ -32,7 +32,7 @@ ENV_NAMES = ("MEM_DATA", "XDG_STATE_HOME", "HOME")
 
 ENTRIES = {
     "mem-auto": "memory_cli.entry.auto",
-    "mem-capture": "memory_cli.entry.capture",
+    "mem-capture": "memory_cli.capture.auto",
     "mem-settle": "memory_cli.entry.settle",
 }  # the module each console entry runs
 

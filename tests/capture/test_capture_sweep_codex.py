@@ -14,6 +14,7 @@ from capture_world import (
     swept,
 )
 from memory_cli.capture import state as capture_state
+from memory_cli.capture import sweep
 
 
 def test_sweep_on_codex_day_folder_picks_codex_sessions_only(world, mod, here, monkeypatch):
@@ -52,7 +53,8 @@ def test_sweep_skips_folder_without_memory_dir(world, monkeypatch):
     plain = world.tmp / "plain"
     plain.mkdir()
     subprocess.run(["git", "init", "-q", str(plain)], check=True)
-    mod = load_capture(monkeypatch, world, world.tmp / "started")
+    mod = sweep
+    load_capture(monkeypatch, world, world.tmp / "started")
     here = rollout(world, "start", age=0, cwd=plain)
     rollout(world, "idle", cwd=plain)
     start(mod, world, monkeypatch, transcript=here)

@@ -2,6 +2,7 @@
 
 import pytest
 from capture_world import load_capture, rollout
+from memory_cli.capture import sweep
 from support.capture import world
 
 __all__ = ["world"]  # imported so pytest finds the fixture by its name
@@ -9,7 +10,8 @@ __all__ = ["world"]  # imported so pytest finds the fixture by its name
 
 @pytest.fixture
 def mod(world, monkeypatch):
-    return load_capture(monkeypatch, world, world.tmp / "started")
+    load_capture(monkeypatch, world, world.tmp / "started")
+    return sweep
 
 
 @pytest.fixture
