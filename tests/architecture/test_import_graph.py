@@ -248,7 +248,7 @@ FROZEN_EDGES = {
     ("corroborate", "digest"),
 }
 PLANNED_PACKAGES = {
-    "corroborate", "research", "capture", "settle", "digest", "session", "core", "memories", "syntheses", "notes", "synthesize", "entry", "commands", "integrate",
+    "corroborate", "research", "capture", "settle", "digest", "session", "core", "memories", "syntheses", "notes", "synthesize", "entry", "commands", "integrate", "hooks",
 }  # fmt: skip
 
 
@@ -291,8 +291,9 @@ PACKAGE_DEPENDENCIES = {
     "digest": {"core", "memories"},
     "session": {"core", "notes"},
     "research": {"core", "memories", "notes", "synthesize"},
+    "hooks": {"core"},
     "entry": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
-    "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
+    "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate", "hooks"},
 }  # fmt: skip
 # Engine modules that may import a package (tests, `bin/` and the eval harnesses are outside the engine).
 PACKAGE_IMPORTERS = {
@@ -303,6 +304,7 @@ PACKAGE_IMPORTERS = {
     "integrate": {"mem", "commands"},
     "digest": {"mem", "corroborate", "commands"},
     "session": {"mem", "commands"},
+    "hooks": {"commands", "launcher"},
     "entry": {"__main__"},
     "commands": {"mem"},
 }
@@ -336,9 +338,9 @@ def test_package_is_imported_only_by_its_importers():
         assert not extra, f"modules importing {package} that may not: {extra}"
 
 
-# Root modules: the entry points `mem` and `__main__`. No package may import them: a package that imports an entry
+# Root modules: the entry points `mem`, `launcher` and `__main__`. No package may import them: a package that imports an entry
 # point couples a feature to the launcher.
-ENTRY_MODULES = {"mem", "__main__"}
+ENTRY_MODULES = {"mem", "__main__", "launcher"}
 
 
 def test_no_package_imports_the_entry_modules():

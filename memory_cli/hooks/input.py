@@ -1,0 +1,63 @@
+"""What a hook handler receives: host, stdin text and JSON, project folder."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+STDIN_DEADLINE = 2.0  # seconds; a host that leaves stdin open must not hang the session
+_CHUNK = 65536
+
+
+@dataclasses.dataclass(frozen=True)
+class HookInput:
+    host: str
+    payload: dict[str, Any] | None  # the stdin JSON object, None when absent or not an object
+    raw: str
+    project: Path
+
+
+def _drain(fd: int, chunks: list[bytes]) -> None:
+    try:
+        while data := os.read(fd, _CHUNK):
+            chunks.append(data)
+    except Exception:  # ruff: ignore[blind-except] - unreadable input is no input; the hook goes on
+        return
+
+
+def read_stdin(fd: int | None = None, deadline: float = STDIN_DEADLINE) -> str:
+    """Text on `fd` (standard input) until EOF or `deadline` seconds; what arrived by then.
+
+    The thread reads the descriptor, not `sys.stdin`: a daemon thread blocked in a buffered `sys.stdin` read makes
+    the interpreter abort at exit when it cannot take that buffer's lock."""
+    if fd is None:
+        try:
+            fd = sys.stdin.fileno()
+        except (AttributeError, OSError, ValueError):
+            return ""
+    chunks: list[bytes] = []
+    reader = threading.Thread(target=_drain, args=(fd, chunks), daemon=True)
+    reader.start()
+    reader.join(deadline)
+    return b"".join(list(chunks)).decode("utf-8-sig", errors="replace")
+
+
+def parse_payload(raw: str) -> dict[str, Any] | None:
+    """The JSON object in `raw`; None when it is empty, not JSON or not an object. A blank `raw` is not an error."""
+    if not raw.strip():
+        return None
+    value = json.loads(raw)
+    return value if isinstance(value, dict) else None
+
+
+def project_folder(payload: dict[str, Any] | None) -> Path:
+    """The payload's `cwd` when it is an existing folder, else the current folder; the process never changes folder."""
+    cwd = payload.get("cwd") if payload else None
+    if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
+        return Path(cwd)
+    return Path.cwd()

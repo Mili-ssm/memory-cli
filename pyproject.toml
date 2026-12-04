@@ -32,7 +32,7 @@ classifiers = [
 Repository = "https://github.com/Mili-ssm/memory-cli"
 
 [project.scripts]
-mem = "memory_cli.mem:main"
+mem = "memory_cli.launcher:main"
 mem-auto = "memory_cli.entry.auto:main"
 mem-capture = "memory_cli.entry.capture:main"
 mem-corroborate = "memory_cli.entry.corroborate:main"
