@@ -48,7 +48,7 @@ uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 
 `<command> --help` lists the options. The background commands run a headless `claude` or `codex` session (`--runner`).
 
-`mem search` lists the notes scoring at least half the top note's score; a line on stderr after the results says how many lower-scoring notes it hid (and names a note that is the only one holding a query term), and `--all-notes` lists them. Another line names the query terms no note holds. The paging footer counts only the notes shown. The engine's own research pass asks for the uncut list.
+`mem search` lists the notes scoring at least half the top note's score; a line on stderr after the results says how many lower-scoring notes it hid (and names a note that is the only one holding a query term, when that note is among the hidden ones), and `--all-notes` lists them. Another line names the query terms no note holds. The paging footer counts only the notes shown. The engine's own research pass asks for the uncut list.
 
 `mem memories` prints one line per memory (the line `mem search` prints); `--full` prints each memory's whole text under a `### m:<handle>` heading, `--names` only the handles. Without `--limit` and `--kind` a listing prints the first 50 memories (state first, then newest first); a line under it says how many remain, names `--names` and ends with the whole command that prints the next page (every filter and form flag repeated, plus `--offset`). `--names` and `--kind` print everything unless `--limit N` is given; `--limit N` and `--offset N` page any list, `--limit 0` prints everything.
 
