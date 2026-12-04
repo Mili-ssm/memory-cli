@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Background runs that start Claude Code on Windows: a `claude.cmd` launcher (the npm install) gets the prompt on standard input and refuses arguments that contain `cmd.exe` metacharacters; the native `claude.exe` has no such limit.
 
 - `mem hook <event> [--host claude|codex]`: the entry the plugin hooks will run so they work on native Windows. It reads the host's JSON from standard input for at most 2 s (an open pipe never hangs a session), always exits 0, and starts without loading the other commands. `mem protocol` now prints `"protocols": [1, 2]` and a `hook_events` list of the events handled, so a plugin keeps its own hook for any event not listed. `MEM_REQUIRE_PROTOCOL=2` is accepted.
-- `mem hook` now handles `offload-policy` and `subagent-start`, with the output of the plugin's bash hooks (Codex included, except Codex without a plugin folder, which is silent); `subagent-start` also answers input that is not JSON, as the bash did.
+- `mem hook` now handles `offload-policy`, `subagent-start` and `post-compact`, with the output of the plugin's bash hooks (Codex included, except Codex without a plugin folder, which is silent); `subagent-start` also answers input that is not JSON, as the bash did; `post-compact` runs the `mem compact-log --hook` check in-process, bounded to 4 s from the start of the hook (the standard input wait counts), and is silent on bad input.
 
 ### Changed
 

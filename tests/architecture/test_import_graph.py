@@ -278,7 +278,11 @@ ENTRY_PACKAGE = "entry"
 COMMANDS_PACKAGE = (
     "commands"  # the `mem` command handlers (A5, ADR 0028): a top layer, imported only by `mem`
 )
-TOP_LAYERS = {ENTRY_PACKAGE, COMMANDS_PACKAGE}
+TOP_LAYERS = {
+    ENTRY_PACKAGE,
+    COMMANDS_PACKAGE,
+    "hooks",
+}  # `mem hook` handlers call feature packages, like the commands
 PACKAGE_DEPENDENCIES = {
     "core": set(),
     "memories": {"core"},
@@ -291,7 +295,7 @@ PACKAGE_DEPENDENCIES = {
     "digest": {"core", "memories"},
     "session": {"core", "notes"},
     "research": {"core", "memories", "notes", "synthesize"},
-    "hooks": {"core"},
+    "hooks": {"core", "session"},
     "entry": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
     "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate", "hooks"},
 }  # fmt: skip
@@ -303,7 +307,7 @@ PACKAGE_IMPORTERS = {
     "settle": {"mem", "commands"},
     "integrate": {"mem", "commands"},
     "digest": {"mem", "corroborate", "commands"},
-    "session": {"mem", "commands"},
+    "session": {"mem", "commands", "hooks"},
     "hooks": {"commands", "launcher"},
     "entry": {"__main__"},
     "commands": {"mem"},

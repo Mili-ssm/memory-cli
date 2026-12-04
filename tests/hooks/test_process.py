@@ -18,7 +18,9 @@ CHECK = (
 )
 
 
-@pytest.mark.parametrize("event", ["no-such-event", "offload-policy", "subagent-start"])
+@pytest.mark.parametrize(
+    "event", ["no-such-event", "offload-policy", "post-compact", "subagent-start"]
+)
 def test_mem_hook_loads_neither_mem_nor_the_command_modules(event):
     done = subprocess.run(
         [sys.executable, "-c", CHECK, event],

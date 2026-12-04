@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,9 @@ class HookInput:
     plugin_root: Path | None = (
         None  # the plugin folder (`MEM_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`); None when unset
     )
+    started: float = dataclasses.field(
+        default_factory=time.monotonic
+    )  # monotonic time the hook began, before the stdin wait: a handler's time limit counts from here
 
 
 def _drain(fd: int, chunks: list[bytes]) -> None:

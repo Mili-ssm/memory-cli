@@ -24,6 +24,10 @@ def isolated_git(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    if os.name == "nt":
+        # a loaded Windows runner can take over 10 s for one `git init` or `commit` of the fixtures; the sync's own
+        # deadline, which the timeout tests exercise, is untouched
+        monkeypatch.setattr(git_run, "TIMEOUT", 60)
 
 
 @pytest.fixture

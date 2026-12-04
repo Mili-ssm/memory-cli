@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import sys
+import time
 from typing import TYPE_CHECKING
 
 from memory_cli.hooks import input as hook_input
@@ -53,6 +54,7 @@ def _emit(text: str) -> None:
 def _hook(
     event: str, host: str, handler: registry.Handler, stdin_fd: int | None, deadline: float | None
 ) -> int:
+    started = time.monotonic()
     limit = hook_input.STDIN_DEADLINE if deadline is None else deadline
     raw = hook_input.read_stdin(stdin_fd, limit)
     try:
@@ -71,6 +73,7 @@ def _hook(
             raw,
             hook_input.project_folder(payload),
             hook_input.plugin_root(os.environ),
+            started,
         )
         code = handler(hook)
     if code:
