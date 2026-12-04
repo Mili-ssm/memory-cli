@@ -221,7 +221,7 @@ def web_events(raw: str) -> dict[str, list[str]]:
 
 def render(name: str, **values: str) -> str:
     """A brief with its `{PLACEHOLDER}`s filled in one pass, so a value that holds braces is never read as one."""
-    text = (resources.SYNTHESIZE_BRIEFS / f"{name}-brief.md").read_text()
+    text = (resources.SYNTHESIZE_BRIEFS / f"{name}-brief.md").read_text(encoding="utf-8")
     return re.sub(r"\{([A-Z_]+)\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 

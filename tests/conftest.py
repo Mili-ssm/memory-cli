@@ -118,8 +118,11 @@ def lf_fixture_files(monkeypatch):
     """`Path.write_text` called from test code writes LF as is on every system: in text mode Windows writes CRLF,
     which the engine refuses in a note and a merge reads as a conflict. A test that wants CRLF writes bytes.
     A call from `memory_cli` keeps Python's own default: the engine states its newline itself, and a test must
-    show it does (`tests/architecture/test_text_encoding.py`)."""
+    show it does (`tests/architecture/test_text_encoding.py`).
+    `Path.read_text` from test code reads UTF-8, not the Windows code page (cp1252 fails on bytes it cannot map);
+    engine reads state their encoding, which the same test enforces."""
     write_text = Path.write_text
+    read_text = Path.read_text
 
     def write_lf(self, data, encoding=None, errors=None, newline=None):
         caller = sys._getframe(1).f_globals.get("__name__", "")
@@ -127,7 +130,14 @@ def lf_fixture_files(monkeypatch):
             newline = "\n"
         return write_text(self, data, encoding, errors, newline)
 
+    def read_utf8(self, encoding=None, errors=None, **kwargs):  # `newline` exists from Python 3.13
+        caller = sys._getframe(1).f_globals.get("__name__", "")
+        if encoding is None and not caller.startswith("memory_cli"):
+            encoding = "utf-8"
+        return read_text(self, encoding, errors, **kwargs)
+
     monkeypatch.setattr(Path, "write_text", write_lf)
+    monkeypatch.setattr(Path, "read_text", read_utf8)
 
 
 @pytest.fixture(autouse=True)

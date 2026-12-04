@@ -276,7 +276,7 @@ def _merge_file(args: argparse.Namespace) -> int:
         cause = f"{type(exc).__name__}: {exc}"
     try:
         done = subprocess.run(
-            ["git", "merge-file", args.ours, args.base, args.theirs],
+            ["git", *git_run._GIT_FLAGS, "merge-file", args.ours, args.base, args.theirs],
             check=False,
             capture_output=True,
             timeout=git_run.TIMEOUT,

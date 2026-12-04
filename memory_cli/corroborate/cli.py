@@ -252,7 +252,11 @@ def self_check() -> int:
         a.write_text("two", encoding="utf-8", newline="\n")
         b.write_text("new", encoding="utf-8", newline="\n")
         journal.commit("check", watched)
-        assert corroborate_state.undo_run(run)[0] and a.read_text() == "one" and not b.exists()
+        assert (
+            corroborate_state.undo_run(run)[0]
+            and a.read_text(encoding="utf-8") == "one"
+            and not b.exists()
+        )
         a.write_text("two", encoding="utf-8", newline="\n")
         run2 = cdir / "runs" / "y"
         jobs.private_dir(run2)
@@ -261,8 +265,8 @@ def self_check() -> int:
         a.write_text("three", encoding="utf-8", newline="\n")
         journal.commit("check", watched)
         a.write_text("edited", encoding="utf-8", newline="\n")
-        assert not corroborate_state.undo_run(run2)[0] and a.read_text() == "edited", (
-            "undo ran over an edited file"
-        )
+        assert (
+            not corroborate_state.undo_run(run2)[0] and a.read_text(encoding="utf-8") == "edited"
+        ), "undo ran over an edited file"
     print("self-check passed")
     return 0

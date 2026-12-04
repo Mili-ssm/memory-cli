@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 TIMEOUT = 10
 
 
+# Every git call that writes or hashes file content must use these (commit, merge-file, diff of content); calls that
+# only print names, hashes or subjects may skip them.
 _GIT_FLAGS = [
     "-c",
     "commit.gpgsign=false",

@@ -124,7 +124,7 @@ def append_text(path: Path, text: str) -> None:
     """Append `text` to `path`, creating it; a symlink at `path` raises OSError."""
     fd = files.open_nofollow(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
-        f = os.fdopen(fd, "w", encoding="utf-8", newline="")
+        f = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
     except BaseException:
         _close_quietly(fd)
         raise

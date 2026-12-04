@@ -91,6 +91,8 @@ def relpath(path: Path | str, start: Path | str) -> str:
     try:
         return os.path.relpath(path, start)
     except ValueError:
+        if not path:
+            raise  # "no path specified": `os.path.relpath`'s own error, not a drive difference
         return os.path.abspath(path)
 
 
