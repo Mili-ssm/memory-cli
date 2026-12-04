@@ -153,7 +153,13 @@ def test_install_command_no_longer_creates_launchers(venv, clean, tmp_path):
 def test_the_installed_mem_reports_its_version_and_protocols(venv, clean, tmp_path):
     done = _run([str(_scripts(venv) / "mem"), "protocol"], env=clean, cwd=tmp_path)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"version": VERSION, "protocols": [1, 2], "hook_events": []}
+    reported = json.loads(done.stdout)
+    assert {k: reported[k] for k in ("version", "protocols")} == {
+        "version": VERSION,
+        "protocols": [1, 2],
+    }
+    assert set(reported) == {"version", "protocols", "hook_events"}
+    assert all(isinstance(event, str) for event in reported["hook_events"])
 
 
 def test_an_installed_entry_point_refuses_an_unsupported_protocol(venv, clean, tmp_path):

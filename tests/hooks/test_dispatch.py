@@ -119,11 +119,63 @@ def test_a_handler_exception_exits_zero_with_one_stderr_line(monkeypatch, tmp_pa
     assert "RuntimeError: broken" in out.err and out.err.count("\n") == 1
 
 
-def test_the_dispatcher_never_returns_the_blocking_exit_code(monkeypatch, tmp_path):
-    monkeypatch.setitem(registry.HANDLERS, "probe", lambda _hook: 2)
+@pytest.mark.parametrize("code", [1, 2, 7])
+def test_a_non_zero_handler_code_exits_zero_with_one_stderr_line(
+    monkeypatch, tmp_path, capsys, code
+):
+    monkeypatch.setitem(registry.HANDLERS, "probe", lambda _hook: code)
     assert _run(tmp_path, "{}") == 0
+    err = capsys.readouterr().err
+    assert err.startswith("memory: hook: probe") and str(code) in err and err.count("\n") == 1
 
 
-def test_a_handler_exit_code_other_than_2_passes_through(monkeypatch, tmp_path):
-    monkeypatch.setitem(registry.HANDLERS, "probe", lambda _hook: 1)
-    assert _run(tmp_path, "{}") == 1
+@pytest.mark.parametrize(
+    ("exit_code", "stderr_lines"), [(2, 1), (1, 1), ("bad", 1), (0, 0), (None, 0)]
+)
+def test_a_handler_sys_exit_exits_zero(monkeypatch, tmp_path, capsys, exit_code, stderr_lines):
+    def leave(_hook: HookInput) -> int:
+        raise SystemExit(exit_code)
+
+    monkeypatch.setitem(registry.HANDLERS, "probe", leave)
+    assert _run(tmp_path, "{}") == 0
+    assert capsys.readouterr().err.count("\n") == stderr_lines
+
+
+def test_a_handler_that_prints_then_fails_leaves_no_stdout(monkeypatch, tmp_path, capsys):
+    def half(_hook: HookInput) -> int:
+        print("partial")
+        raise RuntimeError("late")
+
+    monkeypatch.setitem(registry.HANDLERS, "probe", half)
+    assert _run(tmp_path, "{}") == 0
+    out = capsys.readouterr()
+    assert not out.out and "RuntimeError: late" in out.err
+
+
+def test_the_host_flag_also_takes_the_equals_form(seen, tmp_path, capsys):
+    _run(tmp_path, "{}", "--host=codex")
+    assert seen[0].host == "codex"
+    assert _run(tmp_path, "{}", "--host=vim") == 0
+    assert len(seen) == 1
+    assert capsys.readouterr().err.count("memory: hook: --host") == 1
+
+
+def test_a_utf8_bom_before_the_json_is_ignored(seen, tmp_path):
+    path = tmp_path / "bom"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"k": 1}')
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        assert dispatch.run(["probe"], stdin_fd=fd, deadline=2) == 0
+    finally:
+        os.close(fd)
+    assert seen[0].payload == {"k": 1}
+
+
+def test_an_unexpected_read_error_is_no_input(seen, monkeypatch, capsys):
+    def broken(_fd, _size):
+        raise RuntimeError("read")
+
+    monkeypatch.setattr(os, "read", broken)
+    assert dispatch.run(["probe"], stdin_fd=0, deadline=2) == 0
+    out = capsys.readouterr()
+    assert seen[0].payload is None and "Traceback" not in out.err

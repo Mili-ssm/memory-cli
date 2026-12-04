@@ -1,7 +1,9 @@
-"""Run one hook event. The dispatcher never exits 2 (it blocks the action in Claude Code) and never raises."""
+"""Run one hook event. The dispatcher never exits non-zero (2 blocks the action in Claude Code) and never raises."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import sys
 from typing import TYPE_CHECKING
@@ -14,7 +16,6 @@ if TYPE_CHECKING:
 
 HOSTS = ("claude", "codex")
 HOST_ENV = "MEM_HOST"
-BLOCKING_EXIT = 2  # blocks the action in Claude Code
 
 
 def _fail(message: str) -> int:
@@ -23,10 +24,14 @@ def _fail(message: str) -> int:
 
 
 def _host(argv: Sequence[str]) -> str | None:
-    """The `--host` value, else `MEM_HOST` (`codex` or `claude`), else `claude`; None for a bad `--host`."""
-    if "--host" in argv:
-        index = argv.index("--host")
-        value = argv[index + 1] if index + 1 < len(argv) else ""
+    """The `--host` value (`--host V` or `--host=V`), else `MEM_HOST` (`codex` or `claude`), else `claude`; None for a bad `--host`."""
+    for index, arg in enumerate(argv):
+        if arg == "--host":
+            value = argv[index + 1] if index + 1 < len(argv) else ""
+        elif arg.startswith("--host="):
+            value = arg.removeprefix("--host=")
+        else:
+            continue
         return value if value in HOSTS else None
     return "codex" if os.environ.get(HOST_ENV) == "codex" else "claude"
 
@@ -40,9 +45,16 @@ def _hook(
         payload = hook_input.parse_payload(raw)
     except ValueError:
         return _fail(f"{event}: standard input is not JSON")
-    code = handler(hook_input.HookInput(host, payload, raw, hook_input.project_folder(payload)))
+    printed = (
+        io.StringIO()
+    )  # written only when the handler succeeds: no partial output after a failure
+    with contextlib.redirect_stdout(printed):
+        code = handler(hook_input.HookInput(host, payload, raw, hook_input.project_folder(payload)))
+    if code:
+        return _fail(f"{event}: handler exited {code}")
+    sys.stdout.write(printed.getvalue())
     sys.stdout.flush()
-    return code
+    return 0
 
 
 def run(argv: Sequence[str], stdin_fd: int | None = None, deadline: float | None = None) -> int:
@@ -56,6 +68,8 @@ def run(argv: Sequence[str], stdin_fd: int | None = None, deadline: float | None
         return _fail(f"unknown event {event!r}")
     try:
         code = _hook(event, host, handler, stdin_fd, deadline)
+    except SystemExit as exc:
+        return _fail(f"{event}: handler exited {exc.code}") if exc.code else 0
     except Exception as exc:  # ruff: ignore[blind-except] - a hook must never break the host session
         return _fail(f"{event}: {type(exc).__name__}: {exc}")
-    return 0 if code == BLOCKING_EXIT else code
+    return code

@@ -26,7 +26,7 @@ def _drain(fd: int, chunks: list[bytes]) -> None:
     try:
         while data := os.read(fd, _CHUNK):
             chunks.append(data)
-    except OSError:
+    except Exception:  # ruff: ignore[blind-except] - unreadable input is no input; the hook goes on
         return
 
 
@@ -44,7 +44,7 @@ def read_stdin(fd: int | None = None, deadline: float = STDIN_DEADLINE) -> str:
     reader = threading.Thread(target=_drain, args=(fd, chunks), daemon=True)
     reader.start()
     reader.join(deadline)
-    return b"".join(list(chunks)).decode("utf-8", errors="replace")
+    return b"".join(list(chunks)).decode("utf-8-sig", errors="replace")
 
 
 def parse_payload(raw: str) -> dict[str, Any] | None:

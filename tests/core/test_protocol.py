@@ -27,12 +27,18 @@ def test_protocol_prints_one_json_line_without_a_store(monkeypatch, capsys):
     assert mem.main(["protocol"]) == 0
     out = capsys.readouterr().out
     assert out.count("\n") == 1
-    assert json.loads(out) == {
-        "version": protocol.package_version(),
-        "protocols": list(protocol.PROTOCOLS),
-        "hook_events": registry.events(),
-    }
+    reported = json.loads(out)
+    assert set(reported) == {"version", "protocols", "hook_events"}
+    assert reported["version"] == protocol.package_version()
+    assert reported["protocols"] == list(protocol.PROTOCOLS)
     assert 2 in protocol.PROTOCOLS  # revision 2: `mem hook` exists
+
+
+def test_protocol_lists_the_registered_hook_events(monkeypatch, capsys):
+    monkeypatch.setitem(registry.HANDLERS, "zeta", lambda _hook: 0)
+    monkeypatch.setitem(registry.HANDLERS, "alpha", lambda _hook: 0)
+    assert mem.main(["protocol"]) == 0
+    assert json.loads(capsys.readouterr().out)["hook_events"] == ["alpha", "zeta"]
 
 
 def test_the_version_is_unknown_without_package_metadata(monkeypatch):
