@@ -594,6 +594,7 @@ def apply(
                 check=False,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=options.get("timeout", 120),
                 env=resources.child_env(env),
             )

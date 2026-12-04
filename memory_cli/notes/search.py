@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
+from memory_cli.core.platform import files
 from memory_cli.memories import records
 from memory_cli.notes import index as index_files
 from memory_cli.notes import links as link_rules
@@ -326,7 +327,7 @@ def _link_targets(root: Path, note: note_files.Note) -> set[str]:
         target = os.path.normpath(root / Path(note.rel).parent / file_part)
         if Path(target).is_dir():
             target = os.path.join(target, "README.md")
-        targets.add(Path(os.path.relpath(target, root)).as_posix())
+        targets.add(Path(files.relpath(target, root)).as_posix())
     return targets
 
 

@@ -240,6 +240,7 @@ def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             errors="replace",
         )
     except OSError:

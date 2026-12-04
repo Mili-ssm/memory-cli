@@ -7,6 +7,9 @@ reparse tags are refused: others (OneDrive placeholders) stay readable (ADR 0059
 
 A refused link raises `OSError(ELOOP)`, as `O_NOFOLLOW` does, so callers map one error on both systems.
 
+`relpath` returns the absolute path when the two paths are on different drives, where `os.path.relpath` raises
+`ValueError` (A7).
+
 `replace` retries a bounded number of times on Windows, where a file held open by another process (an antivirus
 scan, an indexer) makes `os.replace` raise `PermissionError` for a moment."""
 
@@ -81,6 +84,16 @@ def open_nofollow(path: Path, flags: int, mode: int = 0o666) -> int:
     if _WINDOWS:
         return _open_windows(path, flags, mode, follow_symlinks=False)
     return os.open(path, flags | os.O_NOFOLLOW, mode)
+
+
+def relpath(path: Path | str, start: Path | str) -> str:
+    """`os.path.relpath(path, start)`; the absolute path of `path` when they are on different drives (Windows)."""
+    try:
+        return os.path.relpath(path, start)
+    except ValueError:
+        if not path:
+            raise  # "no path specified": `os.path.relpath`'s own error, not a drive difference
+        return os.path.abspath(path)
 
 
 def replace(src: Path | str, dst: Path | str) -> None:

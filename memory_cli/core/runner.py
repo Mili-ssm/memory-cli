@@ -200,7 +200,7 @@ def sync_auth(run_dir: Path) -> bool:
     except (OSError, ValueError):
         return False
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
         Path(tmp).chmod(0o600)
         files.replace(tmp, real)

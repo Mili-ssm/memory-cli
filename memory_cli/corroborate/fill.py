@@ -248,7 +248,7 @@ class _Filler:
 
     def _log(self, text: str) -> None:
         fd = os.open(self.applier.cwd / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8", errors="replace") as f:
+        with os.fdopen(fd, "a", encoding="utf-8", errors="replace", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
     def _refusal(self, item: _Item) -> str | None:

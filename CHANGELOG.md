@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - On native Windows every command now stops with one line, "native Windows is not supported yet (a port is in progress); run it under WSL", instead of a traceback about `fcntl`. Linux and macOS are unchanged.
+- Store git calls force `core.autocrlf=false` and `core.eol=lf`, text read from a child process is decoded as UTF-8, and paths on different Windows drives print as absolute paths, so the engine behaves the same on every system. Linux and macOS are unchanged.
 
 ## [0.8.0] - 2026-12-04
 

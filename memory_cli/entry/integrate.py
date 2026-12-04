@@ -182,7 +182,7 @@ class Job:
 
     def log(self, text: str) -> None:
         fd_log = os.open(self.root / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd_log, "a") as f:
+        with os.fdopen(fd_log, "a", encoding="utf-8", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
     def fail(self, text: str) -> None:
@@ -205,7 +205,7 @@ class Job:
         input_file = work / f"{name}.json"
         input_file.write_bytes(serialized)
         settings = self.root / "settings.json"
-        settings.write_text(json.dumps({"disableAllHooks": True}), encoding="utf-8")
+        settings.write_text(json.dumps({"disableAllHooks": True}), encoding="utf-8", newline="\n")
         brief = sp.brief(name, briefs=INTEGRATE_BRIEFS, INPUT_FILE=str(input_file))
         start = time.monotonic()
         done = self.run_session(work, brief, settings, work / f"{name}.jsonl")
@@ -242,7 +242,7 @@ class Job:
         """One session, its stream written to `log`; the `headless.parse` dict."""
         cmd = session_cmd(self.claude, work, brief, settings, self.budget - self.record.cost)
         raw = headless.run_raw(cmd, cwd=work, env=self.env, timeout=SESSION_TIMEOUT).stdout
-        log.write_text(raw, encoding="utf-8")
+        log.write_text(raw, encoding="utf-8", newline="\n")
         return headless.parse(raw)
 
 
@@ -310,14 +310,18 @@ def apply_rows(
     (a failure recorded) when the command failed. An intent file written first lets the next run settle an apply
     this process did not live to record (`reconcile`); `digests` maps note handle to digest."""
     rows_file = work / "rows.txt"
-    rows_file.write_text("\n".join(row_line(r) for r in rows) + "\n", encoding="utf-8")
+    rows_file.write_text(
+        "\n".join(row_line(r) for r in rows) + "\n", encoding="utf-8", newline="\n"
+    )
     notes = [
         {"handle": h, "digest": d} for h, d in digests.items()
     ]  # every candidate: all end up done
     group = uuid.uuid4().hex
     expect = work / "expect-notes.json"
     expect.write_text(
-        json.dumps({h: digests[h] for h in dict.fromkeys(r.note for r in rows)}), encoding="utf-8"
+        json.dumps({h: digests[h] for h in dict.fromkeys(r.note for r in rows)}),
+        encoding="utf-8",
+        newline="\n",
     )
     try:
         run_state.write_intent(

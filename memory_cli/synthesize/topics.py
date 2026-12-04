@@ -470,6 +470,7 @@ def _synthesize(
             "disableAllHooks": True,
         }),
         encoding="utf-8",
+        newline="\n",
     )  # no session-end hook may commit between our two
     label = ", ".join(topics)
     mem_child.history_commit(store, env, f"mem-synthesize: before {label}", log)

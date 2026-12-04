@@ -32,6 +32,7 @@ def _git_common_dir(cwd: Path) -> Path | None:
             ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
     except (OSError, ValueError):
@@ -48,6 +49,7 @@ def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
             ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout,
             check=False,
         )
@@ -71,6 +73,7 @@ def _toplevel(cwd: Path, timeout: float | None = None) -> Path | None:
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=timeout,
             check=False,
         )
@@ -136,7 +139,9 @@ def _registry_name(
 def _write_registry(data: Path, reg: dict[str, dict[str, str]]) -> None:
     tmp = data / f"{REGISTRY_FILE}.{os.getpid()}.tmp"
     try:
-        tmp.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.write_text(
+            json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+        )
         files.replace(tmp, data / REGISTRY_FILE)
     finally:
         tmp.unlink(missing_ok=True)
@@ -312,7 +317,7 @@ def ensure_excluded(project: Path) -> bool:
         return False
     exclude.parent.mkdir(parents=True, exist_ok=True)
     sep = "" if not existing or existing.endswith("\n") else "\n"
-    exclude.write_text(f"{existing}{sep}{PROJECT_DIR}/\n", encoding="utf-8")
+    exclude.write_text(f"{existing}{sep}{PROJECT_DIR}/\n", encoding="utf-8", newline="\n")
     return True
 
 
@@ -353,6 +358,7 @@ def _git_urls(project: Path, env: Mapping[str, str]) -> list[str] | None:
             ["git", "-C", str(project), "config", "--get-regexp", r"^remote\..*\.url$"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=GIT_TIMEOUT,
             check=False,
             env=git_env,
@@ -632,6 +638,7 @@ def _is_submodule(project: Path, env: Mapping[str, str]) -> bool:
             ["git", "-C", str(project), "rev-parse", "--show-superproject-working-tree"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=GIT_TIMEOUT,
             check=False,
             env=git_env,

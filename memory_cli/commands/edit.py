@@ -20,6 +20,7 @@ import yaml
 
 from memory_cli.commands import common
 from memory_cli.core import frontmatter, safe_io
+from memory_cli.core.platform import files
 from memory_cli.memories import records
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import fields as note_fields
@@ -251,7 +252,7 @@ def _link_edits(
             if hit and new_path is not None:
                 lines[i] = (
                     lines[i][:start]
-                    + Path(os.path.relpath(new_path, base.parent)).as_posix()
+                    + Path(files.relpath(new_path, base.parent)).as_posix()
                     + lines[i][start + len(raw) :]
                 )
                 count += 1

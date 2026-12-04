@@ -88,7 +88,7 @@ def append_log(cdir: Path, line: dict) -> None:
     """Append `line` as one JSON line to `cdir/log.jsonl` (private folder, file mode 0600)."""
     private_dir(cdir)
     fd = os.open(cdir / "log.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
+    with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(line, ensure_ascii=False) + "\n")
 
 
@@ -135,7 +135,7 @@ def stamp(seconds: float | None) -> str:
 def write_private(path: Path, text: str) -> None:
     """Never follows a symlink at `path`; the mode is set on the descriptor before anything is written."""
     fd = files.open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", errors="replace", newline="\n") as f:
         modes.chmod_fd(f.fileno(), 0o600)
         f.write(text)
 

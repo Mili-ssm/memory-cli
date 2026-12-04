@@ -129,7 +129,7 @@ def create(folder: Path, slug: str, text: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{slug}.md"
     try:
-        with path.open("x", encoding="utf-8", newline="") as f:
+        with path.open("x", encoding="utf-8", newline="\n") as f:
             f.write(text if text.endswith("\n") else text + "\n")
     except FileExistsError:
         raise ValueError(f"syntheses/{slug}.md already exists") from None

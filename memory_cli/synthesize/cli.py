@@ -12,6 +12,7 @@ from pathlib import Path
 
 from memory_cli.core import codex_pass, mem_child, resources
 from memory_cli.core import runner as runners
+from memory_cli.core.store_history import git_run
 from memory_cli.synthesize import backfill, run, topics
 from memory_cli.synthesize import pipeline as sp
 
@@ -84,9 +85,10 @@ def _check_dry_runs(store: Path, tmp: Path) -> None:
 
 
 def _commit_all(store: Path, message: str) -> None:
-    subprocess.run(["git", "add", "-A"], cwd=store, check=True)
+    flags = git_run._GIT_FLAGS  # no line-end conversion: the fixture files stay LF
+    subprocess.run(["git", *flags, "add", "-A"], cwd=store, check=True)
     subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message],
+        ["git", *flags, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message],
         cwd=store,
         check=True,
     )
@@ -128,10 +130,11 @@ def _fake_claude(tmp: Path, store: Path) -> Path:
         + FAKE_NOTE
         + 'EOF\necho \'{"type":"result","is_error":false,"result":"STOP: fake","total_cost_usd":0.0}\'\n',
         encoding="utf-8",
+        newline="\n",
     )
     fake.chmod(0o755)
     (store / "knowledge").mkdir(exist_ok=True)
-    (store / "knowledge" / "keep.md").write_text("kept\n", encoding="utf-8")
+    (store / "knowledge" / "keep.md").write_text("kept\n", encoding="utf-8", newline="\n")
     _commit_all(store, "fixture")
     return fake
 
@@ -176,6 +179,7 @@ def _check_guard(store: Path, env: dict) -> None:
     demo.write_text(
         before.replace("Alpha text one.", "Alpha fixed.").replace("Second sentence here.", "Cut."),
         encoding="utf-8",
+        newline="\n",
     )
     after = demo.read_text(encoding="utf-8")
     bad, back = sp.guard_parts(store, env, "demo", before, after, allowed=["alpha"])
@@ -203,7 +207,12 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
     ), lines
     assert (store / "knowledge" / "keep.md").read_text(encoding="utf-8") == "kept\n"
     log = subprocess.run(
-        ["git", "log", "--format=%s"], cwd=store, capture_output=True, text=True, check=False
+        ["git", "log", "--format=%s"],
+        cwd=store,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     ).stdout
     assert "mem-synthesize: after one, two" in log and "mem-synthesize: before" not in log, (
         log
@@ -213,6 +222,7 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
         cwd=store,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     ).stdout
     assert "knowledge/notes/touched.md" in shown.splitlines(), shown  # not held back

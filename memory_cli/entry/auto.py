@@ -169,6 +169,7 @@ def _curate(ctx: RunContext, acct: dict) -> None:
             "disableAllHooks": True,
         }),
         encoding="utf-8",
+        newline="\n",
     )  # no hook of the sessions may commit or start a run
     mem_child.history_commit(store, env, "mem-auto: before curation", log)
     work = root / "curator-work"
@@ -334,7 +335,7 @@ def run_steps(ctx: RunContext, acct: dict, names: frozenset[str] | None = None) 
 
 def _append_log(log_file: Path, text: str) -> None:
     fd_log = os.open(log_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd_log, "a", encoding="utf-8") as f:
+    with os.fdopen(fd_log, "a", encoding="utf-8", newline="\n") as f:
         f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
 
@@ -562,6 +563,7 @@ def self_check() -> int:
             env=resources.child_env(),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert init.returncode == 0, init.stderr

@@ -175,7 +175,9 @@ def _write_new(folder: Path, template: Memory) -> Memory:
     while True:
         m = replace(template, handle=handle, path=folder / f"{handle}.md")
         try:
-            with m.path.open("x", encoding="utf-8") as f:  # exclusive: never overwrite
+            with m.path.open(
+                "x", encoding="utf-8", newline="\n"
+            ) as f:  # exclusive: never overwrite
                 f.write(_render(m))
             return m
         except FileExistsError:

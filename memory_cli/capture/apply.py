@@ -40,6 +40,7 @@ def _run_mem(
                 input=stdin,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=MEM_TIMEOUT,
             )
         except (OSError, subprocess.TimeoutExpired):

@@ -92,22 +92,24 @@ def _build_store(tmp: Path) -> tuple[Path, dict]:
         cwd=tmp,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     _require(found.returncode == 0, f"mem init failed: {found.stderr.strip()[:200]}")
     for slug, claim in (("old-note", "Ownership is tracked."), ("new-note", "Moves are default.")):
         body = tmp / f"{slug}.md"
-        body.write_text(NOTE_BODY.format(claim=claim), encoding="utf-8")
+        body.write_text(NOTE_BODY.format(claim=claim), encoding="utf-8", newline="\n")
         _mem(
             store, env, "new", "knowledge", "--slug", slug, "--claim", claim, "--topics", "notes",
             "--confidence", "low", "--level", "basic", "--origin", "experience",
             "--body-file", str(body),
         )  # fmt: skip
     summary, part = tmp / "summary.md", tmp / "part.md"
-    summary.write_text("Rust ownership.\n", encoding="utf-8")
+    summary.write_text("Rust ownership.\n", encoding="utf-8", newline="\n")
     part.write_text(
         f"{CHECK_PART}\n\nSources: [old-note](../knowledge/notes/old-note.md)\n",
         encoding="utf-8",
+        newline="\n",
     )
     _mem(
         store, env, "synthesis", "new", "--title", "Alpha", "--topics", "notes", "--slug", "alpha",
@@ -121,10 +123,12 @@ def _build_store(tmp: Path) -> tuple[Path, dict]:
 
 
 def _fake_claude(tmp: Path, replies: list[str]) -> Path:
-    (tmp / "plan.json").write_text(json.dumps(replies), encoding="utf-8")
+    (tmp / "plan.json").write_text(json.dumps(replies), encoding="utf-8", newline="\n")
     script = tmp / "fake-claude"
     script.write_text(
-        FAKE_CLAUDE.format(plan=str(tmp / "plan.json"), count=str(tmp / "count")), encoding="utf-8"
+        FAKE_CLAUDE.format(plan=str(tmp / "plan.json"), count=str(tmp / "count")),
+        encoding="utf-8",
+        newline="\n",
     )
     script.chmod(0o755)
     return script

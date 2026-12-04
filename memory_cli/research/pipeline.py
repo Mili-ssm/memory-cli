@@ -221,7 +221,7 @@ def web_events(raw: str) -> dict[str, list[str]]:
 
 def render(name: str, **values: str) -> str:
     """A brief with its `{PLACEHOLDER}`s filled in one pass, so a value that holds braces is never read as one."""
-    text = (resources.SYNTHESIZE_BRIEFS / f"{name}-brief.md").read_text()
+    text = (resources.SYNTHESIZE_BRIEFS / f"{name}-brief.md").read_text(encoding="utf-8")
     return re.sub(r"\{([A-Z_]+)\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
@@ -243,7 +243,7 @@ class Run:
 
     def log(self, text: str) -> None:
         fd = os.open(self.folder / "log.txt", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a") as f:
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
     def save(self, **changes: Any) -> None:
@@ -260,7 +260,7 @@ class Run:
     ) -> dict:
         """Run one session, keep its prompt and stream next to its work folder, count its spend."""
         folder = cwd.parent
-        (folder / "brief.txt").write_text(prompt, encoding="utf-8")
+        (folder / "brief.txt").write_text(prompt, encoding="utf-8", newline="\n")
         start = time.monotonic()
         try:
             out = headless.run_raw(cmd, cwd=cwd, env=env, timeout=max(1.0, self.seconds_left()))
@@ -268,7 +268,7 @@ class Run:
             failed = "time limit reached" if out.timed_out else ""
         except OSError as exc:
             raw, failed = "", f"cannot start claude: {exc}"
-        (folder / "session.jsonl").write_text(raw)
+        (folder / "session.jsonl").write_text(raw, encoding="utf-8", newline="\n")
         result = headless.parse(raw)
         result["raw"] = raw
         self.cost += result["cost"]
@@ -377,7 +377,7 @@ def memory_step(run: Run, store: Path, claude: str, question: str, settings: Pat
     for number in range(1, MEMORY_ROUNDS + 1):
         folder = run.step_dir(f"memory-{number}")
         work = folder / "work"
-        (work / "results.txt").write_text(text, encoding="utf-8")
+        (work / "results.txt").write_text(text, encoding="utf-8", newline="\n")
         rule = (
             "up to three short searches (plain words, no quotes or operators) for what the results lack, each run "
             "once on its own, after which you read the added results; an empty list when the results are enough"
@@ -436,8 +436,10 @@ def web_step(
         prompt,
     )
     events = web_events(done["raw"])
-    (folder / "events.json").write_text(json.dumps(events, indent=1), encoding="utf-8")
-    (folder / "reply.txt").write_text(done["answer"], encoding="utf-8")
+    (folder / "events.json").write_text(
+        json.dumps(events, indent=1), encoding="utf-8", newline="\n"
+    )
+    (folder / "reply.txt").write_text(done["answer"], encoding="utf-8", newline="\n")
     run.log(f"web: {len(events['queries'])} searches, {len(events['urls'])} urls")
     return rc.parse_web_reply(done["answer"])
 
@@ -457,7 +459,7 @@ def verdict_step(run: Run, claude: str, data: dict[str, Any], settings: Path) ->
     folder = run.step_dir("verdict")
     work = folder / "work"
     (work / "input.json").write_text(
-        json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
+        json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )
     prompt = render(
         "verdict", INPUT_FILE=str(work / "input.json"), VERDICTS_FILE=str(work / "verdicts.json")
@@ -661,7 +663,7 @@ def research(store: Path, question: str, **options: Unpack[ResearchOptions]) -> 
     )
     settings = folder / "settings.json"
     settings.write_text(
-        json.dumps({"disableAllHooks": True})
+        json.dumps({"disableAllHooks": True}), encoding="utf-8", newline="\n"
     )  # no hook of a session may commit or start a run
     state: dict[str, Any] = {
         "depth": depth,
@@ -682,7 +684,7 @@ def research(store: Path, question: str, **options: Unpack[ResearchOptions]) -> 
         settings=settings,
     )
     text = report_text(question, run, state)
-    (folder / "report.txt").write_text(text, encoding="utf-8")
+    (folder / "report.txt").write_text(text, encoding="utf-8", newline="\n")
     print(text)
     return code
 
@@ -717,7 +719,9 @@ def web_and_verdicts(
     state["dropped"] += [f"{d['handle']}: {d['reason']}" for d in web.dropped]
     state["sent"] = [i["handle"] for i in web.items if i["kind"] == "claim"]
     (run.folder / "web-input.json").write_text(
-        json.dumps({"items": web.items, "dropped": web.dropped}, indent=1)
+        json.dumps({"items": web.items, "dropped": web.dropped}, indent=1),
+        encoding="utf-8",
+        newline="\n",
     )
     rows = web_step(run, step["claude"], web.items, depth, settings)
     state["web_ran"] = True
@@ -745,7 +749,9 @@ def web_and_verdicts(
             },
             ensure_ascii=False,
             indent=1,
-        )
+        ),
+        encoding="utf-8",
+        newline="\n",
     )
     if not checked.entries:
         state["dropped"].append("no web page could be used")
@@ -767,7 +773,9 @@ def web_and_verdicts(
         root=store,
         env=mem_env(store),
     )
-    (run.folder / "apply.json").write_text(json.dumps(applied, ensure_ascii=False, indent=1))
+    (run.folder / "apply.json").write_text(
+        json.dumps(applied, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+    )
     state.update(applied=applied["applied"], refused=applied["refused"], failed=applied["failed"])
     state["dropped"] += [
         f"verdict row {json.dumps(r['row'], ensure_ascii=False)[:120]}: {r['reason']}"
@@ -791,7 +799,7 @@ def self_check() -> int:
     with tempfile.TemporaryDirectory(prefix="mem-research-check-") as tmp_name:
         tmp = Path(tmp_name)
         (tmp / "bin").mkdir()
-        (tmp / "bin" / "mem").write_text("#!/bin/sh\n")
+        (tmp / "bin" / "mem").write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
         (tmp / "bin" / "mem").chmod(0o755)
         os.environ.update({
             "MEM_STORE": "x",
