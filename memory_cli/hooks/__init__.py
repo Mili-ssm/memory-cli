@@ -5,6 +5,8 @@
 `store_env`: which store and memories folder a hook hands to `mem` (the option, the `store` config file, a marked default store)
 `codex_options`: on Codex, the plugin options read from one config file each
 `hook_record`: the `.hook` record of a config file the session-start hook wrote, so a hand-written one stays
+`offload_policy`: the session-start hook that prints the plugin's offload table
+`subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
 `dispatch`: runs one event; it never breaks the host session (exit 0 and one stderr line on any failure)
 
 Light on purpose: `mem hook` must start without the heavy command modules (`memory_cli.launcher` routes it before `mem` loads).

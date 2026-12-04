@@ -44,12 +44,21 @@ def _hook(
     try:
         payload = hook_input.parse_payload(raw)
     except ValueError:
-        return _fail(f"{event}: standard input is not JSON")
+        if event not in registry.RAW_INPUT:
+            return _fail(f"{event}: standard input is not JSON")
+        payload = None
     printed = (
         io.StringIO()
     )  # written only when the handler succeeds: no partial output after a failure
     with contextlib.redirect_stdout(printed):
-        code = handler(hook_input.HookInput(host, payload, raw, hook_input.project_folder(payload)))
+        hook = hook_input.HookInput(
+            host,
+            payload,
+            raw,
+            hook_input.project_folder(payload),
+            hook_input.plugin_root(os.environ),
+        )
+        code = handler(hook)
     if code:
         return _fail(f"{event}: handler exited {code}")
     sys.stdout.write(printed.getvalue())

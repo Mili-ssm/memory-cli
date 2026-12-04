@@ -11,19 +11,25 @@ pytestmark = pytest.mark.slow
 
 CHECK = (
     "import sys; from memory_cli import launcher; "
-    "code = launcher.main(['hook', 'no-such-event']); "
+    "code = launcher.main(['hook', sys.argv[1]]); "
     "loaded = sorted(m for m in sys.modules if m == 'memory_cli.mem' or m.startswith('memory_cli.commands')); "
     "print(loaded); sys.exit(code)"
 )
 
 
-def test_mem_hook_loads_neither_mem_nor_the_command_modules():
+@pytest.mark.parametrize("event", ["no-such-event", "offload-policy", "subagent-start"])
+def test_mem_hook_loads_neither_mem_nor_the_command_modules(event):
     done = subprocess.run(
-        [sys.executable, "-c", CHECK], check=False, cwd=ENGINE, capture_output=True, text=True
+        [sys.executable, "-c", CHECK, event],
+        check=False,
+        cwd=ENGINE,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "[]"
-    assert "unknown event" in done.stderr
+    assert done.stdout.splitlines()[-1] == "[]"  # after what the hook printed
+    assert ("unknown event" in done.stderr) is (event == "no-such-event")
 
 
 def test_mem_still_loads_for_every_other_command():
