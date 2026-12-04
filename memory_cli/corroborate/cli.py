@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from memory_cli.capture import state as cs
-from memory_cli.core import jobs
+from memory_cli.core import headless, jobs
 from memory_cli.core.platform import locks
 from memory_cli.corroborate import digest as corroborate_digest
 from memory_cli.corroborate import fill as corroborate_fill
@@ -226,7 +226,11 @@ def self_check() -> int:
         cdir = corroborate_state.corroborate_dir(tmp / "data")
         held = jobs.take_run_lock(cdir)
         assert held is not None and jobs.take_run_lock(cdir) is None
-        assert (cdir.stat().st_mode & 0o777) == _PRIVATE_MODE, oct(cdir.stat().st_mode)
+        assert sys.platform == "win32" or (cdir.stat().st_mode & 0o777) == _PRIVATE_MODE, (
+            oct(  # no POSIX modes on Windows
+                cdir.stat().st_mode
+            )
+        )
         locks.release(held)
         cmd = corroborate_run.session_cmd(
             "claude",
@@ -241,7 +245,8 @@ def self_check() -> int:
             and "Bash" in cmd[cmd.index("--disallowedTools") + 1 :]
         )
         assert all(
-            t.startswith(("Read(", "Write(", "Edit(")) and f"{tmp}/w" in t for t in allowed
+            t.startswith(("Read(", "Write(", "Edit(")) and f"{headless.permission_path(tmp)}/w" in t
+            for t in allowed
         ), allowed
         run = cdir / "runs" / "x"
         jobs.private_dir(run)

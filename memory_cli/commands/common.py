@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import hashlib
 import json
 import logging
@@ -231,6 +232,14 @@ def _print_new_problems(args: argparse.Namespace, problems: Sequence[str]) -> No
 def counted(n: int, noun: str) -> str:
     """`1 file`, `2 files`: a count with its noun in the right number."""
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def closed_pipe_status(exc: OSError) -> int:
+    """The exit status for `exc` when a reader closed the pipe (`BrokenPipeError`, on Windows also `EINVAL`); any
+    other `OSError` is raised again."""
+    if isinstance(exc, BrokenPipeError) or (sys.platform == "win32" and exc.errno == errno.EINVAL):
+        return broken_pipe_status()
+    raise exc
 
 
 def broken_pipe_status() -> int:

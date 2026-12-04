@@ -90,6 +90,8 @@ def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     monkeypatch.setenv("FAKE_CALLS", str(w.calls_file))
     monkeypatch.setenv("FAKE_INPUTS", str(tmp_path / "asked"))
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    monkeypatch.setenv("TEMP", str(tmp_path / "tmp"))  # Windows reads these two, not TMPDIR
+    monkeypatch.setenv("TMP", str(tmp_path / "tmp"))
     monkeypatch.delenv(OPTION, raising=False)
     monkeypatch.setattr(
         subprocess, "run", dispatch_mem(subprocess.run, _mem_run_now)

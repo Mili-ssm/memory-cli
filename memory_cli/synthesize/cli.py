@@ -12,6 +12,7 @@ from pathlib import Path
 
 from memory_cli.core import codex_pass, mem_child, resources
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import executables
 from memory_cli.core.store_history import git_run
 from memory_cli.synthesize import backfill, run, topics
 from memory_cli.synthesize import pipeline as sp
@@ -29,10 +30,9 @@ def _check_parsers() -> None:
     assert run.attach_lines(answer) == [("knowledge/a/b.md", "s:x#part-one")], run.attach_lines(
         answer
     )
-    assert (
-        "/plugins/cache/" not in mem_child.session_env(Path("/x"))["PATH"]
-        and mem_child.session_env(Path("/x"))["MEM_STORE"] == "/x"
-    )
+    assert "/plugins/cache/" not in mem_child.session_env(Path("/x"))[
+        "PATH"
+    ] and mem_child.session_env(Path("/x"))["MEM_STORE"] == str(Path("/x"))
     rows = [
         {
             **topics.new_row("t"),
@@ -124,15 +124,15 @@ x
 
 def _fake_claude(tmp: Path, store: Path) -> Path:
     """A `claude` that writes a valid note into the store and stops; the store gets a committed fixture."""
-    fake = tmp / "fake-claude"
-    fake.write_text(
-        '#!/bin/sh\nmkdir -p "$MEM_STORE/knowledge/notes"\ncat > "$MEM_STORE/knowledge/notes/touched.md" <<\'EOF\'\n'
-        + FAKE_NOTE
-        + 'EOF\necho \'{"type":"result","is_error":false,"result":"STOP: fake","total_cost_usd":0.0}\'\n',
-        encoding="utf-8",
-        newline="\n",
+    fake = executables.write_python_launcher(
+        tmp,
+        "fake-claude",
+        "import os, pathlib\n"
+        "notes = pathlib.Path(os.environ['MEM_STORE']) / 'knowledge' / 'notes'\n"
+        "notes.mkdir(parents=True, exist_ok=True)\n"
+        f"(notes / 'touched.md').write_text({FAKE_NOTE!r}, encoding='utf-8', newline='\\n')\n"
+        'print(\'{"type":"result","is_error":false,"result":"STOP: fake","total_cost_usd":0.0}\')\n',
     )
-    fake.chmod(0o755)
     (store / "knowledge").mkdir(exist_ok=True)
     (store / "knowledge" / "keep.md").write_text("kept\n", encoding="utf-8", newline="\n")
     _commit_all(store, "fixture")

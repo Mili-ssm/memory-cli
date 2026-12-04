@@ -1,12 +1,15 @@
 import ast
+import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from memory_cli.core import headless
 from memory_cli.core.headless import Raw, Session
+from memory_cli.core.platform import executables
 from support.executables import write_fake
 
 BANNED = ("override", "batched", "TypeAliasType")
@@ -128,33 +131,28 @@ def test_run_raw_missing_binary_raises(tmp_path: Path) -> None:
         headless.run_raw([str(tmp_path / "nope")], cwd=tmp_path, env={}, timeout=5)
 
 
-@pytest.mark.parametrize(
-    ("errors", "expected"),
-    [(None, {}), ("replace", {"errors": "replace"})],
-)
-def test_run_raw_passes_errors_only_when_given(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, errors: str | None, expected: dict
+def test_run_raw_reads_bytes_and_decodes_them_as_utf8_with_the_given_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen: dict = {}
 
-    def stub(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def stub(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         seen.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, "out", "")
+        return subprocess.CompletedProcess(cmd, 0, "caf\u00e9\r\nok \xff".encode("latin-1"), b"")
 
     monkeypatch.setattr(headless.subprocess, "run", stub)
     env = {"A": "1"}
-    assert headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3, errors=errors) == Raw(
-        "out", False
-    )
+    with pytest.raises(UnicodeDecodeError):
+        headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3)
+    raw = headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3, errors="replace")
+    assert raw == Raw("caf\ufffd\nok \ufffd", False)  # latin-1 bytes are not UTF-8; CRLF becomes LF
     assert seen == {
         "check": False,
         "cwd": tmp_path,
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": 3,
-        **expected,
     }
 
 
@@ -207,3 +205,83 @@ def test_source_is_python_311_safe() -> None:
     for name in BANNED:
         assert not re.search(rf"\b{re.escape(name)}\b", source), name
     assert "except*" not in source
+
+
+def test_a_cmd_launcher_gets_the_prompt_on_standard_input_not_as_an_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`cmd.exe` cuts an argument at its first newline, so a `.cmd`/`.bat` target reads the prompt from stdin."""
+    out = tmp_path / "seen.json"
+    name = (
+        "claude" if sys.platform == "win32" else "claude.cmd"
+    )  # the launcher writer adds `.cmd` on Windows
+    launcher = executables.write_python_launcher(
+        tmp_path,
+        name,
+        "import json, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'stdin': sys.stdin.buffer.read().decode('utf-8')}}, open({str(out)!r}, 'w'))\n",
+    )
+    monkeypatch.setattr(
+        executables, "_WINDOWS", True
+    )  # real on Windows; here only the suffix rule matters
+    prompt = "line one\nline two & more | ^ %PATH%\nünï"
+    session = Session(str(launcher), prompt, "m", tmp_path / "s.json")
+    headless.run_raw(headless.command(session), cwd=tmp_path, env=dict(os.environ), timeout=30)
+    seen = json.loads(out.read_text(encoding="utf-8"))
+    assert seen["stdin"] == prompt
+    assert prompt not in seen["argv"] and seen["argv"][0] == "-p" and seen["argv"][1] == "--model"
+
+
+def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
+    cmd = headless.command(Session("/bin/claude", "p\nq", "m", Path("s")))
+    assert headless._prompt_on_stdin(cmd) == (cmd, None)
+
+
+@pytest.mark.parametrize(
+    ("path", "rule_path"),
+    [
+        ("C:\\Users\\u\\Temp\\work", "//c/Users/u/Temp/work"),
+        ("D:/a/b", "//d/a/b"),
+        ("/home/u/work", "//home/u/work"),
+    ],
+)
+def test_permission_path_on_windows_is_the_absolute_form_claude_code_matches(
+    path: str, rule_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    assert headless.permission_path(path) == rule_path
+
+
+def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", False)
+    assert headless.permission_path("/home/u/work") == "//home/u/work"
+    # a backslash is a legal file name character there: it must survive
+    assert headless.permission_path("/home/u/a\\b") == "//home/u/a\\b"
+
+
+@pytest.mark.parametrize("char", [*list('&|<>^%"'), "\n"])
+def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_character(
+    char: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    ran: list[object] = []
+    monkeypatch.setattr(headless.subprocess, "run", lambda *a, **k: ran.append(a))
+    cmd = ["claude.cmd", "-p", "prompt", "--allowedTools", f"Read(x{char}y)"]
+    with pytest.raises(OSError, match=r"claude\.exe"):
+        headless.run_raw(cmd, cwd=tmp_path, env={}, timeout=1)
+    assert not ran
+
+
+def test_an_exe_launcher_is_not_checked_for_cmd_special_characters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    seen: list[object] = []
+
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(headless.subprocess, "run", fake_run)
+    headless.run_raw(["claude.exe", "--x", "a&b"], cwd=tmp_path, env={}, timeout=1)
+    assert seen

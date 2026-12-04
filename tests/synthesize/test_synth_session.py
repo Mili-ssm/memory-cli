@@ -34,7 +34,7 @@ def test_run_session_scopes_reads_and_sets_the_sandbox(monkeypatch, tmp_path):
     cmd = seen["cmd"]
     assert "Read" not in cmd and "Grep" not in cmd and "Glob" not in cmd
     for tool in ("Read", "Grep", "Glob"):
-        assert f"{tool}(/{store}/**)" in cmd
+        assert f"{tool}({headless.permission_path(store)}/**)" in cmd
     assert (
         "Bash(mem *)" not in cmd and "Bash(mem show*)" in cmd and "Bash(mem synthesis edit*)" in cmd
     )

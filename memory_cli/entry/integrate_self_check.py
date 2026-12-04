@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from unittest import mock
 
 from memory_cli.core import mem_child, resources
+from memory_cli.core.platform import executables
 from memory_cli.integrate import answers
 from memory_cli.integrate import state as run_state
 from memory_cli.synthesize import pipeline as sp
@@ -37,8 +38,7 @@ def _require(ok: object, reason: str) -> None:
         raise SelfCheckError(reason)
 
 
-FAKE_CLAUDE = """#!/usr/bin/env python3
-import json
+FAKE_CLAUDE = """import json
 plan_file, count_file = {plan!r}, {count!r}
 plan = json.load(open(plan_file))
 try:
@@ -50,6 +50,7 @@ answer = plan[n] if n < len(plan) else "none"
 print(json.dumps({{"type": "result", "is_error": False, "result": answer,
                   "total_cost_usd": 0.0, "modelUsage": {{}}}}))
 """
+KEEP_GATE = "MEM_UNSUPPORTED_OS_OK"  # the import gate of `memory_cli` (Windows): children of the check need it
 CHECK_PART = "Values have exactly one owner.[old-note](../knowledge/notes/old-note.md)"
 NOTE_BODY = (
     "## Claim\n\n{claim}\n\n## Evidence\n\nObserved.\n\n## Applies when\n\nAlways.\n\n"
@@ -124,21 +125,20 @@ def _build_store(tmp: Path) -> tuple[Path, dict]:
 
 def _fake_claude(tmp: Path, replies: list[str]) -> Path:
     (tmp / "plan.json").write_text(json.dumps(replies), encoding="utf-8", newline="\n")
-    script = tmp / "fake-claude"
-    script.write_text(
+    return executables.write_python_launcher(
+        tmp,
+        "fake-claude",
         FAKE_CLAUDE.format(plan=str(tmp / "plan.json"), count=str(tmp / "count")),
-        encoding="utf-8",
-        newline="\n",
     )
-    script.chmod(0o755)
-    return script
 
 
 def _isolate(tmp: Path) -> None:
     """Point every state folder at `tmp`, so the check never touches the owner's data. Changes `os.environ`:
     call it inside `mock.patch.dict(os.environ)`."""
-    for name in [k for k in os.environ if k.startswith("MEM_")]:
-        os.environ.pop(name)  # every one the check does not set below
+    for name in [k for k in os.environ if k.startswith("MEM_") and k != KEEP_GATE]:
+        os.environ.pop(
+            name
+        )  # every one the check does not set below; the import gate's variable stays for children
     for name, folder in (
         ("MEM_DATA", "data"),
         ("XDG_DATA_HOME", "share"),

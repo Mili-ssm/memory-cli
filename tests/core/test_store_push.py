@@ -305,7 +305,9 @@ def hanging_remote(store, remote, tmp_path):
     pidfile = tmp_path / "child.pid"
     script = write_fake(tmp_path, "ssh-hang", HANG.format(pidfile=str(pidfile)))
     git(store, "config", "remote.origin.url", "ssh://example.invalid/x.git")
-    git(store, "config", "core.sshCommand", str(script))
+    git(
+        store, "config", "core.sshCommand", script.as_posix()
+    )  # git runs it through sh: no backslashes
     return pidfile
 
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_cli.core import config, headless
-from memory_cli.core.platform import files, processes
+from memory_cli.core.platform import executables, files, processes
 
 if TYPE_CHECKING:
     import argparse
@@ -31,6 +31,7 @@ RUNNERS = ("claude", "codex")
 PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 _WINDOWS = sys.platform == "win32"
+_DRAIN_SECONDS = 2  # after a timeout, how long the killed run's output is read once more
 _REMOVE_TRIES = 5  # tries to remove the run's `codex-home` (Windows keeps a file busy for a moment)
 _REMOVE_DELAY = 0.2  # seconds between two tries
 
@@ -99,7 +100,7 @@ def find_codex(env: Mapping[str, str] | None = None) -> str | None:
     Found at run time, never stored; a `MEM_CODEX` that is missing or not executable falls through."""
     env = os.environ if env is None else env
     chosen = env.get("MEM_CODEX")
-    if chosen and Path(chosen).is_file() and os.access(chosen, os.X_OK):
+    if chosen and executables.is_executable(chosen):
         return chosen
     on_path = shutil.which("codex", path=env.get("PATH"))
     if on_path:
@@ -107,8 +108,9 @@ def find_codex(env: Mapping[str, str] | None = None) -> str | None:
     home = Path(env["HOME"]) if env.get("HOME") else Path.home()
     found = [
         p
-        for p in home.glob(".vscode*/extensions/openai.chatgpt-*/bin/*/codex")
-        if p.is_file() and os.access(p, os.X_OK)
+        for name in executables.candidates("codex")
+        for p in home.glob(f".vscode*/extensions/openai.chatgpt-*/bin/*/{name}")
+        if executables.is_executable(p)
     ]
     return str(max(found, key=_extension_version)) if found else None
 
@@ -298,9 +300,10 @@ class CodexRaw(NamedTuple):
 
 
 def _text(data: str | bytes | None) -> str:
+    """`data` as text with universal newlines, as `headless` does (a Windows child writes CRLF)."""
     if isinstance(data, bytes):
-        return codecs.getincrementaldecoder("utf-8")(errors="replace").decode(data, final=False)
-    return data or ""
+        data = codecs.getincrementaldecoder("utf-8")(errors="replace").decode(data, final=False)
+    return (data or "").replace("\r\n", "\n")
 
 
 def run_codex(
@@ -320,11 +323,18 @@ def run_codex(
         stdout, stderr = process.communicate(prompt.encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         processes.kill_tree(process, ignore_permission=False)
+        # On Windows the first `communicate` keeps no partial output (its reader threads were still reading), so
+        # read what the killed tree left once more; a tree that still holds a pipe falls back to the first call's.
+        out, err = exc.stdout, exc.stderr
+        try:
+            out, err = process.communicate(timeout=_DRAIN_SECONDS)
+        except subprocess.TimeoutExpired as again:
+            out, err = again.stdout or out, again.stderr or err
         for pipe in (process.stdin, process.stdout, process.stderr):
             if pipe is not None:
                 pipe.close()
         process.wait()
-        return CodexRaw(_text(exc.stdout), True, None, _text(exc.stderr))
+        return CodexRaw(_text(out), True, None, _text(err))
     return CodexRaw(_text(stdout), False, process.returncode, _text(stderr))
 
 

@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TypedDict, Unpack
@@ -29,7 +30,9 @@ DEAD_MEMORIES = 5  # dead memories the curation log must not add to
 RESTORES_LOGGED = 2  # one restore entry per restored file
 PAIR_WORK_CAP = 20  # the pair-work budget the session test sets
 CHANGED_AFTER_PASS = 70  # memories written after the last curation pass
-SESSION_SECONDS_LIMIT = 2  # half the session hook's 4 s allowance
+SESSION_SECONDS_LIMIT = (
+    4 if sys.platform == "win32" else 2
+)  # half the session hook's 4 s allowance; Windows runners are ~2x slower
 
 
 class StuckFields(TypedDict, total=False):

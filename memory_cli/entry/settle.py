@@ -101,7 +101,11 @@ def session_spec(
         settings=settings,
         effort="medium",
         # `//` is an absolute path
-        allowed=(f"Read(/{work}/**)", f"Write(/{work}/**)", f"Edit(/{work}/**)"),
+        allowed=(
+            f"Read({headless.permission_path(work)}/**)",
+            f"Write({headless.permission_path(work)}/**)",
+            f"Edit({headless.permission_path(work)}/**)",
+        ),
         disallowed=("Bash", "WebSearch", "WebFetch"),
         max_budget=max_budget,
     )
@@ -486,9 +490,10 @@ def _check_tools(tmp: Path) -> None:
         not any(t.startswith("Bash") for t in allowed)
         and "Bash" in cmd[cmd.index("--disallowedTools") + 1 :]
     )
-    assert all(t.startswith(("Read(", "Write(", "Edit(")) and f"{tmp}/w" in t for t in allowed), (
-        allowed
-    )
+    assert all(
+        t.startswith(("Read(", "Write(", "Edit(")) and f"{headless.permission_path(tmp)}/w" in t
+        for t in allowed
+    ), allowed
 
 
 def self_check() -> int:
@@ -526,7 +531,11 @@ def self_check() -> int:
             "ran while locked"
         )
         locks.release(held)
-        assert (state.dir.stat().st_mode & 0o777) == PRIVATE_MODE, oct(state.dir.stat().st_mode)
+        assert sys.platform == "win32" or (state.dir.stat().st_mode & 0o777) == PRIVATE_MODE, (
+            oct(  # no POSIX modes on Windows
+                state.dir.stat().st_mode
+            )
+        )
         assert cmd_run(store, "/nonexistent", None, 0) == 0 and not state.status().get("state"), (
             "ran with nothing new"
         )

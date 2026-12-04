@@ -11,11 +11,13 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
+
+from memory_cli.core.platform import executables
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 SESSION_VARS = (
     "CLAUDE_ENV_FILE",
@@ -84,6 +86,29 @@ def command(session: Session) -> list[str]:
     ]
 
 
+def _prompt_on_stdin(cmd: list[str]) -> tuple[list[str], str | None]:
+    """For a Windows `.cmd`/`.bat` launcher (npm's `claude.cmd`), `cmd` without the `-p` prompt and that prompt: `cmd.exe`
+    cuts an argument at its first newline. Any other `cmd` comes back unchanged with None."""
+    if not executables.is_script(cmd[0]) or "-p" not in cmd[1:]:
+        return cmd, None
+    at = cmd.index("-p", 1) + 1
+    if at >= len(cmd):
+        return cmd, None
+    return [*cmd[:at], *cmd[at + 1 :]], cmd[at]
+
+
+def permission_path(path: str | Path) -> str:
+    """`path` (absolute) as Claude Code matches it in a `Read(...)`, `Write(...)` or `Edit(...)` rule: `//` and the path
+    in POSIX form, and on Windows `//c/Users/...` (the drive letter lowercase, as Claude Code's own normalization
+    writes it). A rule with one `/` is relative to the project, not absolute."""
+    text = str(path)
+    if not executables.on_windows():
+        return f"/{text}"
+    if len(text) > 1 and text[1] == ":":
+        text = "/" + text[0].lower() + text[2:]
+    return "/" + text.replace("\\", "/")
+
+
 def run_raw(
     cmd: list[str],
     *,
@@ -93,33 +118,44 @@ def run_raw(
     errors: str | None = None,
 ) -> Raw:
     """Run a session; a timeout returns the partial stdout with `timed_out=True`, an `OSError` propagates."""
+    cmd, prompt = _prompt_on_stdin(cmd)
+    if executables.is_script(cmd[0]) and (char := executables.script_unsafe_char(cmd[1:])):
+        raise OSError(
+            f"cannot launch {cmd[0]} through cmd.exe: an argument holds {char!r}, which cmd.exe would re-read as syntax; "
+            "install the native claude.exe (https://claude.ai/install.ps1) instead of the npm .cmd launcher"
+        )
+    # Bytes, decoded here as UTF-8 whatever the locale: a text-mode timeout on Windows hands back the partial output
+    # already decoded, past the point where a half-read multibyte character can be dropped.
     kwargs: dict[str, Any] = {
         "cwd": cwd,
         "env": env,
         "stdin": subprocess.DEVNULL,
         "capture_output": True,
-        "text": True,
         "timeout": timeout,
     }
-    if errors is not None:
-        kwargs["errors"] = errors
+    if prompt is not None:
+        # `claude -p` with no prompt argument reads it from standard input
+        kwargs.update(stdin=None, input=prompt.encode("utf-8"))
     try:
         done = subprocess.run(cmd, check=False, **kwargs)
     except subprocess.TimeoutExpired as exc:
-        partial = exc.stdout
-        if isinstance(partial, bytes):
-            # A cut inside a multibyte character drops that fragment only; other invalid bytes keep `errors`.
-            decoder = codecs.getincrementaldecoder("utf-8")(errors=errors or "strict")
-            partial = decoder.decode(partial, final=False)
-        return Raw(partial or "", True)
-    return Raw(done.stdout, False)
+        return Raw(_decode(exc.stdout, errors, final=False), True)
+    return Raw(_decode(done.stdout, errors, final=True), False)
+
+
+def _decode(data: bytes | str | None, errors: str | None, *, final: bool) -> str:
+    """Session output as text with universal newlines. A partial output (`final=False`) cut inside a multibyte
+    character drops that fragment only; other invalid bytes keep `errors`."""
+    if isinstance(data, str):
+        text = data
+    else:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors=errors or "strict")
+        text = decoder.decode(data or b"", final=final)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def has_mem(folder: str) -> bool:
-    try:
-        return os.access(Path(folder) / "mem", os.X_OK) and (Path(folder) / "mem").is_file()
-    except OSError:
-        return False
+    return executables.find_in(folder, "mem") is not None
 
 
 def session_env() -> dict[str, str]:

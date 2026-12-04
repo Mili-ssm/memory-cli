@@ -26,7 +26,14 @@ UV_CACHE_VAR = "TEST_UV_CACHE_DIR"
 # process had before the test, and that must never be the owner's real home, config, state or store.
 _NET_KEY = pytest.StashKey[tuple[str, dict[str, str | None]]]()
 _NET_SET = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME")
-_NET_DROP = ("MEM_STORE", "MEM_DATA", "MEM_PROJECT", "MEM_PROJECT_ID", "MEM_SANDBOX")
+_NET_DROP = (
+    "MEM_STORE",
+    "MEM_DATA",
+    "MEM_PROJECT",
+    "MEM_PROJECT_ID",
+    "MEM_SANDBOX",
+    "LOCALAPPDATA",
+)  # the last is the Windows default folder
 
 
 def _install_safety_net(config: pytest.Config) -> None:

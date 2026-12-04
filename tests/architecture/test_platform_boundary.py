@@ -127,3 +127,29 @@ def test_no_engine_module_outside_the_seam_calls_os_path_relpath():
     assert not found, (
         f"use core/platform/files.relpath (drive-safe) instead of os.path.relpath: {found}"
     )
+
+
+def _is_executable_bit_check(node: ast.AST) -> bool:
+    """`os.access(path, os.X_OK)` alone: it asks whether a file can be run, which on Windows is a suffix question
+    (`.exe`, `.cmd`). A directory check combines it with `R_OK`/`W_OK` (`os.R_OK | os.X_OK`)."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "access"
+        and len(node.args) == 2
+        and isinstance(node.args[1], ast.Attribute)
+        and node.args[1].attr == "X_OK"
+    )
+
+
+def test_no_engine_module_outside_the_seam_asks_whether_a_file_is_executable_by_its_mode():
+    found = [
+        path.relative_to(PACKAGE).as_posix()
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and any(
+            _is_executable_bit_check(node)
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        )
+    ]
+    assert not found, f"use core/platform/executables.is_executable / find_in: {found}"

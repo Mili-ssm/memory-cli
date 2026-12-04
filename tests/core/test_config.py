@@ -80,3 +80,24 @@ def test_config_path_is_stripped_and_tilde_expanded(tmp_path, monkeypatch):
     cfg.mkdir()
     (cfg / "store").write_text("  ~/x  \n", encoding="utf-8")
     assert config.resolve_store(None, {"XDG_CONFIG_HOME": str(tmp_path)}) == Path("/h/x")
+
+
+def test_windows_defaults_live_under_localappdata_and_xdg_still_wins(monkeypatch):
+    monkeypatch.setattr(config, "_WINDOWS", True)
+    base = Path("C:/Users/u/AppData/Local/agent-memory")
+    env = {"LOCALAPPDATA": "C:/Users/u/AppData/Local", "HOME": "/h"}
+    assert config.config_dir(env) == base / "config"
+    assert config.data_dir(env) == base / "state"
+    assert config.default_store_path(env) == base / "data" / "store"
+    assert config.config_dir(env | {"XDG_CONFIG_HOME": "/c"}) == Path("/c/agent-memory")
+    assert config.data_dir(env | {"MEM_DATA": "/m"}) == Path("/m")
+    assert config.default_store_path(env | {"XDG_DATA_HOME": "/d"}) == Path("/d/agent-memory/store")
+    assert config.config_dir({"HOME": "/h"}) == Path("/h/.config/agent-memory")  # no LOCALAPPDATA
+
+
+def test_posix_ignores_localappdata(monkeypatch):
+    monkeypatch.setattr(config, "_WINDOWS", False)
+    env = {"LOCALAPPDATA": "/l", "HOME": "/h"}
+    assert config.config_dir(env) == Path("/h/.config/agent-memory")
+    assert config.data_dir(env) == Path("/h/.local/state/agent-memory")
+    assert config.default_store_path(env) == Path("/h/.local/share/agent-memory/store")

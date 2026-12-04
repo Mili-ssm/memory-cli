@@ -198,7 +198,11 @@ def session_cmd(
             settings=settings,
             effort="medium",
             tools=("Read", "Write"),
-            allowed=(f"Read(/{work}/**)", f"Write(/{work}/**)", f"Edit(/{work}/**)"),
+            allowed=(
+                f"Read({headless.permission_path(work)}/**)",
+                f"Write({headless.permission_path(work)}/**)",
+                f"Edit({headless.permission_path(work)}/**)",
+            ),
             disallowed=("Bash", "WebSearch", "WebFetch"),
             max_budget=max_budget,
         )

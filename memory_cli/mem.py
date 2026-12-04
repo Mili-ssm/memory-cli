@@ -885,8 +885,8 @@ def main(argv: list[str] | None = None) -> int:
         return code
     except (safe_io.UnsafePath, records.LinkUnreachableError) as exc:
         return common.refusal_code(exc)
-    except BrokenPipeError:
-        return common.broken_pipe_status()
+    except OSError as exc:
+        return common.closed_pipe_status(exc)
 
 
 def _no_store_folder(root: Path | None) -> bool:

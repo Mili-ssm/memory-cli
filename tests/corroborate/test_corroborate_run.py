@@ -38,6 +38,7 @@ from memory_cli.corroborate import state as corroborate_state
 from memory_cli.entry import corroborate
 from memory_cli.memories import records
 from support.executables import write_fake
+from support.markers import posix_permissions
 from support.modes import assert_mode
 
 __all__ = ["w"]  # re-exported: pytest finds the fixture in this module by its name
@@ -553,6 +554,7 @@ def test_a_refused_group_is_not_applied_again_until_a_lesson_changes(w):
     assert run_main(w).returncode == 0 and len(globals_(w)) == 1
 
 
+@posix_permissions  # the interruption is a folder `chmod` made unwritable
 def test_undo_can_be_repeated_after_an_interruption(w):
     before, _ = full_run(w)
     stamp = Path(status(w)["log"]).name
@@ -733,7 +735,10 @@ def test_the_status_keeps_a_fixed_reason_and_the_detail_stays_in_the_run_log(w):
     cdir = data / "corroborate"
     failure = jobs.read_json(cdir / "status.json")["failure"]
     assert failure["reason"] == "registry unreadable"
-    assert "quokka" not in (cdir / "status.json").read_text().replace(failure["log"], "")
+    escaped_log = json.dumps(failure["log"])[
+        1:-1
+    ]  # the file holds the path JSON-escaped: backslashes doubled
+    assert "quokka" not in (cdir / "status.json").read_text().replace(escaped_log, "")
     assert "quokka" not in (cdir / "log.jsonl").read_text()
     assert "quokka" in (Path(failure["log"]) / "log.txt").read_text()
 

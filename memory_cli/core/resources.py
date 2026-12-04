@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from memory_cli.core import jobs
+from memory_cli.core.platform import executables
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 TEMPLATES = PACKAGE_DIR / "templates"
@@ -67,6 +68,9 @@ def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     result = dict(os.environ if env is None else env)
     parts = [str(PACKAGE_DIR.parent), *filter(None, result.get("PYTHONPATH", "").split(os.pathsep))]
     result["PYTHONPATH"] = os.pathsep.join(parts)
+    if sys.platform == "win32":
+        # a child's pipes and files are UTF-8, as the engine reads them (the Windows default is the ANSI code page)
+        result.setdefault("PYTHONUTF8", "1")
     return result
 
 
@@ -76,5 +80,12 @@ def shell_mem() -> str:
     root = plugin_root()
     if root is not None:
         return str(root / "bin" / "mem")
-    beside = Path(sys.executable).parent / "mem"
-    return str(beside) if beside.is_file() else shutil.which("mem") or "mem"
+    if sys.platform == "win32":
+        beside = executables.find_in(Path(sys.executable).parent, "mem") or executables.find_in(
+            Path(sys.executable).parent / "Scripts", "mem"
+        )
+    else:
+        # POSIX: a file named exactly `mem`, whatever its mode
+        beside = Path(sys.executable).parent / "mem"
+        beside = beside if beside.is_file() else None
+    return str(beside) if beside else shutil.which("mem") or "mem"

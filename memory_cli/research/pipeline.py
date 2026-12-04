@@ -29,6 +29,7 @@ from typing import Any, Required, TypedDict, Unpack
 
 from memory_cli.core import codex_pass, config, headless, jobs, mem_child, resources
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import executables
 from memory_cli.memories.records import tokenize
 from memory_cli.notes.note import FrontmatterError, split_frontmatter
 from memory_cli.research import checks as rc
@@ -114,7 +115,9 @@ def mem_env(store: Path) -> dict[str, str]:
         if k not in {"MEM_STORE", "MEM_PROJECT"} and not k.startswith("CLAUDE_PLUGIN_OPTION_")
     }
     env["PATH"] = os.pathsep.join(
-        p for p in env.get("PATH", "").split(os.pathsep) if "/plugins/cache/" not in p
+        p
+        for p in env.get("PATH", "").split(os.pathsep)
+        if "/plugins/cache/" not in p.replace("\\", "/")
     )
     env["MEM_STORE"] = str(store)
     return env
@@ -134,7 +137,11 @@ def file_cmd(claude: str, prompt: str, work: Path, settings: Path, max_budget: f
             effort="medium",
             settings=settings,
             tools=("Read", "Write", "Edit"),
-            allowed=(f"Read(/{work}/**)", f"Write(/{work}/**)", f"Edit(/{work}/**)"),
+            allowed=(
+                f"Read({headless.permission_path(work)}/**)",
+                f"Write({headless.permission_path(work)}/**)",
+                f"Edit({headless.permission_path(work)}/**)",
+            ),
             max_budget=max_budget,
         )
     )
@@ -799,8 +806,11 @@ def self_check() -> int:
     with tempfile.TemporaryDirectory(prefix="mem-research-check-") as tmp_name:
         tmp = Path(tmp_name)
         (tmp / "bin").mkdir()
-        (tmp / "bin" / "mem").write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
-        (tmp / "bin" / "mem").chmod(0o755)
+        stub = (
+            tmp / "bin" / executables.candidates("mem")[0]
+        )  # `mem.exe` on Windows: any file with the name
+        stub.write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
         os.environ.update({
             "MEM_STORE": "x",
             "CLAUDE_PLUGIN_ROOT": "x",

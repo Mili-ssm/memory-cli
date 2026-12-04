@@ -11,7 +11,7 @@ import pytest
 from memory_cli.capture import apply as capture_apply
 from memory_cli.capture import prompt as capture_prompt
 from memory_cli.capture import window as capture_window
-from memory_cli.core import resources, write_lock
+from memory_cli.core import headless, resources, write_lock
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
@@ -57,6 +57,8 @@ def mem_world(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CALLS", str(tmp_path / "calls"))
     monkeypatch.setenv("FAKE_CANDIDATES", str(cands))
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    monkeypatch.setenv("TEMP", str(tmp_path / "tmp"))  # Windows reads these two, not TMPDIR
+    monkeypatch.setenv("TMP", str(tmp_path / "tmp"))
     monkeypatch.setenv("MEM_MEMORIES", str(tmp_path / "gmem"))  # never the real global memories
     monkeypatch.setenv("HOME", str(tmp_path / "home"))  # no real instruction file is ever read
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
@@ -178,7 +180,7 @@ def test_the_session_gets_no_bash_and_no_hooks(mem_world):
     allowed = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert [t.split("(")[0] for t in allowed] == ["Read", "Write", "Edit"] and all(
         # the engine resolves the work folder (macOS /var -> /private/var), the path the fake reports as its cwd
-        t.split("(", 1)[1][1:-4] == os.path.realpath(work)
+        t.split("(", 1)[1][:-4] == headless.permission_path(os.path.realpath(work))
         for t in allowed
     )
     assert json.loads(first["settings"])["disableAllHooks"] is True
@@ -187,7 +189,9 @@ def test_the_session_gets_no_bash_and_no_hooks(mem_world):
         and args[args.index("--max-budget-usd") + 1] == "0.2500"
     )
     prompt = args[args.index("-p") + 1]
-    prompt_work = prompt.split("Files in ", 1)[1].split(":", 1)[0]
+    prompt_work = prompt.split("Files in ", 1)[1].split(":\n", 1)[
+        0
+    ]  # not ":": a Windows drive has one
     assert (
         os.path.realpath(prompt_work) == os.path.realpath(work) and WORK_PLACEHOLDER not in prompt
     )
@@ -253,12 +257,8 @@ def test_failures_write_a_reason(mem_world, mode):
     done = run(mem_world, mode="good" if mode == "missing" else mode, transcript_path=path)
     assert done.returncode == 1 and len(done.stderr.splitlines()) == 1 and not done.stdout
     r = result(mem_world)
-    assert (
-        r["reason"]
-        and r["candidates"] == []
-        and r["dropped"] == []
-        and (mem_world.out.stat().st_mode & 0o777) == MODE_FILE
-    )
+    assert r["reason"] and r["candidates"] == [] and r["dropped"] == []
+    assert_mode(mem_world.out, MODE_FILE)
     assert r["transcript"] == ("nope.jsonl" if mode == "missing" else "abc.jsonl")
 
 
