@@ -124,7 +124,10 @@ def test_a_curation_log_that_is_a_symlink_is_refused(tmp_path):
     real = tmp_path / "real.log"
     real.write_text(json.dumps({"handle": "m", "before": "x"}) + "\n", encoding="utf-8")
     log = tmp_path / journal.CURATION_LOG
-    log.symlink_to(real)
+    try:
+        log.symlink_to(real)
+    except OSError as error:  # Windows without the symlink privilege
+        pytest.skip(f"cannot create a symlink: {error}")
     assert journal.last_log_entry(Logged(memory)) is None
 
 

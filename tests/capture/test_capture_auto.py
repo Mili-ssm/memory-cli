@@ -389,7 +389,7 @@ def test_a_path_stays_out_of_the_log_line(world):
     assert auto(world).returncode == 0
     (line,) = log_lines(world)
     assert line["failed"] and "/" not in line["failed"]
-    assert "/nonexistent/claude" in status(world)["failure"]["reason"]
+    assert str(world.fake) in status(world)["failure"]["reason"]
 
 
 def stale_status(world, age, state="running"):

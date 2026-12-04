@@ -6,7 +6,6 @@ function a golden calls, never an expected value."""
 import importlib
 import json
 import os
-import stat
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -16,6 +15,7 @@ from memory_cli.core import auto_state, jobs
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.research import pipeline as research_pipeline
 from memory_cli.settle import state as settle_state
+from support.modes import assert_mode
 
 pytestmark = pytest.mark.usefixtures("utc_zone")
 
@@ -117,8 +117,8 @@ def test_json_lines_log_content_and_mode(tmp_path, mem_capture):
         append(folder, {"c": [1, 2]})
         log = folder / "log.jsonl"
         assert log.read_text(encoding="utf-8") == LOG_TEXT
-        assert stat.S_IMODE(log.stat().st_mode) == LOG_MODE
-        assert stat.S_IMODE(folder.stat().st_mode) == DIR_MODE
+        assert_mode(log, LOG_MODE)
+        assert_mode(folder, DIR_MODE)
 
 
 # ---- row 3: 30-day prune (identical in mem-auto and mem-settle) ----

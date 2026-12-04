@@ -21,6 +21,7 @@ from memory_cli.integrate.state import (
     write_done,
     write_record,
 )
+from support.markers import posix_permissions
 from support.modes import assert_mode
 
 CUTOFF = LONG_AGO + 1000
@@ -81,6 +82,7 @@ def test_record_ignores_unknown_keys(tmp_path):
     assert read_record(tmp_path, "r3") == record
 
 
+@posix_permissions
 def test_state_files_are_owner_only(tmp_path):
     write_record(tmp_path, RunRecord("r4", "t", [], 0.0, []))
     mark_done(tmp_path, "n1", "d1")

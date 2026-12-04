@@ -12,6 +12,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.capture import sweep as capture_sweep
 from memory_cli.core import jobs
 from support import clock
+from support.modes import assert_mode
 
 OFFSET = 42
 PRIVATE_FILE = 0o600
@@ -26,9 +27,9 @@ def test_session_round_trip_and_private_modes(tmp_path):
     assert capture_state.read_session(tmp_path, "s-1")["attempts"] == 1
     path = capture_state.session_path(tmp_path, "s-1")
     assert path.parent == tmp_path / "capture" / "sessions" and "s-1" not in path.name
-    assert (path.stat().st_mode & 0o777) == PRIVATE_FILE
-    assert (path.parent.stat().st_mode & 0o777) == PRIVATE_DIR
-    assert (capture_state.capture_dir(tmp_path).stat().st_mode & 0o777) == PRIVATE_DIR
+    assert_mode(path, PRIVATE_FILE)
+    assert_mode(path.parent, PRIVATE_DIR)
+    assert_mode(capture_state.capture_dir(tmp_path), PRIVATE_DIR)
 
 
 def test_an_unreadable_session_file_reads_as_zeros(tmp_path):
@@ -179,10 +180,11 @@ def _utc(day, hour, minute, second):
 
 def test_the_daily_sweep_count_resets_at_utc_midnight(tmp_path, monkeypatch):
     # a zone far from UTC, so a local-day count would split the days elsewhere on any host
-    monkeypatch.setenv(
-        "TZ", "KIT-14"
-    )  # Pacific/Kiritimati as an offset: the Windows C runtime ignores IANA names
-    clock.set_zone("KIT-14")
+    zone = (
+        "KIT-14" if sys.platform == "win32" else "Pacific/Kiritimati"
+    )  # the Windows C runtime ignores IANA names
+    monkeypatch.setenv("TZ", zone)
+    clock.set_zone(zone)
     try:
         before_midnight = _utc(1, 23, 59, 59)
         midnight = _utc(2, 0, 0, 0)

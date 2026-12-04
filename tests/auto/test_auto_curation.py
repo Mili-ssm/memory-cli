@@ -18,7 +18,7 @@ from memory_cli.synthesize import pipeline as sp
 from support.executables import write_fake
 from support.isolation import os_gate
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
-from support.markers import needs_uv
+from support.markers import needs_uv, posix_permissions
 from support.modes import assert_mode
 
 PRIVATE_MODE = 0o700
@@ -287,6 +287,7 @@ def test_the_subagent_start_text_has_no_failure_line(world):
     assert "Automatic curation" not in hooks.signal_text([], [])
 
 
+@posix_permissions
 def test_state_folders_are_private(world):
     memories(world, 3)
     run(world)

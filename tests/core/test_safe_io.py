@@ -11,6 +11,7 @@ from memory_cli.notes import index as index_files
 from memory_cli.research import web
 from memory_cli.settle import verdicts as settle_verdicts
 from memory_cli.syntheses import project as ps
+from support.markers import posix_permissions
 from support.modes import assert_mode
 
 TODAY = datetime.date(2026, 11, 24)
@@ -183,6 +184,7 @@ def test_note_restore_does_not_follow_a_planted_temp_symlink(hub_root, tmp_path,
     assert victim.read_text() == "precious"
 
 
+@posix_permissions
 def test_state_files_stay_private(tmp_path):
     path = tmp_path / "state.json"
     jobs.write_json(path, {"a": 1})

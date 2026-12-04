@@ -140,7 +140,7 @@ def test_codex_hint_only_for_codex_without_a_command_on_path(
     tmp_path, home, plugin, monkeypatch, capsys
 ):
     monkeypatch.setenv("MEM_HOST", "codex")
-    mem_cmd = shlex.quote(f"{plugin}/bin/mem")
+    mem_cmd = shlex.quote(str(plugin / "bin" / "mem"))
     hint = f"memory: mem is not installed as a command; run it as {mem_cmd}, or install the CLI once: uv tool install memory-cli"
     assert hint in _codex_text(monkeypatch, capsys)
     launcher = _launcher(home / "bin", "mem")
