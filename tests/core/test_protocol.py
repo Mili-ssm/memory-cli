@@ -177,6 +177,6 @@ def test_the_valid_path_does_not_import_importlib_metadata():
 
 def test_protocol_lists_the_text_hooks(capsys):
     assert mem.main(["protocol"]) == 0
-    assert {"offload-policy", "post-compact", "subagent-start"} <= set(
+    assert {"offload-policy", "post-compact", "session-index", "subagent-start"} <= set(
         json.loads(capsys.readouterr().out)["hook_events"]
     )

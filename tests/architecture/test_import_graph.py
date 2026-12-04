@@ -295,7 +295,7 @@ PACKAGE_DEPENDENCIES = {
     "digest": {"core", "memories"},
     "session": {"core", "notes"},
     "research": {"core", "memories", "notes", "synthesize"},
-    "hooks": {"core", "session"},
+    "hooks": {"core", "session", "commands"},
     "entry": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
     "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate", "hooks"},
 }  # fmt: skip
@@ -310,7 +310,7 @@ PACKAGE_IMPORTERS = {
     "session": {"mem", "commands", "hooks"},
     "hooks": {"commands", "launcher"},
     "entry": {"__main__"},
-    "commands": {"mem"},
+    "commands": {"mem", "hooks"},
 }
 
 

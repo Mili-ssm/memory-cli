@@ -30,6 +30,9 @@ class HookInput:
     started: float = dataclasses.field(
         default_factory=time.monotonic
     )  # monotonic time the hook began, before the stdin wait: a handler's time limit counts from here
+    args: tuple[
+        str, ...
+    ] = ()  # the positional arguments after the event (`session-index status`), `--host` left out
 
 
 def _drain(fd: int, chunks: list[bytes]) -> None:

@@ -35,6 +35,28 @@ def test_mem_hook_loads_neither_mem_nor_the_command_modules(event):
     assert ("unknown event" in done.stderr) is (event == "no-such-event")
 
 
+def test_session_index_status_loads_no_command_module(tmp_path):
+    env = {**os.environ, "MEM_DATA": str(tmp_path)}
+    (tmp_path / "cli-status").write_text("memory: status\n", encoding="utf-8")
+    code = (
+        "import sys; from memory_cli import launcher; "
+        "code = launcher.main(['hook', 'session-index', 'status']); "
+        "print([m for m in sys.modules if m == 'memory_cli.mem' or m.startswith('memory_cli.commands')]); "
+        "sys.exit(code)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        cwd=ENGINE,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["memory: status", "[]"]
+
+
 def test_mem_still_loads_for_every_other_command():
     code = "import sys; from memory_cli import launcher; launcher.main(['protocol']); print('memory_cli.mem' in sys.modules)"
     done = subprocess.run(

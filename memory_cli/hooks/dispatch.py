@@ -37,6 +37,20 @@ def _host(argv: Sequence[str]) -> str | None:
     return "codex" if os.environ.get(HOST_ENV) == "codex" else "claude"
 
 
+def _positional(argv: Sequence[str]) -> tuple[str, ...]:
+    """The arguments after the event, without `--host V` / `--host=V`."""
+    rest: list[str] = []
+    skip = False
+    for arg in argv[1:]:
+        if skip:
+            skip = False
+        elif arg == "--host":
+            skip = True
+        elif not arg.startswith("--host="):
+            rest.append(arg)
+    return tuple(rest)
+
+
 def _emit(text: str) -> None:
     """Write `text` as UTF-8 bytes with no newline translation (a Windows console encoding or text mode would change
     the bytes the bash hooks print); `surrogateescape` returns bytes a handler read undecodable unchanged. A stream
@@ -52,8 +66,13 @@ def _emit(text: str) -> None:
 
 
 def _hook(
-    event: str, host: str, handler: registry.Handler, stdin_fd: int | None, deadline: float | None
+    argv: Sequence[str],
+    host: str,
+    handler: registry.Handler,
+    stdin_fd: int | None,
+    deadline: float | None,
 ) -> int:
+    event = argv[0]
     started = time.monotonic()
     limit = hook_input.STDIN_DEADLINE if deadline is None else deadline
     raw = hook_input.read_stdin(stdin_fd, limit)
@@ -74,6 +93,7 @@ def _hook(
             hook_input.project_folder(payload),
             hook_input.plugin_root(os.environ),
             started,
+            _positional(argv),
         )
         code = handler(hook)
     if code:
@@ -92,7 +112,7 @@ def run(argv: Sequence[str], stdin_fd: int | None = None, deadline: float | None
     if handler is None:
         return _fail(f"unknown event {event!r}")
     try:
-        code = _hook(event, host, handler, stdin_fd, deadline)
+        code = _hook(argv, host, handler, stdin_fd, deadline)
     except SystemExit as exc:
         return _fail(f"{event}: handler exited {exc.code}") if exc.code else 0
     except Exception as exc:  # ruff: ignore[blind-except] - a hook must never break the host session
