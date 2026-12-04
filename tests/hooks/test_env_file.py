@@ -1,5 +1,6 @@
 """`bash_quote` writes what bash `printf %q` prints (`CLAUDE_ENV_FILE` is sourced by bash, Git Bash on Windows)."""
 
+import os
 import shutil
 import subprocess
 
@@ -38,10 +39,25 @@ VALUES = [
     "日本 é\t",
     "",
 ]
-BASH = shutil.which("bash")
+# On Windows the `bash` on PATH may be WSL's, which sees neither `C:\` paths nor the arguments as given: the bash
+# comparisons run on POSIX only (Claude Code sources the file in Git Bash, which quotes like the bash checked here).
+BASH = shutil.which("bash") if os.name != "nt" else None
 
 
-@pytest.mark.skipif(BASH is None, reason="bash is not installed")
+def _bash_major() -> int:
+    if BASH is None:
+        return 0
+    done = subprocess.run(
+        [BASH, "-c", 'printf %s "${BASH_VERSINFO[0]}"'], capture_output=True, text=True, check=False
+    )
+    return int(done.stdout or 0)
+
+
+# bash 3.2 (macOS) leaves a `~` bare where bash 4+ escapes it; both read back the same value
+MODERN_BASH = _bash_major() >= 4
+
+
+@pytest.mark.skipif(not MODERN_BASH, reason="needs bash 4 or later on POSIX")
 @pytest.mark.parametrize("value", VALUES, ids=repr)
 def test_bash_quote_equals_printf_q(value):
     # C locale: bash writes a non-ASCII byte as `$'\ooo'`, the form `bash_quote` always uses

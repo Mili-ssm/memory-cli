@@ -12,7 +12,7 @@ import types
 import pytest
 from memory_cli.core import resources
 from memory_cli.core.platform import processes
-from memory_cli.hooks import dispatch, registry, session_env
+from memory_cli.hooks import dispatch, env_file, registry, session_env
 
 OPTIONS = (
     "CLAUDE_CODE_EXECPATH",
@@ -146,8 +146,9 @@ def test_session_env_runs_no_init_without_a_data_folder(run, spy, monkeypatch):
 
 def test_hook_makes_the_default_store_once(tmp_path, run, spy):
     store = tmp_path / "share" / "agent-memory" / "store"
-    assert run() == [f"export MEM_STORE={store}"]
-    assert run() == [f"export MEM_STORE={store}"] * 2  # the env file is appended to
+    line = f"export MEM_STORE={env_file.bash_quote(str(store))}"  # Windows backslashes are escaped, as by `%q`
+    assert run() == [line]
+    assert run() == [line] * 2  # the env file is appended to
     assert [c[0] for c in spy.calls] == [["init"]]
     _, kwargs, child = spy.calls[0]
     assert kwargs["stdin"] == kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
