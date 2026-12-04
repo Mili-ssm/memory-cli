@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from memory_cli.core import headless
 from memory_cli.core.headless import Raw, Session
+from support.executables import write_fake
 
 BANNED = ("override", "batched", "TypeAliasType")
 
@@ -84,16 +85,13 @@ def test_command_empty_tools_still_emits_the_flag() -> None:
 
 
 def fake(tmp_path: Path, body: str) -> list[str]:
-    script = tmp_path / "fake"
-    script.write_text(f"#!/bin/sh\n{body}\n")
-    script.chmod(0o755)
-    return [str(script)]
+    return [str(write_fake(tmp_path, "fake", f"import sys, time\n{body}\n"))]
 
 
 @pytest.mark.slow
 def test_run_raw_returns_stdout(tmp_path: Path) -> None:
     raw = headless.run_raw(
-        fake(tmp_path, "echo hello"), cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}, timeout=10
+        fake(tmp_path, "print('hello')"), cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}, timeout=10
     )
     assert raw == Raw("hello\n", False)
 
@@ -101,7 +99,7 @@ def test_run_raw_returns_stdout(tmp_path: Path) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("errors", [None, "replace"])
 def test_run_raw_timeout_keeps_partial_output(tmp_path: Path, errors: str | None) -> None:
-    cmd = fake(tmp_path, "echo partial\nexec sleep 5")
+    cmd = fake(tmp_path, "print('partial', flush=True)\ntime.sleep(5)")
     raw = headless.run_raw(
         cmd, cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}, timeout=0.2, errors=errors
     )
@@ -114,7 +112,9 @@ def test_run_raw_timeout_keeps_partial_output(tmp_path: Path, errors: str | None
 def test_run_raw_timeout_inside_a_multibyte_character_drops_only_the_fragment(
     tmp_path: Path, errors: str | None
 ) -> None:
-    cmd = fake(tmp_path, "printf 'ok \\303'\nexec sleep 5")
+    cmd = fake(
+        tmp_path, "sys.stdout.buffer.write(b'ok \\xc3')\nsys.stdout.buffer.flush()\ntime.sleep(5)"
+    )
     raw = headless.run_raw(
         cmd, cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}, timeout=2.0, errors=errors
     )
@@ -187,8 +187,7 @@ def test_session_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     with_mem, plain = tmp_path / "withmem", tmp_path / "plain"
     for folder in (with_mem, plain):
         folder.mkdir()
-    (with_mem / "mem").write_text("#!/bin/sh\n")
-    (with_mem / "mem").chmod(0o755)
+    write_fake(with_mem, "mem", "")
     monkeypatch.setenv("PATH", os.pathsep.join([str(with_mem), "", str(plain)]))
     monkeypatch.setenv("KEEP_ME", "3")
     for name in ("MEM_X", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_OPTION_Y", *headless.SESSION_VARS):
