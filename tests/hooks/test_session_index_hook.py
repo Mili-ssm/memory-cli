@@ -290,6 +290,9 @@ def test_auto_capture_starts_a_sweep(tmp_path, run, engine_text, monkeypatch):
     assert cmd[-3:] == ["sweep", "--claude", str(claude)] and cmd[-5:-3] == ["--bin", "mem-capture"]
     assert kwargs["env"]["MEM_RUNNER_OPTION"] == "haiku"
     assert kwargs["stdin"] == subprocess.PIPE and kwargs["stdout"] == subprocess.DEVNULL
+    end = time.monotonic() + 5  # the input is handed over on a thread of its own
+    while not written and time.monotonic() < end:
+        time.sleep(0.01)
     assert written == [raw.encode()]
 
 
@@ -326,6 +329,17 @@ def test_a_sweep_that_cannot_start_does_not_fail_the_hook(run, engine_text, monk
         raise FileNotFoundError(cmd[0])
 
     monkeypatch.setattr(processes, "popen_detached", refuse)
+    assert run() == FAKE_TEXT
+
+
+def test_an_unexpected_error_before_the_index_still_prints_the_text(run, engine_text, monkeypatch):
+    """Bash guarded each step: an error that is not an OSError while starting the sweep keeps the session text."""
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE", "true")
+
+    def broken(cmd, **kwargs):
+        raise ValueError(cmd[0])
+
+    monkeypatch.setattr(processes, "popen_detached", broken)
     assert run() == FAKE_TEXT
 
 

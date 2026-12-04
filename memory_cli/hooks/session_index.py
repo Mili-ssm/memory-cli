@@ -14,6 +14,7 @@ module is the only engine text this file imports at the top: the heavy command m
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
@@ -101,9 +102,10 @@ def start_sweep(raw: str) -> None:
             stderr=subprocess.DEVNULL,
             env=env,
         )
-        _feed(child, raw)
     except OSError:
         return
+    # on a thread: a child that does not read its input must not hold the session text
+    threading.Thread(target=_feed, args=(child, raw), daemon=True, name="sweep-input").start()
 
 
 def _feed(child: subprocess.Popen[bytes], raw: str) -> None:
@@ -112,8 +114,11 @@ def _feed(child: subprocess.Popen[bytes], raw: str) -> None:
         return
     try:
         child.stdin.write(raw.encode("utf-8", errors="surrogateescape"))
+    except OSError:
+        pass  # the child exited or closed its input: nothing to hand over
     finally:
-        child.stdin.close()
+        with contextlib.suppress(OSError):
+            child.stdin.close()
 
 
 def _index(hook: HookInput, result: list[str]) -> None:
@@ -141,10 +146,12 @@ def handle(hook: HookInput) -> int:
         if line := status_line():
             sys.stdout.write(line + "\n")
         return 0
-    export_options(hook.host)
-    if os.environ.get(AUTO_CAPTURE) == "true":
-        start_sweep(hook.raw)
-    forget_failed_check()
+    # as each bash step was guarded: a failure here never keeps the session text from following
+    with contextlib.suppress(Exception):
+        export_options(hook.host)
+        if os.environ.get(AUTO_CAPTURE) == "true":
+            start_sweep(hook.raw)
+        forget_failed_check()
     result: list[str] = []
     worker = threading.Thread(target=_index, args=(hook, result), daemon=True, name="session-index")
     worker.start()
