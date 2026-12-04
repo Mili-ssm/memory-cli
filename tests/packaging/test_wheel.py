@@ -256,13 +256,21 @@ def test_corroborate_runs_from_the_installed_scripts(venv, clean, tmp_path):
     assert len(fake.claude.calls) == 2
 
 
+def _has_a_line(path: Path) -> bool:
+    """The file exists and holds one whole line: a detached writer may have created it and not yet written."""
+    try:
+        return path.read_text(encoding="utf-8").count("\n") > 0
+    except OSError:
+        return False
+
+
 def _wait_for(path: Path, seconds: float = 60) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if path.is_file():
+        if _has_a_line(path):
             return True
         time.sleep(0.1)
-    return path.is_file()
+    return _has_a_line(path)
 
 
 def test_capture_starts_the_detached_corroboration_from_the_installed_package(

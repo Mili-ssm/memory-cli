@@ -105,7 +105,8 @@ def test_subagent_start_still_speaks_to_other_agents(run):
 
 
 def test_subagent_start_names_the_plugin_launcher_for_codex_without_mem(run, tmp_path):
-    odd = tmp_path / 'we"ird\\dir'
+    # a quote and a backslash need JSON escaping; Windows refuses `"` in a name, and its paths hold backslashes anyway
+    odd = tmp_path / ("weird dir" if os.name == "nt" else 'we"ird\\dir')
     odd.mkdir()
     out = run('{"agent_type": "worker"}', host="codex", MEM_PLUGIN_ROOT=str(odd))
     text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
