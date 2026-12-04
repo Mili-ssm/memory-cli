@@ -134,9 +134,9 @@ def test_scopes(hub_root, project, capsys):
     assert "-- memories" not in out and "-- notes --" not in out and out.startswith("literature/")
 
 
-def test_no_memory_section_with_offset_filter_or_paths(hub_root, project, capsys):
+def test_no_memory_section_with_offset_or_filter(hub_root, project, capsys):
     put(project, "Attention memory")
-    for extra in (["--offset", "1"], ["--type", "knowledge"], ["--detail", "paths"]):
+    for extra in (["--offset", "1"], ["--type", "knowledge"]):
         _, out, _ = run(capsys, "--root", str(hub_root), "search", "attention", *extra)
         assert "m:" not in out and "-- " not in out
     _, out, _ = run(

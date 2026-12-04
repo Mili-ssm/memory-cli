@@ -67,7 +67,8 @@ def test_ambiguous_lists_at_most_ten(hub_root, capsys):
 
 def test_not_found_as_before(hub_root, capsys):
     code, out, err = show(hub_root, capsys, "nothing-like-it")
-    assert code == 1 and out.strip() == "== nothing-like-it\n(not found)" and not err
+    assert code == 1 and not out
+    assert err.strip() == 'mem: no note nothing-like-it; find it with: mem search "<words>"'
 
 
 def test_resolve_note_contract(hub_root):
@@ -131,8 +132,8 @@ def test_conclusion_alias_mixed_and_other_kind(hub_root, capsys):
 
 
 def test_md_argument_matches_exactly_never_by_prefix(hub_root, capsys):
-    code, out, _ = show(hub_root, capsys, "knowledge/computing/attention-replaces.md")
-    assert code == 1 and out.strip().endswith("(not found)")
+    code, out, err = show(hub_root, capsys, "knowledge/computing/attention-replaces.md")
+    assert code == 1 and not out and "mem: no note" in err
     assert common.resolve_note(hub_root, "attention-repl.md") is None
     assert common.resolve_note(hub_root, "attention-replaces-recurrence.md") is not None
 

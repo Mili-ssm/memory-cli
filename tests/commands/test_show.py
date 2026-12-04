@@ -71,18 +71,20 @@ def test_not_found_and_outside_hub(hub_root, capsys, tmp_path):
     write_note(hub_root, REL, NOTE)
     outside = tmp_path / "out.md"
     outside.write_text("x")
-    code, out = run(
-        hub_root,
-        capsys,
+    code = mem.main([
+        "--root",
+        str(hub_root),
+        "show",
         "knowledge/computing/zzz.md",
         str(outside),
         "../out.md",
         REL,
         "--section",
         "Claim",
-    )
+    ])
+    out, err = (c := capsys.readouterr()).out, c.err
     assert code == 1
-    assert out.count("(not found)") == NOT_FOUND_PATHS
+    assert err.count("mem: no note") == NOT_FOUND_PATHS and "(not found)" not in out
     assert "the claim" in out
 
 
