@@ -16,14 +16,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import subprocess
 import sys
 import threading
 import time
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
-from memory_cli.hooks import codex_options, store_env
+from memory_cli.hooks import codex_options, detached, store_env
 from memory_cli.hooks.find_claude import find_claude
 from memory_cli.session import index_rules
 
@@ -87,38 +86,12 @@ def export_options(host: str) -> None:
 def start_sweep(raw: str) -> None:
     """Start `mem-capture sweep [--claude PATH]` detached with the hook's input on its standard input; it captures
     sessions of this folder left open and never ended. Nothing waits on it and a failure to start it is ignored."""
-    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
-    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
-
-    command = [*resources.mem_command("mem-capture"), "sweep"]
+    command = ["sweep"]
     if claude := find_claude(os.environ):
         command += ["--claude", claude]
-    env = resources.child_env({**os.environ, "MEM_RUNNER_OPTION": os.environ.get(RUNNER, "")})
-    try:
-        child = processes.popen_detached(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=env,
-        )
-    except OSError:
-        return
-    # on a thread: a child that does not read its input must not hold the session text
-    threading.Thread(target=_feed, args=(child, raw), daemon=True, name="sweep-input").start()
-
-
-def _feed(child: subprocess.Popen[bytes], raw: str) -> None:
-    """Write the hook's input to the child's standard input and close it."""
-    if child.stdin is None:
-        return
-    try:
-        child.stdin.write(raw.encode("utf-8", errors="surrogateescape"))
-    except OSError:
-        pass  # the child exited or closed its input: nothing to hand over
-    finally:
-        with contextlib.suppress(OSError):
-            child.stdin.close()
+    detached.start(
+        "mem-capture", command, raw, {**os.environ, "MEM_RUNNER_OPTION": os.environ.get(RUNNER, "")}
+    )
 
 
 def _index(hook: HookInput, result: list[str]) -> None:
