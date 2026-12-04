@@ -9,6 +9,9 @@
 `subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
 `post_compact`: the post-compact hook, the handoff check of a compaction summary, bounded to 4 s
 `session_index`: the session-start hook that prints the CLI status line and the session text, bounded to 4 s; starts the capture sweep
+`session_start_sync`: the session-start hook that starts the store commit and sync detached; silent
+`pre_compact`: the pre-compact hook, the handoff instruction for the summary, then the detached capture
+`detached`: the detached start of `mem` or `mem-capture` the hooks share (output discarded, input closed or fed on a thread)
 `find_claude`: the path of the `claude` binary that runs the session
 `dispatch`: runs one event; it never breaks the host session (exit 0 and one stderr line on any failure)
 

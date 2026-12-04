@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from memory_cli.hooks import offload_policy, post_compact, session_index, subagent_start
+from memory_cli.hooks import (
+    offload_policy,
+    post_compact,
+    pre_compact,
+    session_index,
+    session_start_sync,
+    subagent_start,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -16,13 +23,22 @@ type Handler = Callable[[HookInput], int]
 HANDLERS: dict[str, Handler] = {
     "offload-policy": offload_policy.handle,
     "post-compact": post_compact.handle,
+    "pre-compact": pre_compact.handle,
     "session-index": session_index.handle,
+    "session-start-sync": session_start_sync.handle,
     "subagent-start": subagent_start.handle,
 }
 # Events whose handler also takes stdin that is not JSON (`payload` is None, `raw` holds the text): the plugin's bash
-# hook for the event answers such input (offload-policy never reads it; post-compact is silent; session-index treats it as `{}`), so the dispatcher
+# hook for the event answers such input (offload-policy never reads it; post-compact is silent; session-index treats it as `{}`; pre-compact and session-start-sync never parsed it), so the dispatcher
 # must not reject it first.
-RAW_INPUT = {"offload-policy", "post-compact", "session-index", "subagent-start"}
+RAW_INPUT = {
+    "offload-policy",
+    "post-compact",
+    "pre-compact",
+    "session-index",
+    "session-start-sync",
+    "subagent-start",
+}
 
 
 def events() -> list[str]:
