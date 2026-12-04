@@ -37,12 +37,12 @@ def start(
             stderr=subprocess.DEVNULL,
             env=resources.child_env(os.environ if env is None else env),
         )
-    except OSError:
+        if stdin_text is not None:
+            threading.Thread(
+                target=_feed, args=(child, stdin_text), daemon=True, name="detached-input"
+            ).start()
+    except Exception:  # ruff: ignore[blind-except] - a start that fails in any way never costs the hook its text
         return
-    if stdin_text is not None:
-        threading.Thread(
-            target=_feed, args=(child, stdin_text), daemon=True, name="detached-input"
-        ).start()
 
 
 def _feed(child: subprocess.Popen[bytes], text: str) -> None:

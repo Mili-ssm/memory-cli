@@ -138,11 +138,12 @@ def test_input_that_is_not_json_is_accepted(run, started, monkeypatch):
     assert handed_over(started[0]) == [b"not json\n"]
 
 
-def test_a_capture_that_cannot_start_does_not_fail_the_hook(run, monkeypatch):
+@pytest.mark.parametrize("error", [FileNotFoundError, RuntimeError])
+def test_a_capture_that_cannot_start_does_not_fail_the_hook(run, monkeypatch, error):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE", "true")
 
     def refuse(cmd, **kwargs):
-        raise FileNotFoundError(cmd[0])
+        raise error(cmd[0])
 
     monkeypatch.setattr(processes, "popen_detached", refuse)
     assert run() == handoff.INSTRUCTION + "\n"
