@@ -936,7 +936,9 @@ def apply_direct(mem_world, monkeypatch, handle, mem=None):
 
 
 def script(mem_world, body):
-    return write_fake(mem_world.tmp, "fake-mem", "import sys\nfrom pathlib import Path\n" + body + "\n")
+    return write_fake(
+        mem_world.tmp, "fake-mem", "import sys\nfrom pathlib import Path\n" + body + "\n"
+    )
 
 
 def test_a_global_record_removed_after_the_list_is_skipped_without_calling_mem(

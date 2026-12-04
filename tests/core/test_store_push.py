@@ -325,6 +325,10 @@ def alive(pid):
 
 
 @pytest.mark.slow
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the fake is an sh script whose child must be killed with its group: a POSIX process-tree check",
+)
 def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
     store, hanging_remote, capsys, monkeypatch
 ):
@@ -346,6 +350,10 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
 
 
 @pytest.mark.slow
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the fake is an sh script whose child must be killed with its group: a POSIX process-tree check",
+)
 def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
     store, remote, capsys, monkeypatch
 ):

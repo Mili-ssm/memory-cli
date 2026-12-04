@@ -1330,7 +1330,7 @@ def test_a_failed_case_call_still_counts_the_sighting(w):
         w,
         f'if argv[:1] == ["confirm"]:\n'
         f'    open({str(n)!r}, "a").write("x\\n")\n'
-        f'    if len(open({str(n)!r}).read().splitlines()) == 2:\n'
+        f"    if len(open({str(n)!r}).read().splitlines()) == 2:\n"
         f'        print("boom", file=sys.stderr)\n        sys.exit(2)',
     )
     assert run(w, corr=broken).returncode == 0

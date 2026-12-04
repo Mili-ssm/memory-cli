@@ -11,6 +11,7 @@ import pytest
 from memory_cli.commands import admin
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
+from support.executables import write_fake, write_wrapper
 from support.store import put
 
 REAL_RUN = subprocess.run
@@ -235,9 +236,8 @@ def test_a_percent_in_the_interpreter_path_reaches_git_intact(tmp_path):
     store = _store(tmp_path)
     folder = tmp_path / "dir%Oq"
     folder.mkdir()
-    link = folder / "python"  # a wrapper: a symlink would lose the virtualenv that holds memory_cli
-    link.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
-    link.chmod(0o755)
+    # a wrapper: a symlink would lose the virtualenv that holds memory_cli
+    link = write_wrapper(folder, "python", [sys.executable], "")
     git(store, "config", "merge.mem-memory.driver", history_sync.merge_driver_line(str(link)))
     _two_branches(store)
     done = _merge_tree(store)
@@ -330,11 +330,13 @@ def test_a_three_argument_call_still_works(tmp_path):
 def test_git_passes_the_work_tree_path_to_the_driver_under_merge_tree(tmp_path):
     store = _store(tmp_path)
     log = tmp_path / "args.log"
-    spy = tmp_path / "spy"
-    spy.write_text(
-        f'#!/bin/sh\nfor last; do :; done\necho "$last" >> "{log}"\nexit 1\n', encoding="utf-8"
+    spy = write_fake(
+        tmp_path,
+        "spy",
+        "import sys\n"
+        f'open({str(log)!r}, "a").write((sys.argv[-1] if len(sys.argv) > 1 else "") + "\\n")\n'
+        "sys.exit(1)\n",
     )
-    spy.chmod(0o755)
     # the line the engine writes, with the spy as interpreter: its last argument is what `%P` expanded to
     git(store, "config", "merge.mem-memory.driver", history_sync.merge_driver_line(str(spy)))
     put(store / "projects" / "x", "lesson", "Same claim", observed=1)

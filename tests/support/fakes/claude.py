@@ -16,9 +16,9 @@ default 0.03), `events` (stream-json lines printed before the result), `copy` an
 from __future__ import annotations
 
 import json
-import stat
-import sys
 from typing import TYPE_CHECKING
+
+from support.executables import write_fake
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -65,15 +65,15 @@ class FakeClaude:
     """The paths of a fake in `folder`, and reading its log: building one writes nothing; `install` does."""
 
     def __init__(self, folder: Path) -> None:
-        self.binary = folder / "fake-claude"
+        self.folder = folder
+        self.binary = folder / "fake-claude"  # the launcher `install` writes: `.cmd` on Windows
         self.plan_file = folder / "claude-plan.json"
         self.count_file = folder / "claude-count"
         self.log_file = folder / "claude-log.jsonl"
 
     def install(self) -> None:
         """Write the script and an empty plan, and forget earlier calls: every call fails until a plan is set."""
-        self.binary.write_text(f"#!{sys.executable}\n{SCRIPT}", encoding="utf-8")
-        self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
+        self.binary = write_fake(self.folder, "fake-claude", SCRIPT)
         self.count_file.unlink(missing_ok=True)
         self.log_file.unlink(missing_ok=True)
         self.plan()

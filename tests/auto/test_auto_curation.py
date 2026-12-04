@@ -33,7 +33,9 @@ if os.environ.get("FAKE_FAIL"):
 else:
     print('{"type":"result","is_error":false,"result":"applied 0, left 0","total_cost_usd":0.05}')
 """
-RECORD_ARGS = 'open(os.environ["FAKE_CALLS"] + ".args", "w").write(" ".join(sys.argv[1:]) + "\\n")\n'
+RECORD_ARGS = (
+    'open(os.environ["FAKE_CALLS"] + ".args", "w").write(" ".join(sys.argv[1:]) + "\\n")\n'
+)
 
 
 @pytest.fixture(autouse=True)

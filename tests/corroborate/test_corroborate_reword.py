@@ -388,9 +388,7 @@ def fake_mem(w, mp, body):
     mp.setattr(corroborate_run, "MEM", [str(script)])
 
 
-EDIT_EXITS = (
-    'if argv[:2] == ["memory", "edit"] and "--short=" in " ".join(argv):\n    sys.exit(%d)'
-)
+EDIT_EXITS = 'if argv[:2] == ["memory", "edit"] and "--short=" in " ".join(argv):\n    sys.exit(%d)'
 
 
 @pytest.mark.slow
