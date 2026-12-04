@@ -5,11 +5,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from memory_cli.core import mem_child
 from memory_cli.syntheses import document, units
 from memory_cli.synthesize import cli
 from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import references as bf
-from memory_cli.synthesize import run as sr
 from synthesize_world import (
     A,
     B,
@@ -39,7 +39,7 @@ DONE_PART = f"Epsilon is already linked.[a]({A})\n\nSources: [a]({A})"
 def full(store):
     for name, text in (("Delta", URL_PART), ("Epsilon", DONE_PART)):
         assert (
-            sp.mem(
+            mem_child.mem(
                 store,
                 {},
                 "synthesis",
@@ -124,7 +124,7 @@ def test_session_has_only_read_and_no_other_permission(ms, fake, full, tmp_path)
 def test_valid_lines_apply_and_nothing_else_changes(ms, fake, full, tmp_path):
     answer(tmp_path, ANSWER)
     before_words = words(full)
-    before_check = sp.mem(full, {}, "check").returncode
+    before_check = mem_child.mem(full, {}, "check").returncode
     code, lines, rows = backfill(ms, fake, full)
     (row,) = rows
     assert (code, row["status"]) == (0, "ok")
@@ -200,7 +200,7 @@ def test_restore_returns_the_synthesis_to_its_bytes(ms, fake, full, tmp_path):
     answer(tmp_path, ANSWER)
     backfill(ms, fake, full)
     assert path.read_bytes() != before
-    assert sp.mem(full, {}, "restore", "s:attention").returncode == 0
+    assert mem_child.mem(full, {}, "restore", "s:attention").returncode == 0
     assert path.read_bytes() == before
 
 
@@ -324,7 +324,7 @@ def test_a_failed_done_list_write_does_not_skip_the_table_or_the_commit(
     monkeypatch.setattr(bf, "save_done", boom)
     commits = []
     monkeypatch.setattr(
-        sr, "history_commit", lambda store, env, message, log: commits.append(message)
+        mem_child, "history_commit", lambda store, env, message, log: commits.append(message)
     )
     code, lines, rows = backfill(ms, fake, full)
     assert code == 1 and rows[0]["status"] == "ok, done list not saved: disk full"

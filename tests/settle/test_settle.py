@@ -10,12 +10,11 @@ from unittest import mock
 import pytest
 from memory_cli import mem
 from memory_cli.commands.memory import settle as settle_command
-from memory_cli.core import jobs, write_lock
+from memory_cli.core import jobs, mem_child, write_lock
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.entry import settle
 from memory_cli.memories import records
 from memory_cli.settle import verdicts as settle_verdicts
-from memory_cli.synthesize import pipeline as synth_pipeline
 from settle_world import supersede_all
 from support.fakes import claude as claude_fake
 from support.store import days_ago, gfolder, put
@@ -704,7 +703,7 @@ def status_file(settle_store):
 @pytest.fixture
 def fake_mem(monkeypatch):
     """An autospec double for the `mem` dispatcher: `due` and `pending` succeed; `apply` answers as configured."""
-    double = mock.create_autospec(synth_pipeline.mem)
+    double = mock.create_autospec(mem_child.mem)
     apply = {"returncode": 0, "stdout": "applied\told-one\tnew-one\n", "stderr": ""}
     due = {"returncode": 0, "stdout": "1 waiting", "stderr": ""}
     pending = {"returncode": 0, "stdout": json.dumps([PAIR]), "stderr": ""}
@@ -722,7 +721,7 @@ def fake_mem(monkeypatch):
 
     double.side_effect = answer
     double.apply, double.due, double.pending = apply, due, pending
-    monkeypatch.setattr(synth_pipeline, "mem", double)
+    monkeypatch.setattr(mem_child, "mem", double)
     return double
 
 

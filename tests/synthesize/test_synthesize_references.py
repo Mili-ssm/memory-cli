@@ -6,6 +6,7 @@ test_backfill, so its command line and its answer are the real ones."""
 import math
 
 import pytest
+from memory_cli.core import mem_child
 from memory_cli.synthesize import backfill as sb
 from memory_cli.synthesize import pipeline as sp
 from synthesize_world import ALPHA, BETA, B, answer, fail_session, fake, ms, sessions, store
@@ -33,7 +34,7 @@ def pipeline(store, monkeypatch):
 
     def run_session(*_args: object, env: dict[str, str], **_kw: object) -> dict[str, object]:
         if state["write"]:
-            made = sp.mem(
+            made = mem_child.mem(
                 store,
                 env,
                 "synthesis",
@@ -51,7 +52,7 @@ def pipeline(store, monkeypatch):
             assert made.returncode == 0, made.stderr
             for name, text in (("Alpha", ALPHA), ("Beta", BETA)):
                 assert (
-                    sp.mem(
+                    mem_child.mem(
                         store,
                         env,
                         "synthesis",
@@ -298,13 +299,13 @@ def test_restore_undoes_the_references_and_the_next_one_the_step_before(ms, fake
     path = store / "syntheses" / f"{TOPIC}.md"
     synthesize(ms, fake, store, tmp_path)
     with_refs = path.read_bytes()
-    assert sp.mem(store, {}, "restore", f"s:{TOPIC}").returncode == 0
+    assert mem_child.mem(store, {}, "restore", f"s:{TOPIC}").returncode == 0
     without = path.read_bytes()
     assert (
         without != with_refs and B not in without.decode().split("## Beta")[1].split("Sources:")[0]
     )
     assert (
-        sp.mem(store, {}, "restore", f"s:{TOPIC}").returncode == 0
+        mem_child.mem(store, {}, "restore", f"s:{TOPIC}").returncode == 0
     )  # the writer's last step: the Beta part
     assert "## Beta" not in path.read_text()
 

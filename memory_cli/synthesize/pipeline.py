@@ -7,30 +7,27 @@ own `claude -p` session. Standard library and the engine's own modules (`records
 
 from __future__ import annotations
 
-import json
 import logging
-import math
 import os
 import re
-import subprocess
 import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Required, TypedDict, Unpack
 
-from memory_cli.core import headless, resources, write_lock
+from memory_cli.core import headless, mem_child, resources
 from memory_cli.memories import records
 from memory_cli.syntheses import document
 from memory_cli.syntheses import units as synthesis_units
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    import subprocess
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 PLUGIN = resources.plugin_root()  # None outside the plugin: no skill file, no `--plugin-dir`
-MEM = resources.mem_command()
 BRIEFS = resources.SYNTHESIZE_BRIEFS
 SKILL = PLUGIN / "skills" / "memory-synthesis" / "SKILL.md" if PLUGIN else None
 CHEAP = "high"  # effort of every Haiku checker and fixer (owner, 2026-11-17: raised from medium, unmeasured)
@@ -49,11 +46,6 @@ REF_LINE = re.compile(
     r"(?P<target>[^|\n]*?)\s*$"
 )
 REFS_TOTAL = re.compile(r"^s:\S+: added (\d+), removed (\d+), refused (\d+)\s*$", re.MULTILINE)
-DENIED = re.compile(
-    r"requested permissions|haven't granted|permission.{0,40}denied|denied.{0,40}permission",
-    re.IGNORECASE,
-)
-WRITE_COMMAND = re.compile(r"\s*mem synthesis (new|add|edit|append)\b")
 
 
 DELETE_ONLY = """
@@ -76,27 +68,6 @@ def brief(name: str, briefs: Path = BRIEFS, **values: str) -> str:
     return text
 
 
-def mem(
-    store: Path, env: dict, *args: str, stdin: str | None = None
-) -> subprocess.CompletedProcess[str]:
-    child_env = resources.child_env({**env, "MEM_STORE": str(store)})
-
-    def run() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [*MEM, *args],
-            env=child_env,
-            input=stdin,
-            capture_output=True,
-            text=True,
-            cwd=store,
-            check=False,
-        )
-
-    done = write_lock.run_retrying(run, exit_of=lambda d: d.returncode)
-    assert done is not None  # `run` always returns a process
-    return done  # a final exit 6 reaches the caller with mem's own message on stderr
-
-
 def model_family(model_id: str) -> str:
     return next((f for f in ("haiku", "sonnet", "opus") if f in model_id.lower()), model_id)
 
@@ -107,97 +78,6 @@ def cost_by_family(model_usage: dict) -> dict[str, float]:
         family = model_family(model)
         costs[family] = costs.get(family, 0.0) + float(usage.get("costUSD") or 0.0)
     return costs
-
-
-def _events(stdout: str) -> Iterator[Any]:
-    """The JSON value of each line of a stream-json session; a line that is not JSON is skipped."""
-    for line in stdout.splitlines():
-        try:
-            yield json.loads(line)
-        except ValueError:
-            continue
-
-
-def _content(event: Any) -> Any:
-    message = event.get("message")
-    return message.get("content") if isinstance(message, dict) else None
-
-
-def _tool_uses(content: list) -> dict[str, tuple[str, str]]:
-    """Tool call id -> (tool name, its `command` input) of the assistant message's tool_use parts."""
-    return {
-        part["id"]: (part["name"], (part.get("input") or {}).get("command", ""))
-        for part in content
-        if part.get("type") == "tool_use"
-    }
-
-
-def _result_text(body: Any) -> str:
-    return body if isinstance(body, str) else " ".join(b.get("text", "") for b in body or [])
-
-
-def _is_write(name: str, command: str) -> bool:
-    return name == "Write" or (name == "Bash" and bool(WRITE_COMMAND.match(command)))
-
-
-def _tally_result(out: dict, uses: dict[str, tuple[str, str]], part: dict) -> None:
-    """Count one tool_result: an error, a denial, a write with its exit status."""
-    name, command = uses.get(part.get("tool_use_id", ""), ("", ""))
-    text = _result_text(part.get("content"))
-    failed = bool(part.get("is_error"))
-    if failed:
-        out["tool_errors"] += 1
-        out["denied"] += bool(DENIED.search(text))
-    if _is_write(name, command):
-        out["writes"] += 1
-        out["write_errors"] += failed
-
-
-def _tally_results(out: dict, uses: dict[str, tuple[str, str]], content: list) -> None:
-    for part in content:
-        if part.get("type") == "tool_result":
-            _tally_result(out, uses, part)
-
-
-def _tally_final(out: dict, event: Any) -> None:
-    out["has_result"] = True
-    out["answer"] = event.get("result") or ""
-    out["model_usage"] = event.get("modelUsage") or {}
-    value = event.get("total_cost_usd")
-    try:
-        cost = float(value) if not isinstance(value, bool) else float("nan")
-    except (TypeError, ValueError, OverflowError):
-        cost = float("nan")
-    out["cost_known"] = math.isfinite(cost) and cost >= 0
-    out["cost"] = cost if out["cost_known"] else 0.0
-    out["error"] = bool(event.get("is_error"))
-
-
-def parse(stdout: str) -> dict:
-    """Facts of one stream-json session: writes with their exit status, denials, cost per model, result."""
-    out: dict[str, Any] = {
-        "writes": 0,
-        "write_errors": 0,
-        "denied": 0,
-        "tool_errors": 0,
-        "model_usage": {},
-        "cost": 0.0,
-        "cost_known": False,
-        "error": True,
-        "answer": "",
-        "has_result": False,
-    }
-    uses: dict[str, tuple[str, str]] = {}
-    for event in _events(stdout):
-        kind = event.get("type")
-        content = _content(event)
-        if kind == "assistant" and isinstance(content, list):
-            uses.update(_tool_uses(content))
-        elif kind == "user" and isinstance(content, list):
-            _tally_results(out, uses, content)
-        elif kind == "result":
-            _tally_final(out, event)
-    return out
 
 
 # The `mem` subcommands the background sessions may run, one `Bash(mem <sub>*)` rule each. Sources: the curator
@@ -299,7 +179,7 @@ def run_session(
     start = time.monotonic()
     raw = _stream(cmd, work, env, options.get("timeout", 1500))
     options["log"].write_text(raw, encoding="utf-8")
-    result = parse(raw)
+    result = headless.parse(raw)
     result["wall"] = time.monotonic() - start
     return result
 
@@ -486,7 +366,7 @@ def guard_parts(
 
 def _put_back(store: Path, env: dict, topic: str, handle: str, old_part: str) -> bool:
     text = old_part.split("\n", 1)[1].strip("\n") if "\n" in old_part else ""
-    done = mem(
+    done = mem_child.mem(
         store,
         env,
         "synthesis",
@@ -518,9 +398,6 @@ def summary(s: dict) -> dict:
 
 class StopError(Exception):
     """The loop ends: the budget is spent, or a session left no cost report."""
-
-
-NO_COST = "a session ended without a cost report"
 
 
 class LoopOptions(TypedDict, total=False):
@@ -622,7 +499,7 @@ class _Loop:
         s.update(role=role, model=model, costs=cost_by_family(s["model_usage"]))
         self.sessions.append(summary(s))
         if self.left and not s["has_result"]:
-            raise StopError(NO_COST)
+            raise StopError(headless.NO_COST)
         return s
 
     def check(self, n: int, scope: str = NOT_GIVEN) -> dict | None:
@@ -663,7 +540,7 @@ class _Loop:
         proposals = self.work / f"refs-{n}.txt"
         proposals.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
         try:
-            done = mem(
+            done = mem_child.mem(
                 self.store,
                 self.env,
                 "synthesis",
@@ -754,7 +631,7 @@ def lean_loop(
     the sessions may read (see `run_session`). `lean=False` is the trial's arm S: one Sonnet fixer, no second check.
     `left` (a function: USD still allowed) caps every step: none starts when nothing is left, each session gets
     `--max-budget-usd` of what is left, and a session without a result event (killed at its timeout: its spend is
-    unknown) ends the loop with `why` = NO_COST."""
+    unknown) ends the loop with `why` = `headless.NO_COST`."""
     return _Loop(
         claude,
         env,

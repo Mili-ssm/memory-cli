@@ -1,14 +1,12 @@
-"""Shared pieces of `mem-synthesize`: constants, the store and session environment, the table helpers."""
+"""Shared pieces of `mem-synthesize`: constants, the table helpers."""
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from typing import TYPE_CHECKING
 
-from memory_cli.core import config, frontmatter, jobs
-from memory_cli.synthesize import pipeline as sp
+from memory_cli.core import frontmatter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -71,30 +69,6 @@ HEADER = (
 )
 
 
-def default_store() -> Path | None:
-    """The store `mem` falls back to: MEM_STORE, the config file, else the marked default store."""
-    return config.resolve_store(None, os.environ)
-
-
-state_dir = jobs.state_dir
-
-
-def session_env(store: Path) -> dict:
-    """The environment of the headless sessions and of the `mem` calls: aimed at `store` only; the installed
-    plugin's `bin/` is dropped from PATH so the sessions run this plugin's `mem`."""
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"MEM_STORE", "MEM_MEMORIES", "MEM_PROJECT"}
-        and not k.startswith("CLAUDE_PLUGIN_OPTION_")
-    }
-    env["PATH"] = os.pathsep.join(
-        p for p in env.get("PATH", "").split(os.pathsep) if "/plugins/cache/" not in p
-    )
-    env["MEM_STORE"] = str(store)
-    return env
-
-
 def topics_without_synthesis(curate_output: str) -> list[str]:
     """Topic ids listed under "no synthesis" in the output of `mem curate --notes`."""
     topics, inside = [], False
@@ -114,15 +88,6 @@ def part_of(note: Path) -> str | None:
     parts = frontmatter.split(note.read_text(encoding="utf-8"))
     found = re.search(r'^part_of: "?([^"\n]+)"?$', parts.head, re.MULTILINE) if parts else None
     return found.group(1) if found else None
-
-
-def history_commit(store: Path, env: dict, message: str, log) -> None:
-    if not (store / ".git").exists():
-        return
-    done = sp.mem(store, env, "history", "commit", "-m", message)
-    log(
-        f"history commit ({message}): exit {done.returncode} {done.stdout.strip()} {done.stderr.strip()}"
-    )
 
 
 def _file_logger(log_file: Path) -> Callable[[str], None]:

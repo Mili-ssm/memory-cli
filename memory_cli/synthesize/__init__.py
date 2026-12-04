@@ -4,6 +4,6 @@
 `cli`: command line of `mem-synthesize`, `main`, self-check
 `pipeline`: the lean pipeline shared with `evals/synthesis/run_trials.py`
 `references`: the steps of one reference session: select the parts, write the input, build and run the command, parse the answer
-`run`: shared constants, session environment, table helpers
+`run`: shared constants and table helpers
 `topics`: topics without a synthesis: pipeline per topic, then references
 """

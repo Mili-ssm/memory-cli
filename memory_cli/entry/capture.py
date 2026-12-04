@@ -44,7 +44,6 @@ from memory_cli.core import runner as runners
 from memory_cli.memories import records
 from memory_cli.memories.lifetimes import load_background
 from memory_cli.memories.parents import find_parents
-from memory_cli.synthesize import pipeline as sp
 
 if TYPE_CHECKING:
     from memory_cli.memories.lifetimes import Lifetimes
@@ -282,7 +281,7 @@ def session_cmd(
 def run_session(cmd: list[str], work: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
     raw = headless.run_raw(cmd, cwd=work, env=env, timeout=SESSION_TIMEOUT).stdout
-    return sp.parse(raw)
+    return headless.parse(raw)
 
 
 def read_candidates(path: Path) -> tuple[object, str | None]:

@@ -10,9 +10,10 @@ from typing import Any
 
 import pytest
 from memory_cli import mem
+from memory_cli.core import mem_child
 from memory_cli.entry import auto, split_auto
-from memory_cli.synthesize import pipeline, topics
 from memory_cli.synthesize import run as synthesize_run
+from memory_cli.synthesize import topics
 
 FIVE = 5
 NOTES = 13
@@ -42,7 +43,7 @@ def curate_store(hub_root: Path, capsys, monkeypatch) -> Path:
         assert mem.main(["--root", str(store), *args]) == 0
         return subprocess.CompletedProcess(args, 0, capsys.readouterr().out, "")
 
-    monkeypatch.setattr(pipeline, "mem", in_process)
+    monkeypatch.setattr(mem_child, "mem", in_process)
     return hub_root
 
 

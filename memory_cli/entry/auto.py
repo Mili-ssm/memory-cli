@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from memory_cli.core import auto_state as au
-from memory_cli.core import codex_pass, jobs, protocol, resources
+from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.entry import integrate, split_auto
 from memory_cli.synthesize import pipeline as sp
@@ -97,7 +97,7 @@ class State:
 
     def __init__(self, store: Path):
         self.store = store
-        self.dir = au.auto_dir(synth_run.state_dir(), store)
+        self.dir = au.auto_dir(jobs.state_dir(), store)
 
     def status(self) -> dict:
         return jobs.read_json(self.dir / jobs.STATUS_NAME)
@@ -119,7 +119,7 @@ def window_start(status: dict) -> object:
 def count_new(state: State, env: dict) -> int:
     """Records written since the last run ended (or the last curation pass, whichever is later)."""
     since = window_start(state.status())
-    found = sp.mem(
+    found = mem_child.mem(
         state.store,
         env,
         "curate",
@@ -132,7 +132,7 @@ def count_new(state: State, env: dict) -> int:
 
 
 def topics_due(state: State, env: dict) -> list[str]:
-    found = sp.mem(state.store, env, "curate", "--notes")
+    found = mem_child.mem(state.store, env, "curate", "--notes")
     if found.returncode:
         raise RuntimeError(f"mem curate --notes failed: {found.stderr.strip()[:150]}")
     return synth_run.topics_without_synthesis(found.stdout)
@@ -159,7 +159,7 @@ def _curate(ctx: RunContext, acct: dict) -> None:
     """The curator, then the synthesis of the topics due. A session without a cost report or with unknown spend sets
     `acct["stop"]`."""
     state, claude, run_budget, root, log = ctx
-    env = synth_run.session_env(state.store)
+    env = mem_child.session_env(state.store)
     store = state.store
     settings = root / "settings.json"
     settings.write_text(
@@ -169,7 +169,7 @@ def _curate(ctx: RunContext, acct: dict) -> None:
         }),
         encoding="utf-8",
     )  # no hook of the sessions may commit or start a run
-    synth_run.history_commit(store, env, "mem-auto: before curation", log)
+    mem_child.history_commit(store, env, "mem-auto: before curation", log)
     work = root / "curator-work"
     work.mkdir(mode=DIR_MODE)
     done = sp.run_session(
@@ -190,11 +190,11 @@ def _curate(ctx: RunContext, acct: dict) -> None:
         f"curator: has_result={done['has_result']} error={done['error']} cost={done['cost']:.3f} "
         f"answer={' '.join(done['answer'].split())[:300]}"
     )
-    synth_run.history_commit(store, env, "mem-auto: after curation", log)
+    mem_child.history_commit(store, env, "mem-auto: after curation", log)
     if (
         not done["has_result"] or not done["cost_known"]
     ):  # unknown spend: the budget left cannot be computed
-        acct["failures"].append(sp.NO_COST)
+        acct["failures"].append(headless.NO_COST)
         acct["stop"] = True
         return
     if done["error"]:
@@ -224,7 +224,7 @@ def _synthesize(ctx: RunContext, acct: dict, env: dict) -> None:
         finally:  # rows arrive one by one: whatever finished is counted even when the call raises
             for row in rows:
                 acct["cost"] += row["cost"]
-                if sp.NO_COST in row["status"]:
+                if headless.NO_COST in row["status"]:
                     acct["stop"] = True
                 # "ok, references not added: ..." is a written synthesis: `mem-synthesize --backfill` adds them later.
                 if row["status"].split(",")[0] not in {
@@ -386,7 +386,7 @@ def _gates(
     threshold = threshold_of(
         threshold_arg if threshold_arg is not None else os.environ.get(THRESHOLD_OPTION)
     )
-    if count_new(state, synth_run.session_env(state.store)) >= threshold:
+    if count_new(state, mem_child.session_env(state.store)) >= threshold:
         return budget, None
     marked = _marked(state)
     return (budget, marked) if marked and not _held(state) else None
@@ -489,7 +489,7 @@ def cmd_due(store: Path, threshold_arg: str | None) -> int:
     threshold = threshold_of(threshold_arg or os.environ.get(THRESHOLD_OPTION))
     marked = _marked(state)
     try:
-        count = count_new(state, synth_run.session_env(store))
+        count = count_new(state, mem_child.session_env(store))
     except RuntimeError as exc:
         print(f"would not start: {exc}")
         return 0
@@ -497,7 +497,7 @@ def cmd_due(store: Path, threshold_arg: str | None) -> int:
         "the option auto_curation is not exactly true"
         if os.environ.get(OPTION) != "true"
         else "a run holds the lock"
-        if au.run_lock_held(synth_run.state_dir(), store)
+        if au.run_lock_held(jobs.state_dir(), store)
         else f"{count} is under the threshold"
         if count < threshold and not (marked and not _held(state))
         else ""
@@ -557,7 +557,7 @@ def self_check() -> int:
         os.environ.pop("MEM_MEMORIES", None)
         store = tmp / "store"
         init = subprocess.run(
-            [*sp.MEM, "init", str(store)],
+            [*mem_child.MEM, "init", str(store)],
             env=resources.child_env(),
             capture_output=True,
             text=True,
@@ -579,7 +579,7 @@ def self_check() -> int:
         assert cmd_run(store, "/nonexistent", "2", 1000) == 0 and not state.status().get("state"), (
             "ran under the threshold"
         )
-        assert count_new(state, synth_run.session_env(store)) == 0
+        assert count_new(state, mem_child.session_env(store)) == 0
     print("self-check passed")
     return 0
 
@@ -637,7 +637,7 @@ def main(argv: list[str] | None = None) -> int:
         refused := codex_pass.refuse_codex("mem-auto (the curator)", args.runner)
     ):
         return refused  # before the store check: a run that starts from a hook is silent otherwise
-    store = args.store.expanduser().resolve() if args.store else synth_run.default_store()
+    store = args.store.expanduser().resolve() if args.store else mem_child.default_store()
     if store is None or not (store / "mem-store.yaml").is_file():
         return _missing_store(store, args.command)
     return _dispatch(args, store)

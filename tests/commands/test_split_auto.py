@@ -10,9 +10,8 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
-from memory_cli.core import headless
+from memory_cli.core import headless, mem_child
 from memory_cli.entry import split_auto
-from memory_cli.synthesize import pipeline as sp
 from split_world import world  # ruff: ignore[unused-import]
 
 pytestmark = pytest.mark.slow
@@ -87,7 +86,7 @@ def test_valid_proposal_applies_and_undo_restores(world, monkeypatch):
     assert models == ["sonnet", "haiku"]
     for argv in fake.argvs:
         assert not argv[argv.index("--tools") + 1]
-    undone = sp.mem(root, {}, "synthesis", "split", "--undo", result.group)
+    undone = mem_child.mem(root, {}, "synthesis", "split", "--undo", result.group)
     assert undone.returncode == 0
     after = snapshot(root)
     skip = {".split-history", ".split-recovery"}
@@ -124,9 +123,9 @@ def test_declined_candidate_is_proposed_again_after_its_snapshot_changes(world, 
     Fake(monkeypatch, editor(body), abstain)
     run(root)
     note = root / "knowledge/test/n5.md"
-    before = sp.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child")
+    before = mem_child.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child")
     note.write_text(note.read_text() + "\nA new line.\n")
-    after = sp.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child")
+    after = mem_child.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child")
     if (
         json.loads(before.stdout)["proposal"]["expected"]
         == json.loads(after.stdout)["proposal"]["expected"]
@@ -234,13 +233,17 @@ def write_intent(root, group, part="s:parent#part"):
 def test_committed_group_is_reported_not_reapplied(world, monkeypatch, tmp_path):
     root, body, _ = world
     proposal = json.loads(
-        sp.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child").stdout
+        mem_child.mem(
+            root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child"
+        ).stdout
     )["proposal"]
     proposal.update(parent_text=PARENT, child_heading="Details", child_text=body)
     file = tmp_path / "p.json"
     file.write_text(json.dumps(proposal))
     assert (
-        sp.mem(root, {}, "synthesis", "split", "--apply", str(file), "--group", GROUP).returncode
+        mem_child.mem(
+            root, {}, "synthesis", "split", "--apply", str(file), "--group", GROUP
+        ).returncode
         == 0
     )
     intent = write_intent(
@@ -256,7 +259,9 @@ def test_committed_group_is_reported_not_reapplied(world, monkeypatch, tmp_path)
 
 def prepared_file(root, body, tmp_path):
     proposal = json.loads(
-        sp.mem(root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child").stdout
+        mem_child.mem(
+            root, {}, "synthesis", "split", "--candidate", "s:parent#part", "child"
+        ).stdout
     )["proposal"]
     proposal.update(parent_text=PARENT, child_heading="Details", child_text=body)
     file = tmp_path / "p.json"
@@ -297,10 +302,10 @@ def test_pending_journal_is_recovered(world, monkeypatch, tmp_path):
     root, body, _ = world
     before = snapshot(root)
     crash_apply(root, prepared_file(root, body, tmp_path), GROUP)
-    status = sp.mem(root, {}, "synthesis", "split", "--status")
+    status = mem_child.mem(root, {}, "synthesis", "split", "--status")
     assert json.loads(status.stdout)["pending"]
     intent = write_intent(root, GROUP)
-    real, after_recover = sp.mem, []
+    real, after_recover = mem_child.mem, []
 
     def spy(store, env, *args, **kw):
         found = real(store, env, *args, **kw)
@@ -309,7 +314,7 @@ def test_pending_journal_is_recovered(world, monkeypatch, tmp_path):
             after_recover.append(snapshot(root))
         return found
 
-    monkeypatch.setattr(split_auto.sp, "mem", spy)
+    monkeypatch.setattr(mem_child, "mem", spy)
     Fake(monkeypatch, editor(body), approve)
     result = run(root)
     assert after_recover == [before]
@@ -329,7 +334,7 @@ def test_intent_without_receipt_is_reconciled_before_a_new_split(world, monkeypa
 
 def failing_apply(monkeypatch, apply_first):
     """`--apply` returns exit 2; with `apply_first` the real apply runs before (a commit whose exit was lost)."""
-    real = sp.mem
+    real = mem_child.mem
 
     def spy(store, env, *args, **kw):
         if args[:3] == ("synthesis", "split", "--apply"):
@@ -338,7 +343,7 @@ def failing_apply(monkeypatch, apply_first):
             return subprocess.CompletedProcess(args, 2, "", "boom")
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(split_auto.sp, "mem", spy)
+    monkeypatch.setattr(mem_child, "mem", spy)
 
 
 def test_failed_apply_that_committed_is_reported_as_committed(world, monkeypatch):
@@ -423,7 +428,7 @@ def test_failed_recover_is_a_visible_failure(world, monkeypatch):
         out = json.dumps({"pending": True, "groups": []}) if args[2] == "--status" else ""
         return subprocess.CompletedProcess(args, 0 if args[2] == "--status" else 2, out, "boom")
 
-    monkeypatch.setattr(split_auto.sp, "mem", spy)
+    monkeypatch.setattr(mem_child, "mem", spy)
     fake = Fake(monkeypatch)
     result = run(root)
     assert fake.argvs == [] and result.failures and intent.exists()

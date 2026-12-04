@@ -16,11 +16,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
 
-from memory_cli.core import resources
+from memory_cli.core import mem_child, resources
 from memory_cli.integrate import answers
 from memory_cli.integrate import state as run_state
 from memory_cli.synthesize import pipeline as sp
-from memory_cli.synthesize import run as synth_run
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -76,7 +75,7 @@ def _check_parser() -> None:
 
 
 def _mem(store: Path, env: dict, *args: str) -> str:
-    found = sp.mem(store, env, *args)
+    found = mem_child.mem(store, env, *args)
     _require(
         found.returncode == 0, f"mem {' '.join(args[:2])} failed: {found.stderr.strip()[:200]}"
     )
@@ -86,9 +85,9 @@ def _mem(store: Path, env: dict, *args: str) -> str:
 def _build_store(tmp: Path) -> tuple[Path, dict]:
     """A store with synthesis `alpha` (part `basics`, member `old-note`) and one loose note, `new-note`."""
     store = tmp / "store"
-    env = synth_run.session_env(store)  # as `run_env`: the check clears every MEM_ variable first
+    env = mem_child.session_env(store)  # as `run_env`: the check clears every MEM_ variable first
     found = subprocess.run(
-        [*sp.MEM, "init", str(store)],
+        [*mem_child.MEM, "init", str(store)],
         env=resources.child_env(env),
         cwd=tmp,
         capture_output=True,

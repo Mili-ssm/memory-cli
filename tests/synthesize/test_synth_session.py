@@ -2,6 +2,7 @@
 
 import subprocess
 
+from memory_cli.core import headless
 from memory_cli.synthesize import pipeline as sp
 
 USAGE_ERROR = 2  # the exit code of a refused `mem` call
@@ -14,7 +15,7 @@ def test_run_session_scopes_reads_and_sets_the_sandbox(monkeypatch, tmp_path):
         seen.update(cmd=cmd, env=kwargs["env"])
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(sp.subprocess, "run", fake_run)
+    monkeypatch.setattr(headless.subprocess, "run", fake_run)
     store, work = tmp_path / "store", tmp_path / "work"
     store.mkdir()
     work.mkdir()

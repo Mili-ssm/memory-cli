@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from memory_cli import mem
 from memory_cli.commands import hooks
-from memory_cli.core import auto_state, jobs, resources
+from memory_cli.core import auto_state, headless, jobs, mem_child, resources
 from memory_cli.entry import auto as auto_entry
 from memory_cli.synthesize import pipeline as sp
 from support.launch import dispatch_mem, mem_run, run_entry, unique_run_folders
@@ -546,7 +546,7 @@ def test_a_retry_below_the_threshold_runs_only_integration_and_keeps_the_count_w
     assert calls(world) == 1 and status(world)["retry"] == ["integrate"]
     for p in (world.store / "memories").glob("m0.md"):
         os.utime(p, (time.time() + 5, time.time() + 5))  # one new record: under the threshold
-    counted = mod.count_new(mod.State(world.store), mod.synth_run.session_env(world.store))
+    counted = mod.count_new(mod.State(world.store), mem_child.session_env(world.store))
     assert counted == 1
     due = auto(world, "due", "--store", str(world.store), "--threshold", "3").stdout
     assert "would start" in due and "retry: integrate" in due
@@ -557,7 +557,7 @@ def test_a_retry_below_the_threshold_runs_only_integration_and_keeps_the_count_w
     s = status(world)
     assert s["state"] == "ok" and s["retry"] == [] and s["cost"] == pytest.approx(0.03)
     assert s.get("window") == window and window
-    assert mod.count_new(mod.State(world.store), mod.synth_run.session_env(world.store)) == 1
+    assert mod.count_new(mod.State(world.store), mem_child.session_env(world.store)) == 1
 
 
 def test_no_retry_marker_and_under_the_threshold_starts_nothing(world, monkeypatch):
@@ -582,12 +582,12 @@ def test_unknown_spend_in_synthesis_prevents_integration(world, monkeypatch):
     monkeypatch.setattr(mod, "topics_due", lambda *a: ["t"])
 
     def synth(*a, rows_out, **k):
-        rows_out.append({"topic": "t", "cost": 0.0, "status": f"failed: {mod.sp.NO_COST}"})
+        rows_out.append({"topic": "t", "cost": 0.0, "status": f"failed: {mod.headless.NO_COST}"})
 
     monkeypatch.setattr(mod.synth_topics, "run", synth)
     mod.cmd_run(world.store, str(world.fake), None, 3)
     s = status(world)
-    assert seen == [] and s["state"] == "failed" and mod.sp.NO_COST in s["reason"]
+    assert seen == [] and s["state"] == "failed" and mod.headless.NO_COST in s["reason"]
     assert s["retry"] == ["integrate"]  # not started because the run stopped: stays eligible
 
 
@@ -602,7 +602,7 @@ def test_unknown_curator_spend_stops_the_run_before_integration(world, monkeypat
     monkeypatch.setattr(mod.sp, "run_session", unknown)
     mod.cmd_run(world.store, str(world.fake), None, 3)
     s = status(world)
-    assert seen == [] and s["state"] == "failed" and mod.sp.NO_COST in s["reason"]
+    assert seen == [] and s["state"] == "failed" and mod.headless.NO_COST in s["reason"]
     assert s["retry"] == ["integrate"]
 
 
@@ -820,4 +820,4 @@ def test_a_split_abstention_clears_the_retry_without_a_failure(world, monkeypatc
 
 
 def mod_no_cost():
-    return sp.NO_COST
+    return headless.NO_COST

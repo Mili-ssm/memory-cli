@@ -1,6 +1,6 @@
 """One Codex session of a background pass, in the shape the builders already read (ADR 0037).
 
-`ask` runs a `headless.Session` through `codex exec` and returns a dict with the keys of `synthesize.pipeline.parse`
+`ask` runs a `headless.Session` through `codex exec` and returns a dict with the keys of `headless.parse`
 that the builders use (`has_result`, `error`, `answer`, `cost`), plus `tokens` and `raw`. The token cap is the budget
 of a Codex pass (Codex reports tokens, not money); `refusal` is the message of a pass that stays on Claude.
 """

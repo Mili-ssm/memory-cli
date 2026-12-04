@@ -15,6 +15,7 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     store_with_part,
     world,
 )
+from memory_cli.core import mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
 from support.paths import ENGINE
@@ -34,18 +35,18 @@ def _is_apply(args: tuple) -> bool:
 
 
 def _die_before_apply(monkeypatch) -> None:
-    real = entry.sp.mem
+    real = entry.mem_child.mem
 
     def wrapper(store, env, *args, **kw):
         if _is_apply(args):
             raise Died
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(entry.sp, "mem", wrapper)
+    monkeypatch.setattr(mem_child, "mem", wrapper)
 
 
 def _die_after_apply(monkeypatch) -> None:
-    real = entry.sp.mem
+    real = entry.mem_child.mem
 
     def wrapper(store, env, *args, **kw):
         found = real(store, env, *args, **kw)
@@ -53,7 +54,7 @@ def _die_after_apply(monkeypatch) -> None:
             raise Died
         return found
 
-    monkeypatch.setattr(entry.sp, "mem", wrapper)
+    monkeypatch.setattr(mem_child, "mem", wrapper)
 
 
 def _first_run_dies(world: World, monkeypatch, die) -> None:
@@ -114,7 +115,7 @@ def test_pending_journal_is_recovered_before_candidates(world, monkeypatch):
     before = snapshot(world.store.root, LOGS)
     row = world.row("n-new")
     world.answers(row, row)
-    real_replace = entry.sp.mem
+    real_replace = entry.mem_child.mem
 
     def crashing(store, env, *args, **kw):
         if _is_apply(args):
@@ -139,7 +140,7 @@ def test_pending_journal_is_recovered_before_candidates(world, monkeypatch):
         return real_replace(store, env, *args, **kw)
 
     with monkeypatch.context() as scoped:
-        scoped.setattr(entry.sp, "mem", crashing)
+        scoped.setattr(mem_child, "mem", crashing)
         with pytest.raises(Died):
             world.run()
     assert (world.store.root / ".integrate-recovery" / "journal.json").exists()
@@ -159,7 +160,7 @@ def test_failed_recovery_is_a_failure_and_asks_for_no_candidates(world, monkeypa
     journal.mkdir(exist_ok=True)
     (journal / "journal.json").write_text("{}", encoding="utf-8")
     seen: list[tuple] = []
-    real = entry.sp.mem
+    real = entry.mem_child.mem
     count = len(world.sessions)
 
     def wrapper(store, env, *args, **kw):
@@ -168,7 +169,7 @@ def test_failed_recovery_is_a_failure_and_asks_for_no_candidates(world, monkeypa
             return subprocess.CompletedProcess(args, 2, "", "cannot recover")
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(entry.sp, "mem", wrapper)
+    monkeypatch.setattr(mem_child, "mem", wrapper)
     world.answers("none")
     code, out = world.run()
     assert code == 0 and "failed: " in out and "recover" in out
@@ -188,7 +189,7 @@ def test_malformed_intent_is_a_visible_failure_and_kept(world):
 
 
 def test_intent_is_written_private_and_removed_after_a_normal_apply(world, monkeypatch):
-    real = entry.sp.mem
+    real = entry.mem_child.mem
     seen: dict = {}
 
     def wrapper(store, env, *args, **kw):
@@ -197,7 +198,7 @@ def test_intent_is_written_private_and_removed_after_a_normal_apply(world, monke
             seen["argv"] = args
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(entry.sp, "mem", wrapper)
+    monkeypatch.setattr(mem_child, "mem", wrapper)
     row = world.row("n-new")
     world.answers(row, row)
     world.run()
@@ -210,7 +211,7 @@ def test_intent_is_written_private_and_removed_after_a_normal_apply(world, monke
 def _failing_apply(world: World, monkeypatch, *, recover_ok: bool) -> list[tuple]:
     """Every apply exits 1 after leaving a pending journal; `--recover` exits 0 (journal removed) or 2."""
     seen: list[tuple] = []
-    real = entry.sp.mem
+    real = entry.mem_child.mem
     journal = world.store.root / ".integrate-recovery"
 
     def wrapper(store, env, *args, **kw):
@@ -226,7 +227,7 @@ def _failing_apply(world: World, monkeypatch, *, recover_ok: bool) -> list[tuple
             return subprocess.CompletedProcess(args, 0, "", "")
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(entry.sp, "mem", wrapper)
+    monkeypatch.setattr(mem_child, "mem", wrapper)
     return seen
 
 
@@ -270,7 +271,7 @@ def test_pending_journal_without_intent_is_recovered_before_candidates(world, mo
     journal.mkdir(exist_ok=True)
     (journal / "journal.json").write_text("{}", encoding="utf-8")
     seen: list[tuple] = []
-    real = entry.sp.mem
+    real = entry.mem_child.mem
 
     def wrapper(store, env, *args, **kw):
         seen.append(args[:3])
@@ -278,7 +279,7 @@ def test_pending_journal_without_intent_is_recovered_before_candidates(world, mo
             return subprocess.CompletedProcess(args, 0, "", "")
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(entry.sp, "mem", wrapper)
+    monkeypatch.setattr(mem_child, "mem", wrapper)
     world.answers("none")
     world.run()
     recover = ("synthesis", "integrate", "--recover")

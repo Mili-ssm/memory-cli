@@ -21,7 +21,6 @@ from memory_cli.corroborate import decide as corroborate_decide
 from memory_cli.corroborate import job as corroborate_job
 from memory_cli.corroborate import state as corroborate_state
 from memory_cli.memories import records
-from memory_cli.synthesize import pipeline as sp
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -242,7 +241,7 @@ def run_session(cmd: list[str], work: Path) -> dict:
     raw = headless.run_raw(
         cmd, cwd=work, env=headless.session_env(), timeout=SESSION_TIMEOUT, errors="replace"
     ).stdout
-    return sp.parse(raw)
+    return headless.parse(raw)
 
 
 CODEX_IO_ADDENDUM = (
@@ -252,7 +251,7 @@ CODEX_IO_ADDENDUM = (
 
 
 def run_on(spend: Spend, work: Path, spec: headless.Session, out: Path | None = None) -> dict:
-    """One session on the run's runner; the `sp.parse` dict, with `tokens` from Codex. Codex writes its output file
+    """One session on the run's runner; the `headless.parse` dict, with `tokens` from Codex. Codex writes its output file
     `out` in `work`, which is its whole sandbox; a Codex session that leaves no `out` has failed."""
     if spend.runner == "codex":
         spec = replace(spec, prompt=f"{spec.prompt}\n\n{CODEX_IO_ADDENDUM}")

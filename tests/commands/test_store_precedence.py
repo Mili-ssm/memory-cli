@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 from memory_cli import mem
 from memory_cli.commands import common
+from memory_cli.core import mem_child
 from memory_cli.memories import records
 from memory_cli.research import pipeline as research_pipeline
-from memory_cli.synthesize import run as sr
 
 GLOBAL = records.GLOBAL_DIR
 SHARE = "share/agent-memory/store"  # XDG_DATA_HOME=share
@@ -38,7 +38,7 @@ class Case:
     )
     global_root: str | None = None  # records.global_memories_root
     research: str | None = None  # research_pipeline.default_store
-    synth: str | None = None  # synthesize.run.default_store
+    synth: str | None = None  # mem_child.default_store
 
 
 STD = {"HOME": "{p}/home", "XDG_DATA_HOME": "{p}/share", "XDG_CONFIG_HOME": "{p}/cfg"}
@@ -340,7 +340,7 @@ def test_research_pipeline_default_store(world):
 @with_cases
 def test_mem_synthesize_default_store(world):
     case, _, at = world
-    assert sr.default_store() == at(case.synth)
+    assert mem_child.default_store() == at(case.synth)
 
 
 DEFAULT_PATHS: dict[str, tuple[dict[str, str], str | None]] = {

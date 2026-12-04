@@ -233,8 +233,6 @@ def test_memory_and_note_modules_never_import_synthesize():
 FROZEN_EDGES = {
     ("corroborate", "capture"),
     ("corroborate", "digest"),
-    ("corroborate", "synthesize"),
-    ("research", "synthesize"),
 }
 PLANNED_PACKAGES = {
     "corroborate", "research", "capture", "settle", "digest", "session", "core", "memories", "syntheses", "notes", "synthesize", "entry", "commands", "integrate",

@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from memory_cli.core import codex_pass, resources
+from memory_cli.core import codex_pass, mem_child, resources
 from memory_cli.core import runner as runners
 from memory_cli.synthesize import backfill, run, topics
 from memory_cli.synthesize import pipeline as sp
@@ -29,8 +29,8 @@ def _check_parsers() -> None:
         answer
     )
     assert (
-        "/plugins/cache/" not in run.session_env(Path("/x"))["PATH"]
-        and run.session_env(Path("/x"))["MEM_STORE"] == "/x"
+        "/plugins/cache/" not in mem_child.session_env(Path("/x"))["PATH"]
+        and mem_child.session_env(Path("/x"))["MEM_STORE"] == "/x"
     )
     rows = [
         {
@@ -50,7 +50,7 @@ def _check_parsers() -> None:
 def _init_store(store: Path, env: dict) -> None:
     assert (
         subprocess.run(
-            [*sp.MEM, "init", str(store)],
+            [*mem_child.MEM, "init", str(store)],
             env=resources.child_env(env),
             capture_output=True,
             check=False,
@@ -59,7 +59,7 @@ def _init_store(store: Path, env: dict) -> None:
     )
     assert (
         subprocess.run(
-            [*sp.MEM, "history", "init"],
+            [*mem_child.MEM, "history", "init"],
             env=resources.child_env({**env, "MEM_STORE": str(store)}),
             cwd=store,
             capture_output=True,
@@ -140,7 +140,7 @@ def _check_guard(store: Path, env: dict) -> None:
     """The out-of-scope guard: a fake fixer edits two parts, the report lists one; the other is put back."""
     os.environ["MEM_STORE"] = str(store)
     assert (
-        sp.mem(
+        mem_child.mem(
             store,
             env,
             "synthesis",
@@ -158,7 +158,7 @@ def _check_guard(store: Path, env: dict) -> None:
         == 0
     )
     for heading in ("Alpha", "Beta"):
-        added = sp.mem(
+        added = mem_child.mem(
             store,
             env,
             "synthesis",
@@ -185,10 +185,10 @@ def _check_guard(store: Path, env: dict) -> None:
         now["beta"].strip() == sp.split_parts(before)["beta"].strip()
         and "Alpha fixed." in now["alpha"]
     ), now
-    checked = sp.mem(store, env, "check")
+    checked = mem_child.mem(store, env, "check")
     assert "demo.md" not in checked.stdout, checked.stdout  # keep.md above is not a note
     assert (
-        sp.mem(store, env, "restore", "s:demo").returncode == 0
+        mem_child.mem(store, env, "restore", "s:demo").returncode == 0
     )  # the revert is one undoable step
     assert sp.guard_parts(store, env, "demo", before, before, allowed=[])[0] == []
     os.environ.pop("MEM_STORE", None)
@@ -216,7 +216,7 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
         check=False,
     ).stdout
     assert "knowledge/notes/touched.md" in shown.splitlines(), shown  # not held back
-    checked = sp.mem(store, env, "check")
+    checked = mem_child.mem(store, env, "check")
     report = checked.stdout + checked.stderr
     # keep.md is a fixture finding: seeing it proves `mem check` ran; only the fake's note must be clean
     assert "knowledge/keep.md" in report and "notes/touched.md" not in report, report
@@ -300,7 +300,7 @@ def main(description: str, argv: list[str] | None = None) -> int:
         return self_check()
     if (refused := codex_pass.refuse_codex("mem-synthesize", args.runner)) is not None:
         return refused
-    store = args.store.expanduser().resolve() if args.store else run.default_store()
+    store = args.store.expanduser().resolve() if args.store else mem_child.default_store()
     if store is None or not (store / "mem-store.yaml").is_file():
         print(f"mem-synthesize: no writable store at {store}", file=sys.stderr)
         return 2

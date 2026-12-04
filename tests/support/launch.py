@@ -1,5 +1,5 @@
 """In-process stand-ins for the engine processes: `run_entry(main, argv)` for an entry, and the `bin/mem` calls of
-`synthesize.pipeline.mem` as `mem.main(argv)`."""
+`core.mem_child.mem` as `mem.main(argv)`."""
 
 import contextlib
 import io
@@ -92,7 +92,7 @@ def inprocess_run(
 def inprocess_mem(
     store: Path, env: dict, *args: str, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """`inprocess_run` as `synthesize.pipeline.mem` calls it: `store` is the working folder and `MEM_STORE`."""
+    """`inprocess_run` as `core.mem_child.mem` calls it: `store` is the working folder and `MEM_STORE`."""
     return inprocess_run(list(args), {**env, "MEM_STORE": str(store)}, store, stdin)
 
 

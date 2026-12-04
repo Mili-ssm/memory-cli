@@ -5,11 +5,17 @@ Standard library only; it imports no plugin module."""
 from __future__ import annotations
 
 import codecs
+import json
+import math
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 SESSION_VARS = (
     "CLAUDE_ENV_FILE",
@@ -128,3 +134,102 @@ def session_env() -> dict[str, str]:
         p for p in env.get("PATH", "").split(os.pathsep) if p and not has_mem(p)
     )
     return env
+
+
+DENIED = re.compile(
+    r"requested permissions|haven't granted|permission.{0,40}denied|denied.{0,40}permission",
+    re.IGNORECASE,
+)
+WRITE_COMMAND = re.compile(r"\s*mem synthesis (new|add|edit|append)\b")
+NO_COST = "a session ended without a cost report"
+
+
+def _events(stdout: str) -> Iterator[Any]:
+    """The JSON value of each line of a stream-json session; a line that is not JSON is skipped."""
+    for line in stdout.splitlines():
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
+def _content(event: Any) -> Any:
+    message = event.get("message")
+    return message.get("content") if isinstance(message, dict) else None
+
+
+def _tool_uses(content: list) -> dict[str, tuple[str, str]]:
+    """Tool call id -> (tool name, its `command` input) of the assistant message's tool_use parts."""
+    return {
+        part["id"]: (part["name"], (part.get("input") or {}).get("command", ""))
+        for part in content
+        if part.get("type") == "tool_use"
+    }
+
+
+def _result_text(body: Any) -> str:
+    return body if isinstance(body, str) else " ".join(b.get("text", "") for b in body or [])
+
+
+def _is_write(name: str, command: str) -> bool:
+    return name == "Write" or (name == "Bash" and bool(WRITE_COMMAND.match(command)))
+
+
+def _tally_result(out: dict, uses: dict[str, tuple[str, str]], part: dict) -> None:
+    """Count one tool_result: an error, a denial, a write with its exit status."""
+    name, command = uses.get(part.get("tool_use_id", ""), ("", ""))
+    text = _result_text(part.get("content"))
+    failed = bool(part.get("is_error"))
+    if failed:
+        out["tool_errors"] += 1
+        out["denied"] += bool(DENIED.search(text))
+    if _is_write(name, command):
+        out["writes"] += 1
+        out["write_errors"] += failed
+
+
+def _tally_results(out: dict, uses: dict[str, tuple[str, str]], content: list) -> None:
+    for part in content:
+        if part.get("type") == "tool_result":
+            _tally_result(out, uses, part)
+
+
+def _tally_final(out: dict, event: Any) -> None:
+    out["has_result"] = True
+    out["answer"] = event.get("result") or ""
+    out["model_usage"] = event.get("modelUsage") or {}
+    value = event.get("total_cost_usd")
+    try:
+        cost = float(value) if not isinstance(value, bool) else float("nan")
+    except (TypeError, ValueError, OverflowError):
+        cost = float("nan")
+    out["cost_known"] = math.isfinite(cost) and cost >= 0
+    out["cost"] = cost if out["cost_known"] else 0.0
+    out["error"] = bool(event.get("is_error"))
+
+
+def parse(stdout: str) -> dict:
+    """Facts of one stream-json session: writes with their exit status, denials, cost per model, result."""
+    out: dict[str, Any] = {
+        "writes": 0,
+        "write_errors": 0,
+        "denied": 0,
+        "tool_errors": 0,
+        "model_usage": {},
+        "cost": 0.0,
+        "cost_known": False,
+        "error": True,
+        "answer": "",
+        "has_result": False,
+    }
+    uses: dict[str, tuple[str, str]] = {}
+    for event in _events(stdout):
+        kind = event.get("type")
+        content = _content(event)
+        if kind == "assistant" and isinstance(content, list):
+            uses.update(_tool_uses(content))
+        elif kind == "user" and isinstance(content, list):
+            _tally_results(out, uses, content)
+        elif kind == "result":
+            _tally_final(out, event)
+    return out

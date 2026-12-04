@@ -167,11 +167,11 @@ def test_a_child_entry_point_uses_the_installed_package_not_a_mem_on_path(venv, 
     fake.write_text(f"#!/bin/sh\nexit {EXIT_FAKE_MEM}\n")
     fake.chmod(0o755)
     env = {**clean, "PATH": f"{shim}{os.pathsep}{clean['PATH']}"}
-    (tmp_path / "child-store").mkdir()  # `sp.mem` runs in the store folder
+    (tmp_path / "child-store").mkdir()  # `mem_child.mem` runs in the store folder
     code = (
-        "import os\nfrom pathlib import Path\nfrom memory_cli.synthesize import pipeline as sp\n"
+        "import os\nfrom pathlib import Path\nfrom memory_cli.core import mem_child\n"
         "store = Path(os.environ['STORE'])\n"
-        "print(sp.mem(store, dict(os.environ), 'init', str(store)).returncode)\n"
+        "print(mem_child.mem(store, dict(os.environ), 'init', str(store)).returncode)\n"
     )
     done = _run(
         [str(_python(venv)), "-c", code],

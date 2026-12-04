@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 from memory_cli import mem
+from memory_cli.core import mem_child
 from memory_cli.synthesize import backfill as sb
-from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import references as bf
 from memory_cli.synthesize import run as sr
 from memory_cli.synthesize import topics
@@ -29,12 +29,12 @@ def text_file(tmp_path, text, name="body.md"):
 
 @pytest.fixture
 def store(hub_root, tmp_path, monkeypatch):
-    """The fixture store with a synthesis `attention` (parts Alpha, Beta, Gamma), and `sp.mem` run in process."""
+    """The fixture store with a synthesis `attention` (parts Alpha, Beta, Gamma), and `mem_child.mem` run in process."""
 
     def fake_mem(root, env, *args, stdin=None):
         return run_entry(mem.main, ["--root", str(root), *args], stdin=stdin)
 
-    monkeypatch.setattr(sp, "mem", fake_mem)
+    monkeypatch.setattr(mem_child, "mem", fake_mem)
     assert (
         fake_mem(
             hub_root,

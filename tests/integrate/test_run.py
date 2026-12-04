@@ -16,10 +16,9 @@ from integrate_world import (  # ruff: ignore[unused-import]  (a fixture)
     world,
 )
 from memory_cli import mem
-from memory_cli.core import auto_state, jobs
+from memory_cli.core import auto_state, jobs, mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
-from memory_cli.synthesize import run as synth_run
 
 pytestmark = pytest.mark.slow
 
@@ -182,7 +181,7 @@ def test_note_on_two_syntheses_applied_once(world):
 
 
 def test_busy_lock_starts_nothing(world):
-    fd = jobs.take_run_lock(auto_state.auto_dir(synth_run.state_dir(), world.store.root))
+    fd = jobs.take_run_lock(auto_state.auto_dir(jobs.state_dir(), world.store.root))
     assert fd is not None
     try:
         code, out = world.run()
@@ -262,14 +261,14 @@ def test_each_session_gets_the_budget_left(world):
 
 
 def _failing_apply(monkeypatch) -> None:
-    real = entry.sp.mem
+    real = entry.mem_child.mem
 
     def mem_wrapper(store, env, *args, **kw):
         if args[:2] == ("synthesis", "integrate") and args[2] != "--candidates":
             return subprocess.CompletedProcess(args, 2, "", "boom")
         return real(store, env, *args, **kw)
 
-    monkeypatch.setattr(entry.sp, "mem", mem_wrapper)
+    monkeypatch.setattr(mem_child, "mem", mem_wrapper)
 
 
 def test_failed_apply_marks_no_note_done(world, monkeypatch):
@@ -310,7 +309,7 @@ def test_unexpected_exception_ends_with_failure_line_and_after_commit(world, mon
 
 
 def test_failing_before_commit_still_commits_after_and_releases_lock(world, monkeypatch):
-    real = entry.synth_run.history_commit
+    real = mem_child.history_commit
     messages: list[str] = []
 
     def commit(store, env, message, log):
@@ -319,11 +318,11 @@ def test_failing_before_commit_still_commits_after_and_releases_lock(world, monk
             raise OSError("no git")
         real(store, env, message, log)
 
-    monkeypatch.setattr(entry.synth_run, "history_commit", commit)
+    monkeypatch.setattr(mem_child, "history_commit", commit)
     code, out = world.run()
     assert code == 0 and "failed: OSError: no git" in out
     assert messages == ["mem-integrate: before", "mem-integrate: after"]
-    lock = auto_state.auto_dir(synth_run.state_dir(), world.store.root)
+    lock = auto_state.auto_dir(jobs.state_dir(), world.store.root)
     assert not jobs.lock_held(lock)
 
 

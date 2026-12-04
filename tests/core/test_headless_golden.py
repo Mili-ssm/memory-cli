@@ -10,12 +10,11 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
-from memory_cli.core import headless
+from memory_cli.core import headless, mem_child
 from memory_cli.corroborate import run as corroborate_run
 from memory_cli.research import pipeline as research_pipeline
 from memory_cli.synthesize import pipeline as synth_pipeline
 from memory_cli.synthesize import references as backfill
-from memory_cli.synthesize import run as sr
 
 BUDGET = 0.25
 PROMPT = "the prompt"
@@ -78,7 +77,7 @@ def mem_settle() -> ModuleType:
 
 @pytest.fixture(scope="module")
 def mem_synthesize() -> ModuleType:
-    return sr
+    return mem_child
 
 
 class Recorder:
