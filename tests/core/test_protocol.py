@@ -35,8 +35,7 @@ def test_protocol_prints_one_json_line_without_a_store(monkeypatch, capsys):
 
 
 def test_protocol_lists_the_registered_hook_events(monkeypatch, capsys):
-    monkeypatch.setitem(registry.HANDLERS, "zeta", lambda _hook: 0)
-    monkeypatch.setitem(registry.HANDLERS, "alpha", lambda _hook: 0)
+    monkeypatch.setattr(registry, "HANDLERS", {"zeta": lambda _hook: 0, "alpha": lambda _hook: 0})
     assert mem.main(["protocol"]) == 0
     assert json.loads(capsys.readouterr().out)["hook_events"] == ["alpha", "zeta"]
 
@@ -174,3 +173,10 @@ def test_the_valid_path_does_not_import_importlib_metadata():
     code = "import sys; from memory_cli.core import protocol; protocol.require(); assert 'importlib.metadata' not in sys.modules"
     done = _process([sys.executable, "-c", code], MEM_REQUIRE_PROTOCOL="1")
     assert done.returncode == 0, done.stderr
+
+
+def test_protocol_lists_the_text_hooks(capsys):
+    assert mem.main(["protocol"]) == 0
+    assert {"offload-policy", "subagent-start"} <= set(
+        json.loads(capsys.readouterr().out)["hook_events"]
+    )

@@ -36,6 +36,20 @@ def _host(argv: Sequence[str]) -> str | None:
     return "codex" if os.environ.get(HOST_ENV) == "codex" else "claude"
 
 
+def _emit(text: str) -> None:
+    """Write `text` as UTF-8 bytes with no newline translation (a Windows console encoding or text mode would change
+    the bytes the bash hooks print); `surrogateescape` returns bytes a handler read undecodable unchanged. A stream
+    without a byte buffer (a test double) gets the text."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return
+    sys.stdout.flush()
+    buffer.write(text.encode("utf-8", errors="surrogateescape"))
+    buffer.flush()
+
+
 def _hook(
     event: str, host: str, handler: registry.Handler, stdin_fd: int | None, deadline: float | None
 ) -> int:
@@ -44,16 +58,24 @@ def _hook(
     try:
         payload = hook_input.parse_payload(raw)
     except ValueError:
-        return _fail(f"{event}: standard input is not JSON")
+        if event not in registry.RAW_INPUT:
+            return _fail(f"{event}: standard input is not JSON")
+        payload = None
     printed = (
         io.StringIO()
     )  # written only when the handler succeeds: no partial output after a failure
     with contextlib.redirect_stdout(printed):
-        code = handler(hook_input.HookInput(host, payload, raw, hook_input.project_folder(payload)))
+        hook = hook_input.HookInput(
+            host,
+            payload,
+            raw,
+            hook_input.project_folder(payload),
+            hook_input.plugin_root(os.environ),
+        )
+        code = handler(hook)
     if code:
         return _fail(f"{event}: handler exited {code}")
-    sys.stdout.write(printed.getvalue())
-    sys.stdout.flush()
+    _emit(printed.getvalue())
     return 0
 
 

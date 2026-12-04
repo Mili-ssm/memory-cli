@@ -2,9 +2,11 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 from memory_cli.hooks import dispatch, registry
+from memory_cli.hooks import input as hook_input
 from memory_cli.hooks.input import HookInput
 
 
@@ -179,3 +181,13 @@ def test_an_unexpected_read_error_is_no_input(seen, monkeypatch, capsys):
     assert dispatch.run(["probe"], stdin_fd=0, deadline=2) == 0
     out = capsys.readouterr()
     assert seen[0].payload is None and "Traceback" not in out.err
+
+
+def test_plugin_root_precedence():
+    env = {"MEM_PLUGIN_ROOT": "a", "CLAUDE_PLUGIN_ROOT": "b", "PLUGIN_ROOT": "c"}
+    assert hook_input.plugin_root(env) == Path("a")
+    del env["MEM_PLUGIN_ROOT"]
+    assert hook_input.plugin_root(env) == Path("b")
+    del env["CLAUDE_PLUGIN_ROOT"]
+    assert hook_input.plugin_root(env) == Path("c")
+    assert hook_input.plugin_root({"MEM_PLUGIN_ROOT": ""}) is None

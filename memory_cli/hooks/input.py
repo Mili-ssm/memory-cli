@@ -8,7 +8,10 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 STDIN_DEADLINE = 2.0  # seconds; a host that leaves stdin open must not hang the session
 _CHUNK = 65536
@@ -20,6 +23,9 @@ class HookInput:
     payload: dict[str, Any] | None  # the stdin JSON object, None when absent or not an object
     raw: str
     project: Path
+    plugin_root: Path | None = (
+        None  # the plugin folder (`MEM_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`); None when unset
+    )
 
 
 def _drain(fd: int, chunks: list[bytes]) -> None:
@@ -61,3 +67,14 @@ def project_folder(payload: dict[str, Any] | None) -> Path:
     if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
         return Path(cwd)
     return Path.cwd()
+
+
+PLUGIN_ROOT_VARIABLES = ("MEM_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT")
+
+
+def plugin_root(env: Mapping[str, str]) -> Path | None:
+    """The plugin folder from the first non-empty variable of `PLUGIN_ROOT_VARIABLES` (the launcher, Claude, Codex)."""
+    for name in PLUGIN_ROOT_VARIABLES:
+        if value := env.get(name):
+            return Path(value)
+    return None
