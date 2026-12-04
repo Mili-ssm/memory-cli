@@ -21,6 +21,21 @@ from memory_cli.core import auto_state, frontmatter, jobs, resources
 from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import compact_log
 from memory_cli.session import notices as session_notices
+from memory_cli.session.index_rules import (
+    INDEX_HEAD as _INDEX_HEAD,
+)
+from memory_cli.session.index_rules import (
+    INDEX_RULES as _INDEX_RULES,
+)
+from memory_cli.session.index_rules import (
+    INDEX_RULES_CODEX as _INDEX_RULES_CODEX,
+)
+from memory_cli.session.index_rules import (
+    STATUS_LINE as _STATUS_LINE,
+)
+from memory_cli.session.index_rules import (
+    STATUS_LINE_CODEX as _STATUS_LINE_CODEX,
+)
 from memory_cli.settle import state as settle_state
 
 if TYPE_CHECKING:
@@ -30,31 +45,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-_INDEX_HEAD = "memory: the mem command searches notes and memories (skill: memory)."
-_INDEX_RULES = (
-    _INDEX_HEAD + "\n"
-    '- Before you act on this project, change something or research a topic: mem search "<topic in English>". '
-    "It returns decisions, constraints and pitfalls recorded earlier that the files do not show.\n"
-    "- To remember: preferences and personal matters -> auto memory; what a later session would need (a decision, "
-    "constraint, pitfall or finding) -> mem remember, in English, with --global if it holds in any project and names "
-    "no business; the project's current situation -> both."
-)
-# Codex has no auto memory (a Claude Code feature) and no memory:* subagents: its variants of the lines above.
-_INDEX_RULES_CODEX = _INDEX_RULES.replace(
-    "preferences and personal matters -> auto memory; what", "what"
-).replace(
-    "; the project's current situation -> both.",
-    "; the project's current situation -> mem remember too.",
-)
-# Only a project with a live state memory has written state for the status checker to read (ADR 0030).
-_STATUS_LINE = (
-    "- Resuming earlier work, or asked where things stand: dispatch memory:memory-status-checker "
-    "before reading plans or the backlog yourself."
-)
-_STATUS_LINE_CODEX = (
-    "- Resuming earlier work, or asked where things stand: read the project's state memories with "
-    "`mem memories --kind state` before reading plans or the backlog yourself."
-)
 _INDEX_LIMIT = 1500
 _CLAIM_LIMIT = 100
 
@@ -560,11 +550,11 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
     )
 
 
-def cmd_session_index(args: argparse.Namespace) -> int:
-    """Never fails: the rules matter most when nothing is configured yet. Writes only the hook log and the plugin-root record, with --hook,
-    the day's due-note count (session_notices.DUE_CACHE_NAME) and the project's entry in the registry."""
+def session_start(args: argparse.Namespace, data: dict[str, Any]) -> str:
+    """The text that opens a session, for `mem session-index` and `mem hook session-index`: never fails (the rules
+    matter most when nothing is configured yet). `args` carries `root`, `list` and `hook`; `data` is the hook's JSON.
+    With `args.hook` it also writes the hook log and the plugin-root record."""
     started = time.monotonic()
-    data = _hook_input() if args.hook else {}
     stats: dict[str, int] = {}
     error: str | None = None
     try:
@@ -580,7 +570,6 @@ def cmd_session_index(args: argparse.Namespace) -> int:
         mem = shlex.quote(resources.shell_mem())
         text += f"\nmemory: mem is not installed as a command; run it as {mem}"
         text += ", or install the CLI once: uv tool install memory-cli"
-    print(text)
     if args.hook:
         source = data.get("source")
         common._log_hook({
@@ -594,6 +583,13 @@ def cmd_session_index(args: argparse.Namespace) -> int:
             "rules_chars": stats.get("rules_chars", 0),
             **({"error": error} if error else {}),
         })
+    return text
+
+
+def cmd_session_index(args: argparse.Namespace) -> int:
+    """Never fails: the rules matter most when nothing is configured yet. Writes only the hook log and the plugin-root record, with --hook,
+    the day's due-note count (session_notices.DUE_CACHE_NAME) and the project's entry in the registry."""
+    print(session_start(args, _hook_input() if args.hook else {}))
     return 0
 
 

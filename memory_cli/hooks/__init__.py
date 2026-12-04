@@ -8,8 +8,10 @@
 `offload_policy`: the session-start hook that prints the plugin's offload table
 `subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
 `post_compact`: the post-compact hook, the handoff check of a compaction summary, bounded to 4 s
+`session_index`: the session-start hook that prints the CLI status line and the session text, bounded to 4 s; starts the capture sweep
+`find_claude`: the path of the `claude` binary that runs the session
 `dispatch`: runs one event; it never breaks the host session (exit 0 and one stderr line on any failure)
 
 Light on purpose: `mem hook` must start without the heavy command modules (`memory_cli.launcher` routes it before `mem` loads).
-Imports stdlib, `core` and `session` (the compaction check) only.
+Imports stdlib, `core` and `session` at the top; `session_index` loads `commands` on its worker thread.
 """
