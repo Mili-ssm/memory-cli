@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
-from memory_cli.core import auto_state, jobs, resources
+from memory_cli.core import auto_state, frontmatter, jobs, resources
 from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import handoff
 from memory_cli.session import notices as session_notices
@@ -74,8 +74,8 @@ def _is_superseded_file(path: Path) -> bool:
             head = f.read(16384)
     except OSError:
         return False
-    m = re.match(r"---\r?\n(.*?)\r?\n---", head, re.DOTALL)
-    return m is not None and _SUPERSEDED_LINE.search(m.group(1)) is not None
+    parts = frontmatter.split(head, open_end=True)
+    return parts is not None and _SUPERSEDED_LINE.search(parts.head) is not None
 
 
 def _count_notes(store: Path) -> int:

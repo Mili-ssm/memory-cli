@@ -1,13 +1,15 @@
-"""The seven readers of a note's frontmatter block, run on the same inputs.
+"""The seven readers of a note's frontmatter block, run on the same inputs (one grammar, `core.frontmatter`).
 
-Each cell is what the reader returns for the input ("refused" when it raises or finds no block). Nine inputs
-cross the line endings, a BOM, the closing fence and the body; the table is the contract the readers share.
+Each reader accepts LF or CRLF endings, a BOM, trailing spaces after the closing fence and a closing fence with
+no newline after it. A writer that edits one field keeps the BOM, the line endings and the closing fence.
 """
 
 import pathlib
+from typing import NamedTuple
 
 import pytest
 from memory_cli.commands import common, edit, hooks
+from memory_cli.core import frontmatter
 from memory_cli.memories import parse
 from memory_cli.notes import note
 from memory_cli.syntheses import document
@@ -16,28 +18,37 @@ from memory_cli.synthesize import run as synthesize_run
 HEAD = 'part_of: "x"\nsuperseded_by: y'
 META = {"part_of": "x", "superseded_by": "y"}
 REFUSED = "refused"
+BOM = "﻿"
 
 
-def _make(bom: str, eol: str, close: str, body: str) -> str:
-    return bom + "---" + eol + HEAD.replace("\n", eol) + eol + close + body
+class Case(NamedTuple):
+    bom: str
+    eol: str
+    close: str
+    body: str
+
+    def text(self, head: str = HEAD) -> str:
+        return f"{self.bom}---{self.eol}{head.replace(chr(10), self.eol)}{self.eol}{self.close}{self.body}"
 
 
+VALID = {
+    "lf": Case("", "\n", "---\n", "body\n"),
+    "crlf": Case("", "\r\n", "---\r\n", "body\r\n"),
+    "bom_lf": Case(BOM, "\n", "---\n", "body\n"),
+    "bom_crlf": Case(BOM, "\r\n", "---\r\n", "body\r\n"),
+    "no_trailing_newline": Case("", "\n", "---", ""),
+    "fence_spaces": Case("", "\n", "---  \n", "body\n"),
+    "fence_in_body": Case("", "\n", "---\n", "body\n---\nmore\n"),
+}
 INPUTS = {
-    "lf": _make("", "\n", "---\n", "body\n"),
-    "crlf": _make("", "\r\n", "---\r\n", "body\r\n"),
-    "bom_lf": _make("﻿", "\n", "---\n", "body\n"),
-    "bom_crlf": _make("﻿", "\r\n", "---\r\n", "body\r\n"),
-    "no_trailing_newline": _make("", "\n", "---", ""),
-    "fence_spaces": _make("", "\n", "---  \n", "body\n"),
+    **{name: case.text() for name, case in VALID.items()},
     "empty_block": "---\n---\nbody\n",
     "no_frontmatter": "body\n",
-    "fence_in_body": _make("", "\n", "---\n", "body\n---\nmore\n"),
 }
 
 
 def _note(text: str):
-    meta, body, line = note.split_frontmatter(text)
-    return meta, body, line
+    return note.split_frontmatter(text)
 
 
 def _memory(text: str):
@@ -45,8 +56,7 @@ def _memory(text: str):
 
 
 def _synthesis(text: str):
-    m = document._FRONTMATTER.match(text)
-    return (m.group(1), text[m.end() :]) if m else None
+    return document._meta_of(text)
 
 
 def _edit_part_of(text: str):
@@ -72,71 +82,71 @@ def _outcome(reader, text: str, tmp_path: pathlib.Path):
         return REFUSED
 
 
-EDITED = '---\nsuperseded_by: y\npart_of: "P"\npart_of_hash: "H"\n---\n'
-SET = '---\npart_of: "x"\nsuperseded_by: y\nk: 1\n---\n'
+PART_OF_LINES = 'superseded_by: y\npart_of: "P"\npart_of_hash: "H"'
+SET_LINES = HEAD + "\nk: 1"
 
-# reader -> input name -> outcome today; inputs not listed are refused
-TODAY = {
-    _note: {
-        "lf": (META, "body\n", 5),
-        "crlf": (META, "body\n", 5),
-        "bom_lf": (META, "body\n", 5),
-        "bom_crlf": (META, "body\n", 5),
-        "no_trailing_newline": (META, "", 5),
-        "empty_block": (None, "body\n", 3),
-        "fence_in_body": (META, "body\n---\nmore\n", 5),
-    },
-    _memory: {
-        "lf": (META, "body\n"),
-        "crlf": (META, "body\r\n"),
-        "no_trailing_newline": (META, ""),
-        "fence_spaces": (META, "body\n"),
-        "fence_in_body": (META, "body\n---\nmore\n"),
-    },
-    _synthesis: {
-        "lf": (HEAD, "body\n"),
-        "crlf": (HEAD.replace("\n", "\r\n"), "body\r\n"),
-        "bom_lf": None,
-        "bom_crlf": None,
-        "no_trailing_newline": (HEAD, ""),
-        "fence_spaces": (HEAD, "body\n"),
-        "empty_block": None,
-        "no_frontmatter": None,
-        "fence_in_body": (HEAD, "body\n---\nmore\n"),
-    },
-    _edit_part_of: {
-        "lf": EDITED + "body\n",
-        "crlf": EDITED + "body\r\n",  # head rewritten with LF, body keeps CRLF
-        "no_trailing_newline": EDITED,
-        "fence_spaces": EDITED + "body\n",
-        "fence_in_body": EDITED + "body\n---\nmore\n",
-    },
-    _set_field: {
-        "lf": SET + "body\n",
-        "no_trailing_newline": SET,
-        "fence_spaces": SET + "body\n",
-        "fence_in_body": SET + "body\n---\nmore\n",
-    },
-    hooks._is_superseded_file: dict.fromkeys(
-        ("lf", "crlf", "no_trailing_newline", "fence_spaces", "fence_in_body"), True
-    )
-    | dict.fromkeys(("bom_lf", "bom_crlf", "empty_block", "no_frontmatter"), False),
-    synthesize_run.part_of: {"lf": "x", "crlf": "x", "fence_in_body": "x"}
-    | dict.fromkeys((
-        "bom_lf",
-        "bom_crlf",
-        "no_trailing_newline",
-        "fence_spaces",
-        "empty_block",
-        "no_frontmatter",
-    )),
+
+def _note_special(name: str):
+    return (None, "body\n", 3) if name == "empty_block" else REFUSED
+
+
+def _edit_special(lines: str):
+    # an empty block takes the new lines; a text with no block is refused
+    return lambda name: f"---\n{lines}\n---\nbody\n" if name == "empty_block" else REFUSED
+
+
+def _refused(_name: str):
+    return REFUSED
+
+
+# reader -> (outcome for a valid block, outcome for the empty block and the text with no block)
+EXPECTED = {
+    _note: (
+        lambda c: (META, c.body.replace("\r\n", "\n"), 5),
+        _note_special,
+    ),  # `note` reads LF text
+    _memory: (lambda c: (META, c.body), _refused),
+    _synthesis: (lambda _c: META, _refused),
+    _edit_part_of: (
+        lambda c: c.text(PART_OF_LINES),
+        _edit_special('part_of: "P"\npart_of_hash: "H"'),
+    ),
+    _set_field: (lambda c: c.text(SET_LINES), _edit_special("k: 1")),
+    hooks._is_superseded_file: (lambda _c: True, lambda _n: False),
+    synthesize_run.part_of: (lambda _c: "x", lambda _n: None),
 }
-# a reader whose "refused" is a return value, not an exception
-RETURNS_NONE = {_synthesis, synthesize_run.part_of}
 
 
-@pytest.mark.parametrize("reader", TODAY, ids=lambda r: r.__name__)
+def _expected(reader, name: str):
+    valid, special = EXPECTED[reader]
+    return valid(VALID[name]) if name in VALID else special(name)
+
+
+@pytest.mark.parametrize("reader", EXPECTED, ids=lambda r: r.__name__)
 @pytest.mark.parametrize("name", INPUTS)
 def test_reader_outcome_per_input(reader, name, tmp_path):
-    expected = TODAY[reader].get(name, None if reader in RETURNS_NONE else REFUSED)
-    assert _outcome(reader, INPUTS[name], tmp_path) == expected
+    assert _outcome(reader, INPUTS[name], tmp_path) == _expected(reader, name)
+
+
+@pytest.mark.parametrize("name", VALID)
+def test_editing_one_field_keeps_every_other_byte(name):
+    """`_set_field` on a CRLF, BOM or no-newline file changes the one field and nothing else."""
+    case = VALID[name]
+    assert common._set_field(case.text(), "k", 1) == case.text(SET_LINES)
+    assert common._set_field(case.text(), "part_of", None) == case.text("superseded_by: y")
+
+
+def test_hooks_reads_a_closing_fence_cut_off_by_the_size_limit(tmp_path):
+    """The hook reads the first 16 KB, so its closing `---` may be the last characters read."""
+    path = tmp_path / "n.md"
+    path.write_text("---\nsuperseded_by: y\n---junk", encoding="utf-8")
+    assert hooks._is_superseded_file(path) is True
+
+
+@pytest.mark.parametrize("name", VALID)
+def test_join_of_a_split_is_the_same_text(name):
+    text = INPUTS[name]
+    parts = frontmatter.split(text)
+    assert parts is not None
+    assert frontmatter.join(parts.head, parts.body, parts) == text
+    assert text[: parts.end] + parts.body == text

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import yaml
 
-from memory_cli.core import safe_io
+from memory_cli.core import frontmatter, safe_io
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import PROJECT_DIR
 from memory_cli.syntheses import document, edit
@@ -104,9 +104,9 @@ def _check_frontmatter(path: Path) -> None:
         text = document._read(path)
     except (OSError, UnicodeDecodeError) as e:
         raise fail(f"cannot be read ({type(e).__name__})") from None
-    m = document._FRONTMATTER.match(text)
+    parts = frontmatter.split(text)
     try:
-        meta = safe_load(m.group(1)) if m else None
+        meta = safe_load(parts.head) if parts else None
     except yaml.YAMLError:
         meta = None
     if not isinstance(meta, dict) or not isinstance(meta.get("title"), str):
@@ -228,8 +228,8 @@ def _check_paths(tree: Path, paths: Sequence[str]) -> list[str]:
 
 def _frontmatter(name: str, today: datetime.date) -> str:
     meta = {"title": name.capitalize(), "created": today.isoformat(), "updated": today.isoformat()}
-    return (
-        "---\n" + yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, width=10**6) + "---\n"
+    return frontmatter.join(
+        yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, width=10**6), ""
     )
 
 

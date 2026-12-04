@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 import yaml
 
 from memory_cli.commands import common
-from memory_cli.core import safe_io
+from memory_cli.core import frontmatter, safe_io
 from memory_cli.memories import records
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import fields as note_fields
@@ -45,7 +45,7 @@ def _dump_frontmatter(data: dict) -> str:
     dumped = yaml.safe_dump(
         data, sort_keys=False, allow_unicode=True, default_flow_style=None, width=float("inf")
     )
-    return f"---\n{dumped}---\n"
+    return frontmatter.join(dumped, "")
 
 
 def _knowledge_name_problem(stem: str) -> str | None:
@@ -505,12 +505,12 @@ def _unify_keep_text(notes: list[note_files.Note], request: UnifyRequest) -> str
     """The text of the kept note: the new body, the union of the topics, the lowest confidence."""
     keep, others = notes[0], notes[1:]
     keep_text = note_files._read_text(keep.path)
-    m = common._split_frontmatter_block(keep_text)
-    if m is None:
+    parts = frontmatter.split(keep_text)
+    if parts is None:
         raise common.NewNoteError(f"{keep.rel} has no frontmatter")
     union = list(keep.meta.get("topics") or [])
     union += [t for o in others for t in (o.meta.get("topics") or []) if t not in union]
-    new_text = common._set_field(keep_text[: m.end()] + request.body, "topics", union)
+    new_text = common._set_field(keep_text[: parts.end] + request.body, "topics", union)
     if "confidence" in note_fields.SCHEMAS[keep.type]:
         ranks = [
             _CONFIDENCE_ORDER.index(n.meta["confidence"])
@@ -666,20 +666,16 @@ def _log_note(root: Path, path: Path, rel: str, action: str) -> None:
 
 
 def _set_part_of(text: str, part_of: str, digest: str) -> str:
-    m = re.match(r"---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.DOTALL)
-    if m is None:
+    parts = frontmatter.split(text)
+    if parts is None:
         raise ValueError("the note has no frontmatter")
-    kept = [ln for ln in m.group(1).split("\n") if not re.match(r"part_of(_hash)?:", ln)]
-    head = (
-        "---\n"
-        + "\n".join([
-            *kept,
-            f"part_of: {json.dumps(part_of)}",
-            f"part_of_hash: {json.dumps(digest)}",
-        ])
-        + "\n---\n"
-    )
-    return head + text[m.end() :]
+    kept = [ln for ln in parts.head.split("\n") if ln and not re.match(r"part_of(_hash)?:", ln)]
+    head = "\n".join([
+        *kept,
+        f"part_of: {json.dumps(part_of)}",
+        f"part_of_hash: {json.dumps(digest)}",
+    ])
+    return frontmatter.join(head, parts.body, parts)
 
 
 def _attach(args: argparse.Namespace) -> int:

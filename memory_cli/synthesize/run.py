@@ -7,7 +7,7 @@ import re
 import time
 from typing import TYPE_CHECKING
 
-from memory_cli.core import config, jobs
+from memory_cli.core import config, frontmatter, jobs
 from memory_cli.synthesize import pipeline as sp
 
 if TYPE_CHECKING:
@@ -111,8 +111,8 @@ def attach_lines(answer: str) -> list[tuple[str, str]]:
 
 
 def part_of(note: Path) -> str | None:
-    head = re.match(r"---\n(.*?)\n---\n", note.read_text(encoding="utf-8"), re.DOTALL)
-    found = re.search(r'^part_of: "?([^"\n]+)"?$', head.group(1), re.MULTILINE) if head else None
+    parts = frontmatter.split(note.read_text(encoding="utf-8"))
+    found = re.search(r'^part_of: "?([^"\n]+)"?$', parts.head, re.MULTILINE) if parts else None
     return found.group(1) if found else None
 
 

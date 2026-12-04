@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, Unpack, cast
 
 from memory_cli.commands import common
-from memory_cli.core import resources
+from memory_cli.core import frontmatter, resources
 from memory_cli.memories import matching, move, records, stages, visible
 from memory_cli.notes import check as check_rules
 from memory_cli.notes import due as due_queries
@@ -648,8 +648,8 @@ def _synthesis_section_block(
 
 def _synthesis_body_lines(args: argparse.Namespace, text: str, lines: list[str]) -> list[str]:
     """The lines of a whole synthesis `mem show` prints: its outline, the chosen sections or the file."""
-    frontmatter = cast("re.Match[str]", document._FRONTMATTER.match(text))  # `syn` parsed this text
-    first = text[: frontmatter.end()].count("\n")
+    parts = cast("frontmatter.Parts", frontmatter.split(text))  # `syn` parsed this text
+    first = text[: parts.end].count("\n")
     body = lines[first:]
     if args.outline and not args.ranges:
         return [f"{first + 1 + i}: {line}" for i, _, line in _headings(body)]

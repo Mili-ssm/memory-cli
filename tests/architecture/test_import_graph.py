@@ -77,7 +77,7 @@ def test_note_module_imports_only_core_yaml_load():
     code = (
         "import sys; before = set(sys.modules); from memory_cli.notes import note; "
         f"engine = {sorted(f'memory_cli.{m}' for m in MODULES)!r}; "
-        "loaded = (set(sys.modules) - before) & set(engine) - {'memory_cli.notes', 'memory_cli.notes.note', 'memory_cli.core', 'memory_cli.core.yaml_load'}; assert not loaded, loaded"
+        "loaded = (set(sys.modules) - before) & set(engine) - {'memory_cli.notes', 'memory_cli.notes.note', 'memory_cli.core', 'memory_cli.core.yaml_load', 'memory_cli.core.frontmatter'}; assert not loaded, loaded"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True

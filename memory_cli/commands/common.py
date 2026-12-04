@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from memory_cli.core import config, jobs, resources, safe_io
+from memory_cli.core import config, frontmatter, jobs, resources, safe_io
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
@@ -99,17 +99,13 @@ def _ambiguous(arg: str, found: list[str]) -> None:
     print(f"ambiguous: {arg} matches {len(found)} notes:", *found[:10], sep="\n", file=sys.stderr)
 
 
-def _split_frontmatter_block(text: str) -> re.Match | None:
-    return re.match(r"---\n(.*?)\n---[ \t]*(?:\n|$)", text, re.DOTALL)
-
-
 def _set_field(text: str, key: str, value: Any) -> str:
     """`text` with the frontmatter field `key` set (in place when present, else last) or, for None, removed;
-    every other byte stays."""
-    m = _split_frontmatter_block(text)
-    if m is None:
+    every other byte stays (the BOM, the line endings and the closing fence included)."""
+    parts = frontmatter.split(text)
+    if parts is None:
         raise ValueError("the note has no frontmatter")
-    lines = m.group(1).split("\n")
+    lines = parts.head.split("\n") if parts.head else []
     start = next((i for i, ln in enumerate(lines) if re.match(rf"{re.escape(key)}:", ln)), None)
     end = start
     if start is not None:
@@ -125,7 +121,7 @@ def _set_field(text: str, key: str, value: Any) -> str:
     )
     new = [] if value is None else [f"{key}: {rendered}"]
     new_lines = lines[:start] + new + lines[end:] if start is not None else lines + new
-    return "---\n" + "\n".join(new_lines) + "\n---\n" + text[m.end() :]
+    return frontmatter.join("\n".join(new_lines), parts.body, parts)
 
 
 def _usage_log(env: Mapping[str, str]) -> Path | None:

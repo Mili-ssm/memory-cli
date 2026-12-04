@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from memory_cli.core import frontmatter
 from memory_cli.core.yaml_load import BaseLoader
 
 _DROPPED_TAGS = {"tag:yaml.org,2002:timestamp", "tag:yaml.org,2002:bool"}
@@ -82,16 +83,15 @@ def split_frontmatter(text: str) -> tuple[Any, str, int]:
     text = text.removeprefix("\ufeff").replace("\r\n", "\n")
     if not text.startswith("---\n"):
         raise FrontmatterError("missing frontmatter block (file must start with '---')")
-    lines = text.split("\n")
-    for i in range(1, len(lines)):
-        if lines[i] == "---":
-            try:
-                data = load_yaml("\n".join(lines[1:i]))
-            except yaml.YAMLError as exc:
-                problem, line = _yaml_problem(exc, 2)
-                raise FrontmatterError(f"invalid YAML in frontmatter: {problem}", line) from exc
-            return data, "\n".join(lines[i + 1 :]), i + 2
-    raise FrontmatterError("frontmatter block is not closed with '---'")
+    parts = frontmatter.split(text)
+    if parts is None:
+        raise FrontmatterError("frontmatter block is not closed with '---'")
+    try:
+        data = load_yaml(parts.head)
+    except yaml.YAMLError as exc:
+        problem, line = _yaml_problem(exc, 2)
+        raise FrontmatterError(f"invalid YAML in frontmatter: {problem}", line) from exc
+    return data, parts.body, parts.body_line
 
 
 @dataclass
