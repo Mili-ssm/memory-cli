@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Rust port, step 2: `mem show` of notes (paths, handles and prefixes, with `--section`, `--outline` and `--ranges`) runs natively in the binary, about 60 times faster to start (2 ms against 120 ms). Calls it does not print by itself (memory, synthesis and project handles, `--project`, a missing store) still run through Python. `mem show --help` now uses the Rust parser's help layout and its usage errors read `error: ...` with a `Usage:` line.
 - `MEM_IMPL=python` makes the `mem` binary run the Python engine for every command. Nothing is ported yet, so it changes nothing today; it will force the fallback once commands are ported.
 - `MEM_TODAY=YYYY-MM-DD` with `MEM_TEST_CLOCK=1` sets the day the engine reads as today; for tests only, nothing changes without both.
 

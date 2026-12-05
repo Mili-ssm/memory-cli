@@ -4,9 +4,13 @@
 
 mod discover;
 mod due;
+mod resolve;
+mod show;
 
 pub use discover::{discover_notes, to_json};
 pub use due::due_counts;
+pub use resolve::{Resolved, resolve_note};
+pub use show::{Mode, note_block};
 
 use crate::yaml::Value;
 

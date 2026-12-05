@@ -1,0 +1,184 @@
+//! The usage log: one JSON line per command, in the data folder, as `commands.common.log_usage` writes it.
+//! It never fails and never changes what a command prints.
+
+use crate::config::{self, Env};
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::Path;
+
+/// A JSON value the usage entries are made of.
+#[derive(Clone)]
+pub enum Json {
+    Bool(bool),
+    Str(String),
+    List(Vec<Json>),
+}
+
+fn write_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(c),
+            _ => {
+                let n = u32::from(c);
+                if (0x10_ff80..=0x10_ffff).contains(&n) {
+                    // the stand-in of an invalid byte: Python's lone surrogate U+DC00 + byte
+                    let _ = write!(out, "\\u{:04x}", 0xdc00 + (n - 0x10_ff00));
+                } else if n > 0xffff {
+                    let m = n - 0x1_0000;
+                    let _ = write!(
+                        out,
+                        "\\u{:04x}\\u{:04x}",
+                        0xd800 + (m >> 10),
+                        0xdc00 + (m & 0x3ff)
+                    );
+                } else {
+                    let _ = write!(out, "\\u{n:04x}");
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+impl Json {
+    fn write(&self, out: &mut String) {
+        match self {
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Str(text) => write_string(out, text),
+            Json::List(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    item.write(out);
+                }
+                out.push(']');
+            }
+        }
+    }
+}
+
+/// `json.dumps` of an object with the default separators and ASCII escapes.
+fn dumps(entry: &[(&str, Json)]) -> String {
+    let mut out = String::from("{");
+    for (i, (key, value)) in entry.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        write_string(&mut out, key);
+        out.push_str(": ");
+        value.write(&mut out);
+    }
+    out.push('}');
+    out
+}
+
+fn outside(root: &Path, cwd: &Path) -> bool {
+    match (cwd.canonicalize(), root.canonicalize()) {
+        (Ok(here), Ok(root)) => !here.starts_with(root),
+        // Python resolves a missing root too; a missing one is never an ancestor of the working folder.
+        _ => true,
+    }
+}
+
+/// `Path.resolve()` of a path that may not exist: the deepest existing ancestor resolved, the rest appended.
+fn resolve(path: &Path) -> std::path::PathBuf {
+    let mut rest = Vec::new();
+    let mut here = path;
+    loop {
+        if let Ok(done) = here.canonicalize() {
+            return rest.iter().rev().fold(done, |acc, part| acc.join(part));
+        }
+        match (here.parent(), here.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                here = parent;
+            }
+            _ => return path.to_owned(),
+        }
+    }
+}
+
+/// Appends `entry` (after the time `t`, and `outside` when a store is given) to the usage log. `MEM_USAGE_LOG=0`
+/// turns it off; the log is never written inside the store.
+pub fn log_usage(root: Option<&Path>, entry: &[(&str, Json)], env: &Env, now: &str, cwd: &Path) {
+    if env.get("MEM_USAGE_LOG") == Some("0") {
+        return;
+    }
+    let _ = append(root, entry, env, now, cwd);
+}
+
+fn append(
+    root: Option<&Path>,
+    entry: &[(&str, Json)],
+    env: &Env,
+    now: &str,
+    cwd: &Path,
+) -> std::io::Result<()> {
+    let Some(data) = config::data_dir(env) else {
+        return Ok(());
+    };
+    let path = data.join("usage").join("log.jsonl");
+    let mut fields: Vec<(&str, Json)> = vec![("t", Json::Str(now.to_owned()))];
+    fields.extend(entry.iter().cloned());
+    if let Some(root) = root {
+        fields.push(("outside", Json::Bool(outside(root, cwd))));
+        if resolve(&path).starts_with(resolve(root)) {
+            return Ok(());
+        }
+    }
+    let line = dumps(&fields) + "\n";
+    std::fs::create_dir_all(path.parent().expect("the log has a folder"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    options.open(path)?.write_all(line.as_bytes())
+}
+
+/// The current time as `%Y-%m-%dT%H:%M:%SZ` in UTC.
+#[must_use]
+pub fn utc_now() -> String {
+    jiff::Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Json, dumps};
+
+    #[test]
+    fn dumps_matches_json_dumps_with_ascii_escapes() {
+        let entry = [
+            ("cmd", Json::Str("show".into())),
+            (
+                "paths",
+                Json::List(vec![Json::Str("a\"b\\c\n\u{e9}\u{1f600}\u{7f}".into())]),
+            ),
+            ("outline", Json::Bool(false)),
+            ("sections", Json::List(vec![])),
+        ];
+        assert_eq!(
+            dumps(&entry),
+            r#"{"cmd": "show", "paths": ["a\"b\\c\n\u00e9\ud83d\ude00\u007f"], "outline": false, "sections": []}"#
+        );
+    }
+
+    #[test]
+    fn an_invalid_byte_stand_in_is_a_lone_surrogate() {
+        let text = format!("{}", char::from_u32(0x10_ff00 + 0xe9).unwrap());
+        let mut out = String::new();
+        super::write_string(&mut out, &text);
+        assert_eq!(out, "\"\\udce9\"");
+    }
+}

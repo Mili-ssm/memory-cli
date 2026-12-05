@@ -23,7 +23,7 @@ pub(super) fn read_text(path: &Path) -> Result<String, String> {
 }
 
 /// `split_frontmatter` on normalized text: the data, the body and its first line, or the error and its line.
-fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
+pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
     if !text.starts_with("---\n") {
         return Err((
             "missing frontmatter block (file must start with '---')".into(),
@@ -74,7 +74,7 @@ fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
 
 /// `(kind, path, rel)` of the typed notes: `literature/*/*.md` and `knowledge/*/*.md` (not `README.md`),
 /// `research/*/README.md`; regular files, no hidden component.
-fn note_files(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
+pub(super) fn note_files(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
     let mut found = Vec::new();
     for kind in ["literature", "knowledge", "research"] {
         for (folder, dir) in files::subfolders(&root.join(kind)) {

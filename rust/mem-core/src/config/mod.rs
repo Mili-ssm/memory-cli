@@ -1,0 +1,227 @@
+//! Where the note store is: the Rust twin of `memory_cli/core/config.py`, one resolution for every entry point.
+//!
+//! Precedence, highest first: `--root`, `MEM_STORE` (empty counts as unset), the first line of `agent-memory/store`
+//! under the config folder (stripped), then the default store, which counts only when it holds `mem-store.yaml`.
+//! With neither `HOME` nor `XDG_DATA_HOME` there is no default store.
+//!
+//! Pure: every function takes the environment as an [`Env`]. Each rule that depends on the platform has a `_for`
+//! form that takes `windows`, so tests prove both rules on any host.
+
+use crate::files;
+use crate::py;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub const STORE_MARKER: &str = "mem-store.yaml";
+const APP_DIR: &str = "agent-memory";
+
+/// The process environment as text; a variable that is not UTF-8 is read as unset.
+#[derive(Debug, Clone, Default)]
+pub struct Env(HashMap<String, String>);
+
+impl Env {
+    #[must_use]
+    pub fn from_process() -> Self {
+        Self(
+            std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
+        )
+    }
+
+    #[must_use]
+    pub fn from_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self(
+            pairs
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+        )
+    }
+
+    /// `env.get(name)` where an empty value counts as unset, as every truthiness test in `config.py` does.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .get(name)
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+    }
+}
+
+/// Which rung of the precedence names the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreSource {
+    Root,
+    MemStore,
+    ConfigFile,
+    Default,
+}
+
+fn local_app(windows: bool, env: &Env, kind: &str) -> Option<PathBuf> {
+    if windows {
+        return Some(Path::new(env.get("LOCALAPPDATA")?).join(APP_DIR).join(kind));
+    }
+    None
+}
+
+#[must_use]
+pub fn config_dir(env: &Env) -> Option<PathBuf> {
+    config_dir_for(cfg!(windows), env)
+}
+
+/// `agent-memory` under `XDG_CONFIG_HOME`, else `%LOCALAPPDATA%/agent-memory/config` on Windows, else under
+/// `~/.config`; `None` without any.
+#[must_use]
+pub fn config_dir_for(windows: bool, env: &Env) -> Option<PathBuf> {
+    if let Some(base) = env.get("XDG_CONFIG_HOME") {
+        return Some(Path::new(base).join(APP_DIR));
+    }
+    if let Some(local) = local_app(windows, env, "config") {
+        return Some(local);
+    }
+    Some(Path::new(env.get("HOME")?).join(".config").join(APP_DIR))
+}
+
+#[must_use]
+pub fn data_dir(env: &Env) -> Option<PathBuf> {
+    data_dir_for(cfg!(windows), env)
+}
+
+/// The machine's data folder: `MEM_DATA`, else `agent-memory` under `XDG_STATE_HOME`, else
+/// `%LOCALAPPDATA%/agent-memory/state` on Windows, else under `~/.local/state`; `None` without any.
+#[must_use]
+pub fn data_dir_for(windows: bool, env: &Env) -> Option<PathBuf> {
+    if let Some(path) = env.get("MEM_DATA") {
+        return Some(PathBuf::from(path));
+    }
+    if let Some(base) = env.get("XDG_STATE_HOME") {
+        return Some(Path::new(base).join(APP_DIR));
+    }
+    if let Some(local) = local_app(windows, env, "state") {
+        return Some(local);
+    }
+    Some(
+        Path::new(env.get("HOME")?)
+            .join(".local")
+            .join("state")
+            .join(APP_DIR),
+    )
+}
+
+/// The first line of the config file `name` as `config_lines(env, name)[0]` reads it; `None` when the file is
+/// missing, unreadable, not UTF-8 or empty.
+fn config_first_line(windows: bool, env: &Env, name: &str) -> Option<String> {
+    let bytes = std::fs::read(config_dir_for(windows, env)?.join(name)).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.is_empty()).then(|| py::first_line(&text).to_owned())
+}
+
+/// Where the default store lives (`mem init` creates it there), whether or not it exists.
+#[must_use]
+pub fn default_store_path_for(windows: bool, env: &Env) -> Option<PathBuf> {
+    if let Some(base) = env.get("XDG_DATA_HOME") {
+        return Some(Path::new(base).join(APP_DIR).join("store"));
+    }
+    if let Some(local) = local_app(windows, env, "data") {
+        return Some(local.join("store"));
+    }
+    Some(
+        Path::new(env.get("HOME")?)
+            .join(".local")
+            .join("share")
+            .join(APP_DIR)
+            .join("store"),
+    )
+}
+
+/// The default store when it holds the marker; a folder without it is not ours to write to.
+fn default_store_for(windows: bool, env: &Env) -> Option<PathBuf> {
+    let path = default_store_path_for(windows, env)?;
+    files::is_file(&path.join(STORE_MARKER)).then_some(path)
+}
+
+fn config_store(windows: bool, env: &Env) -> String {
+    config_first_line(windows, env, "store")
+        .map(|line| py::strip(&line).to_owned())
+        .unwrap_or_default()
+}
+
+/// Which rung of the precedence names the store; `None` when none does.
+#[must_use]
+pub fn store_source_for(windows: bool, arg: Option<&str>, env: &Env) -> Option<StoreSource> {
+    if arg.is_some_and(|a| !a.is_empty()) {
+        return Some(StoreSource::Root);
+    }
+    if env.get("MEM_STORE").is_some() {
+        return Some(StoreSource::MemStore);
+    }
+    if !config_store(windows, env).is_empty() {
+        return Some(StoreSource::ConfigFile);
+    }
+    default_store_for(windows, env).map(|_| StoreSource::Default)
+}
+
+/// The store folder by the precedence above; a named folder is not checked for existence.
+///
+/// # Errors
+/// [`UnsupportedPath`] when a configured path starts with `~` in a form this port does not expand (`~user`, or `~`
+/// without a home variable): Python asks the password database there, and the caller hands the call to it.
+pub fn resolve_store(arg: Option<&str>, env: &Env) -> Result<Option<PathBuf>, UnsupportedPath> {
+    resolve_store_for(cfg!(windows), arg, env)
+}
+
+/// See [`resolve_store`].
+///
+/// # Errors
+/// As [`resolve_store`].
+pub fn resolve_store_for(
+    windows: bool,
+    arg: Option<&str>,
+    env: &Env,
+) -> Result<Option<PathBuf>, UnsupportedPath> {
+    let Some(source) = store_source_for(windows, arg, env) else {
+        return Ok(None);
+    };
+    let raw = match source {
+        StoreSource::Default => return Ok(default_store_for(windows, env)),
+        StoreSource::Root => arg.unwrap_or_default().to_owned(),
+        StoreSource::MemStore => env.get("MEM_STORE").unwrap_or_default().to_owned(),
+        StoreSource::ConfigFile => config_store(windows, env),
+    };
+    expanduser(windows, &raw, env).map(Some)
+}
+
+/// A path whose `~` this port does not expand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsupportedPath;
+
+/// `Path(raw).expanduser()` for the forms `~` and `~/rest`, from `HOME` (`USERPROFILE` on Windows, as `ntpath` reads
+/// it first).
+fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, UnsupportedPath> {
+    let Some(rest) = raw.strip_prefix('~') else {
+        return Ok(PathBuf::from(raw));
+    };
+    let separator = |c: char| c == '/' || (windows && c == '\\');
+    if !rest.is_empty() && !rest.starts_with(separator) {
+        return Err(UnsupportedPath);
+    }
+    let home = if windows {
+        env.get("USERPROFILE")
+    } else {
+        env.get("HOME")
+    }
+    .ok_or(UnsupportedPath)?;
+    let rest = rest.trim_start_matches(separator);
+    let base = home.trim_end_matches(separator);
+    Ok(if rest.is_empty() {
+        PathBuf::from(if base.is_empty() { "/" } else { base })
+    } else if base.is_empty() {
+        PathBuf::from(format!("/{rest}")) // a home of `/`, as `posixpath` rstrips it to nothing
+    } else {
+        Path::new(base).join(rest)
+    })
+}
+
+#[cfg(test)]
+mod tests;

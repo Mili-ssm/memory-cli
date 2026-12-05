@@ -12,9 +12,14 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
+from support import process_mode
 from support.paths import FIXTURE, TESTS
 
 GOLDEN = TESTS / "golden" / "mem_cli.json"
+# The help of a command the Rust binary prints itself (clap's format, in GOLDEN) differs from argparse's, which the
+# Python engine still prints: the Python modes compare these entries with the argparse text kept beside GOLDEN.
+# A command leaves this file when Python's parser no longer serves it.
+ARGPARSE_GOLDEN = TESTS / "golden" / "mem_cli_argparse.json"
 
 # One invocation per call site that ends in the top parser's error, 12 sites in all (the plan counted ten).
 EXIT_USAGE = 2  # argparse's exit code for a usage error
@@ -42,6 +47,15 @@ USAGE_ERRORS: dict[str, list[str]] = {
     "search no words": ["search", "!!!"],
     "search --links --offset": ["search", "abc", "--links", "--offset", "2"],
     "passages no words": ["passages", ".", "!!!"],
+}
+
+# Parse errors of `show`, which the Rust binary parses itself: it hands them to Python, so the text is argparse's
+# in every mode (not the clap text that `--help` has).
+SHOW_PARSE_ERRORS: dict[str, list[str]] = {
+    "show no path": ["show"],
+    "show unknown option": ["show", "--bogus", "x"],
+    "show path after option": ["show", "a.md", "--outline", "b.md"],
+    "show option without value": ["show", "x.md", "--section"],
 }
 
 
@@ -84,16 +98,29 @@ def _collect(capsys: pytest.CaptureFixture[str]) -> dict[str, dict[str, object]]
         golden["help " + " ".join(path)] = _run([*path, "--help"], capsys)
     for name, argv in USAGE_ERRORS.items():
         golden["error " + name] = _run(argv, capsys)
+    for name, argv in SHOW_PARSE_ERRORS.items():
+        golden["error " + name] = _run(argv, capsys)
     return golden
 
 
 @pytest.mark.slow
 def test_cli_matches_golden(store, capsys):
     actual = _collect(capsys)
-    if os.environ.get("UPDATE_GOLDEN"):
+    argparse_keys = json.loads(ARGPARSE_GOLDEN.read_text(encoding="utf-8"))
+    if os.environ.get(
+        "UPDATE_GOLDEN"
+    ):  # Python modes refresh the argparse text, the Rust mode the clap text
         GOLDEN.parent.mkdir(exist_ok=True)
-        GOLDEN.write_text(json.dumps(actual, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        if process_mode.rust():
+            GOLDEN.write_text(json.dumps(actual, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        else:
+            argparse_keys = {key: actual[key] for key in argparse_keys}
+            ARGPARSE_GOLDEN.write_text(
+                json.dumps(argparse_keys, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
     expected = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    if not process_mode.rust():
+        expected |= argparse_keys
     assert sorted(actual) == sorted(expected)
     for key in sorted(expected):
         assert _words(actual[key]) == _words(expected[key]), key
@@ -111,9 +138,14 @@ def _words(entry: dict[str, object]) -> dict[str, object]:
 def test_golden_covers_help_and_errors(store, capsys):
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     helps = [k for k in golden if k.startswith("help ")]
-    errors = [k for k in golden if k.startswith("error ")]
+    errors = [k for k in golden if k.startswith("error ") and k[6:] in USAGE_ERRORS]
+    show_errors = [k for k in golden if k[6:] in SHOW_PARSE_ERRORS]
     assert len(helps) == len(_subcommand_paths(mem.build_parser())) + 1
     assert len(errors) == USAGE_ERROR_SITES
+    assert len(show_errors) == len(SHOW_PARSE_ERRORS)
+    assert all(
+        golden[k]["code"] == EXIT_USAGE and ": error:" in golden[k]["stderr"] for k in show_errors
+    )
     assert all(golden[k]["code"] == 0 for k in helps)
     assert all(
         golden[k]["code"] == EXIT_USAGE and "mem: error:" in golden[k]["stderr"] for k in errors
