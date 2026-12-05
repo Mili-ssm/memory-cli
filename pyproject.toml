@@ -42,8 +42,14 @@ mem-settle = "memory_cli.entry.settle:main"
 mem-synthesize = "memory_cli.entry.synthesize:main"
 
 [dependency-groups]
-dev = ["pytest", "pytest-xdist", "ruff==0.17.6", "basedpyright==1.40.2",
-       "distlib; sys_platform == 'win32'"]
+dev = [
+    "pytest",
+    "pytest-xdist",
+    "ruff==0.17.6",
+    "basedpyright==1.40.2",
+    "distlib; sys_platform == 'win32'",
+    "hypothesis>=6.170.29",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["memory_cli"]
