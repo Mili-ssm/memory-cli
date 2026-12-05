@@ -1,5 +1,8 @@
 //! Engine logic shared by the `mem` binary; ported module by module from `memory_cli`.
 
+pub mod frontmatter;
+pub mod yaml;
+
 /// The crate version, which CI keeps equal to `pyproject.toml`.
 #[must_use]
 pub fn version() -> &'static str {

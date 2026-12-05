@@ -11,3 +11,6 @@ windows-sys = { version = "0.61", default-features = false, features = ["Win32_S
 
 [lints]
 workspace = true
+
+[dependencies]
+mem-core = { version = "0.9.1", path = "../mem-core" }

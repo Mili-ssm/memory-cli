@@ -5,10 +5,15 @@
 //! parity tests compare the two). Once a command is ported, `ported` handles it before the fallback is tried.
 
 mod fallback;
+mod yaml_load;
 
-/// Runs a ported command and returns its exit code; `None` when the command is not ported. Nothing is ported yet.
-fn ported(_args: &[std::ffi::OsString]) -> Option<i32> {
-    None
+/// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entry is the
+/// hidden test-only `__yaml-load`: no user-facing command is ported yet.
+fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
+    match args.split_first() {
+        Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
+        _ => None,
+    }
 }
 
 /// Whether `MEM_IMPL` (its value, when set) forces the Python engine.
