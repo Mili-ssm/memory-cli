@@ -1,0 +1,16 @@
+//! Memories: the record, its vocabularies and how the engine reads them (`memory_cli/memories/{model,parse}.py`).
+//!
+//! Reading is lenient: a bad optional value reads as absent, and a file that cannot be read or lacks a required
+//! field becomes a record with `error` set, never a failure of the load. Writing is not ported yet.
+
+mod load;
+mod model;
+mod parse;
+mod sightings;
+
+pub use load::{load_memories, to_json};
+pub use model::{
+    GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
+    WEIGHTS, valid_short, valid_topic, valid_triage_reason,
+};
+pub use parse::parse_text;

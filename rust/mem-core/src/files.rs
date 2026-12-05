@@ -1,0 +1,280 @@
+//! File access shared by the record loaders: bounded reads, the `glob` of one folder, symlink checks. Names are
+//! compared as `pathlib` does on the platform (case-insensitive on Windows only: `pathlib` asks `os.path.normcase`,
+//! which lowercases on Windows and nowhere else, even on a case-insensitive macOS volume).
+//!
+//! A name that is not UTF-8 (possible on Unix) reads as Python's `surrogateescape` does: each invalid byte `b` is
+//! the lone surrogate U+DC00+b. A Rust `String` cannot hold one, so such a byte is stood in for by the private
+//! character U+10FF00+b (`escaped`); `escape_json` turns the stand-ins into `\udcXX` escapes in the canonical JSON,
+//! and `code_points` gives the ordering Python sorts by.
+
+use crate::py::PyError;
+use std::ffi::OsStr;
+use std::fmt::Write;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// The largest memory file read (`memories.model.MAX_FILE_BYTES`): a repository's file can be any size.
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+fn io_error(path: &Path, error: &std::io::Error) -> PyError {
+    let name = match error.kind() {
+        std::io::ErrorKind::NotFound => "FileNotFoundError",
+        std::io::ErrorKind::PermissionDenied => "PermissionError",
+        _ => "OSError",
+    };
+    let errno = error
+        .raw_os_error()
+        .map_or(String::new(), |n| format!("{n}"));
+    PyError::new(
+        name,
+        format!(
+            "[Errno {errno}] {}: '{}'",
+            os_message(error),
+            path.display()
+        ),
+    )
+}
+
+/// The operating system's text of an I/O error (`strerror`), without Rust's ` (os error N)` suffix.
+#[must_use]
+pub fn os_message(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    match text.rfind(" (os error ") {
+        Some(at) => text[..at].to_owned(),
+        None => text,
+    }
+}
+
+/// `safe_io.read_bounded` then a UTF-8 decode: the text of a regular file of at most `limit` bytes. A project file is
+/// never opened through a symlink; `follow_symlinks` is true for the global folder.
+///
+/// # Errors
+/// The exception Python raises: too large, not a regular file or a symlink, undecodable, or an I/O error.
+pub fn read_text_bounded(
+    path: &Path,
+    limit: u64,
+    follow_symlinks: bool,
+) -> Result<String, PyError> {
+    if !follow_symlinks && is_link(path) {
+        return Err(PyError::new(
+            "UnsafePathError",
+            format!("{} is a symlink", path.display()),
+        ));
+    }
+    let file = fs::File::open(path).map_err(|e| io_error(path, &e))?;
+    let metadata = file.metadata().map_err(|e| io_error(path, &e))?;
+    if !metadata.is_file() {
+        return Err(PyError::new(
+            "UnsafePathError",
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| io_error(path, &e))?;
+    if bytes.len() as u64 > limit {
+        return Err(PyError::new(
+            "FileTooLargeError",
+            format!("larger than {} KiB, not read", MAX_FILE_BYTES / 1024),
+        ));
+    }
+    decode_utf8(bytes)
+}
+
+/// `bytes.decode("utf-8")` with Python's `UnicodeDecodeError` text.
+///
+/// # Errors
+/// The `UnicodeDecodeError` Python raises for the first invalid sequence.
+pub fn decode_utf8(bytes: Vec<u8>) -> Result<String, PyError> {
+    String::from_utf8(bytes).map_err(|error| {
+        let at = error.utf8_error().valid_up_to();
+        let bytes = error.as_bytes();
+        let span = error.utf8_error().error_len().unwrap_or(bytes.len() - at);
+        let reason = match error.utf8_error().error_len() {
+            None => "unexpected end of data",
+            Some(1) if matches!(bytes[at], 0x80..=0xc1 | 0xf5..=0xff) => "invalid start byte",
+            Some(_) => "invalid continuation byte",
+        };
+        let place = if span == 1 {
+            format!("byte 0x{:02x} in position {at}", bytes[at])
+        } else {
+            format!("bytes in position {at}-{}", at + span - 1)
+        };
+        PyError::new(
+            "UnicodeDecodeError",
+            format!("'utf-8' codec can't decode {place}: {reason}"),
+        )
+    })
+}
+
+/// `is_link`: a symlink, or on Windows a junction (`std` counts every name-surrogate reparse point as a symlink, which
+/// the junction tag `IO_REPARSE_TAG_MOUNT_POINT` is).
+#[must_use]
+pub fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// `path.is_file()`: a regular file, symlinks followed.
+#[must_use]
+pub fn is_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// `path.is_dir()`: a directory, symlinks followed.
+#[must_use]
+pub fn is_dir(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+fn same_name(left: &str, right: &str) -> bool {
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+/// The entries of `dir` whose name ends with `suffix` (`dir.glob("*<suffix>")`; hidden names match too), with their
+/// names. A name that is not UTF-8 is skipped. An unreadable folder has none.
+#[must_use]
+pub fn glob_suffix(dir: &Path, suffix: &str) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = name_text(&entry.file_name())?;
+            let tail = name.get(name.len().checked_sub(suffix.len())?..)?;
+            same_name(tail, suffix).then(|| (name, entry.path()))
+        })
+        .collect()
+}
+
+/// The subfolders of `dir` (`dir.glob("*/")`, symlinks followed), with their names.
+#[must_use]
+pub fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = name_text(&entry.file_name())?;
+            let path = entry.path();
+            is_dir(&path).then_some((name, path))
+        })
+        .collect()
+}
+
+/// Whether a file or folder name equals `wanted` as `pathlib` compares it on this platform.
+#[must_use]
+pub fn is_named(name: &str, wanted: &str) -> bool {
+    same_name(name, wanted)
+}
+
+const ESCAPE_BASE: u32 = 0x10_ff00;
+
+#[cfg(unix)]
+/// The stand-in character of an invalid byte `byte` (0x80 to 0xFF).
+fn escaped(byte: u8) -> char {
+    char::from_u32(ESCAPE_BASE + u32::from(byte)).expect("a private-use code point")
+}
+
+/// A file name as Python's `str` reads it (`surrogateescape`), with the stand-ins described above.
+#[must_use]
+pub fn name_text(name: &OsStr) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut rest = name.as_bytes();
+        let mut out = String::new();
+        while !rest.is_empty() {
+            match std::str::from_utf8(rest) {
+                Ok(valid) => {
+                    out.push_str(valid);
+                    break;
+                }
+                Err(error) => {
+                    let (valid, tail) = rest.split_at(error.valid_up_to());
+                    out.push_str(&String::from_utf8_lossy(valid));
+                    let bad = error.error_len().unwrap_or(tail.len());
+                    out.extend(tail[..bad].iter().map(|b| escaped(*b)));
+                    rest = &tail[bad..];
+                }
+            }
+        }
+        Some(out)
+    }
+    #[cfg(not(unix))]
+    {
+        name.to_str().map(str::to_owned)
+    }
+}
+
+/// The code points of a name as Python compares them: a stand-in sorts as its lone surrogate U+DC00+b.
+pub fn code_points(name: &str) -> impl Iterator<Item = u32> + '_ {
+    name.chars().map(|c| {
+        let n = u32::from(c);
+        if (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff).contains(&n) {
+            0xdc00 + (n - ESCAPE_BASE)
+        } else {
+            n
+        }
+    })
+}
+
+/// `json` with every stand-in character written as the `\udcXX` escape of its surrogate.
+#[must_use]
+pub fn escape_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        let n = u32::from(c);
+        if (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff).contains(&n) {
+            let _ = write!(out, "\\u{:04x}", 0xdc00 + (n - ESCAPE_BASE));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn invalid_bytes_read_as_surrogate_escapes() {
+        use super::{code_points, escape_json, name_text};
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let name = name_text(OsStr::from_bytes(b"bad\xff\xe2\x82x.md")).expect("a name");
+        assert_eq!(escape_json(&name), "bad\\udcff\\udce2\\udc82x.md");
+        // U+DCFF sorts after every valid character below it, as in Python.
+        assert!(code_points(&name).any(|n| n == 0xdcff));
+        assert_eq!(name_text(OsStr::new("ünï.md")).as_deref(), Some("ünï.md"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_a_link() {
+        use super::is_link;
+        let base = std::env::temp_dir().join(format!("mem-junction-{}", std::process::id()));
+        let target = base.join("target");
+        let junction = base.join("junction");
+        std::fs::create_dir_all(&target).expect("target");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .output()
+            .expect("cmd runs");
+        let linked = made.status.success() && is_link(&junction);
+        let plain = is_link(&target);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(made.status.success(), "mklink /J failed");
+        assert!(linked, "a junction must read as a link");
+        assert!(!plain, "a plain folder is not a link");
+    }
+}
