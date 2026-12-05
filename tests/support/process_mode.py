@@ -1,31 +1,89 @@
-"""`MEM_IMPL=python-process`: the CLI-level tests run `mem` as a process, the way a Rust binary would be.
+"""`MEM_IMPL=python-process` or `MEM_IMPL=rust`: the CLI-level tests run `mem` as a process, the way a Rust binary would be.
 
 `mem.main(argv)` and `launch.run_entry` start `python -m memory_cli [--bin NAME] argv` with the test's current
 environment (plus the pinned day as `MEM_TODAY`), working folder and standard input. What the process prints reaches
 `sys.stdout` and `sys.stderr`, so `capsys` and `capfd` see it; the exit code is the return value. A test that needs the
-engine in its own process carries `pytest.mark.inprocess_only` and is skipped in this mode."""
+engine in its own process carries `pytest.mark.inprocess_only` and is skipped in this mode.
 
+`MEM_IMPL=rust` runs the Rust `mem` binary instead of `python -m memory_cli` (the `mem-*` entries stay Python, as they
+ship). The binary hands every command it has not ported to a sibling `mem-py`, so `prepare` lays out what an install
+has: a folder holding `mem` (`MEM_RUST_BIN`, an absolute path, else `cargo build -p mem` once per session, honouring
+`CARGO_TARGET_DIR`) and a copy of this environment's `mem-py` console script (on Windows a trampoline that embeds its
+interpreter path, so the copy runs; no shim, and no test-only lookup in the binary)."""
+
+import json
 import os
+import shutil
 import subprocess
 import sys
+import sysconfig
+import tempfile
 from collections.abc import Callable
+from pathlib import Path
 
 from memory_cli.core import resources
 from support import clock
 
 VARIABLE = "MEM_IMPL"
 MODE = "python-process"
+RUST_MODE = "rust"
+RUST_DIR_VAR = "TEST_RUST_BIN_DIR"  # the session's folder, handed from the pytest controller to its xdist workers
 MARKER = "inprocess_only"
 TIMEOUT = 300
 
 
-_ENABLED = (
-    os.environ.get(VARIABLE) == MODE
-)  # read once: the per-test environment drops every `MEM_*` variable
+_IMPL = os.environ.get(VARIABLE)  # read once: the per-test environment drops every `MEM_*` variable
+_ENABLED = _IMPL in {MODE, RUST_MODE}
+_RUST = {"dir": os.environ.get(RUST_DIR_VAR)}  # a holder, not a global the controller rebinds
 
 
 def enabled() -> bool:
     return _ENABLED
+
+
+def rust() -> bool:
+    return _IMPL == RUST_MODE
+
+
+def _build_rust_binary() -> Path:
+    rust_root = Path(__file__).resolve().parents[2] / "rust"
+    built = subprocess.run(
+        ["cargo", "build", "--locked", "-p", "mem", "--message-format=json-render-diagnostics"],
+        cwd=rust_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for line in reversed(built.stdout.splitlines()):
+        message = json.loads(line) if line.startswith("{") else {}
+        if message.get("reason") == "compiler-artifact" and message.get("executable"):
+            return Path(message["executable"])
+    raise RuntimeError("cargo built no executable for `-p mem`")
+
+
+def prepare() -> str | None:
+    """Controller only, once per session (`MEM_IMPL=rust`): the folder `mem` runs from; the caller removes it."""
+    if not rust():
+        return None
+    binary = Path(os.environ.get("MEM_RUST_BIN") or _build_rust_binary())
+    launcher = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+    if not binary.is_absolute() or not binary.is_file() or not launcher.is_file():
+        raise RuntimeError(
+            f"MEM_IMPL=rust needs the binary ({binary}) and the launcher ({launcher})"
+        )
+    folder = tempfile.mkdtemp(prefix="mem-tests-rust-")
+    shutil.copy2(binary, Path(folder) / ("mem.exe" if os.name == "nt" else "mem"))
+    shutil.copy2(launcher, folder)
+    _RUST["dir"] = os.environ[RUST_DIR_VAR] = folder
+    return folder
+
+
+def mem_command(entry: str | None) -> list[str]:
+    """What starts `mem` (or the `mem-*` entry): the binary in `MEM_IMPL=rust`, else this installation's Python."""
+    if rust() and entry is None:
+        assert _RUST["dir"], "process_mode.prepare() did not run"
+        return [str(Path(_RUST["dir"]) / ("mem.exe" if os.name == "nt" else "mem"))]
+    return resources.mem_command(entry)
 
 
 def entry_name(main: Callable[..., int | None]) -> str | None:
@@ -40,7 +98,7 @@ def run(
     entry: str | None, argv: list[str], env: dict[str, str], cwd: str | None, stdin: str
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [*resources.mem_command(entry), *argv],
+        [*mem_command(entry), *argv],
         env=clock.child_env(resources.child_env(env)),
         cwd=cwd,
         input=stdin,

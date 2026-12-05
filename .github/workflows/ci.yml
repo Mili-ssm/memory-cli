@@ -176,6 +176,29 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
+  # The parity oracle (docs/superpowers/plans/2026-12-05-memory-cli-rust-port.md): the CLI-level tests run `mem` as the
+  # Rust binary (tests/support/process_mode.py builds it and lays it out beside `mem-py`). Runs everything on every pull
+  # request: a change to the engine can move any CLI result, and `scripts/affected.py` does not model the binary.
+  parity:
+    name: parity, MEM_IMPL=rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      MEM_IMPL: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: ./.github/actions/rust-toolchain
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --group dev --python 3.12
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
+
   # The wheel is a Rust binary (`mem`) plus the Python engine: it is built and installed with `uv tool install` on each OS,
   # because the binary finds the engine's Python from where uv puts it.
   wheel:
