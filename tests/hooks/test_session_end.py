@@ -457,7 +457,7 @@ def wait_lines(path, count, seconds=10):
 def test_session_end_returns_before_commit_finishes(tmp_path):
     """The hook returns at once while the tail's commit (a `git` that sleeps) is still running."""
     marker = tmp_path / "marker"
-    elapsed = real_hook(tmp_path, f'sleep 4\necho finished >> "{marker}"')
+    elapsed = real_hook(tmp_path, f'sleep 2\necho finished >> "{marker}"')
     assert elapsed < 1 and not marker.exists()
     # written after the sleep: a commit killed with the hook would never leave it
     assert wait_lines(marker, 1, 10) == ["finished"]
