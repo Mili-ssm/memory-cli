@@ -6,6 +6,7 @@ known non-preserving quirks. The Rust engine must reproduce every pinned result.
 """
 
 import datetime
+import os
 import shutil
 from pathlib import Path
 
@@ -71,6 +72,16 @@ def test_build_is_deterministic(tmp_path):
     corpus.build(tmp_path / "a")
     corpus.build(tmp_path / "b")
     assert snapshot(tmp_path / "a") == snapshot(tmp_path / "b")
+
+
+def test_build_does_not_depend_on_the_host_environment(tmp_path, monkeypatch):
+    corpus.build(tmp_path / "a")
+    for name in ("MEM_PROJECT", "MEM_STORE", "MEM_MEMORIES", "MEM_DATA"):
+        monkeypatch.setenv(name, str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("MEM_SANDBOX", "0")
+    corpus.build(tmp_path / "b")
+    assert snapshot(tmp_path / "a") == snapshot(tmp_path / "b")
+    assert os.environ["MEM_SANDBOX"] == "0"  # restored
 
 
 def test_the_cli_builds_the_same_store(tmp_path):
@@ -160,18 +171,24 @@ REWRITES = (
 )
 
 
+# The records a rewrite refuses with a ValueError (each one pinned below), by store folder.
+REFUSED = {"memories/": {"edge-empty-frontmatter.md"}}
+
+
 @pytest.mark.parametrize(("folder", "rewrite"), REWRITES)
 def test_one_engine_rewrite_is_a_fixpoint(groups, store, tmp_path, folder, rewrite):
-    failures = []
+    failures, refused = [], set()
     for path in of(groups, store, "edge", "fixture", "updated", "written", folder=folder):
         target = copy_of(path, tmp_path)
         try:
             first = rewrite(target)
-        except ValueError:  # a record the writer refuses (pinned below)
+        except ValueError:
+            refused.add(path.name)
             continue
         if rewrite(target) != first:
             failures.append(path.name)
     assert failures == []
+    assert refused == REFUSED.get(folder, set())
 
 
 # The first rewrite of the known quirks, pinned: the Rust engine must produce these bytes.
@@ -208,6 +225,8 @@ MEMORY_CHANGED = {
         "---\nkind: lesson\nclaim: Unknown keys survive\nobserved: 1\nstatus: active\nmystery:\n- 1\n"
         "- 2\nnested:\n  a: 1\n  b:\n  - x\n  - y\n---\nBody.\n"
     ),
+    # the last of two equal keys wins and is written once, at the first one's place
+    "edge-duplicate-key": "---\nkind: lesson\nclaim: Second\nobserved: 1\n---\nBody.\n",
     # double quotes become single quotes where the text allows
     "edge-quotes-colons": (
         "---\nkind: lesson\nclaim: 'He said: \"go\" # not a comment'\nobserved: 1\nstatus: active\n"
@@ -288,6 +307,70 @@ def test_memory_and_note_loaders_read_bare_scalars_differently():
     text = "a: no\nb: 2026-11-07\nc: on\n"
     assert yaml.safe_load(text) == {"a": False, "b": datetime.date(2026, 11, 7), "c": True}
     assert note.load_yaml(text) == {"a": "no", "b": "2026-11-07", "c": "on"}
+
+
+# When `yaml.safe_dump` (allow_unicode=True, width 10**6) quotes a string, and with which quotes.
+PLAIN = ("a:b", "a#b", "it's", 'say "x"', "?a", "2026-11", "a,b", "café ✓", "1.5.0")
+SINGLE_QUOTED = (
+    "2026-11-07",  # date
+    "yes",
+    "no",
+    "on",
+    "off",
+    "true",
+    "null",
+    "~",  # bool and null words
+    "1234",
+    "1.5",
+    "0x1f",
+    "1_000",
+    "12:30",  # numbers, hex, sexagesimal
+    "- a",
+    "# a",
+    "@a",
+    "*a",
+    "&a",
+    "!a",
+    "%a",
+    "|a",
+    ">a",
+    "[a]",
+    "{a}",
+    "=",
+    "<<",  # leading indicator
+    "a: b",
+    "a #b",
+    "trailing: ",  # `: ` and ` #` inside
+    "",
+    " ",
+    "  pad",
+    "pad  ",  # empty and padded
+    "'q'",  # embeds a quote: doubled
+)
+DOUBLE_QUOTED = ("a\tb", "\x07")  # escapes force double quotes
+
+
+def dumped(value: str) -> str:
+    return yaml.safe_dump(value, allow_unicode=True, width=10**6).split("\n")[0]
+
+
+@pytest.mark.parametrize("value", PLAIN)
+def test_safe_dump_leaves_the_string_plain(value):
+    assert dumped(value) == value
+
+
+@pytest.mark.parametrize("value", SINGLE_QUOTED)
+def test_safe_dump_single_quotes_the_string(value):
+    assert dumped(value) == "'" + value.replace("'", "''") + "'"
+
+
+@pytest.mark.parametrize("value", DOUBLE_QUOTED)
+def test_safe_dump_double_quotes_a_string_that_needs_escapes(value):
+    assert dumped(value).startswith('"')
+
+
+def test_safe_dump_escapes_non_ascii_without_allow_unicode():
+    assert yaml.safe_dump("café") == '"caf\\xE9"\n'
 
 
 def test_the_note_loader_reads_crlf_and_bom_like_lf_and_rejects_a_duplicate_key(groups):

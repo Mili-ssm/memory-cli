@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -88,6 +89,7 @@ _MEMORY_EDGE = {
         "context: 'it''s: odd'\nsources:\n- https://example.org/a#frag\n- 'a: b'\n---\nBody.\n"
     ),
     "empty-frontmatter": "---\n---\nBody only.\n",
+    "duplicate-key": "---\nkind: lesson\nclaim: First\nclaim: Second\nobserved: 1\n---\nBody.\n",
     "unknown-keys": (
         "---\nkind: lesson\nclaim: Unknown keys survive\n# a comment that a rewrite drops\nobserved: 1\n"
         "status: active\nmystery: [1, 2]\nnested:\n  a: 1\n  b: [x, y]\n---\nBody.\n"
@@ -184,7 +186,9 @@ def _copy_fixture(root: Path) -> None:
 
 
 SOURCES_REQUIRED = {"finding", "document"}
-_NOTE_SKIPPED = {"multiline", "spaces"}  # not a slug-able claim for a name, kept for memories
+# Claims the engine would strip (padding) or split over lines: a memory claim gets its name as a prefix, a note
+# claim is left out.
+_UNSTABLE_CLAIMS = {"multiline", "spaces"}
 
 
 def _put(folder: Path, **options: Any) -> Memory:
@@ -256,7 +260,7 @@ def _optional_memories(folder: Path) -> None:
         _put(
             folder,
             kind="lesson",
-            claim=f"{name} {text}" if name in _NOTE_SKIPPED else text,
+            claim=f"{name} {text}" if name in _UNSTABLE_CLAIMS else text,
             context=text,
             sources=[text],
             short=text if one_line else None,
@@ -358,7 +362,7 @@ def _knowledge_notes(new: Callable[..., None]) -> None:
         **_BASE,
     )
     for name, text in AWKWARD.items():
-        if name not in _NOTE_SKIPPED:
+        if name not in _UNSTABLE_CLAIMS:
             new("knowledge", f"awkward-{name}-note", ["computing"], claim=text, **_BASE)
 
 
@@ -448,7 +452,17 @@ def build(root: Path) -> None:
     _copy_fixture(root)
     _write_notes(root)
     _write_syntheses(root)
-    _write_memories(root / MEMORIES)
+    # `write_memory` reads `os.environ` only to find parent projects of transcript sightings (`edge_entries`), which
+    # needs two project keys; the corpus has one, and the sandbox flag makes that independent of the host anyway.
+    saved = os.environ.get("MEM_SANDBOX")
+    os.environ["MEM_SANDBOX"] = "1"
+    try:
+        _write_memories(root / MEMORIES)
+    finally:
+        if saved is None:
+            os.environ.pop("MEM_SANDBOX", None)
+        else:
+            os.environ["MEM_SANDBOX"] = saved
     _write_edges(root)
     note_index.apply_index(root)
 

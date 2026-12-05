@@ -27,6 +27,18 @@ Consequence: the same bare `no` is `False` in a memory and `"no"` in a note; a b
 
 `notes.note.split_frontmatter` first removes a BOM and turns every CRLF into LF in the whole text (`notes.note._read_text` does the same on file reads, UTF-8 only), then requires `---\n` at offset 0. Notes therefore read CRLF/BOM files like LF files; a writer that starts from `_read_text` text writes LF without BOM, while `common._set_field` on raw text keeps both (section 4).
 
+## 2a. YAML quoting rules of `safe_dump` (every emitter below)
+
+Verified by `tests/parity/test_roundtrip.py` (`PLAIN`, `SINGLE_QUOTED`, `DOUBLE_QUOTED`), options `allow_unicode=True`, `width=10**6` (or `inf`). A string is quoted when plain YAML would read it back as something else.
+
+| Quoting | When | Examples |
+|---|---|---|
+| Plain | none of the cases below; `:` or `#` with no space beside it, `?` first, a quote character inside, a year-month, unicode | `a:b`, `a#b`, `?a`, `it's`, `say "x"`, `2026-11`, `1.5.0`, `café ✓` |
+| Single quotes | date-like (`YYYY-MM-DD`), bool/null words (`yes no on off true null ~`), numbers (`1234`, `1.5`, `0x1f`, `1_000`, `12:30`), a leading indicator (`- # @ * & ! % | > [ { = <<`), `: ` or ` #` inside, empty, padded with spaces, a quote at the start (the embedded `'` is doubled), a multi-line string | `'2026-11-07'`, `'yes'`, `'a: b'`, `''`, `'  pad'` |
+| Double quotes | the string needs an escape: tab, control characters | `"a\tb"`, `"\a"` |
+| Multi-line | a string with a newline is single-quoted and folded over several lines even at huge width | why `common._set_field` cannot take one (section 4.2) |
+| Unicode | written as is with `allow_unicode=True`; without it non-ASCII is escaped in double quotes (`"caf\xE9"`) | |
+
 ## 3. Memories
 
 Disk: `<memories folder>/<slug>.md`, global scope in the store's `memories/` (`memories.model.GLOBAL_DIR`), project scope in `<repo>/.memory/` (`PROJECT_DIR`). Slug: `memories.model.slug_of(claim)` (NFKD ASCII, first 8 `[a-z0-9]+` words joined by `-`, at most 60 characters, `memory` when empty); a taken name gets `-2`, `-3`, … (`memories.write._write_new`, exclusive create). The file name is the handle; a file read larger than `MAX_FILE_BYTES` (1 MiB) is an error record.
@@ -73,6 +85,7 @@ Body: everything after the closing fence line, as stored (`Memory.body`).
 | `memories.write.write_memory` → `_write_new` → `_render` | `yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, default_flow_style=False, width=10**6)` then `frontmatter.join(head, body)` | New file, LF, written with `newline="\n"`, exclusive create |
 | `memories.write.update` (also `observe`, `add_case`, `add_sighting`) | the same `safe_dump` options on the loaded mapping, `frontmatter.join(head, body, frontmatter.split(text))`, `safe_io.replace_file` | Rewrite of the whole head |
 | `memories.merge3._render_text` | the same options; `---\n` + head + `---\n` + body, LF | Merge driver output, order from `_dump` |
+| `commands.sources._union_topics` (`mem import`) | per added topic, `safe_dump({id: entry}, default_flow_style=True, width=10**6, allow_unicode=True)` stripped, outer braces removed: one `id: {flow entry}` line each, appended to the destination `topics.yaml` | Not a record; read back with `HubLoader` |
 | `memories.project_move`, `memories.project_links.link_text` | `safe_dump(..., sort_keys=False, allow_unicode=True, width=10**6)` (block style by default) | Other YAML files (`mem-project.yaml`), not records |
 
 **Field order on write (`_render`).** `kind`, `claim`, then each of `_RENDER_ORDER` whose value is truthy, in this order: `created`, `observed`, `status`, `context`, `valid_until`, `valid_until_set`, `sources`, `origin`, `reach`, `weight`, `owner_confirmed`, `triage`, `triage_reason`, `released`, `general`, `short`, `short_by`, `topic`, `load`, `log`, `versions`, `reviewed`, `reworded`, `reword_failed`. `observed` and `status` are always written. Dates are written as ISO strings, which `safe_dump` quotes (`created: '2026-12-05'`); lists are block lists. `_render` writes no `last_observed`, `distinct_from`, `promote`, `refuted`, `superseded_by`, `moved_*`: only `update` adds those (appended last, in the order of the keyword arguments). `_render` is the writer of a new file and of nothing else: a file that `update` has touched does not re-render to its bytes.
@@ -216,5 +229,7 @@ Quirks: `render_new` does not strip the title (the reader does, so a title with 
 | (a) engine-written | load with the kind's loader, re-render with the emitter that wrote it: memories `memories.parse._parse` + `memories.write._render`; notes `notes.note.split_frontmatter` + `commands.edit._dump_frontmatter` + body; syntheses `document.load_one` + `render_new` (+ `bumped` when `updated` differs from `created`). Bytes equal the file |
 | (b) hand-written | `frontmatter.split` then `join(parts.lines, parts.body, like=parts)` equals the file; one engine rewrite (memory `write.update`, note `common._set_field(…, "updated", …)`, synthesis `bumped`) is a fixpoint; the first result of each known quirk is pinned |
 | Determinism | two builds are byte-identical |
+
+Host independence: `build` uses no clock (dates are constants; `datetime.date.today` appears only in CLI handlers the corpus does not call) and no randomness. `write_memory` reads `os.environ` only in `parents.edge_entries` (transcript sightings naming two project keys), so `build` sets `MEM_SANDBOX=1` while writing memories and restores it; `test_build_does_not_depend_on_the_host_environment` checks it.
 
 Not covered by (a): files that `update` changed (`updated-*` memories: fixpoint only), notes rewritten by `_set_field`, syntheses after section edits (no round-trip emitter, the edit functions are the writers), `topics.yaml`, project files.
