@@ -210,7 +210,9 @@ jobs:
           uv tool install "$wheel"
           bin=$(uv tool dir --bin)
           ls -l "$bin"
-          "$bin/mem" --version  # answered by the Rust binary
-          "$bin/mem" protocol  # not ported: runs through the Python fallback
+          "$bin/mem" protocol  # not ported yet: the Rust binary runs the sibling `mem-py`
           "$bin/mem" --help > /dev/null
           "$bin/mem-py" protocol
+          "$bin/mem-auto" --help > /dev/null  # a Python entry point installed beside the binary
+          store="$sandbox/store"
+          "$bin/mem" init "$store"
