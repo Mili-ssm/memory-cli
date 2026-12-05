@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field, replace
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.capture import state as cs
-from memory_cli.core import codex_pass, headless, jobs, resources, write_lock
+from memory_cli.core import codex_pass, headless, jobs, mem_child, resources, write_lock
 from memory_cli.core import runner as runners
 from memory_cli.core.platform import locks
 from memory_cli.corroborate import decide as corroborate_decide
@@ -24,6 +23,7 @@ from memory_cli.corroborate import state as corroborate_state
 from memory_cli.memories import records
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
@@ -362,32 +362,15 @@ class Applier:
         }
         if project is not None:
             env["MEM_PROJECT"] = str(project)
-        child_env = resources.child_env(env)
-
-        def run() -> subprocess.CompletedProcess[str] | None:
-            try:
-                done = subprocess.run(
-                    [*MEM, *args],
-                    env=child_env,
-                    cwd=self.cwd,
-                    input=stdin,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=MEM_TIMEOUT,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                self.log(f"mem {args[0]}: could not run ({type(exc).__name__})")
-                return None
+        # exit 6: another `mem` holds the write lock; a pass that still gets it is logged and fails the action
+        done = mem_child.run(
+            [*MEM, *args], env, cwd=self.cwd, stdin=stdin, timeout=MEM_TIMEOUT, note=self.log
+        )
+        if done is not None:
             self.log(
                 f"mem {args[0]}: exit {done.returncode} {done.stdout.strip()[:120]!r} {done.stderr.strip()[:200]!r}"
             )
-            return done
-
-        # exit 6: another `mem` holds the write lock; a pass that still gets it is logged and fails the action
-        return write_lock.run_retrying(run, exit_of=lambda d: d.returncode, note=self.log)
+        return done
 
     def handle(self, lesson_id: str) -> str:
         return f"m:{self.lessons[lesson_id].memory.handle}"

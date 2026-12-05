@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import datetime
 import os
-import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from memory_cli.capture import extract as capture
-from memory_cli.core import resources, write_lock
+from memory_cli.core import mem_child, resources, write_lock
 from memory_cli.memories import records
+
+if TYPE_CHECKING:
+    import subprocess
 
 MEM = resources.mem_command()
 
@@ -30,23 +33,7 @@ def _run_mem(
     cmd: list[str], env: dict, stdin: str | None = None
 ) -> subprocess.CompletedProcess | None:
     """`bin/mem` with `cmd`, or None when it could not run."""
-
-    def run() -> subprocess.CompletedProcess | None:
-        try:
-            return subprocess.run(
-                cmd,
-                check=False,
-                env=resources.child_env(env),
-                input=stdin,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=MEM_TIMEOUT,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-
-    return write_lock.run_retrying(run, exit_of=lambda d: d.returncode)
+    return mem_child.run(cmd, env, stdin=stdin, timeout=MEM_TIMEOUT)
 
 
 def apply_global_sighting(

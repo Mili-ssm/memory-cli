@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from memory_cli.core.platform import executables
+from memory_cli.core.platform import executables, processes
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,6 +42,9 @@ class Session:
     disallowed: tuple[str, ...] = ()
     max_budget: float | None = None
     agent: str | None = None
+
+
+DRAIN_SECONDS = 2  # after a timeout, how long the killed session's output is read once more
 
 
 class Raw(NamedTuple):
@@ -132,21 +135,32 @@ def run_raw(
     refuse_unsafe_script(cmd)
     # Bytes, decoded here as UTF-8 whatever the locale: a text-mode timeout on Windows hands back the partial output
     # already decoded, past the point where a half-read multibyte character can be dropped.
-    kwargs: dict[str, Any] = {
-        "cwd": cwd,
-        "env": env,
-        "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": timeout,
-    }
-    if prompt is not None:
-        # `claude -p` with no prompt argument reads it from standard input
-        kwargs.update(stdin=None, input=prompt.encode("utf-8"))
+    process = processes.popen_detached(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL
+        if prompt is None
+        else subprocess.PIPE,  # `claude -p` with no prompt argument reads it from stdin
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
-        done = subprocess.run(cmd, check=False, **kwargs)
+        stdout, _ = process.communicate(None if prompt is None else prompt.encode("utf-8"), timeout)
     except subprocess.TimeoutExpired as exc:
-        return Raw(_decode(exc.stdout, errors, final=False), True)
-    return Raw(_decode(done.stdout, errors, final=True), False)
+        # The whole tree, not the child: a `.cmd` launcher's `node` would keep the pipes open and `communicate` blocked.
+        processes.kill_tree(process, ignore_permission=False)
+        partial = exc.stdout
+        try:  # on Windows the first `communicate` keeps no partial output: read what the killed tree left
+            partial, _ = process.communicate(timeout=DRAIN_SECONDS)
+        except subprocess.TimeoutExpired as again:
+            partial = again.stdout or partial
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()
+        process.wait()
+        return Raw(_decode(partial, errors, final=False), True)
+    return Raw(_decode(stdout, errors, final=True), False)
 
 
 def _decode(data: bytes | str | None, errors: str | None, *, final: bool) -> str:

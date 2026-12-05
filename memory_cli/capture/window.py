@@ -15,6 +15,7 @@ from memory_cli.capture import extract as capture
 from memory_cli.capture.apply import apply_all
 from memory_cli.capture.prompt import PARENT_LINE, _listed, recorded_lines, rules_text, session_cmd
 from memory_cli.core import headless, jobs
+from memory_cli.core.platform import executables
 from memory_cli.core.platform.files import is_link
 from memory_cli.memories import records
 
@@ -54,7 +55,7 @@ def private_dirs(folder: Path) -> None:
 
 
 def run_session(cmd: list[str], work: Path) -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
+    env = executables.harden_env({k: v for k, v in os.environ.items() if k not in SESSION_VARS})
     raw = headless.run_raw(cmd, cwd=work, env=env, timeout=SESSION_TIMEOUT).stdout
     return headless.parse(raw)
 

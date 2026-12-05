@@ -631,3 +631,15 @@ def test_drop_codex_home_succeeds_when_a_retry_gets_through(
     runner.drop_codex_home(run_dir)
     assert len(calls) == 3 and not (run_dir / "codex-home").exists()
     assert not capsys.readouterr().err
+
+
+def test_the_private_auth_copy_is_not_written_through_a_link(tmp_path: Path) -> None:
+    victim = tmp_path / "victim"
+    victim.write_text("keep", encoding="utf-8")
+    target = tmp_path / "auth.json"
+    target.symlink_to(victim)
+    source = tmp_path / "real-auth.json"
+    source.write_text(OLD_AUTH, encoding="utf-8")
+    with pytest.raises(OSError):  # ELOOP from `O_NOFOLLOW`
+        runner._copy_private(source, target)
+    assert victim.read_text(encoding="utf-8") == "keep"
