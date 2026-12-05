@@ -31,6 +31,7 @@ jobs:
     outputs:
       tests: ${{ steps.select.outputs.tests }}
       rust: ${{ steps.select.outputs.rust }}
+      deps: ${{ steps.select.outputs.deps }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -42,19 +43,27 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             tests=$(python3 scripts/affected.py --list --base "$BASE")
-            # The Rust legs (rust, parity) run when anything that builds or drives the binary changed
-            if git diff --name-only "$BASE...HEAD" | grep -Eq '^(rust/|tests/parity/|tests/support/process_mode\.py$|hatch_build\.py$|pyproject\.toml$|\.github/)'; then
-              rust=true
-            else
-              rust=false
-            fi
+            changed=$(git diff --no-renames --name-only "$BASE...HEAD")
+            # The Rust legs (rust, parity) run the whole suite as the Rust binary, so anything but documentation selects
+            # them; rust-deps only when Rust or the workflow changed.
+            rust=false
+            while IFS= read -r file; do
+              case "$file" in
+                tests/*) rust=true ;;
+                *.md | docs/* | LICENSE* | .gitignore) ;;
+                *) rust=true ;;
+              esac
+            done <<< "$changed"
+            if grep -Eq '^(rust/|\.github/)' <<< "$changed"; then deps=true; else deps=false; fi
           else
             tests=ALL
             rust=true
+            deps=true
           fi
-          echo "Selection: ${tests:-nothing}; rust legs: $rust"
+          echo "Selection: ${tests:-nothing}; rust legs: $rust; rust-deps: $deps"
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "deps=$deps" >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
@@ -188,7 +197,7 @@ jobs:
       - name: Not affected
         if: needs.select.outputs.rust != 'true'
         shell: bash
-        run: echo "::notice::No Rust file, parity test or build file changed"
+        run: echo "::notice::Only documentation changed"
       - if: needs.select.outputs.rust == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - if: needs.select.outputs.rust == 'true'
@@ -221,25 +230,25 @@ jobs:
           echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
           exit 1
       - name: Not affected
-        if: needs.select.outputs.rust != 'true'
-        run: echo "::notice::No Rust file, parity test or build file changed"
-      - if: needs.select.outputs.rust == 'true'
+        if: needs.select.outputs.deps != 'true'
+        run: echo "::notice::No Rust file or workflow changed"
+      - if: needs.select.outputs.deps == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - if: needs.select.outputs.rust == 'true'
+      - if: needs.select.outputs.deps == 'true'
         uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814  # v2.90.14
         with:
           tool: cargo-deny,cargo-shear
-      - if: needs.select.outputs.rust == 'true'
+      - if: needs.select.outputs.deps == 'true'
         working-directory: rust
         run: cargo deny --locked check
-      - if: needs.select.outputs.rust == 'true'
+      - if: needs.select.outputs.deps == 'true'
         working-directory: rust
         run: cargo shear
 
   # The parity oracle (docs/superpowers/plans/2026-12-05-memory-cli-rust-port.md): the CLI-level tests run `mem` as the
   # Rust binary (tests/support/process_mode.py builds it and lays it out beside `mem-py`). Runs everything, but on a
-  # pull request only when `rust/`, `tests/parity/`, the binary's build files or the workflow changed (`select` job); a
-  # Python engine change is covered by the `test` legs, and the job still reports success when it is not selected.
+  # pull request unless every changed file is documentation (`select` job), because a change to the Python engine or its
+  # tests can change what Rust must match; the job still reports success when it is not selected.
   # Today it proves the binary hop (Rust `mem` -> `mem-py`) in front of the Python engine; Rust handlers are covered by
   # the same run as their commands get ported.
   parity:
@@ -264,7 +273,7 @@ jobs:
       - name: Not affected
         if: needs.select.outputs.rust != 'true'
         shell: bash
-        run: echo "::notice::No Rust file, parity test or build file changed"
+        run: echo "::notice::Only documentation changed"
       - if: needs.select.outputs.rust == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - if: needs.select.outputs.rust == 'true'

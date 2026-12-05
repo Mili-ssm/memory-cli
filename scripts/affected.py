@@ -183,12 +183,13 @@ def _rust_crates(path: str) -> tuple[str, ...] | None:
 def rust_plan(changed: list[str]) -> tuple[list[str], list[str]]:
     """`(crates to `cargo test -p`, pytest paths to run with MEM_IMPL=rust)`; both empty without a Rust change.
 
-    A file `_rust_crates` cannot map makes `select` return `ALL`, which includes these tests, so it adds none here."""
+    Computed even when `select` returns `ALL`: the full run covers the Python suite, not the cargo tests. A file
+    `_rust_crates` cannot map adds none here (it makes `select` return `ALL`, which includes the Rust-mode tests)."""
     crates: set[str] = set()
     for raw in changed:
         path = PurePosixPath(raw).as_posix()
         if path.startswith(f"{RUST_DIR}/"):
-            crates.update(_rust_crates(path) or ())
+            crates.update(() if _is_docs(path) else _rust_crates(path) or ())
     ordered = [c for c in RUST_CRATES["mem-core"] if c in crates]
     return (ordered, [t for t in RUST_PYTEST if (REPO / t).is_dir()] if ordered else [])
 
@@ -219,12 +220,12 @@ def _selection_for(path: str, closures: dict[str, set[str]]) -> set[str] | None:
     """Tests of one changed file; None when it needs the full suite."""
     if path in FULL_RUN_EXACT or path.startswith(FULL_RUN_PREFIXES):
         return None
+    if _is_docs(path):  # also `rust/README.md`: documentation maps to no tests
+        return set()
     if path.startswith(f"{RUST_DIR}/"):
         return (
             set() if _rust_crates(path) else None
         )  # its tests are added by `select` and `rust_plan`
-    if _is_docs(path):
-        return set()
     if path.startswith(f"{ROOT}/"):
         return _engine_selection(path, closures)
     return _test_selection(path, closures)
@@ -242,7 +243,7 @@ def select(changed: list[str]) -> list[str] | str:
     paths = [PurePosixPath(raw).as_posix() for raw in changed]
     if any(path.startswith(f"{ROOT}/") and not _is_docs(path) for path in paths):
         selected |= {t for t in closures if t.startswith(ALWAYS_RUN)}
-    if any(path.startswith(f"{RUST_DIR}/") for path in paths):
+    if any(path.startswith(f"{RUST_DIR}/") and not _is_docs(path) for path in paths):
         selected |= {t for t in closures if t.startswith(RUST_PYTHON_TESTS)}
     return sorted(selected)
 
@@ -287,7 +288,7 @@ def main() -> int:
     args = parser.parse_args()
     changed = changed_files(args.base, args.files)
     selection = select(changed)
-    crates, rust_targets = rust_plan(changed) if selection != ALL else ([], [])
+    crates, rust_targets = rust_plan(changed)
     if args.list:
         print(selection if isinstance(selection, str) else " ".join(selection))
     elif args.list_rust:
@@ -302,7 +303,7 @@ def main() -> int:
 def _print_rust(selection: list[str] | str, crates: list[str], rust_targets: list[str]) -> None:
     if selection == ALL:
         print(ALL)
-    elif crates:
+    if crates:
         print(f"cargo: {' '.join(crates)}")
         print(f"rust-pytest: {' '.join(rust_targets)}")
 

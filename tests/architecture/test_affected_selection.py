@@ -128,3 +128,20 @@ def test_a_rust_change_runs_no_python_engine_suite_and_other_changes_run_no_carg
 @pytest.mark.parametrize("path", ["rust/stray.txt", "rust/new-crate/src/lib.rs"])
 def test_an_unmapped_file_under_rust_selects_everything(path):
     assert affected.select([path]) == affected.ALL
+
+
+def test_rust_documentation_selects_no_tests():
+    assert affected.select(["rust/README.md"]) == []
+    assert affected.rust_plan(["rust/README.md"]) == ([], [])
+
+
+def test_a_full_python_selection_still_prints_the_rust_plan(monkeypatch, capsys):
+    """`rust/...` with `tests/conftest.py`: the Python part is ALL, the cargo tests and Rust-mode CLI tests still run."""
+    changed = ["rust/mem/src/find.rs", "tests/conftest.py"]
+    monkeypatch.setattr("sys.argv", ["affected.py", "--list-rust", *changed])
+    assert affected.main() == 0
+    assert capsys.readouterr().out.splitlines() == [
+        affected.ALL,
+        "cargo: mem",
+        "rust-pytest: tests/parity tests/commands tests/mem",
+    ]
