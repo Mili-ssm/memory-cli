@@ -4,7 +4,6 @@
 import json
 import os
 import subprocess
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +14,7 @@ from memory_cli.entry import settle
 from memory_cli.settle import state as settle_state
 from support.fakes import claude as claude_fake
 from support.launch import inprocess_mem, run_entry, unique_run_folders
+from support.waiting import wait_until
 
 SETTLE = resources.mem_command("mem-settle")
 OLD, NEW = (
@@ -112,12 +112,10 @@ def status(w):
 
 
 def wait_status(w, seconds=30):
-    end = time.time() + seconds
-    while time.time() < end:
-        if (w.state / "status.json").exists() and status(w).get("state") in {"ok", "failed"}:
-            return True
-        time.sleep(0.2)
-    return False
+    def done():
+        return (w.state / "status.json").exists() and status(w).get("state") in {"ok", "failed"}
+
+    return wait_until(done, timeout=seconds, interval=0.1, message="the settle run never finished")
 
 
 def text_of(w, capsys):

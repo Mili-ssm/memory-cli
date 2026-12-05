@@ -4,10 +4,10 @@ import os
 import subprocess
 import sys
 import textwrap
-import time
 
 from memory_cli.core.platform import processes
 from memory_cli.hooks import detached
+from support.waiting import wait_until
 
 
 def spy(monkeypatch):
@@ -54,9 +54,7 @@ def test_a_large_input_reaches_a_child_that_reads_after_the_hook_exited(tmp_path
     )
     subprocess.run([sys.executable, "-c", hook], check=True, timeout=60)  # the hook returns at once
     gate.write_text("go")
-    end = time.monotonic() + 30
-    while not seen.exists() and time.monotonic() < end:
-        time.sleep(0.01)
+    wait_until(seen.exists, timeout=30, message="the child never read the input")
     assert seen.read_text() == str(size)
 
 

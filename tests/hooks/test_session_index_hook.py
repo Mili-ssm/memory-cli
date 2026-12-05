@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import threading
-import time
 
 import pytest
 from memory_cli.commands import hooks as engine
@@ -192,11 +191,11 @@ def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
         engine, "session_start", lambda root, data, **kwargs: release.wait(30) and "late"
     )
     monkeypatch.setattr(session_index, "TIME_LIMIT", 0.3)
-    started = time.monotonic()
-    out = run()
-    elapsed = time.monotonic() - started
-    release.set()
-    assert out == RULES_CLAUDE and elapsed < 3
+    try:
+        out = run()  # returns while the engine thread still waits: only the limit can end the call
+        assert not release.is_set() and out == RULES_CLAUDE
+    finally:
+        release.set()
 
 
 def test_an_empty_engine_answer_gives_the_fallback(run, monkeypatch):

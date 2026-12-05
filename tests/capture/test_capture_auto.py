@@ -30,6 +30,7 @@ from memory_cli.core import jobs
 from support.capture import GOOD, SPEC, entry, hook, lines_for, mem
 from support.markers import needs_uv
 from support.modes import assert_mode
+from support.waiting import wait_until
 
 SECOND = {
     **GOOD,
@@ -456,16 +457,9 @@ def test_budget_option_reaches_the_session(world):
     assert float(args[args.index("--max-budget-usd") + 1]) == pytest.approx(0.25)
 
 
-def wait_for(path, seconds=10):
+def has_content(path):
     """Whether `path` exists with content: the detached process creates the file before it writes to it."""
-
-    def written():
-        return path.exists() and path.stat().st_size > 0
-
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and not written():
-        time.sleep(0.05)
-    return written()
+    return path.exists() and path.stat().st_size > 0
 
 
 @pytest.mark.slow
@@ -473,7 +467,9 @@ def test_a_capture_that_wrote_starts_the_corroboration_pass(world, monkeypatch):
     started = world.tmp / "started"
     load_capture(monkeypatch, world, started, detached=True)
     capture_auto.auto_run("session-end", world.transcript, world.project, str(world.fake))
-    assert wait_for(started)
+    wait_until(
+        lambda: has_content(started), timeout=10, message="the corroboration pass never started"
+    )
     assert started.read_text().split() == ["auto", "--claude", str(world.fake)]
     assert log_lines(world)[-1]["written"]["remembered"] == 1
 
