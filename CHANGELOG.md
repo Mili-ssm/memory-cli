@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-05
+
 ### Security
 
 - Background runs on Windows (synthesize, backfill, integrate, settle, auto, capture windows) start their Claude Code and `mem` children with `NoDefaultCurrentDirectoryInExePath=1`, so an npm `claude.cmd` launcher can no longer run a `node.cmd` left in the session's work folder.
