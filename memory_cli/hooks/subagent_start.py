@@ -1,7 +1,7 @@
 """SubagentStart `subagent-start`: the port of the plugin's `subagent-start.sh`.
 
 A fixed text for every subagent but the plugin's own, which carry their own instructions. Takes input that is not
-JSON (`registry.RAW_INPUT`): the bash hook answered it too, with the subagent's name searched in the raw text."""
+JSON: the bash hook answered it too, with the subagent's name searched in the raw text."""
 
 from __future__ import annotations
 

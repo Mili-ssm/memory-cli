@@ -7,12 +7,12 @@ import os
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 from memory_cli.hooks import dispatch, post_compact
 from memory_cli.mem import main
 from memory_cli.session import compact_log
+from support import waiting
 
 SUMMARY_CHARS = 5_000_000
 NUDGE = 'The summary lists 1 item marked "not yet recorded": record each with mem remember before you continue.'
@@ -142,10 +142,10 @@ def test_an_unsafe_session_id_is_logged_as_null(tmp_path, stdin, capsys, session
     assert last_log(tmp_path)[1]["session"] is None
 
 
-def test_a_large_summary_stays_fast(tmp_path, stdin, capsys):
-    started = time.monotonic()
-    hook(stdin, capsys, data(project(tmp_path), compact_summary="x" * SUMMARY_CHARS))
-    assert time.monotonic() - started < post_compact.TIME_LIMIT / 2
+def test_a_large_summary_is_checked_within_the_limit(tmp_path, stdin, capsys):
+    """The hook prints only what the check finished within `TIME_LIMIT`: its text shows the limit was not hit."""
+    out = hook(stdin, capsys, data(project(tmp_path), compact_summary="x" * SUMMARY_CHARS))
+    assert "The summary has no handoff block" in out
     assert last_log(tmp_path)[1]["chars"] == SUMMARY_CHARS
 
 
@@ -167,7 +167,7 @@ def test_a_summary_without_a_block_prints_the_request(tmp_path, stdin, capsys):
 def test_post_compact_is_registered():
     from memory_cli.hooks import registry  # ruff: ignore[import-outside-top-level]
 
-    assert "post-compact" in registry.events() and "post-compact" in registry.RAW_INPUT
+    assert "post-compact" in registry.events()
 
 
 def test_post_compact_cases_print_what_compact_log_prints(tmp_path, stdin, capsys, monkeypatch):
@@ -202,40 +202,30 @@ def test_a_check_that_hangs_is_dropped_at_a_shortened_limit(tmp_path, stdin, cap
 
     monkeypatch.setattr(compact_log, "check", hang)
     monkeypatch.setattr(post_compact, "TIME_LIMIT", 0.3)
-    started = time.monotonic()
+    outputs: list[str] = []
+    worker = threading.Thread(
+        target=lambda: outputs.append(hook(stdin, capsys, data(project(tmp_path)))), daemon=True
+    )
     try:
-        assert not hook(stdin, capsys, data(project(tmp_path)))
-        assert time.monotonic() - started < 3
+        worker.start()
+        # 10x the 0.3 s limit, under the real 4 s one: only the shortened limit can end the call
+        waiting.wait_until(
+            lambda: not worker.is_alive(), timeout=3, message="the hook waited on the check"
+        )
+        assert not release.is_set()
+        assert outputs == [""]
     finally:
         release.set()
+        worker.join(5)
 
 
-def test_the_limit_is_4_seconds():
-    assert pytest.approx(4.0) == post_compact.TIME_LIMIT
-
-
-def test_the_limit_counts_the_stdin_wait(tmp_path, capsys, monkeypatch):
-    """Stdin held open and a check that never ends: the whole hook stops at the limit (shortened), not stdin + limit."""
-    release = threading.Event()
-
-    def hang(*_args, **_kwargs):
-        release.wait(30)
-        return "late output"
-
-    monkeypatch.setattr(compact_log, "check", hang)
-    monkeypatch.setattr(post_compact, "TIME_LIMIT", 1.0)
-    read_end, write_end = os.pipe()
-    started = time.monotonic()
-    try:
-        assert dispatch.run(["post-compact"], stdin_fd=read_end, deadline=0.8) == 0
-        assert time.monotonic() - started < 1.5
-        assert not capsys.readouterr().out
-    finally:
-        release.set()
-        # write end first: EOF ends the reader thread's `os.read`; on Windows, closing the read end while that read
-        # is pending blocks on the descriptor's lock and hangs the test
-        os.close(write_end)
-        os.close(read_end)
+@pytest.mark.parametrize(("waited", "left"), [(0.0, 4.0), (1.5, 2.5), (3.9, 0.1), (6.0, 0.0)])
+def test_the_4_second_limit_counts_from_the_hook_start_including_the_stdin_wait(
+    limit_given_to_worker, monkeypatch, waited, left
+):
+    """The worker gets the limit minus the stdin wait, never the whole limit after it (a fake clock, no real wait)."""
+    monkeypatch.setattr(compact_log, "check", lambda *_args, **_kwargs: "")
+    assert limit_given_to_worker("post-compact", post_compact, waited) == pytest.approx(left)
 
 
 @pytest.mark.parametrize("complete", [True, False])

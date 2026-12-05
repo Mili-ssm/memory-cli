@@ -66,7 +66,7 @@ def resolve(name: str, path: str | None = None, *, allow_script: bool = False) -
     there, so a repository could plant `git.exe` or `claude.bat` and have it run.
 
     A Windows `.cmd`/`.bat` matches only with `allow_script=True`: `cmd.exe` re-reads `& | ^` in an argument (a project
-    folder named `x&evil` in `git -C`), so only a launch that goes through `headless.refuse_unsafe_script` (claude,
+    folder named `x&evil` in `git -C`), so only a launch that goes through `refuse_unsafe_script` (claude,
     codex) asks for one."""
     entries = os.environ.get("PATH", "") if path is None else path
     for raw in entries.split(os.pathsep):
@@ -97,11 +97,6 @@ def harden_env(env: dict[str, str]) -> dict[str, str]:
     if WINDOWS:
         env[_NO_CWD_EXE] = "1"
     return env
-
-
-def on_windows() -> bool:
-    """The engine runs on Windows (one place to fake in a test)."""
-    return WINDOWS
 
 
 def script_unsafe_char(args: list[str]) -> str | None:
@@ -136,3 +131,13 @@ def write_python_launcher(folder: Path, name: str, python_source: str) -> Path:
     )
     launcher.chmod(0o755)
     return launcher
+
+
+def refuse_unsafe_script(cmd: list[str]) -> None:
+    """`OSError` when `cmd` runs a Windows `.cmd`/`.bat` and the program path or an argument holds a character that
+    `cmd.exe` would re-read as syntax; any other `cmd` passes."""
+    if is_script(cmd[0]) and (char := script_unsafe_char(cmd)):
+        raise OSError(
+            f"cannot launch {cmd[0]} through cmd.exe: its path or an argument holds {char!r}, which cmd.exe would re-read as syntax; "
+            "use a native .exe instead of the npm .cmd launcher (claude: install the native claude.exe, https://claude.ai/install.ps1)"
+        )

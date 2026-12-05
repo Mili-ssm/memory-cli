@@ -1,6 +1,7 @@
 """The lock seam (`core/platform/locks.py`) on both systems: the same cases run on POSIX (`flock`) and on Windows
 (`LockFileEx`). Windows-only cases skip elsewhere; the Windows CI probe runs them."""
 
+import errno
 import os
 import subprocess
 import sys
@@ -107,3 +108,13 @@ def test_a_new_lock_file_is_private_on_posix(path):
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only: LockFileEx")
 def test_importing_the_seam_loads_no_fcntl_on_windows():
     assert "fcntl" not in sys.modules
+
+
+def test_a_lock_file_that_is_a_symlink_is_refused_and_its_target_left_alone(path, tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    path.symlink_to(victim)
+    with pytest.raises(OSError) as refused:
+        locks.open_lock(path)
+    assert refused.value.errno == errno.ELOOP
+    assert victim.read_text() == "keep"

@@ -15,6 +15,8 @@ from memory_cli.memories import parents
 from support import clock
 from support.isolation import drop_inherited_env
 
+PRODUCT_PARENT_BUDGET = parents.PARENT_BUDGET_SECONDS  # before `roomy_parent_budget` replaces it
+
 clock.pin_today()  # before any test module computes its TODAY at import
 
 # `bin/mem` runs `uv run --script`: the slow tier needs a uv cache that no other session shares (two suites at
@@ -145,9 +147,16 @@ def lf_fixture_files(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def roomy_parent_budget(monkeypatch):
-    """The 0.25 s budget for loading all parents (a session-start limit) drops a parent whole on a loaded runner, and
+    """The product's 0.25 s budget for loading all parents (a session-start limit) drops a parent whole on a loaded runner, and
     a test that reads parents then sees the global record instead. Tests that are about the budget set their own."""
     monkeypatch.setattr(parents, "PARENT_BUDGET_SECONDS", 30.0)
+
+
+@pytest.fixture
+def product_parent_budget(monkeypatch):
+    """Put the product's own parent budget back, for the test about that value."""
+    monkeypatch.setattr(parents, "PARENT_BUDGET_SECONDS", PRODUCT_PARENT_BUDGET)
+    return PRODUCT_PARENT_BUDGET
 
 
 @pytest.fixture(autouse=True)

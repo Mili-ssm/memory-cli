@@ -3,7 +3,7 @@
 On Claude it prints the handoff instruction for the summary (`handoff.INSTRUCTION`, the one text the bash heredoc
 repeated); on Codex nothing, as Codex ignores a PreCompact hook's output. Then, with the option `auto_capture` exactly
 `true`, it starts `mem-capture auto --trigger pre-compact [--claude PATH]` detached with the hook's input on its
-standard input. Takes input that is not JSON (`registry.RAW_INPUT`): the bash never parsed it."""
+standard input. Takes input that is not JSON: the bash never parsed it."""
 
 from __future__ import annotations
 

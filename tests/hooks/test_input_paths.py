@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from memory_cli.capture import auto as capture_auto
 from memory_cli.capture import sweep
-from memory_cli.commands import hooks as hook_commands
 from memory_cli.core.platform import files
 from memory_cli.hooks import input as hook_input
+from memory_cli.session.cwd import cwd_of
 
 
 @pytest.fixture
@@ -62,12 +62,12 @@ def test_sweep_drops_a_unc_transcript(folder: Path, monkeypatch):
     assert sweep._swept_transcript({"transcript_path": _unc(folder / "t.jsonl")}) is None
 
 
-def test_hook_scope_cwd_falls_back_to_the_current_folder_for_a_unc_cwd(
+def test_cwd_of_falls_back_to_the_current_folder_for_a_unc_cwd(
     folder: Path, monkeypatch, tmp_path: Path
 ):
     monkeypatch.chdir(tmp_path)
     sub = folder / "s"
     sub.mkdir()
     monkeypatch.setattr(files, "WINDOWS", True)
-    assert hook_commands._hook_cwd({"cwd": str(sub)}) == sub
-    assert hook_commands._hook_cwd({"cwd": _unc(sub)}) == Path.cwd()
+    assert cwd_of({"cwd": str(sub)}) == sub
+    assert cwd_of({"cwd": _unc(sub)}) == Path.cwd()

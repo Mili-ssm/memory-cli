@@ -12,10 +12,9 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from memory_cli.core.platform import files
 
 if sys.platform == "win32":
     import ctypes
@@ -81,8 +80,9 @@ else:
 
 
 def open_lock(path: str | Path, mode: int = 0o600) -> int:
-    """Open `path` read-write, creating it with `mode` when missing: the descriptor to pass to `try_lock`."""
-    return os.open(path, os.O_RDWR | os.O_CREAT, mode)
+    """Open `path` read-write, creating it with `mode` when missing: the descriptor to pass to `try_lock`. A symlink
+    at `path` is refused with `OSError(ELOOP)`, never followed."""
+    return files.open_nofollow(Path(path), os.O_RDWR | os.O_CREAT, mode)
 
 
 def try_lock(fd: int, *, shared: bool = False) -> None:

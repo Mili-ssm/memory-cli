@@ -11,6 +11,8 @@ from memory_cli.core import headless
 from memory_cli.core.headless import Raw, Session
 from memory_cli.core.platform import executables
 from support.executables import write_fake
+from support.session_process import FakeSession, fake_session
+from support.waiting import wait_until
 
 BANNED = ("override", "batched", "TypeAliasType")
 SETTINGS = Path("/s.json")  # the engine passes `str(path)`: backslashes on Windows
@@ -101,6 +103,26 @@ def test_run_raw_returns_stdout(tmp_path: Path) -> None:
     assert raw == Raw("hello\n", False)
 
 
+def test_run_raw_kills_the_detached_session_when_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = fake_session(monkeypatch, FakeSession(interrupt=KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        headless.run_raw(["claude"], cwd=tmp_path, env={}, timeout=1)
+    assert session.killed
+    assert session.waited
+
+
+def test_run_raw_reaps_the_session_when_the_kill_of_a_timed_out_tree_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = fake_session(monkeypatch, FakeSession(timed_out=True))
+    session.kill_error = PermissionError("denied")
+    with pytest.raises(PermissionError):
+        headless.run_raw(["claude"], cwd=tmp_path, env={}, timeout=1)
+    assert session.waited
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("errors", [None, "replace"])
 def test_run_raw_timeout_keeps_partial_output(tmp_path: Path, errors: str | None) -> None:
@@ -134,26 +156,20 @@ def test_run_raw_missing_binary_raises(tmp_path: Path) -> None:
 def test_run_raw_reads_bytes_and_decodes_them_as_utf8_with_the_given_errors(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    seen: dict = {}
-
-    def stub(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        seen.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, "caf\u00e9\r\nok \xff".encode("latin-1"), b"")
-
-    monkeypatch.setattr(headless.subprocess, "run", stub)
+    started = fake_session(monkeypatch, FakeSession("caf\u00e9\r\nok \xff".encode("latin-1")))
     env = {"A": "1"}
     with pytest.raises(UnicodeDecodeError):
         headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3)
     raw = headless.run_raw(["x"], cwd=tmp_path, env=env, timeout=3, errors="replace")
     assert raw == Raw("caf\ufffd\nok \ufffd", False)  # latin-1 bytes are not UTF-8; CRLF becomes LF
-    assert seen == {
-        "check": False,
+    assert started.kwargs == {
         "cwd": tmp_path,
         "env": env,
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": 3,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert started.communicated[-1] == (None, 3)
 
 
 @pytest.mark.parametrize(
@@ -174,10 +190,7 @@ def test_run_raw_timeout_decodes_partial(
     errors: str | None,
     expected: str,
 ) -> None:
-    def stub(cmd: list[str], **kwargs: object) -> None:
-        raise subprocess.TimeoutExpired(cmd, 1, output=partial)
-
-    monkeypatch.setattr(headless.subprocess, "run", stub)
+    fake_session(monkeypatch, FakeSession(partial=partial, timed_out=True))
     assert headless.run_raw(["x"], cwd=tmp_path, env={}, timeout=1, errors=errors) == Raw(
         expected, True
     )
@@ -248,12 +261,12 @@ def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
 def test_permission_path_on_windows_is_the_absolute_form_claude_code_matches(
     path: str, rule_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "WINDOWS", True)
+    monkeypatch.setattr(headless, "WINDOWS", True)
     assert headless.permission_path(path) == rule_path
 
 
 def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(executables, "WINDOWS", False)
+    monkeypatch.setattr(headless, "WINDOWS", False)
     assert headless.permission_path("/home/u/work") == "//home/u/work"
     # a backslash is a legal file name character there: it must survive
     assert headless.permission_path("/home/u/a\\b") == "//home/u/a\\b"
@@ -265,7 +278,7 @@ def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_characte
 ) -> None:
     monkeypatch.setattr(executables, "WINDOWS", True)
     ran: list[object] = []
-    monkeypatch.setattr(headless.subprocess, "run", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(headless.processes, "popen_detached", lambda *a, **k: ran.append(a))
     cmd = ["claude.cmd", "-p", "prompt", "--allowedTools", f"Read(x{char}y)"]
     with pytest.raises(OSError, match=r"claude\.exe"):
         headless.run_raw(cmd, cwd=tmp_path, env={}, timeout=1)
@@ -284,12 +297,63 @@ def test_an_exe_launcher_is_not_checked_for_cmd_special_characters(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(executables, "WINDOWS", True)
-    seen: list[object] = []
-
-    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
-        seen.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, b"", b"")
-
-    monkeypatch.setattr(headless.subprocess, "run", fake_run)
+    started = fake_session(monkeypatch)
     headless.run_raw(["claude.exe", "--x", "a&b"], cwd=tmp_path, env={}, timeout=1)
-    assert seen
+    assert started.calls
+
+
+def test_run_raw_kills_the_whole_tree_on_timeout_and_keeps_the_partial_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started = fake_session(monkeypatch, FakeSession(partial=b"half", timed_out=True))
+    raw = headless.run_raw(["claude.exe", "-p"], cwd=tmp_path, env={}, timeout=1)
+    assert raw == Raw("half", True)
+    assert started.killed == [{"ignore_permission": False}]  # one tree kill, as `run_codex` does
+    assert [t for _, t in started.communicated] == [1, headless.DRAIN_SECONDS]
+
+
+def test_run_raw_reads_what_the_killed_tree_left(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_session(monkeypatch, FakeSession(partial=None, timed_out=True, drained=b"late"))
+    assert headless.run_raw(["x"], cwd=tmp_path, env={}, timeout=1) == Raw("late", True)
+
+
+def test_run_raw_sends_the_prompt_of_a_cmd_launcher_on_stdin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(executables, "WINDOWS", True)
+    started = fake_session(monkeypatch)
+    headless.run_raw(["claude.cmd", "-p", "hi\nthere"], cwd=tmp_path, env={}, timeout=1)
+    assert started.cmd == ["claude.cmd", "-p"]
+    assert started.kwargs["stdin"] == subprocess.PIPE
+    assert started.communicated == [(b"hi\nthere", 1)]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the POSIX process group; Windows uses taskkill"
+)
+def test_run_raw_timeout_takes_a_grandchild_that_holds_the_pipes(tmp_path: Path) -> None:
+    marker = tmp_path / "pid"
+    grand = "import time; time.sleep(60)"
+    child = (
+        "import subprocess, sys, time, pathlib;"
+        f"g = subprocess.Popen([sys.executable, '-c', {grand!r}]);"
+        f"pathlib.Path({str(marker)!r}).write_text(str(g.pid));"
+        "time.sleep(60)"
+    )
+    raw = headless.run_raw(
+        [sys.executable, "-c", child], cwd=tmp_path, env=dict(os.environ), timeout=2.0
+    )
+    assert raw.timed_out
+    grandchild = int(marker.read_text())
+
+    def gone() -> bool:
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    wait_until(gone, timeout=10, message="the grandchild outlived the timeout")

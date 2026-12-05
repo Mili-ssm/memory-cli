@@ -32,7 +32,8 @@ def env(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def started(monkeypatch):
+def detached(monkeypatch):
+    """(command, kwargs) of each detached start."""
     calls = []
     monkeypatch.setattr(processes, "popen_detached", lambda cmd, **kw: calls.append((cmd, kw)))
     return calls
@@ -55,67 +56,62 @@ def run(tmp_path, capsys):
     return call
 
 
-def test_starts_the_exact_command_silently(run, started, monkeypatch):
+def test_starts_the_exact_command_silently(run, detached, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_STORE", "/s")
     run()
-    ((cmd, kwargs),) = started
+    ((cmd, kwargs),) = detached
     assert cmd[-6:] == COMMAND and "--bin" not in cmd
     assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stdout"] == subprocess.DEVNULL
     assert kwargs["env"]["MEM_STORE"] == "/s"
 
 
-def test_a_marked_default_store_counts_as_configured(tmp_path, run, started):
+def test_a_marked_default_store_counts_as_configured(tmp_path, run, detached):
     store = tmp_path / "share" / "agent-memory" / "store"
     store.mkdir(parents=True)
     (store / "mem-store.yaml").write_text("")
     run()
-    assert started[0][1]["env"]["MEM_STORE"] == str(store)
+    assert detached[0][1]["env"]["MEM_STORE"] == str(store)
 
 
-def test_config_file_store(tmp_path, run, started):
+def test_config_file_store(tmp_path, run, detached):
     (tmp_path / "c" / "agent-memory").mkdir(parents=True)
     (tmp_path / "c" / "agent-memory" / "store").write_text(f"{tmp_path}/named\n")
     run()
-    assert started[0][1]["env"]["MEM_STORE"] == f"{tmp_path}/named"
+    assert detached[0][1]["env"]["MEM_STORE"] == f"{tmp_path}/named"
 
 
-def test_memories_option_is_handed_on(run, started, monkeypatch):
+def test_memories_option_is_handed_on(run, detached, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_STORE", "/s")
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_MEMORIES", "/m")
     run()
-    assert started[0][1]["env"]["MEM_MEMORIES"] == "/m"
+    assert detached[0][1]["env"]["MEM_MEMORIES"] == "/m"
 
 
 @pytest.mark.parametrize("sandbox", [None, "0", "true"])
-def test_codex_store_comes_from_the_config_file(tmp_path, run, started, monkeypatch, sandbox):
+def test_codex_store_comes_from_the_config_file(tmp_path, run, detached, monkeypatch, sandbox):
     (tmp_path / "c" / "agent-memory").mkdir(parents=True)
     (tmp_path / "c" / "agent-memory" / "store").write_text("/codex/store\n")
     if sandbox:
         monkeypatch.setenv("MEM_SANDBOX", sandbox)  # only exactly 1 is the sandbox
     run("--host", "codex")
-    assert started[0][1]["env"]["MEM_STORE"] == "/codex/store"
-    assert started[0][1]["env"]["MEM_HOST"] == "codex"
+    assert detached[0][1]["env"]["MEM_STORE"] == "/codex/store"
+    assert detached[0][1]["env"]["MEM_HOST"] == "codex"
 
 
 @pytest.mark.parametrize("extra", [{}, {"CLAUDE_PLUGIN_OPTION_STORE": "/s", "MEM_SANDBOX": "1"}])
-def test_nothing_starts_without_a_store_or_in_the_sandbox(run, started, monkeypatch, extra):
+def test_nothing_starts_without_a_store_or_in_the_sandbox(run, detached, monkeypatch, extra):
     for name, value in extra.items():
         monkeypatch.setenv(name, value)
     run()
-    assert started == []
+    assert detached == []
 
 
-def test_input_that_is_not_json_still_starts_the_command(run, started, monkeypatch):
+def test_input_that_is_not_json_still_starts_the_command(run, detached, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_STORE", "/s")
     run(text="not json")
-    assert len(started) == 1
+    assert len(detached) == 1
 
 
-def test_a_start_that_fails_is_silent(run, monkeypatch):
+def test_a_start_that_fails_is_silent(run, monkeypatch, start_refused):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_STORE", "/s")
-
-    def refuse(cmd, **kwargs):
-        raise FileNotFoundError(cmd[0])
-
-    monkeypatch.setattr(processes, "popen_detached", refuse)
     run()

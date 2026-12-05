@@ -392,3 +392,54 @@ def test_the_platform_probe_guard_bites_on_a_violation(source: str):
 
 def test_the_platform_probe_guard_passes_the_flag():
     assert not _platform_probes(ast.parse("from memory_cli.core.platform.system import WINDOWS"))
+
+
+# Policy branches that still read the flag outside the seam. The set may only shrink: a new decision on the
+# operating system belongs in a `core/platform/` function (as `modes.has_mode` and `processes.parent_executable`
+# did), and an importer that drops the flag leaves the set.
+SYSTEM_IMPORTERS = {
+    "commands/common.py",
+    "core/config.py",
+    "core/headless.py",
+    "core/resources.py",
+    "core/runner.py",
+}
+
+
+def _imports_system(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            if node.module == "memory_cli.core.platform.system":
+                return True
+            if node.module == "memory_cli.core.platform" and any(
+                a.name == "system" for a in node.names
+            ):
+                return True
+        elif isinstance(node, ast.Import) and any(
+            a.name == "memory_cli.core.platform.system" for a in node.names
+        ):
+            return True
+    return False
+
+
+def test_modules_outside_the_seam_that_import_system_stay_within_the_shrinking_allowlist():
+    found = {
+        path.relative_to(PACKAGE).as_posix()
+        for path in PACKAGE.rglob("*.py")
+        if SEAM not in path.parents and _imports_system(ast.parse(path.read_text(encoding="utf-8")))
+    }
+    assert found <= SYSTEM_IMPORTERS, (
+        f"move the platform decision into core/platform/ instead of importing system: {sorted(found - SYSTEM_IMPORTERS)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from memory_cli.core.platform.system import WINDOWS",
+        "from memory_cli.core.platform import system",
+        "import memory_cli.core.platform.system",
+    ],
+)
+def test_the_system_importer_guard_bites_on_every_import_form(source: str):
+    assert _imports_system(ast.parse(source))

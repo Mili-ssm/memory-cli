@@ -5,7 +5,8 @@ Input is a list of changed files: arguments, `--base REF` (`git diff REF...HEAD`
 since its merge-base with `origin/main` when that ref exists, plus uncommitted and untracked files). A test file is selected when the static import closure of the test, its sibling helpers, its
 conftest files and `tests/support` contains a changed engine module. Every test of a feature package is also selected
 when that package changes, because the tests that launch `mem` reach the engine through a subprocess the closure
-cannot see. The architecture and packaging tests scan the whole tree, so they run with any engine change.
+cannot see. A test that imports `mem` also follows `mem`'s own imports, so a module reached only through `mem.py`
+selects the tests that call `mem`. The architecture and packaging tests scan the whole tree, so they run with any engine change.
 
 A change to shared infrastructure, or to a file this script cannot map, selects everything: it fails safe.
 Output: `--list` prints test paths separated by spaces, `ALL`, or nothing; `--run` runs pytest on the selection.
@@ -36,9 +37,11 @@ FULL_RUN_ENGINE = {
     "launcher.py",
     "__main__.py",
 }  # `mem.py` reaches everything; the others start it
-# Modules that import every command: a closure stops at them, or every test would reach every module. The tests
-# that run `mem` are selected by their owning package instead.
+# Modules that import every command: a closure stops at them when it reaches them through another module, or every
+# test would reach every module. A test that imports `mem` itself (directly or through a helper) is a seed and does
+# follow `mem`'s edges, because it dispatches the commands it runs; `launcher` and `__main__` only start `mem`.
 DISPATCHERS = {"mem", "launcher", "__main__"}
+FOLLOWED_DISPATCHER = "mem"
 FULL_RUN_EXACT = {
     "pyproject.toml",
     "uv.lock",
@@ -108,7 +111,7 @@ def _reach(graph: dict[str, set[str]], seeds: set[str]) -> set[str]:
         current = todo.pop()
         if current not in seen:
             seen.add(current)
-            if current not in DISPATCHERS:
+            if current not in DISPATCHERS or (current in seeds and current == FOLLOWED_DISPATCHER):
                 todo.extend(graph.get(current, ()))
     return seen
 

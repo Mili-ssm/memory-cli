@@ -13,11 +13,13 @@ import pytest
 from memory_cli.capture.prompt import session_cmd
 from memory_cli.capture.window import run_session
 from memory_cli.core import headless, mem_child
+from memory_cli.core.platform import executables
 from memory_cli.corroborate import run as corroborate_run
 from memory_cli.research import pipeline as research_pipeline
 from memory_cli.synthesize import pipeline as synth_pipeline
 from memory_cli.synthesize import references as backfill
 from support.executables import write_fake
+from support.session_process import FakeSession, fake_session
 
 BUDGET = 0.25
 PROMPT = "the prompt"
@@ -77,30 +79,10 @@ def mem_synthesize() -> ModuleType:
     return mem_child
 
 
-class Recorder:
-    """A stand-in for `subprocess.run`: records every call and answers with an empty stdout."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[list[str], dict[str, Any]]] = []
-
-    def __call__(self, cmd: list[str], **kwargs: Any) -> SimpleNamespace:
-        self.calls.append((cmd, kwargs))
-        return SimpleNamespace(stdout="")
-
-    @property
-    def cmd(self) -> list[str]:
-        return self.calls[-1][0]
-
-    @property
-    def kwargs(self) -> dict[str, Any]:
-        return self.calls[-1][1]
-
-
 @pytest.fixture
-def run(monkeypatch: pytest.MonkeyPatch) -> Recorder:
-    recorder = Recorder()
-    monkeypatch.setattr(subprocess, "run", recorder)
-    return recorder
+def run(monkeypatch: pytest.MonkeyPatch) -> FakeSession:
+    """The detached session process every `headless.run_raw` call starts: records its command and keywords."""
+    return fake_session(monkeypatch)
 
 
 @pytest.fixture
@@ -231,7 +213,7 @@ def test_background_sessions_list_unread_short_forms_and_no_entry_names_read() -
     assert not any(sub == "rules" or "--read" in sub for sub in allowed)
 
 
-def test_synthesis_command_line_minimal(run: Recorder, plugin: Path, tmp_path: Path) -> None:
+def test_synthesis_command_line_minimal(run: FakeSession, plugin: Path, tmp_path: Path) -> None:
     work, settings, store = tmp_path / "work", tmp_path / "settings.json", tmp_path / "store"
     synth_pipeline.run_session(
         CLAUDE,
@@ -270,7 +252,7 @@ def test_synthesis_command_line_minimal(run: Recorder, plugin: Path, tmp_path: P
 
 
 def test_synthesis_command_line_with_effort_budget_and_agent(
-    run: Recorder, plugin: Path, tmp_path: Path
+    run: FakeSession, plugin: Path, tmp_path: Path
 ) -> None:
     work, settings = tmp_path / "work", tmp_path / "settings.json"
     synth_pipeline.run_session(
@@ -440,7 +422,7 @@ def test_research_session_env(crafted: dict[str, str]) -> None:
     assert env["PATH"] == os.pathsep.join([crafted["cache"], crafted["plain"]])
 
 
-def test_capture_session_env(run: Recorder, crafted: dict[str, str], tmp_path: Path) -> None:
+def test_capture_session_env(run: FakeSession, crafted: dict[str, str], tmp_path: Path) -> None:
     run_session(["claude"], tmp_path)
     env = run.kwargs["env"]
     for gone in SESSION_VARS:
@@ -473,7 +455,7 @@ def test_synthesize_session_env(
 
 
 def test_synthesis_session_adds_the_sandbox_variables_and_leaves_the_callers_env(
-    run: Recorder, tmp_path: Path
+    run: FakeSession, tmp_path: Path
 ) -> None:
     store, memories = tmp_path / "store", tmp_path / "memories"
     caller_env = {"MEM_STORE": str(store), "KEEP_ME": "3"}
@@ -497,7 +479,7 @@ def test_synthesis_session_adds_the_sandbox_variables_and_leaves_the_callers_env
 
 
 def test_synthesis_session_without_roots_sets_empty_sandbox_roots(
-    run: Recorder, tmp_path: Path
+    run: FakeSession, tmp_path: Path
 ) -> None:
     synth_pipeline.run_session(
         CLAUDE,
@@ -514,7 +496,7 @@ def test_synthesis_session_without_roots_sets_empty_sandbox_roots(
 # ---- runner keyword arguments ----
 
 
-def test_corroborate_runner_arguments(run: Recorder, tmp_path: Path) -> None:
+def test_corroborate_runner_arguments(run: FakeSession, tmp_path: Path) -> None:
     corroborate_run.run_session(["claude", "-p", "x"], tmp_path)
     assert run.cmd == ["claude", "-p", "x"]
     kwargs = dict(run.kwargs)
@@ -523,13 +505,13 @@ def test_corroborate_runner_arguments(run: Recorder, tmp_path: Path) -> None:
     assert kwargs == {
         "cwd": tmp_path,
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": SESSION_TIMEOUT,
-        "check": False,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert run.communicated[-1][1] == SESSION_TIMEOUT
 
 
-def test_corroborate_session_env(run: Recorder, crafted: dict[str, str], tmp_path: Path) -> None:
+def test_corroborate_session_env(run: FakeSession, crafted: dict[str, str], tmp_path: Path) -> None:
     corroborate_run.run_session(["claude"], tmp_path)
     env = run.kwargs["env"]
     for gone in ("MEM_X", "MEM_STORE", "CLAUDE_PLUGIN_OPTION_Y"):
@@ -538,20 +520,20 @@ def test_corroborate_session_env(run: Recorder, crafted: dict[str, str], tmp_pat
     assert crafted["with_mem"] not in env["PATH"].split(os.pathsep)
 
 
-def test_capture_runner_arguments(run: Recorder, tmp_path: Path) -> None:
+def test_capture_runner_arguments(run: FakeSession, tmp_path: Path) -> None:
     run_session(["claude", "-p", "x"], tmp_path)
     kwargs = dict(run.kwargs)
     assert isinstance(kwargs.pop("env"), dict)
     assert kwargs == {
         "cwd": tmp_path,
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": SESSION_TIMEOUT,
-        "check": False,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert run.communicated[-1][1] == SESSION_TIMEOUT
 
 
-def test_settle_runner_arguments(mem_settle: ModuleType, run: Recorder, tmp_path: Path) -> None:
+def test_settle_runner_arguments(mem_settle: ModuleType, run: FakeSession, tmp_path: Path) -> None:
     env = {"E": "1"}
     cmd = mem_settle.session_cmd(CLAUDE, tmp_path, PROMPT, tmp_path / "settings.json", BUDGET)
     mem_settle.session(cmd, tmp_path, env, tmp_path / "log")
@@ -560,13 +542,13 @@ def test_settle_runner_arguments(mem_settle: ModuleType, run: Recorder, tmp_path
         "cwd": tmp_path,
         "env": env,
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": SESSION_TIMEOUT,
-        "check": False,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert run.communicated[-1][1] == SESSION_TIMEOUT
 
 
-def test_synthesis_runner_arguments(run: Recorder, tmp_path: Path) -> None:
+def test_synthesis_runner_arguments(run: FakeSession, tmp_path: Path) -> None:
     env = {"E": "1"}
     synth_pipeline.run_session(
         CLAUDE,
@@ -581,10 +563,10 @@ def test_synthesis_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "cwd": tmp_path,
         "env": {"E": "1", "MEM_SANDBOX": "1", "MEM_SANDBOX_ROOTS": ""},
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": SYNTH_TIMEOUT,
-        "check": False,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert run.communicated[-1][1] == SYNTH_TIMEOUT
     synth_pipeline.run_session(
         CLAUDE,
         "haiku",
@@ -595,21 +577,21 @@ def test_synthesis_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         log=tmp_path / "log",
         timeout=CUSTOM_TIMEOUT,
     )
-    assert run.kwargs["timeout"] == CUSTOM_TIMEOUT
+    assert run.communicated[-1][1] == CUSTOM_TIMEOUT
 
 
-def test_backfill_runner_arguments(run: Recorder, tmp_path: Path) -> None:
+def test_backfill_runner_arguments(run: FakeSession, tmp_path: Path) -> None:
     env = {"E": "1"}
     backfill.run_session(["claude", "-p", "x"], tmp_path, env, tmp_path / "log")
     assert run.cmd == ["claude", "-p", "x"]
     assert run.kwargs == {
-        "check": False,
         "cwd": tmp_path,
         "env": env,
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": BACKFILL_TIMEOUT,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert run.communicated[-1][1] == BACKFILL_TIMEOUT
 
 
 def research_run(tmp_path: Path) -> tuple[research_pipeline.Run, Path]:
@@ -619,7 +601,7 @@ def research_run(tmp_path: Path) -> tuple[research_pipeline.Run, Path]:
     return research_pipeline.Run(folder, BUDGET, 0.0), cwd
 
 
-def test_research_runner_arguments(run: Recorder, tmp_path: Path) -> None:
+def test_research_runner_arguments(run: FakeSession, tmp_path: Path) -> None:
     current, cwd = research_run(tmp_path)
     env = {"E": "1"}
     with pytest.raises(research_pipeline.StopError):  # an empty stream has no result: the run stops
@@ -629,10 +611,10 @@ def test_research_runner_arguments(run: Recorder, tmp_path: Path) -> None:
         "cwd": cwd,
         "env": env,
         "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": RESEARCH_MIN_TIMEOUT,
-        "check": False,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
     }
+    assert run.communicated[-1][1] == RESEARCH_MIN_TIMEOUT
 
 
 # ---- timed-out sessions ----
@@ -642,8 +624,7 @@ def test_research_timeout_keeps_the_partial_stream_and_stops(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     current, cwd = research_run(tmp_path)
-    exc = subprocess.TimeoutExpired(["claude"], 1, output=b"partial text")
-    monkeypatch.setattr(subprocess, "run", raising(exc))
+    fake_session(monkeypatch, FakeSession(partial=b"partial text", timed_out=True))
     with pytest.raises(research_pipeline.StopError) as caught:
         current.session("memory", ["claude"], cwd, {}, PROMPT)
     assert str(caught.value) == "time limit reached"
@@ -655,7 +636,7 @@ def test_research_start_failure_stops_with_the_os_message(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     current, cwd = research_run(tmp_path)
-    monkeypatch.setattr(subprocess, "run", raising(OSError("no such file")))
+    monkeypatch.setattr(headless.processes, "popen_detached", raising(OSError("no such file")))
     with pytest.raises(research_pipeline.StopError) as caught:
         current.session("memory", ["claude"], cwd, {}, PROMPT)
     assert str(caught.value) == "cannot start claude: no such file"
@@ -668,9 +649,18 @@ RESULT_LINE = b'{"type": "result", "is_error": false, "result": "ok", "total_cos
 def test_corroborate_timeout_with_invalid_utf8_returns_the_parsed_output(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    exc = subprocess.TimeoutExpired(["claude"], 1, output=b"\xff\xfe broken\n" + RESULT_LINE)
-    monkeypatch.setattr(subprocess, "run", raising(exc))
+    fake_session(
+        monkeypatch, FakeSession(partial=b"\xff\xfe broken\n" + RESULT_LINE, timed_out=True)
+    )
     result = corroborate_run.run_session(["claude"], tmp_path)
     assert result["has_result"] is True
     assert result["answer"] == "ok"
     assert result["cost"] == pytest.approx(0.5)
+
+
+def test_capture_session_env_is_hardened_on_windows(
+    monkeypatch: pytest.MonkeyPatch, run: FakeSession, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(executables, "WINDOWS", True)
+    run_session(["claude"], tmp_path)
+    assert run.kwargs["env"]["NODEFAULTCURRENTDIRECTORYINEXEPATH"] == "1"

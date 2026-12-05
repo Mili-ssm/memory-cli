@@ -7,7 +7,7 @@ and hands that one over. Silent, always exit 0; the hook's time-out in `hooks.js
 seconds with `SECONDS`; the settle log gets what is left of `BUDGET`, at most `SETTLE_LIMIT`, and only when that is
 at least 1 s. The export order is the bash's, so the env file is byte-identical.
 
-Imports of the heavy modules are lazy (the hook's fast start). Takes input that is not JSON (`registry.RAW_INPUT`)."""
+Imports of the heavy modules are lazy (the hook's fast start). Takes input that is not JSON."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import time
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
-from memory_cli.hooks import detached, env_file, hook_record, store_env
+from memory_cli.hooks import detached, env_file, hook_record, options, store_env
 from memory_cli.hooks.find_claude import find_claude
 
 if TYPE_CHECKING:
@@ -25,13 +25,8 @@ if TYPE_CHECKING:
 INIT_LIMIT = 3.0  # seconds
 BUDGET = 4  # whole seconds of the hook's 5 s time-out that init and settle log share
 SETTLE_LIMIT = 2.0  # seconds
-RUNNER = "CLAUDE_PLUGIN_OPTION_RUNNER"
 DEPTH = "CLAUDE_PLUGIN_OPTION_RESEARCH_DEPTH"
-LAYOUT = "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT"
-AUTO_SETTLE = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE"
-AUTO_SETTLE_MINUTES = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE_MINUTES"
 DEPTHS = ("memory", "contrast", "deep")
-LAYOUTS = ("grouped", "digest")
 
 
 def _export(name: str, value: str) -> None:
@@ -65,14 +60,14 @@ def _export_store(option_store: str) -> None:
 def _export_choices(claude: str) -> None:
     """The runner, the `claude` binary, the research depth and the rules layout. The runner is MEM_RUNNER_OPTION,
     never MEM_RUNNER: the `runner` config file and `--runner` must outrank it."""
-    if runner := os.environ.get(RUNNER):
+    if runner := os.environ.get(options.RUNNER):
         _export("MEM_RUNNER_OPTION", runner)
     if claude:
         _export("MEM_CLAUDE", claude)
     if os.environ.get(DEPTH) in DEPTHS:
         _export("MEM_RESEARCH_DEPTH", os.environ[DEPTH])
-    if os.environ.get(LAYOUT) in LAYOUTS:
-        _export("MEM_RULES_LAYOUT", os.environ[LAYOUT])
+    if os.environ.get(options.RULES_LAYOUT) in options.RULES_LAYOUTS:
+        _export("MEM_RULES_LAYOUT", os.environ[options.RULES_LAYOUT])
 
 
 def _settle(started: float, option_store: str, memories: str, claude: str) -> None:
@@ -80,7 +75,7 @@ def _settle(started: float, option_store: str, memories: str, claude: str) -> No
     session's shell commands start a settling run, then `settle log`, which creates the settle state and records the
     memories that exist as judged, so the first write after the option is turned on is not taken as already judged."""
     _export("MEM_SETTLE_AUTO", "1")
-    _export("MEM_SETTLE_MINUTES", os.environ.get(AUTO_SETTLE_MINUTES) or "30")
+    _export("MEM_SETTLE_MINUTES", os.environ.get(options.AUTO_SETTLE_MINUTES) or "30")
     if claude:
         _export("MEM_SETTLE_CLAUDE", claude)
     store = (
@@ -106,6 +101,6 @@ def handle(hook: HookInput) -> int:
     _sync("memories", memories, "MEM_MEMORIES")
     claude = find_claude(os.environ)
     _export_choices(claude)
-    if os.environ.get(AUTO_SETTLE) == "true":
+    if os.environ.get(options.AUTO_SETTLE) == "true":
         _settle(started, option_store, memories, claude)
     return 0

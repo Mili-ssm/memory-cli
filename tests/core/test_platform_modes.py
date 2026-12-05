@@ -51,3 +51,16 @@ def test_windows_umask_is_the_usual_022(windows):
 
 def test_windows_owner_is_never_checked(windows):
     assert modes.owned_by_me(SimpleNamespace(st_uid=12345))  # type: ignore[arg-type]
+
+
+@posix
+def test_has_mode_compares_the_permission_bits(tmp_path):
+    path = tmp_path / "f"
+    path.write_text("")
+    path.chmod(0o640)
+    assert modes.has_mode(path, 0o640)
+    assert not modes.has_mode(path, 0o600)
+
+
+def test_windows_has_mode_is_always_true(windows, tmp_path):
+    assert modes.has_mode(tmp_path, 0o000)

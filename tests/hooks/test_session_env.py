@@ -107,7 +107,7 @@ def _default_store(tmp_path, marked):
 
 
 def test_session_env_is_a_listed_hook_event():
-    assert "session-env" in registry.events() and "session-env" in registry.RAW_INPUT
+    assert "session-env" in registry.events()
 
 
 def test_session_env_option_set(tmp_path, run, spy, monkeypatch):

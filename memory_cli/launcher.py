@@ -9,12 +9,13 @@ from __future__ import annotations
 import sys
 
 from memory_cli.core import protocol
-from memory_cli.hooks import dispatch
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["hook"]:
+        from memory_cli.hooks import dispatch  # ruff: ignore[import-outside-top-level]
+
         protocol.require()
         return dispatch.run(args[1:])
     from memory_cli import mem  # ruff: ignore[import-outside-top-level]

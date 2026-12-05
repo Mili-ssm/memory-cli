@@ -11,7 +11,7 @@ import pytest
 from memory_cli.capture import apply as capture_apply
 from memory_cli.capture import prompt as capture_prompt
 from memory_cli.capture import window as capture_window
-from memory_cli.core import headless, resources, write_lock
+from memory_cli.core import headless, mem_child, resources, write_lock
 from memory_cli.entry import capture as capture_entry
 from memory_cli.memories import records
 from support.capture import FAKE, GOOD, OWNER, entry
@@ -1364,7 +1364,7 @@ def test_a_mem_child_busy_on_the_write_lock_is_retried_then_skipped_with_its_rea
         runs.append(1)
         return subprocess.CompletedProcess(cmd, answers[len(runs) - 1], "", "busy")
 
-    monkeypatch.setattr(capture_apply.subprocess, "run", fake_run)
+    monkeypatch.setattr(mem_child.subprocess, "run", fake_run)
     done = capture_apply._run_mem(["mem", "confirm"], {})
     assert done is not None
     assert len(runs) == 1 + write_lock.BUSY_RETRIES

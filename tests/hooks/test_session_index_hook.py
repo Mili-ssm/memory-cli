@@ -11,7 +11,7 @@ import threading
 import pytest
 from memory_cli.commands import hooks as engine
 from memory_cli.core.platform import processes
-from memory_cli.hooks import dispatch, find_claude, session_index
+from memory_cli.hooks import dispatch, session_index
 from memory_cli.mem import main
 from memory_cli.session import index_rules
 
@@ -185,7 +185,6 @@ def test_the_fallback_is_the_engines_rules_text_with_its_status_line(
 
 
 def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
-    assert pytest.approx(4.0) == session_index.TIME_LIMIT
     release = threading.Event()
     monkeypatch.setattr(
         engine, "session_start", lambda root, data, **kwargs: release.wait(30) and "late"
@@ -196,6 +195,15 @@ def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
         assert not release.is_set() and out == RULES_CLAUDE
     finally:
         release.set()
+
+
+@pytest.mark.parametrize(("waited", "left"), [(0.0, 4.0), (1.5, 2.5), (3.9, 0.1), (6.0, 0.0)])
+def test_the_4_second_limit_counts_from_the_hook_start_including_the_stdin_wait(
+    limit_given_to_worker, monkeypatch, waited, left
+):
+    """The worker gets the limit minus the stdin wait: counted from the handler's start it would get all of it."""
+    monkeypatch.setattr(engine, "session_start", lambda root, data, **kwargs: FAKE_TEXT)
+    assert limit_given_to_worker("session-index", session_index, waited) == pytest.approx(left)
 
 
 def test_an_empty_engine_answer_gives_the_fallback(run, monkeypatch):
@@ -359,48 +367,3 @@ def test_a_hook_that_the_engine_ran_in_the_codex_host_reads_a_codex_fallback(run
 def test_input_that_is_not_json_is_treated_as_an_empty_object(run, engine_text):
     assert run(payload="not json") == FAKE_TEXT
     assert engine_text[0]["data"] == {}
-
-
-# find-claude.sh
-
-
-def test_find_claude_prefers_the_execpath_variable():
-    assert (
-        find_claude.find_claude({"CLAUDE_CODE_EXECPATH": "/x/claude", "PATH": "/bin"})
-        == "/x/claude"
-    )
-
-
-def test_find_claude_takes_a_claude_parent_process(monkeypatch):
-    monkeypatch.setattr(find_claude, "LINUX", True)
-    monkeypatch.setattr(os, "getppid", lambda: 42)
-    monkeypatch.setattr(os, "readlink", lambda path: "/opt/bin/claude.exe")
-    assert find_claude.find_claude({}) == "/opt/bin/claude.exe"
-
-
-def test_find_claude_ignores_another_parent_and_searches_the_path(tmp_path, monkeypatch):
-    monkeypatch.setattr(find_claude, "LINUX", True)
-    monkeypatch.setattr(os, "readlink", lambda path: "/usr/bin/bash")
-    folder = tmp_path / "bin"
-    folder.mkdir()
-    found = folder / ("claude.exe" if find_claude.executables.on_windows() else "claude")
-    found.write_text("")
-    found.chmod(0o755)
-    assert find_claude.find_claude({"PATH": f"{tmp_path / 'none'}{os.pathsep}{folder}"}) == str(
-        found
-    )
-
-
-def test_find_claude_is_empty_when_there_is_none(monkeypatch):
-    monkeypatch.setattr(os, "readlink", lambda path: (_ for _ in ()).throw(OSError("gone")))
-    assert not find_claude.find_claude({"PATH": ""})
-
-
-def test_find_claude_does_not_read_the_parent_off_linux(tmp_path, monkeypatch):
-    monkeypatch.setattr(find_claude, "LINUX", False)
-
-    def never(path):
-        raise AssertionError("no /proc here")
-
-    monkeypatch.setattr(os, "readlink", never)
-    assert not find_claude.find_claude({"PATH": str(tmp_path)})

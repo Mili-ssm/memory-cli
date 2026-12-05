@@ -7,7 +7,7 @@ The options reach the engine through `os.environ`, as the bash exported them: th
 the engine reads the variables there (the store, the rules options, `MEM_HOST`), as does the sweep it starts.
 
 The bash ran `timeout 4 mem session-index --hook`. Here the engine's `session_start` runs in process on a daemon
-thread and the hook stops waiting `TIME_LIMIT` seconds after the handler started; on a time-out the fixed rules text
+thread and the hook stops waiting `TIME_LIMIT` seconds after the hook started; on a time-out the fixed rules text
 (`session.index_rules`, the engine's own constant) is printed instead and the process exit ends the thread. That
 module is the only engine text this file imports at the top: the heavy command modules load on the worker thread."""
 
@@ -17,7 +17,6 @@ import contextlib
 import os
 import sys
 import threading
-import time
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
@@ -30,11 +29,10 @@ if TYPE_CHECKING:
 
     from memory_cli.hooks.input import HookInput
 
-TIME_LIMIT = 4.0  # seconds, from the start of the handler
+TIME_LIMIT = 4.0  # seconds, from the start of the hook (`HookInput.started`)
 STATUS_FILE = "cli-status"
 CHECK_FILE = "cli-check"
 LOADED_RULES = "CLAUDE_PLUGIN_OPTION_LOADED_RULES"
-RULES_LAYOUT = "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT"
 
 
 def _state_dir() -> Path | None:
@@ -74,7 +72,7 @@ def export_options(host: str) -> None:
     os.environ.update(store_env.store_env(os.environ))
     if os.environ.get(LOADED_RULES) == "false":
         os.environ["MEM_LOADED_RULES"] = "off"
-    if (layout := os.environ.get(RULES_LAYOUT)) in {"grouped", "digest"}:
+    if (layout := os.environ.get(options.RULES_LAYOUT)) in options.RULES_LAYOUTS:
         os.environ["MEM_RULES_LAYOUT"] = str(layout)
 
 
@@ -106,7 +104,6 @@ def fallback(host: str) -> str:
 
 
 def handle(hook: HookInput) -> int:
-    began = time.monotonic()
     if hook.args[:1] == ("status",):
         if line := status_line():
             sys.stdout.write(line + "\n")
@@ -120,7 +117,7 @@ def handle(hook: HookInput) -> int:
     result: list[str] = []
     worker = threading.Thread(target=_index, args=(hook, result), daemon=True, name="session-index")
     worker.start()
-    worker.join(max(0.0, TIME_LIMIT - (time.monotonic() - began)))
+    worker.join(hook.remaining(TIME_LIMIT))
     text = result[0].rstrip("\n") if not worker.is_alive() and result else ""
     if line := status_line():
         sys.stdout.write(line + "\n")

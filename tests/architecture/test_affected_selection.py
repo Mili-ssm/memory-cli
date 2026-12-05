@@ -45,6 +45,14 @@ def test_a_package_change_selects_every_test_of_that_package():
     assert {t for t in CLOSURES if t.startswith("tests/synthesize/")} <= set(selection)
 
 
+def test_a_module_reached_only_through_mem_selects_the_tests_that_call_mem():
+    """`memories.merge3` is imported by `mem.py`'s command modules, never by a test, and lives outside `tests/commands`."""
+    selection = affected.select(["memory_cli/memories/merge3.py"])
+    assert isinstance(selection, list)
+    assert any(t.startswith("tests/commands/") for t in selection)
+    assert selection != sorted(CLOSURES)  # the whole suite is not selected
+
+
 def test_a_changed_test_selects_itself_only():
     assert affected.select(["tests/notes/test_check.py"]) == ["tests/notes/test_check.py"]
 

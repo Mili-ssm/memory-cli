@@ -7,7 +7,7 @@ session-end [--claude PATH]` detached with the hook's input on its standard inpu
 (`history commit --hook --detached`, bounded to `COMMIT_LIMIT`, its tree killed after that), then starts `mem-auto run`
 and `mem-settle run --minutes 0` together and waits for both; each is started only when its option is exactly `true`
 and a store is set (`--auto` / `--settle` flags, decided in the hook as the bash did). The tail reads no standard input
-(`registry.skips_stdin`), prints nothing and never raises. Takes input that is not JSON (`registry.RAW_INPUT`)."""
+(`registry.skips_stdin`), prints nothing and never raises. Takes input that is not JSON."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from memory_cli.hooks.input import HookInput
 
 AUTO_CURATION = "CLAUDE_PLUGIN_OPTION_AUTO_CURATION"
-AUTO_SETTLE = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE"
 TAIL = "--tail"
 COMMIT_LIMIT = 30.0  # seconds, the bash `timeout 30`
 COMMIT = ("history", "commit", "--hook", "--detached")
@@ -51,7 +50,7 @@ def _tail_command(claude: str) -> list[str]:
     if os.environ.get("MEM_STORE"):
         if os.environ.get(AUTO_CURATION) == "true":
             command.append("--auto")
-        if os.environ.get(AUTO_SETTLE) == "true":
+        if os.environ.get(options.AUTO_SETTLE) == "true":
             command.append("--settle")
     return command
 

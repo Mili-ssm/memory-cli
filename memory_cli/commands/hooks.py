@@ -18,10 +18,10 @@ from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, frontmatter, jobs, resources
-from memory_cli.core.platform.files import is_remote_or_device_path
 from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import compact_log
 from memory_cli.session import notices as session_notices
+from memory_cli.session.cwd import cwd_of
 from memory_cli.session.index_rules import (
     INDEX_HEAD as _INDEX_HEAD,
 )
@@ -447,17 +447,9 @@ class _HookScope:
     memories: Path | None
 
 
-def _hook_cwd(data: dict[str, Any]) -> Path:
-    value = data.get("cwd")
-    if not isinstance(value, str) or not value or is_remote_or_device_path(value):
-        return Path.cwd()
-    cwd = Path(value)
-    return cwd if cwd.is_dir() else Path.cwd()
-
-
 def _hook_scope(args: argparse.Namespace, data: dict[str, Any]) -> _HookScope:
     store = args.root if isinstance(args.root, Path) else None
-    cwd = _hook_cwd(data)
+    cwd = cwd_of(data)
     memories = records.memories_root(
         os.environ, store if store is not None and store.is_dir() else None
     )
@@ -527,7 +519,7 @@ def _relatives_lines(project: Path | None, cwd: Path) -> list[str]:
 
 def _session_text(root: object, data: dict[str, Any], stats: dict[str, int], limit: int) -> str:
     store = root if isinstance(root, Path) else None
-    cwd = _hook_cwd(data)
+    cwd = cwd_of(data)
     try:
         project = records.project_root(cwd, os.environ)
     except OSError:
@@ -566,7 +558,7 @@ def session_start(root: object, data: dict[str, Any], *, hook: bool = False, lim
         text = _session_text(root, data, stats, limit)
     except Exception as exc:
         logger.debug("building the session start text failed", exc_info=True)
-        error = f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"
+        error = type(exc).__name__
         text = _INDEX_RULES_CODEX if _host() == "codex" else _INDEX_RULES
         stats.clear()
     if hook:
@@ -607,7 +599,7 @@ def cmd_compact_log(args: argparse.Namespace) -> int:
     started = time.monotonic()
     try:
         data = _hook_input() if args.hook else {}
-        text = compact_log.check(data, os.environ, _hook_cwd(data), started, log=args.hook)
+        text = compact_log.check(data, os.environ, cwd_of(data), started, log=args.hook)
         if text:
             print(text)
     except Exception:

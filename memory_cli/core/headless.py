@@ -13,7 +13,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from memory_cli.core.platform import executables
+from memory_cli.core.platform import executables, processes
+from memory_cli.core.platform.system import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,6 +43,9 @@ class Session:
     disallowed: tuple[str, ...] = ()
     max_budget: float | None = None
     agent: str | None = None
+
+
+DRAIN_SECONDS = 2  # after a timeout, how long the killed session's output is read once more
 
 
 class Raw(NamedTuple):
@@ -102,21 +106,11 @@ def permission_path(path: str | Path) -> str:
     in POSIX form, and on Windows `//c/Users/...` (the drive letter lowercase, as Claude Code's own normalization
     writes it). A rule with one `/` is relative to the project, not absolute."""
     text = str(path)
-    if not executables.on_windows():
+    if not WINDOWS:
         return f"/{text}"
     if len(text) > 1 and text[1] == ":":
         text = "/" + text[0].lower() + text[2:]
     return "/" + text.replace("\\", "/")
-
-
-def refuse_unsafe_script(cmd: list[str]) -> None:
-    """`OSError` when `cmd` runs a Windows `.cmd`/`.bat` and the program path or an argument holds a character that
-    `cmd.exe` would re-read as syntax; any other `cmd` passes."""
-    if executables.is_script(cmd[0]) and (char := executables.script_unsafe_char(cmd)):
-        raise OSError(
-            f"cannot launch {cmd[0]} through cmd.exe: its path or an argument holds {char!r}, which cmd.exe would re-read as syntax; "
-            "use a native .exe instead of the npm .cmd launcher (claude: install the native claude.exe, https://claude.ai/install.ps1)"
-        )
 
 
 def run_raw(
@@ -129,24 +123,54 @@ def run_raw(
 ) -> Raw:
     """Run a session; a timeout returns the partial stdout with `timed_out=True`, an `OSError` propagates."""
     cmd, prompt = _prompt_on_stdin(cmd)
-    refuse_unsafe_script(cmd)
+    executables.refuse_unsafe_script(cmd)
     # Bytes, decoded here as UTF-8 whatever the locale: a text-mode timeout on Windows hands back the partial output
     # already decoded, past the point where a half-read multibyte character can be dropped.
-    kwargs: dict[str, Any] = {
-        "cwd": cwd,
-        "env": env,
-        "stdin": subprocess.DEVNULL,
-        "capture_output": True,
-        "timeout": timeout,
-    }
-    if prompt is not None:
-        # `claude -p` with no prompt argument reads it from standard input
-        kwargs.update(stdin=None, input=prompt.encode("utf-8"))
+    process = processes.popen_detached(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL
+        if prompt is None
+        else subprocess.PIPE,  # `claude -p` with no prompt argument reads it from stdin
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
-        done = subprocess.run(cmd, check=False, **kwargs)
+        stdout, _ = process.communicate(None if prompt is None else prompt.encode("utf-8"), timeout)
     except subprocess.TimeoutExpired as exc:
-        return Raw(_decode(exc.stdout, errors, final=False), True)
-    return Raw(_decode(done.stdout, errors, final=True), False)
+        try:
+            # The whole tree, not the child: a `.cmd` launcher's `node` would keep the pipes open and `communicate` blocked.
+            processes.kill_tree(process, ignore_permission=False)
+            partial = exc.stdout
+            try:  # on Windows the first `communicate` keeps no partial output: read what the killed tree left
+                partial, _ = process.communicate(timeout=DRAIN_SECONDS)
+            except subprocess.TimeoutExpired as again:
+                partial = again.stdout or partial
+        finally:
+            reap(process)
+        return Raw(_decode(partial, errors, final=False), True)
+    except BaseException:
+        # The session has its own process group, so Ctrl+C no longer reaches it: kill it here.
+        kill_and_reap(process)
+        raise
+    return Raw(_decode(stdout, errors, final=True), False)
+
+
+def reap(process: subprocess.Popen[Any]) -> None:
+    """Close the session's pipes and collect its exit status."""
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        if pipe is not None:
+            pipe.close()
+    process.wait()
+
+
+def kill_and_reap(process: subprocess.Popen[Any]) -> None:
+    """Kill the session's tree, then `reap` it, for an exception that leaves its run."""
+    try:
+        processes.kill_tree(process)
+    finally:
+        reap(process)
 
 
 def _decode(data: bytes | str | None, errors: str | None, *, final: bool) -> str:
