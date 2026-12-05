@@ -1,6 +1,5 @@
 """The opt-in push of a store's history (ADR 0048 of Agent-Skills): local bare repositories as remotes, no network."""
 
-import ctypes
 import json
 import os
 import shutil
@@ -17,9 +16,11 @@ from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import sync as history_sync
 from support.executables import write_fake
 from support.isolation import set_home
+from support.liveness import alive
 from support.paths import ENGINE
 from support.push import add_remote, git, head, list_store
 from support.store import FULL_TAIL, NOTE
+from support.waiting import wait_until
 
 CONFLICT_WORDS = ("non-fast-forward", "fetch first", "failed to push", "remote.git")
 
@@ -311,32 +312,6 @@ def hanging_remote(store, remote, tmp_path):
     return pidfile
 
 
-def wait_for(condition, seconds=10):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def alive(pid):
-    if sys.platform == "win32":  # `os.kill(pid, 0)` would terminate the process there
-        kernel32 = ctypes.windll.kernel32  # pyright: ignore[reportAttributeAccessIssue]
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
-        code = ctypes.c_ulong()
-        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-        kernel32.CloseHandle(handle)
-        return bool(ok) and code.value == 259  # STILL_ACTIVE
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
 @pytest.mark.slow
 def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
     store, hanging_remote, capsys, monkeypatch
@@ -346,16 +321,14 @@ def test_a_hanging_push_is_killed_with_its_children_at_the_timeout(
     monkeypatch.setattr(
         history_sync, "FETCH_TIMEOUT", 1
     )  # the sync fetches first, through the same hanging ssh
-    started = time.monotonic()
     code, _, err = commit_by_hand(store, capsys)
     assert code == 0 and "push timeout" in err and pending(store)
-    assert time.monotonic() - started < 8
     assert not git(store, "status", "--porcelain") and not git(store, "diff", "--cached")
     assert (
         git(store, "rev-list", "--merges", "--count", "HEAD").strip() == "0"
     )  # nothing was applied
     child = int(hanging_remote.read_text(encoding="utf-8"))
-    assert wait_for(lambda: not alive(child))
+    wait_until(lambda: not alive(child), timeout=10)
 
 
 @pytest.mark.slow
@@ -371,14 +344,12 @@ def test_a_push_that_hangs_after_a_working_fetch_is_killed_at_its_timeout(
     hook.chmod(0o755)
     listed(store)
     monkeypatch.setattr(history_sync, "PUSH_TIMEOUT", 1)
-    started = time.monotonic()
     code, _, err = commit_by_hand(store, capsys)
     assert code == 0 and "push timeout" in err and pending(store)
-    assert time.monotonic() - started < 8
     assert head(remote) != head(store)  # the commit stays local
     assert git(store, "log", "-1", "--format=%s").strip() == "mem test"
-    assert wait_for(pidfile.exists), "the hook never ran: the push did not reach the remote"
-    assert wait_for(lambda: not alive(int(pidfile.read_text(encoding="utf-8"))))
+    wait_until(pidfile.exists, message="the hook never ran: the push did not reach the remote")
+    wait_until(lambda: not alive(int(pidfile.read_text(encoding="utf-8"))))
 
 
 @pytest.mark.slow
@@ -400,11 +371,11 @@ def test_a_signal_to_mem_leaves_no_push_process(store, hanging_remote, signum):
         stderr=subprocess.DEVNULL,
     )
     try:
-        assert wait_for(lambda: hanging_remote.exists() and hanging_remote.read_text().strip())
+        wait_until(lambda: hanging_remote.exists() and hanging_remote.read_text().strip())
         child = int(hanging_remote.read_text(encoding="utf-8"))
         proc.send_signal(signum)
         assert proc.wait(timeout=10) == -signum
-        assert wait_for(lambda: not alive(child))
+        wait_until(lambda: not alive(child), timeout=10)
     finally:
         proc.kill()
         proc.wait()

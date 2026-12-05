@@ -5,11 +5,11 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 from memory_cli.core.platform import processes
+from support.waiting import wait_until
 
 WINDOWS = sys.platform == "win32"
 
@@ -131,21 +131,17 @@ def test_a_detached_child_outlives_its_parent_and_kill_tree_takes_its_grandchild
         "time.sleep(60)"
     )
     parent = processes.popen_detached([sys.executable, "-c", child], stdout=subprocess.DEVNULL)
-    deadline = time.monotonic() + 15
-    while not marker.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
+    wait_until(marker.exists, timeout=15, message="the child never started its grandchild")
     grandchild = int(marker.read_text())
     assert parent.poll() is None
     processes.kill_tree(parent)
     parent.wait(timeout=10)
-    end = (
-        time.monotonic() + 15
-    )  # `taskkill /T /F` returns before a loaded runner has ended every process
-    while True:
+
+    def gone():
         out = subprocess.run(
             ["tasklist", "/FI", f"PID eq {grandchild}"], capture_output=True, text=True, check=False
         ).stdout
-        if str(grandchild) not in out or time.monotonic() > end:
-            break
-        time.sleep(0.5)
-    assert str(grandchild) not in out
+        return str(grandchild) not in out
+
+    # `taskkill /T /F` returns before a loaded runner has ended every process
+    wait_until(gone, timeout=15, interval=0.5, message="the grandchild outlived kill_tree")

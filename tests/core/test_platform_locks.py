@@ -4,10 +4,10 @@
 import os
 import subprocess
 import sys
-import time
 
 import pytest
 from memory_cli.core.platform import locks
+from support.waiting import wait_until
 
 
 @pytest.fixture
@@ -84,16 +84,16 @@ def test_a_lock_is_free_after_its_holder_process_dies(path):
     # Windows frees a dead process's locks "depending on available system resources" (LockFileEx docs): the
     # exit that `communicate` saw can precede the unlock by a moment on a loaded runner, so wait for it, bounded.
     fd = locks.open_lock(path)
-    deadline = time.monotonic() + 10
+
+    def acquired():
+        try:
+            locks.try_lock(fd)
+        except BlockingIOError:
+            return False
+        return True
+
     try:
-        while True:
-            try:
-                locks.try_lock(fd)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.01)
+        wait_until(acquired, message="the dead process's lock was never freed")
     finally:
         locks.release(fd)
 

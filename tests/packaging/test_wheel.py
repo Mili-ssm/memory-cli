@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 import tomllib
 import zipfile
 from pathlib import Path
@@ -16,6 +15,7 @@ from support.capture import SPEC, lines_for
 from support.executables import write_fake
 from support.isolation import child_basics
 from support.paths import ENGINE
+from support.waiting import wait_until
 
 pytestmark = [
     pytest.mark.slow,
@@ -266,15 +266,6 @@ def _has_a_line(path: Path) -> bool:
         return False
 
 
-def _wait_for(path: Path, seconds: float = 60) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if _has_a_line(path):
-            return True
-        time.sleep(0.1)
-    return _has_a_line(path)
-
-
 def test_capture_starts_the_detached_corroboration_from_the_installed_package(
     venv, clean, tmp_path
 ):
@@ -323,7 +314,12 @@ def test_capture_starts_the_detached_corroboration_from_the_installed_package(
     assert status["state"] == "ok", status
     # the detached pass: a process of its own, so wait for its log line
     log = installed_jobs.corroborate_state_dir(env) / "log.jsonl"
-    assert _wait_for(log), "the corroboration pass never started"
+    wait_until(
+        lambda: _has_a_line(log),
+        timeout=60,
+        interval=0.1,
+        message="the corroboration pass never started",
+    )
     pass_line = json.loads(log.read_text().splitlines()[0])
     # the pass saw the two seeded lessons and the one capture wrote, and wrote the one general record
     assert (pass_line["lessons"], pass_line["written"], pass_line["links"]) == (3, 1, 2)

@@ -13,6 +13,8 @@ import pytest
 from memory_cli.core import resources
 from memory_cli.core.platform import processes
 from memory_cli.hooks import dispatch, env_file, registry, session_env
+from support.liveness import alive
+from support.waiting import wait_until
 
 OPTIONS = (
     "CLAUDE_CODE_EXECPATH",
@@ -421,12 +423,17 @@ def test_an_init_that_hangs_is_killed_and_the_hook_goes_on(tmp_path, run, spy, m
 @pytest.mark.slow
 def test_an_init_that_sleeps_past_a_shortened_limit_is_killed(tmp_path, run, monkeypatch):
     """A real process that sleeps is killed at the bound and the hook returns."""
-    marker = tmp_path / "alive"
-    script = f"import pathlib, time; time.sleep(1.5); pathlib.Path({str(marker)!r}).write_text('x')"
+    pidfile = tmp_path / "pid"
+    script = f"import os, pathlib, time; pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(60)"
     monkeypatch.setattr(resources, "mem_command", lambda entry=None: [sys.executable, "-c", script])
-    monkeypatch.setattr(session_env, "INIT_LIMIT", 0.4)
+    monkeypatch.setattr(session_env, "INIT_LIMIT", 1.0)
     started = time.monotonic()
     assert run() == []
-    assert time.monotonic() - started < 1.4
-    time.sleep(1.6)
-    assert not marker.exists()  # killed, not left to finish
+    # time is the contract here: a hook that waited for the 60 s child would blow this generous bound
+    assert time.monotonic() - started < 30
+    pid = wait_until(
+        lambda: pidfile.exists() and int(pidfile.read_text() or 0), message="the init never started"
+    )
+    wait_until(
+        lambda: not alive(pid), message="the init was left running"
+    )  # killed, not left to finish

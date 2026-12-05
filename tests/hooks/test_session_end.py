@@ -7,13 +7,13 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 
 import pytest
 from memory_cli.core.platform import processes
 from memory_cli.hooks import detached, dispatch, session_end
 from support.executables import write_fake
 from support.paths import ENGINE
+from support.waiting import wait_until
 
 OPTIONS = (
     "MEM_STORE",
@@ -417,7 +417,6 @@ def real_hook(tmp_path, git_source, **options):
         if name != "CLAUDE_PLUGIN_OPTION_STORE":
             env.pop(name, None)
     env.update(options)
-    began = time.monotonic()
     done = subprocess.run(
         [sys.executable, "-m", "memory_cli", "hook", "session-end"],
         cwd=ENGINE,
@@ -428,28 +427,26 @@ def real_hook(tmp_path, git_source, **options):
         timeout=30,
     )
     assert done.returncode == 0 and not done.stdout, done.stderr
-    return time.monotonic() - began
 
 
 def wait_lines(path, count, seconds=10):
-    end = time.monotonic() + seconds
-    lines: list[str] = []
-    while time.monotonic() < end:
+    def enough():
         lines = path.read_text().split() if path.exists() else []
-        if len(lines) >= count:
-            return lines
-        time.sleep(0.05)
-    return lines
+        return lines if len(lines) >= count else []
+
+    return wait_until(enough, timeout=seconds, message=f"{path} never reached {count} lines")
 
 
 @pytest.mark.slow
 def test_session_end_returns_before_commit_finishes(tmp_path):
     """The hook returns at once while the tail's commit (a `git` that sleeps) is still running."""
     marker = tmp_path / "marker"
-    elapsed = real_hook(
+    real_hook(
         tmp_path, f"import time\ntime.sleep(2)\nopen({str(marker)!r}, 'a').write('finished\\n')\n"
     )
-    assert elapsed < 1 and not marker.exists()
+    assert (
+        not marker.exists()
+    )  # the commit sleeps before it writes: a hook that waited for it would see the file
     # written after the sleep: a commit killed with the hook would never leave it
     assert wait_lines(marker, 1, 10) == ["finished"]
 
@@ -474,9 +471,10 @@ def test_session_end_commits_before_auto_runs_in_real_processes(tmp_path):
         CLAUDE_PLUGIN_OPTION_AUTO_CURATION="true",
         PYTHONPATH=str(fake),
     )
-    lines = []
-    end = time.monotonic() + 10
-    while "auto" not in lines and time.monotonic() < end:
-        time.sleep(0.05)
+
+    def recorded():
         lines = order.read_text().split() if order.exists() else []
+        return lines if "auto" in lines else []
+
+    lines = wait_until(recorded, message="the automatic run never recorded itself")
     assert lines[-1:] == ["auto"] and set(lines[:-1]) == {"commit"} and len(lines) > 1

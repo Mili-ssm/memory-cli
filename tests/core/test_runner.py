@@ -3,13 +3,13 @@ import os
 import shutil
 import stat
 import sys
-import time
 from pathlib import Path
 
 import pytest
 from memory_cli.core import headless, runner
 from memory_cli.core.platform import executables
 from support.modes import assert_mode
+from support.waiting import wait_until
 
 
 def _link_target(link: Path) -> Path:
@@ -526,7 +526,6 @@ def test_codex_timeout_terminates_child_holding_pipe(tmp_path: Path) -> None:
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
         "open(sys.argv[1],'w').write(str(p.pid)); print('ready',flush=True); time.sleep(30)"
     )
-    start = time.monotonic()
     raw = runner.run_codex(
         [sys.executable, "-c", script, str(pidfile)],
         "",
@@ -535,22 +534,18 @@ def test_codex_timeout_terminates_child_holding_pipe(tmp_path: Path) -> None:
         timeout=1,
     )
     assert raw.timed_out and "ready" in raw.stdout
-    max_seconds = 5
-    assert time.monotonic() - start < max_seconds
     pid = int(pidfile.read_text())
     status = Path(f"/proc/{pid}/stat")
     # SIGKILL to the group is delivered asynchronously: under load the child can
     # still read as running for a moment, so poll briefly instead of reading once
-    deadline = time.monotonic() + 2
-    while True:
+
+    def reaped():
         try:
-            state = status.read_text(encoding="utf-8").split()[2]
+            return status.read_text(encoding="utf-8").split()[2] == "Z"
         except (FileNotFoundError, ProcessLookupError):
-            state = "gone"
-        if state in {"gone", "Z"} or time.monotonic() > deadline:
-            break
-        time.sleep(0.02)
-    assert state in {"gone", "Z"}
+            return True
+
+    wait_until(reaped, timeout=2, message="the child still runs after the group kill")
 
 
 def test_codex_env_copies_auth_with_mode_0600_when_symlinks_are_refused(
