@@ -22,6 +22,7 @@ from corroborate_world import (
     reword_answers,
     reword_state,
     run,
+    run_main,
     snapshot,
     w,
     worse_one,
@@ -194,7 +195,7 @@ def test_undo_still_does_not_bring_a_second_rewording(w, monkeypatch):
     assert reword(w)["written"] == 1
     (run_dir,) = reword_runs(w)
     assert (run_dir / "fill").exists() and (run_dir / "journal.jsonl").exists()
-    assert run(w, run_dir.name, cmd="undo", claude=False).returncode == 0
+    assert run_main(w, run_dir.name, cmd="undo", claude=False).returncode == 0
     m = by_claim(w, NARROW)
     assert (m.short, m.reworded) == (OLD_WORDING, None) and m.short_by == "model"
     assert reword_state(w)["lessons"][next(iter(reword_state(w)["lessons"]))] == {
@@ -245,7 +246,7 @@ def test_dry_run_writes_the_sheet_and_nothing_else(w, monkeypatch):
     )
     before = snapshot(w)
     sheet = w.tmp / "sheet.md"
-    done = run(w, "--every", "--dry-run", "--sheet", str(sheet), cmd="reword")
+    done = run_main(w, "--every", "--dry-run", "--sheet", str(sheet), cmd="reword")
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["asked"] == ASKED_ALL
     assert (

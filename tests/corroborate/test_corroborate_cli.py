@@ -18,6 +18,7 @@ from corroborate_world import (
     reword_answers,
     reword_state,
     run,
+    run_main,
     w,
     worse_one,
 )
@@ -43,7 +44,7 @@ def test_auto_runs_reword_only_with_the_option(w, monkeypatch):
     model(w, [])
     reword_answers(w, monkeypatch)
     for env in ({}, {REWORD_OPTION: "false"}, {REWORD_OPTION: "1"}, {REWORD_OPTION: "TRUE"}):
-        done = run(w, cmd="auto", env={OPTION: "true", **env})
+        done = run_main(w, cmd="auto", env={OPTION: "true", **env})
         assert done.returncode == 0 and not done.stdout and not done.stderr
         assert (
             not any("reword" in x for x in log_lines(w))
@@ -51,7 +52,7 @@ def test_auto_runs_reword_only_with_the_option(w, monkeypatch):
         )
         assert not (w.cdir / "reword-attempts.json").exists()
     off = [{k: v for k, v in x.items() if k not in {"t", "ms"}} for x in log_lines(w)]
-    done = run(w, cmd="auto", env={OPTION: "true", REWORD_OPTION: "true"})
+    done = run_main(w, cmd="auto", env={OPTION: "true", REWORD_OPTION: "true"})
     assert done.returncode == 0 and not done.stdout and not done.stderr
     lines = log_lines(w)
     (reworded,) = [x for x in lines if "reword" in x]
@@ -66,7 +67,7 @@ def test_auto_skips_reword_when_loaded_rules_are_off(w, monkeypatch):
     model(w, [])
     reword_answers(w, monkeypatch)
     for env in ({"MEM_LOADED_RULES": "off"}, {"CLAUDE_PLUGIN_OPTION_LOADED_RULES": "false"}):
-        done = run(w, cmd="auto", env={OPTION: "true", REWORD_OPTION: "true", **env})
+        done = run_main(w, cmd="auto", env={OPTION: "true", REWORD_OPTION: "true", **env})
         assert done.returncode == 0 and not done.stdout and not done.stderr
         assert (
             not any("reword" in x for x in log_lines(w))
@@ -77,7 +78,7 @@ def test_auto_skips_reword_when_loaded_rules_are_off(w, monkeypatch):
 def test_auto_does_not_reword_without_auto_capture(w, monkeypatch):
     worse_one(w)
     reword_answers(w, monkeypatch)
-    done = run(w, cmd="auto", env={REWORD_OPTION: "true"})
+    done = run_main(w, cmd="auto", env={REWORD_OPTION: "true"})
     assert done.returncode == 0 and log_lines(w) == [] and by_claim(w, NARROW).short == OLD_WORDING
 
 
@@ -88,16 +89,16 @@ def test_auto_runs_digest_only_with_the_layout(w, monkeypatch):
     worse_one(w)
     model(w, [])
     for env in ({}, {LAYOUT_OPTION: "flat"}, {LAYOUT_OPTION: "grouped"}, {LAYOUT_OPTION: "DIGEST"}):
-        done = run(w, cmd="auto", env={OPTION: "true", **env})
+        done = run_main(w, cmd="auto", env={OPTION: "true", **env})
         assert done.returncode == 0 and not done.stdout and not done.stderr
         assert (
             not any("digest" in x for x in log_lines(w))
             and not (w.data / "rules-digest.json").exists()
         )
     for off in ({"MEM_LOADED_RULES": "off"}, {"CLAUDE_PLUGIN_OPTION_LOADED_RULES": "false"}):
-        done = run(w, cmd="auto", env={OPTION: "true", LAYOUT_OPTION: "digest", **off})
+        done = run_main(w, cmd="auto", env={OPTION: "true", LAYOUT_OPTION: "digest", **off})
         assert done.returncode == 0 and not any("digest" in x for x in log_lines(w))
-    done = run(w, cmd="auto", env={OPTION: "true", LAYOUT_OPTION: "digest"})
+    done = run_main(w, cmd="auto", env={OPTION: "true", LAYOUT_OPTION: "digest"})
     assert done.returncode == 0 and not done.stdout and not done.stderr
     lines = log_lines(w)
     (digested,) = [x for x in lines if "digest" in x]
@@ -143,11 +144,11 @@ def test_auto_without_the_layout_is_as_before(w, monkeypatch):
     model(w, [])
     reword_answers(w, monkeypatch)
     env = {OPTION: "true", REWORD_OPTION: "true"}
-    run(w, cmd="auto", env=env)
+    run_main(w, cmd="auto", env=env)
     before = [{k: v for k, v in x.items() if k not in {"t", "ms"}} for x in log_lines(w)]
     store = by_claim(w, NARROW).short
     assert [list(x) for x in before][-1] == ["reword"] and store == NEW_WORDING
-    run(w, cmd="auto", env=env)
+    run_main(w, cmd="auto", env=env)
     after = [{k: v for k, v in x.items() if k not in {"t", "ms"}} for x in log_lines(w)]
     assert after[: len(before)] == before and not any("digest" in x for x in after)
     assert by_claim(w, NARROW).short == store and not (w.data / "rules-digest.json").exists()
@@ -158,7 +159,7 @@ def test_reword_sheet_is_refused_inside_a_repository(w, monkeypatch):
     reword_answers(w, monkeypatch)
     repo = w.tmp / "repo"
     (repo / ".git").mkdir(parents=True)
-    done = run(
+    done = run_main(
         w, "--every", "--dry-run", "--sheet", str(repo / "sheet.md"), cmd="reword", mode="never"
     )
     assert (

@@ -12,9 +12,11 @@ import pytest
 from integrate_store import (  # ruff: ignore[unused-import]  (a fixture)
     store_with_part,
 )
+from memory_cli.core import mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.integrate import state as run_state
 from support.fakes import claude as claude_fake
+from support.launch import inprocess_mem
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -153,6 +155,7 @@ class World:
 @pytest.fixture
 def world(store_with_part, tmp_path, monkeypatch, capsys) -> World:
     fake = claude_fake.install(tmp_path, monkeypatch)
+    monkeypatch.setattr(mem_child, "mem", inprocess_mem)  # the engine's `mem` calls, run in process
     root = store_with_part.root
     git = ["git", "-C", str(root)]
     subprocess.run([*git, "init", "-q"], check=True)

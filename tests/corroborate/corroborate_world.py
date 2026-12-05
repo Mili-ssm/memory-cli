@@ -5,6 +5,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict, Unpack
 
@@ -210,6 +213,24 @@ mem_run = launch_mem_run  # a name of this module, so a test can spy on it
 
 def _mem_run_now(*args, **kw):  # looks `mem_run` up at call time, so a test can spy on it
     return mem_run(*args, **kw)
+
+
+@contextmanager
+def failing_mem(command: str, when: Callable[[int], bool] = lambda _n: True) -> Generator[None]:
+    """`bin/mem COMMAND` exits 2 with "boom" on stderr, in process, on its n-th call (from 1) when `when(n)`; every
+    other `mem` call is the real one. The in-process twin of a `fake_plugin` wrapper that fails the call."""
+    real, seen = mem_run, [0]
+
+    def spy(*args, **kw):
+        if args[:1] == (command,):
+            seen[0] += 1
+            if when(seen[0]):
+                return subprocess.CompletedProcess(args, 2, "", "boom\n")
+        return real(*args, **kw)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys.modules[__name__], "mem_run", spy)
+        yield
 
 
 def run_main(w, *args, **options: Unpack[RunOptions]):

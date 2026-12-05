@@ -14,6 +14,7 @@ from corroborate_world import (
     digest_world,
     globals_,
     run,
+    run_main,
     snapshot,
     w,
 )
@@ -254,7 +255,9 @@ def test_digest_dry_run_writes_the_sheet_and_nothing_else(w, monkeypatch):
     )
     repo = w.tmp / "repo"
     (repo / ".git").mkdir(parents=True)
-    refused = run(w, "--dry-run", "--sheet", str(repo / "sheet.md"), cmd="digest", mode="never")
+    refused = run_main(
+        w, "--dry-run", "--sheet", str(repo / "sheet.md"), cmd="digest", mode="never"
+    )
     assert (
         refused.returncode == USAGE_EXIT
         and "repository" in refused.stderr
