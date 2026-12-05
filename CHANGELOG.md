@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `mem search` and `mem show` give the parent projects 1 s in all to load, up from 250 ms, so a slow machine (seen on Windows) no longer drops a parent's memories; a parent over the limit is still skipped whole with one line on stderr.
 - A hook input over 64 KiB (a long transcript, a large session-end payload) reached the background capture cut at 64 KiB when the hook exited first; the input now goes to the background process through a temporary file that is removed when the process closes it.
 
 ### Added
