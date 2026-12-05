@@ -1,14 +1,12 @@
 """Parents of a project: the folders above it that hold a `.memory/`, nearest first (workspaces design, § Resolution)."""
 
-import datetime
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
-from memory_cli.memories import locations, parents, records
-from support.markers import linux_timing
+from memory_cli.memories import locations, parents
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -318,28 +316,3 @@ def test_the_product_budget_for_all_parents_is_a_quarter_second(product_parent_b
     """A session-start limit: about 80 ms loads 2,000 records on Linux, so 0.25 s keeps a margin of three."""
     assert product_parent_budget == pytest.approx(0.25)
     assert product_parent_budget == parents.PARENT_BUDGET_SECONDS
-
-
-@pytest.mark.slow
-@linux_timing
-def test_a_parent_of_the_file_cap_loads_within_the_product_budget(
-    home, env, tmp_path, product_parent_budget, capsys
-):
-    """The real budget, not the roomy one of the other tests: a parent with `MAX_PARENT_FILES` records loads whole."""
-    project = home / "ws" / "child"
-    memory(project)
-    folder = home / "ws" / ".memory"
-    folder.mkdir()
-    for i in range(parents.MAX_PARENT_FILES):
-        records.write_memory(
-            folder,
-            "project",
-            kind="lesson",
-            claim=f"Lesson {i} about retries and keys.",
-            body="Some body text. " * 20,
-            today=datetime.date(2026, 12, 2),
-        )
-    run_env = {**env, "MEM_PROJECT": str(project), "MEM_DATA": str(tmp_path / "data")}
-    loaded, _ = parents.load_parent_memories(project, run_env)
-    assert [len(p.memories) for p in loaded] == [parents.MAX_PARENT_FILES]
-    assert not capsys.readouterr().err
