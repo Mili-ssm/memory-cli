@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 RUNNERS = ("claude", "codex")
 PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
-_DRAIN_SECONDS = 2  # after a timeout, how long the killed run's output is read once more
 _REMOVE_TRIES = 5  # tries to remove the run's `codex-home` (Windows keeps a file busy for a moment)
 _REMOVE_DELAY = 0.2  # seconds between two tries
 
@@ -253,7 +252,7 @@ def _remove_tree(home: Path) -> None:
 
 def _copy_private(source: Path, target: Path) -> None:
     """Copy `source` to `target` created with mode 0600, so the credential is never readable by others."""
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, PRIVATE_FILE_MODE)
+    fd = files.open_nofollow(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, PRIVATE_FILE_MODE)
     with os.fdopen(fd, "wb") as handle:
         handle.write(source.read_bytes())
 
@@ -324,19 +323,21 @@ def run_codex(
     try:
         stdout, stderr = process.communicate(prompt.encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        processes.kill_tree(process, ignore_permission=False)
-        # On Windows the first `communicate` keeps no partial output (its reader threads were still reading), so
-        # read what the killed tree left once more; a tree that still holds a pipe falls back to the first call's.
-        out, err = exc.stdout, exc.stderr
         try:
-            out, err = process.communicate(timeout=_DRAIN_SECONDS)
-        except subprocess.TimeoutExpired as again:
-            out, err = again.stdout or out, again.stderr or err
-        for pipe in (process.stdin, process.stdout, process.stderr):
-            if pipe is not None:
-                pipe.close()
-        process.wait()
+            processes.kill_tree(process, ignore_permission=False)
+            # On Windows the first `communicate` keeps no partial output (its reader threads were still reading), so
+            # read what the killed tree left once more; a tree that still holds a pipe falls back to the first call's.
+            out, err = exc.stdout, exc.stderr
+            try:
+                out, err = process.communicate(timeout=headless.DRAIN_SECONDS)
+            except subprocess.TimeoutExpired as again:
+                out, err = again.stdout or out, again.stderr or err
+        finally:
+            headless.reap(process)
         return CodexRaw(_text(out), True, None, _text(err))
+    except BaseException:
+        headless.kill_and_reap(process)
+        raise
     return CodexRaw(_text(stdout), False, process.returncode, _text(stderr))
 
 
