@@ -5,20 +5,23 @@
 //! raw scalar text with its style (plain or quoted) and the explicit tag, which is what YAML 1.1 resolution needs.
 //! `serde-saphyr` and `saphyr` resolve scalars by the 1.2 core schema (`yes` is a string, `010` is 10) before the
 //! caller sees them, so the 1.1 types PyYAML gives could not be rebuilt on top. This module is a tree builder over
-//! the parser's events plus PyYAML's resolver table and constructors (`scalar`); it parses no YAML itself.
+//! the parser's events plus PyYAML's resolver table and constructors (`scalar`); it
+//! parses no YAML itself. Beyond that, a few pre-checks reproduce libyaml reader and scanner rules the 1.2 parser
+//! lacks (`check_readable`, `check_tab_indentation`); the tab check rebuilds scanner state from event spans.
 //!
 //! Known divergences from PyYAML (`tests/parity/test_yaml_load.py` pins what is shared):
 //! - the syntax is YAML 1.2, so rare 1.1-only or 1.2-only constructs can differ (the differential tests list them);
 //! - explicit tags other than `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!seq` and `!!map` are
 //!   errors (PyYAML also builds sets, ordered maps and bytes from `!!set`, `!!omap`, `!!pairs` and `!!binary`);
-//! - libyaml's reader rules are applied by hand before parsing: control characters and U+FFFE/U+FFFF are errors, and
-//!   so are NEL, U+2028 and U+2029 (YAML 1.1 line breaks; PyYAML breaks the line there, the 1.2 parser would not);
+//! - libyaml's reader rules are applied by hand before parsing: control characters and U+FFFE/U+FFFF are errors, NEL
+//!   becomes LF as in libyaml, and U+2028 and U+2029 are errors (libyaml breaks the line at them outside quotes only);
 //!   a tab that starts a block line is an error as in libyaml, except inside flow collections and quoted or block
 //!   scalars (decided from the parser's spans, so a few odd layouts may still differ);
 //! - degenerate texts found by the noise test, where the 1.2 parser accepts or refuses what libyaml does not: an empty
 //!   key written as a bare `:` (`: a`, `[:]`, `{:}`); a tab after `-` or `:`; a `#` glued to a closing quote or
 //!   bracket (`[]#`); `-` or `?` alone inside a flow collection; `...` alone; anchor names with punctuation or a
-//!   bare `!` tag; a block scalar header followed by an unindented line. No record the engine writes has these;
+//!   bare `!` tag; a block scalar header followed by an unindented line; a quoted scalar continued on an
+//!   unindented line (libyaml accepts it, the 1.2 parser refuses). No record the engine writes has these;
 //! - merge keys follow PyYAML 6.0.3, including its deduplication by the identity of the key string, which in `CPython`
 //!   joins every one-character key; a recursive alias is an error.
 
@@ -147,7 +150,7 @@ impl Builder {
         }
     }
 
-    fn event(&mut self, event: Event<'_>, span: Span, source: &str) -> Result<(), Error> {
+    fn event(&mut self, event: Event<'_>, span: Span, lines: &[&str]) -> Result<(), Error> {
         match event {
             Event::Scalar(text, style, anchor, tag) => {
                 let continuation = span.start.line() + 1..=span.end.line();
@@ -176,7 +179,7 @@ impl Builder {
             }
             Event::SequenceStart(anchor, tag) => {
                 self.flow_starts
-                    .push(starts_flow(source, span).then(|| span.start.line()));
+                    .push(starts_flow(lines, span).then(|| span.start.line()));
                 self.stack.push(Frame::Seq {
                     anchor,
                     tag: tag.map(std::borrow::Cow::into_owned),
@@ -185,7 +188,7 @@ impl Builder {
             }
             Event::MappingStart(anchor, tag) => {
                 self.flow_starts
-                    .push(starts_flow(source, span).then(|| span.start.line()));
+                    .push(starts_flow(lines, span).then(|| span.start.line()));
                 self.stack.push(Frame::Map {
                     anchor,
                     tag: tag.map(std::borrow::Cow::into_owned),
@@ -218,10 +221,10 @@ impl Builder {
 }
 
 /// Whether the collection event at `span` opens with `[` or `{` (a flow collection).
-fn starts_flow(source: &str, span: Span) -> bool {
-    source
-        .lines()
-        .nth(span.start.line().saturating_sub(1))
+fn starts_flow(lines: &[&str], span: Span) -> bool {
+    // `Marker::col` counts characters, not bytes (pinned by `flow_after_multibyte_characters_may_hold_tabs`).
+    lines
+        .get(span.start.line().saturating_sub(1))
         .and_then(|line| line.chars().nth(span.start.col()))
         .is_some_and(|c| c == '[' || c == '{')
 }
@@ -239,8 +242,8 @@ fn check_readable(text: &str) -> Result<(), Error> {
 }
 
 /// libyaml refuses a tab where block indentation is expected; the 1.2 parser accepts it.
-fn check_tab_indentation(text: &str, builder: &Builder) -> Result<(), Error> {
-    for (index, line) in text.lines().enumerate() {
+fn check_tab_indentation(lines: &[&str], builder: &Builder) -> Result<(), Error> {
+    for (index, line) in lines.iter().enumerate() {
         let line_number = index + 1;
         let indent = line.len() - line.trim_start_matches(' ').len();
         if !line[indent..].starts_with('\t') || builder.tab_lines.contains(&line_number) {
@@ -258,7 +261,11 @@ fn check_tab_indentation(text: &str, builder: &Builder) -> Result<(), Error> {
 
 /// The nodes of `text`: none for an empty stream, otherwise exactly one document.
 fn compose(text: &str) -> Result<Option<Rc<Node>>, Error> {
+    // libyaml reads NEL as a line break and normalizes it to LF; the 1.2 parser would keep it as a character.
+    let text = text.replace('\u{85}', "\n");
+    let text = text.as_str();
     check_readable(text)?;
+    let lines: Vec<&str> = text.lines().collect();
     let mut builder = Builder {
         tab_lines: HashSet::new(),
         block_scalar_lines: HashSet::new(),
@@ -269,9 +276,9 @@ fn compose(text: &str) -> Result<Option<Rc<Node>>, Error> {
     };
     for item in Parser::new_from_str(text) {
         let (event, span) = item.map_err(|e| Error::new(e.to_string()))?;
-        builder.event(event, span, text)?;
+        builder.event(event, span, &lines)?;
     }
-    check_tab_indentation(text, &builder)?;
+    check_tab_indentation(&lines, &builder)?;
     if builder.documents.len() > 1 {
         return Err(Error::new("expected a single document in the stream"));
     }
@@ -368,6 +375,20 @@ fn same_key(a: &Value, b: &Value) -> bool {
         }
     }
     match (a, b) {
+        (
+            Value::DateTime {
+                text: tx,
+                offset: ox,
+            },
+            Value::DateTime {
+                text: ty,
+                offset: oy,
+            },
+        ) => match (ox, oy) {
+            (None, None) => tx == ty,
+            (Some(ox), Some(oy)) => instant(tx, *ox) == instant(ty, *oy),
+            _ => false,
+        },
         (Value::Float(x), Value::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
         (Value::Float(f), _) | (_, Value::Float(f)) if !f.is_finite() || f.fract() != 0.0 => false,
         _ => match (integer(a), integer(b)) {
@@ -376,6 +397,29 @@ fn same_key(a: &Value, b: &Value) -> bool {
             _ => false,
         },
     }
+}
+
+/// The UTC instant of a canonical datetime text, as (days since 1970-01-01, microseconds in the day): Python compares
+/// aware datetimes by instant, so keys with one instant collide.
+fn instant(text: &str, offset: i64) -> (i64, i64) {
+    let field = |from: usize, to: usize| {
+        text[from..to]
+            .parse::<i64>()
+            .expect("a canonical datetime text")
+    };
+    let (year, month, day) = (field(0, 4), field(5, 7), field(8, 10));
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let seconds = field(11, 13) * 3600 + field(14, 16) * 60 + field(17, 19) - offset;
+    let micros = seconds * 1_000_000 + field(20, 26);
+    (
+        days + micros.div_euclid(86_400_000_000),
+        micros.rem_euclid(86_400_000_000),
+    )
 }
 
 struct Constructor {
@@ -548,6 +592,40 @@ mod tests {
             ])
         );
         assert!(load("a: &a [*a]\n", Profile::Safe).is_err());
+    }
+
+    #[test]
+    fn aware_datetimes_with_one_instant_are_one_key() {
+        let same = load(
+            "? 2026-01-01 01:00:00+01:00\n: a\n? 2026-01-01 00:00:00Z\n: b\n",
+            Profile::Safe,
+        );
+        let Ok(Value::Map(pairs)) = same else {
+            panic!("map")
+        };
+        assert_eq!(pairs.len(), 1);
+        let naive = load(
+            "? 2026-01-01 00:00:00Z\n: a\n? 2026-01-01 00:00:00\n: b\n",
+            Profile::Safe,
+        );
+        let Ok(Value::Map(pairs)) = naive else {
+            panic!("map")
+        };
+        assert_eq!(pairs.len(), 2);
+    }
+
+    #[test]
+    fn flow_after_multibyte_characters_may_hold_tabs() {
+        assert!(load("é\u{2713}: [1,\n\t2]\n", Profile::Safe).is_ok());
+        assert!(load("\u{e9}: 1\n\u{e9}b:\n\tc: 1\n", Profile::Safe).is_err());
+    }
+
+    #[test]
+    fn nel_is_a_line_break() {
+        assert_eq!(
+            load("a: \u{85}b: 2\n", Profile::Safe),
+            load("a:\nb: 2\n", Profile::Safe)
+        );
     }
 
     #[test]

@@ -108,6 +108,15 @@ SCALARS = {
     "bad_escape": 'a: "\\q"\n',
     "control_char": "a: \x01\n",
     "crlf_text": "a: 1\r\nb: x\r\n",
+    "datetime_keys_one_instant": "? 2026-01-01 01:00:00+01:00\n: a\n? 2026-01-01 00:00:00Z\n: b\n",
+    "datetime_keys_naive_and_aware": "? 2026-01-01 00:00:00Z\n: a\n? 2026-01-01 00:00:00\n: b\n",
+    "int_at_python_limit": "a: " + "1" * 4300 + "\n",
+    "int_over_python_limit": "a: " + "1" * 4301 + "\n",
+    "nel_empty_value": "a: \x85b: 2\n",
+    "nel_in_quotes": "a: 'x\x85 y'\nb: \"p\x85 q\"\n",
+    "nel_in_plain": "a: x\x85y\n",
+    "tab_in_flow_after_multibyte": "é✓: [1,\n\t2]\n",
+    "tab_block_after_multibyte": "é: 1\néb:\n\tc: 1\n",
     "bom_text": "\ufeffa: 1\n",
 }
 

@@ -164,6 +164,9 @@ fn sign_of(value: &str) -> Result<(bool, &str), Error> {
     }
 }
 
+/// Python's limit for converting an integer to or from decimal text; PyYAML's `int(...)` or the later `str` fails above it.
+const MAX_INT_DIGITS: usize = 4300;
+
 /// `construct_yaml_int`: binary, octal and hexadecimal prefixes, `_` separators, sexagesimal `1:30`. The decimal
 /// string keeps PyYAML's arbitrary precision.
 fn int_value(text: &str) -> Result<String, Error> {
@@ -195,7 +198,11 @@ fn int_value(text: &str) -> Result<String, Error> {
     } else {
         ""
     };
-    Ok(format!("{sign}{}", magnitude.decimal()))
+    let digits = magnitude.decimal();
+    if digits.len() > MAX_INT_DIGITS {
+        return Err(Error::new("integer exceeds the limit of 4300 digits"));
+    }
+    Ok(format!("{sign}{digits}"))
 }
 
 /// `construct_yaml_float`: `.inf`, `.nan`, sexagesimal `1:30.5` and plain decimals.
@@ -349,6 +356,12 @@ mod tests {
             "123456789012345678901234567890"
         );
         assert_eq!(int("0b101"), "5");
+    }
+
+    #[test]
+    fn integers_over_python_limit_are_errors() {
+        assert!(construct(Kind::Int, &"1".repeat(4300)).is_ok());
+        assert!(construct(Kind::Int, &"1".repeat(4301)).is_err());
     }
 
     #[test]
