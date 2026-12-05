@@ -74,7 +74,7 @@ def run_all(targets: list) -> None:
         assert p.exitcode == 0
 
 
-# its 0.5 s barrier and the default lock wait assume an in-process start; a binary plus Python on a loaded Windows runner is slower
+# the child patches `write.update` in its own process, and `confirm()` reaches `mem.main`, which process mode runs as a subprocess: the patch never reaches it (and the 0.5 s barrier is shorter than a binary plus Python start)
 @pytest.mark.inprocess_only
 def test_two_confirms_overlapping_between_load_and_write_lose_nothing(handle):
     barrier = CONTEXT.Barrier(2, timeout=0.5)

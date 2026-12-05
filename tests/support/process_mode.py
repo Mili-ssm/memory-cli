@@ -11,9 +11,11 @@ has: a folder holding `mem` (`MEM_RUST_BIN`, an absolute path, else `cargo build
 `CARGO_TARGET_DIR`) and a copy of this environment's `mem-py` console script (on Windows a trampoline that embeds its
 interpreter path, so the copy runs; no shim, and no test-only lookup in the binary)."""
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
@@ -31,6 +33,7 @@ RUST_MODE = "rust"
 RUST_DIR_VAR = "TEST_RUST_BIN_DIR"  # the session's folder, handed from the pytest controller to its xdist workers
 MARKER = "inprocess_only"
 TIMEOUT = 300
+KILL_GRACE = 10  # seconds to wait for a killed tree and its pipes
 
 
 _IMPL = os.environ.get(VARIABLE)  # read once: the per-test environment drops every `MEM_*` variable
@@ -109,15 +112,24 @@ def run(
                     "an argument that is not valid UTF-8 cannot be passed to a Windows process"
                 )
     # bytes in and out: text mode would turn the test's "\n" into "\r\n" on Windows before the engine reads it
-    done = subprocess.run(
+    child = subprocess.Popen(
         [*mem_command(entry), *argv],
         env=clock.child_env(resources.child_env(env)),
         cwd=cwd,
-        input=stdin.encode("utf-8"),
-        capture_output=True,
-        timeout=TIMEOUT,  # a hung engine fails the test (`TimeoutExpired`) instead of stalling the run
-        check=False,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=os.name
+        != "nt",  # its own process group: `_kill_tree` ends the whole group
     )
+    try:
+        stdout, stderr = child.communicate(stdin.encode("utf-8"), timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:  # a hung engine fails the test instead of stalling the run
+        _kill_tree(child)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.communicate(timeout=KILL_GRACE)  # the pipes close once the whole tree is gone
+        raise
+    done = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
 
     def text(data: bytes) -> str:
         return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
@@ -125,6 +137,22 @@ def run(
     return subprocess.CompletedProcess(
         done.args, done.returncode, text(done.stdout), text(done.stderr)
     )
+
+
+def _kill_tree(child: subprocess.Popen[bytes]) -> None:
+    """Ends `child` and everything it started: on Windows `mem.exe` waits for `mem-py.exe`, which runs Python, and
+    killing the first leaves the others holding the pipes; elsewhere `mem` is replaced in place (`exec`)."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(child.pid)],
+            capture_output=True,
+            timeout=KILL_GRACE,
+            check=False,
+        )
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+    child.kill()
 
 
 def _stdin() -> str:

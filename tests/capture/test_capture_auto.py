@@ -28,7 +28,7 @@ from memory_cli.capture import extract as capture_extract
 from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs
 from support.capture import GOOD, SPEC, entry, hook, lines_for, mem
-from support.markers import needs_uv
+from support.markers import needs_uv, process_temp_roots
 from support.modes import assert_mode
 from support.waiting import wait_until
 
@@ -99,8 +99,7 @@ def test_first_run_writes_and_saves_offset(world):
     assert (Path(status(world)["log"]) / "log.txt").is_file()
 
 
-# macOS: the process reads TMPDIR (the fixture's folder), where the in-process run keeps the real temp folder, so the project is no longer "temporary"
-@pytest.mark.inprocess_only
+@process_temp_roots
 def test_second_run_reads_only_new_lines(world):
     assert auto(world).returncode == 0
     append(world.transcript, "OAOAOA")
@@ -112,8 +111,7 @@ def test_second_run_reads_only_new_lines(world):
     )
 
 
-# macOS: the process reads TMPDIR (the fixture's folder), where the in-process run keeps the real temp folder, so the project is no longer "temporary"
-@pytest.mark.inprocess_only
+@process_temp_roots
 def test_same_session_twice_adds_no_sighting(world):
     assert auto(world).returncode == 0
     handle = window(world)["written"][0]["handle"]
@@ -125,8 +123,7 @@ def test_same_session_twice_adds_no_sighting(world):
     assert shown.count("session abc") == 1, shown
 
 
-# macOS: the process reads TMPDIR (the fixture's folder), where the in-process run keeps the real temp folder, so the project is no longer "temporary"
-@pytest.mark.inprocess_only
+@process_temp_roots
 def test_short_remainder_keeps_offset(world):
     assert auto(world).returncode == 0
     append(world.transcript, "OA")
@@ -453,8 +450,7 @@ def test_a_success_clears_an_earlier_failure(world):
     assert status(world)["state"] == "ok" and "failure" not in status(world)
 
 
-# macOS: the process reads TMPDIR (the fixture's folder), where the in-process run keeps the real temp folder, so the project is no longer "temporary"
-@pytest.mark.inprocess_only
+@process_temp_roots
 def test_budget_option_reaches_the_session(world):
     assert auto(world, extra={capture_state.BUDGET_OPTION: "0.1"}).returncode == 0
     args = world.calls()[0]["args"]

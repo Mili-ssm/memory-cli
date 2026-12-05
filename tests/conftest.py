@@ -81,6 +81,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_unconfigure(config: pytest.Config) -> None:
     if rust_dir := config.stash.get(_RUST_KEY, None):
         shutil.rmtree(rust_dir, ignore_errors=True)
+        os.environ.pop(process_mode.RUST_DIR_VAR, None)
     _remove_safety_net(config)
     if _CACHE_KEY in config.stash:
         shutil.rmtree(config.stash[_CACHE_KEY], ignore_errors=True)

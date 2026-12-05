@@ -179,6 +179,8 @@ jobs:
   # The parity oracle (docs/superpowers/plans/2026-12-05-memory-cli-rust-port.md): the CLI-level tests run `mem` as the
   # Rust binary (tests/support/process_mode.py builds it and lays it out beside `mem-py`). Runs everything on every pull
   # request: a change to the engine can move any CLI result, and `scripts/affected.py` does not model the binary.
+  # Today it proves the binary hop (Rust `mem` -> `mem-py`) in front of the Python engine; Rust handlers are covered by
+  # the same run as their commands get ported.
   parity:
     name: parity, MEM_IMPL=rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -4,6 +4,7 @@ import shutil
 import sys
 
 import pytest
+from support import process_mode
 
 needs_uv = pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed")
 
@@ -13,3 +14,12 @@ posix_permissions = pytest.mark.skipif(
     sys.platform == "win32", reason="Windows has no POSIX permission bits"
 )
 posix_fifo = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFOs (os.mkfifo)")
+
+# The capture worlds point TMPDIR at a folder of their own, and a process (unlike the test process, which cached its
+# temp folder at start) reads it: a project that sits outside `TMPDIR`, `/tmp` and `/var/tmp` is then not a "temporary
+# project" (`memories.locations.under_temp`), so the sighting counts differ. pytest's folders sit under `/tmp` on
+# Linux; on macOS they sit under `/var/folders`. Reproduced on Linux with `--basetemp` outside `/tmp`.
+process_temp_roots = pytest.mark.skipif(
+    process_mode.enabled() and sys.platform == "darwin",
+    reason="a process reads the world's TMPDIR, so the project is not under a temp folder (macOS)",
+)

@@ -11,11 +11,31 @@ fn ported(_args: &[std::ffi::OsString]) -> Option<i32> {
     None
 }
 
+/// Whether `MEM_IMPL` (its value, when set) forces the Python engine.
+fn python_forced(impl_choice: Option<&std::ffi::OsStr>) -> bool {
+    impl_choice.is_some_and(|value| value == "python")
+}
+
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let forced_python = std::env::var_os("MEM_IMPL").is_some_and(|value| value == "python");
-    if !forced_python && let Some(code) = ported(&args) {
+    if !python_forced(std::env::var_os("MEM_IMPL").as_deref())
+        && let Some(code) = ported(&args)
+    {
         std::process::exit(code);
     }
     std::process::exit(fallback::run(&args));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::python_forced;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn only_the_value_python_forces_the_fallback() {
+        assert!(python_forced(Some(OsStr::new("python"))));
+        assert!(!python_forced(None));
+        assert!(!python_forced(Some(OsStr::new("rust"))));
+        assert!(!python_forced(Some(OsStr::new("python-process"))));
+    }
 }
