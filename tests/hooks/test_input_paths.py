@@ -3,6 +3,7 @@ treated as absent. Faked on any system: `//tmp/x` is a real local path on POSIX,
 
 import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,8 +35,11 @@ def test_project_folder_takes_a_local_cwd_and_ignores_a_unc_or_device_one(
     assert hook_input.project_folder({"cwd": _unc(other)}) == Path.cwd()
     assert hook_input.project_folder({"cwd": "\\\\server\\share"}) == Path.cwd()
     assert hook_input.project_folder({"cwd": "\\\\?\\C:\\x"}) == Path.cwd()
-    monkeypatch.setattr(files, "_WINDOWS", False)
-    assert hook_input.project_folder({"cwd": _unc(other)}) == Path(_unc(other))  # POSIX keeps it
+    if sys.platform != "win32":  # `//tmp/x` names the same folder only on POSIX
+        monkeypatch.setattr(files, "_WINDOWS", False)
+        assert hook_input.project_folder({"cwd": _unc(other)}) == Path(
+            _unc(other)
+        )  # POSIX keeps it
 
 
 def test_capture_hook_input_drops_a_unc_transcript_or_cwd(folder: Path, monkeypatch):
