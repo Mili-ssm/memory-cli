@@ -124,7 +124,7 @@ def test_session_env_option_cleared_keeps_a_file_it_has_no_record_of(tmp_path, r
 
 def test_session_env_hands_over_a_marked_default_store(tmp_path, run, spy):
     store = _default_store(tmp_path, marked=True)
-    assert run() == [f"export MEM_STORE={store}"]
+    assert run() == [f"export MEM_STORE={env_file.bash_quote(str(store))}"]
     assert spy.calls == []
 
 
@@ -181,7 +181,10 @@ def test_session_env_removes_the_file_it_wrote_when_the_option_is_cleared(
     assert (cfg / "store.hook").read_text() == "/opt\n"
     monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_STORE")
     _default_store(tmp_path, marked=True)
-    assert run()[-1].endswith("agent-memory/store")  # the default store, not /opt
+    assert (
+        run()[-1]
+        == f"export MEM_STORE={env_file.bash_quote(str(tmp_path / 'share' / 'agent-memory' / 'store'))}"
+    )  # the default store, not /opt
     assert not (cfg / "store").exists() and not (cfg / "store.hook").exists()
 
 
@@ -262,7 +265,10 @@ def test_session_env_without_an_env_file_writes_nothing_there(tmp_path, run, spy
 def test_the_memories_option_alone_is_exported(tmp_path, run, spy, monkeypatch):
     store = tmp_path / "share" / "agent-memory" / "store"
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_MEMORIES", "/m")
-    assert run() == [f"export MEM_STORE={store}", "export MEM_MEMORIES=/m"]
+    assert run() == [
+        f"export MEM_STORE={env_file.bash_quote(str(store))}",
+        "export MEM_MEMORIES=/m",
+    ]
 
 
 def test_the_options_are_independent(tmp_path, run, spy, monkeypatch):
