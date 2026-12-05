@@ -6,7 +6,6 @@ import os
 import subprocess
 
 import pytest
-from memory_cli.core.platform import processes
 from memory_cli.hooks import dispatch, pre_compact
 from memory_cli.session import handoff
 
@@ -28,20 +27,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "c"))
     monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
-
-
-@pytest.fixture
-def started(monkeypatch):
-    calls = []
-
-    def popen(cmd, **kwargs):
-        stdin = kwargs["stdin"]  # the hook closes its file at once: read what it handed over now
-        written = [stdin.read()] if hasattr(stdin, "read") else []
-        calls.append((cmd, kwargs, written))
-        return object()
-
-    monkeypatch.setattr(processes, "popen_detached", popen)
-    return calls
 
 
 @pytest.fixture
@@ -136,12 +121,6 @@ def test_input_that_is_not_json_is_accepted(run, started, monkeypatch):
     assert handed_over(started[0]) == [b"not json\n"]
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError, RuntimeError])
-def test_a_capture_that_cannot_start_does_not_fail_the_hook(run, monkeypatch, error):
+def test_a_capture_that_cannot_start_does_not_fail_the_hook(run, monkeypatch, start_refused):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE", "true")
-
-    def refuse(cmd, **kwargs):
-        raise error(cmd[0])
-
-    monkeypatch.setattr(processes, "popen_detached", refuse)
     assert run() == handoff.INSTRUCTION + "\n"

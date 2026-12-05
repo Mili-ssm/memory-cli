@@ -33,6 +33,7 @@ def env(tmp_path, monkeypatch):
 
 @pytest.fixture
 def started(monkeypatch):
+    """(command, kwargs) of each detached start."""
     calls = []
     monkeypatch.setattr(processes, "popen_detached", lambda cmd, **kw: calls.append((cmd, kw)))
     return calls
@@ -111,11 +112,6 @@ def test_input_that_is_not_json_still_starts_the_command(run, started, monkeypat
     assert len(started) == 1
 
 
-def test_a_start_that_fails_is_silent(run, monkeypatch):
+def test_a_start_that_fails_is_silent(run, monkeypatch, start_refused):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_STORE", "/s")
-
-    def refuse(cmd, **kwargs):
-        raise FileNotFoundError(cmd[0])
-
-    monkeypatch.setattr(processes, "popen_detached", refuse)
     run()
