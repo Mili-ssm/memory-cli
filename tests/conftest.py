@@ -23,6 +23,7 @@ clock.pin_today()  # before any test module computes its TODAY at import
 # once from two worktrees raced on the user's real one) and that survives the test HOME. The pytest controller
 # creates one per session; xdist workers inherit its path through this variable.
 UV_CACHE_VAR = "TEST_UV_CACHE_DIR"
+_RUST_KEY = pytest.StashKey[str | None]()
 
 
 # The safety net under every per-test fixture: a test that calls `monkeypatch.undo()` restores the environment the
@@ -74,9 +75,13 @@ def pytest_configure(config: pytest.Config) -> None:
     if not hasattr(config, "workerinput"):  # the controller, or a run without xdist
         config.stash[_CACHE_KEY] = tempfile.mkdtemp(prefix="mem-tests-uv-cache-")
         os.environ[UV_CACHE_VAR] = config.stash[_CACHE_KEY]
+        config.stash[_RUST_KEY] = process_mode.prepare()  # MEM_IMPL=rust: build and lay out `mem`
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    if rust_dir := config.stash.get(_RUST_KEY, None):
+        shutil.rmtree(rust_dir, ignore_errors=True)
+        os.environ.pop(process_mode.RUST_DIR_VAR, None)
     _remove_safety_net(config)
     if _CACHE_KEY in config.stash:
         shutil.rmtree(config.stash[_CACHE_KEY], ignore_errors=True)
@@ -186,8 +191,8 @@ def isolated_env(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def process_implementation(request, monkeypatch):
-    """`MEM_IMPL=python-process`: `mem.main` starts a process (`support/process_mode.py`), and a test marked
-    `inprocess_only` is skipped."""
+    """`MEM_IMPL=python-process` or `rust`: `mem.main` starts a process (`support/process_mode.py`), and a test
+    marked `inprocess_only` is skipped."""
     if not process_mode.enabled():
         return
     if request.node.get_closest_marker(process_mode.MARKER):

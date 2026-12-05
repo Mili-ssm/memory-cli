@@ -89,6 +89,9 @@ def test_without_parents_the_output_is_what_it_was(world, capsys):
     assert shown.splitlines()[0] == f"== m:{world.own.handle} (project)"
 
 
+# `roomy_parent_budget` patches the 0.25 s parent budget in this process only: a process (a Windows runner starts one
+# slowly) drops a parent that does not load in time (seen failing in CI on Windows, `summary` only)
+@pytest.mark.inprocess_only
 @pytest.mark.parametrize("detail", ["paths", "titles", "facts", "snippet", "summary"])
 def test_every_detail_level_prints_parent_rows(world, capsys, detail):
     _, out, _ = run(capsys, "search", "--scope", "memories", "--detail", detail, "retries")

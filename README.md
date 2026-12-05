@@ -382,6 +382,7 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 | `MEM_REQUIRE_PROTOCOL=N` | every entry point exits 78 with one stderr line unless it speaks revision N; unset or empty skips the check |
 | `MEM_PLUGIN_ROOT=DIR` | the plugin folder (must hold `hooks/`) for the synthesize skill, diagnostics and hooks; else the source tree, else the folder in `<state dir>/plugin-root` |
 | `MEM_TODAY=YYYY-MM-DD` | test-only, honored only with `MEM_TEST_CLOCK=1`: the day the engine reads as today (the suite's clock pin for a `mem` started as a process); otherwise the real date; a bad value exits 2 |
+| `MEM_IMPL=python` | the `mem` binary runs the Python engine for every command, also the ported ones (none yet) |
 
 ## Development
 

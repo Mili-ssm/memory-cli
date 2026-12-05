@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `MEM_IMPL=python` makes the `mem` binary run the Python engine for every command. Nothing is ported yet, so it changes nothing today; it will force the fallback once commands are ported.
 - `MEM_TODAY=YYYY-MM-DD` with `MEM_TEST_CLOCK=1` sets the day the engine reads as today; for tests only, nothing changes without both.
 
 ## [0.9.1] - 2026-12-05

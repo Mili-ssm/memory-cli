@@ -1,9 +1,41 @@
 //! The `mem` command. No command is ported yet, so every argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
+//!
+//! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
+//! parity tests compare the two). Once a command is ported, `ported` handles it before the fallback is tried.
 
 mod fallback;
 
+/// Runs a ported command and returns its exit code; `None` when the command is not ported. Nothing is ported yet.
+fn ported(_args: &[std::ffi::OsString]) -> Option<i32> {
+    None
+}
+
+/// Whether `MEM_IMPL` (its value, when set) forces the Python engine.
+fn python_forced(impl_choice: Option<&std::ffi::OsStr>) -> bool {
+    impl_choice.is_some_and(|value| value == "python")
+}
+
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if !python_forced(std::env::var_os("MEM_IMPL").as_deref())
+        && let Some(code) = ported(&args)
+    {
+        std::process::exit(code);
+    }
     std::process::exit(fallback::run(&args));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::python_forced;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn only_the_value_python_forces_the_fallback() {
+        assert!(python_forced(Some(OsStr::new("python"))));
+        assert!(!python_forced(None));
+        assert!(!python_forced(Some(OsStr::new("rust"))));
+        assert!(!python_forced(Some(OsStr::new("python-process"))));
+    }
 }

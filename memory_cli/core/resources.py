@@ -57,7 +57,12 @@ def mem_command(entry: str | None = None) -> list[str]:
     """argv prefix that runs `mem`, or the console script `entry` (`mem-settle`, ...), from this installation.
 
     `-P` keeps the working folder (a project or store) off `sys.path`, so a stray `yaml.py` there cannot shadow
-    a dependency."""
+    a dependency.
+
+    The engine's children start the Python engine, not the Rust `mem` binary, on purpose (decided in Rust port Task 5):
+    no command is ported yet, so the binary would only add a process hop in front of the same Python code, and a
+    child must run the installation that started it. Revisit when the hot commands (`session-index`, `find`) are
+    ported and children call them."""
     return [sys.executable, "-P", "-m", "memory_cli", *(["--bin", entry] if entry else [])]
 
 
