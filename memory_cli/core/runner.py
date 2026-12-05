@@ -323,19 +323,21 @@ def run_codex(
     try:
         stdout, stderr = process.communicate(prompt.encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        processes.kill_tree(process, ignore_permission=False)
-        # On Windows the first `communicate` keeps no partial output (its reader threads were still reading), so
-        # read what the killed tree left once more; a tree that still holds a pipe falls back to the first call's.
-        out, err = exc.stdout, exc.stderr
         try:
-            out, err = process.communicate(timeout=headless.DRAIN_SECONDS)
-        except subprocess.TimeoutExpired as again:
-            out, err = again.stdout or out, again.stderr or err
-        for pipe in (process.stdin, process.stdout, process.stderr):
-            if pipe is not None:
-                pipe.close()
-        process.wait()
+            processes.kill_tree(process, ignore_permission=False)
+            # On Windows the first `communicate` keeps no partial output (its reader threads were still reading), so
+            # read what the killed tree left once more; a tree that still holds a pipe falls back to the first call's.
+            out, err = exc.stdout, exc.stderr
+            try:
+                out, err = process.communicate(timeout=headless.DRAIN_SECONDS)
+            except subprocess.TimeoutExpired as again:
+                out, err = again.stdout or out, again.stderr or err
+        finally:
+            headless.reap(process)
         return CodexRaw(_text(out), True, None, _text(err))
+    except BaseException:
+        headless.kill_and_reap(process)
+        raise
     return CodexRaw(_text(stdout), False, process.returncode, _text(stderr))
 
 

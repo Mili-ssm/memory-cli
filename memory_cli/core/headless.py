@@ -148,19 +148,38 @@ def run_raw(
     try:
         stdout, _ = process.communicate(None if prompt is None else prompt.encode("utf-8"), timeout)
     except subprocess.TimeoutExpired as exc:
-        # The whole tree, not the child: a `.cmd` launcher's `node` would keep the pipes open and `communicate` blocked.
-        processes.kill_tree(process, ignore_permission=False)
-        partial = exc.stdout
-        try:  # on Windows the first `communicate` keeps no partial output: read what the killed tree left
-            partial, _ = process.communicate(timeout=DRAIN_SECONDS)
-        except subprocess.TimeoutExpired as again:
-            partial = again.stdout or partial
-        for pipe in (process.stdin, process.stdout, process.stderr):
-            if pipe is not None:
-                pipe.close()
-        process.wait()
+        try:
+            # The whole tree, not the child: a `.cmd` launcher's `node` would keep the pipes open and `communicate` blocked.
+            processes.kill_tree(process, ignore_permission=False)
+            partial = exc.stdout
+            try:  # on Windows the first `communicate` keeps no partial output: read what the killed tree left
+                partial, _ = process.communicate(timeout=DRAIN_SECONDS)
+            except subprocess.TimeoutExpired as again:
+                partial = again.stdout or partial
+        finally:
+            reap(process)
         return Raw(_decode(partial, errors, final=False), True)
+    except BaseException:
+        # The session has its own process group, so Ctrl+C no longer reaches it: kill it here.
+        kill_and_reap(process)
+        raise
     return Raw(_decode(stdout, errors, final=True), False)
+
+
+def reap(process: subprocess.Popen[Any]) -> None:
+    """Close the session's pipes and collect its exit status."""
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        if pipe is not None:
+            pipe.close()
+    process.wait()
+
+
+def kill_and_reap(process: subprocess.Popen[Any]) -> None:
+    """Kill the session's tree, then `reap` it, for an exception that leaves its run."""
+    try:
+        processes.kill_tree(process)
+    finally:
+        reap(process)
 
 
 def _decode(data: bytes | str | None, errors: str | None, *, final: bool) -> str:

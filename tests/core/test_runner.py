@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -9,6 +10,7 @@ import pytest
 from memory_cli.core import headless, runner
 from memory_cli.core.platform import executables
 from support.modes import assert_mode
+from support.session_process import FakeSession, fake_session
 from support.waiting import wait_until
 
 
@@ -328,6 +330,16 @@ def test_run_codex_passes_prompt_on_stdin(tmp_path: Path) -> None:
     assert raw == runner.CodexRaw("hello", False, 0, "")
 
 
+def test_run_codex_kills_the_detached_session_when_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = fake_session(monkeypatch, FakeSession(interrupt=KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_codex(["codex"], "p", cwd=tmp_path, env={}, timeout=1)
+    assert session.killed
+    assert session.waited
+
+
 @pytest.mark.parametrize(
     "cmd",
     [
@@ -640,6 +652,7 @@ def test_the_private_auth_copy_is_not_written_through_a_link(tmp_path: Path) -> 
     target.symlink_to(victim)
     source = tmp_path / "real-auth.json"
     source.write_text(OLD_AUTH, encoding="utf-8")
-    with pytest.raises(OSError):  # ELOOP from `O_NOFOLLOW`
+    with pytest.raises(OSError) as refused:  # ELOOP from `O_NOFOLLOW`, the same on Windows
         runner._copy_private(source, target)
+    assert refused.value.errno == errno.ELOOP
     assert victim.read_text(encoding="utf-8") == "keep"

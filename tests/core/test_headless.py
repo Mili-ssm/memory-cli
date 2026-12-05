@@ -103,6 +103,26 @@ def test_run_raw_returns_stdout(tmp_path: Path) -> None:
     assert raw == Raw("hello\n", False)
 
 
+def test_run_raw_kills_the_detached_session_when_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = fake_session(monkeypatch, FakeSession(interrupt=KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        headless.run_raw(["claude"], cwd=tmp_path, env={}, timeout=1)
+    assert session.killed
+    assert session.waited
+
+
+def test_run_raw_reaps_the_session_when_the_kill_of_a_timed_out_tree_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = fake_session(monkeypatch, FakeSession(timed_out=True))
+    session.kill_error = PermissionError("denied")
+    with pytest.raises(PermissionError):
+        headless.run_raw(["claude"], cwd=tmp_path, env={}, timeout=1)
+    assert session.waited
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("errors", [None, "replace"])
 def test_run_raw_timeout_keeps_partial_output(tmp_path: Path, errors: str | None) -> None:
