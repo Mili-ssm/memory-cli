@@ -109,6 +109,16 @@ def permission_path(path: str | Path) -> str:
     return "/" + text.replace("\\", "/")
 
 
+def refuse_unsafe_script(cmd: list[str]) -> None:
+    """`OSError` when `cmd` runs a Windows `.cmd`/`.bat` and the program path or an argument holds a character that
+    `cmd.exe` would re-read as syntax; any other `cmd` passes."""
+    if executables.is_script(cmd[0]) and (char := executables.script_unsafe_char(cmd)):
+        raise OSError(
+            f"cannot launch {cmd[0]} through cmd.exe: its path or an argument holds {char!r}, which cmd.exe would re-read as syntax; "
+            "use a native .exe instead of the npm .cmd launcher (claude: install the native claude.exe, https://claude.ai/install.ps1)"
+        )
+
+
 def run_raw(
     cmd: list[str],
     *,
@@ -119,11 +129,7 @@ def run_raw(
 ) -> Raw:
     """Run a session; a timeout returns the partial stdout with `timed_out=True`, an `OSError` propagates."""
     cmd, prompt = _prompt_on_stdin(cmd)
-    if executables.is_script(cmd[0]) and (char := executables.script_unsafe_char(cmd[1:])):
-        raise OSError(
-            f"cannot launch {cmd[0]} through cmd.exe: an argument holds {char!r}, which cmd.exe would re-read as syntax; "
-            "install the native claude.exe (https://claude.ai/install.ps1) instead of the npm .cmd launcher"
-        )
+    refuse_unsafe_script(cmd)
     # Bytes, decoded here as UTF-8 whatever the locale: a text-mode timeout on Windows hands back the partial output
     # already decoded, past the point where a half-read multibyte character can be dropped.
     kwargs: dict[str, Any] = {
@@ -169,7 +175,7 @@ def session_env() -> dict[str, str]:
     env["PATH"] = os.pathsep.join(
         p for p in env.get("PATH", "").split(os.pathsep) if p and not has_mem(p)
     )
-    return env
+    return executables.harden_env(env)
 
 
 DENIED = re.compile(

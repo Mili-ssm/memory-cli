@@ -15,6 +15,7 @@ from memory_cli.capture import state as cs
 from memory_cli.capture.auto import auto_run, count_lines, data_dir, log_unusable_hook
 from memory_cli.core import jobs
 from memory_cli.core.platform import locks
+from memory_cli.core.platform.files import is_remote_or_device_path
 from memory_cli.memories import records
 
 CWD_SCAN_LINES = 200  # lines of a transcript the sweep reads to find its working folder
@@ -49,7 +50,7 @@ def first_cwd(path: Path) -> Path | None:
             if number >= CWD_SCAN_LINES:
                 break
             value = _cwd_value(raw)
-            if value and Path(value).expanduser().is_dir():
+            if value and not is_remote_or_device_path(value) and Path(value).expanduser().is_dir():
                 return Path(value).expanduser()
     return None
 
@@ -137,6 +138,7 @@ def _in_project(meta: dict, project: Path | None) -> bool:
         project is not None
         and isinstance(cwd, str)
         and bool(cwd)
+        and not is_remote_or_device_path(cwd)
         and _project_of(Path(cwd).expanduser()) == project
     )
 
@@ -172,7 +174,7 @@ def _note_sweep_run(store: Path, now: float, item: Path, size: int, run: dict | 
 def _swept_transcript(data: object) -> Path | None:
     """The starting session's transcript from the hook JSON, when its folder exists."""
     path = data.get("transcript_path") if isinstance(data, dict) else None
-    if not isinstance(path, str) or not path:
+    if not isinstance(path, str) or not path or is_remote_or_device_path(path):
         return None
     transcript = Path(path).expanduser()
     return transcript if transcript.parent.is_dir() else None
@@ -216,7 +218,11 @@ def _sweep_start(store: Path, transcript: Path, hook: dict, now: float) -> tuple
         if cs.is_excluded(store, transcript):
             codex = _codex_root(transcript) is not None
             cwd = hook.get("cwd") if isinstance(hook, dict) else None
-            project = _project_of(Path(cwd)) if codex and isinstance(cwd, str) else None
+            project = (
+                _project_of(Path(cwd))
+                if codex and isinstance(cwd, str) and not is_remote_or_device_path(cwd)
+                else None
+            )
         else:
             codex = _is_codex_rollout(transcript)
             project = _project_of(first_cwd(transcript)) if codex else None

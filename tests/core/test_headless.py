@@ -272,6 +272,14 @@ def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_characte
     assert not ran
 
 
+def test_a_cmd_launcher_is_refused_when_its_own_path_holds_a_cmd_special_character(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    with pytest.raises(OSError, match=r"claude\.exe"):
+        headless.run_raw(["C:\\A&B\\claude.cmd", "-p"], cwd=tmp_path, env={}, timeout=1)
+
+
 def test_an_exe_launcher_is_not_checked_for_cmd_special_characters(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

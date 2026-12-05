@@ -32,7 +32,6 @@ import json
 import logging
 import math
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,7 +45,7 @@ if TYPE_CHECKING:
 from memory_cli.core import auto_state as au
 from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import executables, locks
 from memory_cli.entry import integrate, split_auto
 from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import run as synth_run
@@ -619,7 +618,9 @@ def main(argv: list[str] | None = None) -> int:
         "--store", type=Path, help="default: the store `mem` resolves (MEM_STORE, else the default)"
     )
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     runners.add_flag(parser)
     parser.add_argument(

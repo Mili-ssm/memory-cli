@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli.core import headless, runner
+from memory_cli.core.platform import executables
 from support.modes import assert_mode
 
 
@@ -325,6 +326,42 @@ def test_run_codex_passes_prompt_on_stdin(tmp_path: Path) -> None:
         ["cat"], "hello", cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")}, timeout=30
     )
     assert raw == runner.CodexRaw("hello", False, 0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        ["codex.cmd", "exec", "-c", "model=a&b"],
+        ["codex.cmd", "exec", "--x", "50%"],
+        ["C:\\Users\\A&B\\codex.cmd", "exec"],  # the program path counts too
+        ["codex.bat", "exec", "line\nbreak"],
+    ],
+)
+def test_run_codex_refuses_a_cmd_launcher_when_cmd_exe_would_reread_its_command(
+    cmd: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    started: list[object] = []
+    monkeypatch.setattr(runner.processes, "popen_detached", lambda *a, **k: started.append(a))
+    with pytest.raises(OSError, match=r"cmd\.exe"):
+        runner.run_codex(cmd, "p", cwd=tmp_path, env={}, timeout=1)
+    assert not started
+
+
+def test_run_codex_does_not_check_an_exe_launcher_for_cmd_special_characters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    started: list[object] = []
+
+    def stop(*args: object, **kwargs: object) -> None:
+        started.append(args)
+        raise FileNotFoundError
+
+    monkeypatch.setattr(runner.processes, "popen_detached", stop)
+    with pytest.raises(FileNotFoundError):
+        runner.run_codex(["codex.exe", "-c", "model=a&b"], "p", cwd=tmp_path, env={}, timeout=1)
+    assert started
 
 
 @pytest.mark.slow

@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Programs are resolved from absolute `PATH` entries only; a project folder can no longer provide `git`, `claude` or `codex` (`.exe`, `.cmd`, `.bat`) on Windows. Hook input that names a UNC or device path (`\\server\share`, `\\?\`) as the project folder or transcript is ignored, Only `claude` and `codex` may be a `.cmd` or `.bat` launcher (an install whose only `git` is a `.cmd` loses store history: install Git for Windows); relative or root-relative `PATH` entries and the `/\srv`, `//srv` and `\??\` forms of a UNC path are ignored too, and children on Windows run with `NoDefaultCurrentDirectoryInExePath=1`. A Windows open that truncates a file can no longer be redirected through a link swapped in meanwhile.
+
 ### Added
 
 - Native Windows support: `mem` and the background commands (`mem-auto`, `mem-settle`, ...) run on Windows with `uv tool install memory-cli`, with the same behavior as on Linux and macOS. Without `MEM_*` or `XDG_*` variables, config, state and the default store live under `%LOCALAPPDATA%\agent-memory`. The suite runs on Windows in CI.

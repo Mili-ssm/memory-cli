@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import yaml
 
 from memory_cli.core import frontmatter, safe_io
+from memory_cli.core.platform import executables
 from memory_cli.core.platform.files import is_link
 from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories.model import PROJECT_DIR
@@ -181,7 +182,7 @@ def worktree(cwd: Path, project_root: Path, env: Mapping[str, str]) -> Path:
 def _git(tree: Path, *args: str) -> subprocess.CompletedProcess | None:
     try:
         out = subprocess.run(
-            ["git", *args],
+            [executables.program("git"), *args],
             cwd=tree,
             capture_output=True,
             text=True,

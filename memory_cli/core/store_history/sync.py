@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from memory_cli.core import config, safe_io
-from memory_cli.core.platform import locks, processes
+from memory_cli.core.platform import executables, locks, processes
 from memory_cli.core.store_history import commit, git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 from memory_cli.core.store_history.merge_apply import _Merge
@@ -230,7 +230,7 @@ class _Ran(NamedTuple):
 def _run_grouped(store: Path, args: list[str], timeout: float) -> _Ran | None:
     """One git call in its own process group, with no prompt and no standard input; None when it timed out (the
     group is killed). A git that cannot start gives code -1."""
-    cmd = ["git", "-C", str(store), *git_run._GIT_FLAGS, *args]
+    cmd = [executables.program("git"), "-C", str(store), *git_run._GIT_FLAGS, *args]
     timeout = git_run._step_timeout(timeout)
     try:
         proc = processes.popen_detached(

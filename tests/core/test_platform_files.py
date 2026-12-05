@@ -132,3 +132,131 @@ def test_relpath_gives_the_absolute_path_when_the_drives_differ(tmp_path, monkey
 
     monkeypatch.setattr(files.os.path, "relpath", across_drives)
     assert files.relpath(tmp_path / "x", "elsewhere") == os.path.abspath(tmp_path / "x")
+
+
+# The Windows open logic, run on any system with the flag faked: a real race cannot be staged, so `os.open` is
+# wrapped to do what another process would do just before the real open.
+
+
+@pytest.fixture
+def windows_open(monkeypatch):
+    monkeypatch.setattr(files, "_WINDOWS", True)
+    monkeypatch.setattr(files, "_is_windows_link", lambda info: False)
+    opened: list[int] = []
+    real_open = os.open
+
+    def before_open(action):
+        def wrapper(path, flags, mode=0o777):
+            opened.append(flags)
+            action(path)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr(files.os, "open", wrapper)
+
+    return before_open, opened
+
+
+def _symlink(link, target):
+    try:
+        link.symlink_to(target)
+    except OSError as error:
+        pytest.skip(f"this runner may not create symlinks: {error}")
+
+
+def test_o_trunc_truncates_only_after_the_opened_file_is_the_one_lstat_saw(tmp_path, windows_open):
+    before_open, opened = windows_open
+    before_open(lambda path: None)
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"old content")
+    fd = files.open_nofollow(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.close(fd)
+    assert target.read_bytes() == b""
+    assert not opened[0] & os.O_TRUNC  # the open itself never truncates
+
+
+def test_a_link_swapped_in_before_an_o_trunc_open_keeps_its_target_untouched(
+    tmp_path, windows_open
+):
+    before_open, _ = windows_open
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"precious")
+    path = tmp_path / "f.txt"
+    path.write_bytes(b"mine")
+
+    def swap(opening):
+        opening.unlink()
+        _symlink(opening, victim)
+
+    before_open(swap)
+    with pytest.raises(OSError) as refused:
+        files.open_nofollow(path, os.O_WRONLY | os.O_TRUNC)
+    assert _is_refusal(refused.value)
+    assert victim.read_bytes() == b"precious"
+
+
+def test_a_missing_file_is_created_exclusively_so_a_planted_link_is_never_followed(
+    tmp_path, windows_open
+):
+    before_open, opened = windows_open
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"precious")
+    path = tmp_path / "f.txt"
+    before_open(lambda planted: planted.is_symlink() or _symlink(planted, victim))  # planted once
+    with pytest.raises(
+        OSError
+    ) as refused:  # EEXIST from the exclusive create, then the retry sees the link
+        files.open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    assert _is_refusal(refused.value)
+    assert opened[0] & os.O_EXCL
+    assert victim.read_bytes() == b"precious"
+
+
+def test_a_file_that_appears_after_lstat_is_retried_a_bounded_number_of_times(
+    tmp_path, windows_open, monkeypatch
+):
+    path = tmp_path / "f.txt"
+    path.write_bytes(b"x")
+    monkeypatch.setattr(
+        files, "_lstat_refusing_links", lambda p: None
+    )  # always "missing" at the check
+    calls = []
+    real_open = os.open
+
+    def spy(p, flags, mode=0o777):
+        calls.append(flags)
+        return real_open(p, flags, mode)
+
+    monkeypatch.setattr(files.os, "open", spy)
+    with pytest.raises(FileExistsError):
+        files.open_nofollow(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    assert len(calls) == files._CREATE_TRIES
+
+
+def test_a_missing_file_without_o_creat_is_not_found(tmp_path, windows_open):
+    with pytest.raises(FileNotFoundError):
+        files.open_nofollow(tmp_path / "none", os.O_WRONLY)
+    with pytest.raises(FileNotFoundError):
+        files.open_read(tmp_path / "none", follow_symlinks=False)
+
+
+@pytest.mark.parametrize(
+    ("value", "windows", "refused"),
+    [
+        ("\\\\server\\share\\x", True, True),
+        ("\\\\?\\C:\\x", True, True),
+        ("\\\\.\\pipe\\x", True, True),
+        ("//server/share", True, True),
+        ("/\\srv\\share", True, True),
+        ("\\/srv\\share", True, True),
+        ("//srv", True, True),
+        ("\\??\\UNC\\srv\\share", True, True),
+        ("/??/UNC/srv", True, True),
+        ("C:\\Users\\u", True, False),
+        ("relative\\dir", True, False),
+        ("/home/u", True, False),
+        ("//server/share", False, False),  # POSIX: a leading `//` is a local path
+    ],
+)
+def test_unc_and_device_paths_are_refused_on_windows_only(monkeypatch, value, windows, refused):
+    monkeypatch.setattr(files, "_WINDOWS", windows)
+    assert files.is_remote_or_device_path(value) is refused

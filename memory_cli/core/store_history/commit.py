@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from memory_cli.core import config, safe_io
-from memory_cli.core.platform import files, locks
+from memory_cli.core.platform import executables, files, locks
 from memory_cli.core.store_history import git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError
 from memory_cli.core.store_limits import LOCAL_DIRS, MAX_FILE_BYTES
@@ -246,7 +246,15 @@ def _stage(
 
 def _commit_staged(store: Path, message: str | Callable[[int], str]) -> str | None:
     staged = subprocess.run(
-        ["git", "-C", str(store), *git_run._GIT_FLAGS, "diff", "--cached", "--quiet"],
+        [
+            executables.program("git"),
+            "-C",
+            str(store),
+            *git_run._GIT_FLAGS,
+            "diff",
+            "--cached",
+            "--quiet",
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",

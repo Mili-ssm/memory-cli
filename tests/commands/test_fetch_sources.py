@@ -36,7 +36,7 @@ def calls(monkeypatch):
 
     monkeypatch.setattr(sources, "_download", download)
     monkeypatch.setattr(sources, "time", SimpleNamespace(sleep=lambda _: None))
-    monkeypatch.setattr(web.shutil, "which", lambda _: None)
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: None)
     log.responses = responses
     return log
 
@@ -118,12 +118,14 @@ def test_only_given_paths_are_fetched(hub_root, calls, capsys):
 
 def test_pdftotext_runs_next_to_a_pdf_when_available(hub_root, calls, capsys, monkeypatch):
     calls.responses[url_of(hub_root, A)] = (b"%PDF", "application/pdf")
-    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/pdftotext")
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: "/usr/bin/pdftotext")
     ran = []
     monkeypatch.setattr(web.subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw)))
     run(hub_root, capsys)
     cmd, kw = ran[0]
-    assert cmd[0] == "pdftotext" and cmd[-1].endswith("source.txt") and kw["check"] is False
+    assert (
+        cmd[0] == "/usr/bin/pdftotext" and cmd[-1].endswith("source.txt") and kw["check"] is False
+    )
 
 
 def test_force_replaces_copies_of_another_type(hub_root, calls, capsys):
@@ -291,14 +293,14 @@ def test_text_only_runs_pdftotext_with_an_argument_list(hub_root, calls, capsys,
 
         return Done()
 
-    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/pdftotext")
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: "/usr/bin/pdftotext")
     monkeypatch.setattr(web.subprocess, "run", fake_run)
     make_folder(hub_root, "2017-vaswani-attention", source_pdf=b"%PDF")
     _code, out = run(hub_root, capsys, A, "--text-only")
     assert out[0] == f"text {A} (3 words)"
     cmd, kw = seen[0]
     assert (
-        cmd[0] == "pdftotext"
+        cmd[0] == "/usr/bin/pdftotext"
         and cmd[-2].endswith("source.pdf")
         and kw["timeout"] == TEXT_ONLY_TIMEOUT
         and "shell" not in kw
@@ -382,7 +384,7 @@ def test_text_only_falls_back_to_the_pdf_and_captures_pdftotext_stderr(
 
         return Done()
 
-    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/pdftotext")
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: "/usr/bin/pdftotext")
     monkeypatch.setattr(web.subprocess, "run", fake_run)
     make_folder(hub_root, "2017-vaswani-attention", source_html=b"<p>tiny</p>", source_pdf=b"%PDF")
     _code, out = run(hub_root, capsys, "--text-only")

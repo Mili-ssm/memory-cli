@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from memory_cli.core import config
-from memory_cli.core.platform import files
+from memory_cli.core.platform import executables, files
 from memory_cli.core.platform.files import is_link
 from memory_cli.memories import project_links
 from memory_cli.memories.model import GLOBAL_DIR, PROJECT_DIR, PROJECT_KEY_LEN
@@ -29,7 +29,14 @@ if TYPE_CHECKING:
 def _git_common_dir(cwd: Path) -> Path | None:
     try:
         out = subprocess.run(
-            ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            [
+                executables.program("git"),
+                "-C",
+                str(cwd),
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -46,7 +53,7 @@ def _git_common_dir(cwd: Path) -> Path | None:
 def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
     try:
         out = subprocess.run(
-            ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
+            [executables.program("git"), "-C", str(cwd), "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -70,7 +77,7 @@ def _main_worktree(cwd: Path, timeout: float | None = None) -> Path | None:
 def _toplevel(cwd: Path, timeout: float | None = None) -> Path | None:
     try:
         out = subprocess.run(
-            ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
+            [executables.program("git"), "-C", str(cwd), "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -235,7 +242,7 @@ def _tracked_names(project: Path) -> list[Path] | Literal["gitlink", "unknown"]:
             return "gitlink"
         run = subprocess.run(
             [
-                "git",
+                executables.program("git"),
                 "-C",
                 str(project),
                 "ls-files",
@@ -355,7 +362,14 @@ def _git_urls(project: Path, env: Mapping[str, str]) -> list[str] | None:
     git_env = {"PATH": os.environ.get("PATH", os.defpath), **env, "LC_ALL": "C"}
     try:
         out = subprocess.run(
-            ["git", "-C", str(project), "config", "--get-regexp", r"^remote\..*\.url$"],
+            [
+                executables.program("git"),
+                "-C",
+                str(project),
+                "config",
+                "--get-regexp",
+                r"^remote\..*\.url$",
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -635,7 +649,13 @@ def _is_submodule(project: Path, env: Mapping[str, str]) -> bool:
     git_env = {"PATH": os.environ.get("PATH", os.defpath), **env, "LC_ALL": "C"}
     try:
         out = subprocess.run(
-            ["git", "-C", str(project), "rev-parse", "--show-superproject-working-tree"],
+            [
+                executables.program("git"),
+                "-C",
+                str(project),
+                "rev-parse",
+                "--show-superproject-working-tree",
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",

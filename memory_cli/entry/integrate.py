@@ -25,7 +25,6 @@ import logging
 import math
 import os
 import re
-import shutil
 import sys
 import time
 import uuid
@@ -44,7 +43,7 @@ from memory_cli.core import (
     runner,
 )
 from memory_cli.core.file_journal import FileJournal
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import executables, locks
 from memory_cli.entry import integrate_self_check
 from memory_cli.integrate import answers, plan
 from memory_cli.integrate import state as run_state
@@ -643,7 +642,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("command", nargs="?", choices=["run", "status"])
     parser.add_argument("--store", type=Path, help="default: the store `mem` resolves")
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     parser.add_argument("--undo", metavar="RUN", help="undo the groups of run RUN, newest first")
     parser.add_argument(

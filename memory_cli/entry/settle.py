@@ -20,7 +20,6 @@ import json
 import logging
 import math
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +30,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
-from memory_cli.core.platform import locks
+from memory_cli.core.platform import executables, locks
 from memory_cli.settle import state as ss
 from memory_cli.synthesize import pipeline as sp
 
@@ -556,7 +555,9 @@ def _parser() -> argparse.ArgumentParser:
         "--store", type=Path, help="default: the store `mem` resolves (MEM_STORE, else the default)"
     )
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     parser.add_argument("--budget", help=f"USD per run (default {DEFAULT_BUDGET})")
     runners.add_flag(parser)

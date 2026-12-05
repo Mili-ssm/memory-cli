@@ -20,6 +20,7 @@ from capture_world import (
 from memory_cli.capture import auto as capture_auto
 from memory_cli.capture import state as capture_state
 from memory_cli.core import jobs
+from memory_cli.core.platform import files
 from support.capture import SPEC, entry, lines_for
 
 SHORT_LOCK_WAIT = 0.1
@@ -247,6 +248,20 @@ def test_the_first_cwd_that_exists_is_used(world, mod):
     rows[3] = json.dumps({**json.loads(rows[3]), "cwd": str(world.project)})
     path.write_text("\n".join(rows) + "\n")
     assert mod.first_cwd(path) == world.project
+
+
+def test_a_remote_cwd_is_never_touched_on_windows(world, mod, monkeypatch):
+    """A transcript `cwd` is untrusted: a UNC path would reach the network (and leak credentials) on Windows."""
+    monkeypatch.setattr(files, "_WINDOWS", True)
+    path = make(world, "unc", cwd=world.project)
+    rows = path.read_text().splitlines()
+    rows[3] = json.dumps({**json.loads(rows[3]), "cwd": "//srv/share"})
+    path.write_text("\n".join(rows) + "\n")
+    seen: list[str] = []
+    monkeypatch.setattr(Path, "is_dir", lambda self: seen.append(str(self)) or False)
+    assert mod.first_cwd(path) is None
+    assert not any("srv" in item for item in seen)
+    assert not mod._in_project({"cwd": "\\\\srv\\share"}, world.project)
 
 
 def test_a_valid_cwd_after_the_first_200_lines_is_not_looked_for(world, mod):

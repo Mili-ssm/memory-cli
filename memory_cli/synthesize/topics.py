@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Required, TypedDict, Unpack
 
 from memory_cli.core import headless, jobs, mem_child
+from memory_cli.core.platform import executables
 from memory_cli.synthesize import backfill
 from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import references as bf
@@ -138,7 +139,7 @@ class _TopicRun:
 
     def execute(self) -> dict:
         self.work.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q"], cwd=self.work, check=True)
+        subprocess.run([executables.program("git"), "init", "-q"], cwd=self.work, check=True)
         try:
             self._steps()
         except Exception as exc:  # a failed topic must not stop the run

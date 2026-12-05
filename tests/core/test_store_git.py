@@ -188,14 +188,14 @@ def test_no_command_runs_git_by_itself(repo, tmp_path, monkeypatch, argv):
     ahead = git(repo, "rev-parse", "HEAD")
 
     def refuse(cmd, *a, **k):
-        if cmd and cmd[0] == "git":
+        if cmd and Path(cmd[0]).stem == "git":
             raise AssertionError(f"git was run: {cmd}")
         return REAL_RUN(cmd, *a, **k)
 
     real_popen = subprocess.Popen
 
     def refuse_popen(cmd, *a, **k):  # run() starts a Popen too
-        if cmd and cmd[0] == "git":
+        if cmd and Path(cmd[0]).stem == "git":
             raise AssertionError(f"git was run: {cmd}")
         return real_popen(cmd, *a, **k)
 
@@ -225,12 +225,12 @@ def test_every_call_disables_signing_and_hooks(repo, tmp_path, monkeypatch):
     real_popen = subprocess.Popen
 
     def spy(cmd, *a, **k):
-        if cmd and cmd[0] == "git":
+        if cmd and Path(cmd[0]).stem == "git":
             seen.append(cmd)
         return REAL_RUN(cmd, *a, **k)
 
     def spy_popen(cmd, *a, **k):
-        if cmd and cmd[0] == "git":
+        if cmd and Path(cmd[0]).stem == "git":
             seen.append(cmd)
         return real_popen(cmd, *a, **k)
 

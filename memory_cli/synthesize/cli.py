@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -86,9 +85,19 @@ def _check_dry_runs(store: Path, tmp: Path) -> None:
 
 def _commit_all(store: Path, message: str) -> None:
     flags = git_run._GIT_FLAGS  # no line-end conversion: the fixture files stay LF
-    subprocess.run(["git", *flags, "add", "-A"], cwd=store, check=True)
+    subprocess.run([executables.program("git"), *flags, "add", "-A"], cwd=store, check=True)
     subprocess.run(
-        ["git", *flags, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message],
+        [
+            executables.program("git"),
+            *flags,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            message,
+        ],
         cwd=store,
         check=True,
     )
@@ -207,7 +216,7 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
     ), lines
     assert (store / "knowledge" / "keep.md").read_text(encoding="utf-8") == "kept\n"
     log = subprocess.run(
-        ["git", "log", "--format=%s"],
+        [executables.program("git"), "log", "--format=%s"],
         cwd=store,
         capture_output=True,
         text=True,
@@ -218,7 +227,7 @@ def _check_fake_run(store: Path, fake: Path, env: dict) -> None:
         log
     )  # only a change commits
     shown = subprocess.run(
-        ["git", "show", "--name-only", "--format=", "HEAD"],
+        [executables.program("git"), "show", "--name-only", "--format=", "HEAD"],
         cwd=store,
         capture_output=True,
         text=True,
@@ -282,7 +291,9 @@ def _parser(description: str) -> argparse.ArgumentParser:
         "--store", type=Path, help="default: the store `mem` resolves (MEM_STORE, else the default)"
     )
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     runners.add_flag(parser)
     parser.add_argument(

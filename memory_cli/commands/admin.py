@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 from memory_cli.commands import common, projects
 from memory_cli.core import auto_state, config, safe_io
+from memory_cli.core.platform import executables
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.memories import merge3, records
@@ -276,7 +277,14 @@ def _merge_file(args: argparse.Namespace) -> int:
         cause = f"{type(exc).__name__}: {exc}"
     try:
         done = subprocess.run(
-            ["git", *git_run._GIT_FLAGS, "merge-file", args.ours, args.base, args.theirs],
+            [
+                executables.program("git"),
+                *git_run._GIT_FLAGS,
+                "merge-file",
+                args.ours,
+                args.base,
+                args.theirs,
+            ],
             check=False,
             capture_output=True,
             timeout=git_run.TIMEOUT,

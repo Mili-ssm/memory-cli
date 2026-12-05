@@ -373,7 +373,7 @@ def test_size_cap_and_plain_text(server, fetch_local):
 
 
 def test_pdf_is_not_checked_without_pdftotext(server, fetch_local, monkeypatch):
-    monkeypatch.setattr(web.shutil, "which", lambda name: None)
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: None)
     with pytest.raises(web.NotCheckedError, match="not checked: application/pdf"):
         fetch_local(f"{server}/pdf")
 

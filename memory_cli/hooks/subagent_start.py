@@ -56,11 +56,7 @@ def _is_own(hook: HookInput) -> bool:
 
 
 def _mem_on_path(env: Mapping[str, str]) -> bool:
-    return any(
-        executables.find_in(folder, "mem")
-        for folder in env.get("PATH", "").split(os.pathsep)
-        if folder
-    )
+    return executables.resolve("mem", env.get("PATH", ""), allow_script=True) is not None
 
 
 def _command(hook: HookInput) -> str | None:

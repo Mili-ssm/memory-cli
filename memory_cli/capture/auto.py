@@ -17,6 +17,7 @@ from memory_cli.capture import state as cs
 from memory_cli.capture.window import NO_CLAUDE, Window, run_window_of
 from memory_cli.core import jobs, resources
 from memory_cli.core.platform import locks, processes
+from memory_cli.core.platform.files import is_remote_or_device_path
 from memory_cli.memories import records
 
 LOCK_POLL_SECONDS = 5.0
@@ -54,9 +55,11 @@ def hook_input() -> tuple[Path, Path] | None:
     if not isinstance(data, dict):
         return None
     path, cwd = data.get("transcript_path"), data.get("cwd")
-    if not isinstance(path, str) or not path or not Path(path).expanduser().is_file():
+    if not isinstance(path, str) or not path or is_remote_or_device_path(path):
         return None
-    if not isinstance(cwd, str) or not cwd or not Path(cwd).expanduser().is_dir():
+    if not isinstance(cwd, str) or not cwd or is_remote_or_device_path(cwd):
+        return None
+    if not Path(path).expanduser().is_file() or not Path(cwd).expanduser().is_dir():
         return None
     return Path(path).expanduser(), Path(cwd).expanduser()
 

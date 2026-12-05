@@ -10,7 +10,6 @@ Three kinds of lookup, so a caller names its need and never counts `parents[N]`:
 """
 
 import os
-import shutil
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -71,7 +70,7 @@ def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     if sys.platform == "win32":
         # a child's pipes and files are UTF-8, as the engine reads them (the Windows default is the ANSI code page)
         result.setdefault("PYTHONUTF8", "1")
-    return result
+    return executables.harden_env(result)
 
 
 def shell_mem() -> str:
@@ -88,4 +87,4 @@ def shell_mem() -> str:
         # POSIX: a file named exactly `mem`, whatever its mode
         beside = Path(sys.executable).parent / "mem"
         beside = beside if beside.is_file() else None
-    return str(beside) if beside else shutil.which("mem") or "mem"
+    return str(beside) if beside else executables.resolve("mem") or "mem"

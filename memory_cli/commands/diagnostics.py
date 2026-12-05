@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from memory_cli.commands import common
 from memory_cli.core import config, protocol, resources, runner
+from memory_cli.core.platform import executables
 from memory_cli.hooks import registry
 
 if TYPE_CHECKING:
@@ -110,8 +110,8 @@ def cmd_diagnostics(args: Any) -> int:
             "readable": bool(root and root.is_dir() and os.access(root, os.R_OK | os.X_OK)),
         },
         "dependencies": {
-            "uv": shutil.which("uv"),
-            "claude": shutil.which("claude"),
+            "uv": executables.resolve("uv"),
+            "claude": executables.resolve("claude", allow_script=True),
             "codex": runner.find_codex(env),
         },
     }
