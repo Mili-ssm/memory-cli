@@ -112,5 +112,6 @@ def test_pdftotext_errors_reach_the_caller(monkeypatch, tmp_path):
         raise subprocess.TimeoutExpired("pdftotext", 1)
 
     monkeypatch.setattr(web.subprocess, "run", boom)
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: "/usr/bin/pdftotext")
     with pytest.raises(subprocess.SubprocessError):
         web.run_pdftotext("a", "b", 1)
