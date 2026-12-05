@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Background runs on Windows (synthesize, backfill, integrate, settle, auto, capture windows) start their Claude Code and `mem` children with `NoDefaultCurrentDirectoryInExePath=1`, so an npm `claude.cmd` launcher can no longer run a `node.cmd` left in the session's work folder.
+- Lock files and the private copies a Codex run makes refuse to open through a symbolic link.
+
+### Fixed
+
+- A headless session that reaches its timeout, or a run interrupted with Ctrl+C, now stops with all its processes; before, a `claude.cmd`-launched session on Windows kept running and held the job past its timeout.
+- The engine's `mem` children (capture apply, corroborate, background passes) share one runner: each retries a busy store the same way, honors a timeout and reports a child that could not start instead of crashing; output that is not valid UTF-8 no longer fails the call.
+- `mem search` and `mem show` give the parent projects 250 ms again (1 s since 0.9.0): measured loading 2,000 records takes about 80 ms, so 0.9.0's 1 s only slowed a session start when a parent was too large.
+- The session start text counts its 4 s limit from the start of the hook, including the wait for standard input, as the plugin's bash hook did.
+- The hook log's `error` field holds only the exception type; it could carry a path before.
+
+### Changed
+
+- Commands other than `mem hook` no longer load the hook modules at start-up.
+
 ## [0.9.0] - 2026-12-05
 
 ### Security
@@ -19,9 +36,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Native Windows support: `mem` and the background commands (`mem-auto`, `mem-settle`, ...) run on Windows with `uv tool install memory-cli`, with the same behavior as on Linux and macOS. Without `MEM_*` or `XDG_*` variables, config, state and the default store live under `%LOCALAPPDATA%\agent-memory`. The suite runs on Windows in CI.
 - Background runs that start Claude Code on Windows: a `claude.cmd` launcher (the npm install) gets the prompt on standard input and refuses arguments that contain `cmd.exe` metacharacters; the native `claude.exe` has no such limit.
-
 - `mem hook <event> [--host claude|codex]`: the entry the plugin hooks will run so they work on native Windows. It reads the host's JSON from standard input for at most 2 s (an open pipe never hangs a session), always exits 0, and starts without loading the other commands. `mem protocol` now prints `"protocols": [1, 2]` and a `hook_events` list of the events handled, so a plugin keeps its own hook for any event not listed. `MEM_REQUIRE_PROTOCOL=2` is accepted.
-- `mem hook` now handles `offload-policy`, `subagent-start`, `post-compact` and `session-index [status]`, with the output of the plugin's bash hooks (Codex included, except Codex without a plugin folder, which is silent); `subagent-start` also answers input that is not JSON, as the bash did; `post-compact` runs the `mem compact-log --hook` check in-process, bounded to 4 s from the start of the hook (the standard input wait counts), and is silent on bad input. `session-index` prints the launcher's `cli-status` line, then the session text from the engine in process (the fixed rules text when it does not answer within 4 s), starts `mem-capture sweep` detached when `auto_capture` is `true`, and drops a cached failed protocol check; `session-index status` prints only the status line. It also handles `session-start-sync` (silent; starts `mem history commit --hook --detached --point start` detached with its input closed, nothing with `MEM_SANDBOX=1` or without a store; the commit bounds its own sync to 25 s, so no wrapper is needed) and `pre-compact` (the handoff instruction on Claude, nothing on Codex, then `mem-capture auto --trigger pre-compact` detached when `auto_capture` is `true`); both accept input that is not JSON. It also handles `session-env` (Claude only; silent): the plugin options go to the config files and, quoted as bash `printf %q` does, to `CLAUDE_ENV_FILE` in the bash hook's order (store, memories, runner, `claude` path, research depth, rules layout, settle switches); with no store option or config file it runs `mem init` bounded to 3 s when the default store has no marker, and with `auto_settle` set to `true` it runs `mem settle log` bounded to min(2, 4 − elapsed whole seconds) s; a command over its bound is killed with its processes. A value with a non-ASCII character is written in the `$'...'` form (bash leaves it bare in a UTF-8 locale). It also handles `session-end` (silent; on Codex the options come from the config files): with `auto_capture` `true` it starts `mem-capture auto --trigger session-end` detached with the hook's input, then one detached process (`mem hook session-end --tail`) and returns at once, inside Claude Code's shared 1.5 s budget for SessionEnd hooks; that process commits the store (`history commit --hook --detached`, killed with its processes after 30 s), then starts `mem-auto run` and `mem-settle run --minutes 0` together when their options are `true` and a store is set, and waits for both.
+- `mem hook` now handles every plugin hook event (`offload-policy`, `subagent-start`, `post-compact`, `session-index [status]`, `session-start-sync`, `pre-compact`, `session-env`, `session-end`) with the same output and side effects as the plugin's bash hooks, Codex included; each accepts input that is not JSON, keeps within the host's time limits (4 s for the session start text, Claude Code's 1.5 s for SessionEnd) and starts background work (capture, store commit, auto and settle runs) detached, so the session never waits for it.
 
 ### Changed
 
