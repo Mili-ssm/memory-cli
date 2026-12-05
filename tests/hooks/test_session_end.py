@@ -13,6 +13,7 @@ import time
 import pytest
 from memory_cli.core.platform import processes
 from memory_cli.hooks import detached, dispatch, session_end
+from support.executables import write_fake
 from support.paths import ENGINE
 
 OPTIONS = (
@@ -404,16 +405,15 @@ def test_the_tail_never_raises(run, tail, monkeypatch):
 # --- a real process --------------------------------------------------------------------------------------------
 
 
-def real_hook(tmp_path, git_body, **options):
-    """A store, a fake `git` first on PATH and the hook's environment for a real `mem hook session-end` process."""
+def real_hook(tmp_path, git_source, **options):
+    """A store, a fake `git` (Python source, an `.exe` on Windows) first on PATH and the hook's environment for a real
+    `mem hook session-end` process."""
     store = tmp_path / "store"
     store.mkdir()
     subprocess.run([GIT, "-C", str(store), "init", "-q"], check=True)
     bindir = tmp_path / "fake"
     bindir.mkdir()
-    git = bindir / "git"
-    git.write_text(f"#!/bin/sh\n{git_body}\n", encoding="utf-8")
-    git.chmod(0o755)
+    write_fake(bindir, "git", git_source)
     env = {
         **os.environ,
         "PATH": f"{bindir}{os.pathsep}{PATH}",
@@ -457,7 +457,9 @@ def wait_lines(path, count, seconds=10):
 def test_session_end_returns_before_commit_finishes(tmp_path):
     """The hook returns at once while the tail's commit (a `git` that sleeps) is still running."""
     marker = tmp_path / "marker"
-    elapsed = real_hook(tmp_path, f'sleep 2\necho finished >> "{marker}"')
+    elapsed = real_hook(
+        tmp_path, f"import time\ntime.sleep(2)\nopen({str(marker)!r}, 'a').write('finished\\n')\n"
+    )
     assert elapsed < 1 and not marker.exists()
     # written after the sleep: a commit killed with the hook would never leave it
     assert wait_lines(marker, 1, 10) == ["finished"]
@@ -479,7 +481,7 @@ def test_session_end_commits_before_auto_runs_in_real_processes(tmp_path):
     )
     real_hook(
         tmp_path,
-        f'sleep 0.3\necho commit >> "{order}"',  # every git call of the commit step is slow
+        f"import time\ntime.sleep(0.3)\nopen({str(order)!r}, 'a').write('commit\\n')\n",  # every git call is slow
         CLAUDE_PLUGIN_OPTION_AUTO_CURATION="true",
         PYTHONPATH=str(fake),
     )
