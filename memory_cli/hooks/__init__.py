@@ -8,6 +8,8 @@
 `offload_policy`: the session-start hook that prints the plugin's offload table
 `subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
 `post_compact`: the post-compact hook, the handoff check of a compaction summary, bounded to 4 s
+`session_env`: the session-start hook that exports the plugin options to `CLAUDE_ENV_FILE` and the config files, makes the default store, starts the settle log; silent
+`env_file`: the `CLAUDE_ENV_FILE` lines, quoted as bash `printf %q` does
 `session_index`: the session-start hook that prints the CLI status line and the session text, bounded to 4 s; starts the capture sweep
 `session_start_sync`: the session-start hook that starts the store commit and sync detached; silent
 `pre_compact`: the pre-compact hook, the handoff instruction for the summary, then the detached capture

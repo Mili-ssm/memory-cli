@@ -134,8 +134,14 @@ def test_a_detached_child_outlives_its_parent_and_kill_tree_takes_its_grandchild
     assert parent.poll() is None
     processes.kill_tree(parent)
     parent.wait(timeout=10)
-    time.sleep(1)
-    out = subprocess.run(
-        ["tasklist", "/FI", f"PID eq {grandchild}"], capture_output=True, text=True, check=False
-    ).stdout
+    end = (
+        time.monotonic() + 15
+    )  # `taskkill /T /F` returns before a loaded runner has ended every process
+    while True:
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {grandchild}"], capture_output=True, text=True, check=False
+        ).stdout
+        if str(grandchild) not in out or time.monotonic() > end:
+            break
+        time.sleep(0.5)
     assert str(grandchild) not in out
