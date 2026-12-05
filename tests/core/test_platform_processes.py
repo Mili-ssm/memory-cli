@@ -15,12 +15,12 @@ WINDOWS = sys.platform == "win32"
 
 
 def test_detached_kwargs_on_posix_is_a_new_session(monkeypatch):
-    monkeypatch.setattr(processes, "_WINDOWS", False)
+    monkeypatch.setattr(processes, "WINDOWS", False)
     assert processes.detached_kwargs() == {"start_new_session": True}
 
 
 def test_detached_kwargs_on_windows_breaks_away_unless_told_not_to(monkeypatch):
-    monkeypatch.setattr(processes, "_WINDOWS", True)
+    monkeypatch.setattr(processes, "WINDOWS", True)
     for name, value in (
         ("CREATE_NEW_PROCESS_GROUP", 0x200),
         ("CREATE_NO_WINDOW", 0x08000000),
@@ -48,14 +48,14 @@ def _fake_popen(monkeypatch, refuse_first):
 
 
 def test_popen_detached_retries_once_without_breakaway_when_the_job_denies_it(monkeypatch):
-    monkeypatch.setattr(processes, "_WINDOWS", True)
+    monkeypatch.setattr(processes, "WINDOWS", True)
     calls = _fake_popen(monkeypatch, refuse_first=True)
     assert processes.popen_detached(["x"], env={}) == "process"
     assert [c["b"] for c in calls] == [True, False]
 
 
 def test_popen_detached_does_not_retry_other_errors_or_other_systems(monkeypatch):
-    monkeypatch.setattr(processes, "_WINDOWS", False)
+    monkeypatch.setattr(processes, "WINDOWS", False)
     calls = _fake_popen(monkeypatch, refuse_first=True)
     with pytest.raises(OSError):
         processes.popen_detached(["x"])
@@ -64,7 +64,7 @@ def test_popen_detached_does_not_retry_other_errors_or_other_systems(monkeypatch
 
 @pytest.mark.skipif(WINDOWS, reason="signal.SIGKILL does not exist on Windows")
 def test_kill_tree_on_posix_kills_the_group_and_ignores_a_gone_one(monkeypatch):
-    monkeypatch.setattr(processes, "_WINDOWS", False)
+    monkeypatch.setattr(processes, "WINDOWS", False)
     seen = []
     monkeypatch.setattr(os, "killpg", lambda pid, sig: seen.append((pid, sig)), raising=False)
     process = type("P", (), {"pid": 42})()
@@ -80,7 +80,7 @@ def test_kill_tree_on_posix_kills_the_group_and_ignores_a_gone_one(monkeypatch):
 
 @pytest.mark.skipif(WINDOWS, reason="signal.SIGKILL does not exist on Windows")
 def test_kill_tree_on_posix_ignores_permission_errors_only_when_asked(monkeypatch):
-    monkeypatch.setattr(processes, "_WINDOWS", False)
+    monkeypatch.setattr(processes, "WINDOWS", False)
 
     def denied(pid, sig):
         raise PermissionError
@@ -93,7 +93,7 @@ def test_kill_tree_on_posix_ignores_permission_errors_only_when_asked(monkeypatc
 
 
 def test_kill_tree_on_windows_runs_taskkill_then_kills_the_process_itself(monkeypatch, tmp_path):
-    monkeypatch.setattr(processes, "_WINDOWS", True)
+    monkeypatch.setattr(processes, "WINDOWS", True)
     monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
     ran = []
 

@@ -96,7 +96,7 @@ def test_replace_retries_a_permission_error_then_succeeds(tmp_path, monkeypatch)
             raise PermissionError(errno.EACCES, "sharing violation")
 
     monkeypatch.setattr(files, "_RETRY_DELAY", 0)
-    monkeypatch.setattr(files, "_WINDOWS", True)
+    monkeypatch.setattr(files, "WINDOWS", True)
     monkeypatch.setattr(os, "replace", flaky)
     files.replace("a", "b")
     assert len(calls) == 3
@@ -111,12 +111,12 @@ def test_replace_gives_up_after_the_bound_and_posix_never_retries(monkeypatch):
 
     monkeypatch.setattr(files, "_RETRY_DELAY", 0)
     monkeypatch.setattr(os, "replace", always)
-    monkeypatch.setattr(files, "_WINDOWS", True)
+    monkeypatch.setattr(files, "WINDOWS", True)
     with pytest.raises(PermissionError):
         files.replace("a", "b")
     assert len(calls) == files._RETRIES
     calls.clear()
-    monkeypatch.setattr(files, "_WINDOWS", False)
+    monkeypatch.setattr(files, "WINDOWS", False)
     with pytest.raises(PermissionError):
         files.replace("a", "b")
     assert calls == [1]
@@ -140,7 +140,7 @@ def test_relpath_gives_the_absolute_path_when_the_drives_differ(tmp_path, monkey
 
 @pytest.fixture
 def windows_open(monkeypatch):
-    monkeypatch.setattr(files, "_WINDOWS", True)
+    monkeypatch.setattr(files, "WINDOWS", True)
     monkeypatch.setattr(files, "_is_windows_link", lambda info: False)
     opened: list[int] = []
     real_open = os.open
@@ -258,5 +258,5 @@ def test_a_missing_file_without_o_creat_is_not_found(tmp_path, windows_open):
     ],
 )
 def test_unc_and_device_paths_are_refused_on_windows_only(monkeypatch, value, windows, refused):
-    monkeypatch.setattr(files, "_WINDOWS", windows)
+    monkeypatch.setattr(files, "WINDOWS", windows)
     assert files.is_remote_or_device_path(value) is refused

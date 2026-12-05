@@ -11,9 +11,10 @@ Pure: every function takes the environment as a mapping and imports no engine mo
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+
+from memory_cli.core.platform.system import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -22,15 +23,13 @@ STORE_MARKER = "mem-store.yaml"
 APP_DIR = "agent-memory"
 PROJECTS_DIR = "projects"  # the store folder that holds one folder per linked project
 
-_WINDOWS = sys.platform == "win32"  # tests flip it to check both branches
-
 StoreSource = Literal["--root", "MEM_STORE", "config file", "default"]
 
 
 def _local_app(env: Mapping[str, str], kind: str) -> Path | None:
     """Windows without an XDG variable: `%LOCALAPPDATA%/agent-memory/<kind>` (`config`, `state` or `data`), one subfolder
     each because a config file and the default store share names (`store`). None on POSIX or without LOCALAPPDATA."""
-    if _WINDOWS and env.get("LOCALAPPDATA"):
+    if WINDOWS and env.get("LOCALAPPDATA"):
         return Path(env["LOCALAPPDATA"]) / APP_DIR / kind
     return None
 

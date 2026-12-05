@@ -21,16 +21,15 @@ import contextlib
 import os
 import signal
 import subprocess
-import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
 from memory_cli.core.platform.executables import system_program
+from memory_cli.core.platform.system import WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-_WINDOWS = sys.platform == "win32"
 _TASKKILL_TIMEOUT = 10  # seconds
 _WANTED_SIGNALS = ("SIGTERM", "SIGINT", "SIGHUP", "SIGBREAK")
 _ACCESS_DENIED = 5  # winerror of a CreateProcess refused by the job
@@ -39,7 +38,7 @@ _ACCESS_DENIED = 5  # winerror of a CreateProcess refused by the job
 def detached_kwargs(*, breakaway: bool = True) -> dict[str, Any]:
     """`Popen` keyword arguments that start the child outside the caller's session (POSIX) or console and job
     (Windows). `breakaway=False` leaves out `CREATE_BREAKAWAY_FROM_JOB`; it only matters on Windows."""
-    if not _WINDOWS:
+    if not WINDOWS:
         return {"start_new_session": True}
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW  # pyright: ignore[reportAttributeAccessIssue]
     if breakaway:
@@ -53,7 +52,7 @@ def popen_detached(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen[Any]:
     try:
         return subprocess.Popen(cmd, **kwargs, **detached_kwargs())
     except OSError as exc:
-        if not _WINDOWS or getattr(exc, "winerror", None) != _ACCESS_DENIED:
+        if not WINDOWS or getattr(exc, "winerror", None) != _ACCESS_DENIED:
             raise
     return subprocess.Popen(cmd, **kwargs, **detached_kwargs(breakaway=False))
 
@@ -61,7 +60,7 @@ def popen_detached(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen[Any]:
 def kill_tree(process: subprocess.Popen[Any], *, ignore_permission: bool = True) -> None:
     """Kill `process` and its descendants; a tree that is already gone is not an error. On POSIX a
     `PermissionError` is ignored too unless `ignore_permission` is False; Windows ignores every `OSError`."""
-    if not _WINDOWS:
+    if not WINDOWS:
         with contextlib.suppress(
             ProcessLookupError, *((PermissionError,) if ignore_permission else ())
         ):

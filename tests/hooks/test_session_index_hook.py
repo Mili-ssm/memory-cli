@@ -406,7 +406,7 @@ def test_find_claude_is_empty_when_there_is_none(monkeypatch):
 
 
 def test_find_claude_does_not_read_the_parent_off_linux(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(find_claude, "LINUX", False)
 
     def never(path):
         raise AssertionError("no /proc here")

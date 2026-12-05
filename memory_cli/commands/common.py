@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from memory_cli.core import config, frontmatter, hook_log, jobs, resources, safe_io
+from memory_cli.core.platform.system import WINDOWS
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
@@ -237,7 +238,7 @@ def counted(n: int, noun: str) -> str:
 def closed_pipe_status(exc: OSError) -> int:
     """The exit status for `exc` when a reader closed the pipe (`BrokenPipeError`, on Windows also `EINVAL`); any
     other `OSError` is raised again."""
-    if isinstance(exc, BrokenPipeError) or (sys.platform == "win32" and exc.errno == errno.EINVAL):
+    if isinstance(exc, BrokenPipeError) or (WINDOWS and exc.errno == errno.EINVAL):
         return broken_pipe_status()
     raise exc
 

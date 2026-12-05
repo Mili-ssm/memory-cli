@@ -252,7 +252,7 @@ def test_the_first_cwd_that_exists_is_used(world, mod):
 
 def test_a_remote_cwd_is_never_touched_on_windows(world, mod, monkeypatch):
     """A transcript `cwd` is untrusted: a UNC path would reach the network (and leak credentials) on Windows."""
-    monkeypatch.setattr(files, "_WINDOWS", True)
+    monkeypatch.setattr(files, "WINDOWS", True)
     path = make(world, "unc", cwd=world.project)
     rows = path.read_text().splitlines()
     rows[3] = json.dumps({**json.loads(rows[3]), "cwd": "//srv/share"})

@@ -3,7 +3,8 @@ seam decides what runs on POSIX and on Windows (ADR 0059 in Agent-Skills). The s
 `os.O_NONBLOCK` and `os.replace`, which behave differently on Windows; detaching a child, killing a process group
 and `creationflags` live in `core/platform/processes.py` the same way; `os.fchmod`, `os.umask`, `os.getuid` and
 `os.geteuid` live in `core/platform/modes.py`; `os.path.relpath`, which raises across Windows drives, is
-`files.relpath`."""
+`files.relpath`. Which system runs the engine is asked once, in `core/platform/system.py` (`WINDOWS`, `LINUX`):
+`sys.platform` and `os.name` are read nowhere else."""
 
 import ast
 import re
@@ -330,3 +331,41 @@ def test_the_launch_api_guard_passes_the_sanctioned_forms():
 
 def test_the_bare_name_guard_sees_the_args_keyword():
     assert _launches_by_bare_name(ast.parse('subprocess.run(args=["git"])'))
+
+
+def _platform_probes(tree: ast.AST) -> list[str]:
+    """`sys.platform` and `os.name` in any use (comparison, `startswith`, a constant built from them)."""
+    return [
+        f"line {node.lineno}: {node.value.id}.{node.attr}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and (node.value.id, node.attr) in {("sys", "platform"), ("os", "name")}
+    ]
+
+
+def test_no_engine_module_outside_the_seam_asks_which_system_it_runs_on():
+    found = {
+        path.relative_to(PACKAGE).as_posix(): hit
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and (hit := _platform_probes(ast.parse(path.read_text(encoding="utf-8"))))
+    }
+    assert not found, f"import WINDOWS or LINUX from core/platform/system.py: {found}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'sys.platform == "win32"',
+        'os.name == "nt"',
+        'sys.platform.startswith("win")',
+        'IS_WIN = sys.platform == "win32"',
+    ],
+)
+def test_the_platform_probe_guard_bites_on_a_violation(source: str):
+    assert _platform_probes(ast.parse(source))
+
+
+def test_the_platform_probe_guard_passes_the_flag():
+    assert not _platform_probes(ast.parse("from memory_cli.core.platform.system import WINDOWS"))

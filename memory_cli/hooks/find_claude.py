@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from memory_cli.core.platform import executables
+from memory_cli.core.platform.system import LINUX
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -18,7 +18,7 @@ NAMES = ("claude", "claude.exe")
 
 def _claude_parent() -> str:
     """The executable of the parent process (Linux only) when it is `claude`, else ""."""
-    if sys.platform != "linux":
+    if not LINUX:
         return ""
     try:
         parent = os.readlink(f"/proc/{os.getppid()}/exe")

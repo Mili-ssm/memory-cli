@@ -222,7 +222,7 @@ def test_a_cmd_launcher_gets_the_prompt_on_standard_input_not_as_an_argument(
         f"json.dump({{'argv': sys.argv[1:], 'stdin': sys.stdin.buffer.read().decode('utf-8')}}, open({str(out)!r}, 'w'))\n",
     )
     monkeypatch.setattr(
-        executables, "_WINDOWS", True
+        executables, "WINDOWS", True
     )  # real on Windows; here only the suffix rule matters
     prompt = "line one\nline two & more | ^ %PATH%\nünï"
     session = Session(str(launcher), prompt, "m", tmp_path / "s.json")
@@ -248,12 +248,12 @@ def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
 def test_permission_path_on_windows_is_the_absolute_form_claude_code_matches(
     path: str, rule_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     assert headless.permission_path(path) == rule_path
 
 
 def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", False)
+    monkeypatch.setattr(executables, "WINDOWS", False)
     assert headless.permission_path("/home/u/work") == "//home/u/work"
     # a backslash is a legal file name character there: it must survive
     assert headless.permission_path("/home/u/a\\b") == "//home/u/a\\b"
@@ -263,7 +263,7 @@ def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.Mo
 def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_character(
     char: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     ran: list[object] = []
     monkeypatch.setattr(headless.subprocess, "run", lambda *a, **k: ran.append(a))
     cmd = ["claude.cmd", "-p", "prompt", "--allowedTools", f"Read(x{char}y)"]
@@ -275,7 +275,7 @@ def test_a_cmd_launcher_is_refused_when_an_argument_holds_a_cmd_special_characte
 def test_a_cmd_launcher_is_refused_when_its_own_path_holds_a_cmd_special_character(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     with pytest.raises(OSError, match=r"claude\.exe"):
         headless.run_raw(["C:\\A&B\\claude.cmd", "-p"], cwd=tmp_path, env={}, timeout=1)
 
@@ -283,7 +283,7 @@ def test_a_cmd_launcher_is_refused_when_its_own_path_holds_a_cmd_special_charact
 def test_an_exe_launcher_is_not_checked_for_cmd_special_characters(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     seen: list[object] = []
 
     def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:

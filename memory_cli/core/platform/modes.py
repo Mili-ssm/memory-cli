@@ -12,21 +12,21 @@ folder under the user profile is private by ACL; a folder elsewhere is not vette
 from __future__ import annotations
 
 import os
-import sys
 
-_WINDOWS = sys.platform == "win32"
+from memory_cli.core.platform.system import WINDOWS
+
 _WINDOWS_UMASK = 0o022
 
 
 def chmod_fd(fd: int, mode: int) -> None:
     """Set the permission bits of the open file `fd`; a no-op on Windows."""
-    if not _WINDOWS:
+    if not WINDOWS:
         os.fchmod(fd, mode)
 
 
 def umask() -> int:
     """The process umask without changing it (POSIX), or 0o022 (Windows)."""
-    if _WINDOWS:
+    if WINDOWS:
         return _WINDOWS_UMASK
     mask = os.umask(0)
     os.umask(mask)
@@ -35,6 +35,6 @@ def umask() -> int:
 
 def owned_by_me(info: os.stat_result) -> bool:
     """`info` belongs to the current user; always True on Windows."""
-    if _WINDOWS:
+    if WINDOWS:
         return True
     return info.st_uid == os.getuid()
