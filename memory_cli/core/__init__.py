@@ -17,6 +17,7 @@
 `safe_io`: writes into memory folders that never follow a symlink
 `write_lock`: the lock that serializes every load, apply and write of memory files; the busy exit code and the retry of a `mem` child
 `yaml_load`: the engine's YAML parser and plain `safe_load`
+`today`: `MEM_TODAY`, the test-only override of the day the engine reads as today
 
 The `store_history/` package holds a store that is a git repository: commits at curation points, sync with a remote.
 
