@@ -9,27 +9,18 @@ import sys
 from pathlib import Path
 
 import pytest
+from support.import_graph import engine_files, imported_engine_modules, module_name
 from support.paths import ENGINE
 from support.paths import PACKAGE as PACKAGE_DIR
 
 SYNTHESIZE = "synthesize"
 
 
-ROOT = "memory_cli"
-
-
-def _relative(name: str) -> str:
-    """`memory_cli.core.jobs` as `core.jobs`; any other name unchanged."""
-    return name.removeprefix(f"{ROOT}.")
-
-
 def _module_name(path: Path) -> str:
-    """Dotted name of an engine file: `a/b.py` is `a.b`, a package's `__init__.py` is the package."""
-    parts = list(path.relative_to(PACKAGE_DIR).with_suffix("").parts)
-    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+    return module_name(path, PACKAGE_DIR)
 
 
-ENGINE_FILES = sorted(p for p in PACKAGE_DIR.rglob("*.py") if p != PACKAGE_DIR / "__init__.py")
+ENGINE_FILES = engine_files(PACKAGE_DIR)
 MODULES = {_module_name(path) for path in ENGINE_FILES}
 # Feature packages: the directories of the engine that hold an `__init__.py`.
 PACKAGES = {
@@ -136,20 +127,7 @@ def _trees() -> dict[str, ast.Module]:
 
 def _imported_engine_modules(tree: ast.Module, own: str) -> set[str]:
     """Engine modules a tree imports with a static `import` or `from` at any depth, itself excluded."""
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                name = _relative(alias.name)
-                found.update({name, name.split(".")[0]})
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            if node.module == ROOT:  # `from memory_cli import mem`
-                found.update(alias.name for alias in node.names)
-                continue
-            module = _relative(node.module)
-            found.update({module.split(".")[0], module})
-            found.update(f"{module}.{alias.name}" for alias in node.names)
-    return (found & MODULES) - {own}
+    return imported_engine_modules(tree, own, MODULES)
 
 
 def _cycles(graph: dict[str, set[str]]) -> list[str]:
