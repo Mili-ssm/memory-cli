@@ -18,14 +18,14 @@ from __future__ import annotations
 import errno
 import os
 import stat
-import sys
 import time
 from typing import TYPE_CHECKING
+
+from memory_cli.core.platform.system import WINDOWS
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-_WINDOWS = sys.platform == "win32"
 _RETRIES = 5
 _CREATE_TRIES = (
     3  # `lstat` then `O_EXCL` create, repeated while another process keeps creating the file
@@ -35,14 +35,14 @@ _RETRY_DELAY = 0.05  # seconds between two tries of `replace` on Windows
 
 def is_link(path: Path) -> bool:
     """`path` is a symlink, or on Windows a junction."""
-    return path.is_symlink() or (_WINDOWS and path.is_junction())
+    return path.is_symlink() or (WINDOWS and path.is_junction())
 
 
 def is_remote_or_device_path(value: str) -> bool:
     r"""On Windows, `value` is a UNC path (`\\server\share`) or a device path (`\\?\`, `\\.\`, `\??\` prefix):
     using one from hook input would reach the network (and leak credentials) or a raw device. `/` counts as `\`
     first, as Windows reads it (`/\srv\share`, `//srv`). False on POSIX, where a leading `//` is local."""
-    return _WINDOWS and value.replace("/", "\\").startswith(("\\\\", "\\??\\"))
+    return WINDOWS and value.replace("/", "\\").startswith(("\\\\", "\\??\\"))
 
 
 def _link_error(path: Path | str) -> OSError:
@@ -50,7 +50,7 @@ def _link_error(path: Path | str) -> OSError:
 
 
 def _is_windows_link(info: os.stat_result) -> bool:
-    if sys.platform != "win32":
+    if not WINDOWS:
         return False
     return getattr(info, "st_reparse_tag", 0) in {
         stat.IO_REPARSE_TAG_SYMLINK,
@@ -106,7 +106,7 @@ def _open_windows(path: Path, flags: int, mode: int, *, follow_symlinks: bool) -
 def open_read(path: Path, *, follow_symlinks: bool) -> int:
     """A read-only descriptor that never blocks on a FIFO (POSIX) and, unless `follow_symlinks`, never opens
     through a symlink: `OSError(ELOOP)`. A missing file raises `FileNotFoundError`."""
-    if _WINDOWS:
+    if WINDOWS:
         return _open_windows(path, os.O_RDONLY, 0o666, follow_symlinks=follow_symlinks)
     flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow_symlinks else os.O_NOFOLLOW)
     return os.open(path, flags)
@@ -114,7 +114,7 @@ def open_read(path: Path, *, follow_symlinks: bool) -> int:
 
 def open_nofollow(path: Path, flags: int, mode: int = 0o666) -> int:
     """`os.open(path, flags, mode)` that raises `OSError(ELOOP)` instead of opening through a symlink."""
-    if _WINDOWS:
+    if WINDOWS:
         return _open_windows(path, flags, mode, follow_symlinks=False)
     return os.open(path, flags | os.O_NOFOLLOW, mode)
 
@@ -131,11 +131,11 @@ def relpath(path: Path | str, start: Path | str) -> str:
 
 def replace(src: Path | str, dst: Path | str) -> None:
     """`os.replace`; on Windows retried up to five times, 50 ms apart, while `PermissionError` says the target is held."""
-    for attempt in range(_RETRIES if _WINDOWS else 1):
+    for attempt in range(_RETRIES if WINDOWS else 1):
         try:
             os.replace(src, dst)
         except PermissionError:
-            if attempt == _RETRIES - 1 or not _WINDOWS:
+            if attempt == _RETRIES - 1 or not WINDOWS:
                 raise
             time.sleep(_RETRY_DELAY)
         else:

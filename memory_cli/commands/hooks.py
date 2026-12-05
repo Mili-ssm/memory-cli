@@ -525,8 +525,8 @@ def _relatives_lines(project: Path | None, cwd: Path) -> list[str]:
     return lines
 
 
-def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[str, int]) -> str:
-    store = args.root if isinstance(args.root, Path) else None
+def _session_text(root: object, data: dict[str, Any], stats: dict[str, int], limit: int) -> str:
+    store = root if isinstance(root, Path) else None
     cwd = _hook_cwd(data)
     try:
         project = records.project_root(cwd, os.environ)
@@ -545,7 +545,7 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
         folder,
         memories,
         datetime.date.today(),
-        limit=max(args.list, 0),
+        limit=max(limit, 0),
         passes=curate.read_passes(os.environ),
         notice=notice,
         stats=stats,
@@ -554,27 +554,28 @@ def _session_text(args: argparse.Namespace, data: dict[str, Any], stats: dict[st
     )
 
 
-def session_start(args: argparse.Namespace, data: dict[str, Any]) -> str:
+def session_start(root: object, data: dict[str, Any], *, hook: bool = False, limit: int = 0) -> str:
     """The text that opens a session, for `mem session-index` and `mem hook session-index`: never fails (the rules
-    matter most when nothing is configured yet). `args` carries `root`, `list` and `hook`; `data` is the hook's JSON.
-    With `args.hook` it also writes the hook log and the plugin-root record."""
+    matter most when nothing is configured yet). `root` is the store folder (anything but a `Path` means none),
+    `limit` how many memories to list, `data` the hook's JSON. With `hook` it also writes the hook log and the
+    plugin-root record."""
     started = time.monotonic()
     stats: dict[str, int] = {}
     error: str | None = None
     try:
-        text = _session_text(args, data, stats)
+        text = _session_text(root, data, stats, limit)
     except Exception as exc:
         logger.debug("building the session start text failed", exc_info=True)
         error = f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"
         text = _INDEX_RULES_CODEX if _host() == "codex" else _INDEX_RULES
         stats.clear()
-    if args.hook:
+    if hook:
         install.record_root()
     if _host() == "codex" and install.launcher_missing():
         mem = shlex.quote(resources.shell_mem())
         text += f"\nmemory: mem is not installed as a command; run it as {mem}"
         text += ", or install the CLI once: uv tool install memory-cli"
-    if args.hook:
+    if hook:
         source = data.get("source")
         common._log_hook({
             "hook": "session-index",
@@ -593,7 +594,11 @@ def session_start(args: argparse.Namespace, data: dict[str, Any]) -> str:
 def cmd_session_index(args: argparse.Namespace) -> int:
     """Never fails: the rules matter most when nothing is configured yet. Writes only the hook log and the plugin-root record, with --hook,
     the day's due-note count (session_notices.DUE_CACHE_NAME) and the project's entry in the registry."""
-    print(session_start(args, _hook_input() if args.hook else {}))
+    print(
+        session_start(
+            args.root, _hook_input() if args.hook else {}, hook=args.hook, limit=args.list
+        )
+    )
     return 0
 
 

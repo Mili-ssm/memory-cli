@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from memory_cli.hooks import codex_options, detached, store_env
+from memory_cli.hooks import detached, options, store_env
 from memory_cli.hooks.find_claude import find_claude
 
 if TYPE_CHECKING:
@@ -23,10 +23,8 @@ if TYPE_CHECKING:
 
     from memory_cli.hooks.input import HookInput
 
-AUTO_CAPTURE = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 AUTO_CURATION = "CLAUDE_PLUGIN_OPTION_AUTO_CURATION"
 AUTO_SETTLE = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE"
-RUNNER = "CLAUDE_PLUGIN_OPTION_RUNNER"
 TAIL = "--tail"
 COMMIT_LIMIT = 30.0  # seconds, the bash `timeout 30`
 COMMIT = ("history", "commit", "--hook", "--detached")
@@ -36,18 +34,11 @@ def handle(hook: HookInput) -> int:
     if hook.args[:1] == (TAIL,):
         _tail(hook.args[1:])
         return 0
-    if hook.host == "codex":
-        os.environ["MEM_HOST"] = "codex"
-        os.environ.update(codex_options.codex_options(os.environ))
+    options.apply_host_options(hook.host)
     os.environ.update(store_env.store_env(os.environ))
-    env = {**os.environ, "MEM_RUNNER_OPTION": os.environ.get(RUNNER, "")}
+    env = options.runner_env()
     claude = find_claude(os.environ)
-    if os.environ.get(AUTO_CAPTURE) == "true":
-        command = ["auto", "--trigger", "session-end"]
-        if claude:
-            command += ["--claude", claude]
-        # the bash read the input into a variable (trailing newlines dropped) and fed it back with one newline
-        detached.start("mem-capture", command, hook.raw.rstrip("\n") + "\n", env)
+    options.start_capture("session-end", hook.raw, claude, env)
     detached.start(None, _tail_command(claude), None, env)
     return 0
 

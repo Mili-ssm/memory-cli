@@ -12,7 +12,8 @@ import os
 import sys
 from pathlib import Path
 
-_WINDOWS = sys.platform == "win32"
+from memory_cli.core.platform.system import WINDOWS
+
 SCRIPT_SUFFIXES = (".cmd", ".bat")
 _SUFFIXES = (".exe", *SCRIPT_SUFFIXES)
 # `NoDefaultCurrentDirectoryInExePath`, upper case: Windows folds variable names to upper case, so `os.environ`
@@ -24,7 +25,7 @@ _CMD_SPECIAL = frozenset('&|<>^%!"\n\r')
 def candidates(name: str, *, allow_script: bool = True) -> list[str]:
     """The file names a program `name` can have in one folder, in preference order (without `.cmd`/`.bat` when
     `allow_script` is False)."""
-    if not _WINDOWS:
+    if not WINDOWS:
         return [name]
     return [name + s for s in _SUFFIXES if allow_script or s not in SCRIPT_SUFFIXES]
 
@@ -35,7 +36,7 @@ def is_executable(path: str | Path) -> bool:
         target = Path(path)
         if not target.is_file():
             return False
-        if _WINDOWS:
+        if WINDOWS:
             return target.suffix.lower() in _SUFFIXES
         return os.access(target, os.X_OK)
     except OSError:
@@ -69,7 +70,7 @@ def resolve(name: str, path: str | None = None, *, allow_script: bool = False) -
     codex) asks for one."""
     entries = os.environ.get("PATH", "") if path is None else path
     for raw in entries.split(os.pathsep):
-        entry = raw.strip('"') if _WINDOWS else raw
+        entry = raw.strip('"') if WINDOWS else raw
         if entry and (found := find_in(entry, name, allow_script=allow_script)):
             return str(found)
     return None
@@ -93,14 +94,14 @@ def system_program(name: str) -> str:
 def harden_env(env: dict[str, str]) -> dict[str, str]:
     """`env` (changed in place) with `NoDefaultCurrentDirectoryInExePath=1` on Windows, so a `cmd.exe` the child
     runs does not look in the current folder first for a program; unchanged on POSIX."""
-    if _WINDOWS:
+    if WINDOWS:
         env[_NO_CWD_EXE] = "1"
     return env
 
 
 def on_windows() -> bool:
     """The engine runs on Windows (one place to fake in a test)."""
-    return _WINDOWS
+    return WINDOWS
 
 
 def script_unsafe_char(args: list[str]) -> str | None:
@@ -115,7 +116,7 @@ def script_unsafe_char(args: list[str]) -> str | None:
 
 def is_script(path: str | Path) -> bool:
     """`path` names a Windows `.cmd` or `.bat` script (False on POSIX, where no suffix means a script type)."""
-    return _WINDOWS and Path(path).suffix.lower() in SCRIPT_SUFFIXES
+    return WINDOWS and Path(path).suffix.lower() in SCRIPT_SUFFIXES
 
 
 def write_python_launcher(folder: Path, name: str, python_source: str) -> Path:
@@ -124,7 +125,7 @@ def write_python_launcher(folder: Path, name: str, python_source: str) -> Path:
     The code sits in `name.py`. POSIX gets a `/bin/sh` file `name` that execs the interpreter (a `#!` line would
     break on an interpreter path with a space); Windows gets `name.cmd`, which runs it from `%~dp0`."""
     (folder / f"{name}.py").write_text(python_source, encoding="utf-8", newline="\n")
-    if _WINDOWS:
+    if WINDOWS:
         launcher = folder / f"{name}.cmd"
         # bytes, not text mode: `cmd.exe` wants CRLF line ends
         launcher.write_bytes(f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n'.encode())

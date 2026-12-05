@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_cli.core import config, headless
 from memory_cli.core.platform import executables, files, processes
+from memory_cli.core.platform.system import WINDOWS
 
 if TYPE_CHECKING:
     import argparse
@@ -30,7 +31,6 @@ if TYPE_CHECKING:
 RUNNERS = ("claude", "codex")
 PRIVATE_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
-_WINDOWS = sys.platform == "win32"
 _DRAIN_SECONDS = 2  # after a timeout, how long the killed run's output is read once more
 _REMOVE_TRIES = 5  # tries to remove the run's `codex-home` (Windows keeps a file busy for a moment)
 _REMOVE_DELAY = 0.2  # seconds between two tries
@@ -276,7 +276,7 @@ def codex_env(run_dir: Path) -> dict[str, str]:
         try:
             link.symlink_to(real_codex / "auth.json")
         except OSError:
-            if not _WINDOWS:
+            if not WINDOWS:
                 raise
             # Windows without the symlink privilege: a private copy, removed by `drop_codex_home`
             _copy_private(real_codex / "auth.json", link)

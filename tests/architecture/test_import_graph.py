@@ -90,6 +90,20 @@ def test_frontmatter_module_imports_only_the_standard_library():
 
 
 @pytest.mark.slow
+def test_config_loads_no_process_or_thread_module():
+    """The launcher and hook routing import `core.config`; it must not pull in `core.platform`'s heavy modules (origin/main
+    held this: config imported only `sys` and `pathlib`)."""
+    code = (
+        "import sys; import memory_cli.core.config; "
+        "loaded = {'subprocess', 'threading', 'signal'} & set(sys.modules); assert not loaded, loaded"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("module", PURE_CHECK_MODULES)
 def test_check_stays_pure(module):
     """The check family imports no git or subprocess code (a library it loads may use subprocess)."""
@@ -474,3 +488,78 @@ def test_the_stores_projects_folder_name_is_written_only_in_core_config():
         if any(v == "projects" or v.startswith("projects/") for v in _string_constants(path))
     }
     assert found == PROJECTS_WORD_ALLOWED, found ^ PROJECTS_WORD_ALLOWED
+
+
+# What `hooks` may take from `commands`: one public function with real parameters. The module edge alone would
+# let a handler reach any private helper or build the `argparse.Namespace` a command receives.
+HOOKS_MAY_IMPORT_FROM_COMMANDS = {("memory_cli.commands.hooks", "session_start")}
+
+
+COMMANDS = "memory_cli.commands"
+
+
+def _in_commands(module: str) -> bool:
+    return module == COMMANDS or module.startswith(COMMANDS + ".")
+
+
+def _from_base(node: ast.ImportFrom, package: str) -> str:
+    """The absolute module of a `from` import, resolving the dots against the importing module's `package`."""
+    if not node.level:
+        return node.module or ""
+    parts = package.split(".")[: len(package.split(".")) - node.level + 1]
+    return ".".join([*parts, *([node.module] if node.module else [])])
+
+
+def _commands_imports(tree: ast.AST, package: str = "memory_cli.hooks") -> set[tuple[str, str]]:
+    """`(module, name)` for each import that reaches `memory_cli.commands`: `from memory_cli.commands... import name`,
+    `from memory_cli import commands`, relative forms (`from ..commands import x`, `from .. import commands`; `package`
+    is the importing module's package) and `(module, "")` for `import memory_cli.commands...`."""
+    found: set[tuple[str, str]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            found |= _from_hits(_from_base(node, package), node)
+        elif isinstance(node, ast.Import):
+            found.update((a.name, "") for a in node.names if _in_commands(a.name))
+    return found
+
+
+def _from_hits(base: str, node: ast.ImportFrom) -> set[tuple[str, str]]:
+    hits = {(base, a.name) for a in node.names if _in_commands(base)}
+    return hits or {
+        (f"{base}.{a.name}", "") for a in node.names if _in_commands(f"{base}.{a.name}")
+    }
+
+
+def test_hooks_import_only_the_public_session_function_from_commands():
+    extra = {
+        f"{path.name}: {module}.{name}".rstrip(".")
+        for path in sorted((PACKAGE_DIR / "hooks").glob("*.py"))
+        for module, name in _commands_imports(ast.parse(path.read_text(encoding="utf-8")))
+        - HOOKS_MAY_IMPORT_FROM_COMMANDS
+    }
+    assert not extra, (
+        f"hooks reach into commands beyond {sorted(HOOKS_MAY_IMPORT_FROM_COMMANDS)}: {extra}"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from memory_cli.commands import hooks",
+        "from memory_cli.commands.hooks import _session_text",
+        "from memory_cli.commands import common",
+        "import memory_cli.commands.hooks",
+        "import memory_cli.commands",
+        "from memory_cli import commands",
+        "from ..commands import hooks",
+        "from .. import commands",
+        "from ..commands.hooks import _session_text",
+    ],
+)
+def test_the_hooks_commands_guard_bites_on_a_violation(source: str):
+    assert _commands_imports(ast.parse(source)) - HOOKS_MAY_IMPORT_FROM_COMMANDS
+
+
+def test_the_hooks_commands_guard_passes_the_public_function():
+    source = "from memory_cli.commands.hooks import session_start\nfrom ..commands.hooks import session_start"
+    assert _commands_imports(ast.parse(source)) <= HOOKS_MAY_IMPORT_FROM_COMMANDS

@@ -340,7 +340,7 @@ def test_run_codex_passes_prompt_on_stdin(tmp_path: Path) -> None:
 def test_run_codex_refuses_a_cmd_launcher_when_cmd_exe_would_reread_its_command(
     cmd: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     started: list[object] = []
     monkeypatch.setattr(runner.processes, "popen_detached", lambda *a, **k: started.append(a))
     with pytest.raises(OSError, match=r"cmd\.exe"):
@@ -351,7 +351,7 @@ def test_run_codex_refuses_a_cmd_launcher_when_cmd_exe_would_reread_its_command(
 def test_run_codex_does_not_check_an_exe_launcher_for_cmd_special_characters(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     started: list[object] = []
 
     def stop(*args: object, **kwargs: object) -> None:
@@ -564,7 +564,7 @@ def test_codex_env_copies_auth_with_mode_0600_when_symlinks_are_refused(
         raise OSError(1314, "A required privilege is not held by the client")
 
     monkeypatch.setattr(Path, "symlink_to", refuse)
-    monkeypatch.setattr(runner, "_WINDOWS", True)
+    monkeypatch.setattr(runner, "WINDOWS", True)
     env = runner.codex_env(run_dir)
     copy = Path(env["CODEX_HOME"]) / "auth.json"
     assert not copy.is_symlink() and copy.read_text(encoding="utf-8") == OLD_AUTH
@@ -583,7 +583,7 @@ def test_codex_env_on_posix_fails_when_the_symlink_is_refused_and_copies_nothing
         raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(Path, "symlink_to", refuse)
-    monkeypatch.setattr(runner, "_WINDOWS", False)
+    monkeypatch.setattr(runner, "WINDOWS", False)
     with pytest.raises(PermissionError):
         runner.codex_env(run_dir)
     assert not (run_dir / "codex-home" / "auth.json").exists()

@@ -46,6 +46,7 @@ from memory_cli.core import auto_state as au
 from memory_cli.core import codex_pass, headless, jobs, mem_child, protocol, resources
 from memory_cli.core import runner as runners
 from memory_cli.core.platform import executables, locks
+from memory_cli.core.platform.system import WINDOWS
 from memory_cli.entry import integrate, split_auto
 from memory_cli.synthesize import pipeline as sp
 from memory_cli.synthesize import run as synth_run
@@ -572,7 +573,7 @@ def self_check() -> int:
         assert au.run_lock_held(Path(os.environ["MEM_DATA"]), store)
         locks.release(held)
         assert not au.run_lock_held(Path(os.environ["MEM_DATA"]), store)
-        assert sys.platform == "win32" or (state.dir.stat().st_mode & 0o777) == DIR_MODE, (
+        assert WINDOWS or (state.dir.stat().st_mode & 0o777) == DIR_MODE, (
             oct(  # no POSIX modes on Windows
                 state.dir.stat().st_mode
             )

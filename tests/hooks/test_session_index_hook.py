@@ -6,7 +6,6 @@ import io
 import json
 import os
 import subprocess
-import sys
 import threading
 import time
 
@@ -100,7 +99,7 @@ def engine_text(monkeypatch):
     """The engine answers `FAKE_TEXT` and records the options it saw."""
     seen = []
 
-    def answer(args, data):
+    def answer(root, data, **kwargs):
         seen.append({k: os.environ[k] for k in EXPORTED if k in os.environ} | {"data": data})
         return FAKE_TEXT.rstrip("\n")
 
@@ -175,7 +174,7 @@ def test_the_host_option_does_not_reach_the_positional_arguments(tmp_path, run, 
 def test_the_fallback_is_the_engines_rules_text_with_its_status_line(
     tmp_path, run, monkeypatch, host, rules
 ):
-    def broken(args, data):
+    def broken(root, data, **kwargs):
         raise RuntimeError("no answer")
 
     monkeypatch.setattr(engine, "session_start", broken)
@@ -189,7 +188,9 @@ def test_the_fallback_is_the_engines_rules_text_with_its_status_line(
 def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
     assert pytest.approx(4.0) == session_index.TIME_LIMIT
     release = threading.Event()
-    monkeypatch.setattr(engine, "session_start", lambda args, data: release.wait(30) and "late")
+    monkeypatch.setattr(
+        engine, "session_start", lambda root, data, **kwargs: release.wait(30) and "late"
+    )
     monkeypatch.setattr(session_index, "TIME_LIMIT", 0.3)
     started = time.monotonic()
     out = run()
@@ -199,7 +200,7 @@ def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
 
 
 def test_an_empty_engine_answer_gives_the_fallback(run, monkeypatch):
-    monkeypatch.setattr(engine, "session_start", lambda args, data: "")
+    monkeypatch.setattr(engine, "session_start", lambda root, data, **kwargs: "")
     assert run() == RULES_CLAUDE
 
 
@@ -352,7 +353,7 @@ def test_a_cached_failed_check_is_dropped(tmp_path, run, engine_text, line, kept
 
 
 def test_a_hook_that_the_engine_ran_in_the_codex_host_reads_a_codex_fallback(run, monkeypatch):
-    monkeypatch.setattr(engine, "session_start", lambda args, data: "")
+    monkeypatch.setattr(engine, "session_start", lambda root, data, **kwargs: "")
     assert run("--host", "codex") == RULES_CODEX
 
 
@@ -372,14 +373,14 @@ def test_find_claude_prefers_the_execpath_variable():
 
 
 def test_find_claude_takes_a_claude_parent_process(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(find_claude, "LINUX", True)
     monkeypatch.setattr(os, "getppid", lambda: 42)
     monkeypatch.setattr(os, "readlink", lambda path: "/opt/bin/claude.exe")
     assert find_claude.find_claude({}) == "/opt/bin/claude.exe"
 
 
 def test_find_claude_ignores_another_parent_and_searches_the_path(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(find_claude, "LINUX", True)
     monkeypatch.setattr(os, "readlink", lambda path: "/usr/bin/bash")
     folder = tmp_path / "bin"
     folder.mkdir()
@@ -397,7 +398,7 @@ def test_find_claude_is_empty_when_there_is_none(monkeypatch):
 
 
 def test_find_claude_does_not_read_the_parent_off_linux(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(find_claude, "LINUX", False)
 
     def never(path):
         raise AssertionError("no /proc here")

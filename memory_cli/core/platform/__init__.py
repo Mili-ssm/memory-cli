@@ -6,8 +6,9 @@ else in `memory_cli` imports `fcntl` or `msvcrt` (`tests/architecture/test_platf
 `modes`: file modes, umask and owner checks (no-ops or fixed answers on Windows).
 `executables`: finding `mem`, `claude`, `codex`, `git` by name in absolute PATH entries only (`.exe`, `.cmd`) and launchers for the engine's own stubs.
 `processes`: detached children, killing a process tree, catchable signals.
+`system`: the `WINDOWS` and `LINUX` flags; the only place that reads `sys.platform`.
+
+This file imports no submodule: `core/config.py` imports `system` on the launcher and hook-routing paths, and loading
+the others here would pull in subprocess, threading and signal. Import the submodule you need
+(`from memory_cli.core.platform import locks`).
 """
-
-from memory_cli.core.platform import executables, files, locks, modes, processes
-
-__all__ = ["executables", "files", "locks", "modes", "processes"]

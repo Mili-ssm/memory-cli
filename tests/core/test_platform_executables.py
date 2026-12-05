@@ -10,7 +10,7 @@ from memory_cli.core.platform import executables
 
 
 def test_posix_finds_only_an_executable_file_named_exactly(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(executables, "_WINDOWS", False)
+    monkeypatch.setattr(executables, "WINDOWS", False)
     plain = tmp_path / "mem"
     plain.write_text("x", encoding="utf-8", newline="\n")
     if sys.platform != "win32":  # Windows has no execute bit: `os.access` accepts any file
@@ -24,7 +24,7 @@ def test_posix_finds_only_an_executable_file_named_exactly(tmp_path: Path, monke
 
 @pytest.mark.parametrize("suffix", [".exe", ".cmd", ".bat"])
 def test_windows_finds_exe_cmd_and_bat(tmp_path: Path, monkeypatch, suffix: str):
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     assert executables.find_in(tmp_path, "mem") is None
     found = tmp_path / f"mem{suffix}"
     found.write_text("x", encoding="utf-8", newline="\n")  # no execute bit: Windows has none
@@ -35,7 +35,7 @@ def test_windows_finds_exe_cmd_and_bat(tmp_path: Path, monkeypatch, suffix: str)
 
 
 def test_windows_prefers_exe_over_a_script(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     for name in ("mem.cmd", "mem.exe"):
         (tmp_path / name).write_text("x", encoding="utf-8", newline="\n")
     assert executables.find_in(tmp_path, "mem") == tmp_path / "mem.exe"
@@ -53,7 +53,7 @@ def test_the_python_launcher_runs_the_code_with_its_arguments(tmp_path: Path):
 
 
 def test_the_windows_launcher_is_a_crlf_cmd_next_to_its_script(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     launcher = executables.write_python_launcher(tmp_path, "tool", "print(1)\n")
     assert launcher == tmp_path / "tool.cmd" and (tmp_path / "tool.py").is_file()
     assert launcher.read_bytes() == f'@"{sys.executable}" "%~dp0tool.py" %*\r\n'.encode()
@@ -75,7 +75,7 @@ def test_a_program_planted_in_the_current_folder_is_never_chosen(
     tmp_path: Path, monkeypatch, windows: bool, planted: str
 ):
     """A hook runs in the user's project: `.` first on Windows (CreateProcess, `shutil.which`) lets a repo plant it."""
-    monkeypatch.setattr(executables, "_WINDOWS", windows)
+    monkeypatch.setattr(executables, "WINDOWS", windows)
     project, real = tmp_path / "project", tmp_path / "real"
     _plant(project, planted)
     monkeypatch.chdir(project)
@@ -89,7 +89,7 @@ def test_a_program_planted_in_the_current_folder_is_never_chosen(
 
 
 def test_a_relative_path_entry_is_ignored(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(executables, "_WINDOWS", False)
+    monkeypatch.setattr(executables, "WINDOWS", False)
     _plant(tmp_path / "bin", "tool")
     monkeypatch.chdir(tmp_path)
     assert executables.resolve("tool", "bin") is None
@@ -99,7 +99,7 @@ def test_a_relative_path_entry_is_ignored(tmp_path: Path, monkeypatch):
 def test_resolve_reads_the_path_variable_and_takes_the_first_absolute_entry(
     tmp_path: Path, monkeypatch
 ):
-    monkeypatch.setattr(executables, "_WINDOWS", False)
+    monkeypatch.setattr(executables, "WINDOWS", False)
     first = _plant(tmp_path / "a", "tool")
     _plant(tmp_path / "b", "tool")
     monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "a"), str(tmp_path / "b")]))
@@ -111,7 +111,7 @@ def test_resolve_reads_the_path_variable_and_takes_the_first_absolute_entry(
 def test_windows_finds_a_cmd_script_in_an_absolute_entry_and_prefers_exe(
     tmp_path: Path, monkeypatch
 ):
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     script = _plant(tmp_path, "codex.cmd")
     assert executables.resolve("codex", str(tmp_path), allow_script=True) == str(script)
     exe = _plant(tmp_path, "codex.exe")
@@ -131,7 +131,7 @@ def test_system_program_is_under_system32_whatever_the_path(monkeypatch):
 
 def test_a_script_is_chosen_only_when_allowed(tmp_path: Path, monkeypatch):
     """`cmd.exe` re-reads `& | ^` in an argument: a `git.cmd` must never take `git -C <folder named x&evil>`."""
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     _plant(tmp_path, "git.cmd")
     _plant(tmp_path, "claude.cmd")
     assert executables.resolve("git", str(tmp_path)) is None
@@ -148,7 +148,7 @@ def test_a_script_is_chosen_only_when_allowed(tmp_path: Path, monkeypatch):
 
 
 def test_find_in_never_searches_a_folder_that_is_not_absolute(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(executables, "_WINDOWS", False)
+    monkeypatch.setattr(executables, "WINDOWS", False)
     monkeypatch.chdir(tmp_path)
     _plant(tmp_path / "bin", "tool")
     assert executables.find_in("bin", "tool") is None
@@ -163,7 +163,7 @@ def test_cmd_special_characters_include_delayed_expansion_but_not_the_parenthese
 
 
 def test_harden_env_sets_the_cwd_exe_guard_on_windows_only(monkeypatch):
-    monkeypatch.setattr(executables, "_WINDOWS", False)
+    monkeypatch.setattr(executables, "WINDOWS", False)
     assert "NODEFAULTCURRENTDIRECTORYINEXEPATH" not in executables.harden_env({})
-    monkeypatch.setattr(executables, "_WINDOWS", True)
+    monkeypatch.setattr(executables, "WINDOWS", True)
     assert executables.harden_env({})["NODEFAULTCURRENTDIRECTORYINEXEPATH"] == "1"

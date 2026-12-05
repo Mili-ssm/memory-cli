@@ -13,7 +13,7 @@ posix = pytest.mark.skipif(sys.platform == "win32", reason="real POSIX modes")
 
 @pytest.fixture
 def windows(monkeypatch):
-    monkeypatch.setattr(modes, "_WINDOWS", True)
+    monkeypatch.setattr(modes, "WINDOWS", True)
 
 
 @posix

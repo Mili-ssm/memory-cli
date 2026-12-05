@@ -83,7 +83,7 @@ def test_config_path_is_stripped_and_tilde_expanded(tmp_path, monkeypatch):
 
 
 def test_windows_defaults_live_under_localappdata_and_xdg_still_wins(monkeypatch):
-    monkeypatch.setattr(config, "_WINDOWS", True)
+    monkeypatch.setattr(config, "WINDOWS", True)
     base = Path("C:/Users/u/AppData/Local/agent-memory")
     env = {"LOCALAPPDATA": "C:/Users/u/AppData/Local", "HOME": "/h"}
     assert config.config_dir(env) == base / "config"
@@ -96,7 +96,7 @@ def test_windows_defaults_live_under_localappdata_and_xdg_still_wins(monkeypatch
 
 
 def test_posix_ignores_localappdata(monkeypatch):
-    monkeypatch.setattr(config, "_WINDOWS", False)
+    monkeypatch.setattr(config, "WINDOWS", False)
     env = {"LOCALAPPDATA": "/l", "HOME": "/h"}
     assert config.config_dir(env) == Path("/h/.config/agent-memory")
     assert config.data_dir(env) == Path("/h/.local/state/agent-memory")
