@@ -49,6 +49,7 @@ def test_the_environment_and_folder_come_back_after_an_error(world, monkeypatch)
     assert dict(os.environ) == before and Path.cwd() == cwd
 
 
+@pytest.mark.inprocess_only
 def test_a_system_exit_is_the_return_code(world, monkeypatch):
     monkeypatch.setattr(mem, "main", lambda _argv: (_ for _ in ()).throw(SystemExit(USAGE_ERROR)))
     assert inprocess_mem(world.store, {}, "show").returncode == USAGE_ERROR
@@ -61,6 +62,7 @@ def test_a_system_exit_with_a_message_prints_it_and_returns_one(world, monkeypat
     assert done.returncode == 1 and done.stderr == "bad news\n"
 
 
+@pytest.mark.inprocess_only
 def test_a_missing_store_leaves_the_environment_and_folder_unchanged(world, tmp_path):
     before, cwd = dict(os.environ), Path.cwd()
     with pytest.raises(FileNotFoundError):

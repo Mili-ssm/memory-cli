@@ -108,17 +108,22 @@ def run(
                 pytest.skip(
                     "an argument that is not valid UTF-8 cannot be passed to a Windows process"
                 )
-    return subprocess.run(
+    # bytes in and out: text mode would turn the test's "\n" into "\r\n" on Windows before the engine reads it
+    done = subprocess.run(
         [*mem_command(entry), *argv],
         env=clock.child_env(resources.child_env(env)),
         cwd=cwd,
-        input=stdin,
+        input=stdin.encode("utf-8"),
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=TIMEOUT,  # a hung engine fails the test (`TimeoutExpired`) instead of stalling the run
         check=False,
+    )
+
+    def text(data: bytes) -> str:
+        return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+    return subprocess.CompletedProcess(
+        done.args, done.returncode, text(done.stdout), text(done.stderr)
     )
 
 
