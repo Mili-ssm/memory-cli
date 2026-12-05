@@ -105,8 +105,8 @@ def test_run_raw_returns_stdout(tmp_path: Path) -> None:
 @pytest.mark.parametrize("errors", [None, "replace"])
 def test_run_raw_timeout_keeps_partial_output(tmp_path: Path, errors: str | None) -> None:
     cmd = fake(tmp_path, "print('partial', flush=True)\ntime.sleep(5)")
-    raw = headless.run_raw(
-        cmd, cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}, timeout=0.2, errors=errors
+    raw = headless.run_raw(  # 1 s: a loaded runner can take over 0.2 s to start Python and print
+        cmd, cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}, timeout=1.0, errors=errors
     )
     assert raw.timed_out
     assert raw.stdout == "partial\n"

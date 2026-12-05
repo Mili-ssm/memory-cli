@@ -19,6 +19,8 @@ from support.paths import ENGINE
 
 pytestmark = [
     pytest.mark.slow,
+    # one worker builds the wheel and the venv once (`--dist loadgroup` in pytest.ini), not each worker that gets a test
+    pytest.mark.xdist_group("wheel"),
     pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed"),
 ]
 
