@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["mem-core", "mem"]
+
+[workspace.package]
+# Must equal `[project] version` in ../pyproject.toml (tests/packaging/test_versions.py checks it).
+version = "0.9.1"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }

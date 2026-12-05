@@ -32,26 +32,37 @@ env:
   GIT_COMMITTER_EMAIL: ci@example.invalid
 
 jobs:
+  # The wheel holds a native binary, so each OS builds its own and later jobs take the wheel of their OS. Only the host
+  # architecture per OS for now: the aarch64 and musllinux wheels belong to the release rehearsal (Rust port, Task 13).
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           python-version: "3.12"
+      - uses: ./.github/actions/rust-toolchain
       - name: Tag matches the version in pyproject.toml
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version"
             exit 1
           fi
-      - run: uv build
+      - run: uv build --wheel
+      - if: runner.os == 'Linux'  # one source distribution
+        run: uv build --sdist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: dist
+          name: dist-${{ matrix.os }}
           path: dist/
           if-no-files-found: error
 
@@ -73,9 +84,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
+      - uses: ./.github/actions/rust-toolchain
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          name: dist-${{ matrix.os }}
           path: dist
       - run: uv sync --group dev --python ${{ matrix.python }}
       - name: Packaging tests against the released wheel
@@ -100,7 +112,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          name: dist-${{ matrix.os }}
           path: dist
       - name: Install, use, reinstall and uninstall as a user would
         if: runner.os != 'Windows'
@@ -222,8 +234,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          pattern: dist-*
+          merge-multiple: true
           path: dist
+      - name: Refuse wheels PyPI rejects
+        shell: bash
+        run: |
+          # Linux wheels need manylinux or musllinux tags (auditwheel in the release matrix: Rust port, Task 13).
+          bad=$(ls dist/*-linux_*.whl 2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            echo "::error::plain linux_* wheels cannot be uploaded (see Rust port Task 13): $bad"
+            exit 1
+          fi
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
@@ -239,6 +261,16 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: dist
+          pattern: dist-*
+          merge-multiple: true
           path: dist
+      - name: Refuse wheels PyPI rejects
+        shell: bash
+        run: |
+          # Linux wheels need manylinux or musllinux tags (auditwheel in the release matrix: Rust port, Task 13).
+          bad=$(ls dist/*-linux_*.whl 2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            echo "::error::plain linux_* wheels cannot be uploaded (see Rust port Task 13): $bad"
+            exit 1
+          fi
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

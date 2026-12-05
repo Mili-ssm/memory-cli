@@ -56,7 +56,10 @@ def wheel(tmp_path_factory) -> Path:
         assert path.is_file(), f"MEM_TEST_WHEEL names a missing file: {given}"
         return path
     out = tmp_path_factory.mktemp("dist")
-    built = _run(["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)])
+    # a private cargo target folder: a concurrent build of this checkout (an editable install, another worker) would
+    # otherwise race on `rust/target`
+    env = {**os.environ, "CARGO_TARGET_DIR": str(out / "target")}
+    built = _run(["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)], env=env)
     assert built.returncode == 0, built.stderr
     [path] = out.glob("memory_cli-*.whl")
     return path
@@ -103,11 +106,15 @@ def clean(tmp_path) -> dict[str, str]:
     return env
 
 
-def test_the_wheel_holds_only_the_memory_cli_package(wheel):
+def test_the_wheel_holds_only_the_memory_cli_package_and_the_mem_binary(wheel):
     names = zipfile.ZipFile(wheel).namelist()
     stray = [n for n in names if not n.startswith(("memory_cli/", "memory_cli-"))]
     assert not stray, stray
     assert not [n for n in names if "__pycache__" in n or n.startswith("memory_cli/tests")]
+    assert any(
+        n.startswith("memory_cli-") and n.endswith((".data/scripts/mem", ".data/scripts/mem.exe"))
+        for n in names
+    )
     assert "memory_cli/templates/synthesis.md" in names
     assert "memory_cli/integrate/briefs/check-brief.md" in names
     assert "memory_cli/split/briefs/editor-brief.md" in names

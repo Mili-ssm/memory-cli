@@ -59,6 +59,7 @@ def test_every_console_script_entry_has_a_bin_name_and_vice_versa():
     names = set(re.findall(r'name == "([^"]+)"', MAIN.read_text(encoding="utf-8")))
     pyproject = (PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8")
     scripts = set(re.findall(r'^(mem-[a-z]+) = "memory_cli', pyproject, re.MULTILINE))
+    scripts.discard("mem-py")  # the launcher behind the Rust `mem`, not an entry with a bin name
     assert scripts, "no console scripts found in pyproject.toml"
     assert names == scripts
 

@@ -1,0 +1,17 @@
+//! Engine logic shared by the `mem` binary; ported module by module from `memory_cli`.
+
+/// The crate version, which CI keeps equal to `pyproject.toml`.
+#[must_use]
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+
+    #[test]
+    fn version_is_semver_shaped() {
+        assert_eq!(version().split('.').count(), 3);
+    }
+}
