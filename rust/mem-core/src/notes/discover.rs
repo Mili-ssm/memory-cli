@@ -1,0 +1,158 @@
+//! Finding the typed notes below a root and reading each one.
+
+use super::Note;
+use crate::files;
+use crate::frontmatter;
+use crate::yaml::{self, Profile, Value};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+const BOM: char = '\u{feff}';
+
+/// `_read_text` after the read: LF endings (Python's text mode turns a lone CR into LF too) and no BOM.
+fn normalized(text: &str) -> String {
+    let text = text.strip_prefix(BOM).unwrap_or(text);
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("file cannot be read ({})", files::os_message(&e)))?;
+    let text = String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8".to_owned())?;
+    Ok(normalized(&text))
+}
+
+/// `split_frontmatter` on normalized text: the data, the body and its first line, or the error and its line.
+fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
+    if !text.starts_with("---\n") {
+        return Err((
+            "missing frontmatter block (file must start with '---')".into(),
+            1,
+        ));
+    }
+    let parts = frontmatter::split(text)
+        .ok_or_else(|| ("frontmatter block is not closed with '---'".to_owned(), 1))?;
+    // The line of a YAML error is not tracked: it reads as the first line of the block.
+    let data = yaml::load(&parts.head(), Profile::Hub)
+        .map_err(|e| (format!("invalid YAML in frontmatter: {e}"), 2))?;
+    Ok((data, parts.body.to_owned(), parts.body_line()))
+}
+
+fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
+    let failed = |error: String, body: String, text: String, error_line: usize| Note {
+        kind,
+        rel: rel.clone(),
+        meta: Value::Null,
+        body,
+        body_line: 1,
+        text,
+        error: Some(error),
+        error_line,
+    };
+    let text = match read_text(path) {
+        Ok(text) => text,
+        Err(error) => return failed(error, String::new(), String::new(), 1),
+    };
+    match split(&text) {
+        Ok((meta, body, body_line)) => Note {
+            kind,
+            rel,
+            meta,
+            body,
+            body_line,
+            text,
+            error: None,
+            error_line: 1,
+        },
+        Err((error, line)) => failed(error, text.clone(), text, line),
+    }
+}
+
+/// `(kind, path, rel)` of the typed notes: `literature/*/*.md` and `knowledge/*/*.md` (not `README.md`),
+/// `research/*/README.md`; regular files, no hidden component.
+fn note_files(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
+    let mut found = Vec::new();
+    for kind in ["literature", "knowledge", "research"] {
+        for (folder, dir) in files::subfolders(&root.join(kind)) {
+            let candidates = if kind == "research" {
+                files::glob_suffix(&dir, "README.md")
+                    .into_iter()
+                    .filter(|(name, _)| files::is_named(name, "README.md"))
+                    .collect()
+            } else {
+                files::glob_suffix(&dir, ".md")
+                    .into_iter()
+                    .filter(|(name, _)| !files::is_named(name, "README.md"))
+                    .collect::<Vec<_>>()
+            };
+            for (name, path) in candidates {
+                let hidden = folder.starts_with('.') || name.starts_with('.');
+                if !hidden && files::is_file(&path) {
+                    found.push((kind, path, format!("{kind}/{folder}/{name}")));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The typed notes below `root`, sorted by path.
+#[must_use]
+pub fn discover_notes(root: &Path) -> Vec<Note> {
+    let mut notes: Vec<Note> = note_files(root)
+        .into_iter()
+        .map(|(kind, path, rel)| read_note(kind, &path, rel))
+        .collect();
+    notes.sort_by(|a, b| a.rel.cmp(&b.rel));
+    notes
+}
+
+fn string(out: &mut String, text: &str) {
+    out.push_str(&serde_json::to_string(text).expect("a string serializes"));
+}
+
+/// The canonical JSON the differential tests compare: an array of objects with the value in `yaml::to_json` form.
+#[must_use]
+pub fn to_json(notes: &[Note]) -> String {
+    let mut out = String::from("[");
+    for (i, note) in notes.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"type\":");
+        string(&mut out, note.kind);
+        out.push_str(",\"rel\":");
+        string(&mut out, &note.rel);
+        let _ = write!(out, ",\"meta\":{}", yaml::to_json(&note.meta));
+        out.push_str(",\"body\":");
+        string(&mut out, &note.body);
+        let _ = write!(out, ",\"body_line\":{}", note.body_line);
+        out.push_str(",\"text\":");
+        string(&mut out, &note.text);
+        out.push_str(",\"error\":");
+        match &note.error {
+            Some(error) => string(&mut out, error),
+            None => out.push_str("null"),
+        }
+        let _ = write!(out, ",\"error_line\":{}}}", note.error_line);
+    }
+    out.push(']');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalized, split};
+
+    #[test]
+    fn text_mode_turns_every_cr_into_lf_and_drops_the_bom() {
+        assert_eq!(normalized("\u{feff}a\r\nb\rc\n"), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn a_text_without_a_block_or_with_an_unclosed_one_is_an_error() {
+        assert!(split("a: 1\n").is_err());
+        assert!(split("---\na: 1\n").is_err());
+        assert!(split("---\na: 1\n---\nbody\n").is_ok());
+    }
+}

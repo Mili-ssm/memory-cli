@@ -1,0 +1,25 @@
+//! Notes (literature, knowledge, research): discovery and lenient reading as `notes/note.py` does it
+//! (`discover_notes`, `_read_note`, `split_frontmatter`). The frontmatter is loaded with the Hub profile and kept as
+//! a value: field validation belongs to `mem check` and the writers, not to reading.
+
+mod discover;
+
+pub use discover::{discover_notes, to_json};
+
+use crate::yaml::Value;
+
+/// A note as the engine reads it: `meta` is whatever the frontmatter holds (`Null` for an empty block or an error).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    /// `literature`, `knowledge` or `research`.
+    pub kind: &'static str,
+    /// The path below the notes root, `/`-separated.
+    pub rel: String,
+    pub meta: Value,
+    pub body: String,
+    pub body_line: usize,
+    /// The text read, UTF-8 with LF endings and no BOM; empty when the file could not be read.
+    pub text: String,
+    pub error: Option<String>,
+    pub error_line: usize,
+}
