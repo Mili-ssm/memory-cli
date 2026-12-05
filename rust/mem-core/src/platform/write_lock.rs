@@ -4,11 +4,12 @@
 //! it); it is the innermost lock; a caller that cannot get it within `LOCK_WAIT` exits with `BUSY_EXIT`, and an
 //! engine caller that starts a `mem` child retries it with `run_retrying`.
 //!
-//! Differences: the state folder is the caller's (`jobs.state_dir`/`private_dir` are not ported yet), and
+//! Differences: the state folder is the caller's (`jobs.state_dir` is not ported yet; `files::private_dir` is
+//! called on it, as Python does, and no owner or mode check follows, as in Python), and
 //! re-entrancy is per thread, where Python's is per process (a locked command that calls another one must not
 //! wait for itself; Python has one thread of commands).
 
-use super::locks;
+use super::{files, locks};
 use std::cell::Cell;
 use std::fmt;
 use std::io;
@@ -29,6 +30,18 @@ const POLL: Duration = Duration::from_millis(20);
 
 thread_local! {
     static HELD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The lock of the current thread's `held` call: dropping it releases the lock and clears the re-entrancy flag.
+struct Hold(Option<std::fs::File>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        HELD.set(false);
+        if let Some(file) = self.0.take() {
+            locks::release(file);
+        }
+    }
 }
 
 /// `BusyError`: the lock stayed held by another process for the whole wait.
@@ -60,6 +73,7 @@ pub enum LockError {
 /// error is "the lock file cannot be opened" (`_UnusableError`); the inner one a failure to lock, after the
 /// handle was closed.
 fn take(folder: &Path, wait: Duration) -> Result<io::Result<Option<std::fs::File>>, io::Error> {
+    files::private_dir(folder)?;
     let file = locks::open_lock(&folder.join(LOCK_NAME), 0o600)?;
     let deadline = Instant::now() + wait;
     loop {
@@ -101,11 +115,10 @@ pub fn held<T>(
         Ok(Ok(None)) => return Err(LockError::Busy(BusyError { wait })),
         Ok(Ok(Some(file))) => file,
     };
+    // a guard, so a panic in `block` still releases the lock and clears the flag
+    let _hold = Hold(Some(file));
     HELD.set(true);
-    let result = block();
-    HELD.set(false);
-    locks::release(file);
-    Ok(result)
+    Ok(block())
 }
 
 /// `exits_busy` / `locked`: run a command (its exit code) under the lock; a busy lock prints the message and
@@ -209,8 +222,35 @@ mod tests {
     #[test]
     fn test_with_no_usable_state_folder_the_block_runs_unlocked() {
         let dir = tempfile::tempdir().unwrap();
-        let ran = held(&dir.path().join("missing"), None, || 1).unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        let ran = held(&file.join("state"), None, || 1).unwrap();
         assert_eq!(ran, 1);
+    }
+
+    #[test]
+    fn test_a_missing_state_folder_is_made_private_and_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let seen = held(&state, None, || locks::is_held(&state.join(LOCK_NAME))).unwrap();
+        assert!(seen, "the lock file was made and held");
+    }
+
+    #[test]
+    fn test_a_panic_in_the_block_releases_the_lock_and_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_path_buf();
+        let crashed = std::panic::catch_unwind(|| held(&folder, None, || panic!("boom")));
+        assert!(crashed.is_err());
+        assert!(!HELD.get());
+        assert!(!locks::is_held(&dir.path().join(LOCK_NAME)));
+        // a second call on this thread takes the lock for real, not as a re-entry
+        assert!(
+            held(dir.path(), None, || locks::is_held(
+                &dir.path().join(LOCK_NAME)
+            ))
+            .unwrap()
+        );
     }
 
     #[test]

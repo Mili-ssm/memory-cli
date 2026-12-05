@@ -13,7 +13,7 @@
 // A `HashMap` with the default hasher is what callers hold; a generic hasher would only add noise.
 #![allow(clippy::implicit_hasher)]
 
-use super::{WINDOWS, processes};
+use super::{WINDOWS, processes, safe_io};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -249,7 +249,8 @@ pub fn refuse_unsafe_script_for(windows: bool, cmd: &[String]) -> io::Result<()>
 /// `sys.executable`); return the path to run.
 ///
 /// The code sits in `name.py`. Unix gets a `/bin/sh` file `name` that execs the interpreter (a `#!` line would
-/// break on an interpreter path with a space); Windows gets `name.cmd`, which runs it from `%~dp0`.
+/// break on an interpreter path with a space); Windows gets `name.cmd`, which runs it from `%~dp0`. Both are
+/// written through `safe_io::replace_file`, so a planted link at either name is replaced, never written through.
 ///
 /// # Errors
 /// Any write error.
@@ -271,27 +272,18 @@ pub fn write_launcher_for(
     interpreter: &Path,
     source: &str,
 ) -> io::Result<PathBuf> {
-    std::fs::write(folder.join(format!("{name}.py")), source)?;
+    safe_io::replace_file(&folder.join(format!("{name}.py")), source.as_bytes(), None)?;
     let interpreter = interpreter.display();
     if windows {
         let launcher = folder.join(format!("{name}.cmd"));
         // `cmd.exe` wants CRLF line ends
-        std::fs::write(
-            &launcher,
-            format!("@\"{interpreter}\" \"%~dp0{name}.py\" %*\r\n"),
-        )?;
+        let text = format!("@\"{interpreter}\" \"%~dp0{name}.py\" %*\r\n");
+        safe_io::replace_file(&launcher, text.as_bytes(), None)?;
         return Ok(launcher);
     }
     let launcher = folder.join(name);
-    std::fs::write(
-        &launcher,
-        format!("#!/bin/sh\nexec \"{interpreter}\" \"$0.py\" \"$@\"\n"),
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))?;
-    }
+    let text = format!("#!/bin/sh\nexec \"{interpreter}\" \"$0.py\" \"$@\"\n");
+    safe_io::replace_file(&launcher, text.as_bytes(), Some(0o755))?;
     Ok(launcher)
 }
 

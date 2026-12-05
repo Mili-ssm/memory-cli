@@ -40,19 +40,44 @@ pub fn umask() -> u32 {
 fn umask_for(windows: bool) -> u32 {
     #[cfg(unix)]
     if !windows {
-        use rustix::fs::Mode;
-        // Reading the mask means setting it to 0 and back: two threads doing so at once would leave 0 behind.
-        static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _reading = READING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mask = rustix::process::umask(Mode::empty());
-        rustix::process::umask(mask);
-        #[allow(clippy::cast_lossless)] // `u16` on macOS, `u32` elsewhere
-        return mask.bits() as u32;
+        return unix_umask();
     }
     let _ = windows;
     WINDOWS_UMASK
+}
+
+/// Reading the mask by setting it to 0 and back would let a file another thread creates in between get mode
+/// 0666 (and two readers at once could leave 0 behind). So: Linux reads `Umask:` from `/proc/self/status`
+/// (4.7+) without touching it; elsewhere, or when that is unreadable, the mask is read once and cached. The
+/// engine never changes its own mask, so the cached value stays right.
+#[cfg(unix)]
+fn unix_umask() -> u32 {
+    static CACHED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    #[cfg(target_os = "linux")]
+    if let Some(mask) = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .as_deref()
+        .and_then(umask_from_status)
+    {
+        return mask;
+    }
+    *CACHED.get_or_init(|| {
+        use rustix::fs::Mode;
+        let mask = rustix::process::umask(Mode::empty());
+        rustix::process::umask(mask);
+        #[allow(clippy::cast_lossless)] // `u16` on macOS, `u32` elsewhere
+        let bits = mask.bits() as u32;
+        bits
+    })
+}
+
+/// The `Umask:` line of `/proc/<pid>/status` (octal).
+#[cfg(unix)]
+fn umask_from_status(status: &str) -> Option<u32> {
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Umask:"))?;
+    u32::from_str_radix(line.trim(), 8).ok()
 }
 
 /// `modes.has_mode`: the permission bits of `path` equal `mode`; always true on Windows.
@@ -116,10 +141,24 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_umask_reads_the_mask_and_leaves_it_unchanged() {
-        // The mask is process-wide: the other tests that read it (`safe_io`) only compare it with itself.
         let first = umask();
         assert_eq!(umask(), first);
         assert_eq!(first & !0o777, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_umask_is_read_from_the_status_file_without_touching_it() {
+        assert_eq!(
+            umask_from_status("Name:\tx\nUmask:\t0027\nState:\tR\n"),
+            Some(0o027)
+        );
+        assert_eq!(umask_from_status("Name:\tx\n"), None);
+        // the live value agrees with the kernel's own account of it
+        let status = std::fs::read_to_string("/proc/self/status");
+        if let Some(mask) = status.ok().as_deref().and_then(umask_from_status) {
+            assert_eq!(umask(), mask);
+        }
     }
 
     #[test]

@@ -4,8 +4,13 @@
 //!
 //! One API for every lock of the engine: a lock is an open `File`, taken without blocking and held until
 //! `release`. A lock held by another handle, in this process or another, is an error of kind `WouldBlock`, as
-//! `flock(LOCK_NB)` gives. The OS frees a lock when its holder process dies. std locks one byte at offset 0 on
-//! Windows with `LOCKFILE_FAIL_IMMEDIATELY`, and unlocks explicitly before closing (amendment A8).
+//! `flock(LOCK_NB)` gives. The OS frees a lock when its holder process dies. std unlocks explicitly before closing
+//! (amendment A8).
+//!
+//! Python interop (the two engines share one lock file during the port): both sides use `flock` on Unix, so they
+//! exclude each other; on Windows both use `LockFileEx` with `LOCKFILE_FAIL_IMMEDIATELY`, Python on the byte at
+//! offset 0 and std on the whole file (a range from offset 0 that includes that byte), so the ranges overlap.
+//! The `test_*_holds_a_python_lock_*` tests run both directions against `memory_cli`'s own `locks` module.
 
 use super::files::{self, OpenFlags};
 use std::fs::{File, OpenOptions, TryLockError};
@@ -185,5 +190,100 @@ mod tests {
         let refused = open_lock(&path, 0o600).unwrap_err();
         assert!(files::is_link_refusal(&refused));
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+    }
+
+    // Interop with the Python engine (`memory_cli.core.platform.locks`): the two share one lock file during the
+    // port, so a lock held by one side must stop the other. Needs a Python 3.12+ and runs `memory_cli` from the
+    // repository; without Python the tests skip, except under CI (`CI` set), where that is a failure.
+
+    fn python() -> Option<String> {
+        let found = std::env::var("MEM_TEST_PYTHON").ok().or_else(|| {
+            ["python3", "python"]
+                .iter()
+                .find_map(|name| super::super::executables::resolve(name, None, false))
+        });
+        let usable = found.filter(|python| {
+            Command::new(python)
+                .args(["-c", "import sys; sys.exit(sys.version_info < (3, 12))"])
+                .status()
+                .is_ok_and(|status| status.success())
+        });
+        assert!(
+            usable.is_some() || std::env::var_os("CI").is_none(),
+            "CI must provide Python 3.12+ for the lock interop tests"
+        );
+        usable
+    }
+
+    fn python_command(python: &str, code: &str, path: &Path) -> Command {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut command = Command::new(python);
+        command
+            .args(["-c", code])
+            .arg(path)
+            .env("PYTHONPATH", root)
+            .current_dir(path.parent().unwrap());
+        command
+    }
+
+    const PY_HOLD: &str = "import sys\n\
+        from memory_cli.core.platform import locks\n\
+        fd = locks.open_lock(sys.argv[1])\n\
+        locks.try_lock(fd)\n\
+        print('held', flush=True)\n\
+        sys.stdin.readline()\n";
+
+    const PY_TRY: &str = "import sys\n\
+        from memory_cli.core.platform import locks\n\
+        fd = locks.open_lock(sys.argv[1])\n\
+        try:\n\
+        \tlocks.try_lock(fd)\n\
+        \tprint('got')\n\
+        except BlockingIOError:\n\
+        \tprint('busy')\n";
+
+    fn python_tries(python: &str, path: &Path) -> String {
+        let out = python_command(python, PY_TRY, path).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn test_a_rust_lock_stops_a_python_process_and_is_free_after_release() {
+        let Some(python) = python() else { return };
+        let (_dir, path) = path();
+        let file = held(&path);
+        assert_eq!(python_tries(&python, &path), "busy");
+        release(file);
+        assert_eq!(python_tries(&python, &path), "got");
+    }
+
+    #[test]
+    fn test_a_python_lock_stops_a_rust_process_and_is_free_after_it_exits() {
+        use std::io::{BufRead, BufReader};
+        let Some(python) = python() else { return };
+        let (_dir, path) = path();
+        let mut child = python_command(&python, PY_HOLD, &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.any(|line| line.unwrap().trim() == "held"));
+        let ours = open_lock(&path, 0o600).unwrap();
+        assert!(would_block(try_lock(&ours, false)), "Python holds it");
+        assert!(is_held(&path));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while try_lock(&ours, false).is_err() {
+            assert!(Instant::now() < deadline, "the Python lock was never freed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        release(ours);
     }
 }

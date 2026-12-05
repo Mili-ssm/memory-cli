@@ -99,6 +99,11 @@ pub fn kill_group_with(
 /// `kill_tree`: kill `process` and its descendants; a tree that is already gone is not an error. On Unix a
 /// `PermissionDenied` is ignored too unless `ignore_permission` is false; Windows ignores every error.
 ///
+/// Call it before reaping the child (`wait`): `killpg` targets the group id `process.id()`, which no other group
+/// can take while a member lives, and a group that is gone answers `ESRCH`, ignored. Only a pid recycled into a
+/// new group after the whole tree died and the child was reaped could be hit: Python's `Popen` has the same
+/// window, and `Child` offers no way to know it was reaped.
+///
 /// # Errors
 /// Only on Unix, as described.
 pub fn kill_tree(process: &mut Child, ignore_permission: bool) -> io::Result<()> {

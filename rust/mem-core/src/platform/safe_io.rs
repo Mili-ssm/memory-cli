@@ -6,6 +6,9 @@
 //! symlink at the target itself, never what it points to; `tempfile` creates it with `O_EXCL`) and logs are
 //! appended without following one. A replaced file is fsynced before the move, and on Unix its folder after.
 //!
+//! Known limit, same as Python: the no-follow opens guard only the last component (see `files`); a caller that
+//! must refuse a symlinked parent folder calls `refuse_symlink_chain` first.
+//!
 //! Python's `closes the fd when fdopen fails` cases have no Rust counterpart: a `File` closes on drop.
 
 use super::files::{self, OpenFlags};
@@ -157,8 +160,10 @@ pub fn replace_file(path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<(
     drop(file);
     files::replace(&temp, path)?;
     let _ = temp.keep(); // moved: nothing left to remove
+    // Python does not fsync at all; this makes the rename itself durable. Its error is ignored on purpose: the
+    // replace already happened and is atomic, and some filesystems refuse to sync a folder.
     #[cfg(unix)]
-    let _ = File::open(folder).and_then(|dir| dir.sync_all()); // make the rename itself durable
+    let _ = File::open(folder).and_then(|dir| dir.sync_all());
     Ok(())
 }
 

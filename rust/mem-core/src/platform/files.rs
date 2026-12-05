@@ -7,6 +7,11 @@
 //! `OneDrive` placeholders stay readable, ADR 0059 amendment A6), with no gap between check and open. `O_TRUNC`
 //! waits until that check passed, as in Python.
 //!
+//! Known limit, same as Python: `O_NOFOLLOW` (and the Windows check) guard only the last path component. A
+//! symlinked parent folder is followed by the open; callers that must refuse one call
+//! `safe_io::refuse_symlink_chain(root, path)` first, as `core/safe_io.py` callers do. Python has no `openat`
+//! scheme either, so there is none here.
+//!
 //! A refused link is an `io::Error` for which `is_link_refusal` is true (`ELOOP` on Unix, as `O_NOFOLLOW` gives),
 //! so callers map one error on both systems.
 //!
@@ -194,6 +199,43 @@ pub fn open_read(path: &Path, follow_symlinks: bool) -> io::Result<File> {
 /// The open error.
 pub fn open_nofollow(path: &Path, flags: OpenFlags) -> io::Result<File> {
     open(path, flags, false, false)
+}
+
+/// `jobs.private_dir`: create `path` with every missing parent at mode 0700 (the umask would give 0755). Like
+/// Python's it checks neither owner nor mode of a folder that already exists: the state folder is private by the
+/// ACL of the user profile (Windows) or by the 0700 it is created with.
+///
+/// # Errors
+/// The first `mkdir` or `chmod` error.
+pub fn private_dir(path: &Path) -> io::Result<()> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    while !current.exists() {
+        missing.push(current);
+        match current.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => current = parent,
+            _ => break,
+        }
+    }
+    for folder in missing.into_iter().rev() {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
 }
 
 /// `files.relpath`: `os.path.relpath(path, start)`, lexical like Python's; the absolute path of `path` when they
@@ -439,6 +481,30 @@ mod tests {
             .is_err()
         );
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn test_private_dir_creates_every_missing_parent_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("a").join("b").join("c");
+        private_dir(&deep).unwrap();
+        private_dir(&deep).unwrap(); // existing: nothing to do
+        assert!(deep.is_dir());
+        #[cfg(unix)]
+        for folder in [
+            deep.as_path(),
+            deep.parent().unwrap(),
+            deep.parent().unwrap().parent().unwrap(),
+        ] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                folder.metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        let file = dir.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(private_dir(&file.join("sub")).is_err());
     }
 
     #[test]
