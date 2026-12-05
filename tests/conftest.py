@@ -11,6 +11,7 @@ from support.paths import ENGINE, FIXTURE, PACKAGE
 # the package and plugin folders from its own `__file__`.
 sys.path.insert(0, str(ENGINE))
 
+from memory_cli.memories import parents
 from support import clock
 from support.isolation import drop_inherited_env
 
@@ -140,6 +141,13 @@ def lf_fixture_files(monkeypatch):
 
     monkeypatch.setattr(Path, "write_text", write_lf)
     monkeypatch.setattr(Path, "read_text", read_utf8)
+
+
+@pytest.fixture(autouse=True)
+def roomy_parent_budget(monkeypatch):
+    """The 0.25 s budget for loading all parents (a session-start limit) drops a parent whole on a loaded runner, and
+    a test that reads parents then sees the global record instead. Tests that are about the budget set their own."""
+    monkeypatch.setattr(parents, "PARENT_BUDGET_SECONDS", 30.0)
 
 
 @pytest.fixture(autouse=True)
