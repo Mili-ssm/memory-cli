@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Rust port, step 1: the wheel is built with maturin and ships a native `mem` binary. It answers `mem --version` itself and runs every other command through the Python engine of the same installation, so behavior is unchanged. The Python entry point is also installed as `mem-py`. The wheel is now platform-specific (one per OS and architecture), and building from source needs Rust 1.99.
+
 ### Added
 
 - `MEM_TODAY=YYYY-MM-DD` with `MEM_TEST_CLOCK=1` sets the day the engine reads as today; for tests only, nothing changes without both.

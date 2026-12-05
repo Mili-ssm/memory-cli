@@ -44,6 +44,10 @@ def _install_safety_net(config: pytest.Config) -> None:
     root = tempfile.mkdtemp(prefix="mem-tests-home-")
     before = {name: os.environ.get(name) for name in (*_NET_SET, *_NET_DROP)}
     config.stash[_NET_KEY] = (root, before)
+    real_home = before["USERPROFILE" if os.name == "nt" else "HOME"]
+    if real_home:  # rustup and cargo look in the home folder: the wheel build (maturin) needs the real toolchain
+        os.environ.setdefault("RUSTUP_HOME", os.path.join(real_home, ".rustup"))
+        os.environ.setdefault("CARGO_HOME", os.path.join(real_home, ".cargo"))
     os.environ["HOME"] = root
     os.environ["USERPROFILE"] = root  # what `Path.home()` reads on Windows
     os.environ["XDG_CONFIG_HOME"] = f"{root}/.config"

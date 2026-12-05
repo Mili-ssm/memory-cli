@@ -1,0 +1,18 @@
+name: Rust toolchain
+description: Installs the Rust version pinned as `rust-version` in rust/Cargo.toml (every build of this project compiles the `mem` binary, so every job that runs `uv sync` needs it).
+inputs:
+  components:
+    description: Extra rustup components, space separated
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust/Cargo.toml")
+        args=()
+        for component in $COMPONENTS; do args+=(--component "$component"); done
+        rustup toolchain install "$version" --profile minimal "${args[@]}"
+        rustup default "$version"

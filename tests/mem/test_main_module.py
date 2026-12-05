@@ -57,9 +57,11 @@ def test_an_unknown_bin_name_is_rejected():
 
 def test_every_console_script_entry_has_a_bin_name_and_vice_versa():
     names = set(re.findall(r'name == "([^"]+)"', MAIN.read_text(encoding="utf-8")))
-    pyproject = (PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8")
-    scripts = set(re.findall(r'^(mem-[a-z]+) = "memory_cli', pyproject, re.MULTILINE))
-    assert scripts, "no console scripts found in pyproject.toml"
+    # the wheel's scripts are files (maturin refuses `[project.scripts]` beside the `mem` binary); `mem-py` is the
+    # launcher, not an entry with a bin name
+    folder = PACKAGE.parent / "packaging" / "data" / "scripts"
+    scripts = {path.name for path in folder.glob("mem-*") if path.name != "mem-py"}
+    assert scripts, f"no console scripts found in {folder}"
     assert names == scripts
 
 

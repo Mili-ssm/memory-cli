@@ -1,0 +1,7 @@
+#!python
+import sys
+
+from memory_cli.entry.settle import main
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
 
 [project]
 name = "memory-cli"
@@ -31,24 +31,15 @@ classifiers = [
 [project.urls]
 Repository = "https://github.com/Mili-ssm/memory-cli"
 
-[project.scripts]
-mem = "memory_cli.launcher:main"
-mem-auto = "memory_cli.entry.auto:main"
-mem-capture = "memory_cli.entry.capture:main"
-mem-corroborate = "memory_cli.entry.corroborate:main"
-mem-integrate = "memory_cli.entry.integrate:main"
-mem-research = "memory_cli.entry.research:main"
-mem-settle = "memory_cli.entry.settle:main"
-mem-synthesize = "memory_cli.entry.synthesize:main"
-
 [dependency-groups]
 dev = ["pytest", "pytest-xdist", "ruff==0.17.6", "basedpyright==1.40.2",
        "distlib; sys_platform == 'win32'"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["memory_cli"]
-exclude = ["**/__pycache__"]
-
-[tool.hatch.build.targets.sdist]
-include = ["memory_cli", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
-exclude = ["**/__pycache__"]
+[tool.maturin]
+bindings = "bin"  # the `mem` binary lands in the environment's scripts folder
+manifest-path = "rust/mem/Cargo.toml"
+python-source = "."
+module-name = "memory_cli"
+include = [{ path = "tests/**/*", format = "sdist" }, { path = "CHANGELOG.md", format = "sdist" }]
+exclude = ["**/__pycache__/**", "**/*.pyc", "**/.pytest_cache/**"]
+data = "packaging/data"  # the Python console scripts: maturin refuses `[project.scripts]` beside a binary
