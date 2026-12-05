@@ -196,15 +196,14 @@ def test_failure_leaves_a_line_and_keeps_offset(world):
 
 def test_no_claude_binary_is_a_skip_with_no_retry(world, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
-    shims = world.tmp / "noclaude"  # git only: no claude on PATH
-    shims.mkdir()
-    real_git = Path(shutil.which("git") or "git")
-    (shims / f"git{real_git.suffix}").symlink_to(
-        real_git
-    )  # `git.exe` on Windows, where PATH lookup needs it
+    # PATH is git's own folder only: a symlinked git.exe fails on Windows when git's DLLs sit beside it (Git Bash puts
+    # mingw64\bin, which holds them, first on PATH), so the folder is used as it is, without a claude in it
+    git_dir = Path(shutil.which("git") or "git").parent
+    if shutil.which("claude", path=str(git_dir)):
+        pytest.skip("claude sits in git's folder")
     done = run_main(
         ["auto", "--trigger", "session-end"],
-        env_of(world, extra={"PATH": str(shims)}),
+        env_of(world, extra={"PATH": str(git_dir)}),
         hook(world),
     )
     assert done.returncode == 0
