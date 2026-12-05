@@ -99,7 +99,7 @@ fn detail(name: &str) -> Detail {
 }
 
 /// Runs `mem find` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub fn run(args: &[OsString]) -> Option<i32> {
+pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["find"])?;
     let env = Env::from_process();
     if cli::deferred_to_python(&env) || rest.iter().any(|a| a.to_str().is_none() || a == "--") {

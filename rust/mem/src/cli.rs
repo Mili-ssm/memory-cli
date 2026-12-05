@@ -5,11 +5,11 @@ use mem_core::config::Env;
 use std::ffi::OsString;
 
 /// The exit status of a reader that closed the pipe: 128 + SIGPIPE, as `common.broken_pipe_status`.
-pub const BROKEN_PIPE: i32 = 141;
+pub(crate) const BROKEN_PIPE: i32 = 141;
 
 /// `[--root ROOT | --root=ROOT] COMMAND REST...` split into the root and the rest, when COMMAND is one of `names`;
 /// `None` for any other shape (an abbreviation of `--root`, a root that looks like an option, another command).
-pub fn split_args<'a>(
+pub(crate) fn split_args<'a>(
     args: &'a [OsString],
     names: &[&str],
 ) -> Option<(Option<&'a str>, &'a [OsString])> {
@@ -31,7 +31,7 @@ pub fn split_args<'a>(
 }
 
 /// Whether `text` is a `YYYY-MM-DD` day that exists (year 1 to 9999), the only form `MEM_TODAY` is meant to take.
-pub fn is_day(text: &str) -> bool {
+pub(crate) fn is_day(text: &str) -> bool {
     let number = |part: &str| {
         part.bytes()
             .all(|b| b.is_ascii_digit())
@@ -60,7 +60,7 @@ pub fn is_day(text: &str) -> bool {
 
 /// Whether a sandboxed or protocol-pinned session, or a clock pin that is not a day, makes Python answer first: a
 /// read command prints no date, so a valid pin changes nothing, but `protocol.require` rejects a bad one in its words.
-pub fn deferred_to_python(env: &Env) -> bool {
+pub(crate) fn deferred_to_python(env: &Env) -> bool {
     let clock_pinned = env.get("MEM_TEST_CLOCK") == Some("1")
         && env
             .get("MEM_TODAY")

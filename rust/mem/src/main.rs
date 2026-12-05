@@ -4,6 +4,12 @@
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
 //! parity tests compare the two). Once a command is ported, `ported` handles it before the fallback is tried.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the binary is the one crate that talks to the terminal"
+)]
+
 mod cli;
 mod fallback;
 mod find;

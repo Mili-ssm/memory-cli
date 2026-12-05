@@ -44,7 +44,10 @@ pub fn try_lock(file: &File, shared: bool) -> io::Result<()> {
 }
 
 /// `locks.release`: unlock and close `file`; also the way to drop a handle that never got the lock.
-#[allow(clippy::needless_pass_by_value)] // consuming it is the point: the handle is closed
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "consuming it is the point: the handle is closed"
+)]
 pub fn release(file: File) {
     let _ = file.unlock(); // an unheld region only fails
 }
@@ -122,6 +125,10 @@ mod tests {
 
     /// The helper process is this test binary asked to run one test that holds the lock until stdin closes.
     #[test]
+    #[expect(
+        clippy::print_stdout,
+        reason = "tells the parent test the lock is held"
+    )]
     fn locks_helper_hold_until_stdin_closes() {
         let Some(path) = std::env::var_os("MEM_TEST_LOCK_HOLD") else {
             return; // a normal run: nothing to do

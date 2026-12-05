@@ -10,8 +10,10 @@
 //! project there, so a repository could plant `git.exe` or `claude.bat`). Functions with a `_for` twin take the
 //! system as `windows: bool`, which the Python tests fake with `monkeypatch`.
 
-// A `HashMap` with the default hasher is what callers hold; a generic hasher would only add noise.
-#![allow(clippy::implicit_hasher)]
+#![expect(
+    clippy::implicit_hasher,
+    reason = "a `HashMap` with the default hasher is what callers hold; a generic hasher would only add noise"
+)]
 
 use super::{WINDOWS, processes, safe_io};
 use std::collections::HashMap;

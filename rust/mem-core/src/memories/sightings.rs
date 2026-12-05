@@ -38,7 +38,7 @@ fn normal_session(text: &str) -> bool {
 
 /// Whether `entry` is a case, `<YYYY-MM-DD> session <id> <outcome>` (`sightings.case` is not None).
 #[must_use]
-pub fn is_case(entry: &str) -> bool {
+pub(super) fn is_case(entry: &str) -> bool {
     let (Some(date), Some(tail)) = (entry.get(..10), entry.get(11..)) else {
         return false;
     };
@@ -54,14 +54,14 @@ pub fn is_case(entry: &str) -> bool {
 
 /// Whether `entry` is a version, `<YYYY-MM-DD> <short form>` (`sightings._version` is not None).
 #[must_use]
-pub fn is_version(entry: &str) -> bool {
+pub(super) fn is_version(entry: &str) -> bool {
     let (day, text) = entry.split_once(' ').unwrap_or((entry, ""));
     day.chars().count() == SHORT_DATE_LEN && iso_date(day).is_ok() && valid_short(text)
 }
 
 /// The first ten characters, which order the versions.
 #[must_use]
-pub fn day_key(entry: &str) -> &str {
+pub(super) fn day_key(entry: &str) -> &str {
     entry
         .char_indices()
         .nth(SHORT_DATE_LEN)

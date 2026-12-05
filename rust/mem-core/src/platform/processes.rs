@@ -60,6 +60,10 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
+        #[expect(
+            unsafe_code,
+            reason = "`pre_exec` is unsafe: the closure runs between fork and exec"
+        )]
         // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent.
         unsafe {
             command.pre_exec(|| {
@@ -127,7 +131,13 @@ pub fn kill_tree(process: &mut Child, ignore_permission: bool) -> io::Result<()>
 }
 
 /// `taskkill /T /F /PID`, silent and bounded by `TASKKILL_TIMEOUT` (std has no timeout, so poll).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only the Windows spawn fallback kills by taskkill"
+    )
+)]
 fn run_taskkill(pid: u32) {
     let Ok(mut taskkill) = Command::new(executables::system_program("taskkill"))
         .args(["/T", "/F", "/PID", &pid.to_string()])

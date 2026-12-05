@@ -61,7 +61,10 @@ pub fn terms(tokens: &Tokens) -> Tokens {
 
 /// `_containment_of_terms`: the share of `terms` found among `other`; 0.0 under `MIN_TERMS` terms.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // counts of words, far below 2^52
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "counts of words, far below 2^52"
+)]
 pub fn containment(terms: &Tokens, other: &Tokens) -> f64 {
     if terms.len() < MIN_TERMS {
         return 0.0;
