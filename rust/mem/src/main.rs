@@ -6,11 +6,12 @@
 
 mod fallback;
 mod load_records;
+mod match_entries;
 mod yaml_dump;
 mod yaml_load;
 
 /// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entries are the
-/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories` and `__load-notes`: no user-facing command is ported yet.
+/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by` and `__due-counts`: no user-facing command is ported yet.
 fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
     match args.split_first() {
         Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
@@ -20,6 +21,12 @@ fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
         }
         Some((command, rest)) if command == load_records::NOTES => {
             Some(load_records::run_notes(rest))
+        }
+        Some((command, rest)) if command == match_entries::PAIRS_BY => {
+            Some(match_entries::run_pairs_by(rest))
+        }
+        Some((command, rest)) if command == match_entries::DUE_COUNTS => {
+            Some(match_entries::run_due_counts(rest))
         }
         _ => None,
     }

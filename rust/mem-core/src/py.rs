@@ -355,6 +355,13 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
+/// Days since 1970-01-01 of an ISO date `YYYY-MM-DD` that `iso_date` produced.
+#[must_use]
+pub fn epoch_days(date: &str) -> Option<i64> {
+    let part = |range: std::ops::Range<usize>| date.get(range).and_then(digits);
+    Some(days_from_civil(part(0..4)?, part(5..7)?, part(8..10)?))
+}
+
 /// Monday = 0, as `date.weekday()`.
 fn weekday(year: i64, month: i64, day: i64) -> i64 {
     (days_from_civil(year, month, day) + 3).rem_euclid(7)

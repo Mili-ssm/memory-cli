@@ -15,10 +15,12 @@ fn stem(name: &str) -> &str {
 }
 
 fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
-    match files::read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
+    let mut memory = match files::read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
         Ok(text) => parse_text(scope, handle, &text),
         Err(failure) => Memory::failed(scope, handle, &failure),
-    }
+    };
+    memory.path = Some(path.to_path_buf());
+    memory
 }
 
 /// The memories of `folder`, in file-stem order; none when it is missing, and for a project scope when the folder

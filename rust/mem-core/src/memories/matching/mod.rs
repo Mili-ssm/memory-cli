@@ -1,0 +1,8 @@
+//! Matching memories by shared terms: tokens and terms, and the pairs that may duplicate or refute each other
+//! (`memory_cli/memories/matching.py`).
+
+mod pairs;
+mod tokens;
+
+pub use pairs::{Budget, Pair, PairSearch, STRONG, pairs, pairs_by, refuted_pairs};
+pub use tokens::{MIN_TERMS, Tokens, containment, terms, token_set, tokenize};

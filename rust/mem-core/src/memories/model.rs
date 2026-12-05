@@ -3,6 +3,7 @@
 
 use crate::py::{PyError, line_count, strip};
 use serde::Serialize;
+use std::path::PathBuf;
 
 const SHORT_LIMIT: usize = 120;
 const TRIAGE_REASON_LIMIT: usize = 200;
@@ -87,9 +88,20 @@ pub struct Memory {
     pub moved_to: Option<String>,
     pub moved_from: Option<String>,
     pub moved_on: Option<String>,
+    /// The file the record was read from; not part of the record the tests compare.
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
 }
 
 impl Memory {
+    /// `is_live`: readable, active and not past its end date (`today` is an ISO date, which orders as text).
+    #[must_use]
+    pub fn is_live(&self, today: &str) -> bool {
+        self.error.is_none()
+            && self.status == "active"
+            && self.valid_until.as_deref().is_none_or(|end| end >= today)
+    }
+
     /// The record of a file that is not a memory: the base record with `error` set (`Memory.error` text).
     #[must_use]
     pub fn failed(scope: Scope, handle: &str, failure: &PyError) -> Self {
@@ -140,6 +152,7 @@ impl Memory {
             moved_to: None,
             moved_from: None,
             moved_on: None,
+            path: None,
         }
     }
 }

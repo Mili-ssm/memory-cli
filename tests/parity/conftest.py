@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from memory_cli.core import frontmatter
@@ -35,3 +37,22 @@ def corpus_heads(tmp_path_factory) -> list[tuple[str, str]]:
         if parts is not None:
             heads.append((path.relative_to(root).as_posix(), parts.head))
     return heads
+
+
+@pytest.fixture(scope="module")
+def run_rust(mem_binary):
+    def run(*args: object) -> Any:
+        environment = {
+            k: v for k, v in os.environ.items() if not k.startswith("MEM_")
+        }  # TZ may change per test
+        done = subprocess.run(
+            [str(mem_binary), *map(str, args)],
+            capture_output=True,
+            env=environment,
+            check=False,
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stderr.decode()
+        return json.loads(done.stdout)
+
+    return run

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from memory_cli.core.yaml_load import safe_load
 from parity import yaml_canon
@@ -193,6 +193,9 @@ def test_generated_records_are_written_within_the_contract(rust_dump, value, sty
 
 
 @PROPERTY
+@example(
+    value={"a": 70368744177664.62}, style="A"
+)  # an exact tie: Python's repr rounds to even, Rust's shortest up
 @given(value=FLOAT_RECORDS, style=st.sampled_from(sorted(STYLES)))
 def test_floats_are_written_exactly_as_pyyaml_does(rust_dump, value, style):
     ours, theirs = check_contract(rust_dump, value, style)

@@ -3,8 +3,10 @@
 //! a value: field validation belongs to `mem check` and the writers, not to reading.
 
 mod discover;
+mod due;
 
 pub use discover::{discover_notes, to_json};
+pub use due::due_counts;
 
 use crate::yaml::Value;
 
