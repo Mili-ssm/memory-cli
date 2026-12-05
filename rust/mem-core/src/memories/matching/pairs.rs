@@ -126,6 +126,8 @@ fn needed(size: usize, floor: f64) -> usize {
 /// cannot. A claim of `n` terms needs `c` of them in the other claim, so one of its `n - c + 1` rarest terms must
 /// be in it (prefix filter).
 fn candidates(tokens: &[Tokens], claim_terms: &[Tokens], floor: f64) -> HashSet<(usize, usize)> {
+    // No pair scores above 1: a larger floor keeps nothing, and the clamp keeps `needed` within the claim's size.
+    let floor = floor.min(1.0);
     let mut postings: HashMap<&str, Vec<usize>> = HashMap::new();
     for (j, claim_tokens) in tokens.iter().enumerate() {
         for token in claim_tokens {
@@ -222,7 +224,11 @@ fn may_refute(live: &Memory, dead: &Memory) -> bool {
     if distinct(live, dead) {
         return false;
     }
-    let since = dead.refuted.as_ref().or(dead.created.as_ref());
+    // `dead.refuted or dead.created`: an empty date is as good as none.
+    let since = [dead.refuted.as_ref(), dead.created.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|date| !date.is_empty());
     live.created
         .as_ref()
         .is_some_and(|created| since.is_none_or(|since| created > since))
@@ -289,7 +295,37 @@ fn claim_sets(claim: &str) -> (Tokens, Tokens) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Budget, needed};
+    use super::{Budget, may_refute, needed};
+    use crate::memories::{Memory, Scope};
+
+    fn dated(handle: &str, created: Option<&str>, refuted: Option<&str>) -> Memory {
+        let mut memory = Memory::base(Scope::Project, handle);
+        memory.created = created.map(String::from);
+        memory.refuted = refuted.map(String::from);
+        memory
+    }
+
+    #[test]
+    fn an_empty_refuted_date_falls_back_to_created() {
+        let live = dated("live", Some("2026-02-01"), None);
+        let dead = dated("dead", Some("2026-03-01"), Some(""));
+        assert!(!may_refute(&live, &dead)); // since = created, and live is older
+        let dead = dated("dead", Some("2026-01-01"), Some(""));
+        assert!(may_refute(&live, &dead));
+        let dead = dated("dead", Some(""), Some(""));
+        assert!(may_refute(&live, &dead)); // no date at all: any live memory with a creation date
+    }
+
+    #[test]
+    fn a_floor_above_one_needs_no_more_than_the_claim_has() {
+        let tokens = vec![
+            ["alpha", "beta", "gamma"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
+        ];
+        assert!(super::candidates(&tokens, &tokens, 2.0).is_empty());
+    }
 
     #[test]
     fn needed_is_the_smallest_count_reaching_the_floor() {

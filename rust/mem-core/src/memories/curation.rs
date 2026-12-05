@@ -17,14 +17,14 @@ const STANDING_KINDS: [&str; 3] = ["constraint", "decision", "state"];
 const DATE_MIN: &str = "0001-01-01";
 const DATE_MAX: &str = "9999-12-31";
 
-/// The label of each kind of decision item, in the order the session-start line lists them.
-pub const LABELS: [(&str, &str); 7] = [
+/// The label of each kind of decision item, in the order the session-start line lists them. Python's "no short form"
+/// kind (`nofill`) is not ported, so it is not listed here.
+pub const LABELS: [(&str, &str); 6] = [
     ("refuted", "refuted again"),
     ("pair", "same or opposite"),
     ("state", "newer state"),
     ("seen", "seen often"),
     ("stale", "not confirmed in 90 days"),
-    ("nofill", "no short form"),
     ("moved", "moved, not reviewed"),
 ];
 
@@ -145,6 +145,11 @@ fn changed_since(live: &[&Memory], since: &str) -> Vec<String> {
     found.into_iter().map(|(_, h)| h.to_owned()).collect()
 }
 
+/// `not m.promote`: no `promote` mark, or an empty one.
+fn unpromoted(memory: &Memory) -> bool {
+    memory.promote.is_none_or(str::is_empty)
+}
+
 fn observed_often(memory: &Memory) -> bool {
     let digits = memory.observed.as_str();
     !digits.starts_with('-')
@@ -232,10 +237,41 @@ pub fn decisions<'a>(loaded: &'a [Memory], today: &str, options: Options<'_>) ->
         seen: live
             .iter()
             .copied()
-            .filter(|m| m.scope == "project" && observed_often(m) && m.promote.is_none())
+            .filter(|m| m.scope == "project" && observed_often(m) && unpromoted(m))
             .collect(),
         stale: stale(&live, today, &unconfirmed),
         moved: moved(&live, &unconfirmed),
         pairs_checked: budget.is_none_or(|budget| !budget.exhausted),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LABELS, unpromoted};
+    use crate::memories::{Memory, Scope};
+
+    #[test]
+    fn an_empty_promote_mark_counts_as_none() {
+        let mut memory = Memory::base(Scope::Project, "m");
+        assert!(unpromoted(&memory));
+        memory.promote = Some("");
+        assert!(unpromoted(&memory));
+        memory.promote = Some("no");
+        assert!(!unpromoted(&memory));
+    }
+
+    /// Without `tzdb-bundle-platform` jiff leaves a Windows system zone unknown, which reads as UTC.
+    #[cfg(windows)]
+    #[test]
+    fn the_system_zone_resolves_on_windows() {
+        assert_ne!(
+            jiff::tz::TimeZone::system().iana_name(),
+            Some("Etc/Unknown")
+        );
+    }
+
+    #[test]
+    fn the_unported_kind_is_not_listed() {
+        assert!(LABELS.iter().all(|(name, _)| *name != "nofill"));
     }
 }

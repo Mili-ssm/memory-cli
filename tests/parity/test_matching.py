@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 
+# The one gap between the engine and `mem-core`: the "no short form" kind needs the corroborate fill rules.
+NOT_PORTED_KIND = curate._DECISION_LABELS["nofill"]
 TODAY = matching_store.TODAY
 DAYS = [TODAY, TODAY + datetime.timedelta(days=1), TODAY + datetime.timedelta(days=-1)]
 SECONDS_PER_DAY = 86_400
@@ -162,10 +164,12 @@ def python_decisions(
     found = curate._decisions(memories, today, since=since, budget=spent)
     counts: dict[str, int] = {}
     for key, label in found.keys().items():
+        if label == NOT_PORTED_KIND:
+            continue
         if key not in known:
             counts[label] = counts.get(label, 0) + 1
     return {
-        "keys": found.keys(),
+        "keys": {key: label for key, label in found.keys().items() if label != NOT_PORTED_KIND},
         "counts": counts,
         "pairs_checked": found.pairs_checked,
         "budget": {"left": spent.left, "exhausted": spent.exhausted} if spent else None,
@@ -201,7 +205,7 @@ def test_every_kind_of_item_is_counted(folders):
         found = python_decisions(load(folders["edges"], scope), TODAY)
         assert found["pairs_checked"]
         labels |= set(found["counts"])
-    kinds = set(curate._DECISION_LABELS.values()) - {"no short form"}
+    kinds = set(curate._DECISION_LABELS.values()) - {NOT_PORTED_KIND}
     assert labels == kinds
 
 
