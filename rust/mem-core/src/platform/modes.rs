@@ -72,7 +72,7 @@ fn unix_umask() -> u32 {
 }
 
 /// The `Umask:` line of `/proc/<pid>/status` (octal).
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn umask_from_status(status: &str) -> Option<u32> {
     let line = status
         .lines()
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(first & !0o777, 0);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_umask_is_read_from_the_status_file_without_touching_it() {
         assert_eq!(

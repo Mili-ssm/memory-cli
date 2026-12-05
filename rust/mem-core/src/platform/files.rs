@@ -218,6 +218,7 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
         }
     }
     for folder in missing.into_iter().rev() {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -226,7 +227,7 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
         }
         match builder.create(folder) {
             Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
         #[cfg(unix)]
