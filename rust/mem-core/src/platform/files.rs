@@ -161,6 +161,11 @@ fn options(flags: OpenFlags, follow_symlinks: bool, nonblock: bool) -> OpenOptio
 }
 
 fn open(path: &Path, flags: OpenFlags, follow_symlinks: bool, nonblock: bool) -> io::Result<File> {
+    #[cfg(windows)]
+    if !follow_symlinks && is_link(path) {
+        // Python's `lstat` first: also catches a junction, which cannot be opened as a file at all
+        return Err(link_error(path));
+    }
     let file = options(flags, follow_symlinks, nonblock).open(path)?;
     #[cfg(windows)]
     {

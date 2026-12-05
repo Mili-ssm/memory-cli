@@ -48,6 +48,7 @@ fn umask_for(windows: bool) -> u32 {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mask = rustix::process::umask(Mode::empty());
         rustix::process::umask(mask);
+        #[allow(clippy::cast_lossless)] // `u16` on macOS, `u32` elsewhere
         return mask.bits() as u32;
     }
     let _ = windows;
