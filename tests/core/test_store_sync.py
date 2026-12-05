@@ -29,10 +29,13 @@ def isolated_git(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
     if os.name == "nt":
-        # a loaded Windows runner can take over 10 s for one `git init` or `commit`, and over the 25 s budget for a
-        # whole sync; the budget tests run on the fake `Clock`, which restores the real budget
+        # a loaded Windows runner can take over 10 s for one `git init` or `commit`, over the 8-15 s a fetch, push
+        # or merge-tree may take, and over the 25 s budget for a whole sync; the budget tests run on the fake
+        # `Clock`, which restores the real budget (and need these own timeouts above the 5-13 s they compute)
         monkeypatch.setattr(git_run, "TIMEOUT", 60)
         monkeypatch.setattr(history_sync, "SYNC_BUDGET", 120)
+        for step in ("PUSH_TIMEOUT", "FETCH_TIMEOUT", "MERGE_TIMEOUT"):
+            monkeypatch.setattr(history_sync, step, 4 * getattr(history_sync, step))
 
 
 @pytest.fixture
