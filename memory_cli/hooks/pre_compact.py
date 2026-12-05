@@ -23,5 +23,8 @@ def handle(hook: HookInput) -> int:
     options.apply_host_options(hook.host)
     if hook.host != "codex":
         sys.stdout.write(handoff.INSTRUCTION + "\n")
-    options.start_capture("pre-compact", hook.raw, find_claude(os.environ), options.runner_env())
+    if os.environ.get(options.AUTO_CAPTURE) == "true":  # find_claude only when a capture will start
+        options.start_capture(
+            "pre-compact", hook.raw, find_claude(os.environ), options.runner_env()
+        )
     return 0

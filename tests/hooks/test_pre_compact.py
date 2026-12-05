@@ -9,7 +9,7 @@ import time
 
 import pytest
 from memory_cli.core.platform import processes
-from memory_cli.hooks import dispatch
+from memory_cli.hooks import dispatch, pre_compact
 from memory_cli.session import handoff
 
 OPTIONS = (
@@ -123,6 +123,16 @@ def test_capture_without_claude_has_no_claude_argument(run, started, monkeypatch
     ((cmd, kwargs, _),) = started
     assert cmd[-1] == "pre-compact" and not kwargs["env"]["MEM_RUNNER_OPTION"]
     assert handed_over(started[0]) == [b"\n"]
+
+
+def test_claude_is_looked_up_only_when_capture_is_on(run, started, monkeypatch):
+    lookups = []
+    monkeypatch.setattr(pre_compact, "find_claude", lambda env: lookups.append(env) or "")
+    run()
+    assert lookups == []
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE", "true")
+    run()
+    assert len(lookups) == 1
 
 
 @pytest.mark.parametrize("value", ["1", "false", "TRUE", ""])

@@ -333,15 +333,34 @@ def test_the_bare_name_guard_sees_the_args_keyword():
     assert _launches_by_bare_name(ast.parse('subprocess.run(args=["git"])'))
 
 
+PROBES = {("sys", "platform"), ("os", "name")}
+
+
 def _platform_probes(tree: ast.AST) -> list[str]:
-    """`sys.platform` and `os.name` in any use (comparison, `startswith`, a constant built from them)."""
-    return [
+    """`sys.platform` and `os.name` in any use (comparison, `startswith`, a constant built from them), also through
+    `import sys as s` and `from sys import platform`."""
+    nodes = list(ast.walk(tree))
+    modules = {"sys": "sys", "os": "os"}  # local name -> module
+    found = []
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            modules.update({
+                a.asname: a.name for a in node.names if a.asname and a.name in {"sys", "os"}
+            })
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            found += [
+                f"line {node.lineno}: from {node.module} import {a.name}"
+                for a in node.names
+                if (node.module, a.name) in PROBES
+            ]
+    found += [
         f"line {node.lineno}: {node.value.id}.{node.attr}"
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
-        and (node.value.id, node.attr) in {("sys", "platform"), ("os", "name")}
+        and (modules.get(node.value.id), node.attr) in PROBES
     ]
+    return found
 
 
 def test_no_engine_module_outside_the_seam_asks_which_system_it_runs_on():
@@ -361,6 +380,10 @@ def test_no_engine_module_outside_the_seam_asks_which_system_it_runs_on():
         'os.name == "nt"',
         'sys.platform.startswith("win")',
         'IS_WIN = sys.platform == "win32"',
+        "from sys import platform",
+        "from os import name",
+        "import sys as s\nx = s.platform",
+        "import os as o\nx = o.name",
     ],
 )
 def test_the_platform_probe_guard_bites_on_a_violation(source: str):

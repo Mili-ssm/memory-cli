@@ -84,12 +84,7 @@ def start_sweep(raw: str) -> None:
     command = ["sweep"]
     if claude := find_claude(os.environ):
         command += ["--claude", claude]
-    detached.start(
-        "mem-capture",
-        command,
-        raw,
-        {**os.environ, "MEM_RUNNER_OPTION": os.environ.get(options.RUNNER, "")},
-    )
+    detached.start("mem-capture", command, raw, options.runner_env())
 
 
 def _index(hook: HookInput, result: list[str]) -> None:
