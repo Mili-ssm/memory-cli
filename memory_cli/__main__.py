@@ -6,10 +6,7 @@ The `plugin/bin/` launchers and the children the engine starts for itself
 
 import sys
 
-from memory_cli.core import today
-
 if __name__ == "__main__":
-    today.pin_from_env()
     # One static import per name, so the import graph sees each edge; the other entries stay unloaded.
     name = sys.argv[2] if sys.argv[1:2] == ["--bin"] and sys.argv[2:3] else ""
     if name == "mem-auto":

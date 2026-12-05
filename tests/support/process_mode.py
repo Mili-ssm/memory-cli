@@ -16,6 +16,7 @@ from support import clock
 VARIABLE = "MEM_IMPL"
 MODE = "python-process"
 MARKER = "inprocess_only"
+TIMEOUT = 300
 
 
 _ENABLED = (
@@ -47,22 +48,25 @@ def run(
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=TIMEOUT,  # a hung engine fails the test (`TimeoutExpired`) instead of stalling the run
         check=False,
     )
 
 
 def _stdin() -> str:
+    """What the test put on `sys.stdin` (a patched stream); never the terminal (`pytest -s`) or pytest's capture."""
     try:
+        if sys.stdin.isatty():
+            return ""
         return sys.stdin.read()
     except (OSError, ValueError):  # pytest's captured stdin refuses to be read
         return ""
 
 
 def _is_argparse_exit(argv: list[str], done: subprocess.CompletedProcess[str]) -> bool:
-    """argparse ends the process with `SystemExit` where `main` would return: a usage error (2, after the `usage:`
-    line) and `--help` or `--version` (0). A process shows the same exit code, so this is read from the output."""
+    """argparse ends the process with `SystemExit` where `main` would return: a usage error (2, with a `usage:` line) and `--help` or `--version` (0). A process shows the same exit code, so this is read from the output."""
     if done.returncode == 2:
-        return done.stderr.startswith("usage:")
+        return any(line.startswith("usage:") for line in done.stderr.splitlines())
     return done.returncode == 0 and any(a in {"-h", "--help", "--version"} for a in argv)
 
 

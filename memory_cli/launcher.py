@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import sys
 
-from memory_cli.core import protocol, today
+from memory_cli.core import protocol
 
 
 def main(argv: list[str] | None = None) -> int:
-    today.pin_from_env()
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["hook"]:
         from memory_cli.hooks import dispatch  # ruff: ignore[import-outside-top-level]

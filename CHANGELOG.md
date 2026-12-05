@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `MEM_TODAY=YYYY-MM-DD` sets the day the engine reads as today; for tests only, nothing changes when it is unset.
+- `MEM_TODAY=YYYY-MM-DD` with `MEM_TEST_CLOCK=1` sets the day the engine reads as today; for tests only, nothing changes without both.
 
 ## [0.9.1] - 2026-12-05
 

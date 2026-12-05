@@ -52,5 +52,5 @@ def set_zone(value: str | None) -> None:
 
 
 def child_env(env: dict[str, str]) -> dict[str, str]:
-    """`env` with `MEM_TODAY` set to the pinned day, for an engine started as a process."""
-    return {**env, "MEM_TODAY": _day.isoformat()}
+    """`env` with `MEM_TODAY` set to the pinned day (and `MEM_TEST_CLOCK=1`, which gates it), for an engine started as a process."""
+    return {**env, "MEM_TODAY": _day.isoformat(), "MEM_TEST_CLOCK": "1"}
