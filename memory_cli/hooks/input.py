@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from memory_cli.core.platform.files import is_remote_or_device_path
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -71,7 +73,7 @@ def parse_payload(raw: str) -> dict[str, Any] | None:
 def project_folder(payload: dict[str, Any] | None) -> Path:
     """The payload's `cwd` when it is an existing folder, else the current folder; the process never changes folder."""
     cwd = payload.get("cwd") if payload else None
-    if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
+    if isinstance(cwd, str) and cwd and not is_remote_or_device_path(cwd) and Path(cwd).is_dir():
         return Path(cwd)
     return Path.cwd()
 

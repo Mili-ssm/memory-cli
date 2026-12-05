@@ -27,12 +27,22 @@ if TYPE_CHECKING:
 
 _WINDOWS = sys.platform == "win32"
 _RETRIES = 5
+_CREATE_TRIES = (
+    3  # `lstat` then `O_EXCL` create, repeated while another process keeps creating the file
+)
 _RETRY_DELAY = 0.05  # seconds between two tries of `replace` on Windows
 
 
 def is_link(path: Path) -> bool:
     """`path` is a symlink, or on Windows a junction."""
     return path.is_symlink() or (_WINDOWS and path.is_junction())
+
+
+def is_remote_or_device_path(value: str) -> bool:
+    r"""On Windows, `value` is a UNC path (`\\server\share`) or a device path (`\\?\` or `\\.\` prefix):
+    using one from hook input would reach the network (and leak credentials) or a raw device. False on POSIX,
+    where a leading `//` is local."""
+    return _WINDOWS and value.startswith(("\\\\", "//"))
 
 
 def _link_error(path: Path | str) -> OSError:
@@ -59,15 +69,38 @@ def _lstat_refusing_links(path: Path) -> os.stat_result | None:
     return before
 
 
-def _open_windows(path: Path, flags: int, mode: int, *, follow_symlinks: bool) -> int:
-    before = None if follow_symlinks else _lstat_refusing_links(path)
+def _open_existing(
+    path: Path, before: os.stat_result, flags: int, mode: int, *, truncate: bool
+) -> int:
     fd = os.open(path, flags, mode)
-    if before is not None:
-        opened = os.fstat(fd)
-        if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
-            os.close(fd)  # the path changed between the check and the open
-            raise _link_error(path)
+    opened = os.fstat(fd)
+    if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+        os.close(fd)  # the path changed between the check and the open
+        raise _link_error(path)
+    if truncate:
+        os.ftruncate(fd, 0)
     return fd
+
+
+def _open_windows(path: Path, flags: int, mode: int, *, follow_symlinks: bool) -> int:
+    """Open `path` on Windows. Without `follow_symlinks`: `O_TRUNC` waits until the opened file is known to be the
+    one `lstat` saw (a link swapped in between would otherwise get its target truncated), and a file that did not
+    exist is created with `O_EXCL`, so a link planted after the check makes the open fail instead of being followed."""
+    if follow_symlinks:
+        return os.open(path, flags, mode)
+    truncate = bool(flags & os.O_TRUNC)
+    flags &= ~os.O_TRUNC
+    for _ in range(_CREATE_TRIES):
+        before = _lstat_refusing_links(path)
+        if before is not None:
+            return _open_existing(path, before, flags, mode, truncate=truncate)
+        if not flags & os.O_CREAT:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+        try:
+            return os.open(path, flags | os.O_EXCL, mode)  # ours: nothing to compare or truncate
+        except FileExistsError:
+            continue  # created meanwhile: look at what is there now
+    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path))
 
 
 def open_read(path: Path, *, follow_symlinks: bool) -> int:

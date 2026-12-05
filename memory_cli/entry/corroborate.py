@@ -31,13 +31,13 @@ import argparse
 import datetime
 import logging
 import os
-import shutil
 import sys
 import time
 
 from memory_cli.capture import state as cs
 from memory_cli.core import protocol
 from memory_cli.core import runner as runners
+from memory_cli.core.platform import executables
 from memory_cli.corroborate import state as corroborate_state
 
 try:  # `auto` must still be able to write a failed status when the engine cannot be imported
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:  # ruff: ignore[too-many-stateme
         "--self-check", action="store_true", help="no model: prove the briefs, gates, lock and undo"
     )
     commands = parser.add_subparsers(dest="command")
-    default_claude = os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude")
+    default_claude = os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
     run = commands.add_parser(
         "run", help="match the lessons by meaning and apply the verified groups"
     )

@@ -7,12 +7,12 @@ record the old launchers followed, until a plugin adapter stops refreshing it.""
 from __future__ import annotations
 
 import contextlib
-import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from memory_cli.core import jobs, resources, safe_io
+from memory_cli.core.platform import executables
 from memory_cli.core.platform.files import is_link
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ def default_bin_dir() -> Path:
 
 def launcher_missing() -> bool:
     """True when no `mem` resolves on PATH (the rule of hooks/subagent-start.sh: `command -v mem`)."""
-    return shutil.which("mem") is None
+    return executables.resolve("mem") is None
 
 
 def _write_record() -> None:

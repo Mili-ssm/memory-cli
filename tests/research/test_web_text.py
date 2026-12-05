@@ -94,6 +94,7 @@ class _Done:
 def ran(monkeypatch):
     calls = []
     monkeypatch.setattr(web.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or _Done())
+    monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: "/usr/bin/pdftotext")
     return calls
 
 
@@ -101,7 +102,7 @@ def test_every_pdftotext_call_asks_for_utf8(ran, tmp_path):
     assert web._pdf_text(b"%PDF") == "text"
     web.run_pdftotext(str(tmp_path / "a.pdf"), str(tmp_path / "a.txt"), 60)
     for cmd, kw in ran:
-        assert cmd[:4] == ["pdftotext", "-q", "-enc", "UTF-8"] and kw["check"] is False
+        assert cmd[:4] == ["/usr/bin/pdftotext", "-q", "-enc", "UTF-8"] and kw["check"] is False
     assert ran[0][0][4:] == ["-", "-"] and ran[0][1]["input"] == b"%PDF"
     assert ran[1][0][4:] == [str(tmp_path / "a.pdf"), str(tmp_path / "a.txt")]
 

@@ -7,6 +7,7 @@ so a caller passes long text to one on standard input (`is_script`)."""
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from pathlib import Path
@@ -42,6 +43,35 @@ def find_in(folder: str | Path, name: str) -> Path | None:
         if is_executable(found):
             return found
     return None
+
+
+def resolve(name: str, path: str | None = None) -> str | None:
+    """The absolute path of program `name`, found only in the absolute entries of `path` (the `PATH` variable when
+    None), or None.
+
+    The current folder and relative entries (`.`, `bin`, an empty entry) are never searched: on Windows
+    `CreateProcess` and `shutil.which` look in the current folder first, and a hook runs with the user's project
+    there, so a repository could plant `git.exe` or `claude.bat` and have it run."""
+    entries = os.environ.get("PATH", "") if path is None else path
+    for raw in entries.split(os.pathsep):
+        entry = raw.strip('"') if _WINDOWS else raw
+        if entry and os.path.isabs(entry) and (found := find_in(entry, name)):
+            return str(found)
+    return None
+
+
+def program(name: str, path: str | None = None) -> str:
+    """`resolve(name, path)`, or `FileNotFoundError` where a bare name that is missing would raise the same."""
+    found = resolve(name, path)
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, "program not found on an absolute PATH entry", name)
+    return found
+
+
+def system_program(name: str) -> str:
+    r"""The Windows system program `name` (`taskkill`) in `%SystemRoot%\System32`, never searched for."""
+    root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+    return str(Path(root) / "System32" / f"{name}.exe")
 
 
 def on_windows() -> bool:

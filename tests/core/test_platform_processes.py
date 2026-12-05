@@ -92,8 +92,9 @@ def test_kill_tree_on_posix_ignores_permission_errors_only_when_asked(monkeypatc
         processes.kill_tree(process, ignore_permission=False)  # pyright: ignore[reportArgumentType]
 
 
-def test_kill_tree_on_windows_runs_taskkill_then_kills_the_process_itself(monkeypatch):
+def test_kill_tree_on_windows_runs_taskkill_then_kills_the_process_itself(monkeypatch, tmp_path):
     monkeypatch.setattr(processes, "_WINDOWS", True)
+    monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
     ran = []
 
     def run(cmd, **kwargs):
@@ -103,8 +104,11 @@ def test_kill_tree_on_windows_runs_taskkill_then_kills_the_process_itself(monkey
     monkeypatch.setattr(subprocess, "run", run)
     killed = []
     process = type("P", (), {"pid": 7, "kill": lambda self: killed.append(True)})()
+    monkeypatch.chdir(tmp_path)  # a planted `taskkill.exe` here must not be the one run
+    (tmp_path / "taskkill.exe").write_text("x", encoding="utf-8")
     processes.kill_tree(process)  # pyright: ignore[reportArgumentType]
-    assert ran == [(["taskkill", "/T", "/F", "/PID", "7"], 10, subprocess.DEVNULL)]
+    system = str(Path("C:/Windows") / "System32" / "taskkill.exe")
+    assert ran == [([system, "/T", "/F", "/PID", "7"], 10, subprocess.DEVNULL)]
     assert killed == [True]
 
 

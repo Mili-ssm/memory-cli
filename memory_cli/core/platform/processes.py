@@ -25,6 +25,8 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
+from memory_cli.core.platform.executables import system_program
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -67,7 +69,7 @@ def kill_tree(process: subprocess.Popen[Any], *, ignore_permission: bool = True)
         return
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run(
-            ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+            [system_program("taskkill"), "/T", "/F", "/PID", str(process.pid)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

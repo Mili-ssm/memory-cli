@@ -18,6 +18,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, frontmatter, jobs, resources
+from memory_cli.core.platform.files import is_remote_or_device_path
 from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import compact_log
 from memory_cli.session import notices as session_notices
@@ -447,7 +448,10 @@ class _HookScope:
 
 
 def _hook_cwd(data: dict[str, Any]) -> Path:
-    cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) and data["cwd"] else Path.cwd()
+    value = data.get("cwd")
+    if not isinstance(value, str) or not value or is_remote_or_device_path(value):
+        return Path.cwd()
+    cwd = Path(value)
     return cwd if cwd.is_dir() else Path.cwd()
 
 

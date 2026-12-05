@@ -102,7 +102,7 @@ def find_codex(env: Mapping[str, str] | None = None) -> str | None:
     chosen = env.get("MEM_CODEX")
     if chosen and executables.is_executable(chosen):
         return chosen
-    on_path = shutil.which("codex", path=env.get("PATH"))
+    on_path = executables.resolve("codex", env.get("PATH", ""))
     if on_path:
         return on_path
     home = Path(env["HOME"]) if env.get("HOME") else Path.home()
@@ -310,7 +310,9 @@ def run_codex(
     cmd: list[str], prompt: str, *, cwd: Path, env: dict[str, str], timeout: float
 ) -> CodexRaw:
     """Run a Codex session with the prompt on stdin (closed after it); output decoded as UTF-8 with replacement. A
-    timeout returns the partial output with `timed_out=True` and no return code, an `OSError` propagates."""
+    timeout returns the partial output with `timed_out=True` and no return code, an `OSError` propagates (also for a
+    `.cmd`/`.bat` launcher whose path or arguments `cmd.exe` would re-read as syntax)."""
+    headless.refuse_unsafe_script(cmd)
     process = processes.popen_detached(
         cmd,
         cwd=cwd,

@@ -12,7 +12,6 @@ import html.parser
 import http.client
 import ipaddress
 import re
-import shutil
 import socket
 import ssl
 import subprocess
@@ -22,6 +21,7 @@ import urllib.parse
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict, Unpack
 
 from memory_cli.core import safe_io
+from memory_cli.core.platform import executables
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -374,8 +374,7 @@ def _is_text_type(ctype: str) -> bool:
     }
 
 
-PDFTOTEXT = [
-    "pdftotext",
+PDFTOTEXT_ARGS = [
     "-q",
     "-enc",
     "UTF-8",
@@ -383,7 +382,7 @@ PDFTOTEXT = [
 
 
 def pdftotext_installed() -> bool:
-    return shutil.which("pdftotext") is not None
+    return executables.resolve("pdftotext") is not None
 
 
 def run_pdftotext(
@@ -392,7 +391,7 @@ def run_pdftotext(
     """`pdftotext` from `source` to `target` (a path, or `-` for standard input and output), no shell, output captured.
     OSError and subprocess errors are the caller's to handle."""
     return subprocess.run(
-        [*PDFTOTEXT, source, target],
+        [executables.program("pdftotext"), *PDFTOTEXT_ARGS, source, target],
         input=stdin,
         capture_output=True,
         timeout=timeout,

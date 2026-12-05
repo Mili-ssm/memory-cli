@@ -9,6 +9,8 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from memory_cli.core.platform import executables
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -79,7 +81,7 @@ def _run(store: Path, args: tuple[str, ...], *, text: bool) -> subprocess.Comple
     timeout = _step_timeout(TIMEOUT)
     try:
         done = subprocess.run(
-            ["git", "-C", str(store), *_GIT_FLAGS, *args],
+            [executables.program("git"), "-C", str(store), *_GIT_FLAGS, *args],
             capture_output=True,
             text=text,
             encoding="utf-8" if text else None,

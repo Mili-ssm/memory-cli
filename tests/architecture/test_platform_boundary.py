@@ -153,3 +153,77 @@ def test_no_engine_module_outside_the_seam_asks_whether_a_file_is_executable_by_
         )
     ]
     assert not found, f"use core/platform/executables.is_executable / find_in: {found}"
+
+
+LAUNCHERS = {"run", "Popen", "check_output", "check_call", "call", "popen_detached"}
+LAUNCH_MODULES = {"subprocess", "processes"}
+
+
+def _launches_by_bare_name(tree: ast.AST) -> list[str]:
+    """`subprocess.run(["git", ...])` and the like: a program given as a literal name. On Windows `CreateProcess`
+    looks in the current folder first, and a hook runs in the user's project, so a repository could plant
+    `git.exe`; `executables.program(name)` returns an absolute path found on absolute PATH entries only."""
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in LAUNCHERS
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in LAUNCH_MODULES
+            and node.args
+        ):
+            continue
+        program = node.args[0]
+        if isinstance(program, ast.List | ast.Tuple) and program.elts:
+            program = program.elts[0]
+        if isinstance(program, ast.Constant) and isinstance(program.value, str):
+            found.append(f"line {node.lineno}: {program.value!r}")
+    return found
+
+
+def _which_uses(tree: ast.AST) -> list[str]:
+    """`shutil.which(...)`, `which(...)` and `from shutil import which`: it puts the current folder first on Windows
+    and matches `.bat`/`.cmd` there; `executables.resolve` ignores both."""
+    found = [
+        f"line {node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "attr", getattr(node.func, "id", "")) == "which"
+    ]
+    found += [
+        f"line {node.lineno}: from {node.module} import which"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and any(n.name == "which" for n in node.names)
+    ]
+    return found
+
+
+def test_no_engine_module_outside_the_seam_launches_a_program_by_bare_name():
+    found = {
+        path.relative_to(PACKAGE).as_posix(): hit
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and (hit := _launches_by_bare_name(ast.parse(path.read_text(encoding="utf-8"))))
+    }
+    assert not found, f"launch `executables.program(name)`, not a bare name: {found}"
+
+
+def test_no_engine_module_outside_the_seam_uses_shutil_which():
+    found = {
+        path.relative_to(PACKAGE).as_posix(): hit
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if SEAM not in path.parents
+        and (hit := _which_uses(ast.parse(path.read_text(encoding="utf-8"))))
+    }
+    assert not found, f"use core/platform/executables.resolve (absolute PATH entries only): {found}"
+
+
+def test_the_bare_name_guards_bite_on_a_violation():
+    launch = ast.parse(
+        'import subprocess\nsubprocess.run(["git", "status"])\nprocesses.popen_detached("claude")'
+    )
+    assert len(_launches_by_bare_name(launch)) == 2
+    assert _launches_by_bare_name(ast.parse('subprocess.run([executables.program("git")])')) == []
+    assert _which_uses(ast.parse('import shutil\nshutil.which("git")'))
+    assert _which_uses(ast.parse("from shutil import which"))

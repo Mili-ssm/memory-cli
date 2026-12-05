@@ -4,7 +4,7 @@ else in `memory_cli` imports `fcntl` or `msvcrt` (`tests/architecture/test_platf
 `locks`: file locks, `flock` on POSIX and `LockFileEx` on Windows.
 `files`: opens that refuse symlinks, and a `replace` that retries on Windows.
 `modes`: file modes, umask and owner checks (no-ops or fixed answers on Windows).
-`executables`: finding `mem`, `claude`, `codex` by name (`.exe`, `.cmd`) and launchers for the engine's own stubs.
+`executables`: finding `mem`, `claude`, `codex`, `git` by name in absolute PATH entries only (`.exe`, `.cmd`) and launchers for the engine's own stubs.
 `processes`: detached children, killing a process tree, catchable signals.
 """
 
