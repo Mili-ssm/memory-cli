@@ -25,6 +25,7 @@ CHECK = (
         "offload-policy",
         "post-compact",
         "pre-compact",
+        "session-end",
         "session-env",
         "session-start-sync",
         "subagent-start",

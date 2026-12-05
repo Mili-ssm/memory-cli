@@ -25,17 +25,12 @@ def start(
 
     `stdin_text` None closes the child's standard input (the bash `</dev/null`); a text is fed on a daemon thread, so
     a child that does not read it never holds the hook. `env` (default: the process environment) reaches the child."""
-    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
-    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
-
-    command = [*resources.mem_command(script), *args]
     try:
-        child = processes.popen_detached(
-            command,
+        child = spawn(
+            script,
+            args,
+            os.environ if env is None else env,
             stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=resources.child_env(os.environ if env is None else env),
         )
         if stdin_text is not None:
             threading.Thread(
@@ -43,6 +38,48 @@ def start(
             ).start()
     except Exception:  # ruff: ignore[blind-except] - a start that fails in any way never costs the hook its text
         return
+
+
+def run_bounded(
+    args: Sequence[str],
+    limit: float,
+    env: Mapping[str, str],
+    script: str | None = None,
+) -> None:
+    """Run `mem args` (or the console script `script`) with its streams closed for at most `limit` seconds, then kill
+    its whole tree (the bash `timeout`). A start that fails is ignored."""
+    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
+
+    try:
+        child = spawn(script, args, env)
+    except Exception:  # ruff: ignore[blind-except] - a start that fails in any way never disturbs the session
+        return
+    try:
+        child.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        processes.kill_tree(child)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=1)
+
+
+def spawn(
+    script: str | None,
+    args: Sequence[str],
+    env: Mapping[str, str],
+    stdin: int = subprocess.DEVNULL,
+) -> subprocess.Popen[bytes]:
+    """Start `mem args` (or the console script `script`) detached with its output discarded and return the child;
+    raises when it cannot start."""
+    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
+    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
+
+    return processes.popen_detached(
+        [*resources.mem_command(script), *args],
+        stdin=stdin,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=resources.child_env(env),
+    )
 
 
 def _feed(child: subprocess.Popen[bytes], text: str) -> None:

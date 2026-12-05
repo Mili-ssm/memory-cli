@@ -181,6 +181,7 @@ def test_protocol_lists_the_text_hooks(capsys):
         "offload-policy",
         "post-compact",
         "pre-compact",
+        "session-end",
         "session-env",
         "session-index",
         "session-start-sync",
