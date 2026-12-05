@@ -56,7 +56,10 @@ def wheel(tmp_path_factory) -> Path:
         assert path.is_file(), f"MEM_TEST_WHEEL names a missing file: {given}"
         return path
     out = tmp_path_factory.mktemp("dist")
-    built = _run(["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)])
+    # a private cargo target folder: a concurrent build of this checkout (an editable install, another worker) would
+    # otherwise race on `rust/target`
+    env = {**os.environ, "CARGO_TARGET_DIR": str(out / "target")}
+    built = _run(["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)], env=env)
     assert built.returncode == 0, built.stderr
     [path] = out.glob("memory_cli-*.whl")
     return path
