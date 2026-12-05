@@ -16,7 +16,7 @@ Alpha, on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory 
 |---|---|
 | [uv](https://docs.astral.sh/uv/) | installs the commands in an isolated environment |
 | Python | 3.12 to 3.15 |
-| OS | Linux, macOS or Windows, native (no WSL needed); one pure-Python wheel serves all three. CI tests all three: pull requests run Linux and macOS on Python 3.12, 3.14 and 3.15 and Windows on 3.12; the nightly run adds Windows on 3.14 and 3.15 |
+| OS | Linux, macOS or Windows, native (no WSL needed); one pure-Python wheel serves all three. Pull requests run the affected tests on Linux and macOS (Python 3.12, 3.14, 3.15) and on Windows (3.12); pushes to `main`, the nightly run (which adds Windows on 3.14 and 3.15) and the release workflow run the full suite |
 | git | the store keeps its history in git |
 
 ## Install
@@ -377,7 +377,7 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 
 | Variable or command | Meaning |
 |---|---|
-| `mem protocol` | one JSON line (real output of 0.8.0; `version` and the list grow with releases) `{"version": "0.8.0", "protocols": [1, 2], "hook_events": ["offload-policy", "post-compact", "pre-compact", "session-end", "session-env", "session-index", "session-start-sync", "subagent-start"]}`; no store access, no writes; 0.1.0 lacks it. Revision 2 means `mem hook` exists; `hook_events` lists the events it handles, and a plugin runs its own hook for any other |
+| `mem protocol` | one JSON line, for example `{"version": "<installed version>", "protocols": [1, 2], "hook_events": ["session-end", "subagent-start"]}`; no store access, no writes; 0.1.0 lacks it. `hook_events` lists the events `mem hook` handles (the two shown are examples). Revision 2 means `mem hook` exists; a plugin runs its own hook for any event not listed |
 | `mem hook <event> [--host claude\|codex]` | runs one plugin hook (`<event>` is the plugin's hook name) with the host's JSON on standard input, read for at most 2 s; the host defaults to `$MEM_HOST`, else `claude`. It always exits 0 (2 blocks in Claude Code): an unknown event, a bad `--host` (`--host V` or `--host=V`), bad JSON, a failing handler or a non-zero handler code gives one `memory:` line on stderr, and a failing handler prints nothing on stdout. Output is UTF-8 bytes on every OS. It starts without loading the other commands. The memory plugin's launchers call it: `hooks/run` (POSIX shell) and `hooks/run.cmd` (Windows, no Git Bash needed) |
 | `MEM_REQUIRE_PROTOCOL=N` | every entry point exits 78 with one stderr line unless it speaks revision N; unset or empty skips the check |
 | `MEM_PLUGIN_ROOT=DIR` | the plugin folder (must hold `hooks/`) for the synthesize skill, diagnostics and hooks; else the source tree, else the folder in `<state dir>/plugin-root` |
