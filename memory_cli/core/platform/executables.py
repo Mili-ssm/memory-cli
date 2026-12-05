@@ -18,7 +18,7 @@ _SUFFIXES = (".exe", *SCRIPT_SUFFIXES)
 # `NoDefaultCurrentDirectoryInExePath`, upper case: Windows folds variable names to upper case, so `os.environ`
 # round-trips this one unchanged (a test that runs an entry in process compares the two)
 _NO_CWD_EXE = "NODEFAULTCURRENTDIRECTORYINEXEPATH"
-_CMD_SPECIAL = frozenset('&|<>^%!()"\n\r')
+_CMD_SPECIAL = frozenset('&|<>^%!"\n\r')
 
 
 def candidates(name: str, *, allow_script: bool = True) -> list[str]:
@@ -104,7 +104,7 @@ def on_windows() -> bool:
 
 
 def script_unsafe_char(args: list[str]) -> str | None:
-    """The first character in `args` that `cmd.exe` would re-read when it runs a `.cmd`/`.bat` (`& | < > ^ % "` or a
+    """The first character in `args` that `cmd.exe` would re-read when it runs a `.cmd`/`.bat` (`& | < > ^ % ! "` or a
     newline), or None. Python quotes only spaces and tabs, so these cannot be passed safely."""
     for arg in args:
         for char in arg:

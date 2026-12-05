@@ -30,7 +30,7 @@ def default_bin_dir() -> Path:
 
 def launcher_missing() -> bool:
     """True when no `mem` resolves on PATH (the rule of hooks/subagent-start.sh: `command -v mem`)."""
-    return executables.resolve("mem") is None
+    return executables.resolve("mem", allow_script=True) is None
 
 
 def _write_record() -> None:

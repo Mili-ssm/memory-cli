@@ -148,15 +148,18 @@ def test_a_script_is_chosen_only_when_allowed(tmp_path: Path, monkeypatch):
 
 
 def test_find_in_never_searches_a_folder_that_is_not_absolute(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(executables, "_WINDOWS", False)
     monkeypatch.chdir(tmp_path)
     _plant(tmp_path / "bin", "tool")
     assert executables.find_in("bin", "tool") is None
     assert executables.find_in(tmp_path / "bin", "tool") is not None
 
 
-def test_cmd_special_characters_include_the_delayed_expansion_and_grouping_ones():
-    for char in "!()&|<>^%":
+def test_cmd_special_characters_include_delayed_expansion_but_not_the_parentheses():
+    """`Read(//c/x)` permission rules sit in every claude argv: refusing `(` would refuse every `claude.cmd` run."""
+    for char in "!&|<>^%":
         assert executables.script_unsafe_char(["a" + char]) == char
+    assert executables.script_unsafe_char(["Read(//c/x)"]) is None
 
 
 def test_harden_env_sets_the_cwd_exe_guard_on_windows_only(monkeypatch):

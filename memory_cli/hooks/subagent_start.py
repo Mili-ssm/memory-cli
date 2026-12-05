@@ -56,7 +56,7 @@ def _is_own(hook: HookInput) -> bool:
 
 
 def _mem_on_path(env: Mapping[str, str]) -> bool:
-    return executables.resolve("mem", env.get("PATH", "")) is not None
+    return executables.resolve("mem", env.get("PATH", ""), allow_script=True) is not None
 
 
 def _command(hook: HookInput) -> str | None:
