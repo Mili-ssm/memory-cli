@@ -15,6 +15,9 @@ from pathlib import Path
 _WINDOWS = sys.platform == "win32"
 SCRIPT_SUFFIXES = (".cmd", ".bat")
 _SUFFIXES = (".exe", *SCRIPT_SUFFIXES)
+# `NoDefaultCurrentDirectoryInExePath`, upper case: Windows folds variable names to upper case, so `os.environ`
+# round-trips this one unchanged (a test that runs an entry in process compares the two)
+_NO_CWD_EXE = "NODEFAULTCURRENTDIRECTORYINEXEPATH"
 _CMD_SPECIAL = frozenset('&|<>^%!()"\n\r')
 
 
@@ -91,7 +94,7 @@ def harden_env(env: dict[str, str]) -> dict[str, str]:
     """`env` (changed in place) with `NoDefaultCurrentDirectoryInExePath=1` on Windows, so a `cmd.exe` the child
     runs does not look in the current folder first for a program; unchanged on POSIX."""
     if _WINDOWS:
-        env["NoDefaultCurrentDirectoryInExePath"] = "1"
+        env[_NO_CWD_EXE] = "1"
     return env
 
 

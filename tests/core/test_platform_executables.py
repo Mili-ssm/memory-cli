@@ -161,6 +161,6 @@ def test_cmd_special_characters_include_the_delayed_expansion_and_grouping_ones(
 
 def test_harden_env_sets_the_cwd_exe_guard_on_windows_only(monkeypatch):
     monkeypatch.setattr(executables, "_WINDOWS", False)
-    assert "NoDefaultCurrentDirectoryInExePath" not in executables.harden_env({})
+    assert "NODEFAULTCURRENTDIRECTORYINEXEPATH" not in executables.harden_env({})
     monkeypatch.setattr(executables, "_WINDOWS", True)
-    assert executables.harden_env({})["NoDefaultCurrentDirectoryInExePath"] == "1"
+    assert executables.harden_env({})["NODEFAULTCURRENTDIRECTORYINEXEPATH"] == "1"
