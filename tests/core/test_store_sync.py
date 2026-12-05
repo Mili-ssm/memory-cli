@@ -689,15 +689,31 @@ def test_an_unreadable_count_is_other_and_never_raises(pair, monkeypatch):
     assert history_sync.sync(b) == "other"
 
 
+REAL_STEP_TIMEOUT = git_run._step_timeout  # read at import, before any test patches it
+GENEROUS = 120.0  # real seconds a real git call may take under the fake clock, whatever the fake budget says
+
+
 class Clock:
-    """A fake `git_run._clock`: time moves only when a test says so."""
+    """A fake `git_run._clock`: time moves only when a test says so.
+
+    The engine's step-timeout rule runs for real (it still raises when under MIN_STEP is left) and every value it
+    computes lands in `seen` as `(own, computed)`; but the git process gets `GENEROUS` real seconds: a limit derived
+    from fake time (5 s for a merge) would kill real git on a loaded runner and read as a timeout."""
 
     def __init__(self, monkeypatch):
         self.now = 1000.0
+        self.seen: list[tuple[float, float]] = []
         monkeypatch.setattr(git_run, "_clock", lambda: self.now)
         monkeypatch.setattr(
             history_sync, "SYNC_BUDGET", REAL_SYNC_BUDGET
         )  # fake time: the real budget again
+
+        def step_timeout(own):
+            computed = REAL_STEP_TIMEOUT(own)  # raises GitTimeoutError with no time left
+            self.seen.append((own, computed))
+            return GENEROUS
+
+        monkeypatch.setattr(git_run, "_step_timeout", step_timeout)
 
     def slow(self, monkeypatch, step: str, seconds: float) -> None:
         """Make `step` (a `store_history.sync` function) take `seconds` of the fake time."""
@@ -710,26 +726,13 @@ class Clock:
         monkeypatch.setattr(history_sync, step, slowed)
 
 
-def record_step_timeouts(monkeypatch) -> list[tuple[float, float]]:
-    real = git_run._step_timeout
-    seen: list[tuple[float, float]] = []
-
-    def recorder(own):
-        seen.append((own, got := real(own)))
-        return got
-
-    monkeypatch.setattr(git_run, "_step_timeout", recorder)
-    return seen
-
-
 def test_a_slow_fetch_leaves_the_merge_its_reduced_time(pair, monkeypatch):
     a, b, _ = pair
     behind_and_ahead(a, b)
     clock = Clock(monkeypatch)
     clock.slow(monkeypatch, "_run_fetch", 20)
-    seen = record_step_timeouts(monkeypatch)
     assert history_sync.sync(b) == history_sync.PUSHED
-    assert (history_sync.MERGE_TIMEOUT, 5.0) in seen  # 25 - 20 left, of the 15 the merge may take
+    assert (history_sync.MERGE_TIMEOUT, 5.0) in clock.seen  # 25 - 20 left, of the 15 the merge may take
 
 
 def test_with_no_time_left_nothing_is_merged_and_it_is_a_timeout(pair, monkeypatch):
@@ -756,9 +759,8 @@ def test_the_budget_counts_from_the_start_of_the_commit_point(pair, monkeypatch)
     a, b, _ = pair
     behind_and_ahead(a, b)
     clock = Clock(monkeypatch)
-    seen = record_step_timeouts(monkeypatch)
     assert history_sync.sync(b, start=clock.now - 12) == history_sync.PUSHED
-    assert (history_sync.MERGE_TIMEOUT, 13.0) in seen  # 25 - 12 left, of the 15 the merge may take
+    assert (history_sync.MERGE_TIMEOUT, 13.0) in clock.seen  # 25 - 12 left, of the 15 the merge may take
 
 
 def test_a_commit_that_spent_the_budget_skips_the_sync_with_the_marker(pair, monkeypatch, capsys):
