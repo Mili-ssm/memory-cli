@@ -39,10 +39,10 @@ def is_link(path: Path) -> bool:
 
 
 def is_remote_or_device_path(value: str) -> bool:
-    r"""On Windows, `value` is a UNC path (`\\server\share`) or a device path (`\\?\` or `\\.\` prefix):
-    using one from hook input would reach the network (and leak credentials) or a raw device. False on POSIX,
-    where a leading `//` is local."""
-    return _WINDOWS and value.startswith(("\\\\", "//"))
+    r"""On Windows, `value` is a UNC path (`\\server\share`) or a device path (`\\?\`, `\\.\`, `\??\` prefix):
+    using one from hook input would reach the network (and leak credentials) or a raw device. `/` counts as `\`
+    first, as Windows reads it (`/\srv\share`, `//srv`). False on POSIX, where a leading `//` is local."""
+    return _WINDOWS and value.replace("/", "\\").startswith(("\\\\", "\\??\\"))
 
 
 def _link_error(path: Path | str) -> OSError:

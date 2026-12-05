@@ -102,7 +102,7 @@ def find_codex(env: Mapping[str, str] | None = None) -> str | None:
     chosen = env.get("MEM_CODEX")
     if chosen and executables.is_executable(chosen):
         return chosen
-    on_path = executables.resolve("codex", env.get("PATH", ""))
+    on_path = executables.resolve("codex", env.get("PATH", ""), allow_script=True)
     if on_path:
         return on_path
     home = Path(env["HOME"]) if env.get("HOME") else Path.home()

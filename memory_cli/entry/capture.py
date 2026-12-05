@@ -144,7 +144,9 @@ def main(argv: list[str] | None = None) -> int:
         help=f"USD for the session (default {DEFAULT_BUDGET})",
     )
     run.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     runners.add_flag(run)
     run.add_argument(
@@ -166,7 +168,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     auto_cmd.add_argument("--trigger", required=True, choices=["pre-compact", "session-end"])
     auto_cmd.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     runners.add_flag(auto_cmd)
     auto_cmd.set_defaults(func=cmd_auto)
@@ -174,7 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         "sweep", help="what the session start launches: read sessions of the folder left open"
     )
     sweep_cmd.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     runners.add_flag(sweep_cmd)
     sweep_cmd.set_defaults(func=cmd_sweep)

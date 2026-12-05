@@ -80,10 +80,12 @@ def test_a_program_planted_in_the_current_folder_is_never_chosen(
     _plant(project, planted)
     monkeypatch.chdir(project)
     name = planted.split(".", maxsplit=1)[0]
-    assert executables.resolve(name, str(real)) is None
-    assert executables.resolve(name, os.pathsep.join(["", ".", str(real)])) is None
+    scripts = planted.endswith((".cmd", ".bat"))
+    mixed = os.pathsep.join(["", ".", str(real)])
+    assert executables.resolve(name, str(real), allow_script=scripts) is None
+    assert executables.resolve(name, mixed, allow_script=scripts) is None
     found = _plant(real, planted)
-    assert executables.resolve(name, os.pathsep.join(["", ".", str(real)])) == str(found)
+    assert executables.resolve(name, mixed, allow_script=scripts) == str(found)
 
 
 def test_a_relative_path_entry_is_ignored(tmp_path: Path, monkeypatch):
@@ -111,9 +113,9 @@ def test_windows_finds_a_cmd_script_in_an_absolute_entry_and_prefers_exe(
 ):
     monkeypatch.setattr(executables, "_WINDOWS", True)
     script = _plant(tmp_path, "codex.cmd")
-    assert executables.resolve("codex", str(tmp_path)) == str(script)
+    assert executables.resolve("codex", str(tmp_path), allow_script=True) == str(script)
     exe = _plant(tmp_path, "codex.exe")
-    assert executables.resolve("codex", str(tmp_path)) == str(exe)
+    assert executables.resolve("codex", str(tmp_path), allow_script=True) == str(exe)
 
 
 def test_program_raises_file_not_found_where_a_missing_bare_name_would(tmp_path: Path):
@@ -125,3 +127,40 @@ def test_system_program_is_under_system32_whatever_the_path(monkeypatch):
     monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
     monkeypatch.setenv("PATH", "")
     assert Path(executables.system_program("taskkill")) == Path("C:/Windows/System32/taskkill.exe")
+
+
+def test_a_script_is_chosen_only_when_allowed(tmp_path: Path, monkeypatch):
+    """`cmd.exe` re-reads `& | ^` in an argument: a `git.cmd` must never take `git -C <folder named x&evil>`."""
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    _plant(tmp_path, "git.cmd")
+    _plant(tmp_path, "claude.cmd")
+    assert executables.resolve("git", str(tmp_path)) is None
+    with pytest.raises(FileNotFoundError):
+        executables.program("git", str(tmp_path))
+    assert executables.resolve("claude", str(tmp_path), allow_script=True) == str(
+        tmp_path / "claude.cmd"
+    )
+    assert executables.program("claude", str(tmp_path), allow_script=True) == str(
+        tmp_path / "claude.cmd"
+    )
+    exe = _plant(tmp_path, "git.exe")
+    assert executables.program("git", str(tmp_path)) == str(exe)
+
+
+def test_find_in_never_searches_a_folder_that_is_not_absolute(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _plant(tmp_path / "bin", "tool")
+    assert executables.find_in("bin", "tool") is None
+    assert executables.find_in(tmp_path / "bin", "tool") is not None
+
+
+def test_cmd_special_characters_include_the_delayed_expansion_and_grouping_ones():
+    for char in "!()&|<>^%":
+        assert executables.script_unsafe_char(["a" + char]) == char
+
+
+def test_harden_env_sets_the_cwd_exe_guard_on_windows_only(monkeypatch):
+    monkeypatch.setattr(executables, "_WINDOWS", False)
+    assert "NoDefaultCurrentDirectoryInExePath" not in executables.harden_env({})
+    monkeypatch.setattr(executables, "_WINDOWS", True)
+    assert executables.harden_env({})["NoDefaultCurrentDirectoryInExePath"] == "1"

@@ -111,7 +111,7 @@ def cmd_diagnostics(args: Any) -> int:
         },
         "dependencies": {
             "uv": executables.resolve("uv"),
-            "claude": executables.resolve("claude"),
+            "claude": executables.resolve("claude", allow_script=True),
             "codex": runner.find_codex(env),
         },
     }

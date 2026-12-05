@@ -555,7 +555,9 @@ def _parser() -> argparse.ArgumentParser:
         "--store", type=Path, help="default: the store `mem` resolves (MEM_STORE, else the default)"
     )
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     parser.add_argument("--budget", help=f"USD per run (default {DEFAULT_BUDGET})")
     runners.add_flag(parser)

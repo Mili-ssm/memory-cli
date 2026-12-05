@@ -33,4 +33,4 @@ def find_claude(env: Mapping[str, str] | None = None) -> str:
     env = os.environ if env is None else env
     if found := env.get(ENV_VARIABLE) or _claude_parent():
         return found
-    return executables.resolve("claude", env.get("PATH", "")) or ""
+    return executables.resolve("claude", env.get("PATH", ""), allow_script=True) or ""

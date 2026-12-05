@@ -618,7 +618,9 @@ def main(argv: list[str] | None = None) -> int:
         "--store", type=Path, help="default: the store `mem` resolves (MEM_STORE, else the default)"
     )
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     runners.add_flag(parser)
     parser.add_argument(

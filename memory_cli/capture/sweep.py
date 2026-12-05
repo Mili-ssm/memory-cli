@@ -50,7 +50,7 @@ def first_cwd(path: Path) -> Path | None:
             if number >= CWD_SCAN_LINES:
                 break
             value = _cwd_value(raw)
-            if value and Path(value).expanduser().is_dir():
+            if value and not is_remote_or_device_path(value) and Path(value).expanduser().is_dir():
                 return Path(value).expanduser()
     return None
 
@@ -138,6 +138,7 @@ def _in_project(meta: dict, project: Path | None) -> bool:
         project is not None
         and isinstance(cwd, str)
         and bool(cwd)
+        and not is_remote_or_device_path(cwd)
         and _project_of(Path(cwd).expanduser()) == project
     )
 

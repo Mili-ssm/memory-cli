@@ -97,7 +97,9 @@ def main(argv: list[str] | None = None) -> int:  # ruff: ignore[too-many-stateme
         "--self-check", action="store_true", help="no model: prove the briefs, gates, lock and undo"
     )
     commands = parser.add_subparsers(dest="command")
-    default_claude = os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+    default_claude = os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve(
+        "claude", allow_script=True
+    )
     run = commands.add_parser(
         "run", help="match the lessons by meaning and apply the verified groups"
     )

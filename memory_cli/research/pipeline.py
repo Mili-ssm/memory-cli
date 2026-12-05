@@ -875,7 +875,7 @@ def _default_claude() -> str | None:
     return (
         os.environ.get("MEM_CLAUDE")
         or os.environ.get("CLAUDE_CODE_EXECPATH")
-        or executables.resolve("claude")
+        or executables.resolve("claude", allow_script=True)
     )
 
 

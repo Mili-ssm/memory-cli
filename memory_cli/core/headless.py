@@ -175,7 +175,7 @@ def session_env() -> dict[str, str]:
     env["PATH"] = os.pathsep.join(
         p for p in env.get("PATH", "").split(os.pathsep) if p and not has_mem(p)
     )
-    return env
+    return executables.harden_env(env)
 
 
 DENIED = re.compile(

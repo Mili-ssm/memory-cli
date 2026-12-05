@@ -15,12 +15,15 @@ from pathlib import Path
 _WINDOWS = sys.platform == "win32"
 SCRIPT_SUFFIXES = (".cmd", ".bat")
 _SUFFIXES = (".exe", *SCRIPT_SUFFIXES)
-_CMD_SPECIAL = frozenset('&|<>^%"\n\r')
+_CMD_SPECIAL = frozenset('&|<>^%!()"\n\r')
 
 
-def candidates(name: str) -> list[str]:
-    """The file names a program `name` can have in one folder, in preference order."""
-    return [name + s for s in _SUFFIXES] if _WINDOWS else [name]
+def candidates(name: str, *, allow_script: bool = True) -> list[str]:
+    """The file names a program `name` can have in one folder, in preference order (without `.cmd`/`.bat` when
+    `allow_script` is False)."""
+    if not _WINDOWS:
+        return [name]
+    return [name + s for s in _SUFFIXES if allow_script or s not in SCRIPT_SUFFIXES]
 
 
 def is_executable(path: str | Path) -> bool:
@@ -36,33 +39,43 @@ def is_executable(path: str | Path) -> bool:
         return False
 
 
-def find_in(folder: str | Path, name: str) -> Path | None:
-    """The executable `name` in `folder` (`mem` there is `mem.exe` on Windows), or None."""
-    for file_name in candidates(name):
+def find_in(folder: str | Path, name: str, *, allow_script: bool = True) -> Path | None:
+    """The executable `name` in the absolute `folder` (`mem` there is `mem.exe` on Windows), or None. A folder
+    that is not absolute is never searched."""
+    if not Path(
+        folder
+    ).is_absolute():  # on Windows `\bin` and `C:bin` are not: both need a drive and a root
+        return None
+    for file_name in candidates(name, allow_script=allow_script):
         found = Path(folder) / file_name
         if is_executable(found):
             return found
     return None
 
 
-def resolve(name: str, path: str | None = None) -> str | None:
+def resolve(name: str, path: str | None = None, *, allow_script: bool = False) -> str | None:
     """The absolute path of program `name`, found only in the absolute entries of `path` (the `PATH` variable when
     None), or None.
 
     The current folder and relative entries (`.`, `bin`, an empty entry) are never searched: on Windows
     `CreateProcess` and `shutil.which` look in the current folder first, and a hook runs with the user's project
-    there, so a repository could plant `git.exe` or `claude.bat` and have it run."""
+    there, so a repository could plant `git.exe` or `claude.bat` and have it run.
+
+    A Windows `.cmd`/`.bat` matches only with `allow_script=True`: `cmd.exe` re-reads `& | ^` in an argument (a project
+    folder named `x&evil` in `git -C`), so only a launch that goes through `headless.refuse_unsafe_script` (claude,
+    codex) asks for one."""
     entries = os.environ.get("PATH", "") if path is None else path
     for raw in entries.split(os.pathsep):
         entry = raw.strip('"') if _WINDOWS else raw
-        if entry and os.path.isabs(entry) and (found := find_in(entry, name)):
+        if entry and (found := find_in(entry, name, allow_script=allow_script)):
             return str(found)
     return None
 
 
-def program(name: str, path: str | None = None) -> str:
-    """`resolve(name, path)`, or `FileNotFoundError` where a bare name that is missing would raise the same."""
-    found = resolve(name, path)
+def program(name: str, path: str | None = None, *, allow_script: bool = False) -> str:
+    """`resolve(name, path, allow_script=...)`, or `FileNotFoundError` where a bare name that is missing would raise
+    the same."""
+    found = resolve(name, path, allow_script=allow_script)
     if found is None:
         raise FileNotFoundError(errno.ENOENT, "program not found on an absolute PATH entry", name)
     return found
@@ -72,6 +85,14 @@ def system_program(name: str) -> str:
     r"""The Windows system program `name` (`taskkill`) in `%SystemRoot%\System32`, never searched for."""
     root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
     return str(Path(root) / "System32" / f"{name}.exe")
+
+
+def harden_env(env: dict[str, str]) -> dict[str, str]:
+    """`env` (changed in place) with `NoDefaultCurrentDirectoryInExePath=1` on Windows, so a `cmd.exe` the child
+    runs does not look in the current folder first for a program; unchanged on POSIX."""
+    if _WINDOWS:
+        env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return env
 
 
 def on_windows() -> bool:

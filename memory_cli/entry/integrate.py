@@ -642,7 +642,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("command", nargs="?", choices=["run", "status"])
     parser.add_argument("--store", type=Path, help="default: the store `mem` resolves")
     parser.add_argument(
-        "--claude", default=os.environ.get("CLAUDE_CODE_EXECPATH") or executables.resolve("claude")
+        "--claude",
+        default=os.environ.get("CLAUDE_CODE_EXECPATH")
+        or executables.resolve("claude", allow_script=True),
     )
     parser.add_argument("--undo", metavar="RUN", help="undo the groups of run RUN, newest first")
     parser.add_argument(
