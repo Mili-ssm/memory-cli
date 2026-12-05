@@ -90,7 +90,9 @@ def test_a_global_memory_that_is_a_symlink_is_still_read(tmp_path):
 def test_a_huge_curation_log_is_not_read_so_there_is_nothing_to_undo(tmp_path, no_whole_reads):
     memory = tmp_path / "m.md"
     memory.write_text(GOOD, encoding="utf-8")
-    sparse(tmp_path / journal.CURATION_LOG, 16 * journal.LOG_TAIL_BYTES)  # not 4 GiB: see the memory-file test
+    sparse(
+        tmp_path / journal.CURATION_LOG, 16 * journal.LOG_TAIL_BYTES
+    )  # not 4 GiB: see the memory-file test
     assert journal.last_log_entry(Logged(memory)) is None
 
 

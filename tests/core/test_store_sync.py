@@ -732,7 +732,10 @@ def test_a_slow_fetch_leaves_the_merge_its_reduced_time(pair, monkeypatch):
     clock = Clock(monkeypatch)
     clock.slow(monkeypatch, "_run_fetch", 20)
     assert history_sync.sync(b) == history_sync.PUSHED
-    assert (history_sync.MERGE_TIMEOUT, 5.0) in clock.seen  # 25 - 20 left, of the 15 the merge may take
+    assert (
+        history_sync.MERGE_TIMEOUT,
+        5.0,
+    ) in clock.seen  # 25 - 20 left, of the 15 the merge may take
 
 
 def test_with_no_time_left_nothing_is_merged_and_it_is_a_timeout(pair, monkeypatch):
@@ -760,7 +763,10 @@ def test_the_budget_counts_from_the_start_of_the_commit_point(pair, monkeypatch)
     behind_and_ahead(a, b)
     clock = Clock(monkeypatch)
     assert history_sync.sync(b, start=clock.now - 12) == history_sync.PUSHED
-    assert (history_sync.MERGE_TIMEOUT, 13.0) in clock.seen  # 25 - 12 left, of the 15 the merge may take
+    assert (
+        history_sync.MERGE_TIMEOUT,
+        13.0,
+    ) in clock.seen  # 25 - 12 left, of the 15 the merge may take
 
 
 def test_a_commit_that_spent_the_budget_skips_the_sync_with_the_marker(pair, monkeypatch, capsys):
