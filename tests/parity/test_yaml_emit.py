@@ -193,7 +193,9 @@ def test_generated_records_are_written_within_the_contract(rust_dump, value, sty
 
 
 @PROPERTY
-@example(value={"a": 70368744177664.62}, style="A")  # an exact tie: Python's repr rounds to even, Rust's shortest up
+@example(
+    value={"a": 70368744177664.62}, style="A"
+)  # an exact tie: Python's repr rounds to even, Rust's shortest up
 @given(value=FLOAT_RECORDS, style=st.sampled_from(sorted(STYLES)))
 def test_floats_are_written_exactly_as_pyyaml_does(rust_dump, value, style):
     ours, theirs = check_contract(rust_dump, value, style)

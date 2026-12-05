@@ -42,7 +42,9 @@ def corpus_heads(tmp_path_factory) -> list[tuple[str, str]]:
 @pytest.fixture(scope="module")
 def run_rust(mem_binary):
     def run(*args: object) -> Any:
-        environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}  # TZ may change per test
+        environment = {
+            k: v for k, v in os.environ.items() if not k.startswith("MEM_")
+        }  # TZ may change per test
         done = subprocess.run(
             [str(mem_binary), *map(str, args)],
             capture_output=True,
