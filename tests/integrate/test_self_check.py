@@ -10,21 +10,12 @@ from integrate_world import (  # ruff: ignore[unused-import]  (fixtures)
     store_with_part,
     world,
 )
-from memory_cli.core import mem_child
 from memory_cli.entry import integrate as entry
 from memory_cli.entry import integrate_self_check as check
 from memory_cli.integrate import state as run_state
 from memory_cli.synthesize import pipeline as sp
-from support.launch import inprocess_mem
 
 pytestmark = pytest.mark.slow
-
-
-@pytest.fixture(autouse=True)
-def mem_in_process(monkeypatch):
-    """The self-check's `mem` calls run in process; its fake `claude` is still spawned."""
-    monkeypatch.setattr(mem_child, "mem", inprocess_mem)
-
 
 UNREADABLE_ANSWERS = [
     "Permission denied: cannot open the file",
