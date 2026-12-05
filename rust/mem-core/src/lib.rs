@@ -4,6 +4,7 @@ pub mod files;
 pub mod frontmatter;
 pub mod memories;
 pub mod notes;
+pub mod platform;
 pub mod py;
 pub mod yaml;
 

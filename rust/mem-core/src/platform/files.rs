@@ -1,0 +1,567 @@
+//! File opens and replaces that differ between Unix and Windows (`platform/files.py`).
+//!
+//! Unix: `O_NOFOLLOW` refuses a symlink and `O_NONBLOCK` keeps a FIFO from hanging an open, both in the kernel.
+//! Windows has neither, and no FIFOs on the filesystem. Where Python compares `(st_dev, st_ino)` of `lstat` and
+//! the opened handle to close the race, Rust opens with `FILE_FLAG_OPEN_REPARSE_POINT`: the handle is the link
+//! itself, so its own metadata says whether it is a symlink or junction (the only reparse tags std calls links;
+//! `OneDrive` placeholders stay readable, ADR 0059 amendment A6), with no gap between check and open. `O_TRUNC`
+//! waits until that check passed, as in Python.
+//!
+//! A refused link is an `io::Error` for which `is_link_refusal` is true (`ELOOP` on Unix, as `O_NOFOLLOW` gives),
+//! so callers map one error on both systems.
+//!
+//! `replace` retries a bounded number of times on Windows, where a file held open by another process (an
+//! antivirus scan, an indexer) makes the rename fail with `PermissionDenied` for a moment.
+
+use super::WINDOWS;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+/// `files._RETRIES`.
+pub const RETRIES: u32 = 5;
+/// `files._RETRY_DELAY`.
+pub const RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// What an open asks for: the `os.open` flags of Python callers.
+#[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // the `os.open` flags, one per bit
+pub struct OpenFlags {
+    pub read: bool,
+    pub write: bool,
+    pub append: bool,
+    pub create: bool,
+    pub truncate: bool,
+    /// The mode of a file this open creates (Unix; ignored on Windows).
+    pub mode: u32,
+}
+
+impl OpenFlags {
+    /// `O_RDONLY`.
+    pub const READ: Self = Self {
+        read: true,
+        write: false,
+        append: false,
+        create: false,
+        truncate: false,
+        mode: 0o666,
+    };
+    /// `O_RDWR | O_CREAT` (the lock file).
+    pub const READ_WRITE_CREATE: Self = Self {
+        read: true,
+        write: true,
+        create: true,
+        ..Self::READ
+    };
+    /// `O_WRONLY | O_APPEND | O_CREAT` (a log).
+    pub const APPEND_CREATE: Self = Self {
+        read: false,
+        write: false,
+        append: true,
+        create: true,
+        ..Self::READ
+    };
+
+    #[must_use]
+    pub const fn with_mode(self, mode: u32) -> Self {
+        Self { mode, ..self }
+    }
+}
+
+#[derive(Debug)]
+struct LinkRefused(String);
+
+impl std::fmt::Display for LinkRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: refusing to open through a symlink or junction",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for LinkRefused {}
+
+/// `files._link_error`: the refusal of a link (`OSError(ELOOP)` in Python).
+#[must_use]
+pub fn link_error(path: &Path) -> io::Error {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        io::Error::from_raw_os_error(rustix::io::Errno::LOOP.raw_os_error())
+    }
+    #[cfg(not(unix))]
+    {
+        io::Error::other(LinkRefused(path.display().to_string()))
+    }
+}
+
+/// `error.errno == ELOOP`: the error is a refused link, whichever system made it.
+#[must_use]
+pub fn is_link_refusal(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
+        return true;
+    }
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.downcast_ref::<LinkRefused>().is_some())
+}
+
+/// `files.is_link`: `path` is a symlink, or on Windows a junction (std counts both as links).
+#[must_use]
+pub fn is_link(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|info| info.file_type().is_symlink())
+}
+
+/// `files.is_remote_or_device_path`: on Windows, a UNC path (`\\server\share`) or a device path (`\\?\`, `\\.\`,
+/// `\??\` prefix); `/` counts as `\` first, as Windows reads it. False on Unix, where a leading `//` is local.
+#[must_use]
+pub fn is_remote_or_device_path(value: &str) -> bool {
+    is_remote_or_device_path_for(WINDOWS, value)
+}
+
+#[must_use]
+pub fn is_remote_or_device_path_for(windows: bool, value: &str) -> bool {
+    windows && {
+        let normal = value.replace('/', "\\");
+        normal.starts_with("\\\\") || normal.starts_with("\\??\\")
+    }
+}
+
+fn options(flags: OpenFlags, follow_symlinks: bool, nonblock: bool) -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    opts.read(flags.read)
+        .write(flags.write)
+        .append(flags.append)
+        .create(flags.create);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut raw = OFlags::empty();
+        raw.set(OFlags::NONBLOCK, nonblock);
+        raw.set(OFlags::NOFOLLOW, !follow_symlinks);
+        opts.mode(flags.mode).custom_flags(raw.bits().cast_signed());
+        opts.truncate(flags.truncate);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let _ = nonblock; // no FIFOs on the filesystem
+        if !follow_symlinks {
+            opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        } // truncating waits until the opened file is known not to be a link
+    }
+    opts
+}
+
+fn open(path: &Path, flags: OpenFlags, follow_symlinks: bool, nonblock: bool) -> io::Result<File> {
+    let file = options(flags, follow_symlinks, nonblock).open(path)?;
+    #[cfg(windows)]
+    {
+        if !follow_symlinks && file.metadata()?.file_type().is_symlink() {
+            return Err(link_error(path));
+        }
+        if flags.truncate {
+            file.set_len(0)?;
+        }
+    }
+    Ok(file)
+}
+
+/// `files.open_read`: a read-only handle that never blocks on a FIFO (Unix) and, unless `follow_symlinks`, never
+/// opens through a symlink (`is_link_refusal`). A missing file is `NotFound`.
+///
+/// # Errors
+/// The open error.
+pub fn open_read(path: &Path, follow_symlinks: bool) -> io::Result<File> {
+    open(path, OpenFlags::READ, follow_symlinks, true)
+}
+
+/// `files.open_nofollow`: an open that is a refused link (`is_link_refusal`) instead of opening through a symlink.
+///
+/// # Errors
+/// The open error.
+pub fn open_nofollow(path: &Path, flags: OpenFlags) -> io::Result<File> {
+    open(path, flags, false, false)
+}
+
+/// `files.relpath`: `os.path.relpath(path, start)`, lexical like Python's; the absolute path of `path` when they
+/// are on different drives (Windows).
+///
+/// # Errors
+/// An empty `path` (`os.path.relpath`'s "no path specified"), or no current folder to make a path absolute.
+pub fn relpath(path: &Path, start: &Path) -> io::Result<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "no path specified",
+        ));
+    }
+    let target = normalize(path)?;
+    let origin = normalize(if start.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        start
+    })?;
+    let mut target_parts = target.components().peekable();
+    let mut origin_parts = origin.components().peekable();
+    if target_parts.peek() != origin_parts.peek() {
+        return Ok(target); // another drive, or another root
+    }
+    while target_parts.peek().is_some() && target_parts.peek() == origin_parts.peek() {
+        target_parts.next();
+        origin_parts.next();
+    }
+    let mut out = PathBuf::new();
+    for _ in origin_parts {
+        out.push("..");
+    }
+    out.extend(target_parts);
+    Ok(if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    })
+}
+
+/// `os.path.abspath`: absolute and lexically cleaned (`.` and `..` resolved without touching the disk).
+fn normalize(path: &Path) -> io::Result<PathBuf> {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    out.components().next_back(),
+                    Some(Component::RootDir | Component::Prefix(_)) | None
+                ) {
+                    out.pop();
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+/// `files.replace`: `os.replace`; on Windows retried up to `RETRIES` times, `RETRY_DELAY` apart, while
+/// `PermissionDenied` says the target is held.
+///
+/// # Errors
+/// The rename error.
+pub fn replace(src: &Path, dst: &Path) -> io::Result<()> {
+    replace_with(
+        WINDOWS,
+        RETRY_DELAY,
+        |from, to| std::fs::rename(from, to),
+        src,
+        dst,
+    )
+}
+
+/// `replace` with the system, the pause and the rename given (the Python tests fake all three).
+///
+/// # Errors
+/// The last rename error.
+pub fn replace_with(
+    windows: bool,
+    delay: Duration,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+    src: &Path,
+    dst: &Path,
+) -> io::Result<()> {
+    let tries = if windows { RETRIES } else { 1 };
+    for attempt in 1..=tries {
+        match rename(src, dst) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && attempt < tries => {
+                std::thread::sleep(delay);
+            }
+            other => return other,
+        }
+    }
+    unreachable!("the loop returns on its last try")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn denied() -> io::Error {
+        io::Error::from(io::ErrorKind::PermissionDenied)
+    }
+
+    fn symlink(link: &Path, target: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(target, link);
+        made.is_ok() // a Windows runner may not be allowed to create symlinks
+    }
+
+    #[test]
+    fn test_a_regular_file_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("f.txt");
+        std::fs::write(&target, b"data").unwrap();
+        let mut text = String::new();
+        open_read(&target, false)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "data");
+    }
+
+    #[test]
+    fn test_a_symlink_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("f.txt");
+        std::fs::write(&target, b"data").unwrap();
+        let link = dir.path().join("link");
+        if !symlink(&link, &target) {
+            return;
+        }
+        assert!(is_link_refusal(&open_read(&link, false).unwrap_err()));
+        let refused = open_nofollow(&link, OpenFlags::READ_WRITE_CREATE.with_mode(0o600));
+        assert!(is_link_refusal(&refused.unwrap_err()));
+        assert!(is_link(&link));
+        assert!(
+            open_read(&link, true).is_ok(),
+            "follow_symlinks reads through it"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_a_junction_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("real");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("f.txt"), b"data").unwrap();
+        let link = dir.path().join("junction");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&folder)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "mklink /J failed");
+        assert!(is_link(&link));
+        assert!(is_link_refusal(&open_read(&link, false).unwrap_err()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_replace_retries_while_the_target_is_held_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::write(&dst, b"old").unwrap();
+        // share_mode(0): no sharing at all, so a replace over it fails until the handle closes
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&dst)
+            .unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            drop(held);
+        });
+        let result = replace(&src, &dst);
+        releaser.join().unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new");
+    }
+
+    #[test]
+    fn test_replace_retries_a_permission_error_then_succeeds() {
+        let mut calls = 0;
+        replace_with(
+            true,
+            Duration::ZERO,
+            |_, _| {
+                calls += 1;
+                if calls < 3 { Err(denied()) } else { Ok(()) }
+            },
+            Path::new("a"),
+            Path::new("b"),
+        )
+        .unwrap();
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn test_replace_gives_up_after_the_bound_and_posix_never_retries() {
+        let mut calls = 0;
+        let mut always = |_: &Path, _: &Path| {
+            calls += 1;
+            Err(denied())
+        };
+        let windows = replace_with(
+            true,
+            Duration::ZERO,
+            &mut always,
+            Path::new("a"),
+            Path::new("b"),
+        );
+        assert_eq!(windows.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(calls, RETRIES);
+        calls = 0;
+        let mut always = |_: &Path, _: &Path| {
+            calls += 1;
+            Err(denied())
+        };
+        assert!(
+            replace_with(
+                false,
+                Duration::ZERO,
+                &mut always,
+                Path::new("a"),
+                Path::new("b")
+            )
+            .is_err()
+        );
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn test_relpath_is_relative_on_one_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("b");
+        assert_eq!(
+            relpath(&path, dir.path()).unwrap(),
+            Path::new("a").join("b")
+        );
+        assert_eq!(
+            relpath(dir.path(), &path).unwrap(),
+            Path::new("..").join("..")
+        );
+        assert_eq!(relpath(dir.path(), dir.path()).unwrap(), Path::new("."));
+        assert!(relpath(Path::new(""), dir.path()).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_relpath_gives_the_absolute_path_when_the_drives_differ() {
+        assert_eq!(
+            relpath(Path::new(r"C:\x\y"), Path::new(r"D:\z")).unwrap(),
+            Path::new(r"C:\x\y")
+        );
+    }
+
+    #[test]
+    fn test_o_trunc_truncates_only_after_the_opened_file_is_the_one_lstat_saw() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("f.txt");
+        std::fs::write(&target, b"old content").unwrap();
+        let flags = OpenFlags {
+            write: true,
+            create: true,
+            truncate: true,
+            ..OpenFlags::READ
+        };
+        open_nofollow(&target, flags.with_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"");
+    }
+
+    #[test]
+    fn test_a_link_in_place_of_an_o_trunc_open_keeps_its_target_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"precious").unwrap();
+        let path = dir.path().join("f.txt");
+        if !symlink(&path, &victim) {
+            return;
+        }
+        let flags = OpenFlags {
+            write: true,
+            truncate: true,
+            ..OpenFlags::READ
+        };
+        assert!(is_link_refusal(&open_nofollow(&path, flags).unwrap_err()));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+    }
+
+    #[test]
+    fn test_a_dangling_link_is_never_created_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("absent");
+        let path = dir.path().join("f.txt");
+        if !symlink(&path, &absent) {
+            return;
+        }
+        let flags = OpenFlags {
+            write: true,
+            create: true,
+            truncate: true,
+            ..OpenFlags::READ
+        };
+        assert!(is_link_refusal(&open_nofollow(&path, flags).unwrap_err()));
+        assert!(!absent.exists());
+    }
+
+    #[test]
+    fn test_a_missing_file_without_o_creat_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let flags = OpenFlags {
+            write: true,
+            ..OpenFlags::READ
+        };
+        let none = dir.path().join("none");
+        assert_eq!(
+            open_nofollow(&none, flags).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            open_read(&none, false).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn test_a_created_file_can_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new");
+        let mut file = open_nofollow(&path, OpenFlags::READ_WRITE_CREATE).unwrap();
+        file.write_all(b"x").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+    }
+
+    #[test]
+    fn test_unc_and_device_paths_are_refused_on_windows_only() {
+        let cases = [
+            (r"\\server\share\x", true, true),
+            (r"\\?\C:\x", true, true),
+            (r"\\.\pipe\x", true, true),
+            ("//server/share", true, true),
+            (r"/\srv\share", true, true),
+            (r"\/srv\share", true, true),
+            ("//srv", true, true),
+            (r"\??\UNC\srv\share", true, true),
+            ("/??/UNC/srv", true, true),
+            (r"C:\Users\u", true, false),
+            (r"relative\dir", true, false),
+            ("/home/u", true, false),
+            ("//server/share", false, false), // Unix: a leading `//` is a local path
+        ];
+        for (value, windows, refused) in cases {
+            assert_eq!(
+                is_remote_or_device_path_for(windows, value),
+                refused,
+                "{value}"
+            );
+        }
+    }
+}

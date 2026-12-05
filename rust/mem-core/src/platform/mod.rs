@@ -1,0 +1,29 @@
+//! The seam between the engine and the operating system, ported from `memory_cli/core/platform/` and the modules
+//! that sit on it. Nothing outside this module touches `rustix`, `CreateProcess` flags or `LockFileEx`. Each file
+//! names the Python functions it mirrors; the behavior that differs per system is split with `cfg(unix)` /
+//! `cfg(windows)` inside the file, and where Python tests fake the `WINDOWS` flag the Rust pure helper takes a
+//! `windows: bool` so the same cases run on every system.
+//!
+//! - `files`: no-follow opens, link checks, `replace` with Windows retries (`platform/files.py`).
+//! - `modes`: umask, mode bits, owner checks (`platform/modes.py`).
+//! - `locks`: `flock` / `LockFileEx` through `std::fs::File` locks (`platform/locks.py`).
+//! - `safe_io`: bounded reads, atomic replace, appends (`core/safe_io.py`, without the sandbox part).
+//! - `write_lock`: the memory write lock and `run_retrying` (`core/write_lock.py`).
+//! - `executables`: PATH rules, `resolve`, launchers (`platform/executables.py`) and `find_claude`
+//!   (`hooks/find_claude.py`).
+//! - `processes`: detached children, tree kill, the parent's executable (`platform/processes.py`).
+//!
+//! Not ported: `catchable_signals` (signal handling is chosen with the first command that needs it).
+
+pub mod executables;
+pub mod files;
+pub mod locks;
+pub mod modes;
+pub mod processes;
+pub mod safe_io;
+pub mod write_lock;
+
+/// The system the engine runs on (`platform/system.py` `WINDOWS`).
+pub const WINDOWS: bool = cfg!(windows);
+/// `platform/system.py` `LINUX`.
+pub const LINUX: bool = cfg!(target_os = "linux");
