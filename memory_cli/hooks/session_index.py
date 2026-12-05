@@ -22,7 +22,7 @@ import time
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
-from memory_cli.hooks import codex_options, detached, store_env
+from memory_cli.hooks import detached, options, store_env
 from memory_cli.hooks.find_claude import find_claude
 from memory_cli.session import index_rules
 
@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 TIME_LIMIT = 4.0  # seconds, from the start of the handler
 STATUS_FILE = "cli-status"
 CHECK_FILE = "cli-check"
-AUTO_CAPTURE = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
-RUNNER = "CLAUDE_PLUGIN_OPTION_RUNNER"
 LOADED_RULES = "CLAUDE_PLUGIN_OPTION_LOADED_RULES"
 RULES_LAYOUT = "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT"
 
@@ -73,9 +71,7 @@ def forget_failed_check() -> None:
 
 def export_options(host: str) -> None:
     """Add what the bash exported to this process: the Codex options, the store, `loaded_rules`, `rules_layout`."""
-    if host == "codex":
-        os.environ["MEM_HOST"] = "codex"
-        os.environ.update(codex_options.codex_options(os.environ))
+    options.apply_host_options(host)
     os.environ.update(store_env.store_env(os.environ))
     if os.environ.get(LOADED_RULES) == "false":
         os.environ["MEM_LOADED_RULES"] = "off"
@@ -90,7 +86,10 @@ def start_sweep(raw: str) -> None:
     if claude := find_claude(os.environ):
         command += ["--claude", claude]
     detached.start(
-        "mem-capture", command, raw, {**os.environ, "MEM_RUNNER_OPTION": os.environ.get(RUNNER, "")}
+        "mem-capture",
+        command,
+        raw,
+        {**os.environ, "MEM_RUNNER_OPTION": os.environ.get(options.RUNNER, "")},
     )
 
 
@@ -122,7 +121,7 @@ def handle(hook: HookInput) -> int:
     # as each bash step was guarded: a failure here never keeps the session text from following
     with contextlib.suppress(Exception):
         export_options(hook.host)
-        if os.environ.get(AUTO_CAPTURE) == "true":
+        if os.environ.get(options.AUTO_CAPTURE) == "true":
             start_sweep(hook.raw)
         forget_failed_check()
     result: list[str] = []

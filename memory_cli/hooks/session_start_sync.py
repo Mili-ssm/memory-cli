@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from memory_cli.hooks import codex_options, detached, store_env
+from memory_cli.hooks import detached, options, store_env
 
 if TYPE_CHECKING:
     from memory_cli.hooks.input import HookInput
@@ -25,9 +25,7 @@ COMMAND = ("history", "commit", "--hook", "--detached", "--point", "start")
 def handle(hook: HookInput) -> int:
     if os.environ.get(SANDBOX) == "1":
         return 0
-    if hook.host == "codex":
-        os.environ["MEM_HOST"] = "codex"
-        os.environ.update(codex_options.codex_options(os.environ))
+    options.apply_host_options(hook.host)
     os.environ.update(store_env.store_env(os.environ))
     if not os.environ.get("MEM_STORE"):
         return 0

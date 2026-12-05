@@ -11,32 +11,17 @@ import os
 import sys
 from typing import TYPE_CHECKING
 
-from memory_cli.hooks import codex_options, detached
+from memory_cli.hooks import options
 from memory_cli.hooks.find_claude import find_claude
 from memory_cli.session import handoff
 
 if TYPE_CHECKING:
     from memory_cli.hooks.input import HookInput
 
-AUTO_CAPTURE = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
-RUNNER = "CLAUDE_PLUGIN_OPTION_RUNNER"
-
 
 def handle(hook: HookInput) -> int:
-    if hook.host == "codex":
-        os.environ["MEM_HOST"] = "codex"
-        os.environ.update(codex_options.codex_options(os.environ))
-    else:
+    options.apply_host_options(hook.host)
+    if hook.host != "codex":
         sys.stdout.write(handoff.INSTRUCTION + "\n")
-    if os.environ.get(AUTO_CAPTURE) == "true":
-        command = ["auto", "--trigger", "pre-compact"]
-        if claude := find_claude(os.environ):
-            command += ["--claude", claude]
-        # the bash read the input into a variable (trailing newlines dropped) and fed it back with one newline
-        detached.start(
-            "mem-capture",
-            command,
-            hook.raw.rstrip("\n") + "\n",
-            {**os.environ, "MEM_RUNNER_OPTION": os.environ.get(RUNNER, "")},
-        )
+    options.start_capture("pre-compact", hook.raw, find_claude(os.environ), options.runner_env())
     return 0

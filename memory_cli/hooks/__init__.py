@@ -4,6 +4,7 @@
 `input`: what a handler receives: the host, the stdin JSON read under a deadline, the project folder
 `store_env`: which store and memories folder a hook hands to `mem` (the option, the `store` config file, a marked default store)
 `codex_options`: on Codex, the plugin options read from one config file each
+`options`: what handlers share: apply the host's options, start the capture
 `hook_record`: the `.hook` record of a config file the session-start hook wrote, so a hand-written one stays
 `offload_policy`: the session-start hook that prints the plugin's offload table
 `subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
