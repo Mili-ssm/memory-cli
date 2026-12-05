@@ -45,7 +45,7 @@ def _install_safety_net(config: pytest.Config) -> None:
     before = {name: os.environ.get(name) for name in (*_NET_SET, *_NET_DROP)}
     config.stash[_NET_KEY] = (root, before)
     real_home = before["USERPROFILE" if os.name == "nt" else "HOME"]
-    if real_home:  # rustup and cargo look in the home folder: the wheel build (maturin) needs the real toolchain
+    if real_home:  # rustup and cargo look in the home folder: the wheel build (cargo, run by hatch_build.py) needs the real toolchain
         os.environ.setdefault("RUSTUP_HOME", os.path.join(real_home, ".rustup"))
         os.environ.setdefault("CARGO_HOME", os.path.join(real_home, ".cargo"))
     os.environ["HOME"] = root

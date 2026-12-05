@@ -237,6 +237,15 @@ jobs:
           pattern: dist-*
           merge-multiple: true
           path: dist
+      - name: Refuse wheels PyPI rejects
+        shell: bash
+        run: |
+          # Linux wheels need manylinux or musllinux tags (auditwheel in the release matrix: Rust port, Task 13).
+          bad=$(ls dist/*-linux_*.whl 2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            echo "::error::plain linux_* wheels cannot be uploaded (see Rust port Task 13): $bad"
+            exit 1
+          fi
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
@@ -255,4 +264,13 @@ jobs:
           pattern: dist-*
           merge-multiple: true
           path: dist
+      - name: Refuse wheels PyPI rejects
+        shell: bash
+        run: |
+          # Linux wheels need manylinux or musllinux tags (auditwheel in the release matrix: Rust port, Task 13).
+          bad=$(ls dist/*-linux_*.whl 2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            echo "::error::plain linux_* wheels cannot be uploaded (see Rust port Task 13): $bad"
+            exit 1
+          fi
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
