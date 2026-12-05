@@ -38,7 +38,7 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --group dev --python ${{ matrix.python }}
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
 
   # Native Windows (ADR 0059 in Agent-Skills): one Python is required on every pull request, the others run nightly.
   test-windows:
@@ -52,7 +52,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --group dev --python 3.12
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
 
   test-windows-nightly:
     name: test nightly (windows-latest, py${{ matrix.python }})
@@ -70,7 +70,7 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --group dev --python ${{ matrix.python }}
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
 
   lint:
     runs-on: ubuntu-latest
