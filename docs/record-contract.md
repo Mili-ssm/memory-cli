@@ -251,6 +251,7 @@ Accepted divergences from `yaml.safe_dump` (pinned by golden tests in `emit.rs` 
 | Characters beyond the BMP (emoji) | double-quoted with `\U0001F600` | kept as they are |
 | NEL, LS, PS (U+0085, U+2028, U+2029) | single-quoted, read back changed | `"\N"`, `"\L"`, `"\P"`, read back exactly |
 | Empty-string key | `? ''` then `: v` | `'': v` |
+| Key holding CR | `"\r": v` | `? "\r"` then `: v` |
 | Datetime | `!!timestamp '...'` in flow | refused: the engine writes dates only |
 
-`tests/parity/test_yaml_emit.py` runs the three criteria on the corpus and on generated records through the hidden `mem __yaml-dump --style A|B|C` (canonical JSON on stdin, the format of `mem __yaml-load`). Byte-match rate on generated records: about 30% with arbitrary Unicode (mostly emoji, the first row), about 85% with BMP text.
+`tests/parity/test_yaml_emit.py` runs the three criteria on the corpus and on generated records through the hidden `mem __yaml-dump --style A|B|C` (canonical JSON on stdin, the format of `mem __yaml-load`). Byte equality with PyYAML is pinned for every corpus record and for float-only records (floats follow `repr`); it is not pinned for generated text, where the rows above (astral characters above all) differ by design. U+00A0, U+3000, U+FEFF, U+007F and CR are written exactly as PyYAML does.

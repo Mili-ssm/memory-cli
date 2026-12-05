@@ -12,7 +12,8 @@
 //! - characters beyond the BMP (emoji) stay as they are in double-quoted text; PyYAML writes `\U0001F600`;
 //! - NEL, LS and PS (U+0085, U+2028, U+2029) are escaped (`"\N"`) and round-trip; PyYAML single-quotes them and
 //!   then reads them back changed;
-//! - an empty-string key is written `'': v`; PyYAML writes `? ''` then `: v` (both read back the same);
+//! - an empty-string key is written `'': v`; PyYAML writes `? ''` then `: v`; a key holding CR is the reverse
+//!   (`? "\r"` here, `"\r": v` there); both read back the same;
 //! - a datetime is refused: the engine writes dates only, and in a flow collection libyaml cannot keep the colon
 //!   of a time plain, which PyYAML writes as `!!timestamp '...'`.
 
@@ -352,6 +353,12 @@ mod tests {
     fn accepted_divergence_empty_key_stays_a_simple_key() {
         // PyYAML: `? ''\n: x`
         assert_eq!(block(&map(vec![("", s("x"))])), "'': x\n");
+    }
+
+    #[test]
+    fn accepted_divergence_cr_key_is_explicit() {
+        // PyYAML: `"\r": x`
+        assert_eq!(block(&map(vec![("\r", s("x"))])), "? \"\\r\"\n: x\n");
     }
 
     #[test]

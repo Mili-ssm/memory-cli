@@ -21,7 +21,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from memory_cli.core.yaml_load import safe_load
 from parity import yaml_canon
-from parity.test_yaml_load import corpus_heads, mem_binary  # ruff: ignore[unused-import] - fixtures shared with the loader test
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -42,9 +41,13 @@ def pyyaml_dump(value: Any, style: str) -> str:
     )
 
 
+def _environment() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+
+
 @pytest.fixture(scope="session")
 def rust_dump(mem_binary: Path) -> Callable[[Any, str], str]:
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment = _environment()
 
     def dump(canonical: list, style: str) -> str:
         done = subprocess.run(
@@ -95,7 +98,8 @@ def test_every_corpus_record_is_written_within_the_contract(rust_dump, corpus_he
         except AssertionError as exc:
             raise AssertionError(f"{name}: {exc}") from exc
         same += ours == theirs
-    # Observed, not required: every corpus head is byte-identical to PyYAML's. A drop is worth a look, not a revert.
+    # Pinned on purpose: the corpus holds engine-written records, and byte equality with PyYAML means the first
+    # Rust rewrite of an existing store makes no one-time diff. Generated records only need the contract above.
     assert same == written, f"{same} of {written} corpus heads match PyYAML bytes"
 
 
@@ -112,6 +116,16 @@ def test_accepted_divergences_stay_readable_and_exact(rust_dump, text, kept):
     ours, theirs = check_contract(rust_dump, value, "A")
     assert ours == f"k: {kept}\n"
     assert ours != theirs
+    # the Hub loader too reads exactly the value, whatever PyYAML's own text does
+    assert yaml_canon.load(ours, "hub") == yaml_canon.canonical(value)
+
+
+# Characters one might expect to differ (libyaml and PyYAML both treat them as printable, or both escape them).
+@pytest.mark.parametrize("char", ["\xa0", "\u3000", "\u2003", "\u200b", "\ufeff", "\x7f", "\r"])
+def test_other_special_characters_match_pyyaml_bytes(rust_dump, char):
+    for text in (f"a{char}b", char, f"{char}a", f"a{char}"):
+        ours, theirs = check_contract(rust_dump, {"k": text}, "A")
+        assert ours == theirs, text
 
 
 def test_a_datetime_is_refused(mem_binary):
@@ -119,6 +133,7 @@ def test_a_datetime_is_refused(mem_binary):
         [str(mem_binary), "__yaml-dump", "--style", "B"],
         input=json.dumps(["list", [["datetime", "2026-12-05T08:20:41.000000", None]]]).encode(),
         capture_output=True,
+        env=_environment(),
         check=False,
         timeout=60,
     )
@@ -136,7 +151,7 @@ TRICKY = [
 TEXTS = st.one_of(
     st.sampled_from(TRICKY),
     st.text(
-        alphabet=st.characters(exclude_categories=("Cs",), exclude_characters="\x00\r"), max_size=14
+        alphabet=st.characters(exclude_categories=("Cs",), exclude_characters="\x00"), max_size=14
     ),
     st.lists(st.sampled_from(TRICKY), min_size=2, max_size=4).map("".join),
 )
@@ -150,15 +165,18 @@ SCALARS = st.one_of(
     st.none(),
     DATES,
 )
+# A key holding CR is written `? "\r"` by libyaml and simple by PyYAML (a documented divergence): no CR in keys.
+KEYS = TEXTS.filter(lambda text: "\r" not in text)
 VALUES = st.recursive(
     SCALARS,
     lambda children: st.one_of(
         st.lists(children, max_size=4),
-        st.dictionaries(TEXTS, children, max_size=4),
+        st.dictionaries(KEYS, children, max_size=4),
     ),
     max_leaves=12,
 )
-RECORDS = st.dictionaries(TEXTS, VALUES, min_size=1, max_size=5)
+RECORDS = st.dictionaries(KEYS, VALUES, min_size=1, max_size=5)
+FLOAT_RECORDS = st.dictionaries(st.sampled_from("abcde"), FLOATS, min_size=1)
 
 PROPERTY = settings(
     max_examples=int(os.environ.get("YAML_PARITY_EXAMPLES", "300")),
@@ -172,3 +190,10 @@ PROPERTY = settings(
 @given(value=RECORDS, style=st.sampled_from(sorted(STYLES)))
 def test_generated_records_are_written_within_the_contract(rust_dump, value, style):
     check_contract(rust_dump, value, style)
+
+
+@PROPERTY
+@given(value=FLOAT_RECORDS, style=st.sampled_from(sorted(STYLES)))
+def test_floats_are_written_exactly_as_pyyaml_does(rust_dump, value, style):
+    ours, theirs = check_contract(rust_dump, value, style)
+    assert ours == theirs
