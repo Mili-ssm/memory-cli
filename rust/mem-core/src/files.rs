@@ -1,5 +1,6 @@
 //! File access shared by the record loaders: bounded reads, the `glob` of one folder, symlink checks. Names are
-//! compared as `pathlib` does on the platform (case-insensitive on Windows and macOS).
+//! compared as `pathlib` does on the platform (case-insensitive on Windows only: `pathlib` asks `os.path.normcase`,
+//! which lowercases on Windows and nowhere else, even on a case-insensitive macOS volume).
 //!
 //! A name that is not UTF-8 (possible on Unix) reads as Python's `surrogateescape` does: each invalid byte `b` is
 //! the lone surrogate U+DC00+b. A Rust `String` cannot hold one, so such a byte is stood in for by the private
@@ -128,7 +129,7 @@ pub fn is_dir(path: &Path) -> bool {
 }
 
 fn same_name(left: &str, right: &str) -> bool {
-    if cfg!(any(windows, target_os = "macos")) {
+    if cfg!(windows) {
         left.eq_ignore_ascii_case(right)
     } else {
         left == right
@@ -176,6 +177,7 @@ pub fn is_named(name: &str, wanted: &str) -> bool {
 
 const ESCAPE_BASE: u32 = 0x10_ff00;
 
+#[cfg(unix)]
 /// The stand-in character of an invalid byte `byte` (0x80 to 0xFF).
 fn escaped(byte: u8) -> char {
     char::from_u32(ESCAPE_BASE + u32::from(byte)).expect("a private-use code point")

@@ -36,10 +36,7 @@ pytestmark = pytest.mark.slow
 
 YAML_ERROR = "YAMLError"
 # Python words a bad ISO date differently from version to version (3.12 to 3.15): both sides are cut to the status.
-DATE_ERROR = re.compile(
-    r"^ValueError: (Invalid isoformat string.*|year -?\d+ is out of range|month must be in 1\.\.12"
-    r"|day (\d+ )?is out of range for month.*|.*isoformat.*)$"
-)
+DATE_ERROR = re.compile(r"^ValueError: (Invalid isoformat string.*|(year|month|day)\b.*)$")
 DATE_ERROR_TEXT = "ValueError: not an ISO date"
 NOTE_YAML_ERROR = "invalid YAML in frontmatter"
 WINDOWS = sys.platform == "win32"
@@ -411,6 +408,7 @@ def make_or_skip(path: Path, data: bytes) -> None:
         pytest.skip(f"the file system refuses the name: {exc}")
 
 
+@pytest.mark.skipif(WINDOWS, reason="Windows file names are UTF-16")
 def test_names_that_are_not_utf8_read_as_surrogate_escapes(run_rust, tmp_path):
     folder = tmp_path / "memories"
     folder.mkdir()
@@ -421,6 +419,7 @@ def test_names_that_are_not_utf8_read_as_surrogate_escapes(run_rust, tmp_path):
     same(rust_memories(run_rust, [folder], "global"), python, "handle")
 
 
+@pytest.mark.skipif(WINDOWS, reason="Windows file names are UTF-16")
 def test_note_paths_that_are_not_utf8_read_as_surrogate_escapes(run_rust, tmp_path):
     for rel in (b"knowledge/d/bad\xff.md", b"knowledge/d\xfe/a.md", b"knowledge/d/b.md"):
         path = tmp_path / os.fsdecode(rel)
