@@ -61,7 +61,19 @@ fn python_repr(number: f64) -> String {
         return format!("{sign}0.0");
     }
     // Rust's `{:e}` gives the shortest round-trip digits as `d.ddde<exp>`.
-    let scientific = format!("{:e}", number.abs());
+    let magnitude = number.abs();
+    let shortest = format!("{magnitude:e}");
+    // Both are shortest, but Rust breaks an exact tie upward and Python's `repr` to even: the exact formatter at the
+    // same length rounds to even, so it wins whenever it still reads back as the same float.
+    let precision = shortest.split_once('e').map_or(0, |(mantissa, _)| {
+        mantissa.chars().filter(char::is_ascii_digit).count() - 1
+    });
+    let exact = format!("{magnitude:.precision$e}");
+    let scientific = if exact.parse::<f64>() == Ok(magnitude) {
+        exact
+    } else {
+        shortest
+    };
     let (mantissa, exponent) = scientific
         .split_once('e')
         .expect("`{:e}` always has an exponent");
@@ -324,6 +336,7 @@ mod tests {
             assert_eq!(float_text(number), text);
         }
         assert_eq!(python_repr(1e-7), "1e-07");
+        assert_eq!(float_text(70_368_744_177_664.62), "70368744177664.62");
     }
 
     #[test]
