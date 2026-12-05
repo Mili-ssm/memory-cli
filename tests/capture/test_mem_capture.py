@@ -864,6 +864,8 @@ def test_a_sighting_from_a_child_of_the_recorded_project_adds_the_edge_and_no_pr
     assert len(records.projects(after)) == 1 and records.standing(after) == "unconfirmed"
 
 
+# macOS: the process reads TMPDIR (the fixture's folder), where the in-process run keeps the real temp folder, so the project is no longer "temporary"
+@pytest.mark.inprocess_only
 def test_a_temporary_project_adds_no_sighting_to_a_global_record(mem_world, monkeypatch):
     monkeypatch.delenv("MEM_COUNT_TEMP_PROJECTS", raising=False)
     g = global_lesson()
