@@ -26,6 +26,7 @@
 //!   joins every one-character key; a recursive alias is an error.
 
 mod canonical;
+mod emit;
 mod scalar;
 
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
@@ -35,6 +36,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub use canonical::to_json;
+pub use emit::{Layout, dump};
 
 /// Which PyYAML loader to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

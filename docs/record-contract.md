@@ -233,3 +233,24 @@ Quirks: `render_new` does not strip the title (the reader does, so a title with 
 Host independence: `build` uses no clock (dates are constants; `datetime.date.today` appears only in CLI handlers the corpus does not call) and no randomness. `write_memory` reads `os.environ` only in `parents.edge_entries` (transcript sightings naming two project keys), so `build` sets `MEM_SANDBOX=1` while writing memories and restores it; `test_build_does_not_depend_on_the_host_environment` checks it.
 
 Not covered by (a): files that `update` changed (`updated-*` memories: fixpoint only), notes rewritten by `_set_field`, syntheses after section edits (no round-trip emitter, the edit functions are the writers), `topics.yaml`, project files.
+
+## 9. Rust writer (`mem_core::yaml::dump`)
+
+The Rust port writes records with `libyaml-safer` plus a small representer (`rust/mem-core/src/yaml/emit.rs`; Task 6b of the Rust port plan). **Contract: semantic parity, not byte parity** (owner, 2026-12-05). For every value the engine writes:
+
+1. PyYAML's Safe and Hub loaders read from the Rust text the value they read from `yaml.safe_dump`'s text;
+2. writing what was written gives the same bytes (no git churn);
+3. block style, no needless quoting, Unicode kept, no line folding (width `10**6`).
+
+Layouts are the `default_flow_style` of the call sites in § 3.2, § 4.2, § 5.2 and § 6: `Block` (`False`: memories, `mem-project.yaml`), `LeafFlow` (`None`: notes, syntheses), `Flow` (`True`: `mem import` topics). Quoting follows § 2a: a string is plain unless the loader's resolver table (`yaml::scalar`) would read it as another type. Floats follow `represent_float`; a date is written bare.
+
+Accepted divergences from `yaml.safe_dump` (pinned by golden tests in `emit.rs` and `tests/parity/test_yaml_emit.py`; the corpus is byte-identical to PyYAML today):
+
+| Case | PyYAML | Rust |
+|---|---|---|
+| Characters beyond the BMP (emoji) | double-quoted with `\U0001F600` | kept as they are |
+| NEL, LS, PS (U+0085, U+2028, U+2029) | single-quoted, read back changed | `"\N"`, `"\L"`, `"\P"`, read back exactly |
+| Empty-string key | `? ''` then `: v` | `'': v` |
+| Datetime | `!!timestamp '...'` in flow | refused: the engine writes dates only |
+
+`tests/parity/test_yaml_emit.py` runs the three criteria on the corpus and on generated records through the hidden `mem __yaml-dump --style A|B|C` (canonical JSON on stdin, the format of `mem __yaml-load`). Byte-match rate on generated records: about 30% with arbitrary Unicode (mostly emoji, the first row), about 85% with BMP text.
