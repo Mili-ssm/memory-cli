@@ -371,10 +371,13 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 uv sync --group dev                       # pinned Ruff and basedpyright, pytest
 uv tool install pre-commit && pre-commit install   # once per clone: commit checks lint and types, push runs the suite
 uv run pytest tests -q -n auto            # full suite; `-m "not slow"` skips the tests that spawn processes
+uv run scripts/affected.py --run          # only the tests your branch changes affect (commits since `origin/main`, uncommitted and untracked files); `--base REF` compares with another branch, `--list` only prints them
 uv run ruff check . && uv run ruff format --check .
 uv run basedpyright
 uv build                                  # sdist, then the wheel from it
 ```
+
+`scripts/affected.py` selects a test when its static import closure contains a changed engine module, plus every test of a changed feature package (the tests that launch `mem` reach the engine through a subprocess). A change to `memory_cli/core/`, `mem.py`, `launcher.py`, `__main__.py`, the test infrastructure, `pyproject.toml`, `uv.lock`, `.github/` or any file it cannot map runs the full suite; documentation-only changes run nothing. In CI a pull request runs the selection (the `select tests` job; a job with an empty selection passes with a notice, so required checks never block), while a push to `main`, the nightly run and a manual run run everything. The release workflow runs the full suite on Linux, macOS and Windows before it publishes.
 
 The repository carries its own tool configuration (`ruff.toml`, `pyrightconfig.json`, `tests/pytest.ini`, `.pre-commit-config.yaml`), so it works the same nested in an Agent-Skills checkout or on its own. The package is flat (`memory_cli/` at the root) so a fix ports one to one between this repository and the plugin's copy.
 
