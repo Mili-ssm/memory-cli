@@ -104,6 +104,7 @@ def test_a_parent_and_its_child_do_not_make_an_established_global_record(w):
     assert len(records.projects(g)) == 1 and records.standing(g) == "unconfirmed"
 
 
+@pytest.mark.inprocess_only
 def test_one_project_makes_a_quarantined_record(w):
     lesson(w, w.pa, BRIEF, ("s1",))
     a = ident(w, "Brief the subagent")
@@ -409,6 +410,7 @@ def test_no_project_name_or_path_in_log_and_lessons_file(w):
     assert_mode(run_dir, 0o700)
 
 
+@pytest.mark.inprocess_only
 def test_promote_done_to_names_an_existing_global_record(w):
     m = lesson(w, w.pa, BRIEF, ("s1",))
     g = glob(
@@ -447,6 +449,7 @@ def key_of(x):
     )
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_failing_mem_call_is_a_failure_not_a_refusal(w):
     a, b = two_projects(w)
@@ -513,6 +516,7 @@ def test_marks_use_the_fingerprint_after_the_runs_own_writes(w):
     assert len(marks) == len(live)
 
 
+@pytest.mark.inprocess_only
 def test_a_refused_group_is_not_applied_again_until_a_lesson_changes(w):
     terms = w.tmp / "mem-config" / "agent-memory" / "forbidden-terms"
     terms.parent.mkdir(parents=True)
@@ -739,6 +743,7 @@ def test_the_status_keeps_a_fixed_reason_and_the_detail_stays_in_the_run_log(w):
     assert "quokka" in (Path(failure["log"]) / "log.txt").read_text()
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_repeated_failures_give_up_until_a_lesson_changes(w):
     a, b = two_projects(w)
@@ -757,6 +762,7 @@ def test_repeated_failures_give_up_until_a_lesson_changes(w):
         assert run_main(w).returncode == 0 and calls(w) == CALLS_THREE_PASSES
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_clean_run_or_other_lessons_clear_the_retry(w):
     a, b = two_projects(w)

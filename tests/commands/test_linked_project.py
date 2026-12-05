@@ -5,6 +5,7 @@ import logging
 import shutil
 import subprocess
 
+import pytest
 from memory_cli import mem
 from memory_cli.capture import prompt as capture
 from memory_cli.corroborate import decide
@@ -100,6 +101,7 @@ def test_unreachable_store_skips_the_project_in_a_background_run(tmp_path, monke
     assert not (project / ".memory").exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_store_setting_rules_a_linked_memory_without_its_own_project_file(
     tmp_path, monkeypatch, capsys
 ):

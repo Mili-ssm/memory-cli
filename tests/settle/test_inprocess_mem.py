@@ -37,6 +37,7 @@ def test_it_matches_a_real_mem_process_on_a_read_only_command(world, args):
     )
 
 
+@pytest.mark.inprocess_only
 def test_the_environment_and_folder_come_back_after_an_error(world, monkeypatch):
     def boom(_argv):
         raise KeyboardInterrupt  # not an `Exception`: it escapes, as it stops a process
@@ -53,6 +54,7 @@ def test_a_system_exit_is_the_return_code(world, monkeypatch):
     assert inprocess_mem(world.store, {}, "show").returncode == USAGE_ERROR
 
 
+@pytest.mark.inprocess_only
 def test_a_system_exit_with_a_message_prints_it_and_returns_one(world, monkeypatch):
     monkeypatch.setattr(mem, "main", lambda _argv: (_ for _ in ()).throw(SystemExit("bad news")))
     done = inprocess_mem(world.store, {}, "show")
@@ -66,6 +68,7 @@ def test_a_missing_store_leaves_the_environment_and_folder_unchanged(world, tmp_
     assert dict(os.environ) == before and Path.cwd() == cwd
 
 
+@pytest.mark.inprocess_only
 def test_an_exception_prints_its_traceback_and_returns_one(world, monkeypatch):
     def boom(_argv):
         raise RuntimeError("kaboom")

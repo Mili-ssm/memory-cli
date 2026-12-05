@@ -165,6 +165,7 @@ def test_a_flock_failure_closes_the_descriptor_and_does_not_run_unlocked(monkeyp
     assert not ran and len(closed) == 1
 
 
+@pytest.mark.inprocess_only
 def test_remember_links_the_project_before_it_takes_the_lock(tmp_path, monkeypatch):
     """The linking runs `git`: it must not happen while the write lock is held."""
     monkeypatch.setenv("MEM_MEMORIES", str(tmp_path / "gmem"))

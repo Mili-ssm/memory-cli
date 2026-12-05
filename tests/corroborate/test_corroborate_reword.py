@@ -81,6 +81,7 @@ NOTHING = {
 }
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_reword_applies_an_accepted_wording(w, monkeypatch):
     worse_one(w)
@@ -103,6 +104,7 @@ def test_reword_applies_an_accepted_wording(w, monkeypatch):
     assert not records.got_worse(m)
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_reword_applies_an_answer_with_no_topic(w, monkeypatch):
     worse_one(w)
@@ -110,6 +112,7 @@ def test_reword_applies_an_answer_with_no_topic(w, monkeypatch):
     assert reword(w)["written"] == 1 and by_claim(w, NARROW).short == NEW_WORDING
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_reword_applies_to_a_global_lesson(w, monkeypatch):
     worse_one(w, claim=GCLAIM, scope="global")
@@ -124,6 +127,7 @@ def test_reword_applies_to_a_global_lesson(w, monkeypatch):
     assert g.reworded == TODAY and (g.short or "").startswith("Reading the whole")
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_two_refusals_give_up_and_mark_the_lesson(w, monkeypatch):
     worse_one(w)
@@ -185,6 +189,7 @@ def test_a_checker_that_gives_no_usable_answer_is_a_failed_session(w, monkeypatc
     assert by_claim(w, NARROW).short == OLD_WORDING
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_undo_still_does_not_bring_a_second_rewording(w, monkeypatch):
     worse_one(w)
@@ -211,6 +216,7 @@ def test_undo_still_does_not_bring_a_second_rewording(w, monkeypatch):
     assert m.handle in mem_curate(w)
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_reworded_version_that_got_worse_stays_with_the_owner(w, monkeypatch):
     worse_one(w)
@@ -359,6 +365,7 @@ def test_reword_skips_a_lesson_the_owner_kept_meanwhile(w, monkeypatch, changes)
     assert next(m for m in project_lessons(w) if m.claim == NARROW).short == OLD_WORDING
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_strong_lesson_that_got_worse_is_reworded(w, monkeypatch):
     worse_one(w)
@@ -368,6 +375,7 @@ def test_a_strong_lesson_that_got_worse_is_reworded(w, monkeypatch):
     assert reword(w)["written"] == 1 and by_claim(w, NARROW).short == NEW_WORDING
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_lesson_that_became_strong_meanwhile_is_still_applied(w, monkeypatch):
     worse_one(w)
@@ -392,6 +400,7 @@ def fake_mem(w, mp, body):
 EDIT_EXITS = 'if argv[:2] == ["memory", "edit"] and "--short=" in " ".join(argv):\n    sys.exit(%d)'
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_missing_proposal_spends_an_attempt_and_two_give_up(w, monkeypatch):
     worse_one(w)

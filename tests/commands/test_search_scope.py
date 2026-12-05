@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from memory_cli import mem
 from memory_cli.commands import read
 from support.store import usage_log_path
@@ -73,6 +74,7 @@ def test_usage_log_records_deep(hub_root, capsys):
     assert first["deep"] is True and "deep" not in second
 
 
+@pytest.mark.inprocess_only
 def test_batch_reuses_full_corpus_for_misses_and_sparse_hint(hub_root, capsys, monkeypatch):
     original = read.note_search.build_corpus
     calls = []
@@ -96,6 +98,7 @@ def test_batch_reuses_full_corpus_for_misses_and_sparse_hint(hub_root, capsys, m
     assert calls == [None]
 
 
+@pytest.mark.inprocess_only
 def test_failed_hint_corpus_build_is_retried(hub_root, capsys, monkeypatch):
     original = read.note_search.build_corpus
     calls = []

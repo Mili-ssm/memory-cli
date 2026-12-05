@@ -264,6 +264,7 @@ def test_part_of_survives_an_edit(run, hub_root, tmp_path, capsys):
     assert check_rules.check(hub_root) == []
 
 
+@pytest.mark.inprocess_only
 def test_refused_when_the_file_changed_since_it_was_read(run, hub_root, tmp_path, monkeypatch):
     real = edit._edited_note_text
 
@@ -293,6 +294,7 @@ def test_read_only_store_and_missing_options(run, hub_root, tmp_path):
     )
 
 
+@pytest.mark.inprocess_only
 def test_a_change_between_read_and_swap_writes_nothing(run, hub_root, monkeypatch):
     real = edit._index_files
 
@@ -311,6 +313,7 @@ def test_a_change_between_read_and_swap_writes_nothing(run, hub_root, monkeypatc
     assert not (hub_root / ".curation-log").exists()
 
 
+@pytest.mark.inprocess_only
 def test_any_error_after_the_swap_rolls_everything_back(run, hub_root, monkeypatch):
     log = hub_root / ".curation-log"
     log.write_text('{"t": "x", "action": "other", "handle": "a"}\n')

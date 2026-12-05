@@ -851,6 +851,7 @@ def test_session_start_counts_what_got_worse(project, gfolder, capsys):
     assert len(out) <= hooks._INDEX_LIMIT
 
 
+@pytest.mark.inprocess_only
 def test_a_fault_in_the_count_leaves_the_rules_block(project, gfolder, capsys, monkeypatch):
     worse_lesson("Failing lesson.")
     with_sentence = shown(capsys, "session-index")
@@ -880,6 +881,7 @@ def test_a_superseded_lesson_is_not_listed(project, gfolder, capsys):
     assert queue(curated(capsys, "--global")) is None
 
 
+@pytest.mark.inprocess_only
 def test_choose_runs_once_at_session_start(project, gfolder, capsys, monkeypatch):
     worse_lesson("Failing lesson.")
     calls = []

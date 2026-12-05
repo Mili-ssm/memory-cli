@@ -408,6 +408,7 @@ def test_forbidden_term_split_between_claim_and_body(gfolder, tmp_path, capsys, 
     assert remember("--global", "--body-file", "-", claim="Seen at Acme") == EXIT_FORBIDDEN
 
 
+@pytest.mark.inprocess_only
 def test_failed_exclusion_warns_but_writes(repo, capsys, monkeypatch):
     def boom(project):
         raise OSError("denied")

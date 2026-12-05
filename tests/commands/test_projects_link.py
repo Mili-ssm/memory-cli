@@ -307,6 +307,7 @@ REFUSALS = {
 }
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.parametrize("reason", REFUSALS)
 def test_link_refusals_move_nothing_and_say_why_in_one_line(reason, world, capsys, monkeypatch):
     world.local("a.md", "a\n")
@@ -562,6 +563,7 @@ def test_link_to_a_read_only_store_is_refused_before_moving_anything(world, caps
     assert (world.project / ".memory" / "a.md").is_file()
 
 
+@pytest.mark.inprocess_only
 def test_an_interrupted_link_prints_no_result_line_and_a_second_run_finishes(
     world, capsys, monkeypatch
 ):
@@ -590,6 +592,7 @@ def test_an_interrupted_link_prints_no_result_line_and_a_second_run_finishes(
     assert not (world.project / ".memory").exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_failed_move_leaves_the_project_unlinked_until_a_run_finishes_it(
     world, capsys, monkeypatch
 ):
@@ -661,6 +664,7 @@ def test_a_store_that_cannot_be_used_is_named_without_its_path(
     assert code == 2 and str(tmp_path) not in err and "the store" in err
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.parametrize(("command", "mover"), [("link", "into_store"), ("unlink", "back")])
 def test_the_file_move_runs_under_the_write_lock_and_the_lookups_before_it_do_not(
     world, capsys, monkeypatch, command, mover

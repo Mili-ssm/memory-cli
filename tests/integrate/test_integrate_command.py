@@ -181,6 +181,7 @@ def test_rows_apply_as_one_group_and_restore_returns_bytes(store_with_part):
     assert store.snapshot() == before
 
 
+@pytest.mark.inprocess_only
 def test_changed_file_between_read_and_write_rolls_back(store_with_part, monkeypatch):
     store = store_with_part
     original = integrate_command.integrate_changes
@@ -517,6 +518,7 @@ def test_expected_note_digest_refuses_drift(store_with_part):
     assert (store.note_path("n-new").read_bytes(), store.log_lines()) == before
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.parametrize("rollback_fails", [False, True])
 def test_io_failure_rolls_back_or_leaves_recovery(store_with_part, monkeypatch, rollback_fails):
     store = store_with_part

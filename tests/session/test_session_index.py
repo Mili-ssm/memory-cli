@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 
+import pytest
 from memory_cli import mem
 from memory_cli.commands import hooks
 from session_world import TODAY, hook_run, proj, write
@@ -243,6 +244,7 @@ def test_hook_with_invalid_input_still_prints_and_logs(tmp_path, monkeypatch, ca
     assert (tmp_path / "data" / "hooks" / "log.jsonl").exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_failing_session_text_is_logged_with_its_exception_type_only(
     tmp_path, monkeypatch, capsys
 ):
@@ -258,6 +260,7 @@ def test_a_failing_session_text_is_logged_with_its_exception_type_only(
     assert rec["error"] == "RuntimeError"  # the log promises no text and no path
 
 
+@pytest.mark.inprocess_only
 def test_without_hook_reads_no_input_and_logs_nothing(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))

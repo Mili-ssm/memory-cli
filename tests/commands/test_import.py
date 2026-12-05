@@ -301,6 +301,7 @@ def test_import_skips_symlinks_at_any_depth(source, dest, tmp_path, capsys):
     )
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_interrupted_overwrite_is_recoverable_in_another_process(source, dest, capsys, monkeypatch):
     assert run(dest, source, capsys)[0] == 0

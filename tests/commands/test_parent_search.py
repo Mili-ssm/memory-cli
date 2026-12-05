@@ -124,6 +124,7 @@ def test_offset_and_narrowed_listings_have_no_memories(world, hub_root, capsys):
         assert "m:" not in out
 
 
+@pytest.mark.inprocess_only
 def test_the_search_logs_parent_handles_as_printed(world, capsys, monkeypatch):
     logged = []
     monkeypatch.setattr(
@@ -141,6 +142,7 @@ def capture_log(monkeypatch):
     return logged
 
 
+@pytest.mark.inprocess_only
 def test_the_search_log_counts_parents_and_names_scopes_never_folders(world, capsys, monkeypatch):
     logged = capture_log(monkeypatch)
     run(capsys, "search", "--scope", "memories", "retries")
@@ -152,6 +154,7 @@ def test_the_search_log_counts_parents_and_names_scopes_never_folders(world, cap
     assert "ws" not in json.dumps(entry["scopes"]) and "org" not in json.dumps(entry["scopes"])
 
 
+@pytest.mark.inprocess_only
 def test_the_search_log_counts_zero_parents_beside_the_old_keys(world, capsys, monkeypatch):
     (world.child / ".memory" / "workspace.toml").write_text("parents = false\n", encoding="utf-8")
     logged = capture_log(monkeypatch)
@@ -164,6 +167,7 @@ def test_the_search_log_counts_zero_parents_beside_the_old_keys(world, capsys, m
     assert logged[1]["parents"] == 0 and "memories" not in logged[1] and "scopes" not in logged[1]
 
 
+@pytest.mark.inprocess_only
 def test_the_show_log_lists_a_parent_handle(world, capsys, monkeypatch):
     logged = capture_log(monkeypatch)
     run(capsys, "show", f"m:{world.near.handle}")
@@ -187,6 +191,7 @@ def test_show_without_a_parent_holding_it_falls_to_global(world, capsys):
     assert out.splitlines()[0] == f"== m:{world.glob.handle} (global)"
 
 
+@pytest.mark.inprocess_only
 def test_show_loads_each_scope_once(world, capsys, monkeypatch):
     calls = []
     real = records.load_memories
@@ -291,6 +296,7 @@ def test_a_failing_git_counts_as_tracked(world, capsys):
     assert f"m:{world.near.handle}\tfrom repository" in rows(out)
 
 
+@pytest.mark.inprocess_only
 def test_a_parent_over_the_file_cap_is_dropped_whole(world, capsys, monkeypatch):
     monkeypatch.setattr(parents_module, "MAX_PARENT_FILES", 2)
     write(world.ws / ".memory", "project", "Retries again in the parent.")
@@ -300,6 +306,7 @@ def test_a_parent_over_the_file_cap_is_dropped_whole(world, capsys, monkeypatch)
     assert err.count("\n") == 1 and str(world.ws) in err
 
 
+@pytest.mark.inprocess_only
 def test_a_parent_over_the_time_budget_is_dropped_whole(world, capsys, monkeypatch):
     monkeypatch.setattr(parents_module, "PARENT_BUDGET_SECONDS", -1.0)
     _, out, err = run(capsys, "search", "--scope", "memories", "retries")

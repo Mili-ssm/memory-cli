@@ -1337,6 +1337,7 @@ def test_an_unreadable_parent_record_is_skipped_silently(parented):
         file.chmod(0o600)
 
 
+@pytest.mark.inprocess_only
 def test_recorded_txt_lists_at_most_100_parent_lines_and_counts_the_rest(parented, monkeypatch):
     monkeypatch.setattr(capture_prompt, "MAX_PARENT_LINES", 2)
     for claim in (PARENT_OTHER, PARENT_ECHO, PARENT_PARAPHRASE):

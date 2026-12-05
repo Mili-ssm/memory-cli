@@ -14,6 +14,7 @@ from pathlib import Path
 
 from memory_cli import mem
 from memory_cli.core import resources
+from support import process_mode
 
 MEM = resources.mem_command()  # the argv prefix the engine starts `mem` with
 RUN_STAMP = "%Y%m%d-%H%M%S"  # the run folder name of the settle, corroborate and auto runs: second and process id
@@ -49,6 +50,17 @@ def run_entry(  # ruff: ignore[too-many-arguments]  # the keywords mirror a proc
     folder must be the same when `main` returns (but for the variables in `sets`, which the entry pins on purpose,
     such as `MEM_RUNNER` for `--runner`), and are restored after the call, also on an error."""
     env = dict(os.environ if env is None else env)
+    if (
+        process_mode.enabled()
+    ):  # the engine in a process of its own: nothing to restore, the sets stay in the child
+        done = process_mode.run(
+            process_mode.entry_name(main),
+            list(argv),
+            env,
+            str(cwd) if cwd else None,
+            stdin or "",
+        )
+        return subprocess.CompletedProcess(list(argv), done.returncode, done.stdout, done.stderr)
     saved_env, saved_cwd, saved_stdin = dict(os.environ), Path.cwd(), sys.stdin
     folder = cwd or saved_cwd
     out, err = io.StringIO(), io.StringIO()

@@ -197,6 +197,7 @@ def spy_reads(mod, monkeypatch):
     return reads
 
 
+@pytest.mark.inprocess_only
 def test_a_file_that_needs_no_sweep_is_read_once(world, mod, monkeypatch):
     make(world, "read")
     capture_state.save_session(world.data, "read", 12, 0)
@@ -217,6 +218,7 @@ def test_a_file_that_needs_no_sweep_is_read_once(world, mod, monkeypatch):
     assert swept(world) == []
 
 
+@pytest.mark.inprocess_only
 def test_at_most_ten_candidates_are_examined(world, mod, monkeypatch):
     for n in range(12):
         make(world, f"s{n:02d}", cwd=None, age=DAY * (1 + n / 100))
@@ -325,6 +327,7 @@ def test_r2_r4_files_without_a_memory_folder_do_not_hide_an_older_valid_one(
     assert capture_state.sweeps_today(world.data, time.time()) == 1
 
 
+@pytest.mark.inprocess_only
 def test_r2_r3_unchanged_files_are_not_examined(world, mod, monkeypatch):
     for n in range(11):
         path = make(world, f"s{n:02d}", age=DAY * (1 + n / 100))
@@ -345,6 +348,7 @@ def test_r3_r8_twelve_files_that_need_a_run_use_two_slots(world, mod, monkeypatc
     )
 
 
+@pytest.mark.inprocess_only
 def test_r3_r8_twelve_files_that_settle_without_a_run_are_ten_examined(world, mod, monkeypatch):
     other = plain_project(world)
     for n in range(12):

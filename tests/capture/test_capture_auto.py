@@ -229,6 +229,7 @@ def mem_without_uv(*args, env=None, cwd=None, stdin=None):
     return subprocess.CompletedProcess(args, 127, "", "uv: command not found")
 
 
+@pytest.mark.inprocess_only
 def test_mem_failure_is_a_failed_window(world):
     done = auto(world, run_mem=mem_without_uv)
     assert done.returncode == 0
@@ -462,6 +463,7 @@ def has_content(path):
     return path.exists() and path.stat().st_size > 0
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_capture_that_wrote_starts_the_corroboration_pass(world, monkeypatch):
     started = world.tmp / "started"
@@ -509,6 +511,7 @@ def test_a_pass_that_cannot_start_leaves_the_capture_result_alone(world, monkeyp
     )
 
 
+@pytest.mark.inprocess_only
 def test_the_pass_starts_after_the_lock_is_released(world, monkeypatch):
     started = world.tmp / "started"
     load_capture(monkeypatch, world, started)

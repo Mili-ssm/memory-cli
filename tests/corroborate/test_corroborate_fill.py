@@ -439,6 +439,7 @@ def test_fill_items_apply_an_item_without_handle_and_scope_by_its_id(w):
     assert log_lines(w)[-1]["fill"] == {"asked": 2, "written": 2, "dropped": 0, "failed": 0}
 
 
+@pytest.mark.inprocess_only
 def test_fill_items_start_no_settling_run(w, monkeypatch):
     g = fill_world(w)
     out, _shared, _gid = fill_file(w, g)
@@ -602,6 +603,7 @@ def test_fill_items_and_undo_behave_as_before_through_apply_fill(w):
     assert snapshot(w) == before and not (w.cdir / "seen.json").exists()
 
 
+@pytest.mark.inprocess_only
 def test_apply_fill_passes_user_read_only_when_asked(w):
     g = fill_world(w)
     shared, gid = proposal(w, g)
@@ -632,6 +634,7 @@ def fill_runs(w):
     )
 
 
+@pytest.mark.inprocess_only
 def test_fill_auto_writes_a_checked_short_form_marked_as_the_models(w, monkeypatch):
     g = fill_world(w)
     answers(w, monkeypatch)
@@ -680,6 +683,7 @@ def test_fill_auto_does_not_write_what_the_checker_refused(w, monkeypatch):
     assert calls(w) == SESSION_PAIR and by_claim(w, NARROW).short is None and not fill_runs(w)
 
 
+@pytest.mark.inprocess_only
 def test_a_general_lesson_is_held_at_triage_with_its_reason_after_two_refusals_and_a_project_lesson_is_left(
     w, monkeypatch
 ):
@@ -708,6 +712,7 @@ def test_a_third_run_starts_no_session_for_a_lesson_refused_twice(w, monkeypatch
     assert calls(w) == CALLS_TWO_RUNS and third["asked"] == 0 and third["stopped"] is None
 
 
+@pytest.mark.inprocess_only
 def test_an_applied_short_form_that_was_undone_is_not_written_again(w, monkeypatch):
     one_lesson(w)
     answers(w, monkeypatch)
@@ -719,6 +724,7 @@ def test_an_applied_short_form_that_was_undone_is_not_written_again(w, monkeypat
     assert calls(w) == SESSION_PAIR and again["asked"] == 0 and by_claim(w, NARROW).short is None
 
 
+@pytest.mark.inprocess_only
 def test_an_applied_short_form_the_owner_removed_is_not_written_again_until_the_claim_changes(
     w, monkeypatch
 ):
@@ -754,6 +760,7 @@ def test_a_claim_edited_during_the_run_gets_no_short_form_and_no_attempt(w, monk
     assert attempts(w)["lessons"] == {}
 
 
+@pytest.mark.inprocess_only
 def test_an_index_only_lesson_keeps_its_load_and_a_turned_off_lesson_is_not_asked(w, monkeypatch):
     one_lesson(w)
     other = one_lesson(
@@ -832,6 +839,7 @@ def test_a_good_run_between_failures_starts_the_count_of_failures_again(w, monke
     assert auto(w)["stopped"] != "waiting for the lessons to change" and calls(w) == before + 1
 
 
+@pytest.mark.inprocess_only
 def test_the_run_folder_keeps_the_fill_marker_and_the_applied_handles(w, monkeypatch):
     m = one_lesson(w)
     answers(w, monkeypatch)
@@ -858,6 +866,7 @@ def test_fill_auto_with_the_lock_taken_writes_nothing(w, monkeypatch):
     )
 
 
+@pytest.mark.inprocess_only
 def test_two_fill_runs_in_the_same_second_keep_separate_run_folders(w, monkeypatch):
     pinned = one_lesson(w)
     real_strftime = corroborate_fill.time.strftime  # the in-process `bin/mem` formats dates too
@@ -888,6 +897,7 @@ def test_two_fill_runs_in_the_same_second_keep_separate_run_folders(w, monkeypat
     assert all(len(handles) == 1 for handles in applied.values())
 
 
+@pytest.mark.inprocess_only
 def test_undo_of_an_automatic_fill_run_restores_the_records(w, monkeypatch):
     fill_world(w)
     answers(w, monkeypatch)
@@ -928,6 +938,7 @@ def test_auto_skips_the_fill_when_loaded_rules_is_off(w, monkeypatch):
         assert not (w.cdir / "fill-attempts.json").exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_fill_that_raises_leaves_the_pass_result_seen_and_status_alone(w, monkeypatch):
     a, b = two_projects(w)
     model(w, [group(a, b)])
@@ -1028,6 +1039,7 @@ def _breaking_apply(w, monkeypatch):
     monkeypatch.setattr(corroborate_fill, "apply_fill", boom)
 
 
+@pytest.mark.inprocess_only
 def test_a_general_lesson_refused_by_code_in_two_runs_with_a_failing_apply_is_held_at_triage(
     w, monkeypatch
 ):
@@ -1072,6 +1084,7 @@ def test_an_item_that_passed_the_checks_before_a_failing_apply_has_one_attempt(w
     assert count_of(w, NARROW) == [1]
 
 
+@pytest.mark.inprocess_only
 def test_a_fill_that_raises_after_writing_marks_what_was_written_as_spent(w, monkeypatch):
     one_lesson(w)
     answers(w, monkeypatch)
@@ -1110,6 +1123,7 @@ def test_the_automatic_fill_never_sets_load_and_a_record_turned_off_meanwhile_st
     assert (by_claim(w, NARROW).load, by_claim(w, NARROW).short) == ("no", None)
 
 
+@pytest.mark.inprocess_only
 def test_apply_fill_without_user_read_passes_no_load_flag(w, monkeypatch):
     m = one_lesson(w)
     seen_args = []
@@ -1320,6 +1334,7 @@ def test_the_pass_repairs_a_half_applied_sighting(w):
     assert _records_only(w) == before
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_failed_case_call_still_counts_the_sighting(w):
     _two_cases(w)
@@ -1331,6 +1346,7 @@ def test_a_failed_case_call_still_counts_the_sighting(w):
     assert (line["sightings"], line["failed_actions"]) == (1, 1)
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.slow
 def test_a_failed_case_call_after_a_global_write_still_counts_the_write(w):
     _with_log(w, w.pa, BRIEF, "s1", ["2026-11-20 session s1 failed"])

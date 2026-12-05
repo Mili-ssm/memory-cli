@@ -401,6 +401,7 @@ def test_rename_refuses_a_secret_in_the_heading(run, made):
     assert files(made) == before
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.parametrize(
     "argv",
     [
@@ -427,6 +428,7 @@ def test_a_failed_write_leaves_files_and_log_as_they_were(run, made, monkeypatch
     assert {p: p.read_bytes() for p in made.rglob(".curation-log*")} == logs
 
 
+@pytest.mark.inprocess_only
 def test_a_file_changed_since_it_was_read_is_refused(run, made, monkeypatch):
     note = made / note_rel(made, "two-note")
     real = synthesis._write_logged_changes
