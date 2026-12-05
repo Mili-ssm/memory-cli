@@ -1,11 +1,13 @@
 //! Engine logic shared by the `mem` binary; ported module by module from `memory_cli`.
 
+pub mod config;
 pub mod files;
 pub mod frontmatter;
 pub mod memories;
 pub mod notes;
 pub mod platform;
 pub mod py;
+pub mod usage;
 pub mod yaml;
 
 /// The crate version, which CI keeps equal to `pyproject.toml`.

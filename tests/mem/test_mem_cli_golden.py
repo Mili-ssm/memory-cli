@@ -12,9 +12,14 @@ from pathlib import Path
 
 import pytest
 from memory_cli import mem
+from support import process_mode
 from support.paths import FIXTURE, TESTS
 
 GOLDEN = TESTS / "golden" / "mem_cli.json"
+# The help of a command the Rust binary prints itself (clap's format, in GOLDEN) differs from argparse's, which the
+# Python engine still prints: the Python modes compare these entries with the argparse text kept beside GOLDEN.
+# A command leaves this file when Python's parser no longer serves it.
+ARGPARSE_GOLDEN = TESTS / "golden" / "mem_cli_argparse.json"
 
 # One invocation per call site that ends in the top parser's error, 12 sites in all (the plan counted ten).
 EXIT_USAGE = 2  # argparse's exit code for a usage error
@@ -90,10 +95,21 @@ def _collect(capsys: pytest.CaptureFixture[str]) -> dict[str, dict[str, object]]
 @pytest.mark.slow
 def test_cli_matches_golden(store, capsys):
     actual = _collect(capsys)
-    if os.environ.get("UPDATE_GOLDEN"):
+    argparse_keys = json.loads(ARGPARSE_GOLDEN.read_text(encoding="utf-8"))
+    if os.environ.get(
+        "UPDATE_GOLDEN"
+    ):  # Python modes refresh the argparse text, the Rust mode the clap text
         GOLDEN.parent.mkdir(exist_ok=True)
-        GOLDEN.write_text(json.dumps(actual, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        if process_mode.rust():
+            GOLDEN.write_text(json.dumps(actual, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        else:
+            argparse_keys = {key: actual[key] for key in argparse_keys}
+            ARGPARSE_GOLDEN.write_text(
+                json.dumps(argparse_keys, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+            )
     expected = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    if not process_mode.rust():
+        expected |= argparse_keys
     assert sorted(actual) == sorted(expected)
     for key in sorted(expected):
         assert _words(actual[key]) == _words(expected[key]), key
