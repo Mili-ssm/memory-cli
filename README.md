@@ -16,7 +16,7 @@ Alpha, on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory 
 |---|---|
 | [uv](https://docs.astral.sh/uv/) | installs the commands in an isolated environment |
 | Python | 3.12 to 3.15 |
-| OS | Linux, macOS or Windows (native; data lives under `%LOCALAPPDATA%\agent-memory` when `MEM_*` and `XDG_*` are unset) |
+| OS | Linux, macOS or Windows, native (no WSL needed); one pure-Python wheel serves all three. CI tests all three: pull requests run Linux and macOS on Python 3.12, 3.14 and 3.15 and Windows on 3.12; the nightly run adds Windows on 3.14 and 3.15 |
 | git | the store keeps its history in git |
 
 ## Install
@@ -26,12 +26,29 @@ Alpha, on [PyPI](https://pypi.org/project/memory-cli/). The Agent-Skills memory 
 | PyPI | `uv tool install memory-cli` |
 | A checkout | `uv tool install .` |
 
+On Windows `uv tool install memory-cli` puts `mem.exe` and the other commands in `%USERPROFILE%\.local\bin`; add that folder
+to `PATH` (`uv tool update-shell`). The engine resolves programs (`git`, `claude`, `codex`) from absolute `PATH` entries only,
+never from the current folder, so a cloned repository cannot plant one.
+
 If `uv tool install` refuses because `~/.local/bin/mem*` already exists, those files are launchers an older plugin wrote.
 Remove them (files with another second line are kept) and install again:
 
 ```
 uvx --from memory-cli mem install-command --remove && uv tool install memory-cli
 ```
+
+## Default folders
+
+Where the engine keeps its data when nothing overrides it. Within a row, the first source that is set wins.
+
+| Folder | Sources, first set wins | Linux and macOS fallback | Windows fallback |
+|---|---|---|---|
+| Config (`settings.yaml`, `link-remotes`, `push`) | `$XDG_CONFIG_HOME/agent-memory` | `~/.config/agent-memory` | `%LOCALAPPDATA%\agent-memory\config` |
+| State (registry, locks, logs) | `$MEM_DATA`, then `$XDG_STATE_HOME/agent-memory` | `~/.local/state/agent-memory` | `%LOCALAPPDATA%\agent-memory\state` |
+| Default store | `--root`/`--store`, `$MEM_STORE`, the first line of the `store` file in the config folder, then `$XDG_DATA_HOME/agent-memory/store` | `~/.local/share/agent-memory/store` | `%LOCALAPPDATA%\agent-memory\data\store` |
+
+Windows uses `%LOCALAPPDATA%` only when the matching `XDG_*` variable is unset; with neither it nor `HOME` set there is no
+default. Later sections write the Linux and macOS paths; on Windows read them with this table.
 
 ## Commands
 
@@ -116,7 +133,7 @@ lifetimes:
 | File | Path | Applies to |
 |---|---|---|
 | Project | `<project>/.memory/mem-project.yaml` (`<store>/projects/<slug>/mem-project.yaml` for a linked project, see "Keep a project's memories in the store") | that project's memories only |
-| User | `~/.config/agent-memory/settings.yaml` (`$XDG_CONFIG_HOME/agent-memory/settings.yaml`) | this machine |
+| User | `settings.yaml` in the config folder (see "Default folders") | this machine |
 | Store | `mem-store.yaml` in the store root (synced with it) | every machine of the store |
 
 Each key is decided on its own, highest file first, then the built-in value:
@@ -237,7 +254,7 @@ A project is the store folder its **slug** names. `mem` finds it in this order, 
 1. `MEM_SANDBOX=1`: none, the project is not linked (background runs never touch the store's projects).
 2. `MEM_PROJECT_ID=<slug>`: honoured only when the repository has no remote, or one of its remotes is in that link; against any
    other remote it is ignored.
-3. The registry flag: `mem projects link` records the slug on this machine's registry entry for the path (`~/.local/state/agent-memory`).
+3. The registry flag: `mem projects link` records the slug on this machine's registry entry for the path (the state folder, see "Default folders").
 4. The repository's remotes against the `remotes` of the store's live links, `origin` first.
 
 A remote is reduced to `host/path` in lower case, with no scheme, user, password, token, port, `.git` or trailing slash:
@@ -247,7 +264,7 @@ its own. Nothing inside the repository can declare a link: a repository's `mem-p
 
 ### Automatic linking
 
-The file `~/.config/agent-memory/link-remotes` (`$XDG_CONFIG_HOME/agent-memory/link-remotes`) lists the remotes you consent to
+The file `link-remotes` in the config folder (see "Default folders") lists the remotes you consent to
 link without asking: one `fnmatch` pattern per line over the normalized form (`github.com/my-org/*`), case ignored, `#` comments
 and blank lines skipped, a line starting with `!` excludes (`!github.com/my-org/client-*` wins over any plain line). With no file,
 nothing links by itself.
@@ -316,7 +333,7 @@ If another machine unlinked the project, the first resolution on this one prints
 ## Sync the history with a remote
 
 Off by default. The store's history stays local until you list the store: put its absolute path on its own line in
-`~/.config/agent-memory/push` (`$XDG_CONFIG_HOME/agent-memory/push`), and give its branch an upstream
+`push` in the config folder (see "Default folders"), and give its branch an upstream
 (`git push -u <remote> <branch>` once, by hand). A listed store then syncs both ways at each commit point
 (`mem history commit`, the session-end hook, `mem curate --done`, the background passes, and a session-start run when the
 host plugin starts one with `mem history commit --hook --point start`), also when there was nothing to commit:
@@ -360,8 +377,8 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 
 | Variable or command | Meaning |
 |---|---|
-| `mem protocol` | one JSON line `{"version": "0.2.0", "protocols": [1, 2], "hook_events": []}`; no store access, no writes; 0.1.0 lacks it. Revision 2 means `mem hook` exists; `hook_events` lists the events it handles, and a plugin runs its own hook for any other |
-| `mem hook <event> [--host claude\|codex]` | runs one plugin hook (`<event>` is the plugin's hook name) with the host's JSON on standard input, read for at most 2 s; the host defaults to `$MEM_HOST`, else `claude`. It always exits 0 (2 blocks in Claude Code): an unknown event, a bad `--host` (`--host V` or `--host=V`), bad JSON, a failing handler or a non-zero handler code gives one `memory:` line on stderr, and a failing handler prints nothing on stdout. It starts without loading the other commands |
+| `mem protocol` | one JSON line (real output of 0.8.0; `version` and the list grow with releases) `{"version": "0.8.0", "protocols": [1, 2], "hook_events": ["offload-policy", "post-compact", "pre-compact", "session-end", "session-env", "session-index", "session-start-sync", "subagent-start"]}`; no store access, no writes; 0.1.0 lacks it. Revision 2 means `mem hook` exists; `hook_events` lists the events it handles, and a plugin runs its own hook for any other |
+| `mem hook <event> [--host claude\|codex]` | runs one plugin hook (`<event>` is the plugin's hook name) with the host's JSON on standard input, read for at most 2 s; the host defaults to `$MEM_HOST`, else `claude`. It always exits 0 (2 blocks in Claude Code): an unknown event, a bad `--host` (`--host V` or `--host=V`), bad JSON, a failing handler or a non-zero handler code gives one `memory:` line on stderr, and a failing handler prints nothing on stdout. Output is UTF-8 bytes on every OS. It starts without loading the other commands. The memory plugin's launchers call it: `hooks/run` (POSIX shell) and `hooks/run.cmd` (Windows, no Git Bash needed) |
 | `MEM_REQUIRE_PROTOCOL=N` | every entry point exits 78 with one stderr line unless it speaks revision N; unset or empty skips the check |
 | `MEM_PLUGIN_ROOT=DIR` | the plugin folder (must hold `hooks/`) for the synthesize skill, diagnostics and hooks; else the source tree, else the folder in `<state dir>/plugin-root` |
 
@@ -383,8 +400,8 @@ The repository carries its own tool configuration (`ruff.toml`, `pyrightconfig.j
 
 ## Release
 
-Maintainers. The workflow `.github/workflows/release.yml` builds once, tests that wheel on Linux and macOS, rehearses an
-install (also on Windows), and publishes through PyPI Trusted Publishing (environments `pypi` and `testpypi`; no tokens).
+Maintainers. The workflow `.github/workflows/release.yml` builds once, tests that wheel on Linux and macOS (Python 3.12, 3.14, 3.15) and the full suite on Windows (3.12), rehearses an
+install on all three, and publishes through PyPI Trusted Publishing (environments `pypi` and `testpypi`; no tokens).
 
 1. Rehearse: set `version` in `pyproject.toml` to a pre-release (`X.Y.ZrcN` or `X.Y.Z.devN`; an index accepts a version
    only once), merge to `main`, then run the workflow from `main` with `workflow_dispatch` (`target: testpypi`).
