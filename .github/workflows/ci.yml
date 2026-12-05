@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       tests: ${{ steps.select.outputs.tests }}
+      rust: ${{ steps.select.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -41,11 +42,19 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             tests=$(python3 scripts/affected.py --list --base "$BASE")
+            # The Rust legs (rust, parity) run when anything that builds or drives the binary changed
+            if git diff --name-only "$BASE...HEAD" | grep -Eq '^(rust/|tests/parity/|tests/support/process_mode\.py$|hatch_build\.py$|pyproject\.toml$|\.github/)'; then
+              rust=true
+            else
+              rust=false
+            fi
           else
             tests=ALL
+            rust=true
           fi
-          echo "Selection: ${tests:-nothing}"
+          echo "Selection: ${tests:-nothing}; rust legs: $rust"
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
@@ -158,6 +167,8 @@ jobs:
   # The Rust port (docs/superpowers/plans/2026-12-05-memory-cli-rust-port.md in Agent-Skills): the quality gate of every phase.
   rust:
     name: rust (${{ matrix.os }})
+    needs: select
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -168,21 +179,73 @@ jobs:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: ./.github/actions/rust-toolchain
+      - name: Selection must have succeeded
+        if: needs.select.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
+          exit 1
+      - name: Not affected
+        if: needs.select.outputs.rust != 'true'
+        shell: bash
+        run: echo "::notice::No Rust file, parity test or build file changed"
+      - if: needs.select.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - if: needs.select.outputs.rust == 'true'
+        uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt clippy
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - if: needs.select.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: rust
+      - if: needs.select.outputs.rust == 'true'
+        run: cargo fmt --check
+      - if: needs.select.outputs.rust == 'true'
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - if: needs.select.outputs.rust == 'true'
+        run: cargo test --locked
+
+  # Dependency policy (rust/deny.toml: advisories, licenses, bans) and unused dependencies; one Linux job, the
+  # lockfile is the same everywhere. Runs with the other Rust legs.
+  rust-deps:
+    name: rust dependencies
+    needs: select
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Selection must have succeeded
+        if: needs.select.result != 'success'
+        run: |
+          echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
+          exit 1
+      - name: Not affected
+        if: needs.select.outputs.rust != 'true'
+        run: echo "::notice::No Rust file, parity test or build file changed"
+      - if: needs.select.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - if: needs.select.outputs.rust == 'true'
+        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814  # v2.90.14
+        with:
+          tool: cargo-deny,cargo-shear
+      - if: needs.select.outputs.rust == 'true'
+        working-directory: rust
+        run: cargo deny --locked check
+      - if: needs.select.outputs.rust == 'true'
+        working-directory: rust
+        run: cargo shear
 
   # The parity oracle (docs/superpowers/plans/2026-12-05-memory-cli-rust-port.md): the CLI-level tests run `mem` as the
-  # Rust binary (tests/support/process_mode.py builds it and lays it out beside `mem-py`). Runs everything on every pull
-  # request: a change to the engine can move any CLI result, and `scripts/affected.py` does not model the binary.
+  # Rust binary (tests/support/process_mode.py builds it and lays it out beside `mem-py`). Runs everything, but on a
+  # pull request only when `rust/`, `tests/parity/`, the binary's build files or the workflow changed (`select` job); a
+  # Python engine change is covered by the `test` legs, and the job still reports success when it is not selected.
   # Today it proves the binary hop (Rust `mem` -> `mem-py`) in front of the Python engine; Rust handlers are covered by
   # the same run as their commands get ported.
   parity:
     name: parity, MEM_IMPL=rust (${{ matrix.os }})
+    needs: select
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -192,14 +255,33 @@ jobs:
     env:
       MEM_IMPL: rust
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: ./.github/actions/rust-toolchain
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - name: Selection must have succeeded
+        if: needs.select.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
+          exit 1
+      - name: Not affected
+        if: needs.select.outputs.rust != 'true'
+        shell: bash
+        run: echo "::notice::No Rust file, parity test or build file changed"
+      - if: needs.select.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - if: needs.select.outputs.rust == 'true'
+        uses: ./.github/actions/rust-toolchain
+      - if: needs.select.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: rust
+      - if: needs.select.outputs.rust == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --group dev --python 3.12
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
+      - if: needs.select.outputs.rust == 'true'
+        run: uv sync --group dev --python 3.12
+      - if: needs.select.outputs.rust == 'true'
+        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
 
   # The wheel is a Rust binary (`mem`) plus the Python engine: it is built and installed with `uv tool install` on each OS,
   # because the binary finds the engine's Python from where uv puts it.
@@ -218,6 +300,9 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: rust
       - run: uv sync --group dev --python 3.12
       - run: uv build --wheel
       - name: Packaging tests against the built wheel
