@@ -2,7 +2,6 @@
 
 import json
 import os
-import time
 from pathlib import Path
 
 import pytest
@@ -197,14 +196,9 @@ def test_plugin_root_precedence():
 def test_an_event_that_reads_no_input_does_not_wait_on_an_open_stdin(monkeypatch):
     """The bash hook never read stdin: a host that leaves it open costs the hook nothing."""
     seen: list[HookInput] = []
+    reads: list[int | None] = []
     monkeypatch.setitem(registry.HANDLERS, "probe", lambda hook: seen.append(hook) or 0)
     monkeypatch.setattr(registry, "NO_INPUT", {"probe"})
-    read_end, write_end = os.pipe()
-    try:
-        started = time.monotonic()
-        assert dispatch.run(["probe"], stdin_fd=read_end, deadline=5) == 0
-        assert time.monotonic() - started < 1
-        assert not seen[0].raw and seen[0].payload is None
-    finally:
-        os.close(write_end)  # write end first: a pending read must end (Windows hangs otherwise)
-        os.close(read_end)
+    monkeypatch.setattr(hook_input, "read_stdin", lambda fd, _deadline: reads.append(fd) or "x")
+    assert dispatch.run(["probe"], stdin_fd=0, deadline=5) == 0
+    assert reads == [] and not seen[0].raw and seen[0].payload is None

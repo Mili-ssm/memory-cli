@@ -46,21 +46,6 @@ def env(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def started(monkeypatch):
-    """The detached starts of the hook: (command, kwargs, what was written to the child's input)."""
-    calls = []
-
-    def popen(cmd, **kwargs):
-        stdin = kwargs["stdin"]  # the hook closes its file at once: read what it handed over now
-        written = [stdin.read()] if hasattr(stdin, "read") else []
-        calls.append((cmd, kwargs, written))
-        return object()
-
-    monkeypatch.setattr(processes, "popen_detached", popen)
-    return calls
-
-
-@pytest.fixture
 def run(tmp_path, capfd):
     def call(*argv, text=INPUT, event_args=()):
         path = tmp_path / "stdin"
@@ -241,14 +226,8 @@ def test_session_end_starts_capture_when_the_commit_hangs(run, started, monkeypa
     assert waits == []
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError, RuntimeError])
-def test_a_start_that_fails_does_not_fail_the_hook(run, monkeypatch, error):
+def test_a_start_that_fails_does_not_fail_the_hook(run, monkeypatch, start_refused):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE", "true")
-
-    def refuse(cmd, **kwargs):
-        raise error(cmd[0])
-
-    monkeypatch.setattr(processes, "popen_detached", refuse)
     run()
 
 
@@ -301,7 +280,13 @@ class _Fake:
 
 
 @pytest.fixture
-def tail(monkeypatch, tmp_path):
+def tail_calls():
+    """(command, kwargs) of each start the tail makes."""
+    return []
+
+
+@pytest.fixture
+def tail(monkeypatch, tail_calls):
     log = []
     children = []
     hang = set()
@@ -312,6 +297,7 @@ def tail(monkeypatch, tmp_path):
         if name in fail:
             raise OSError(name)
         log.append(f"start {name}")
+        tail_calls.append((cmd, kwargs))
         child = _Fake(log, name, hang=name in hang)
         children.append(child)
         return child
@@ -343,11 +329,8 @@ def test_session_end_commits_before_auto_runs(run, tail):
     ]  # both runs started before either is awaited, as `&` then `wait`
 
 
-def test_the_tail_commits_with_the_hook_flags_and_the_store(run, tail, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        processes, "popen_detached", lambda cmd, **kw: calls.append((cmd, kw)) or _Fake([], "x")
-    )
+def test_the_tail_commits_with_the_hook_flags_and_the_store(run, tail, tail_calls):
+    calls = tail_calls
     run_tail(run, "--claude", "/c", "--auto", "--settle")
     assert [" ".join(c[0][c[0].index("memory_cli") + 1 :]) for c in calls] == [
         "history commit --hook --detached",
@@ -382,11 +365,7 @@ def test_session_end_hook_exits_0_when_git_fails(run, tail):
     assert log == ["start mem-settle", "wait mem-settle"]
 
 
-def test_the_tail_never_raises(run, tail, monkeypatch):
-    def broken(cmd, **kwargs):
-        raise RuntimeError(cmd[0])
-
-    monkeypatch.setattr(processes, "popen_detached", broken)
+def test_the_tail_never_raises(run, tail, start_refused, monkeypatch):
     monkeypatch.setattr(os, "environ", {})
     run_tail(run, "--auto")
 

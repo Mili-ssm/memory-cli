@@ -185,7 +185,6 @@ def test_the_fallback_is_the_engines_rules_text_with_its_status_line(
 
 
 def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
-    assert pytest.approx(4.0) == session_index.TIME_LIMIT
     release = threading.Event()
     monkeypatch.setattr(
         engine, "session_start", lambda root, data, **kwargs: release.wait(30) and "late"
@@ -196,6 +195,15 @@ def test_a_hanging_index_gives_the_fallback_within_the_limit(run, monkeypatch):
         assert not release.is_set() and out == RULES_CLAUDE
     finally:
         release.set()
+
+
+@pytest.mark.parametrize(("waited", "left"), [(0.0, 4.0), (1.5, 2.5), (3.9, 0.1), (6.0, 0.0)])
+def test_the_4_second_limit_counts_from_the_hook_start_including_the_stdin_wait(
+    limit_given_to_worker, monkeypatch, waited, left
+):
+    """The worker gets the limit minus the stdin wait: counted from the handler's start it would get all of it."""
+    monkeypatch.setattr(engine, "session_start", lambda root, data, **kwargs: FAKE_TEXT)
+    assert limit_given_to_worker("session-index", session_index, waited) == pytest.approx(left)
 
 
 def test_an_empty_engine_answer_gives_the_fallback(run, monkeypatch):
