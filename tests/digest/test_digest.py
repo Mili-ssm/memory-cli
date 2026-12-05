@@ -845,41 +845,46 @@ def test_a_broken_digest_file_leaves_the_grouped_block(tmp_path, monkeypatch, ca
     assert _run(capsys, "session-index") == grouped
 
 
-@pytest.mark.slow
 def test_session_start_text_stays_printable(tmp_path, monkeypatch, capsys):
     """As many lessons as load (the longest short forms) and many more left out, a full digest and a full index."""
     folder, _proj, data = _store(tmp_path, monkeypatch, n=0)
-    n = 0
-    for t in range(75):
-        for _ in range(2):
-            n += 1
-            assert (
-                mem.main([
-                    "remember",
-                    "--global",
-                    "--kind",
-                    "lesson",
-                    "--claim",
-                    f"Claim {n}.",
-                    "--origin",
-                    "transcript",
-                    "--reach",
-                    "general",
-                    "--short",
-                    pad(f"Rule {n}", 103),
-                    "--topic",
-                    f"topic{t:02}",
-                    "--source",
-                    f"session a project {K}",
-                    "--source",
-                    "session b project ba9876543210",
-                ])
-                == 0
-            )
+
+    def remember(n, topic):
+        return [
+            "remember",
+            "--global",
+            "--kind",
+            "lesson",
+            "--claim",
+            f"Claim {n}.",
+            "--origin",
+            "transcript",
+            "--reach",
+            "general",
+            "--short",
+            pad(f"Rule {n}", 103),
+            "--topic",
+            topic,
+            "--source",
+            f"session a project {K}",
+            "--source",
+            "session b project ba9876543210",
+        ]
+
+    # One lesson goes through remember, triage and confirm; the other 149 are copies of its confirmed file with
+    # their own claim, short form and topic. 450 CLI calls (each one loading the growing store) took 15 s and
+    # prove nothing more about the printable text, which only reads the finished files.
+    assert mem.main(remember(1, "topic00")) == 0
     for m in records.load_memories(folder, "global"):
         if m.triage == "pending":
             assert mem.main(["triage", "accept", m.handle]) == 0
         assert mem.main(["confirm", f"m:{m.handle}", "--global", "--by-owner"]) == 0
+    template = (folder / "claim-1.md").read_text(encoding="utf-8")
+    for n in range(2, 151):
+        text = template.replace("Claim 1.", f"Claim {n}.")
+        text = text.replace(pad("Rule 1", 103), pad(f"Rule {n}", 103))
+        text = text.replace("topic00", f"topic{(n - 1) // 2:02}")
+        (folder / f"claim-{n}.md").write_text(text, encoding="utf-8")
     groups = digest_lessons.topics_of(records.load_memories(folder, "global"), TODAY)
     full = {
         "topics": {
