@@ -1,12 +1,15 @@
 import pytest
+from memory_cli.core import mem_child
 from memory_cli.syntheses import units
+from support.launch import inprocess_mem
 
 FIVE = 5
 SIX = 6
 
 
 @pytest.fixture
-def world(hub_root):
+def world(hub_root, monkeypatch):
+    monkeypatch.setattr(mem_child, "mem", inprocess_mem)  # the engine's `mem` calls, run in process
     root = hub_root
     (root / "topics.yaml").write_text("root: {}\nchild:\n  parent: root\nother:\n  parent: root\n")
     folder = root / "knowledge" / "test"

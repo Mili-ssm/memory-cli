@@ -23,7 +23,7 @@ from corroborate_world import (
     by_claim,
     calls,
     candidate_ids,
-    fake_plugin,
+    failing_mem,
     glob,
     globals_,
     group,
@@ -1325,15 +1325,8 @@ def test_a_failed_case_call_still_counts_the_sighting(w):
     _two_cases(w)
     gm = glob(w, BRIEF, ("s1",), project=w.pa)
     model(w, [group(f"g:{gm.handle}", ident(w, "Give a subagent"))])
-    n = w.tmp / "confirms"
-    broken = fake_plugin(
-        w,
-        f'if argv[:1] == ["confirm"]:\n'
-        f'    open({str(n)!r}, "a").write("x\\n")\n'
-        f"    if len(open({str(n)!r}).read().splitlines()) == 2:\n"
-        f'        print("boom", file=sys.stderr)\n        sys.exit(2)',
-    )
-    assert run(w, corr=broken).returncode == 0
+    with failing_mem("confirm", lambda n: n == 2):
+        assert run_main(w).returncode == 0
     line = log_lines(w)[-1]
     assert (line["sightings"], line["failed_actions"]) == (1, 1)
 
@@ -1343,10 +1336,8 @@ def test_a_failed_case_call_after_a_global_write_still_counts_the_write(w):
     _with_log(w, w.pa, BRIEF, "s1", ["2026-11-20 session s1 failed"])
     _with_log(w, w.pb, BRIEF2, "s2", ["2026-11-21 session s2 worked"])
     model(w, [group(ident(w, "Brief the subagent"), ident(w, "Give a subagent"))])
-    broken = fake_plugin(
-        w, 'if argv[:1] == ["confirm"]:\n    print("boom", file=sys.stderr)\n    sys.exit(2)'
-    )
-    assert run(w, corr=broken).returncode == 0
+    with failing_mem("confirm"):
+        assert run_main(w).returncode == 0
     line = log_lines(w)[-1]
     assert len(globals_(w)) == 1  # the record exists
     assert (line["written"], line["failed_actions"]) == (1, 1)

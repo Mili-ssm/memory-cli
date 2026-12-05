@@ -12,6 +12,7 @@ from corroborate_world import (
     OPTION,
     TODAY,
     calls,
+    failing_mem,
     fake_plugin,
     glob,
     globals_,
@@ -363,11 +364,11 @@ def test_dry_run_writes_only_the_out_file(w):
 @pytest.mark.slow
 def test_auto_does_nothing_without_the_option(w):
     two_projects(w)
-    done = run(w, cmd="auto")
+    done = run_main(w, cmd="auto")
     assert done.returncode == 0 and not done.stdout and not done.stderr and not w.cdir.exists()
     a, b = ident(w, "Brief the subagent"), ident(w, "Give a subagent")
     model(w, [group(a, b)])
-    done = run(w, cmd="auto", env={OPTION: "true"})
+    done = run_main(w, cmd="auto", env={OPTION: "true"})
     assert done.returncode == 0 and not done.stdout and not done.stderr and len(globals_(w)) == 1
 
 
@@ -385,11 +386,11 @@ def test_lock_held_skips(w):
 @pytest.mark.slow
 def test_model_failure_leaves_a_failure_line_until_ack(w):
     two_projects(w)
-    done = run(w, mode="exit1")
+    done = run_main(w, mode="exit1")
     assert done.returncode == 1
     assert status(w)["state"] == "failed" and jobs.failure(status(w), 0)
     assert "fingerprint" not in jobs.read_json(w.cdir / "seen.json")
-    assert run(w, cmd="ack", claude=False).returncode == 0
+    assert run_main(w, cmd="ack", claude=False).returncode == 0
     assert jobs.failure(status(w), 0) is None
 
 
@@ -450,17 +451,12 @@ def key_of(x):
 def test_a_failing_mem_call_is_a_failure_not_a_refusal(w):
     a, b = two_projects(w)
     model(w, [group(a, b)])
-    flag = w.tmp / "flag"
-    broken = fake_plugin(
-        w,
-        f'if argv[:1] == ["promote"] and not Path({str(flag)!r}).exists():\n'
-        f'    Path({str(flag)!r}).touch()\n    print("boom", file=sys.stderr)\n    sys.exit(2)',
-    )
-    assert run(w, corr=broken).returncode == 0
+    with failing_mem("promote", lambda n: n == 1):
+        assert run_main(w).returncode == 0
     line = log_lines(w)[-1]
     assert (line["written"], line["links"], line["refused"], line["failed_actions"]) == (1, 0, 0, 1)
     assert "fingerprint" not in seen(w) and not seen(w).get("refused")
-    assert run(w).returncode == 0
+    assert run_main(w).returncode == 0
     line = log_lines(w)[-1]
     assert (
         line["links"] == PAIR_SIZE and line["failed_actions"] == 0 and calls(w) == CALLS_TWO_PASSES
@@ -743,36 +739,32 @@ def test_the_status_keeps_a_fixed_reason_and_the_detail_stays_in_the_run_log(w):
     assert "quokka" in (Path(failure["log"]) / "log.txt").read_text()
 
 
-def always_failing_promote(w):
-    return fake_plugin(
-        w, 'if argv[:1] == ["promote"]:\n    print("boom", file=sys.stderr)\n    sys.exit(2)'
-    )
-
-
 @pytest.mark.slow
 def test_repeated_failures_give_up_until_a_lesson_changes(w):
     a, b = two_projects(w)
     model(w, [group(a, b)])
-    broken = always_failing_promote(w)
-    assert run(w, corr=broken).returncode == 0 and calls(w) == CALLS_PER_PASS
-    assert seen(w)["retry"]["count"] == 1 and "fingerprint" not in seen(w)
-    assert run(w, corr=broken).returncode == 1 and calls(w) == CALLS_TWO_PASSES
+    with failing_mem("promote"):
+        assert run_main(w).returncode == 0 and calls(w) == CALLS_PER_PASS
+        assert seen(w)["retry"]["count"] == 1 and "fingerprint" not in seen(w)
+        assert run_main(w).returncode == 1 and calls(w) == CALLS_TWO_PASSES
     assert status(w)["failure"]["reason"] == "gave up after repeated failures"
     assert log_lines(w)[-1]["failed"] == "gave up after repeated failures"
     assert "fingerprint" in seen(w) and "retry" not in seen(w)
-    assert run(w, mode="never", corr=broken).returncode == 0 and calls(w) == CALLS_TWO_PASSES
-    assert log_lines(w)[-1]["skipped"] == "nothing new"
-    lesson(w, w.pa, BRIEF, ("s1", "s3"))  # a new sighting changes the lesson
-    assert run(w, corr=broken).returncode == 0 and calls(w) == CALLS_THREE_PASSES
+    with failing_mem("promote"):
+        assert run_main(w, mode="never").returncode == 0 and calls(w) == CALLS_TWO_PASSES
+        assert log_lines(w)[-1]["skipped"] == "nothing new"
+        lesson(w, w.pa, BRIEF, ("s1", "s3"))  # a new sighting changes the lesson
+        assert run_main(w).returncode == 0 and calls(w) == CALLS_THREE_PASSES
 
 
 @pytest.mark.slow
 def test_a_clean_run_or_other_lessons_clear_the_retry(w):
     a, b = two_projects(w)
     model(w, [group(a, b)])
-    assert run(w, corr=always_failing_promote(w)).returncode == 0
+    with failing_mem("promote"):
+        assert run_main(w).returncode == 0
     assert seen(w)["retry"]["count"] == 1
-    assert run(w).returncode == 0
+    assert run_main(w).returncode == 0
     assert "retry" not in seen(w) and "fingerprint" in seen(w)
 
 
