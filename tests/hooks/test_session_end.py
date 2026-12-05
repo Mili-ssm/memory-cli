@@ -3,7 +3,6 @@
 `end-*` cases of `golden/golden_cases.py` (each test is named after the plugin test it mirrors). Spies replace the
 detached starts and fake children replace the commit and the automatic runs, so nothing touches git or a model."""
 
-import io
 import os
 import shutil
 import subprocess
@@ -46,22 +45,16 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
 
 
-class _Child:
-    def __init__(self):
-        self.stdin = io.BytesIO()
-
-
 @pytest.fixture
 def started(monkeypatch):
     """The detached starts of the hook: (command, kwargs, what was written to the child's input)."""
     calls = []
 
     def popen(cmd, **kwargs):
-        child = _Child()
-        written = []
-        child.stdin.close = lambda: written.append(child.stdin.getvalue())  # pyright: ignore[reportAttributeAccessIssue]
+        stdin = kwargs["stdin"]  # the hook closes its file at once: read what it handed over now
+        written = [stdin.read()] if hasattr(stdin, "read") else []
         calls.append((cmd, kwargs, written))
-        return child
+        return object()
 
     monkeypatch.setattr(processes, "popen_detached", popen)
     return calls
@@ -85,11 +78,7 @@ def run(tmp_path, capfd):
 
 
 def handed_over(call):
-    written = call[2]
-    end = time.monotonic() + 5  # the input is handed over on a thread of its own
-    while not written and time.monotonic() < end:
-        time.sleep(0.01)
-    return written
+    return call[2]
 
 
 def scripts(calls):
@@ -221,7 +210,7 @@ def test_hook_starts_capture_only_when_on(tmp_path, run, started, monkeypatch):
         claude,
     ]
     assert capture[1]["env"]["MEM_RUNNER_OPTION"] == "haiku"
-    assert capture[1]["stdin"] == subprocess.PIPE
+    assert hasattr(capture[1]["stdin"], "read")
     assert handed_over(capture) == [INPUT.encode() + b"\n"]  # the bash fed `<<<"$input"`
     assert tail[0][-5:] == [*TAIL, "--claude", claude]
 
