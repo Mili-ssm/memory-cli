@@ -34,10 +34,14 @@ def test_protocol_prints_one_json_line_without_a_store(monkeypatch, capsys):
     assert 2 in protocol.PROTOCOLS  # revision 2: `mem hook` exists
 
 
-def test_protocol_lists_the_registered_hook_events(monkeypatch, capsys):
-    monkeypatch.setattr(registry, "HANDLERS", {"zeta": lambda _hook: 0, "alpha": lambda _hook: 0})
+def test_protocol_lists_the_hook_events(monkeypatch, capsys):
     assert mem.main(["protocol"]) == 0
-    assert json.loads(capsys.readouterr().out)["hook_events"] == ["alpha", "zeta"]
+    assert json.loads(capsys.readouterr().out)["hook_events"] == list(protocol.HOOK_EVENTS)
+
+
+def test_the_listed_hook_events_are_the_registered_handlers():
+    """`protocol.HOOK_EVENTS` is a copy, so `commands` need not import `hooks`: this holds it equal."""
+    assert list(protocol.HOOK_EVENTS) == sorted(registry.HANDLERS) == registry.events()
 
 
 def test_the_version_is_unknown_without_package_metadata(monkeypatch):

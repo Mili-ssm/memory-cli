@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from memory_cli.core.platform.files import is_remote_or_device_path
+from memory_cli.session.cwd import cwd_of
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -35,6 +35,11 @@ class HookInput:
     args: tuple[
         str, ...
     ] = ()  # the positional arguments after the event (`session-index status`), `--host` left out
+
+    def remaining(self, limit: float) -> float:
+        """Seconds left of `limit`, counted from `started`; 0 when it has passed. The one time base of the handlers'
+        time limits: the stdin wait counts, as it did under the bash `timeout`."""
+        return max(0.0, limit - (time.monotonic() - self.started))
 
 
 def _drain(fd: int, chunks: list[bytes]) -> None:
@@ -72,10 +77,7 @@ def parse_payload(raw: str) -> dict[str, Any] | None:
 
 def project_folder(payload: dict[str, Any] | None) -> Path:
     """The payload's `cwd` when it is an existing folder, else the current folder; the process never changes folder."""
-    cwd = payload.get("cwd") if payload else None
-    if isinstance(cwd, str) and cwd and not is_remote_or_device_path(cwd) and Path(cwd).is_dir():
-        return Path(cwd)
-    return Path.cwd()
+    return cwd_of(payload or {})
 
 
 PLUGIN_ROOT_VARIABLES = ("MEM_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT")

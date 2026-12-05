@@ -167,7 +167,7 @@ def test_a_summary_without_a_block_prints_the_request(tmp_path, stdin, capsys):
 def test_post_compact_is_registered():
     from memory_cli.hooks import registry  # ruff: ignore[import-outside-top-level]
 
-    assert "post-compact" in registry.events() and "post-compact" in registry.RAW_INPUT
+    assert "post-compact" in registry.events()
 
 
 def test_post_compact_cases_print_what_compact_log_prints(tmp_path, stdin, capsys, monkeypatch):

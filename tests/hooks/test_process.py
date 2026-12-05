@@ -75,6 +75,17 @@ def test_mem_still_loads_for_every_other_command():
     assert done.stdout.splitlines()[-1] == "True", done.stderr
 
 
+def test_other_commands_do_not_load_the_hook_modules():
+    code = (
+        "import sys; from memory_cli import launcher; launcher.main(['protocol']); "
+        "print(sorted(m for m in sys.modules if m.startswith('memory_cli.hooks')))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], check=False, cwd=ENGINE, capture_output=True, text=True
+    )
+    assert done.stdout.splitlines()[-1] == "[]", done.stderr
+
+
 def test_an_open_stdin_does_not_block_a_hook(tmp_path):
     code = (
         "import sys; from memory_cli.hooks import dispatch, registry; "

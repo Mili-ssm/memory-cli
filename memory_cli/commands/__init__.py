@@ -1,4 +1,4 @@
-"""The `mem` command handlers (A5, ADR 0028), a top layer like `entry`: it may import every package and only `mem` imports it.
+"""The `mem` command handlers (A5, ADR 0028), a top layer like `entry`: it may import every package but `hooks` (`hooks` imports `commands` for the session start text, so the reverse edge would be a cycle; `protocol.HOOK_EVENTS` is the shared list), and only `mem` and the session-index hook import it.
 
 Modules:
 

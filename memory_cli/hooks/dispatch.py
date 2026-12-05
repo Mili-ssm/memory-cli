@@ -79,9 +79,9 @@ def _hook(
     raw = "" if registry.skips_stdin(event, args) else hook_input.read_stdin(stdin_fd, limit)
     try:
         payload = hook_input.parse_payload(raw)
-    except ValueError:
-        if event not in registry.RAW_INPUT:
-            return _fail(f"{event}: standard input is not JSON")
+    except (
+        ValueError
+    ):  # input that is not JSON: every handler takes `payload=None` and the raw text
         payload = None
     printed = (
         io.StringIO()

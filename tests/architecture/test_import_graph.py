@@ -289,7 +289,7 @@ PACKAGE_DEPENDENCIES = {
     "research": {"core", "memories", "notes", "synthesize"},
     "hooks": {"core", "session", "commands"},
     "entry": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
-    "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate", "hooks"},
+    "commands": {"core", "memories", "syntheses", "notes", "corroborate", "research", "capture", "settle", "digest", "session", "synthesize", "integrate"},
 }  # fmt: skip
 # Engine modules that may import a package (tests, `bin/` and the eval harnesses are outside the engine).
 PACKAGE_IMPORTERS = {
@@ -300,9 +300,9 @@ PACKAGE_IMPORTERS = {
     "integrate": {"mem", "commands"},
     "digest": {"mem", "corroborate", "commands"},
     "session": {"mem", "commands", "hooks"},
-    "hooks": {"commands", "launcher"},
+    "hooks": {"launcher"},
     "entry": {"__main__"},
-    "commands": {"mem", "hooks"},
+    "commands": {"mem", "hooks"},  # `hooks.session_index` loads the session start text lazily
 }
 
 
@@ -332,6 +332,20 @@ def test_package_is_imported_only_by_its_importers():
             and any(dep.split(".")[0] == package for dep in deps)
         )
         assert not extra, f"modules importing {package} that may not: {extra}"
+
+
+def test_no_two_packages_import_each_other():
+    """One direction between two packages is a layer; both directions is a cycle that no dependency list above notices."""
+    graph = {name: _imported_engine_modules(tree, name) for name, tree in _trees().items()}
+    edges = {
+        (name.split(".")[0], dep.split(".")[0])
+        for name, deps in graph.items()
+        if name.split(".")[0] in PACKAGES
+        for dep in deps
+        if dep.split(".")[0] in PACKAGES
+    }
+    cycles = sorted(f"{a} <-> {b}" for a, b in edges if a < b and (b, a) in edges)
+    assert not cycles, f"packages importing each other: {cycles}"
 
 
 # Root modules: the entry points `mem`, `launcher` and `__main__`. No package may import them: a package that imports an entry

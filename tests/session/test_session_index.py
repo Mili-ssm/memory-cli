@@ -243,7 +243,9 @@ def test_hook_with_invalid_input_still_prints_and_logs(tmp_path, monkeypatch, ca
     assert (tmp_path / "data" / "hooks" / "log.jsonl").exists()
 
 
-def test_a_failing_session_text_is_logged_with_its_error(tmp_path, monkeypatch, capsys):
+def test_a_failing_session_text_is_logged_with_its_exception_type_only(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.chdir(tmp_path)
 
     def boom(*_a, **_k):
@@ -253,7 +255,7 @@ def test_a_failing_session_text_is_logged_with_its_error(tmp_path, monkeypatch, 
     assert hook_run(monkeypatch, tmp_path, "{}") == 0
     assert capsys.readouterr().out.rstrip("\n").split("\n") == FIXED
     rec = json.loads((tmp_path / "data" / "hooks" / "log.jsonl").read_text().splitlines()[0])
-    assert rec["error"] == "RuntimeError: store unreadable"
+    assert rec["error"] == "RuntimeError"  # the log promises no text and no path
 
 
 def test_without_hook_reads_no_input_and_logs_nothing(tmp_path, monkeypatch, capsys):

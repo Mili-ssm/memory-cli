@@ -104,11 +104,11 @@ def test_an_unknown_event_exits_zero_with_one_stderr_line(argv, capsys):
     assert out.err.startswith("memory: hook: ") and out.err.count("\n") == 1
 
 
-def test_bad_json_exits_zero_with_one_stderr_line(seen, tmp_path, capsys):
+def test_input_that_is_not_json_reaches_the_handler_as_no_payload(seen, tmp_path, capsys):
     assert _run(tmp_path, "{not json") == 0
     out = capsys.readouterr()
-    assert seen == [] and not out.out
-    assert out.err.startswith("memory: hook: ") and out.err.count("\n") == 1
+    assert [(hook.payload, hook.raw) for hook in seen] == [(None, "{not json")]
+    assert out.out == "handled\n" and not out.err
 
 
 def test_a_handler_exception_exits_zero_with_one_stderr_line(monkeypatch, tmp_path, capsys):

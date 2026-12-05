@@ -8,6 +8,18 @@ import os
 import sys
 
 PROTOCOLS = (1, 2)
+# The events `mem hook` handles, sorted. It lives here, not in `hooks.registry`, so `commands` need not import `hooks`;
+# a test holds it equal to the registry's handlers.
+HOOK_EVENTS = (
+    "offload-policy",
+    "post-compact",
+    "pre-compact",
+    "session-end",
+    "session-env",
+    "session-index",
+    "session-start-sync",
+    "subagent-start",
+)
 REQUIRE_ENV = "MEM_REQUIRE_PROTOCOL"
 EXIT_UNSUPPORTED = 78
 _DIST = "memory-cli"

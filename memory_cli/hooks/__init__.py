@@ -4,7 +4,7 @@
 `input`: what a handler receives: the host, the stdin JSON read under a deadline, the project folder
 `store_env`: which store and memories folder a hook hands to `mem` (the option, the `store` config file, a marked default store)
 `codex_options`: on Codex, the plugin options read from one config file each
-`options`: what handlers share: apply the host's options, start the capture
+`options`: what handlers share: the plugin option names, apply the host's options, start the capture
 `hook_record`: the `.hook` record of a config file the session-start hook wrote, so a hand-written one stays
 `offload_policy`: the session-start hook that prints the plugin's offload table
 `subagent_start`: the subagent-start hook, a fixed text for every subagent but the plugin's own
@@ -15,7 +15,7 @@
 `session_index`: the session-start hook that prints the CLI status line and the session text, bounded to 4 s; starts the capture sweep
 `session_start_sync`: the session-start hook that starts the store commit and sync detached; silent
 `pre_compact`: the pre-compact hook, the handoff instruction for the summary, then the detached capture
-`detached`: the detached start of `mem` or `mem-capture` the hooks share (output discarded, input closed or fed on a thread)
+`detached`: the detached start of `mem` or `mem-capture` the hooks share (output discarded, input closed or a temporary file the child reads)
 `find_claude`: the path of the `claude` binary that runs the session
 `dispatch`: runs one event; it never breaks the host session (exit 0 and one stderr line on any failure)
 

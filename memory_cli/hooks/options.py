@@ -8,6 +8,13 @@ from memory_cli.hooks import codex_options, detached
 
 AUTO_CAPTURE = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 RUNNER = "CLAUDE_PLUGIN_OPTION_RUNNER"
+AUTO_SETTLE = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE"
+AUTO_SETTLE_MINUTES = "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE_MINUTES"
+RULES_LAYOUT = "CLAUDE_PLUGIN_OPTION_RULES_LAYOUT"
+RULES_LAYOUTS = (
+    "grouped",
+    "digest",
+)  # the values of `rules_layout` that switch `MEM_RULES_LAYOUT`; any other is flat
 
 
 def apply_host_options(host: str) -> None:
