@@ -3,7 +3,8 @@ name: Release
 # Builds the distribution once, tests that exact artifact on Linux and macOS, rehearses an install, and publishes through
 # PyPI Trusted Publishing (OIDC, no tokens). Publishing runs only on a pushed `v*` tag (PyPI, after the owner approves
 # the `pypi` environment, which deploys only from `v*` tags) or a manual dispatch (TestPyPI rehearsal, `testpypi`
-# environment, `main` only); a pull request runs everything except publishing.
+# environment, `main` only, enforced by the job condition); a pull request that changes this file, `pyproject.toml` or
+# `tests/packaging/**` runs everything except publishing.
 
 on:
   push:
@@ -211,7 +212,7 @@ jobs:
           exit 0
 
   publish-testpypi:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
     needs: [build, test-artifact, rehearsal]
     runs-on: ubuntu-latest
     timeout-minutes: 10
