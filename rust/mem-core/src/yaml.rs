@@ -543,7 +543,7 @@ impl Constructor {
                 .find(|(existing, _)| same_key(existing, &key))
             {
                 Some(_) if self.profile == Profile::Hub => {
-                    let message = format!("found duplicate key {key:?}");
+                    let message = format!("found duplicate key {}", crate::py::repr(&key));
                     return Err(
                         key_line.map_or_else(|| Error::new(&message), |l| Error::at(l, &message))
                     );

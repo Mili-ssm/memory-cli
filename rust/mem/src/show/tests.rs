@@ -1,4 +1,5 @@
-use super::{command, contiguous, is_day, split_args};
+use super::{command, contiguous, split_args};
+use crate::cli::is_day;
 use std::ffi::OsString;
 
 fn os(args: &[&str]) -> Vec<OsString> {

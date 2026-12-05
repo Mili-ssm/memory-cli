@@ -4,6 +4,7 @@
 //!
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
+use crate::cli::{self, BROKEN_PIPE};
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Mode, Resolved};
@@ -12,8 +13,6 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-/// The exit status of a reader that closed the pipe: 128 + SIGPIPE, as `common.broken_pipe_status`.
-const BROKEN_PIPE: i32 = 141;
 const AMBIGUOUS_LISTED: usize = 10;
 
 fn command() -> Command {
@@ -67,49 +66,8 @@ fn command() -> Command {
         )
 }
 
-/// `[--root ROOT | --root=ROOT] (show | read) REST...` split into the root and the rest; `None` for any other shape
-/// (an abbreviation of `--root`, a root that looks like an option, another command).
 fn split_args(args: &[OsString]) -> Option<(Option<&str>, &[OsString])> {
-    let (root, rest) = match args {
-        [flag, value, rest @ ..] if flag == "--root" => {
-            let value = value.to_str().filter(|v| !v.starts_with('-'))?;
-            (Some(value), rest)
-        }
-        [joined, rest @ ..] if joined.to_str()?.starts_with("--root=") => {
-            (joined.to_str()?.strip_prefix("--root="), rest)
-        }
-        _ => (None, args),
-    };
-    let (word, rest) = rest.split_first()?;
-    (word == "show" || word == "read").then_some((root, rest))
-}
-
-/// Whether `text` is a `YYYY-MM-DD` day that exists (year 1 to 9999), the only form `MEM_TODAY` is meant to take.
-fn is_day(text: &str) -> bool {
-    let number = |part: &str| {
-        part.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| part.parse::<u32>().ok())
-            .flatten()
-    };
-    let parts: Vec<&str> = text.split('-').collect();
-    let [year, month, day] = parts[..] else {
-        return false;
-    };
-    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
-        return false;
-    }
-    let (Some(year), Some(month), Some(day)) = (number(year), number(month), number(day)) else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => 28 + u32::from(leap),
-        _ => return false,
-    };
-    year >= 1 && (1..=last).contains(&day)
+    cli::split_args(args, &["show", "read"])
 }
 
 /// Whether the values of `id` sit next to each other on the command line.
@@ -125,16 +83,7 @@ fn contiguous(matches: &clap::ArgMatches, id: &str) -> bool {
 pub fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = split_args(args)?;
     let env = Env::from_process();
-    // Show reads no date, so a clock pin changes nothing it prints; Python's `protocol.require` only rejects a
-    // pin that is not a day, with its own message
-    let clock_pinned = env.get("MEM_TEST_CLOCK") == Some("1")
-        && env
-            .get("MEM_TODAY")
-            .is_some_and(|day| !day.is_empty() && !is_day(day));
-    if env.get("MEM_SANDBOX") == Some("1")
-        || env.get("MEM_REQUIRE_PROTOCOL").is_some()
-        || clock_pinned
-    {
+    if cli::deferred_to_python(&env) {
         return None;
     }
     let words = std::iter::once(OsString::from("mem show")).chain(rest.iter().cloned());
