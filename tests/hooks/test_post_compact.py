@@ -12,6 +12,7 @@ import pytest
 from memory_cli.hooks import dispatch, post_compact
 from memory_cli.mem import main
 from memory_cli.session import compact_log
+from support import waiting
 
 SUMMARY_CHARS = 5_000_000
 NUDGE = 'The summary lists 1 item marked "not yet recorded": record each with mem remember before you continue.'
@@ -201,12 +202,21 @@ def test_a_check_that_hangs_is_dropped_at_a_shortened_limit(tmp_path, stdin, cap
 
     monkeypatch.setattr(compact_log, "check", hang)
     monkeypatch.setattr(post_compact, "TIME_LIMIT", 0.3)
+    outputs: list[str] = []
+    worker = threading.Thread(
+        target=lambda: outputs.append(hook(stdin, capsys, data(project(tmp_path)))), daemon=True
+    )
     try:
-        # returns while the check still waits: only the limit can end the call
-        assert not hook(stdin, capsys, data(project(tmp_path)))
+        worker.start()
+        # 10x the 0.3 s limit, under the real 4 s one: only the shortened limit can end the call
+        waiting.wait_until(
+            lambda: not worker.is_alive(), timeout=3, message="the hook waited on the check"
+        )
         assert not release.is_set()
+        assert outputs == [""]
     finally:
         release.set()
+        worker.join(5)
 
 
 @pytest.mark.parametrize(("waited", "left"), [(0.0, 4.0), (1.5, 2.5), (3.9, 0.1), (6.0, 0.0)])

@@ -39,7 +39,9 @@ GIT_TIMEOUT = 2.0  # seconds, per git call: the session start text has a hard li
 MAX_PARENT_FILES = (
     2000  # `*.md` files per parent, counted before any is parsed (about 0.07 ms a file)
 )
-PARENT_BUDGET_SECONDS = 0.25  # for all parents together, checked between files; 2,000 records load in about 80 ms on Linux (p95 125 ms); a slow Windows runner once dropped parents at this value (#44)
+# Shared by all parents, checked between files; a parent that does not fit is dropped with one stderr line. One parent of
+# 2,000 records loads in p50 77 ms, p95 84-124 ms on Linux; a slow Windows runner once dropped parents at 0.25 s (#44).
+PARENT_BUDGET_SECONDS = 0.25
 
 
 @dataclass(frozen=True)

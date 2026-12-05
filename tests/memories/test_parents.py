@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from memory_cli.memories import locations, parents, records
+from support.markers import linux_timing
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -320,6 +321,7 @@ def test_the_product_budget_for_all_parents_is_a_quarter_second(product_parent_b
 
 
 @pytest.mark.slow
+@linux_timing
 def test_a_parent_of_the_file_cap_loads_within_the_product_budget(
     home, env, tmp_path, product_parent_budget, capsys
 ):

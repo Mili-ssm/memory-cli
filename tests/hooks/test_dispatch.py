@@ -2,12 +2,14 @@
 
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
 from memory_cli.hooks import dispatch, registry
 from memory_cli.hooks import input as hook_input
 from memory_cli.hooks.input import HookInput
+from support import waiting
 
 
 @pytest.fixture
@@ -193,8 +195,8 @@ def test_plugin_root_precedence():
     assert hook_input.plugin_root({"MEM_PLUGIN_ROOT": ""}) is None
 
 
-def test_an_event_that_reads_no_input_does_not_wait_on_an_open_stdin(monkeypatch):
-    """The bash hook never read stdin: a host that leaves it open costs the hook nothing."""
+def test_an_event_that_reads_no_input_never_reads_stdin(monkeypatch):
+    """The bash hook never read stdin: an event in `NO_INPUT` does not even try."""
     seen: list[HookInput] = []
     reads: list[int | None] = []
     monkeypatch.setitem(registry.HANDLERS, "probe", lambda hook: seen.append(hook) or 0)
@@ -202,3 +204,29 @@ def test_an_event_that_reads_no_input_does_not_wait_on_an_open_stdin(monkeypatch
     monkeypatch.setattr(hook_input, "read_stdin", lambda fd, _deadline: reads.append(fd) or "x")
     assert dispatch.run(["probe"], stdin_fd=0, deadline=5) == 0
     assert reads == [] and not seen[0].raw and seen[0].payload is None
+
+
+@pytest.mark.slow
+def test_a_pipe_held_open_is_read_as_absent_input_at_the_deadline(monkeypatch):
+    """A real descriptor that never gets data nor EOF: the hook returns at the deadline with empty input."""
+    seen: list[HookInput] = []
+    monkeypatch.setitem(registry.HANDLERS, "probe", lambda hook: seen.append(hook) or 0)
+    monkeypatch.delenv(dispatch.HOST_ENV, raising=False)
+    read_end, write_end = os.pipe()
+    codes: list[int] = []
+    worker = threading.Thread(
+        target=lambda: codes.append(dispatch.run(["probe"], stdin_fd=read_end, deadline=0.2)),
+        daemon=True,
+    )
+    try:
+        worker.start()
+        # far above the 0.2 s deadline, so only a hang fails it
+        waiting.wait_until(
+            lambda: not worker.is_alive(), timeout=15, message="the hook waited on the open pipe"
+        )
+        assert codes == [0]
+        assert not seen[0].raw and seen[0].payload is None
+    finally:
+        os.close(write_end)  # EOF ends the reader thread
+        worker.join(5)
+        os.close(read_end)

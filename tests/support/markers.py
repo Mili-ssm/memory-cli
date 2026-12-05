@@ -13,3 +13,9 @@ posix_permissions = pytest.mark.skipif(
     sys.platform == "win32", reason="Windows has no POSIX permission bits"
 )
 posix_fifo = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFOs (os.mkfifo)")
+
+# A wall-clock budget measured on Linux: a slow Windows runner exceeds it by scheduling alone (the reason it was raised, #44).
+linux_timing = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the 0.25 s budget is measured on Linux; slow Windows runners miss it (#44)",
+)
