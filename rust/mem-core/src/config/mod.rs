@@ -215,7 +215,9 @@ fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, Unsupporte
     let rest = rest.trim_start_matches(separator);
     let base = home.trim_end_matches(separator);
     Ok(if rest.is_empty() {
-        PathBuf::from(if base.is_empty() { home } else { base })
+        PathBuf::from(if base.is_empty() { "/" } else { base })
+    } else if base.is_empty() {
+        PathBuf::from(format!("/{rest}")) // a home of `/`, as `posixpath` rstrips it to nothing
     } else {
         Path::new(base).join(rest)
     })

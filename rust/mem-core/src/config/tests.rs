@@ -1,6 +1,6 @@
 use super::{
-    Env, StoreSource, config_dir_for, data_dir_for, default_store_path_for, resolve_store_for,
-    store_source_for,
+    Env, StoreSource, config_dir_for, data_dir_for, default_store_path_for, expanduser,
+    resolve_store_for, store_source_for,
 };
 use std::path::PathBuf;
 
@@ -185,4 +185,13 @@ fn a_tilde_expands_from_home_and_a_user_form_is_left_to_python() {
     assert!(resolve_store_for(false, None, &nohome).is_err());
     let win = Env::from_pairs([("MEM_STORE", "~\\x"), ("USERPROFILE", "C:\\u")]);
     assert_eq!(resolve_store_for(true, None, &win), Ok(p("C:\\u/x")));
+}
+
+#[test]
+fn expanduser_follows_posixpath_for_a_home_of_the_root() {
+    let at = |home: &str, raw: &str| expanduser(false, raw, &env(&[("HOME", home)])).ok();
+    assert_eq!(at("/", "~/x"), p("/x"));
+    assert_eq!(at("/", "~"), p("/"));
+    assert_eq!(at("/h/", "~/x/y"), p("/h/x/y"));
+    assert_eq!(at("/h", "~"), p("/h"));
 }

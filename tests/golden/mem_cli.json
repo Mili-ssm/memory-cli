@@ -44,6 +44,26 @@
   "stderr": "usage: mem [-h] [--root ROOT]\n           {check,index,find,search,passages,related,show,read,topics,stats,review,fetch-sources,search-eval,rename,note,import,import-recover,unify,new,remember,session-index,compact-log,signal,confirm,observe,refute,forget,move,triage,supersede,merge,distinct,restore,promote,memories,curate,rules,settle,project-synthesis,synthesis,terms,projects,init,lifetimes,history,memory,install-command,protocol,diagnostics}\n           ...\nmem: error: --ranges needs --outline\n",
   "stdout": ""
  },
+ "error show no path": {
+  "code": 2,
+  "stderr": "usage: mem show [-h] [--section SECTION] [--outline] [--ranges] [--all]\n                [--project NAME] [--stored]\n                PATH [PATH ...]\nmem show: error: the following arguments are required: PATH\n",
+  "stdout": ""
+ },
+ "error show option without value": {
+  "code": 2,
+  "stderr": "usage: mem show [-h] [--section SECTION] [--outline] [--ranges] [--all]\n                [--project NAME] [--stored]\n                PATH [PATH ...]\nmem show: error: argument --section: expected one argument\n",
+  "stdout": ""
+ },
+ "error show path after option": {
+  "code": 2,
+  "stderr": "usage: mem [-h] [--root ROOT]\n           {check,index,find,search,passages,related,show,read,topics,stats,review,fetch-sources,search-eval,rename,note,import,import-recover,unify,new,remember,session-index,compact-log,signal,confirm,observe,refute,forget,move,triage,supersede,merge,distinct,restore,promote,memories,curate,rules,settle,project-synthesis,synthesis,terms,projects,init,lifetimes,history,memory,install-command,protocol,diagnostics}\n           ...\nmem: error: unrecognized arguments: b.md\n",
+  "stdout": ""
+ },
+ "error show unknown option": {
+  "code": 2,
+  "stderr": "usage: mem [-h] [--root ROOT]\n           {check,index,find,search,passages,related,show,read,topics,stats,review,fetch-sources,search-eval,rename,note,import,import-recover,unify,new,remember,session-index,compact-log,signal,confirm,observe,refute,forget,move,triage,supersede,merge,distinct,restore,promote,memories,curate,rules,settle,project-synthesis,synthesis,terms,projects,init,lifetimes,history,memory,install-command,protocol,diagnostics}\n           ...\nmem: error: unrecognized arguments: --bogus\n",
+  "stdout": ""
+ },
  "error stats PATH": {
   "code": 2,
   "stderr": "usage: mem [-h] [--root ROOT]\n           {check,index,find,search,passages,related,show,read,topics,stats,review,fetch-sources,search-eval,rename,note,import,import-recover,unify,new,remember,session-index,compact-log,signal,confirm,observe,refute,forget,move,triage,supersede,merge,distinct,restore,promote,memories,curate,rules,settle,project-synthesis,synthesis,terms,projects,init,lifetimes,history,memory,install-command,protocol,diagnostics}\n           ...\nmem: error: PATH needs --orphans\n",

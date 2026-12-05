@@ -1,4 +1,4 @@
-use super::{command, split_args};
+use super::{command, contiguous, is_day, split_args};
 use std::ffi::OsString;
 
 fn os(args: &[&str]) -> Vec<OsString> {
@@ -48,4 +48,35 @@ fn the_options_parse_as_argparse_defines_them() {
             .try_get_matches_from(["mem show", "a", "--nope"])
             .is_err()
     );
+}
+
+#[test]
+fn positionals_split_by_an_option_are_not_contiguous() {
+    let parse = |args: &[&str]| {
+        let words = std::iter::once("mem show").chain(args.iter().copied());
+        command().try_get_matches_from(words).unwrap()
+    };
+    assert!(contiguous(&parse(&["a", "b", "--outline"]), "paths"));
+    assert!(contiguous(&parse(&["--section", "X", "a", "b"]), "paths"));
+    assert!(!contiguous(&parse(&["a", "--outline", "b"]), "paths"));
+    assert!(!contiguous(&parse(&["a", "--section", "X", "b"]), "paths"));
+}
+
+#[test]
+fn a_clock_pin_is_taken_only_as_an_existing_day() {
+    for ok in ["2026-12-05", "2024-02-29", "0001-01-01"] {
+        assert!(is_day(ok), "{ok}");
+    }
+    for bad in [
+        "2026-02-29",
+        "2026-13-01",
+        "20261205",
+        "2026-1-05",
+        "0000-01-01",
+        "x",
+        "+026-12-05",
+        "2026-12-05 ",
+    ] {
+        assert!(!is_day(bad), "{bad}");
+    }
 }

@@ -2,7 +2,7 @@
 //! the Python engine prints; any other call (a handle of a memory, a synthesis or a project, a store that does not
 //! exist, `--project`, a sandboxed or protocol-pinned session) returns `None` and goes to `mem-py` unchanged.
 //!
-//! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` and parse errors come from clap.
+//! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
@@ -84,11 +84,57 @@ fn split_args(args: &[OsString]) -> Option<(Option<&str>, &[OsString])> {
     (word == "show" || word == "read").then_some((root, rest))
 }
 
+/// Whether `text` is a `YYYY-MM-DD` day that exists (year 1 to 9999), the only form `MEM_TODAY` is meant to take.
+fn is_day(text: &str) -> bool {
+    let number = |part: &str| {
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let parts: Vec<&str> = text.split('-').collect();
+    let [year, month, day] = parts[..] else {
+        return false;
+    };
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day)) = (number(year), number(month), number(day)) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + u32::from(leap),
+        _ => return false,
+    };
+    year >= 1 && (1..=last).contains(&day)
+}
+
+/// Whether the values of `id` sit next to each other on the command line.
+fn contiguous(matches: &clap::ArgMatches, id: &str) -> bool {
+    let indices: Vec<usize> = matches
+        .indices_of(id)
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    indices.windows(2).all(|pair| pair[1] == pair[0] + 1)
+}
+
 /// Runs `mem show` and returns its exit code; `None` when the call is not one this binary prints by itself.
 pub fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = split_args(args)?;
     let env = Env::from_process();
-    if env.get("MEM_SANDBOX") == Some("1") || env.get("MEM_REQUIRE_PROTOCOL").is_some() {
+    // Show reads no date, so a clock pin changes nothing it prints; Python's `protocol.require` only rejects a
+    // pin that is not a day, with its own message
+    let clock_pinned = env.get("MEM_TEST_CLOCK") == Some("1")
+        && env
+            .get("MEM_TODAY")
+            .is_some_and(|day| !day.is_empty() && !is_day(day));
+    if env.get("MEM_SANDBOX") == Some("1")
+        || env.get("MEM_REQUIRE_PROTOCOL").is_some()
+        || clock_pinned
+    {
         return None;
     }
     let words = std::iter::once(OsString::from("mem show")).chain(rest.iter().cloned());
@@ -97,16 +143,17 @@ pub fn run(args: &[OsString]) -> Option<i32> {
     }
     let matches = match command().try_get_matches_from(words) {
         Ok(matches) => matches,
-        Err(error) => {
-            let code = if error.kind() == ErrorKind::DisplayHelp {
-                0
-            } else {
-                2
-            };
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
             let _ = error.print();
-            return Some(code);
+            return Some(0);
         }
+        // Any other parse error is argparse's to word and exit with: Python prints it
+        Err(_) => return None,
     };
+    // argparse takes `PATH...` as one run: a path after an option is an error there, and clap accepts it
+    if !contiguous(&matches, "paths") || rest.iter().any(|a| a == "--") {
+        return None;
+    }
     let paths: Vec<&String> = matches.get_many("paths")?.collect();
     let sections: Vec<String> = matches
         .get_many::<String>("section")

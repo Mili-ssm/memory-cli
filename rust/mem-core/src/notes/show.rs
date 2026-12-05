@@ -15,16 +15,9 @@ pub struct Mode {
 
 const SECTION_LEVEL: usize = 2;
 
-/// `str.casefold` for the characters the engine meets: lowercase plus the full foldings that differ from it.
+/// `str.casefold`: the full case folding of Unicode `CaseFolding.txt` (statuses C and F).
 fn casefold(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| match c {
-            '\u{df}' | '\u{1e9e}' => "ss".chars().collect::<Vec<_>>(),
-            '\u{3c2}' => vec!['\u{3c3}'],
-            '\u{17f}' => vec!['s'],
-            other => other.to_lowercase().collect(),
-        })
-        .collect()
+    caseless::default_case_fold_str(text)
 }
 
 fn words(text: &str) -> usize {

@@ -52,11 +52,12 @@ fn outline_ranges_count_words_and_end_before_a_heading_of_the_same_level() {
 }
 
 #[test]
-fn casefold_folds_sharp_s_and_final_sigma() {
+fn casefold_is_the_full_unicode_folding() {
     assert_eq!(
         casefold("Stra\u{df}e \u{3a3}\u{3c2}"),
         "strasse \u{3c3}\u{3c3}"
     );
+    assert_eq!(casefold("\u{fb01}x \u{149} \u{17f}"), "fix \u{2bc}n s");
 }
 
 fn meta(yaml: &str) -> crate::yaml::Value {
