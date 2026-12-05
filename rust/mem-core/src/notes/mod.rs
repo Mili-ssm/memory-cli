@@ -4,13 +4,17 @@
 
 mod discover;
 mod due;
+mod find;
 mod resolve;
 mod show;
+mod topics;
 
 pub use discover::{discover_notes, to_json};
 pub use due::due_counts;
+pub use find::{Detail, Filters, Matched, Stop, format_hit, matching_notes, short_handles};
 pub use resolve::{Resolved, resolve_note};
 pub use show::{Mode, note_block};
+pub use topics::{Topics, TopicsError, unknown_topic_message};
 
 use crate::yaml::Value;
 

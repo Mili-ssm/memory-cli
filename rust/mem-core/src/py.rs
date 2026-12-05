@@ -53,6 +53,28 @@ pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// `str.splitlines()`: the lines without their boundaries, and no empty last line for a final boundary.
+#[must_use]
+pub fn splitlines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if is_line_break(c) {
+            lines.push(&text[start..i]);
+            start = i + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
+                chars.next();
+                start += 1;
+            }
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
 /// The number of items `str.splitlines()` returns (line boundaries as Python counts them).
 #[must_use]
 pub fn line_count(text: &str) -> usize {
@@ -454,8 +476,17 @@ pub fn iso_date(text: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{iso_date, line_count, repr, repr_float, strip};
+    use super::{iso_date, line_count, repr, repr_float, splitlines, strip};
     use crate::yaml::Value;
+
+    #[test]
+    fn splitlines_matches_python() {
+        assert_eq!(splitlines("a\nb\n"), ["a", "b"]);
+        assert_eq!(splitlines("a\r\nb\rc\u{c}d\u{2028}"), ["a", "b", "c", "d"]);
+        assert_eq!(splitlines("\n\nx"), ["", "", "x"]);
+        assert_eq!(splitlines(""), [] as [&str; 0]);
+        assert_eq!(splitlines("x").len(), line_count("x"));
+    }
 
     #[test]
     fn float_repr_matches_python() {

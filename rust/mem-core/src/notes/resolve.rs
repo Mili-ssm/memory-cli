@@ -15,7 +15,7 @@ pub enum Resolved {
 }
 
 /// A note's handle: the file stem of a literature or knowledge note, the folder id of an investigation.
-fn handle(rel: &str) -> &str {
+pub(super) fn handle(rel: &str) -> &str {
     let path = Path::new(rel);
     let part = if rel.starts_with("research/") {
         path.parent().and_then(Path::file_name)

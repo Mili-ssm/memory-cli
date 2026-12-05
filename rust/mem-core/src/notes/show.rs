@@ -25,7 +25,7 @@ fn words(text: &str) -> usize {
 }
 
 /// Per line: whether it is a fence line or inside a fenced code block (`links._in_fence`).
-fn in_fence(lines: &[&str]) -> Vec<bool> {
+pub(super) fn in_fence(lines: &[&str]) -> Vec<bool> {
     /// The run of backticks or tildes of an opening fence (up to three leading spaces), else `None`.
     fn fence(line: &str) -> Option<&str> {
         let rest = line.trim_start_matches(' ');
@@ -177,7 +177,7 @@ fn outline_ranges(lines: &[&str], body_line: usize) -> Vec<String> {
         .collect()
 }
 
-fn get<'a>(meta: &'a Value, key: &str) -> Option<&'a Value> {
+pub(super) fn get<'a>(meta: &'a Value, key: &str) -> Option<&'a Value> {
     match meta {
         Value::Map(pairs) => pairs
             .iter()
@@ -188,7 +188,7 @@ fn get<'a>(meta: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// One line of the fields an agent needs to judge a note; missing fields are left out.
-fn key_facts(note_type: &str, meta: &Value) -> Option<String> {
+pub(super) fn key_facts(note_type: &str, meta: &Value) -> Option<String> {
     let keys: &[&str] = match note_type {
         "knowledge" => &["confidence", "updated", "level"],
         "literature" => &["year", "kind", "url", "level"],
@@ -212,6 +212,28 @@ fn key_facts(note_type: &str, meta: &Value) -> Option<String> {
         })
         .collect();
     (!facts.is_empty()).then(|| facts.join(" \u{b7} "))
+}
+
+/// The lead section of a note, indented, for the `summary` detail of `mem find`: `Claim` or `TL;DR`, else the first
+/// `## ` section.
+pub(super) fn summary_lines(note_type: &str, body: &[&str]) -> Vec<String> {
+    let lead = match note_type {
+        "knowledge" => Some("Claim".to_owned()),
+        "literature" => Some("TL;DR".to_owned()),
+        _ => headings(body)
+            .into_iter()
+            .find(|(_, level)| *level == SECTION_LEVEL)
+            .map(|(i, _)| py::strip(&body[i][2..]).to_owned()),
+    };
+    let Some(lead) = lead else {
+        return Vec::new();
+    };
+    sections(body, &[lead])
+        .into_iter()
+        .skip(1)
+        .filter(|line| !py::strip(line).is_empty())
+        .map(|line| format!("  {line}"))
+        .collect()
 }
 
 fn header(note_type: &str, meta: &Value) -> Vec<String> {

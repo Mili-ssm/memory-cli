@@ -259,6 +259,15 @@ def test_note_counts_on_the_thresholds(notes_root):
     assert due.due_counts(notes_root, TODAY) == (3, 2)  # t-over, t-child, t-two; l-over, l-child
 
 
+def test_a_topic_id_that_is_not_text_does_not_stop_the_counts(run_rust, tmp_path):
+    root = tmp_path / "hub"
+    matching_store.build_notes(root)
+    topics = root / "topics.yaml"
+    topics.write_text(topics.read_text(encoding="utf-8") + "7: {parent: llm}\n", encoding="utf-8")
+    rust = run_rust("__due-counts", "--today", TODAY.isoformat(), "--notes", root, tmp_path)
+    assert rust["notes"] == list(due.due_counts(root, TODAY)) == [3, 2]
+
+
 @pytest.mark.parametrize("breakage", ["missing", "not-a-mapping", "no-llm", "yaml-error", "empty"])
 def test_a_topics_file_that_cannot_be_used_counts_nothing(run_rust, notes_root, tmp_path, breakage):
     root = tmp_path / "hub"
