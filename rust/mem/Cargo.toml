@@ -14,3 +14,4 @@ workspace = true
 
 [dependencies]
 mem-core = { version = "0.9.1", path = "../mem-core" }
+serde_json = "1"

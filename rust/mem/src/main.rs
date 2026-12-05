@@ -5,13 +5,15 @@
 //! parity tests compare the two). Once a command is ported, `ported` handles it before the fallback is tried.
 
 mod fallback;
+mod yaml_dump;
 mod yaml_load;
 
-/// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entry is the
-/// hidden test-only `__yaml-load`: no user-facing command is ported yet.
+/// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entries are the
+/// hidden test-only `__yaml-load` and `__yaml-dump`: no user-facing command is ported yet.
 fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
     match args.split_first() {
         Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
+        Some((command, rest)) if command == yaml_dump::COMMAND => Some(yaml_dump::run(rest)),
         _ => None,
     }
 }

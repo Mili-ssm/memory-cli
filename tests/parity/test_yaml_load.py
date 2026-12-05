@@ -11,29 +11,13 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from memory_cli.core import frontmatter
-from parity import corpus, yaml_canon
-from support import process_mode
+from parity import yaml_canon
 
 pytestmark = pytest.mark.slow
-
-_BINARY_ENV = os.environ.get(
-    "MEM_RUST_BIN"
-)  # read at import: the per-test environment drops `MEM_*`
-
-
-@pytest.fixture(scope="session")
-def mem_binary() -> Path:
-    try:
-        binary = Path(_BINARY_ENV) if _BINARY_ENV else process_mode._build_rust_binary()
-    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
-        pytest.skip(f"the Rust binary is not available: {exc}")
-    return binary
 
 
 @pytest.fixture(scope="session")
@@ -125,18 +109,6 @@ SCALARS = {
 @pytest.mark.parametrize("name", SCALARS)
 def test_known_cases_match_pyyaml(rust_load, name, profile):
     same(rust_load, SCALARS[name], profile)
-
-
-@pytest.fixture(scope="module")
-def corpus_heads(tmp_path_factory) -> list[tuple[str, str]]:
-    root = tmp_path_factory.mktemp("yaml-corpus") / "store"
-    corpus.build(root)
-    heads = []
-    for path in sorted(root.rglob("*.md")):
-        parts = frontmatter.split(path.read_bytes().decode("utf-8"))
-        if parts is not None:
-            heads.append((path.relative_to(root).as_posix(), parts.head))
-    return heads
 
 
 @pytest.mark.parametrize("profile", ["safe", "hub"])
