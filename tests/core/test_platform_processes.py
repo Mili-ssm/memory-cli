@@ -145,3 +145,28 @@ def test_a_detached_child_outlives_its_parent_and_kill_tree_takes_its_grandchild
 
     # `taskkill /T /F` returns before a loaded runner has ended every process
     wait_until(gone, timeout=15, interval=0.5, message="the grandchild outlived kill_tree")
+
+
+def test_parent_executable_reads_the_proc_link_on_linux(monkeypatch):
+    monkeypatch.setattr(processes, "LINUX", True)
+    monkeypatch.setattr(os, "getppid", lambda: 42)
+    seen: list[str] = []
+    monkeypatch.setattr(os, "readlink", lambda path: seen.append(path) or "/opt/bin/claude")
+    assert processes.parent_executable() == "/opt/bin/claude"
+    assert seen == ["/proc/42/exe"]
+
+
+def test_parent_executable_is_none_when_the_link_is_unreadable(monkeypatch):
+    monkeypatch.setattr(processes, "LINUX", True)
+
+    def gone(path):
+        raise OSError("gone")
+
+    monkeypatch.setattr(os, "readlink", gone)
+    assert processes.parent_executable() is None
+
+
+def test_parent_executable_is_none_off_linux_without_reading_proc(monkeypatch):
+    monkeypatch.setattr(processes, "LINUX", False)
+    monkeypatch.setattr(os, "readlink", lambda path: pytest.fail("no /proc here"))
+    assert processes.parent_executable() is None

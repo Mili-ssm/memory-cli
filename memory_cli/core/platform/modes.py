@@ -6,12 +6,13 @@ user id.
 Windows: `os.fchmod` does not exist before Python 3.13 and `os.chmod` only toggles the read-only bit, so
 `chmod_fd` does nothing: privacy comes from the ACL of the per-user profile folder where the engine keeps its
 files. There is no process umask, so `umask` returns the usual 0o022 and a computed `0o666 & ~umask` stays sane.
-`st_uid` is always 0, so `owned_by_me` is True: ownership is not checked on Windows, for the same reason (a
+`has_mode` is True there. `st_uid` is always 0, so `owned_by_me` is True: ownership is not checked on Windows, for the same reason (a
 folder under the user profile is private by ACL; a folder elsewhere is not vetted)."""
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from memory_cli.core.platform.system import WINDOWS
 
@@ -31,6 +32,11 @@ def umask() -> int:
     mask = os.umask(0)
     os.umask(mask)
     return mask
+
+
+def has_mode(path: str | Path, mode: int) -> bool:
+    """The permission bits of `path` equal `mode`; always True on Windows, which has no POSIX bits."""
+    return WINDOWS or (Path(path).stat().st_mode & 0o777) == mode
 
 
 def owned_by_me(info: os.stat_result) -> bool:

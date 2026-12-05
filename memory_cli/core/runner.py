@@ -311,7 +311,7 @@ def run_codex(
     """Run a Codex session with the prompt on stdin (closed after it); output decoded as UTF-8 with replacement. A
     timeout returns the partial output with `timed_out=True` and no return code, an `OSError` propagates (also for a
     `.cmd`/`.bat` launcher whose path or arguments `cmd.exe` would re-read as syntax)."""
-    headless.refuse_unsafe_script(cmd)
+    executables.refuse_unsafe_script(cmd)
     process = processes.popen_detached(
         cmd,
         cwd=cwd,

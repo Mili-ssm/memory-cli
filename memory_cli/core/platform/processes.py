@@ -9,6 +9,8 @@ without the flag. `kill_tree` runs `taskkill /T /F`, which walks the parent link
 no job object (simpler): a timed-out child is alive when killed, so the walk reaches its descendants; a grandchild
 whose parent already exited is not reached.
 
+`parent_executable` reads `/proc` and answers only on Linux.
+
 Signals: Windows defines SIGTERM, SIGINT and SIGBREAK (delivered on Ctrl+Break; Python does not promise delivery
 when the console closes) but no SIGHUP, so SIGBREAK is the nearest stand-in for the hang-up of a closing terminal.
 An external `TerminateProcess` skips Python handlers and `finally`, so a detached child may outlive its parent
@@ -25,7 +27,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from memory_cli.core.platform.executables import system_program
-from memory_cli.core.platform.system import WINDOWS
+from memory_cli.core.platform.system import LINUX, WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -77,6 +79,16 @@ def kill_tree(process: subprocess.Popen[Any], *, ignore_permission: bool = True)
         )
     with contextlib.suppress(OSError):
         process.kill()  # the child itself, when taskkill is missing or timed out
+
+
+def parent_executable() -> str | None:
+    """The executable path of the parent process, read from `/proc` on Linux; None elsewhere or when unreadable."""
+    if not LINUX:
+        return None
+    try:
+        return os.readlink(f"/proc/{os.getppid()}/exe")
+    except OSError:
+        return None
 
 
 def catchable_signals() -> list[signal.Signals]:

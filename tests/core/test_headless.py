@@ -261,12 +261,12 @@ def test_a_plain_launcher_keeps_the_prompt_as_an_argument() -> None:
 def test_permission_path_on_windows_is_the_absolute_form_claude_code_matches(
     path: str, rule_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executables, "WINDOWS", True)
+    monkeypatch.setattr(headless, "WINDOWS", True)
     assert headless.permission_path(path) == rule_path
 
 
 def test_permission_path_on_posix_is_the_plain_slash_form(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(executables, "WINDOWS", False)
+    monkeypatch.setattr(headless, "WINDOWS", False)
     assert headless.permission_path("/home/u/work") == "//home/u/work"
     # a backslash is a legal file name character there: it must survive
     assert headless.permission_path("/home/u/a\\b") == "//home/u/a\\b"
