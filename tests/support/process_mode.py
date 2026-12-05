@@ -21,6 +21,8 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 from memory_cli.core import resources
 from support import clock
 
@@ -97,6 +99,16 @@ def entry_name(main: Callable[..., int | None]) -> str | None:
 def run(
     entry: str | None, argv: list[str], env: dict[str, str], cwd: str | None, stdin: str
 ) -> subprocess.CompletedProcess[str]:
+    if (
+        os.name == "nt"
+    ):  # Windows passes argv as UTF-16: a byte that is not UTF-8 (a lone surrogate) cannot reach a process
+        for arg in argv:
+            try:
+                arg.encode("utf-8")
+            except UnicodeEncodeError:
+                pytest.skip(
+                    "an argument that is not valid UTF-8 cannot be passed to a Windows process"
+                )
     return subprocess.run(
         [*mem_command(entry), *argv],
         env=clock.child_env(resources.child_env(env)),
