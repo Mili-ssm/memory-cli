@@ -2,8 +2,10 @@
 
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from memory_cli import mem
@@ -808,6 +810,39 @@ def test_the_budget_ends_with_the_sync(pair, monkeypatch):
     Clock(monkeypatch)
     assert history_sync.sync(b) is None
     assert git_run._DEADLINE.get() is None
+
+
+def test_the_computed_step_timeout_is_what_each_git_call_is_handed(tmp_path, monkeypatch):
+    """Only the clock is fake: the limit the engine computes must reach the git process, not just be computed."""
+    now = [1000.0]
+    monkeypatch.setattr(git_run, "_clock", lambda: now[0])
+    handed: list[tuple[str, float | None]] = []
+
+    def run(cmd, **kwargs):
+        handed.append(("run", kwargs["timeout"]))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def communicate(timeout: float | None = None):
+        handed.append(("grouped", timeout))
+        return "", ""
+
+    proc = SimpleNamespace(returncode=0, communicate=communicate, poll=lambda: 0)
+
+    monkeypatch.setattr(
+        git_run.subprocess, "run", run
+    )  # not executed: no real git runs under a derived limit
+    monkeypatch.setattr(history_sync.processes, "popen_detached", lambda *a, **k: proc)
+    token = git_run._DEADLINE.set(now[0] + history_sync.SYNC_BUDGET)
+    try:
+        now[0] += (
+            history_sync.SYNC_BUDGET - 5
+        )  # 5 s of the budget left, under the 10 s a git call and the 15 s a merge may take
+        git_run._git(tmp_path, "status")
+        history_sync._run_grouped(tmp_path, ["merge-tree"], history_sync.MERGE_TIMEOUT)
+    finally:
+        git_run._DEADLINE.reset(token)
+    git_run._git(tmp_path, "status")  # no sync running: its own limit
+    assert handed == [("run", 5.0), ("grouped", 5.0), ("run", git_run.TIMEOUT)]
 
 
 # ---- the history commit at a session point ----

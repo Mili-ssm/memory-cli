@@ -885,7 +885,11 @@ def test_session_start_text_stays_printable(tmp_path, monkeypatch, capsys):
         text = text.replace(pad("Rule 1", 103), pad(f"Rule {n}", 103))
         text = text.replace("topic00", f"topic{(n - 1) // 2:02}")
         (folder / f"claim-{n}.md").write_text(text, encoding="utf-8")
-    groups = digest_lessons.topics_of(records.load_memories(folder, "global"), TODAY)
+    loaded = records.load_memories(folder, "global")
+    assert len(loaded) == 150 and all(
+        m.error is None for m in loaded
+    )  # a copy that fails to load would shrink it
+    groups = digest_lessons.topics_of(loaded, TODAY)
     full = {
         "topics": {
             t: _full(ls, t, "h" * 80, {m.handle: pad("Digest", 120) for m in ls})["topics"][t]

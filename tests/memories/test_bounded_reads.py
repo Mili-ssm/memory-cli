@@ -1,5 +1,6 @@
 """A memory file or curation log from a cloned repository is read within a size cap, never whole."""
 
+import contextlib
 import json
 import os
 
@@ -35,7 +36,46 @@ def no_whole_reads(monkeypatch):
     monkeypatch.setattr("pathlib.Path.read_bytes", refuse)
 
 
-def test_a_huge_memory_file_is_an_unparseable_record_and_is_never_read(tmp_path, no_whole_reads):
+class Spy:
+    """Every read the engine makes on the handles `safe_io` opens: `(bytes asked, bytes returned)`."""
+
+    def __init__(self, handle, reads):
+        self._handle = handle
+        self._reads = reads
+
+    def read(self, size=-1):
+        data = self._handle.read(size)
+        self._reads.append((size, len(data)))
+        return data
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The sizes of the reads on the handles `safe_io` opens: an unbounded `read()` would show as a size below 0."""
+    seen: list[tuple[int | None, int]] = []
+    real = safe_io._open_regular
+
+    @contextlib.contextmanager
+    def spied(path, follow_symlinks):
+        with real(path, follow_symlinks) as handle:
+            yield Spy(handle, seen)
+
+    monkeypatch.setattr(safe_io, "_open_regular", spied)
+    return seen
+
+
+def assert_bounded(reads, limit):
+    """Each read asks for at most `limit` bytes and the files together hand back no more than that plus one read."""
+    assert reads
+    assert all(asked is not None and 0 <= asked <= limit for asked, _ in reads), reads
+
+
+def test_a_huge_memory_file_is_an_unparseable_record_and_is_never_read(
+    tmp_path, no_whole_reads, reads
+):
     folder = tmp_path / ".memory"
     folder.mkdir()
     # 16x the cap is as refused as 4 GiB; Windows (NTFS) zero-fills what it cannot keep sparse, which took 33 s of
@@ -45,6 +85,10 @@ def test_a_huge_memory_file_is_an_unparseable_record_and_is_never_read(tmp_path,
     found = {m.handle: m for m in parse.load_memories(folder, "project")}
     assert found["ok"].error is None
     assert "larger than 1024 KiB" in (found["big"].error or "")
+    assert_bounded(reads, model.MAX_FILE_BYTES + 1)
+    assert sum(got for _, got in reads) <= model.MAX_FILE_BYTES + 1 + len(
+        GOOD
+    )  # the huge file gave one capped read
 
 
 def test_a_memory_file_just_over_the_cap_is_refused_and_one_at_the_cap_is_read(tmp_path):
@@ -87,13 +131,22 @@ def test_a_global_memory_that_is_a_symlink_is_still_read(tmp_path):
     assert parse.load_memories(folder, "global")[0].error is None
 
 
-def test_a_huge_curation_log_is_not_read_so_there_is_nothing_to_undo(tmp_path, no_whole_reads):
+def test_a_huge_curation_log_is_read_only_from_its_tail(
+    tmp_path, monkeypatch, no_whole_reads, reads
+):
+    tail = 64 * 1024  # a small tail keeps the file small: 16x the cap is as refused as 4 GiB
+    monkeypatch.setattr(journal, "LOG_TAIL_BYTES", tail)
     memory = tmp_path / "m.md"
     memory.write_text(GOOD, encoding="utf-8")
-    sparse(
-        tmp_path / journal.CURATION_LOG, 16 * journal.LOG_TAIL_BYTES
-    )  # not 4 GiB: see the memory-file test
+    entry = json.dumps({"action": "edit", "handle": "m", "before": "old"}) + "\n"
+    with (tmp_path / journal.CURATION_LOG).open("wb") as log:
+        log.write(
+            entry.encode()
+        )  # a valid entry far before the tail: a read of the whole file would find it
+        log.truncate(16 * tail)
     assert journal.last_log_entry(Logged(memory)) is None
+    assert_bounded(reads, tail + 1)
+    assert sum(got for _, got in reads) <= tail + 1
 
 
 def test_a_curation_log_over_one_mib_still_yields_its_last_entry(tmp_path):
