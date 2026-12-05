@@ -67,6 +67,8 @@ def test_a_changed_test_selects_itself_only():
         "scripts/affected.py",
         "unknown_top_level_file",
         "tests/fixtures/valid/anything.yaml",
+        "tests/fixtures/valid/notes/anything.md",  # a markdown fixture is test data, not documentation
+        "memory_cli/__init__.py",
     ],
 )
 def test_shared_or_unmapped_files_select_everything(path):
@@ -80,3 +82,12 @@ def test_documentation_selects_nothing(path):
 
 def test_one_unmapped_file_among_mapped_ones_selects_everything():
     assert affected.select(["README.md", "memory_cli/notes/index.py", "Makefile"]) == affected.ALL
+
+
+def test_a_deleted_engine_module_selects_everything():
+    """With `--no-renames` a moved module shows its old path as deleted, so importers outside its folder run."""
+    assert affected.select(["memory_cli/notes/gone_module.py"]) == affected.ALL
+
+
+def test_git_diff_reports_renames_as_deletions():
+    assert "--no-renames" in affected.diff_command("main...HEAD")

@@ -371,7 +371,7 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 uv sync --group dev                       # pinned Ruff and basedpyright, pytest
 uv tool install pre-commit && pre-commit install   # once per clone: commit checks lint and types, push runs the suite
 uv run pytest tests -q -n auto            # full suite; `-m "not slow"` skips the tests that spawn processes
-uv run scripts/affected.py --run          # only the tests your uncommitted changes affect; `--base origin/main` compares with a branch, `--list` only prints them
+uv run scripts/affected.py --run          # only the tests your branch changes affect (commits since `origin/main`, uncommitted and untracked files); `--base REF` compares with another branch, `--list` only prints them
 uv run ruff check . && uv run ruff format --check .
 uv run basedpyright
 uv build                                  # sdist, then the wheel from it

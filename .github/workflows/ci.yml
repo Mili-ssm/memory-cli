@@ -23,7 +23,7 @@ env:
 
 jobs:
   # Pull requests run only the tests the change affects (scripts/affected.py); main, the nightly run, a manual run and
-  # the release workflow run everything. A job is never skipped, because a skipped required check blocks the merge.
+  # the release workflow run everything. A job is never skipped (`!cancelled()`, and it fails when `select` did), because a skipped required check can let a merge through.
   select:
     name: select tests
     runs-on: ubuntu-latest
@@ -50,6 +50,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     needs: select
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -58,6 +59,12 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.12", "3.14", "3.15"]
     steps:
+      - name: Selection must have succeeded
+        if: needs.select.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
@@ -71,6 +78,7 @@ jobs:
         env:
           SELECTION: ${{ needs.select.outputs.tests }}
         run: |
+          set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
           uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20
       - name: Nothing to test
@@ -81,9 +89,16 @@ jobs:
   test-windows:
     name: test (windows-latest, py3.12)
     needs: select
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
+      - name: Selection must have succeeded
+        if: needs.select.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
@@ -97,6 +112,7 @@ jobs:
         env:
           SELECTION: ${{ needs.select.outputs.tests }}
         run: |
+          set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
           uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20
       - name: Nothing to test

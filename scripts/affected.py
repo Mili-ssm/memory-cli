@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Select the tests a change affects (owner decision 2026-12-05: pull requests run these, a release runs everything).
 
-Input is a list of changed files: arguments, `--base REF` (`git diff REF...HEAD`), or neither (uncommitted and
-untracked files). A test file is selected when the static import closure of the test, its sibling helpers, its
+Input is a list of changed files: arguments, `--base REF` (`git diff REF...HEAD`), or neither (the branch's commits
+since its merge-base with `origin/main` when that ref exists, plus uncommitted and untracked files). A test file is selected when the static import closure of the test, its sibling helpers, its
 conftest files and `tests/support` contains a changed engine module. Every test of a feature package is also selected
 when that package changes, because the tests that launch `mem` reach the engine through a subprocess the closure
 cannot see. The architecture and packaging tests scan the whole tree, so they run with any engine change.
@@ -31,6 +31,7 @@ ALL = "ALL"
 PACKAGE_DIR = REPO / ROOT
 TESTS_DIR = REPO / "tests"
 FULL_RUN_ENGINE = {
+    "__init__.py",  # the package root maps to no module name
     "mem.py",
     "launcher.py",
     "__main__.py",
@@ -54,7 +55,12 @@ ALWAYS_RUN = (
 
 
 def _is_docs(path: str) -> bool:
-    return not path.startswith(f"{ROOT}/") and (path.endswith(".md") or path.startswith("docs/"))
+    if path.startswith((
+        f"{ROOT}/",
+        "tests/",
+    )):  # package data and test fixtures are not documentation
+        return False
+    return path.endswith(".md") or path.startswith("docs/")
 
 
 def _tree(path: Path) -> ast.Module:
@@ -190,16 +196,26 @@ def select(changed: list[str]) -> list[str] | str:
     return sorted(selected)
 
 
+def diff_command(*revs: str) -> list[str]:
+    """`--no-renames` reports a rename as a deletion of the old path (which selects ALL) plus the new one."""
+    return ["git", "diff", "--name-only", "--no-renames", *revs]
+
+
 def changed_files(base: str | None, files: list[str]) -> list[str]:
     if files:
         return files
     if base:
-        cmd = ["git", "diff", "--name-only", f"{base}...HEAD"]
-        return _git(cmd)
-    return sorted(
-        set(_git(["git", "diff", "--name-only", "HEAD"]))
-        | set(_git(["git", "ls-files", "--others", "--exclude-standard"]))
+        return _git(diff_command(f"{base}...HEAD"))
+    changed = set(_git(diff_command("HEAD"))) | set(
+        _git(["git", "ls-files", "--others", "--exclude-standard"])
     )
+    if _git_ok(["git", "rev-parse", "--verify", "-q", "origin/main"]):
+        changed |= set(_git(diff_command("origin/main...HEAD")))
+    return sorted(changed)
+
+
+def _git_ok(cmd: list[str]) -> bool:
+    return subprocess.run(cmd, cwd=REPO, check=False, capture_output=True).returncode == 0
 
 
 def _git(cmd: list[str]) -> list[str]:
