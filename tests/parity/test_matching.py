@@ -5,8 +5,8 @@ folders given; the same shape comes from `matching.pairs_by`, `matching.refuted_
 `notes.due.due_counts`. Both must agree on the parity corpus and on a deterministic store whose memories sit on the
 edges of every rule (see `matching_store`). Skipped when the Rust binary cannot be built or found (`MEM_RUST_BIN`).
 
-The Rust side reads a file's day in UTC, so the Python side runs with `TZ=UTC` where `time.tzset` exists; the
-"no short form" kind needs the corroborate rules and is not ported (Python leaves it out without `attempts`).
+Both sides read a file's write day in the local zone; `test_since_limits_the_pairs_to_changed_memories` pins `TZ` for
+both where `time.tzset` exists. The "no short form" kind needs the corroborate rules and is not ported (Python leaves it out without `attempts`).
 """
 
 from __future__ import annotations
@@ -34,13 +34,10 @@ SECONDS_PER_DAY = 86_400
 NOON = 12 * 3_600
 
 
-@pytest.fixture(autouse=True)
-def utc(monkeypatch) -> Iterator[None]:
-    """Python reads a file's day in the local zone: pin it to the zone the Rust side uses."""
-    if not hasattr(time, "tzset"):
-        yield
-        return
-    monkeypatch.setenv("TZ", "UTC")
+@pytest.fixture
+def zone(monkeypatch, request) -> Iterator[None]:
+    """Pin the local zone (`request.param`) for the Python side and, through the environment, the Rust side."""
+    monkeypatch.setenv("TZ", request.param)
     time.tzset()
     yield
     monkeypatch.undo()
@@ -225,9 +222,12 @@ def test_budget_and_known_marks_agree(run_rust, folders, budget, known):
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="the local zone cannot be pinned")
+@pytest.mark.parametrize(
+    "zone", ["UTC", "Pacific/Auckland", "America/Los_Angeles"], indirect=True
+)  # files are stamped at noon UTC: a day later in Auckland, the same one in Los Angeles
 @pytest.mark.parametrize("since_days", [0, 1, 5, 20, 45])
 @pytest.mark.parametrize("budget", [None, 12])
-def test_since_limits_the_pairs_to_changed_memories(run_rust, tmp_path, since_days, budget):
+def test_since_limits_the_pairs_to_changed_memories(run_rust, zone, tmp_path, since_days, budget):
     folder = tmp_path / "memories"
     matching_store.build(folder)
     stamp_files(folder)

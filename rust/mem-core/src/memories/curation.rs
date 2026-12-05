@@ -2,13 +2,14 @@
 //! (`commands/curate.py`: `Decisions`, `_decisions`, `_changed_since`).
 //!
 //! Not ported: the "no short form" kind (it needs the corroborate fill rules; Python leaves it out without
-//! `attempts`), and local time: a file's day is read in UTC, where Python reads it in the local zone.
+//! `attempts`).
 
 use super::matching::{self, Budget};
 use super::{Memory, sightings};
 use crate::py::epoch_days;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use std::collections::{BTreeMap, HashSet};
-use std::time::UNIX_EPOCH;
 
 const STALE_DAYS: i64 = 90;
 const FREQUENT: u32 = 3;
@@ -107,23 +108,15 @@ fn date_or<'a>(date: Option<&'a String>, default: &'a str) -> &'a str {
     date.map_or(default, String::as_str)
 }
 
-/// The day a file was last written, UTC, as days since the epoch.
+/// The day a file was last written in the local zone (`TZ` or the system's), as days since the epoch.
 fn written_day(memory: &Memory) -> Option<i64> {
     let modified = std::fs::metadata(memory.path.as_ref()?)
         .ok()?
         .modified()
         .ok()?;
-    let seconds = match modified.duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_secs()).ok()?,
-        Err(before) => -i64::try_from(before.duration().as_secs()).ok()?,
-    };
-    // A fraction of a second before the epoch rounds down to the previous day, as `fromtimestamp` does.
-    let nanos_before = modified.duration_since(UNIX_EPOCH).is_err()
-        && modified
-            .duration_since(UNIX_EPOCH)
-            .err()
-            .is_some_and(|e| e.duration().subsec_nanos() > 0);
-    Some((seconds - i64::from(nanos_before)).div_euclid(86_400))
+    let moment = Timestamp::try_from(modified).ok()?;
+    let day = TimeZone::system().to_datetime(moment).date();
+    epoch_days(&day.to_string())
 }
 
 /// `_changed_since`: handles of the memories changed on or after `since`, newest change first: created then, or
