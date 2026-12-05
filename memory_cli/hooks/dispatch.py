@@ -75,7 +75,9 @@ def _hook(
     event = argv[0]
     started = time.monotonic()
     limit = hook_input.STDIN_DEADLINE if deadline is None else deadline
-    raw = "" if event in registry.NO_INPUT else hook_input.read_stdin(stdin_fd, limit)
+    args = _positional(argv)
+    no_input = event in registry.NO_INPUT or registry.NO_INPUT_ARGS.get(event) == (args or ("",))[0]
+    raw = "" if no_input else hook_input.read_stdin(stdin_fd, limit)
     try:
         payload = hook_input.parse_payload(raw)
     except ValueError:
@@ -93,7 +95,7 @@ def _hook(
             hook_input.project_folder(payload),
             hook_input.plugin_root(os.environ),
             started,
-            _positional(argv),
+            args,
         )
         code = handler(hook)
     if code:

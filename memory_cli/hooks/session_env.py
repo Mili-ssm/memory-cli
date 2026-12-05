@@ -11,19 +11,15 @@ Imports of the heavy modules are lazy (the hook's fast start). Takes input that 
 
 from __future__ import annotations
 
-import contextlib
 import os
-import subprocess
 import time
 from typing import TYPE_CHECKING
 
 from memory_cli.core import config
-from memory_cli.hooks import env_file, hook_record, store_env
+from memory_cli.hooks import detached, env_file, hook_record, store_env
 from memory_cli.hooks.find_claude import find_claude
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from memory_cli.hooks.input import HookInput
 
 INIT_LIMIT = 3.0  # seconds
@@ -42,37 +38,13 @@ def _export(name: str, value: str) -> None:
     env_file.export(os.environ, name, value)
 
 
-def _run_bounded(args: Sequence[str], limit: float, env: dict[str, str]) -> None:
-    """Run `mem args` with its streams closed for at most `limit` seconds, then kill its whole tree (the bash
-    `timeout`). A start that fails is ignored."""
-    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
-    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
-
-    try:
-        child = processes.popen_detached(
-            [*resources.mem_command(), *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=resources.child_env(env),
-        )
-    except Exception:  # ruff: ignore[blind-except] - a start that fails in any way never disturbs the session
-        return
-    try:
-        child.wait(timeout=limit)
-    except subprocess.TimeoutExpired:
-        processes.kill_tree(child)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            child.wait(timeout=1)
-
-
 def _default_store() -> str:
     """Make the default store when its marker is missing (an init cut short is finished at the next start), and
     return its folder, "" when there is none."""
     if config.default_store_path(os.environ) is None:  # no data folder: `mem init` could only fail
         return ""
     if not store_env.default_store_dir(os.environ):
-        _run_bounded(["init"], INIT_LIMIT, dict(os.environ))
+        detached.run_bounded(["init"], INIT_LIMIT, dict(os.environ))
     return store_env.default_store_dir(os.environ)
 
 
@@ -118,7 +90,7 @@ def _settle(started: float, option_store: str, memories: str, claude: str) -> No
     )
     left = BUDGET - int(time.monotonic() - started)  # whole seconds, as bash `SECONDS`
     if store and left >= 1:
-        _run_bounded(
+        detached.run_bounded(
             ["settle", "log"],
             min(SETTLE_LIMIT, left),
             {**os.environ, "MEM_STORE": store, "MEM_MEMORIES": memories},

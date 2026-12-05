@@ -45,6 +45,35 @@ def start(
         return
 
 
+def run_bounded(
+    args: Sequence[str],
+    limit: float,
+    env: Mapping[str, str],
+    script: str | None = None,
+) -> None:
+    """Run `mem args` (or the console script `script`) with its streams closed for at most `limit` seconds, then kill
+    its whole tree (the bash `timeout`). A start that fails is ignored."""
+    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
+    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
+
+    try:
+        child = processes.popen_detached(
+            [*resources.mem_command(script), *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=resources.child_env(env),
+        )
+    except Exception:  # ruff: ignore[blind-except] - a start that fails in any way never disturbs the session
+        return
+    try:
+        child.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        processes.kill_tree(child)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=1)
+
+
 def _feed(child: subprocess.Popen[bytes], text: str) -> None:
     """Write `text` to the child's standard input and close it."""
     if child.stdin is None:
