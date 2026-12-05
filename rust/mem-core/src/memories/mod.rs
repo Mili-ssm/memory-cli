@@ -3,14 +3,22 @@
 //! Reading is lenient: a bad optional value reads as absent, and a file that cannot be read or lacks a required
 //! field becomes a record with `error` set, never a failure of the load. Writing is not ported yet.
 
+mod curation;
 mod load;
+mod matching;
 mod model;
 mod parse;
 mod sightings;
 
+pub use curation::{Decisions, LABELS, Options, decisions};
 pub use load::{load_memories, to_json};
+pub use matching::{
+    Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, pairs, pairs_by,
+    refuted_pairs, terms, token_set, tokenize,
+};
 pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
 pub use parse::parse_text;
+pub use sightings::standing;

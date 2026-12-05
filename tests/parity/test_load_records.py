@@ -18,7 +18,6 @@ import json
 import os
 import random
 import re
-import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -40,24 +39,6 @@ DATE_ERROR = re.compile(r"^ValueError: (Invalid isoformat string.*|(year|month|d
 DATE_ERROR_TEXT = "ValueError: not an ISO date"
 NOTE_YAML_ERROR = "invalid YAML in frontmatter"
 WINDOWS = sys.platform == "win32"
-
-
-@pytest.fixture(scope="module")
-def run_rust(mem_binary):
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-
-    def run(*args: object) -> Any:
-        done = subprocess.run(
-            [str(mem_binary), *map(str, args)],
-            capture_output=True,
-            env=environment,
-            check=False,
-            timeout=120,
-        )
-        assert done.returncode == 0, done.stderr.decode()
-        return json.loads(done.stdout)
-
-    return run
 
 
 # --- the Python side ---------------------------------------------------------------------------------------
