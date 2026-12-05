@@ -13,7 +13,6 @@ module is the only engine text this file imports at the top: the heavy command m
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import os
 import sys
@@ -96,11 +95,10 @@ def start_sweep(raw: str) -> None:
 def _index(hook: HookInput, result: list[str]) -> None:
     """The engine's session text (what `mem session-index --hook` prints) for this hook's input."""
     try:
-        from memory_cli.commands import common  # ruff: ignore[import-outside-top-level]
-        from memory_cli.commands import hooks as engine  # ruff: ignore[import-outside-top-level]
+        from memory_cli.commands.hooks import session_start  # ruff: ignore[import-outside-top-level]
 
-        args = argparse.Namespace(root=common.resolve_root(None, os.environ), list=0, hook=True)
-        result.append(engine.session_start(args, hook.payload or {}))
+        root = config.resolve_store(None, os.environ)
+        result.append(session_start(root, hook.payload or {}, hook=True))
     except Exception:  # ruff: ignore[blind-except] - the hook never fails; the fallback text is printed
         return
 

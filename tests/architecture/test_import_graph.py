@@ -474,3 +474,52 @@ def test_the_stores_projects_folder_name_is_written_only_in_core_config():
         if any(v == "projects" or v.startswith("projects/") for v in _string_constants(path))
     }
     assert found == PROJECTS_WORD_ALLOWED, found ^ PROJECTS_WORD_ALLOWED
+
+
+# What `hooks` may take from `commands`: one public function with real parameters. The module edge alone would
+# let a handler reach any private helper or build the `argparse.Namespace` a command receives.
+HOOKS_MAY_IMPORT_FROM_COMMANDS = {("memory_cli.commands.hooks", "session_start")}
+
+
+def _commands_imports(tree: ast.AST) -> set[tuple[str, str]]:
+    """`(module, name)` for each `from memory_cli.commands... import name` and `(module, "")` for `import ...`."""
+    found: set[tuple[str, str]] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and (node.module or "").startswith("memory_cli.commands")
+        ):
+            found.update((node.module or "", alias.name) for alias in node.names)
+        elif isinstance(node, ast.Import):
+            found.update(
+                (alias.name, "")
+                for alias in node.names
+                if alias.name.startswith("memory_cli.commands")
+            )
+    return found
+
+
+def test_hooks_import_only_the_public_session_function_from_commands():
+    extra = {
+        f"{path.name}: {module}.{name}".rstrip(".")
+        for path in sorted((PACKAGE_DIR / "hooks").glob("*.py"))
+        for module, name in _commands_imports(ast.parse(path.read_text(encoding="utf-8")))
+        - HOOKS_MAY_IMPORT_FROM_COMMANDS
+    }
+    assert not extra, (
+        f"hooks reach into commands beyond {sorted(HOOKS_MAY_IMPORT_FROM_COMMANDS)}: {extra}"
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from memory_cli.commands import hooks",
+        "from memory_cli.commands.hooks import _session_text",
+        "from memory_cli.commands import common",
+        "import memory_cli.commands.hooks",
+    ],
+)
+def test_the_hooks_commands_guard_bites_on_a_violation(source: str):
+    assert _commands_imports(ast.parse(source)) - HOOKS_MAY_IMPORT_FROM_COMMANDS
