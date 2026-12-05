@@ -81,6 +81,11 @@ fn in_scope(meta: &Value, scope: Option<&std::collections::HashSet<&str>>) -> bo
         if listed.iter().any(|t| matches!(t, Value::Str(s) if scope.contains(s.as_str()))))
 }
 
+/// A duplicate key is the one YAML error whose message is ours (`load_yaml`), not PyYAML's.
+fn is_duplicate_key(error: &str) -> bool {
+    error.starts_with("invalid YAML in frontmatter: found duplicate key ")
+}
+
 /// The parsable typed notes that match every filter. A note that cannot be read is skipped with a warning.
 ///
 /// # Errors
@@ -100,7 +105,7 @@ pub fn matching_notes(root: &Path, filters: &Filters) -> Result<Matched, Stop> {
         if note
             .error
             .as_deref()
-            .is_some_and(|e| e.starts_with("invalid YAML"))
+            .is_some_and(|e| e.starts_with("invalid YAML") && !is_duplicate_key(e))
         {
             return Err(Stop::Unsupported); // PyYAML's wording
         }

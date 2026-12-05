@@ -106,6 +106,25 @@ fn an_unreadable_note_is_skipped_with_a_warning() {
 }
 
 #[test]
+fn a_duplicate_key_is_skipped_natively_but_other_yaml_errors_go_to_python() {
+    let dir = store();
+    write(
+        dir.path(),
+        "knowledge/a/dup.md",
+        "---\nclaim: A\nclaim: B\n---\nx\n",
+    );
+    let matched = matching_notes(dir.path(), &Filters::default()).unwrap();
+    assert!(matched.warnings.contains(
+        &"mem: skipping knowledge/a/dup.md: invalid YAML in frontmatter: found duplicate key 'claim'".to_owned()
+    ));
+    write(dir.path(), "knowledge/a/odd.md", "---\nclaim: [\n---\nx\n");
+    assert_eq!(
+        matching_notes(dir.path(), &Filters::default()).unwrap_err(),
+        Stop::Unsupported
+    );
+}
+
+#[test]
 fn topic_problems_are_a_message_or_left_to_python() {
     let dir = store();
     let ask = |topic| {

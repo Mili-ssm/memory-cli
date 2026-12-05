@@ -27,6 +27,19 @@ impl Topics {
     /// # Errors
     /// [`TopicsError`]: the file is missing, not UTF-8 or not a mapping, or a case left to Python.
     pub fn load(root: &Path) -> Result<Self, TopicsError> {
+        Self::read(root, true)
+    }
+
+    /// Like [`Topics::load`], but an id that is not text is left out: Python keeps it as a key no topic matches,
+    /// which is all the commands that never list the ids (`due`) can see of it.
+    ///
+    /// # Errors
+    /// As [`Topics::load`], except for the non-text ids.
+    pub fn load_ignoring_odd_ids(root: &Path) -> Result<Self, TopicsError> {
+        Self::read(root, false)
+    }
+
+    fn read(root: &Path, strict: bool) -> Result<Self, TopicsError> {
         let path = root.join("topics.yaml");
         if !files::is_file(&path) {
             return Err(TopicsError::Message("topics.yaml is missing".into()));
@@ -38,25 +51,33 @@ impl Topics {
                 TopicsError::Unsupported
             }
         })?;
-        Self::from_text(&text)
+        Self::parse(&text, strict)
     }
 
+    #[cfg(test)]
     pub(super) fn from_text(text: &str) -> Result<Self, TopicsError> {
+        Self::parse(text, true)
+    }
+
+    fn parse(text: &str, strict: bool) -> Result<Self, TopicsError> {
         match yaml::load(text, Profile::Hub) {
-            Ok(Value::Map(pairs)) => pairs
-                .into_iter()
-                .map(|(key, entry)| match key {
-                    Value::Str(id) => {
-                        let parent = match get(&entry, "parent") {
-                            Some(Value::Str(parent)) => Some(parent.clone()),
-                            _ => None,
-                        };
-                        Ok((id, parent))
+            Ok(Value::Map(pairs)) => {
+                let mut topics = Vec::new();
+                for (key, entry) in pairs {
+                    match key {
+                        Value::Str(id) => {
+                            let parent = match get(&entry, "parent") {
+                                Some(Value::Str(parent)) => Some(parent.clone()),
+                                _ => None,
+                            };
+                            topics.push((id, parent));
+                        }
+                        _ if strict => return Err(TopicsError::Unsupported),
+                        _ => {}
                     }
-                    _ => Err(TopicsError::Unsupported),
-                })
-                .collect::<Result<_, _>>()
-                .map(Self),
+                }
+                Ok(Self(topics))
+            }
             Ok(_) => Err(TopicsError::Message(
                 "topics.yaml must be a mapping of topic ids".into(),
             )),
@@ -93,6 +114,12 @@ impl Topics {
             current = self.parent(parent);
         }
         found
+    }
+
+    /// The last known ancestor of `id`, or `id` itself when it has none (`root_of`).
+    #[must_use]
+    pub fn root_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.ancestors(id).last().copied().unwrap_or(id)
     }
 
     /// `id` plus every topic that has it as an ancestor.
