@@ -18,8 +18,9 @@ posix_fifo = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no 
 # The capture worlds point TMPDIR at a folder of their own, and a process (unlike the test process, which cached its
 # temp folder at start) reads it: a project that sits outside `TMPDIR`, `/tmp` and `/var/tmp` is then not a "temporary
 # project" (`memories.locations.under_temp`), so the sighting counts differ. pytest's folders sit under `/tmp` on
-# Linux; on macOS they sit under `/var/folders`. Reproduced on Linux with `--basetemp` outside `/tmp`.
+# Linux, which is always a temp root; on macOS (`/var/folders`) and Windows they do not. Reproduced on Linux with
+# `--basetemp` outside `/tmp`; seen failing in CI on macOS and Windows.
 process_temp_roots = pytest.mark.skipif(
-    process_mode.enabled() and sys.platform == "darwin",
-    reason="a process reads the world's TMPDIR, so the project is not under a temp folder (macOS)",
+    process_mode.enabled() and sys.platform != "linux",
+    reason="a process reads the world's TMPDIR, so the project is not under a temp folder (macOS, Windows)",
 )
