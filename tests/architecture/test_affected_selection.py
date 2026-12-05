@@ -99,3 +99,32 @@ def test_a_deleted_engine_module_selects_everything():
 
 def test_git_diff_reports_renames_as_deletions():
     assert "--no-renames" in affected.diff_command("main...HEAD")
+
+
+@pytest.mark.parametrize(
+    ("path", "crates"),
+    [
+        ("rust/mem-core/src/yaml.rs", ["mem-core", "mem"]),  # `mem` depends on `mem-core`
+        ("rust/mem/src/find.rs", ["mem"]),
+        ("rust/mem/Cargo.toml", ["mem"]),
+        ("rust/Cargo.toml", ["mem-core", "mem"]),  # lints and profiles reach every crate
+        ("rust/Cargo.lock", ["mem-core", "mem"]),
+        ("rust/.cargo/config.toml", ["mem-core", "mem"]),
+    ],
+)
+def test_a_rust_change_selects_the_touched_crates_and_the_rust_mode_cli_tests(path, crates):
+    assert affected.rust_plan([path]) == (crates, ["tests/parity", "tests/commands", "tests/mem"])
+    selection = affected.select([path])
+    assert isinstance(selection, list)
+    assert selection
+    assert all(t.startswith("tests/packaging") for t in selection)  # the wheel packs the binary
+
+
+def test_a_rust_change_runs_no_python_engine_suite_and_other_changes_run_no_cargo():
+    assert affected.rust_plan(["memory_cli/notes/index.py"]) == ([], [])
+    assert affected.rust_plan(["README.md"]) == ([], [])
+
+
+@pytest.mark.parametrize("path", ["rust/stray.txt", "rust/new-crate/src/lib.rs"])
+def test_an_unmapped_file_under_rust_selects_everything(path):
+    assert affected.select([path]) == affected.ALL

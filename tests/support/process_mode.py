@@ -52,7 +52,16 @@ def rust() -> bool:
 def _build_rust_binary() -> Path:
     rust_root = Path(__file__).resolve().parents[2] / "rust"
     built = subprocess.run(
-        ["cargo", "build", "--profile", "fast", "--locked", "-p", "mem", "--message-format=json-render-diagnostics"],
+        [
+            "cargo",
+            "build",
+            "--profile",
+            "fast",
+            "--locked",
+            "-p",
+            "mem",
+            "--message-format=json-render-diagnostics",
+        ],
         cwd=rust_root,
         capture_output=True,
         text=True,
