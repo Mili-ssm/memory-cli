@@ -7,18 +7,18 @@ session-end [--claude PATH]` detached with the hook's input on its standard inpu
 (`history commit --hook --detached`, bounded to `COMMIT_LIMIT`, its tree killed after that), then starts `mem-auto run`
 and `mem-settle run --minutes 0` together and waits for both; each is started only when its option is exactly `true`
 and a store is set (`--auto` / `--settle` flags, decided in the hook as the bash did). The tail reads no standard input
-(`registry.NO_INPUT_ARGS`), prints nothing and never raises. Takes input that is not JSON (`registry.RAW_INPUT`)."""
+(`registry.skips_stdin`), prints nothing and never raises. Takes input that is not JSON (`registry.RAW_INPUT`)."""
 
 from __future__ import annotations
 
 import os
-import subprocess
 from typing import TYPE_CHECKING
 
 from memory_cli.hooks import codex_options, detached, store_env
 from memory_cli.hooks.find_claude import find_claude
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Sequence
 
     from memory_cli.hooks.input import HookInput
@@ -92,18 +92,9 @@ def _commit_then_runs(args: Sequence[str]) -> None:
 
 def _start(script: str, args: list[str], claude: str) -> subprocess.Popen[bytes] | None:
     """Start the console script detached; None when it cannot start (the other run still goes ahead)."""
-    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
-    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
-
     if claude:
         args = [*args, "--claude", claude]
     try:
-        return processes.popen_detached(
-            [*resources.mem_command(script), *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=resources.child_env(os.environ),
-        )
+        return detached.spawn(script, args, os.environ)
     except Exception:  # ruff: ignore[blind-except] - a start that fails in any way is ignored
         return None

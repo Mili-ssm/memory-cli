@@ -76,8 +76,7 @@ def _hook(
     started = time.monotonic()
     limit = hook_input.STDIN_DEADLINE if deadline is None else deadline
     args = _positional(argv)
-    no_input = event in registry.NO_INPUT or registry.NO_INPUT_ARGS.get(event) == (args or ("",))[0]
-    raw = "" if no_input else hook_input.read_stdin(stdin_fd, limit)
+    raw = "" if registry.skips_stdin(event, args) else hook_input.read_stdin(stdin_fd, limit)
     try:
         payload = hook_input.parse_payload(raw)
     except ValueError:

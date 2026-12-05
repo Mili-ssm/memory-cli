@@ -49,9 +49,12 @@ RAW_INPUT = {
 # Events whose bash hook never read stdin: the dispatcher does not wait on it (a host that leaves it open would cost
 # up to the stdin deadline out of the hook's time-out); `raw` is empty and `payload` None.
 NO_INPUT = {"offload-policy", "session-env", "session-start-sync"}
-# Events that read no stdin when their first argument is this flag (the `session-end --tail` process the hook starts
-# detached with its input closed).
-NO_INPUT_ARGS = {"session-end": "--tail"}
+
+
+def skips_stdin(event: str, args: tuple[str, ...]) -> bool:
+    """True when the dispatcher must not read stdin: the event never used it (`NO_INPUT`), or it is the
+    `session-end --tail` process the hook starts detached with its input closed."""
+    return event in NO_INPUT or (event == "session-end" and args[:1] == (session_end.TAIL,))
 
 
 def events() -> list[str]:

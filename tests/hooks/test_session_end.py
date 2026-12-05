@@ -12,7 +12,7 @@ import time
 
 import pytest
 from memory_cli.core.platform import processes
-from memory_cli.hooks import dispatch, session_end
+from memory_cli.hooks import detached, dispatch, session_end
 from support.paths import ENGINE
 
 OPTIONS = (
@@ -242,10 +242,13 @@ def test_auto_capture_other_value_is_off(run, started, monkeypatch, value):
 
 
 def test_session_end_starts_capture_when_the_commit_hangs(run, started, monkeypatch):
-    """The capture starts before the tail, and the hook never runs the commit itself."""
+    """The capture starts before the tail, and the hook itself never runs (or waits on) the commit."""
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE", "true")
+    waits = []
+    monkeypatch.setattr(detached, "run_bounded", lambda *args, **kwargs: waits.append(args))
     run()
     assert [c[0][-1] for c in started] == ["session-end", "--tail"]
+    assert waits == []
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, RuntimeError])
@@ -401,17 +404,15 @@ def test_the_tail_never_raises(run, tail, monkeypatch):
 # --- a real process --------------------------------------------------------------------------------------------
 
 
-@pytest.mark.slow
-def test_session_end_returns_before_commit_finishes(tmp_path):
-    """The hook returns at once while the tail's commit (a `git` that sleeps) is still running."""
+def real_hook(tmp_path, git_body, **options):
+    """A store, a fake `git` first on PATH and the hook's environment for a real `mem hook session-end` process."""
     store = tmp_path / "store"
     store.mkdir()
     subprocess.run([GIT, "-C", str(store), "init", "-q"], check=True)
     bindir = tmp_path / "fake"
     bindir.mkdir()
-    marker = tmp_path / "marker"
     git = bindir / "git"
-    git.write_text(f'#!/bin/sh\necho started >> "{marker}"\nsleep 4\n', encoding="utf-8")
+    git.write_text(f"#!/bin/sh\n{git_body}\n", encoding="utf-8")
     git.chmod(0o755)
     env = {
         **os.environ,
@@ -426,6 +427,7 @@ def test_session_end_returns_before_commit_finishes(tmp_path):
     for name in OPTIONS[:2] + OPTIONS[4:]:
         if name != "CLAUDE_PLUGIN_OPTION_STORE":
             env.pop(name, None)
+    env.update(options)
     began = time.monotonic()
     done = subprocess.run(
         [sys.executable, "-m", "memory_cli", "hook", "session-end"],
@@ -437,8 +439,53 @@ def test_session_end_returns_before_commit_finishes(tmp_path):
         timeout=30,
     )
     assert done.returncode == 0 and not done.stdout, done.stderr
-    assert time.monotonic() - began < 1
+    return time.monotonic() - began
+
+
+def wait_lines(path, count, seconds=10):
+    end = time.monotonic() + seconds
+    lines: list[str] = []
+    while time.monotonic() < end:
+        lines = path.read_text().split() if path.exists() else []
+        if len(lines) >= count:
+            return lines
+        time.sleep(0.05)
+    return lines
+
+
+@pytest.mark.slow
+def test_session_end_returns_before_commit_finishes(tmp_path):
+    """The hook returns at once while the tail's commit (a `git` that sleeps) is still running."""
+    marker = tmp_path / "marker"
+    elapsed = real_hook(tmp_path, f'sleep 4\necho finished >> "{marker}"')
+    assert elapsed < 1 and not marker.exists()
+    # written after the sleep: a commit killed with the hook would never leave it
+    assert wait_lines(marker, 1, 10) == ["finished"]
+
+
+@pytest.mark.slow
+def test_session_end_commits_before_auto_runs_in_real_processes(tmp_path):
+    """The automatic run starts only once the (slow) commit step has finished: a fake `git` and a fake `mem-auto`
+    (a `sitecustomize` on PYTHONPATH that records the run and exits) write to one file."""
+    order = tmp_path / "order"
+    fake = tmp_path / "site"
+    fake.mkdir()
+    (fake / "sitecustomize.py").write_text(
+        "import os, sys\n"
+        "if sys.argv[1:3] == ['--bin', 'mem-auto'] or sys.argv[2:4] == ['--bin', 'mem-auto']:\n"
+        f"    open({str(order)!r}, 'a').write('auto\\n')\n"
+        "    os._exit(0)\n",
+        encoding="utf-8",
+    )
+    real_hook(
+        tmp_path,
+        f'sleep 0.3\necho commit >> "{order}"',  # every git call of the commit step is slow
+        CLAUDE_PLUGIN_OPTION_AUTO_CURATION="true",
+        PYTHONPATH=str(fake),
+    )
+    lines = []
     end = time.monotonic() + 10
-    while time.monotonic() < end and not marker.exists():
-        time.sleep(0.1)
-    assert marker.exists()  # the detached tail reached git after the hook had returned
+    while "auto" not in lines and time.monotonic() < end:
+        time.sleep(0.05)
+        lines = order.read_text().split() if order.exists() else []
+    assert lines[-1:] == ["auto"] and set(lines[:-1]) == {"commit"} and len(lines) > 1
