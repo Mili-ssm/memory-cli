@@ -78,6 +78,8 @@ Disk: `<memories folder>/<slug>.md`, global scope in the store's `memories/` (`m
 
 Body: everything after the closing fence line, as stored (`Memory.body`).
 
+**Error texts.** An error record must agree with the port on status and field; the wording of a Python-raised message is contract only where it is version-stable. The text of a bad ISO date (`datetime.date.fromisoformat`) differs between Python 3.12 and 3.15, and a YAML failure carries PyYAML's wording, so `tests/parity/test_load_records.py` compares both only as "an error of that kind" (the Rust loader mirrors 3.12).
+
 ### 3.2 Writers
 
 | Writer | Emitter | Result |

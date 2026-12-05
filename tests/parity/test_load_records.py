@@ -17,6 +17,7 @@ import datetime
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,12 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.slow
 
 YAML_ERROR = "YAMLError"
+# Python words a bad ISO date differently from version to version (3.12 to 3.15): both sides are cut to the status.
+DATE_ERROR = re.compile(
+    r"^ValueError: (Invalid isoformat string.*|year -?\d+ is out of range|month must be in 1\.\.12"
+    r"|day (\d+ )?is out of range for month.*|.*isoformat.*)$"
+)
+DATE_ERROR_TEXT = "ValueError: not an ISO date"
 NOTE_YAML_ERROR = "invalid YAML in frontmatter"
 WINDOWS = sys.platform == "win32"
 
@@ -82,6 +89,12 @@ def memory_dict(memory: Any) -> dict[str, Any]:
     record["observed"] = str(record["observed"])
     if memory.error and yaml_stage_failed(memory.path):
         record["error"] = YAML_ERROR
+    return cut_date_error(record)
+
+
+def cut_date_error(record: dict[str, Any]) -> dict[str, Any]:
+    if record["error"] and DATE_ERROR.match(record["error"]):
+        record["error"] = DATE_ERROR_TEXT
     return record
 
 
@@ -94,7 +107,7 @@ def rust_memories(run_rust, folders: list[Path], scope: str) -> list[dict[str, A
     for record in records:
         if record["error"] and record["error"].startswith(f"{YAML_ERROR}:"):
             record["error"] = YAML_ERROR
-    return records
+    return [cut_date_error(r) for r in records]
 
 
 def note_dict(note: Any) -> dict[str, Any]:
@@ -113,7 +126,7 @@ def note_dict(note: Any) -> dict[str, Any]:
 
 def cut_yaml_error(record: dict[str, Any]) -> dict[str, Any]:
     if record["error"] and record["error"].startswith(NOTE_YAML_ERROR):
-        record["error"], record["error_line"] = NOTE_YAML_ERROR, None
+        record["error"] = NOTE_YAML_ERROR
     return record
 
 
@@ -204,6 +217,8 @@ HEAD = {
     "created-bad-week": OK + "created: '2025-W53-1'\n",
     "created-compact": OK + "created: '20261205'\n",
     "created-digits": OK + "created: '\u0662\u0660\u0662\u0666-\u0661\u0662-\u0660\u0665'\n",
+    "created-week-limit": OK + "created: '9999-W52-5'\nvalid_until: '9999-W52-6'\n",
+    "created-max": OK + "created: '9999-12-31'\n",
     "created-null": OK + "created:\n",
     "valid-until-bad": OK + "valid_until: [1]\n",
     "valid-until-ok": OK + "valid_until: 2027-01-01\n",
@@ -389,6 +404,33 @@ def test_symlinks_are_followed_only_in_the_global_scope(run_rust, tmp_path, scop
     same(rust_memories(run_rust, [folder, linked_folder], scope), python, "handle")
 
 
+def make_or_skip(path: Path, data: bytes) -> None:
+    try:
+        path.write_bytes(data)
+    except OSError as exc:
+        pytest.skip(f"the file system refuses the name: {exc}")
+
+
+def test_names_that_are_not_utf8_read_as_surrogate_escapes(run_rust, tmp_path):
+    folder = tmp_path / "memories"
+    folder.mkdir()
+    for name in (b"bad\xff.md", b"bad\xe2\x82x.md", b"z-ok.md", b"\xc3\xa9.md"):
+        make_or_skip(folder / os.fsdecode(name), memory_text(OK).encode())
+    python = python_memories([folder], "global")
+    assert any("\udcff" in m["handle"] for m in python)
+    same(rust_memories(run_rust, [folder], "global"), python, "handle")
+
+
+def test_note_paths_that_are_not_utf8_read_as_surrogate_escapes(run_rust, tmp_path):
+    for rel in (b"knowledge/d/bad\xff.md", b"knowledge/d\xfe/a.md", b"knowledge/d/b.md"):
+        path = tmp_path / os.fsdecode(rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        make_or_skip(path, b"---\nclaim: x\n---\n")
+    python = python_notes(tmp_path)
+    assert any("\udcff" in n["rel"] for n in python)
+    same([cut_yaml_error(n) for n in run_rust("__load-notes", tmp_path)], python, "rel")
+
+
 @pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="needs file modes honored")
 def test_an_unreadable_memory_is_an_error_record(run_rust, tmp_path):
     folder = tmp_path / "memories"
@@ -413,6 +455,13 @@ NOTES = {
     "knowledge/d/unclosed.md": b"---\nclaim: x\n",
     "knowledge/d/duplicate.md": b"---\nclaim: a\nclaim: b\n---\nBody\n",
     "knowledge/d/yaml-error.md": b"---\nclaim: [a\n---\nBody\n",
+    "knowledge/d/yaml-error-late.md": b"---\nclaim: x\ntopics: [a, b]\nbad: [c\nmore: d\n---\nBody\n",
+    "knowledge/d/duplicate-late.md": b"---\nclaim: a\ntopics: [x]\n\nlevel: b\nclaim: b\n---\n",
+    "knowledge/d/tab.md": b"---\nclaim: x\n\tbad: y\n---\n",
+    "knowledge/d/bad-indent.md": b"---\nclaim: x\n  topics: y\n---\n",
+    "knowledge/d/quote.md": b"---\nclaim: 'x\ntopics: y\n---\n",
+    "knowledge/d/control.md": b"---\nclaim: x\x01\n---\n",
+    "knowledge/d/two-docs.md": b"---\nclaim: x\n---\nBody\n",
     "knowledge/d/not-a-mapping.md": b"---\n- a\n- b\n---\nBody\n",
     "knowledge/d/scalar.md": b"---\njust text\n---\nBody\n",
     "knowledge/d/utf8.md": b"---\nclaim: \xff\n---\nBody\n",

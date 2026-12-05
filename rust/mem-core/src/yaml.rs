@@ -70,11 +70,22 @@ pub enum Value {
 
 /// A parse or construction failure; the text is for people, the tests compare only that one happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(String);
+pub struct Error(String, Option<usize>);
 
 impl Error {
     fn new(message: impl Into<String>) -> Self {
-        Error(message.into())
+        Error(message.into(), None)
+    }
+
+    fn at(line: usize, message: impl Into<String>) -> Self {
+        Error(message.into(), Some(line))
+    }
+
+    /// The 0-based line of the text where the problem was found, as PyYAML's `problem_mark.line`; `None` when the
+    /// failure has no position (PyYAML's reader errors and most construction errors have none either).
+    #[must_use]
+    pub fn line(&self) -> Option<usize> {
+        self.1
     }
 }
 
@@ -92,6 +103,8 @@ enum Node {
         text: String,
         plain: bool,
         tag: Option<Tag>,
+        /// 0-based line where the scalar starts.
+        line: usize,
     },
     Seq {
         items: Vec<Rc<Node>>,
@@ -169,6 +182,7 @@ impl Builder {
                     text: text.into_owned(),
                     plain: style == ScalarStyle::Plain,
                     tag: tag.map(std::borrow::Cow::into_owned),
+                    line: span.start.line().saturating_sub(1),
                 };
                 self.finish(anchor, node);
             }
@@ -231,6 +245,26 @@ fn starts_flow(lines: &[&str], span: Span) -> bool {
         .is_some_and(|c| c == '[' || c == '{')
 }
 
+/// A parser failure with the line libyaml would report. A quoted scalar continued on an unindented line is the one
+/// case where the parsers disagree on where the problem is: libyaml reads on and fails at the end of the text. The
+/// same holds for a tab that begins a continuation line.
+fn scan_error(error: &saphyr_parser::ScanError, text: &str) -> Error {
+    let marker = error.marker().line().saturating_sub(1);
+    let line = if error.info().contains("in quoted scalar") {
+        text.matches('\n').count()
+    } else if error.info().contains("found a tab") {
+        // The parser reports where the scalar started; libyaml reports the line that begins with the tab.
+        text.lines()
+            .enumerate()
+            .skip(marker + 1)
+            .find(|(_, line)| line.trim_start_matches(' ').starts_with('\t'))
+            .map_or(marker, |(index, _)| index)
+    } else {
+        marker
+    };
+    Error::at(line, error.to_string())
+}
+
 /// libyaml's reader: what it refuses, or reads as a line break where the 1.2 parser would not.
 fn check_readable(text: &str) -> Result<(), Error> {
     let refused = |c: char| {
@@ -254,9 +288,10 @@ fn check_tab_indentation(lines: &[&str], builder: &Builder) -> Result<(), Error>
         if indent > 0 && builder.block_scalar_lines.contains(&line_number) {
             continue;
         }
-        return Err(Error::new(format!(
-            "found a tab that cannot start any token at line {line_number}"
-        )));
+        return Err(Error::at(
+            index,
+            format!("found a tab that cannot start any token at line {line_number}"),
+        ));
     }
     Ok(())
 }
@@ -277,7 +312,7 @@ fn compose(text: &str) -> Result<Option<Rc<Node>>, Error> {
         documents: Vec::new(),
     };
     for item in Parser::new_from_str(text) {
-        let (event, span) = item.map_err(|e| Error::new(e.to_string()))?;
+        let (event, span) = item.map_err(|e| scan_error(&e, text))?;
         builder.event(event, span, &lines)?;
     }
     check_tab_indentation(&lines, &builder)?;
@@ -303,7 +338,7 @@ fn explicit_kind(tag: Option<&Tag>) -> Result<Option<&str>, Error> {
 
 /// Whether `key` is a `<<` merge key: a plain scalar the resolver typed as merge.
 fn is_merge_key(key: &Node) -> bool {
-    matches!(key, Node::Scalar { text, plain: true, tag } if text == "<<" && explicit_kind(tag.as_ref()).is_ok_and(|k| k.is_none()))
+    matches!(key, Node::Scalar { text, plain: true, tag, .. } if text == "<<" && explicit_kind(tag.as_ref()).is_ok_and(|k| k.is_none()))
 }
 
 /// What PyYAML compares to decide a merged pair is already there: the identity of the key's string, which
@@ -431,7 +466,9 @@ struct Constructor {
 impl Constructor {
     fn value(&self, node: &Node) -> Result<Value, Error> {
         match node {
-            Node::Scalar { text, plain, tag } => self.scalar(text, *plain, tag.as_ref()),
+            Node::Scalar {
+                text, plain, tag, ..
+            } => self.scalar(text, *plain, tag.as_ref()),
             Node::Seq { items, tag } => {
                 Self::expect_collection(tag.as_ref(), "seq")?;
                 items
@@ -480,6 +517,7 @@ impl Constructor {
             text,
             plain: true,
             tag: None,
+            ..
         } = node
             && scalar::resolve(text, self.profile) == Kind::Value
         {
@@ -492,6 +530,10 @@ impl Constructor {
         let mut out: Vec<(Value, Value)> = Vec::new();
         for (key_node, value_node) in flatten(pairs)? {
             let key = self.key(&key_node)?;
+            let key_line = match &*key_node {
+                Node::Scalar { line, .. } => Some(*line),
+                _ => None,
+            };
             if matches!(key, Value::List(_) | Value::Map(_)) {
                 return Err(Error::new("found unhashable key"));
             }
@@ -501,7 +543,10 @@ impl Constructor {
                 .find(|(existing, _)| same_key(existing, &key))
             {
                 Some(_) if self.profile == Profile::Hub => {
-                    return Err(Error::new(format!("found duplicate key {key:?}")));
+                    let message = format!("found duplicate key {key:?}");
+                    return Err(
+                        key_line.map_or_else(|| Error::new(&message), |l| Error::at(l, &message))
+                    );
                 }
                 Some(slot) => slot.1 = value,
                 None => out.push((key, value)),

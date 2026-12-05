@@ -1,6 +1,6 @@
 //! Finding the memory files of a folder and loading them (`memories/parse.py`: `load_memories`, `_memory_paths`).
 
-use super::parse::{failure_text, parse_text};
+use super::parse::parse_text;
 use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
 use std::path::Path;
@@ -17,11 +17,7 @@ fn stem(name: &str) -> &str {
 fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
     match files::read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
         Ok(text) => parse_text(scope, handle, &text),
-        Err(failure) => {
-            let mut broken = Memory::base(scope, handle);
-            broken.error = Some(failure_text(failure.name, &failure.message));
-            broken
-        }
+        Err(failure) => Memory::failed(scope, handle, &failure),
     }
 }
 
@@ -38,7 +34,7 @@ pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
             files::is_file(path) && !(scope == Scope::Project && files::is_link(path))
         })
         .collect();
-    found.sort_by(|(a, _), (b, _)| stem(a).cmp(stem(b)));
+    found.sort_by(|(a, _), (b, _)| files::code_points(stem(a)).cmp(files::code_points(stem(b))));
     found
         .iter()
         .map(|(name, path)| read(path, scope, stem(name)))
@@ -51,7 +47,7 @@ pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
 /// Never: a record holds only strings, lists and options.
 #[must_use]
 pub fn to_json(memories: &[Memory]) -> String {
-    serde_json::to_string(memories).expect("a memory serializes")
+    files::escape_json(&serde_json::to_string(memories).expect("a memory serializes"))
 }
 
 #[cfg(test)]

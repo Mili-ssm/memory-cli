@@ -5,6 +5,42 @@
 use crate::yaml::Value;
 use std::fmt::Write;
 
+/// A Python exception as an error record carries it: its class name and message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PyError {
+    pub name: &'static str,
+    pub message: String,
+}
+
+impl PyError {
+    #[must_use]
+    pub fn new(name: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            name,
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn value(message: impl Into<String>) -> Self {
+        Self::new("ValueError", message)
+    }
+
+    /// `f"{name}: {message}"` cut at its first line, the form of `Memory.error`.
+    #[must_use]
+    pub fn text(&self) -> String {
+        first_line(&format!("{}: {}", self.name, self.message)).to_owned()
+    }
+}
+
+/// A line boundary of `str.splitlines()`.
+fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
 /// `str.isspace` for one character: Unicode `White_Space` plus the ASCII separators U+001C to U+001F.
 #[must_use]
 pub fn is_space(c: char) -> bool {
@@ -24,11 +60,7 @@ pub fn line_count(text: &str) -> usize {
     let mut in_line = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        if matches!(
-            c,
-            '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'
-                ..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        ) {
+        if is_line_break(c) {
             if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
             }
@@ -44,15 +76,7 @@ pub fn line_count(text: &str) -> usize {
 /// `text.splitlines()[0]`, or an empty string for an empty text (Python would raise there; no caller reaches it).
 #[must_use]
 pub fn first_line(text: &str) -> &str {
-    let end = text
-        .find(|c: char| {
-            matches!(
-                c,
-                '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}'
-                    ..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-            )
-        })
-        .unwrap_or(text.len());
+    let end = text.find(is_line_break).unwrap_or(text.len());
     &text[..end]
 }
 
@@ -351,7 +375,7 @@ fn invalid(text: &str) -> String {
 }
 
 fn calendar_date(year: i64, month: i64, day: i64) -> Result<String, String> {
-    if year < 1 {
+    if !(1..=9999).contains(&year) {
         return Err(format!("year {year} is out of range"));
     }
     if !(1..=12).contains(&month) {

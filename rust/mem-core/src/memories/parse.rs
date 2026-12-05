@@ -1,24 +1,16 @@
 //! Reading one memory from its text, in the order and with the error texts of `memories/parse.py`.
 
-use super::sightings::{
-    day_key, is_case, is_version, valid_short, valid_topic, valid_triage_reason,
+use super::model::{
+    KINDS, MANUAL, Memory, ORIGINS, REACHES, STATUSES, Scope, TRIAGES, WEIGHTS, valid_short,
+    valid_topic, valid_triage_reason,
 };
-use super::{KINDS, MANUAL, Memory, ORIGINS, REACHES, STATUSES, Scope, TRIAGES, WEIGHTS};
+use super::sightings::{day_key, is_case, is_version};
 use crate::frontmatter;
-use crate::py::{first_line, is_zero_int, iso_date, repr, str_of, strip, truthy};
+use crate::py::{PyError, is_zero_int, iso_date, repr, str_of, strip, truthy};
 use crate::yaml::{self, Profile, Value};
 
-/// The reason a text is not a memory: Python's exception name and message.
-struct Failure {
-    name: &'static str,
-    message: String,
-}
-
-fn value_error(message: impl Into<String>) -> Failure {
-    Failure {
-        name: "ValueError",
-        message: message.into(),
-    }
+fn value_error(message: impl Into<String>) -> PyError {
+    PyError::value(message)
 }
 
 /// The frontmatter mapping, with `dict.get`.
@@ -46,7 +38,7 @@ fn shown(value: Option<&Value>) -> String {
 }
 
 /// `_date`: a date as an ISO string, `None` when absent.
-fn date(value: Option<&Value>, name: &str) -> Result<Option<String>, Failure> {
+fn date(value: Option<&Value>, name: &str) -> Result<Option<String>, PyError> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::DateTime { .. }) => Err(value_error(format!("{name} must be a date"))),
@@ -72,7 +64,7 @@ fn checked_enum(
     default: Option<&'static str>,
     allowed: &[&'static str],
     label: &str,
-) -> Result<&'static str, Failure> {
+) -> Result<&'static str, PyError> {
     let value = meta.get(key);
     let found = match (value, default) {
         (None, Some(d)) => Some(d),
@@ -82,7 +74,7 @@ fn checked_enum(
     found.ok_or_else(|| value_error(format!("unknown {label} {}", shown(value))))
 }
 
-fn checked_observed(meta: &Meta) -> Result<String, Failure> {
+fn checked_observed(meta: &Meta) -> Result<String, PyError> {
     match meta.get("observed") {
         None => Ok("1".into()),
         Some(Value::Int(digits)) if !digits.starts_with('-') && !is_zero_int(digits) => {
@@ -92,14 +84,14 @@ fn checked_observed(meta: &Meta) -> Result<String, Failure> {
     }
 }
 
-fn checked_claim(meta: &Meta) -> Result<String, Failure> {
+fn checked_claim(meta: &Meta) -> Result<String, PyError> {
     match meta.get("claim") {
         Some(Value::Str(claim)) if !strip(claim).is_empty() => Ok(strip(claim).to_owned()),
         _ => Err(value_error("claim is missing")),
     }
 }
 
-fn checked_context(meta: &Meta) -> Result<Option<String>, Failure> {
+fn checked_context(meta: &Meta) -> Result<Option<String>, PyError> {
     match meta.get("context") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Str(s)) => Ok(Some(s.clone())),
@@ -107,7 +99,7 @@ fn checked_context(meta: &Meta) -> Result<Option<String>, Failure> {
     }
 }
 
-fn checked_sources(meta: &Meta) -> Result<Vec<String>, Failure> {
+fn checked_sources(meta: &Meta) -> Result<Vec<String>, PyError> {
     let bad = || value_error("sources must be a list of strings");
     match meta.get("sources") {
         Some(value) if truthy(value) => match value {
@@ -124,7 +116,7 @@ fn checked_sources(meta: &Meta) -> Result<Vec<String>, Failure> {
     }
 }
 
-fn checked_valid_until_set(meta: &Meta) -> Result<Option<&'static str>, Failure> {
+fn checked_valid_until_set(meta: &Meta) -> Result<Option<&'static str>, PyError> {
     match meta.get("valid_until_set") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Str(s)) if s == MANUAL => Ok(Some(MANUAL)),
@@ -236,12 +228,10 @@ fn optional_fields(memory: &mut Memory, meta: &Meta) {
     memory.weight = choice(meta, "weight", &WEIGHTS);
 }
 
-fn parse(base: Memory, text: &str) -> Result<Memory, Failure> {
+fn parse(base: Memory, text: &str) -> Result<Memory, PyError> {
     let parts = frontmatter::split(text).ok_or_else(|| value_error("no YAML frontmatter"))?;
-    let loaded = yaml::load(&parts.head(), Profile::Safe).map_err(|e| Failure {
-        name: "YAMLError",
-        message: e.to_string(),
-    })?;
+    let loaded = yaml::load(&parts.head(), Profile::Safe)
+        .map_err(|e| PyError::new("YAMLError", e.to_string()))?;
     let Value::Map(pairs) = &loaded else {
         return Err(value_error("frontmatter is not a mapping"));
     };
@@ -265,15 +255,6 @@ fn parse(base: Memory, text: &str) -> Result<Memory, Failure> {
 /// with `error` set to `<ErrorName>: <first line>`.
 #[must_use]
 pub fn parse_text(scope: Scope, handle: &str, text: &str) -> Memory {
-    let base = Memory::base(scope, handle);
-    parse(base.clone(), text).unwrap_or_else(|failure| {
-        let mut broken = base;
-        broken.error = Some(failure_text(failure.name, &failure.message));
-        broken
-    })
-}
-
-/// `<name>: <message>` cut at its first line, the form of `Memory.error`.
-pub(super) fn failure_text(name: &str, message: &str) -> String {
-    first_line(&format!("{name}: {message}")).to_owned()
+    parse(Memory::base(scope, handle), text)
+        .unwrap_or_else(|failure| Memory::failed(scope, handle, &failure))
 }

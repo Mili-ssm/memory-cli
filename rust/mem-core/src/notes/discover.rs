@@ -32,9 +32,13 @@ fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
     }
     let parts = frontmatter::split(text)
         .ok_or_else(|| ("frontmatter block is not closed with '---'".to_owned(), 1))?;
-    // The line of a YAML error is not tracked: it reads as the first line of the block.
-    let data = yaml::load(&parts.head(), Profile::Hub)
-        .map_err(|e| (format!("invalid YAML in frontmatter: {e}"), 2))?;
+    // The block's first line is line 2 of the file; an error without a position reads as that line.
+    let data = yaml::load(&parts.head(), Profile::Hub).map_err(|e| {
+        (
+            format!("invalid YAML in frontmatter: {e}"),
+            e.line().map_or(2, |line| line + 2),
+        )
+    })?;
     Ok((data, parts.body.to_owned(), parts.body_line()))
 }
 
@@ -103,7 +107,7 @@ pub fn discover_notes(root: &Path) -> Vec<Note> {
         .into_iter()
         .map(|(kind, path, rel)| read_note(kind, &path, rel))
         .collect();
-    notes.sort_by(|a, b| a.rel.cmp(&b.rel));
+    notes.sort_by(|a, b| files::code_points(&a.rel).cmp(files::code_points(&b.rel)));
     notes
 }
 
@@ -137,7 +141,7 @@ pub fn to_json(notes: &[Note]) -> String {
         let _ = write!(out, ",\"error_line\":{}}}", note.error_line);
     }
     out.push(']');
-    out
+    files::escape_json(&out)
 }
 
 #[cfg(test)]
