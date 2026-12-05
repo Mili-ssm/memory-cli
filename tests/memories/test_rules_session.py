@@ -129,6 +129,7 @@ def test_project_rows_keep_their_own_limit(project, gfolder, capsys):
     assert len(text.replace(block + "\n", "")) <= hooks._INDEX_LIMIT
 
 
+@pytest.mark.inprocess_only
 def test_a_failure_while_choosing_changes_nothing_else(project, gfolder, capsys, monkeypatch):
     write("A lesson.", short="A rule that loads.")
     with_rules = run(capsys)
@@ -192,6 +193,7 @@ def test_a_lesson_awaiting_triage_is_not_counted_in_the_line_or_the_log(project,
     assert stats["rules"] == 1 and stats["rules_left"] == 0
 
 
+@pytest.mark.inprocess_only
 def test_the_folders_are_read_once(project, gfolder, capsys, monkeypatch):
     write("A lesson.", short="A rule that loads.")
     write("Project lesson.", short="A project rule.", scope="project")

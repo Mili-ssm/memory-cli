@@ -1,0 +1,21 @@
+"""`MEM_TODAY` is a test-only clock: it needs `MEM_TEST_CLOCK=1`, and a bad value says so."""
+
+import datetime
+
+import pytest
+from memory_cli.core import today
+
+
+def test_the_day_is_read_only_with_the_test_clock_flag():
+    assert today._day({"MEM_TODAY": "2026-01-02"}) is None
+    assert today._day({"MEM_TODAY": "2026-01-02", "MEM_TEST_CLOCK": "1"}) == datetime.date(
+        2026, 1, 2
+    )
+    assert today._day({"MEM_TEST_CLOCK": "1"}) is None
+
+
+def test_a_bad_day_exits_2_with_a_message(capsys):
+    with pytest.raises(SystemExit) as stop:
+        today._day({"MEM_TODAY": "tomorrow", "MEM_TEST_CLOCK": "1"})
+    assert stop.value.code == 2
+    assert "MEM_TODAY must be YYYY-MM-DD" in capsys.readouterr().err

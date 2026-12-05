@@ -250,6 +250,7 @@ def test_orphans_unlinked_index_only_and_linked(hub_root, capsys):
     assert f"orphans: {len(orphans)}" in capsys.readouterr().out.splitlines()
 
 
+@pytest.mark.inprocess_only
 def test_stats_orphans_prints_nothing_when_none(hub_root, capsys, monkeypatch):
     monkeypatch.setattr(link_rules, "orphan_notes", lambda root: [])
     assert mem.main(["--root", str(hub_root), "stats", "--orphans"]) == 0
@@ -399,6 +400,7 @@ def test_related_raises_value_error_for_a_non_note(hub_root):
         note_search.related(hub_root, "knowledge/README.md")
 
 
+@pytest.mark.inprocess_only
 def test_cli_related_builds_the_corpus_once(hub_root, monkeypatch):
     calls = []
     real = note_search.build_corpus

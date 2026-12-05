@@ -463,6 +463,7 @@ def test_a_second_process_is_refused_while_the_lock_is_held(gfolder, run, tmp_pa
     assert run("pending")[0] == 0  # released
 
 
+@pytest.mark.inprocess_only
 def test_a_failure_after_a_file_changed_is_logged_as_partial_and_can_be_undone(
     gfolder, run, tmp_path, monkeypatch
 ):
@@ -585,6 +586,7 @@ def test_apply_without_a_listing_changes_nothing_and_fails(gfolder, run, tmp_pat
     assert not (gfolder / settle_verdicts.LOG_NAME).exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_programming_error_still_logs_the_changed_record_then_propagates(
     gfolder, run, tmp_path, monkeypatch
 ):

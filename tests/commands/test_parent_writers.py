@@ -120,6 +120,7 @@ def test_the_hint_needs_the_handle_in_the_global_scope(world, capsys):
     assert "--global" not in capsys.readouterr().err
 
 
+@pytest.mark.inprocess_only
 def test_the_parents_are_read_once_for_several_handles(world, monkeypatch):
     calls = []
     real = visible.find_parents

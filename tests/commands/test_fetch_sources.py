@@ -61,6 +61,7 @@ def url_of(root, rel):
     ].meta["url"]
 
 
+@pytest.mark.inprocess_only
 def test_extension_follows_content_type_then_url_suffix(hub_root, calls, capsys):
     add_b(hub_root, "https://b.example/paper.pdf")
     calls.responses[url_of(hub_root, A)] = (b"%PDF", "application/pdf")
@@ -72,6 +73,7 @@ def test_extension_follows_content_type_then_url_suffix(hub_root, calls, capsys)
     assert (hub_root / ".sources/2020-lee-b/source.pdf").read_bytes() == b"x"
 
 
+@pytest.mark.inprocess_only
 def test_default_extension_is_html_and_text_plain_is_txt(hub_root, calls, capsys):
     add_b(hub_root)
     calls.responses["https://b.example/doc"] = (b"t", "text/plain")
@@ -80,6 +82,7 @@ def test_default_extension_is_html_and_text_plain_is_txt(hub_root, calls, capsys
     assert (hub_root / ".sources/2017-vaswani-attention/source.html").exists()
 
 
+@pytest.mark.inprocess_only
 def test_cached_notes_are_skipped_unless_forced(hub_root, calls, capsys):
     run(hub_root, capsys)
     assert len(calls) == 1
@@ -90,6 +93,7 @@ def test_cached_notes_are_skipped_unless_forced(hub_root, calls, capsys):
     assert out[0] == f"fetched {A}" and len(calls) == PAIR
 
 
+@pytest.mark.inprocess_only
 def test_failure_is_reported_and_exits_1(hub_root, calls, capsys):
     add_b(hub_root)
     calls.responses["https://b.example/doc"] = OSError("HTTP Error 404")
@@ -107,6 +111,7 @@ def test_non_http_url_is_refused_without_a_request(hub_root, calls, capsys):
     assert calls == []
 
 
+@pytest.mark.inprocess_only
 def test_only_given_paths_are_fetched(hub_root, calls, capsys):
     add_b(hub_root)
     code, out = run(hub_root, capsys, B)
@@ -116,6 +121,7 @@ def test_only_given_paths_are_fetched(hub_root, calls, capsys):
     assert code == 1 and out[0].endswith("not a literature note")
 
 
+@pytest.mark.inprocess_only
 def test_pdftotext_runs_next_to_a_pdf_when_available(hub_root, calls, capsys, monkeypatch):
     calls.responses[url_of(hub_root, A)] = (b"%PDF", "application/pdf")
     monkeypatch.setattr(web.executables, "resolve", lambda *a, **k: "/usr/bin/pdftotext")
@@ -128,6 +134,7 @@ def test_pdftotext_runs_next_to_a_pdf_when_available(hub_root, calls, capsys, mo
     )
 
 
+@pytest.mark.inprocess_only
 def test_force_replaces_copies_of_another_type(hub_root, calls, capsys):
     folder = hub_root / ".sources" / "2017-vaswani-attention"
     folder.mkdir(parents=True)
@@ -237,6 +244,7 @@ def test_html_to_text_falls_back_to_latin1_on_bad_utf8():
     assert sources.html_to_text(b"<p>caf\xe9</p>") == "caf\u00e9\n"
 
 
+@pytest.mark.inprocess_only
 def test_fetch_writes_source_txt_for_html_and_flags_short_pages(hub_root, calls, capsys):
     add_b(hub_root)
     calls.responses["https://b.example/doc"] = (b"<p>tiny</p>", "text/html")
@@ -268,6 +276,7 @@ def test_text_only_builds_missing_texts_and_never_touches_existing(hub_root, cal
     assert (kept / "notes.txt").read_bytes() == b"by hand"
 
 
+@pytest.mark.inprocess_only
 def test_text_only_reports_pages_without_text_and_pdf_without_tool(hub_root, calls, capsys):
     add_b(hub_root)
     make_folder(hub_root, "2017-vaswani-attention", source_html=b"<p>tiny</p>")
@@ -281,6 +290,7 @@ def test_text_only_reports_pages_without_text_and_pdf_without_tool(hub_root, cal
     ]
 
 
+@pytest.mark.inprocess_only
 def test_text_only_runs_pdftotext_with_an_argument_list(hub_root, calls, capsys, monkeypatch):
     seen = []
 
@@ -325,6 +335,7 @@ def test_source_text_falls_back_to_the_largest_markdown_only_without_txt(hub_roo
     assert read.source_text(hub_root, A) == folder / "x.txt"
 
 
+@pytest.mark.inprocess_only
 def test_never_writes_source_txt_beside_another_txt(hub_root, calls, capsys):
     add_b(hub_root)
     folder = make_folder(hub_root, "2017-vaswani-attention", source_html=PAGE, Notes_TXT=b"by hand")
@@ -354,6 +365,7 @@ def test_symlinked_source_folder_is_skipped_or_refused(hub_root, calls, capsys, 
     assert calls == [] and sorted(p.name for p in target.iterdir()) == ["source.html"]
 
 
+@pytest.mark.inprocess_only
 def test_symlinked_copy_does_not_count_as_cached(hub_root, calls, capsys, tmp_path):
     (tmp_path / "x.html").write_bytes(PAGE)
     folder = make_folder(hub_root, "2017-vaswani-attention")
@@ -370,6 +382,7 @@ def test_html_to_text_keeps_forms_and_headers_in_articles_and_drops_form_control
     assert sources.html_to_text(page) == "whole page\n\nkept head\n\nbody\n"
 
 
+@pytest.mark.inprocess_only
 def test_text_only_falls_back_to_the_pdf_and_captures_pdftotext_stderr(
     hub_root, calls, capsys, monkeypatch
 ):
@@ -391,6 +404,7 @@ def test_text_only_falls_back_to_the_pdf_and_captures_pdftotext_stderr(
     assert out[0] == f"text {A} (3 words)" and seen[0]["capture_output"] is True
 
 
+@pytest.mark.inprocess_only
 def test_text_only_reports_a_write_error(hub_root, calls, capsys, monkeypatch):
     def boom(folder):
         raise OSError("disk full")

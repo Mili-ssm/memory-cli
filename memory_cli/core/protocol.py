@@ -7,6 +7,8 @@ entry point; an entry that does not speak N refuses with exit 78 (EX_CONFIG) ins
 import os
 import sys
 
+from memory_cli.core import today
+
 PROTOCOLS = (1, 2)
 # The events `mem hook` handles, sorted. It lives here, not in `hooks.registry`, so `commands` need not import `hooks`;
 # a test holds it equal to the registry's handlers.
@@ -45,7 +47,10 @@ def _wanted(raw: str) -> int | None:
 
 
 def require() -> None:
-    """Exit 78 with one stderr line when `MEM_REQUIRE_PROTOCOL` names a revision this `mem` does not speak."""
+    """Exit 78 with one stderr line when `MEM_REQUIRE_PROTOCOL` names a revision this `mem` does not speak.
+
+    Every entry point calls it first, so it also applies the test-only `MEM_TODAY` clock pin (`core/today.py`)."""
+    today.pin_from_env()
     raw = os.environ.get(REQUIRE_ENV, "")
     if not raw:
         return

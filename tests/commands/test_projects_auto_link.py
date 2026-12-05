@@ -273,6 +273,7 @@ def test_a_refused_link_writes_locally_without_an_error(world, capsys):
     assert code in {0, 2} and not (world.store / "projects").exists()
 
 
+@pytest.mark.inprocess_only
 def test_the_link_is_not_made_when_git_cannot_report_the_remotes(world, capsys, monkeypatch):
     monkeypatch.setattr(locations, "_git_urls", lambda *_: None)
     assert_local(world, world.remember(capsys)[1])

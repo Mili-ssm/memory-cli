@@ -60,6 +60,7 @@ def test_mem_runs_when_the_requirement_is_unset_or_supported(monkeypatch, capsys
     assert not capsys.readouterr().err
 
 
+@pytest.mark.inprocess_only
 @pytest.mark.parametrize(
     ("value", "hint"),
     [

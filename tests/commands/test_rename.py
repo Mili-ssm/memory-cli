@@ -128,6 +128,7 @@ def test_multi_token_author_slug_is_kept_whole(hub_root):
     assert run(hub_root, "literature/computing/2019-van-der-berg-y.md", "2019-van-der-berg-z") == 0
 
 
+@pytest.mark.inprocess_only
 def test_refuses_unwritable_files_before_writing_anything(hub_root, capsys, monkeypatch):
     stem = "attention-replaces-recurrence"
     append(hub_root, LIT, f"\n[a](../../knowledge/computing/{stem}.md)\n")

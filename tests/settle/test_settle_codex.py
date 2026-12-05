@@ -128,6 +128,7 @@ def test_the_plugin_option_alone_picks_codex_for_a_started_run(world, codex, mon
     assert len(codex.calls) == 1
 
 
+@pytest.mark.inprocess_only
 def test_the_write_path_trigger_hands_the_plugin_option_to_the_run(world, on, monkeypatch):
     """`session-env.sh` puts `MEM_RUNNER_OPTION` in the session's shell commands; the settle run they start inherits
     it (`env=dict(environ)`) and never gets it as `MEM_RUNNER`."""

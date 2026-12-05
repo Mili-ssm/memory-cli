@@ -218,6 +218,7 @@ def stale_upstream(monkeypatch):
     monkeypatch.setattr(history_sync, "_run_fetch", lambda folder, target: None)
 
 
+@pytest.mark.inprocess_only
 def test_a_rejected_push_keeps_the_commit_the_exit_code_and_a_marker(
     store, remote, tmp_path, capsys, stale_upstream
 ):
@@ -235,6 +236,7 @@ def test_a_rejected_push_keeps_the_commit_the_exit_code_and_a_marker(
     assert "error" not in entries[0]
 
 
+@pytest.mark.inprocess_only
 def test_the_marker_clears_after_a_push_by_hand(store, remote, tmp_path, capsys, stale_upstream):
     listed(store)
     make_ahead_of_remote(store, remote, tmp_path)
@@ -280,6 +282,7 @@ def test_a_busy_push_lock_skips_the_push(store, remote, capsys):
     assert head(remote) != head(store) and pending(store)
 
 
+@pytest.mark.inprocess_only
 def test_a_commit_made_during_the_push_keeps_the_marker(store, remote, capsys, monkeypatch):
     listed(store)
     real = history_sync._run_push
@@ -381,6 +384,7 @@ def test_a_signal_to_mem_leaves_no_push_process(store, hanging_remote, signum):
         proc.wait()
 
 
+@pytest.mark.inprocess_only
 def test_the_push_is_never_forced_never_prompts_and_keeps_the_user_ssh_command(
     store, remote, capsys, monkeypatch
 ):

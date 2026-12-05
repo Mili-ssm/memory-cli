@@ -372,6 +372,7 @@ def test_history_commit_without_a_message_names_the_files(repo, capsys):
     assert commits(repo)[0].startswith("manual commit ") and commits(repo)[0].endswith(": 2 files")
 
 
+@pytest.mark.inprocess_only
 def test_history_commit_hook_is_silent_and_exit_0_when_git_fails(repo, monkeypatch, capsys):
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     monkeypatch.setattr(
@@ -527,6 +528,7 @@ def test_a_linked_projects_curation_log_is_ignored_and_trimmed(repo):
     assert not lines[0] and json.loads(lines[1])["handle"] == "m:y"
 
 
+@pytest.mark.inprocess_only
 def test_nothing_is_trimmed_when_the_commit_fails(repo, monkeypatch):
     remember()
     mem.main(["forget", HANDLE, "--global", "--because", "x"])
@@ -697,6 +699,7 @@ def test_validator_error_commits_everything(repo, capsys):
     assert bad in tracked(repo) and len(warned) == 1 and "boom" in warned[0] and reported == []
 
 
+@pytest.mark.inprocess_only
 def test_validator_exception_through_history_commit_exits_0(repo, monkeypatch, capsys):
     bad = note(repo, "bad", valid=False)
 
@@ -847,6 +850,7 @@ def test_the_list_is_never_empty_or_partial_while_a_commit_runs(repo):
     assert not [p for p in (repo / ".git").iterdir() if p.name.startswith("mem-held-back.")]
 
 
+@pytest.mark.inprocess_only
 def test_history_commit_prints_no_stale_held_back_after_a_failed_run(repo, capsys, monkeypatch):
     note(repo, "bad", valid=False)
     assert mem.main(["history", "commit"]) == 0
@@ -991,6 +995,7 @@ def test_a_configured_identity_is_never_replaced(repo):
     assert git(repo, "log", "-1", "--format=%an <%ae>").strip() == "Ada <ada@example.org>"
 
 
+@pytest.mark.inprocess_only
 def test_a_failed_hook_commit_is_kept_until_the_next_good_one(repo, monkeypatch):
     (repo / "knowledge" / "a.md").write_text("a\n", encoding="utf-8")
     real = subprocess.run

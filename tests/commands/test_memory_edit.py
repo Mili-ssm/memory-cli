@@ -214,6 +214,7 @@ def test_global_flag_picks_the_global_memory_when_both_scopes_hold_the_handle(
     assert "Project claim needs idempotency keys to stay." in p.read_text()
 
 
+@pytest.mark.inprocess_only
 def test_a_file_changed_since_it_was_read_is_refused(project, capsys, monkeypatch):
     path = put(project)
     other = path.read_bytes() + b"concurrent\n"
@@ -231,6 +232,7 @@ def test_a_file_changed_since_it_was_read_is_refused(project, capsys, monkeypatc
     assert not (project / ".curation-log").exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_failure_after_the_swap_puts_the_file_and_the_log_back(project, capsys, monkeypatch):
     path = put(project)
     before = path.read_bytes()

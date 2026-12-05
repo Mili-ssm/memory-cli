@@ -227,6 +227,7 @@ def test_short_whitespace_is_collapsed_and_a_line_break_is_named(gfolder, capsys
     assert "line break" in capsys.readouterr().err
 
 
+@pytest.mark.inprocess_only
 def test_the_removal_notice_is_printed_only_after_the_write(gfolder, capsys, monkeypatch):
     assert remember("--short", SHORT) == 0
     h = only(gfolder).handle

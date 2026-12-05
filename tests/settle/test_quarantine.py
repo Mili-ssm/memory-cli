@@ -137,6 +137,7 @@ def test_project_scope_is_unchanged(tmp_path, monkeypatch, capsys):
     )
 
 
+@pytest.mark.inprocess_only
 def test_settle_leaves_quarantine_alone(gfolder, monkeypatch):
     started = []
     monkeypatch.setattr(settle_state, "maybe_start", lambda *a, **k: started.append(a) or False)
@@ -165,6 +166,7 @@ def test_signal_does_not_name_a_quarantined_record(gfolder, tmp_path, monkeypatc
     assert q.handle not in out and not out.strip()
 
 
+@pytest.mark.inprocess_only
 def test_signal_names_an_established_twin(gfolder, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO(f"Please look at this: {QUARANTINED}"))

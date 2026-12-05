@@ -214,6 +214,7 @@ def test_a_refused_edit_still_spends_an_attempt(w, monkeypatch, code):
     assert entry["count"] == 1 and not entry["spent"]
 
 
+@pytest.mark.inprocess_only
 def test_an_unwritable_sheet_does_not_fail_an_applied_run(w, monkeypatch):
     worse_one(w)
     reword_answers(w, monkeypatch)

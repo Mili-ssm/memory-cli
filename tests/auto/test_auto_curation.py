@@ -458,6 +458,7 @@ def test_a_failing_count_ends_in_a_failed_status_and_keeps_the_count_window(worl
     assert not auto_state.run_lock_held(world.data, world.store)
 
 
+@pytest.mark.inprocess_only
 def test_an_exception_after_a_session_still_records_what_was_spent(world, monkeypatch):
     mod = _auto_module()
     monkeypatch.setenv("MEM_DATA", str(world.data))
@@ -514,6 +515,7 @@ def _log(world):
     return Path(status(world)["log"]).read_text(encoding="utf-8")
 
 
+@pytest.mark.inprocess_only
 def test_integration_runs_after_the_curator_with_the_remaining_budget(world, monkeypatch):
     memories(world, 3)
     mod, seen = _inproc(world, monkeypatch, [_job(0.1, groups=[_group()])])
@@ -524,6 +526,7 @@ def test_integration_runs_after_the_curator_with_the_remaining_budget(world, mon
     assert "mem-integrate --undo rid-1" in _log(world) and "group g1" in _log(world)
 
 
+@pytest.mark.inprocess_only
 def test_a_failed_integration_sets_retry_and_its_failure_shows_until_ack(world, monkeypatch):
     memories(world, 3)
     before = session_text(world)
@@ -539,6 +542,7 @@ def test_a_failed_integration_sets_retry_and_its_failure_shows_until_ack(world, 
     assert status(world)["retry"] == ["integrate"]  # the marker is not a failure line: ack keeps it
 
 
+@pytest.mark.inprocess_only
 def test_a_retry_below_the_threshold_runs_only_integration_and_keeps_the_count_window(
     world, monkeypatch
 ):
@@ -564,6 +568,7 @@ def test_a_retry_below_the_threshold_runs_only_integration_and_keeps_the_count_w
     assert mod.count_new(mod.State(world.store), mem_child.session_env(world.store)) == 1
 
 
+@pytest.mark.inprocess_only
 def test_no_retry_marker_and_under_the_threshold_starts_nothing(world, monkeypatch):
     memories(world, 3)
     mod, seen = _inproc(world, monkeypatch, [])
@@ -580,6 +585,7 @@ def test_a_retry_with_the_option_off_starts_nothing(world, monkeypatch):
     assert seen == [] and calls(world) == 0
 
 
+@pytest.mark.inprocess_only
 def test_unknown_spend_in_synthesis_prevents_integration(world, monkeypatch):
     memories(world, 3)
     mod, seen = _inproc(world, monkeypatch, [])
@@ -595,6 +601,7 @@ def test_unknown_spend_in_synthesis_prevents_integration(world, monkeypatch):
     assert s["retry"] == ["integrate"]  # not started because the run stopped: stays eligible
 
 
+@pytest.mark.inprocess_only
 def test_unknown_curator_spend_stops_the_run_before_integration(world, monkeypatch):
     memories(world, 3)
     mod, seen = _inproc(world, monkeypatch, [])
@@ -610,6 +617,7 @@ def test_unknown_curator_spend_stops_the_run_before_integration(world, monkeypat
     assert s["retry"] == ["integrate"]
 
 
+@pytest.mark.inprocess_only
 def test_a_failed_retry_only_run_is_held_until_the_next_full_run(world, monkeypatch):
     memories(world, 3)
     mod, seen = _inproc(
@@ -637,6 +645,7 @@ def test_a_failed_retry_only_run_is_held_until_the_next_full_run(world, monkeypa
     assert len(seen) == RETRY_CALLS + 1 and s["retry"] == [] and s["retry_held"] is False
 
 
+@pytest.mark.inprocess_only
 def test_budget_spent_before_integration_sets_retry_without_an_integrate_failure(
     world, monkeypatch
 ):
@@ -648,6 +657,7 @@ def test_budget_spent_before_integration_sets_retry_without_an_integrate_failure
     assert "integrate" not in s["reason"]
 
 
+@pytest.mark.inprocess_only
 def test_an_unresolved_integration_is_a_failure_and_keeps_the_retry(world, monkeypatch):
     memories(world, 3)
     job = _job(0.0, failures=["an intent could not be settled"])
@@ -682,6 +692,7 @@ def _with_split(world, monkeypatch, integrations, splits, *, enabled=True):
     return mod, seen, budgets
 
 
+@pytest.mark.inprocess_only
 def test_split_runs_after_integration_with_the_remaining_budget(world, monkeypatch):
     memories(world, 3)
     g = "a" * 32
@@ -693,6 +704,7 @@ def test_split_runs_after_integration_with_the_remaining_budget(world, monkeypat
     assert f"mem synthesis split --undo {g}" in _log(world)
 
 
+@pytest.mark.inprocess_only
 def test_split_is_skipped_while_disabled(world, monkeypatch):
     memories(world, 3)
     mod, _, budgets = _with_split(world, monkeypatch, [_job(0.1)], [], enabled=False)
@@ -701,6 +713,7 @@ def test_split_is_skipped_while_disabled(world, monkeypatch):
     assert "split" not in _log(world)
 
 
+@pytest.mark.inprocess_only
 def test_split_is_skipped_after_an_integration_stop_and_stays_marked(world, monkeypatch):
     memories(world, 3)
     mod, _, budgets = _with_split(world, monkeypatch, [_job(0.0, failures=["boom"])], [])
@@ -709,6 +722,7 @@ def test_split_is_skipped_after_an_integration_stop_and_stays_marked(world, monk
     assert budgets == [] and s["retry"] == ["integrate", "split"]
 
 
+@pytest.mark.inprocess_only
 def test_a_failed_split_sets_retry_and_shows_in_the_session_text(world, monkeypatch):
     memories(world, 3)
     mod, _, _ = _with_split(
@@ -721,6 +735,7 @@ def test_a_failed_split_sets_retry_and_shows_in_the_session_text(world, monkeypa
     assert "split: editor session failed" in session_text(world)
 
 
+@pytest.mark.inprocess_only
 def test_a_clean_split_without_a_group_clears_the_retry(world, monkeypatch):
     """No candidate, ambiguous only or a checker abstention: a decision, not retried every session."""
     memories(world, 3)
@@ -737,6 +752,7 @@ def test_a_clean_split_without_a_group_clears_the_retry(world, monkeypatch):
     assert s["state"] == "ok" and s["retry"] == []
 
 
+@pytest.mark.inprocess_only
 def test_a_retry_only_run_with_split_marked_runs_only_split(world, monkeypatch):
     memories(world, 3)
     mod, seen, budgets = _with_split(
@@ -754,6 +770,7 @@ def test_a_retry_only_run_with_split_marked_runs_only_split(world, monkeypatch):
     assert s["state"] == "ok" and s["retry"] == [] and s["cost"] == pytest.approx(0.04)
 
 
+@pytest.mark.inprocess_only
 def test_split_without_budget_left_is_marked_not_failed_and_spend_stays_in_budget(
     world, monkeypatch
 ):
@@ -765,6 +782,7 @@ def test_split_without_budget_left_is_marked_not_failed_and_spend_stays_in_budge
     assert s["cost"] <= 0.05 + 1e-9
 
 
+@pytest.mark.inprocess_only
 def test_split_spend_over_the_run_budget_is_reported_and_marked(world, monkeypatch):
     memories(world, 3)
     mod, _, _ = _with_split(
@@ -776,6 +794,7 @@ def test_split_spend_over_the_run_budget_is_reported_and_marked(world, monkeypat
     assert "over the budget" in s["reason"] and s["retry"] == ["split"]
 
 
+@pytest.mark.inprocess_only
 def test_unknown_split_spend_stops_the_run_and_marks_retry(world, monkeypatch):
     memories(world, 3)
     mod, _, _ = _with_split(
@@ -789,6 +808,7 @@ def test_unknown_split_spend_stops_the_run_and_marks_retry(world, monkeypatch):
     assert s["state"] == "failed" and s["retry"] == ["split"]
 
 
+@pytest.mark.inprocess_only
 def test_split_spend_over_its_budget_without_failures_stops_and_keeps_the_mark(world, monkeypatch):
     memories(world, 3)
     mod, _, _ = _with_split(world, monkeypatch, [_job(0.1)], [_split_result(0.95)])
@@ -797,6 +817,7 @@ def test_split_spend_over_its_budget_without_failures_stops_and_keeps_the_mark(w
     assert s["retry"] == ["split"] and s["state"] == "failed" and "over the budget" in s["reason"]
 
 
+@pytest.mark.inprocess_only
 def test_integrate_spend_over_its_budget_stops_the_run_and_keeps_the_mark(world, monkeypatch):
     memories(world, 3)
     mod, _, budgets = _with_split(world, monkeypatch, [_job(2.0)], [])
@@ -805,6 +826,7 @@ def test_integrate_spend_over_its_budget_stops_the_run_and_keeps_the_mark(world,
     assert budgets == [] and "integrate" in s["retry"]
 
 
+@pytest.mark.inprocess_only
 def test_split_spending_its_whole_budget_stays_within_the_run_budget(world, monkeypatch):
     memories(world, 3)
     mod, _, budgets = _with_split(world, monkeypatch, [_job(0.1)], [_split_result(0.85)])
@@ -814,6 +836,7 @@ def test_split_spending_its_whole_budget_stays_within_the_run_budget(world, monk
     assert s["state"] == "ok" and s["cost"] <= 1.0 + 1e-9 and s["retry"] == []
 
 
+@pytest.mark.inprocess_only
 def test_a_split_abstention_clears_the_retry_without_a_failure(world, monkeypatch):
     memories(world, 3)
     declined = SimpleNamespace(**{**_split_result(0.03).__dict__, "declined": True})

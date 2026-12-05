@@ -131,6 +131,7 @@ def test_the_token_cap_stops_the_second_session(w, codex, monkeypatch):
     assert not globals_(w)
 
 
+@pytest.mark.inprocess_only
 def test_fill_auto_on_codex_writes_and_records_tokens(w, codex, monkeypatch):
     one_lesson(w)
     answers(w, monkeypatch)

@@ -433,6 +433,7 @@ def test_a_reference_can_follow_a_unit_that_ends_in_a_colon_before_a_table_or_li
     assert files(made) == before
 
 
+@pytest.mark.inprocess_only
 def test_one_line_that_breaks_the_part_is_refused_alone(run, made, tmp_path, monkeypatch):
     real = document.validate_section
     monkeypatch.setattr(

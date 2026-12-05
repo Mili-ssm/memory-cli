@@ -381,6 +381,7 @@ A plugin adapter starts the installed CLI and can pin what it needs:
 | `mem hook <event> [--host claude\|codex]` | runs one plugin hook (`<event>` is the plugin's hook name) with the host's JSON on standard input, read for at most 2 s; the host defaults to `$MEM_HOST`, else `claude`. It always exits 0 (2 blocks in Claude Code): an unknown event, a bad `--host` (`--host V` or `--host=V`), bad JSON, a failing handler or a non-zero handler code gives one `memory:` line on stderr, and a failing handler prints nothing on stdout. Output is UTF-8 bytes on every OS. It starts without loading the other commands. The memory plugin's launchers call it: `hooks/run` (POSIX shell) and `hooks/run.cmd` (Windows, no Git Bash needed) |
 | `MEM_REQUIRE_PROTOCOL=N` | every entry point exits 78 with one stderr line unless it speaks revision N; unset or empty skips the check |
 | `MEM_PLUGIN_ROOT=DIR` | the plugin folder (must hold `hooks/`) for the synthesize skill, diagnostics and hooks; else the source tree, else the folder in `<state dir>/plugin-root` |
+| `MEM_TODAY=YYYY-MM-DD` | test-only, honored only with `MEM_TEST_CLOCK=1`: the day the engine reads as today (the suite's clock pin for a `mem` started as a process); otherwise the real date; a bad value exits 2 |
 
 ## Development
 

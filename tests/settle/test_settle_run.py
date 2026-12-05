@@ -295,6 +295,7 @@ def test_a_project_write_does_not_trigger(world, on, tmp_path, monkeypatch):
     assert calls(world) == 0 and not (world.state / "status.json").exists()
 
 
+@pytest.mark.inprocess_only
 def test_a_broken_trigger_never_fails_the_write(world, on, monkeypatch):
     seed(world, new=False)
 

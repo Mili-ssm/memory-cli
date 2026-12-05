@@ -1,6 +1,7 @@
 import io
 import sys
 
+import pytest
 from memory_cli import mem
 from memory_cli.notes import check as check_rules
 
@@ -63,6 +64,7 @@ def test_body_from_standard_input(hub_root, monkeypatch):
     assert "It holds." in (hub_root / NOTE).read_text(encoding="utf-8")
 
 
+@pytest.mark.inprocess_only
 def test_body_refusals_create_nothing(hub_root, tmp_path, monkeypatch, capsys):
     for name, text in {"empty": " \n\n", "fence": "---\nclaim: x\n---\n## Claim\n"}.items():
         path = tmp_path / name

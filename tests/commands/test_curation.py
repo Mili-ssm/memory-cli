@@ -1231,6 +1231,7 @@ def test_a_folder_whose_count_failed_says_at_least(project, gfolder, monkeypatch
     )
 
 
+@pytest.mark.inprocess_only
 def test_done_that_fails_writing_marks_keeps_the_old_pass_date(
     project, gfolder, monkeypatch, capsys
 ):

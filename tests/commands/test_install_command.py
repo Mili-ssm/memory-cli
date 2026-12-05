@@ -70,6 +70,7 @@ def test_remove_deletes_only_launchers_that_carry_the_marker(tmp_path, home, cap
     assert foreign.read_text() == "#!/bin/sh\necho mine\n"
 
 
+@pytest.mark.inprocess_only
 def test_a_failed_removal_is_reported_and_the_others_still_go(tmp_path, home, monkeypatch, capsys):
     bin_dir = tmp_path / "bin"
     for name in install.LAUNCHERS:
@@ -138,6 +139,7 @@ def _codex_text(monkeypatch, capsys) -> str:
     return capsys.readouterr().out
 
 
+@pytest.mark.inprocess_only
 def test_codex_hint_only_for_codex_without_a_command_on_path(
     tmp_path, home, plugin, monkeypatch, capsys
 ):

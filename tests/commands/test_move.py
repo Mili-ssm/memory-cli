@@ -146,6 +146,7 @@ def test_a_local_project_moves_into_a_linked_one(world, monkeypatch, capsys):
     assert copy["moved_from"] == f"../m:{HANDLE}" and copy["custom_key"] == "kept"
 
 
+@pytest.mark.inprocess_only
 def test_a_crash_between_copy_and_mark_is_finished_by_running_it_again(world, monkeypatch, capsys):
     at(monkeypatch, world.ws)
     source = place(world.ws / ".memory")
@@ -220,6 +221,7 @@ def test_show_prints_where_the_memory_went_and_where_it_came_from(world, monkeyp
     assert f"moved from: app/m:{HANDLE}" in run(capsys, "show", f"m:{HANDLE}")[1]
 
 
+@pytest.mark.inprocess_only
 def test_the_parent_lookups_run_once_per_move(world, monkeypatch, capsys):
     at(monkeypatch, world.app)
     place(world.app / ".memory")
@@ -243,6 +245,7 @@ def test_a_symlink_as_the_target_file_name_is_refused(world, monkeypatch, capsys
     assert real.read_text(encoding="utf-8") == "outside"
 
 
+@pytest.mark.inprocess_only
 def test_a_crash_while_publishing_leaves_no_copy_and_a_rerun_completes(world, monkeypatch, capsys):
     at(monkeypatch, world.ws)
     source = place(world.ws / ".memory")
@@ -290,6 +293,7 @@ def test_a_leftover_temporary_file_does_not_block_a_move(world, monkeypatch, cap
     )
 
 
+@pytest.mark.inprocess_only
 def test_a_source_changed_after_an_interrupted_move_is_not_moved_again(world, monkeypatch, capsys):
     at(monkeypatch, world.ws)
     source = place(world.ws / ".memory")
@@ -320,6 +324,7 @@ def test_scrub_shows_paths_from_the_project(tmp_path):
     )
 
 
+@pytest.mark.inprocess_only
 def test_an_os_error_from_the_move_prints_no_absolute_path(world, monkeypatch, capsys, tmp_path):
     at(monkeypatch, world.ws)
     place(world.ws / ".memory")
@@ -463,6 +468,7 @@ def test_a_reworded_copy_is_not_undone_from_the_source(world, monkeypatch, capsy
     assert tree(world.app / ".memory", world.ws / ".memory") == before
 
 
+@pytest.mark.inprocess_only
 def test_an_os_error_from_an_undo_prints_no_absolute_path(world, monkeypatch, capsys):
     _moved_up(world, monkeypatch, capsys)
     before = tree(world.app / ".memory", world.ws / ".memory")

@@ -237,6 +237,7 @@ def test_reject_refuses_on_a_corrupt_registry_without_changing_anything(world, c
     assert records.load_memories(world.gmem, "global")[0].status == "active"
 
 
+@pytest.mark.inprocess_only
 def test_reject_failing_on_a_project_record_says_what_changed_and_keeps_the_global_record(
     world, capsys, monkeypatch
 ):
@@ -265,6 +266,7 @@ def test_reject_failing_on_a_project_record_says_what_changed_and_keeps_the_glob
     }
 
 
+@pytest.mark.inprocess_only
 def test_reject_failing_to_retire_the_global_record_says_the_projects_were_unlinked(
     world, capsys, monkeypatch
 ):

@@ -12,7 +12,7 @@ from support.paths import ENGINE, FIXTURE, PACKAGE
 sys.path.insert(0, str(ENGINE))
 
 from memory_cli.memories import parents
-from support import clock
+from support import clock, process_mode
 from support.isolation import drop_inherited_env
 
 PRODUCT_PARENT_BUDGET = parents.PARENT_BUDGET_SECONDS  # before `roomy_parent_budget` replaces it
@@ -178,3 +178,15 @@ def isolated_env(monkeypatch, tmp_path):
     for name in [n for n in os.environ if n.startswith(("MEM_", "CLAUDE_PLUGIN_OPTION_"))]:
         if name not in {"MEM_DATA", "MEM_PROJECT"}:
             monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def process_implementation(request, monkeypatch):
+    """`MEM_IMPL=python-process`: `mem.main` starts a process (`support/process_mode.py`), and a test marked
+    `inprocess_only` is skipped."""
+    if not process_mode.enabled():
+        return
+    if request.node.get_closest_marker(process_mode.MARKER):
+        pytest.skip("needs the engine in this process (MEM_IMPL=python-process)")
+    # by name: an import of `mem` here would link every test to the whole engine in `scripts/affected.py`
+    monkeypatch.setattr("memory_cli.mem.main", process_mode.mem_main)
