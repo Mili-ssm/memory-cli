@@ -256,20 +256,14 @@ def test_codex_options_come_from_config_files(tmp_path, run, engine_text, monkey
     assert sweeps == []
 
 
-class _Child:
-    def __init__(self):
-        self.stdin = io.BytesIO()
-
-
 def spy_popen(monkeypatch):
     calls = []
 
     def popen(cmd, **kwargs):
-        child = _Child()
-        written = []
-        child.stdin.close = lambda: written.append(child.stdin.getvalue())  # pyright: ignore[reportAttributeAccessIssue]
+        stdin = kwargs["stdin"]  # the hook closes its file at once: read what it handed over now
+        written = [stdin.read()] if hasattr(stdin, "read") else []
         calls.append((cmd, kwargs, written))
-        return child
+        return object()
 
     monkeypatch.setattr(processes, "popen_detached", popen)
     return calls
@@ -289,10 +283,7 @@ def test_auto_capture_starts_a_sweep(tmp_path, run, engine_text, monkeypatch):
     ((cmd, kwargs, written),) = calls
     assert cmd[-3:] == ["sweep", "--claude", str(claude)] and cmd[-5:-3] == ["--bin", "mem-capture"]
     assert kwargs["env"]["MEM_RUNNER_OPTION"] == "haiku"
-    assert kwargs["stdin"] == subprocess.PIPE and kwargs["stdout"] == subprocess.DEVNULL
-    end = time.monotonic() + 5  # the input is handed over on a thread of its own
-    while not written and time.monotonic() < end:
-        time.sleep(0.01)
+    assert hasattr(kwargs["stdin"], "read") and kwargs["stdout"] == subprocess.DEVNULL
     assert written == [raw.encode()]
 
 

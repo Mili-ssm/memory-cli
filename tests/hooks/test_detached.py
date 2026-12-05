@@ -1,44 +1,63 @@
 """The shared detached start: argv, environment and standard input of the child (a spy replaces the process start)."""
 
-import io
 import os
 import subprocess
+import sys
+import textwrap
 import time
 
 from memory_cli.core.platform import processes
 from memory_cli.hooks import detached
 
 
-class _Child:
-    def __init__(self):
-        self.stdin = io.BytesIO()
-
-
 def spy(monkeypatch):
     calls = []
 
     def popen(cmd, **kwargs):
-        child = _Child()
-        written = []
-        child.stdin.close = lambda: written.append(child.stdin.getvalue())  # pyright: ignore[reportAttributeAccessIssue]
-        calls.append((cmd, kwargs, written))
-        return child
+        stdin = kwargs["stdin"]
+        read = (
+            stdin.read() if hasattr(stdin, "read") else None
+        )  # the spy outlives the file the hook closes
+        calls.append((cmd, kwargs, read))
+        return object()
 
     monkeypatch.setattr(processes, "popen_detached", popen)
     return calls
 
 
-def test_a_text_is_fed_to_the_child_and_its_input_closed(monkeypatch):
+def test_a_text_is_handed_over_as_a_file_the_child_reads(monkeypatch):
     calls = spy(monkeypatch)
     detached.start("mem-capture", ["sweep"], "raw")
-    ((cmd, kwargs, written),) = calls
+    ((cmd, kwargs, read),) = calls
     assert cmd[-3:] == ["--bin", "mem-capture", "sweep"]
-    assert kwargs["stdin"] == subprocess.PIPE and kwargs["stdout"] == subprocess.DEVNULL
-    assert kwargs["stderr"] == subprocess.DEVNULL
-    end = time.monotonic() + 5  # the input is handed over on a thread of its own
-    while not written and time.monotonic() < end:
+    assert kwargs["stdout"] == subprocess.DEVNULL and kwargs["stderr"] == subprocess.DEVNULL
+    assert read == b"raw"
+
+
+def test_a_large_input_reaches_a_child_that_reads_after_the_hook_exited(tmp_path):
+    """A pipe cut the text at 64 KiB once the hook was gone; the child below waits for the hook's exit to read."""
+    size = 200_000
+    gate, seen = tmp_path / "gate", tmp_path / "seen"
+    child = (
+        "import os, sys, time\n"
+        f"while not os.path.exists({str(gate)!r}): time.sleep(0.01)\n"
+        f"open({str(seen)!r} + '.tmp', 'w').write(str(len(sys.stdin.buffer.read())))\n"
+        f"os.replace({str(seen)!r} + '.tmp', {str(seen)!r})\n"
+    )
+    hook = textwrap.dedent(
+        f"""
+        from memory_cli.core import resources
+        from memory_cli.hooks import detached
+        resources.mem_command = lambda script: [{sys.executable!r}, "-c", {child!r}]
+        detached.start(None, [], "x" * {size})
+        """
+    )
+    subprocess.run([sys.executable, "-c", hook], check=True, timeout=60)  # the hook returns at once
+    gate.write_text("go")
+    end = time.monotonic() + 30
+    while not seen.exists() and time.monotonic() < end:
         time.sleep(0.01)
-    assert written == [b"raw"]
+    assert seen.read_text() == str(size)
 
 
 def test_no_text_closes_the_input_and_runs_mem(monkeypatch):

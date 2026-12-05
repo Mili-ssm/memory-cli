@@ -2,10 +2,8 @@
 `tests/codex/test_codex_hooks.py` and the `precompact-*` and `limit-pre-compact-*` cases of `golden/golden_cases.py`
 (each test is named after the plugin test it mirrors). A spy replaces the detached start."""
 
-import io
 import os
 import subprocess
-import time
 
 import pytest
 from memory_cli.core.platform import processes
@@ -32,21 +30,15 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
 
 
-class _Child:
-    def __init__(self):
-        self.stdin = io.BytesIO()
-
-
 @pytest.fixture
 def started(monkeypatch):
     calls = []
 
     def popen(cmd, **kwargs):
-        child = _Child()
-        written = []
-        child.stdin.close = lambda: written.append(child.stdin.getvalue())  # pyright: ignore[reportAttributeAccessIssue]
+        stdin = kwargs["stdin"]  # the hook closes its file at once: read what it handed over now
+        written = [stdin.read()] if hasattr(stdin, "read") else []
         calls.append((cmd, kwargs, written))
-        return child
+        return object()
 
     monkeypatch.setattr(processes, "popen_detached", popen)
     return calls
@@ -70,11 +62,7 @@ def run(tmp_path, capfd):
 
 
 def handed_over(call):
-    written = call[2]
-    end = time.monotonic() + 5  # the input is handed over on a thread of its own
-    while not written and time.monotonic() < end:
-        time.sleep(0.01)
-    return written
+    return call[2]
 
 
 def test_pre_compact_prints_the_handoff_instruction(run, started):
@@ -113,7 +101,7 @@ def test_hook_starts_capture_only_when_on(tmp_path, run, started, monkeypatch):
     ((cmd, kwargs, _),) = started
     assert cmd[-6:] == ["mem-capture", "auto", "--trigger", "pre-compact", "--claude", str(claude)]
     assert kwargs["env"]["MEM_RUNNER_OPTION"] == "haiku"
-    assert kwargs["stdin"] == subprocess.PIPE and kwargs["stdout"] == subprocess.DEVNULL
+    assert hasattr(kwargs["stdin"], "read") and kwargs["stdout"] == subprocess.DEVNULL
     assert handed_over(started[0]) == [payload.encode() + b"\n"]  # the bash fed `<<<"$input"`
 
 
