@@ -312,6 +312,56 @@ def test_the_count_of_notes_follows_python(lone_commands, tmp_path):
     assert notes(second) > notes(first)
 
 
+def only_rows_of(sizes: list[int]) -> Callable[[Machine], None]:
+    """The project's memories replaced by one per size, each claim of that many characters (no two alike)."""
+
+    def apply(machine: Machine) -> None:
+        folder = machine.project / ".memory"
+        for path in folder.glob("*.md"):
+            path.unlink()
+        for n, size in enumerate(sizes):
+            word = f"w{n:02}k{n * 7919 % 1000:03}x"  # distinct tokens: no pair of claims is a near-copy
+            claim = " ".join([word] * 40)[:size]
+            matching_store.write_memory(
+                folder, f"r{n:02}", {"claim": claim, "created": matching_store.day(-n - 1)}
+            )
+
+    return apply
+
+
+ROW_OVERHEAD = len("  m:r00 [lesson, 2026-12-04] ")
+
+
+def sizes_for(target: int, tmp_path: Path) -> list[int]:
+    """Claim sizes whose rows bring the counted text to `target` characters, the lines before them measured in Python."""
+    rows = 12
+    for attempt in range(4):
+        probe = build(tmp_path / f"probe{attempt}", only_rows_of([40] * rows))
+        text = side([str(LAUNCHER)], probe, tmp_path / f"probe-run{attempt}", ["--list", "0"])[1]
+        room = target - (len(text) - 1)
+        needed = -(-room // (ROW_OVERHEAD + 101))  # the fewest rows that can hold `room` characters
+        if needed == rows:
+            break
+        rows = needed
+    total = room - rows * (1 + ROW_OVERHEAD)
+    sizes = [total // rows + (1 if n < total % rows else 0) for n in range(rows)]
+    assert 1 <= min(sizes) and max(sizes) <= 100, (rows, sizes)
+    return sizes
+
+
+@pytest.mark.parametrize("target", [1499, 1500, 1501, 1502])
+def test_the_text_is_cut_at_exactly_fifteen_hundred_characters(target, lone_commands, tmp_path):
+    """Rows are dropped while the text without the rules block is over 1,500 characters, not at 1,500."""
+    machine = build(tmp_path / "machine", only_rows_of(sizes_for(target, tmp_path)))
+    out = native(lone_commands, machine, tmp_path / "run", ["--list", "50"])
+    text = out.removesuffix("\n")
+    if target <= 1500:
+        assert len(text) == target
+        assert "… and " not in text
+    else:
+        assert "… and 1 more" in text  # the last row went: one row fewer, and the line that counts it
+
+
 def global_lessons(machine: Machine) -> None:
     folder = machine.store / "memories"
     rules_store.layouts_store(machine.project / ".memory", folder)
