@@ -13,6 +13,7 @@ use crate::py;
 use crate::yaml::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub use links::link_targets;
 
@@ -52,6 +53,10 @@ pub struct Corpus {
     counts: Vec<[Counts; FIELDS]>,
     lengths: Vec<[usize; FIELDS]>,
     average: [f64; FIELDS],
+    /// Term to the indexes of the notes holding it in any field, ascending.
+    postings: HashMap<String, Vec<usize>>,
+    /// Undirected link graph over note indexes, built by the first `linked_notes` call (for that call's root).
+    graph: OnceLock<Vec<BTreeSet<usize>>>,
 }
 
 /// A note with its score.
@@ -59,6 +64,7 @@ pub struct Corpus {
 pub struct Hit<'a> {
     pub note: &'a Note,
     pub score: f64,
+    index: usize,
 }
 
 fn count_terms(text: &str) -> Counts {
@@ -101,16 +107,48 @@ impl Corpus {
                 lengths.iter().map(|l| l[f]).sum::<usize>() as f64 / total as f64
             }
         });
+        let mut postings: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, fields) in counts.iter().enumerate() {
+            let terms: BTreeSet<&String> = fields.iter().flat_map(HashMap::keys).collect();
+            for term in terms {
+                postings.entry(term.clone()).or_default().push(index);
+            }
+        }
         Self {
             notes,
             counts,
             lengths,
             average,
+            postings,
+            graph: OnceLock::new(),
         }
     }
 
-    fn holds(&self, index: usize, term: &str) -> bool {
-        self.counts[index].iter().any(|c| c.contains_key(term))
+    fn postings_of(&self, term: &str) -> &[usize] {
+        self.postings.get(term).map_or(&[], Vec::as_slice)
+    }
+
+    fn link_graph(&self, root: &Path) -> &[BTreeSet<usize>] {
+        self.graph.get_or_init(|| {
+            let by_rel: HashMap<&str, usize> = self
+                .notes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.rel.as_str(), i))
+                .collect();
+            let mut graph = vec![BTreeSet::new(); self.notes.len()];
+            for (from, note) in self.notes.iter().enumerate() {
+                for target in link_targets(root, note) {
+                    if let Some(&to) = by_rel.get(target.as_str())
+                        && to != from
+                    {
+                        graph[from].insert(to);
+                        graph[to].insert(from);
+                    }
+                }
+            }
+            graph
+        })
     }
 
     /// BM25 IDF of each term, where a note counts when the term is in any of its fields.
@@ -121,8 +159,7 @@ impl Corpus {
             .iter()
             .map(|term| {
                 let term = term.as_ref();
-                let n = (0..total).filter(|i| self.holds(*i, term)).count();
-                (term.to_owned(), idf(total, n))
+                (term.to_owned(), idf(total, self.postings_of(term).len()))
             })
             .collect()
     }
@@ -137,8 +174,13 @@ impl Corpus {
             }
         }
         let idf = self.term_idf(&terms);
+        let candidates: BTreeSet<usize> = terms
+            .iter()
+            .flat_map(|term| self.postings_of(term).iter().copied())
+            .collect();
         let mut scored: Vec<Hit> = Vec::new();
-        for (index, note) in self.notes.iter().enumerate() {
+        for index in candidates {
+            let note = &self.notes[index];
             let mut score = 0.0_f64;
             for term in &terms {
                 let tf = self.weighted_frequency(index, term);
@@ -147,7 +189,7 @@ impl Corpus {
                 }
             }
             if score > 0.0 {
-                scored.push(Hit { note, score });
+                scored.push(Hit { note, score, index });
             }
         }
         scored.sort_by(|a, b| {
@@ -184,9 +226,10 @@ impl Corpus {
             .iter()
             .map(|term| {
                 let term = term.as_ref();
-                let found = (0..self.notes.len())
-                    .filter(|i| self.holds(*i, term))
-                    .map(|i| &self.notes[i])
+                let found = self
+                    .postings_of(term)
+                    .iter()
+                    .map(|&i| &self.notes[i])
                     .collect();
                 (term.to_owned(), found)
             })
@@ -204,42 +247,29 @@ impl Corpus {
         shown: usize,
         exclude: &HashSet<&str>,
     ) -> Vec<(&'a Note, f64)> {
-        let by_rel: HashMap<&str, &Note> = self.notes.iter().map(|n| (n.rel.as_str(), n)).collect();
-        let mut graph: HashMap<&str, BTreeSet<&str>> =
-            by_rel.keys().map(|rel| (*rel, BTreeSet::new())).collect();
-        for note in &self.notes {
-            for target in link_targets(root, note) {
-                if let Some((target, _)) = by_rel.get_key_value(target.as_str())
-                    && *target != note.rel
-                {
-                    graph.entry(note.rel.as_str()).or_default().insert(target);
-                    graph.entry(target).or_default().insert(note.rel.as_str());
-                }
-            }
-        }
-        let own: HashMap<&str, f64> = ranked
-            .iter()
-            .map(|h| (h.note.rel.as_str(), h.score))
-            .collect();
-        let printed: HashSet<&str> = ranked
-            .iter()
-            .take(shown)
-            .map(|h| h.note.rel.as_str())
-            .collect();
-        let mut support: HashMap<&str, f64> = HashMap::new();
+        let graph = self.link_graph(root);
+        let own: HashMap<usize, f64> = ranked.iter().map(|h| (h.index, h.score)).collect();
+        let printed: HashSet<usize> = ranked.iter().take(shown).map(|h| h.index).collect();
+        let mut support: HashMap<usize, f64> = HashMap::new();
         for hit in ranked.iter().take(shown.min(LINK_SEEDS)) {
-            for rel in &graph[hit.note.rel.as_str()] {
-                if !printed.contains(rel) && !exclude.contains(rel) {
-                    *support.entry(rel).or_insert(0.0) += hit.score;
+            for &linked in &graph[hit.index] {
+                if !printed.contains(&linked) && !exclude.contains(self.notes[linked].rel.as_str())
+                {
+                    *support.entry(linked).or_insert(0.0) += hit.score;
                 }
             }
         }
-        let total = |rel: &str| support[rel] + own.get(rel).copied().unwrap_or(0.0);
-        let mut best: Vec<&str> = support.keys().copied().collect();
-        best.sort_by(|a, b| total(b).total_cmp(&total(a)).then_with(|| a.cmp(b)));
+        let rel = |i: usize| self.notes[i].rel.as_str();
+        let total = |i: usize| support[&i] + own.get(&i).copied().unwrap_or(0.0);
+        let mut best: Vec<usize> = support.keys().copied().collect();
+        best.sort_by(|&a, &b| {
+            total(b)
+                .total_cmp(&total(a))
+                .then_with(|| rel(a).cmp(rel(b)))
+        });
         best.truncate(LINK_EXTRA);
         best.into_iter()
-            .map(|rel| (by_rel[rel], own.get(rel).copied().unwrap_or(0.0)))
+            .map(|i| (&self.notes[i], own.get(&i).copied().unwrap_or(0.0)))
             .collect()
     }
 }

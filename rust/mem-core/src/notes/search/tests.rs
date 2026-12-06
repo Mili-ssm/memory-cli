@@ -1,4 +1,4 @@
-use super::links::{blank_code_spans, file_parts, link_targets, normalize, unquote};
+use super::links::{blank_code_spans, file_parts, link_targets, unquote};
 use super::{Corpus, split_by_cutoff};
 use crate::notes::Note;
 use crate::yaml::Value;
@@ -129,9 +129,6 @@ fn code_spans_close_on_a_run_of_the_same_width_and_never_cross_a_blank_line() {
 fn targets_decode_and_normalize_like_python() {
     assert_eq!(unquote("a%20b%C3%A9%zz%4"), "a b\u{e9}%zz%4");
     assert_eq!(unquote("%FF"), "\u{fffd}");
-    assert_eq!(normalize("a/./b//c/../d").as_deref(), Some("a/b/d"));
-    assert_eq!(normalize("a/..").as_deref(), Some("."));
-    assert_eq!(normalize("a/../.."), None);
 }
 
 #[test]
@@ -158,6 +155,22 @@ fn a_folder_link_means_its_readme_and_a_path_that_leaves_the_root_is_dropped() {
             "knowledge/a/README.md",
             "knowledge/a/x.md"
         ]
+    );
+}
+
+#[test]
+fn a_link_that_leaves_the_root_and_comes_back_names_the_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = dir.path().file_name().unwrap().to_str().unwrap();
+    let from = note(
+        "knowledge/a/n.md",
+        "t",
+        &format!("[a](../../../{name}/knowledge/a/x.md)"),
+    );
+    let targets = link_targets(dir.path(), &from);
+    assert_eq!(
+        targets.into_iter().collect::<Vec<_>>(),
+        ["knowledge/a/x.md"]
     );
 }
 

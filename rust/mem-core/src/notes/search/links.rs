@@ -1,14 +1,16 @@
 //! The hub-relative paths a note links to (`search._link_targets` over `links._relative_links` with reference
 //! definitions): links in fenced blocks and code spans do not count; a folder link means its `README.md`.
 //!
-//! Paths are resolved lexically against the note's folder and `/` separators, as on POSIX: a target that leaves
-//! the root, or an absolute one, names no note of the corpus, so it is left out.
+//! Paths are resolved lexically against the note's folder, as Python does with the absolute root, so a link that
+//! leaves the root and re-enters it counts; a target that ends outside the root, or an absolute one, names no note
+//! of the corpus, so it is left out.
 
 use super::super::Note;
 use super::super::show::in_fence;
+use crate::platform::files::relpath;
 use regex::Regex;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::LazyLock;
 
 /// Python's `\s` (Unicode white space and the ASCII separators U+001C to U+001F), spelled out for a character
@@ -134,25 +136,6 @@ pub(super) fn unquote(text: &str) -> String {
     String::from_utf8_lossy(&raw).into_owned()
 }
 
-/// `os.path.normpath` for a relative `/` path (`.` when nothing is left); `None` when it climbs above its start.
-pub(super) fn normalize(path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            _ => parts.push(part),
-        }
-    }
-    Some(if parts.is_empty() {
-        ".".to_owned()
-    } else {
-        parts.join("/")
-    })
-}
-
 /// The file parts of the relative links of `text` outside code, in order.
 pub(super) fn file_parts(text: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -188,14 +171,18 @@ pub fn link_targets(root: &Path, note: &Note) -> BTreeSet<String> {
         if part.starts_with('/') || part.contains('\0') {
             continue;
         }
-        let Some(target) = normalize(&format!("{folder}/{part}")) else {
+        let Ok(rel) = relpath(&root.join(folder).join(&part), root) else {
             continue;
         };
-        let is_folder = target == "." || root.join(&target).is_dir();
-        targets.insert(match (is_folder, target.as_str()) {
+        if rel.components().next() == Some(Component::ParentDir) {
+            continue;
+        }
+        let Some(rel) = rel.to_str() else { continue };
+        let is_folder = rel == "." || root.join(rel).is_dir();
+        targets.insert(match (is_folder, rel) {
             (true, ".") => "README.md".to_owned(),
-            (true, _) => format!("{target}/README.md"),
-            _ => target,
+            (true, _) => format!("{rel}/README.md"),
+            _ => rel.to_owned(),
         });
     }
     targets

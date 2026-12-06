@@ -57,6 +57,7 @@ FILTERS: list[dict[str, Any]] = [
     {"kind": "paper"},
     {"confidence": "high"},
     {"level": "basic"},
+    {"level": "advanced"},  # an empty corpus
     {"status": "active", "topic": "cache"},
     {"type": "literature", "confidence": "high"},
 ]
@@ -148,9 +149,10 @@ def test_edge_store_ranks_the_same_under_every_filter(run_rust, edge_store, filt
 
 
 def python_links(root: Path, notes: list[Any]) -> dict[str, list[str]]:
-    """Link targets inside the root: a target outside it names no note, and Rust leaves it out."""
+    """Link targets that end inside the root (a link may leave it and come back): a target that ends outside
+    it names no note, and Rust leaves it out."""
     return {
-        n.rel: sorted(t for t in search._link_targets(root, n) if not t.startswith(".."))
+        n.rel: sorted(t for t in search._link_targets(root, n) if t.split("/")[0] != "..")
         for n in notes
     }
 
@@ -170,6 +172,7 @@ def test_links_in_every_shape_are_followed_alike(run_rust, request, store):
         assert "literature/queue/README.md" in followed  # a folder
         assert "knowledge/cache/a-copy.md" not in followed  # in code
         assert "knowledge/cache/empty-body.md" in followed  # a span never crosses a blank line
+        assert "knowledge/cache/old.md" in python["knowledge/shard/reenter.md"]  # leaves the root, returns
 
 
 @pytest.mark.parametrize("limit", [1, 3, 50])

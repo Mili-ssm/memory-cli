@@ -100,6 +100,12 @@ def _fixed(root: Path) -> None:
         root, "knowledge/cache/links.md", _knowledge("Linking note about cache", "\n".join(links))
     )
     _write(root, "knowledge/cache/linked-back.md", _knowledge("Linked back vault", "[x](links.md)"))
+    _write(root, "knowledge/cache/int-topic.md", _knowledge("Integer topic", "n", "[7, cache]"))
+    _write(
+        root,
+        "knowledge/shard/reenter.md",
+        _knowledge("Re-entering link", "[r](../../../" + root.name + "/knowledge/cache/old.md)"),
+    )
     _write(root, "literature/queue/README.md", "---\ntitle: Folder cache queue\n---\nIndex\n")
 
 
