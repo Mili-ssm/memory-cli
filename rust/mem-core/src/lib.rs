@@ -7,6 +7,7 @@ pub mod memories;
 pub mod notes;
 pub mod platform;
 pub mod py;
+pub mod session;
 pub mod usage;
 pub mod yaml;
 
