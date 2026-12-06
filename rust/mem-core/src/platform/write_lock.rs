@@ -4,12 +4,13 @@
 //! it); it is the innermost lock; a caller that cannot get it within `LOCK_WAIT` exits with `BUSY_EXIT`, and an
 //! engine caller that starts a `mem` child retries it with `run_retrying`.
 //!
-//! Differences: the state folder is the caller's (`jobs.state_dir` is not ported yet; `files::private_dir` is
-//! called on it, as Python does, and no owner or mode check follows, as in Python), and
-//! re-entrancy is per thread, where Python's is per process (a locked command that calls another one must not
+//! Differences: [`held`] takes the state folder from the caller (`files::private_dir` is called on it, as Python
+//! does, and no owner or mode check follows, as in Python); [`held_in_state`] resolves it as `jobs.state_dir`
+//! does, and re-entrancy is per thread, where Python's is per process (a locked command that calls another one must not
 //! wait for itself; Python has one thread of commands).
 
 use super::{files, locks};
+use crate::config::{self, Env};
 use std::cell::Cell;
 use std::fmt;
 use std::io;
@@ -119,6 +120,22 @@ pub fn held<T>(
     let _hold = Hold(Some(file));
     HELD.set(true);
     Ok(block())
+}
+
+/// [`held`] with the lock in the state folder `jobs.state_dir` names for `env`. No state folder at all (Python
+/// raises there) runs the block unlocked, like an unusable one.
+///
+/// # Errors
+/// As [`held`].
+pub fn held_in_state<T>(
+    env: &Env,
+    wait: Option<Duration>,
+    block: impl FnOnce() -> T,
+) -> Result<T, LockError> {
+    match config::state_dir(env) {
+        Some(folder) => held(&folder, wait, block),
+        None => Ok(block()),
+    }
 }
 
 /// `exits_busy` / `locked`: run a command (its exit code) under the lock; a busy lock prints the message and

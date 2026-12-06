@@ -196,9 +196,25 @@ pub fn utc_now() -> String {
         .to_string()
 }
 
+/// `utc_stamp`: [`utc_now`], or the instant `MEM_TEST_NOW` names when `MEM_TEST_CLOCK=1` pins it (a test-only
+/// override both implementations honor, so the suite can compare the `t` of their log lines).
+#[must_use]
+pub fn utc_stamp(env: &Env) -> String {
+    let pinned = env.get("MEM_TEST_CLOCK") == Some("1") && env.get("MEM_TEST_NOW").is_some();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a pinned instant is a handful of seconds since the epoch"
+    )]
+    let at = pinned
+        .then(|| crate::session::now(env).floor() as i64)
+        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok());
+    at.map_or_else(utc_now, |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Json, dumps};
+    use super::{Json, dumps, utc_stamp};
+    use crate::config::Env;
     use std::path::Path;
 
     #[test]
@@ -256,5 +272,14 @@ mod tests {
         let mut out = String::new();
         super::write_string(&mut out, &text);
         assert_eq!(out, "\"\\udce9\"");
+    }
+
+    #[test]
+    fn the_stamp_is_pinned_only_with_the_test_clock_flag() {
+        let pinned = Env::from_pairs([("MEM_TEST_CLOCK", "1"), ("MEM_TEST_NOW", "1796544000.9")]);
+        assert_eq!(utc_stamp(&pinned), "2026-12-06T08:00:00Z");
+        let unflagged = Env::from_pairs([("MEM_TEST_NOW", "1796544000")]);
+        assert_ne!(utc_stamp(&unflagged), "2026-12-06T08:00:00Z");
+        assert!(utc_stamp(&Env::default()).ends_with('Z'));
     }
 }

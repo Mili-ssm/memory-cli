@@ -94,9 +94,38 @@ pub fn split(text: &str) -> Option<Parts<'_>> {
     }
 }
 
+/// The lines of a block text: split at `\n`, the empty piece after a final newline dropped.
+fn lines_of(head: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = head.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    lines
+}
+
+/// `join`: a text of the block `head` (its text, one final newline optional) then `body`.
+///
+/// With `like` the text keeps that block's BOM, line endings and closing fence, so editing one field of a CRLF file
+/// leaves its other bytes alone; an unchanged head gives the stored block back. Without it the block is plain LF.
+#[must_use]
+pub fn join(head: &str, body: &str, like: Option<&Parts>) -> String {
+    let lines = lines_of(head);
+    let (bom, eol, close) = like.map_or(("", "\n", "---\n"), |p| (p.bom, p.eol, p.close));
+    let inner = match like {
+        Some(p) if lines == lines_of(&p.head()) => p.inner.to_owned(),
+        _ => lines.iter().flat_map(|line| [*line, eol]).collect(),
+    };
+    let closing = if !body.is_empty() && !close.ends_with('\n') {
+        format!("{close}{eol}")
+    } else {
+        close.to_owned()
+    };
+    format!("{bom}---{eol}{inner}{closing}{body}")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Parts, split};
+    use super::{Parts, join, split};
 
     const HEAD: &str = "part_of: \"x\"\nsuperseded_by: y";
 
@@ -170,5 +199,33 @@ mod tests {
         let parts = split("---\na: 1\n---\nb\n---\n").expect("block");
         assert_eq!(parts.inner, "a: 1\n");
         assert_eq!(parts.body, "b\n---\n");
+    }
+
+    #[test]
+    fn join_gives_back_an_unchanged_block_byte_for_byte() {
+        for (bom, eol, close, body) in [
+            ("", "\n", "---\n", "body\n"),
+            ("", "\r\n", "---\r\n", "body\r\n"),
+            ("\u{feff}", "\r\n", "---  \r\n", "b"),
+            ("", "\n", "---", ""),
+        ] {
+            let full = text(bom, eol, close, body);
+            let parts = split(&full).expect("block");
+            assert_eq!(join(&parts.head(), parts.body, Some(&parts)), full);
+        }
+    }
+
+    #[test]
+    fn join_ends_an_unterminated_fence_when_a_body_follows_and_keeps_the_endings() {
+        let full = text("\u{feff}", "\r\n", "---", "");
+        let parts = split(&full).expect("block");
+        assert_eq!(
+            join(&parts.head(), "new\n", Some(&parts)),
+            text("\u{feff}", "\r\n", "---\r\n", "new\n")
+        );
+        let edited = join("a: 1\nb: 2\n", "x\n", Some(&parts));
+        assert_eq!(edited, "\u{feff}---\r\na: 1\r\nb: 2\r\n---\r\nx\n");
+        assert_eq!(join("a: 1", "x\n", None), "---\na: 1\n---\nx\n");
+        assert_eq!(join("a: 1\n\n", "", None), "---\na: 1\n\n---\n");
     }
 }

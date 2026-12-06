@@ -24,11 +24,12 @@ mod session_index;
 mod session_notices;
 mod session_rules;
 mod show;
+mod update_records;
 mod yaml_dump;
 mod yaml_load;
 
 /// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entries are the
-/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices` and `__session-rules`, and `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`) and `session-index` (`session_index.rs`), which hand back any call they do not print by themselves.
+/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices`, `__session-rules` and `__update`, and `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`) and `session-index` (`session_index.rs`), which hand back any call they do not print by themselves.
 fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
     match args.split_first() {
         Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
@@ -55,6 +56,9 @@ fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
         }
         Some((command, rest)) if command == session_notices::COMMAND => {
             Some(session_notices::run(rest))
+        }
+        Some((command, rest)) if command == update_records::COMMAND => {
+            Some(update_records::run(rest))
         }
         _ => show::run(args)
             .or_else(|| find::run(args))

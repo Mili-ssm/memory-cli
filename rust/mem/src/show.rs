@@ -201,7 +201,7 @@ fn show(root: &Path, env: &Env, paths: &[&String], sections: &[String], mode: &M
                     ("outline", Json::Bool(mode.outline)),
                 ],
                 env,
-                &usage::utc_now(),
+                &usage::utc_stamp(env),
                 &cwd,
             );
         }

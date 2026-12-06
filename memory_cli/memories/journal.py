@@ -8,6 +8,7 @@ import json
 from typing import TYPE_CHECKING, Protocol
 
 from memory_cli.core import safe_io
+from memory_cli.core.today import utc_stamp
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -73,7 +74,7 @@ class Logged(Protocol):
 def log_before(memory: Logged, action: str) -> None:
     """Append the file's whole current text to the `.curation-log` beside it, before an action changes the file."""
     entry = {
-        "t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "t": utc_stamp(),
         "action": action,
         "handle": memory.handle,
         "before": memory.path.read_bytes().decode("utf-8"),

@@ -65,3 +65,9 @@ def now(env: Mapping[str, str] | None = None) -> float:
         except ValueError:
             pass
     return time.time()
+
+
+def utc_stamp(env: Mapping[str, str] | None = None) -> str:
+    """The UTC wall clock as `%Y-%m-%dT%H:%M:%SZ`, the `t` of the log lines; `now` pins it (`MEM_TEST_NOW`)."""
+    moment = datetime.datetime.fromtimestamp(now(env), datetime.UTC)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")

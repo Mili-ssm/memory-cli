@@ -22,6 +22,7 @@ from memory_cli.core.platform.system import WINDOWS
 from memory_cli.core.store_history import commit as history_commit
 from memory_cli.core.store_history import git_run
 from memory_cli.core.store_history import sync as history_sync
+from memory_cli.core.today import utc_stamp
 from memory_cli.digest import lessons as digest_lessons
 from memory_cli.memories import lifetimes as lifetimes_settings
 from memory_cli.memories import project_file, project_links, records, stages, visible
@@ -172,7 +173,7 @@ def log_usage(
     env = os.environ if env is None else env
     if env.get("MEM_USAGE_LOG") == "0":
         return
-    entry = {"t": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), **entry}
+    entry = {"t": utc_stamp(env), **entry}
     with contextlib.suppress(OSError, ValueError, TypeError):
         _append_usage(root, entry, env, cwd)
 

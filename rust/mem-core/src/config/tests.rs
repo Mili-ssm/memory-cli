@@ -1,6 +1,6 @@
 use super::{
-    Env, StoreSource, config_dir_for, data_dir_for, default_store_path_for, expanduser,
-    resolve_store_for, store_source_for,
+    Env, StoreSource, account_home, config_dir_for, data_dir_for, default_store_path_for,
+    expanduser, resolve_store_for, state_dir_for, store_source_for,
 };
 use std::path::PathBuf;
 
@@ -197,4 +197,34 @@ fn expanduser_follows_posixpath_for_a_home_of_the_root() {
     assert_eq!(at("/", "~"), p("/"));
     assert_eq!(at("/h/", "~/x/y"), p("/h/x/y"));
     assert_eq!(at("/h", "~"), p("/h"));
+}
+
+#[test]
+fn state_dir_is_the_data_dir_or_the_home_the_account_gives() {
+    assert_eq!(state_dir_for(false, &env(&[("MEM_DATA", "/d")])), p("/d"));
+    assert_eq!(
+        state_dir_for(false, &env(&[("HOME", "/h/")])),
+        p("/h/.local/state/agent-memory")
+    );
+    // a variable that exists but is empty is the root, as `Path.home()` reads it
+    assert_eq!(
+        state_dir_for(false, &env(&[("HOME", "")])),
+        p("/.local/state/agent-memory")
+    );
+    assert_eq!(
+        state_dir_for(true, &env(&[("USERPROFILE", "C:\\u")])),
+        p("C:\\u/.local/state/agent-memory")
+    );
+    assert_eq!(account_home(true, &env(&[])), None);
+    assert_eq!(
+        account_home(true, &env(&[("HOMEDRIVE", "C:"), ("HOMEPATH", "\\u")])),
+        p("C:\\u")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn without_home_the_account_gives_one() {
+    let home = account_home(false, &env(&[])).expect("the test account has a home");
+    assert!(home.is_absolute(), "{home:?}");
 }

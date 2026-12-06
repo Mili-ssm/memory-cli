@@ -115,6 +115,52 @@ pub fn data_dir_for(windows: bool, env: &Env) -> Option<PathBuf> {
     )
 }
 
+/// `jobs.state_dir`: the data folder by [`data_dir`]; without `HOME` the home folder comes from the account, not
+/// the environment (`Path.home()`). `None` when even the account has none (Python raises there).
+#[must_use]
+pub fn state_dir(env: &Env) -> Option<PathBuf> {
+    state_dir_for(cfg!(windows), env)
+}
+
+/// See [`state_dir`].
+#[must_use]
+pub fn state_dir_for(windows: bool, env: &Env) -> Option<PathBuf> {
+    data_dir_for(windows, env).or_else(|| {
+        Some(
+            account_home(windows, env)?
+                .join(".local")
+                .join("state")
+                .join(APP_DIR),
+        )
+    })
+}
+
+/// `Path.home()` (`expanduser("~")`): `HOME` when the variable exists, even empty (then `/`, as `posixpath` strips
+/// the trailing slashes and falls back to the root), else the account's home; on Windows `USERPROFILE`, else
+/// `HOMEDRIVE` + `HOMEPATH`.
+fn account_home(windows: bool, env: &Env) -> Option<PathBuf> {
+    if windows {
+        if let Some(profile) = env.get_exact("USERPROFILE") {
+            return Some(PathBuf::from(profile));
+        }
+        let path = env.get_exact("HOMEPATH")?;
+        let drive = env.get_exact("HOMEDRIVE").unwrap_or_default();
+        let sep = |c: char| c == '/' || c == '\\';
+        let joined = if drive.is_empty() || path.starts_with(sep) || drive.ends_with(sep) {
+            format!("{drive}{path}")
+        } else {
+            format!("{drive}\\{path}")
+        };
+        return Some(PathBuf::from(joined));
+    }
+    let home = match env.get_exact("HOME") {
+        Some(home) => home.to_owned(),
+        None => std::env::home_dir()?.to_str()?.to_owned(),
+    };
+    let base = home.trim_end_matches('/');
+    Some(PathBuf::from(if base.is_empty() { "/" } else { base }))
+}
+
 /// The first line of the config file `name` as `config_lines(env, name)[0]` reads it; `None` when the file is
 /// missing, unreadable, not UTF-8 or empty.
 fn config_first_line(windows: bool, env: &Env, name: &str) -> Option<String> {
