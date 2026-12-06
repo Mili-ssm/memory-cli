@@ -143,8 +143,10 @@ fn unsupported(reason: &str) -> Unsupported {
 /// Whether `read_registry` accepts the value: a mapping of mappings, each with a text `path`.
 fn usable(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
-        map.values()
-            .all(|v| v.as_object().is_some_and(|e| e.get("path").is_some_and(Value::is_string)))
+        map.values().all(|v| {
+            v.as_object()
+                .is_some_and(|e| e.get("path").is_some_and(Value::is_string))
+        })
     })
 }
 
@@ -164,7 +166,9 @@ pub(super) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsu
     let bytes = match std::fs::read(data.join(REGISTRY_FILE)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Err(unsupported("the registry of projects is missing: Python writes it"));
+            return Err(unsupported(
+                "the registry of projects is missing: Python writes it",
+            ));
         }
         Err(_) => return Ok(()), // `read_registry` raises: nothing is written
     };
@@ -179,7 +183,9 @@ pub(super) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsu
         Ok(_) => return Ok(()),
     }
     let Ok(Ordered(parsed)) = serde_json::from_str::<Ordered<Ordered<Scalar>>>(&file) else {
-        return Err(unsupported("a registry entry this port does not write back"));
+        return Err(unsupported(
+            "a registry entry this port does not write back",
+        ));
     };
     let mut registry: Vec<(String, Vec<(String, Scalar)>)> = parsed
         .into_iter()
@@ -191,7 +197,9 @@ pub(super) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsu
             .any(|(key, value)| key == "path" && matches!(value, Scalar::Text(v) if v == path))
     });
     let Some((_, entry)) = held else {
-        return Err(unsupported("a project the registry does not hold: Python registers it"));
+        return Err(unsupported(
+            "a project the registry does not hold: Python registers it",
+        ));
     };
     match entry.iter_mut().find(|(key, _)| key == "seen") {
         Some((_, value)) => *value = Scalar::Text(today.to_owned()),

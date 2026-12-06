@@ -7,15 +7,15 @@
 //! the command goes to Python before it prints anything.
 
 use super::register;
-use super::{Request, Unsupported, notices, now};
+use super::{Notices, Request, Unsupported, notices, now};
 use crate::config::{Env, data_dir, today};
 use crate::files::{self, code_points, is_dir, subfolders};
 use crate::frontmatter;
 use crate::memories::rules::{self, Start};
 use crate::memories::search::{Folders, marks_at_start};
 use crate::memories::{
-    Attempts, Budget, Folder, Marks, Memory, PAIR_WORK, PROJECT_DIR, Passes, Scan,
-    Scope, due_counts, due_line, load_memories,
+    Attempts, Budget, Due, Folder, Marks, Memory, PAIR_WORK, PROJECT_DIR, Passes, Scan, Scope,
+    due_counts, due_line, load_memories,
 };
 use crate::py::is_space;
 use std::cmp::Ordering;
@@ -63,7 +63,9 @@ fn is_superseded(path: &Path) -> bool {
     if read.is_err() {
         return false;
     }
-    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
+    let text = String::from_utf8_lossy(&bytes)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let head: String = text.chars().take(HEAD_CHARS).collect();
     frontmatter::split(&head).is_some_and(|parts| {
         let block = parts.head();
@@ -142,7 +144,9 @@ fn fit(lines: &[String], extra: &[String], rows: &[String], limit: usize) -> Str
         });
         let counted = [lines, &rows[..shown], tail.as_slice()].concat().join("\n");
         if counted.chars().count() <= INDEX_LIMIT || shown == 0 {
-            return [lines, extra, &rows[..shown], tail.as_slice()].concat().join("\n");
+            return [lines, extra, &rows[..shown], tail.as_slice()]
+                .concat()
+                .join("\n");
         }
         shown -= 1;
     }
@@ -175,8 +179,110 @@ struct Loaded {
     memories: Vec<Memory>,
 }
 
+impl Loaded {
+    fn as_folder(&self) -> Option<Folder<'_>> {
+        self.folder.as_deref().map(|path| Folder {
+            path,
+            memories: &self.memories,
+        })
+    }
+}
+
 fn readable(m: &Memory, day: &str) -> bool {
     m.is_live(day) && !crate::memories::quarantined(m)
+}
+
+/// Where the text reads from, once the notices are built and the project is registered.
+struct Places {
+    store_dir: Option<PathBuf>,
+    project: Loaded,
+    global: Loaded,
+    notices: Notices,
+}
+
+/// The folders of a start, its notices and the registry check (`_session_text` up to `session_index`), then both
+/// folders' memories, the project's marked `from repository` where git tracks them.
+fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
+    let env = request.env;
+    let folders = Folders::new(env)?;
+    let project = folders.project_root(request.cwd, None)?;
+    let store_dir = request.store.filter(|s| is_dir(s)).map(Path::to_owned);
+    let memories_root = folders.memories_root(store_dir.as_deref())?;
+    let found = notices(&Request {
+        cwd: request.cwd,
+        env,
+        store: request.store,
+        today: day,
+        now: now(env),
+    })?;
+    let folder = match &project {
+        Some(project) => folders.reachable_memory_folder(project)?,
+        None => None,
+    };
+    if let Some(project) = &project {
+        register::refresh(env, project, day)?;
+    }
+    let global_folder = memories_root.filter(|m| is_dir(m));
+    let global = Loaded {
+        memories: global_folder
+            .as_deref()
+            .map(|f| load_memories(f, Scope::Global))
+            .unwrap_or_default(),
+        folder: global_folder,
+    };
+    let mut memories = folder
+        .as_deref()
+        .map(|f| load_memories(f, Scope::Project))
+        .unwrap_or_default();
+    if let (Some(project), Some(folder)) = (&project, &folder) {
+        // a linked project's folder is the store's: git does not track it as the project's own
+        let marks = marks_at_start(project, *folder == project.join(PROJECT_DIR));
+        for memory in memories.iter_mut().filter(|m| marks.marks(&m.handle)) {
+            memory.mark_repository();
+        }
+    }
+    Ok(Places {
+        store_dir,
+        project: Loaded { folder, memories },
+        global,
+        notices: found,
+    })
+}
+
+/// The "Curation due" count of both folders (`_index_due_counts`), one pair budget for both.
+fn due_of(env: &Env, day: &str, project: &Loaded, global: &Loaded) -> Result<Due, Unsupported> {
+    let passes = Passes::read(env).map_err(|why| unsupported(why.0))?;
+    let marks = Marks::read(env).map_err(|why| unsupported(why.0))?;
+    let attempts = Attempts::read(data_dir(env).as_deref()).map_err(|why| unsupported(why.0))?;
+    let scan = Scan {
+        today: day,
+        passes: Some(&passes),
+        marks: &marks,
+        attempts: &attempts,
+    };
+    due_counts(
+        project.as_folder(),
+        global.as_folder(),
+        &scan,
+        &mut Budget::new(PAIR_WORK),
+    )
+    .map_err(|why| unsupported(why.0))
+}
+
+/// `_index_triage_line`.
+fn triage_line(global: &[Memory], day: &str) -> Option<String> {
+    let waiting = global
+        .iter()
+        .filter(|m| m.triage == Some("pending") && m.is_live(day))
+        .count();
+    let (verb, noun) = match waiting {
+        0 => return None,
+        1 => ("awaits", "lesson"),
+        _ => ("await", "lessons"),
+    };
+    Some(format!(
+        "Triage: {waiting} general {noun} {verb} triage (mem curate --global)."
+    ))
 }
 
 /// The text of a session start from `request`, without the final newline `print` adds.
@@ -189,74 +295,24 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
         return Err(unsupported("the Codex host words the text its own way"));
     }
     let day = today(env);
-    let folders = Folders::new(env)?;
-    let project = folders.project_root(request.cwd, None)?;
-    let store_dir = request.store.filter(|s| is_dir(s));
-    let memories_root = folders.memories_root(store_dir)?;
-    let found = notices(&Request {
-        cwd: request.cwd,
-        env,
-        store: request.store,
-        today: &day,
-        now: now(env),
-    })?;
-    let folder = match &project {
-        Some(project) => folders.reachable_memory_folder(project)?,
-        None => None,
-    };
-    if let Some(project) = &project {
-        register::refresh(env, project, &day)?;
-    }
+    let found = places(request, &day)?;
+    let Places {
+        store_dir,
+        project,
+        global,
+        notices,
+    } = found;
+    let due = due_of(env, &day, &project, &global)?;
 
-    let global = {
-        let folder = memories_root.filter(|m| is_dir(m));
-        let memories = folder
-            .as_deref()
-            .map(|f| load_memories(f, Scope::Global))
-            .unwrap_or_default();
-        Loaded { folder, memories }
-    };
-    let mut project_memories = folder
-        .as_deref()
-        .map(|f| load_memories(f, Scope::Project))
-        .unwrap_or_default();
-    if let (Some(project), Some(folder)) = (&project, &folder) {
-        // a linked project's folder is the store's: git does not track it as the project's own
-        let marks = marks_at_start(project, *folder == project.join(PROJECT_DIR));
-        for memory in project_memories.iter_mut().filter(|m| marks.marks(&m.handle)) {
-            memory.mark_repository();
-        }
-    }
-
-    let passes = Passes::read(env).map_err(|why| unsupported(why.0))?;
-    let marks = Marks::read(env).map_err(|why| unsupported(why.0))?;
-    let attempts =
-        Attempts::read(data_dir(env).as_deref()).map_err(|why| unsupported(why.0))?;
-    let scan = Scan {
-        today: &day,
-        passes: Some(&passes),
-        marks: &marks,
-        attempts: &attempts,
-    };
-    let due = due_counts(
-        folder.as_deref().map(|path| Folder {
-            path,
-            memories: &project_memories,
-        }),
-        global.folder.as_deref().map(|path| Folder {
-            path,
-            memories: &global.memories,
-        }),
-        &scan,
-        &mut Budget::new(PAIR_WORK),
-    )
-    .map_err(|why| unsupported(why.0))?;
-
-    let mut mine: Vec<&Memory> = project_memories.iter().filter(|m| m.is_live(&day)).collect();
+    let mut mine: Vec<&Memory> = project
+        .memories
+        .iter()
+        .filter(|m| m.is_live(&day))
+        .collect();
     mine.sort_by(|a, b| newest_first(a, b));
 
     let mut counts = vec![HEAD.to_owned()];
-    if let Some(store) = store_dir {
+    if let Some(store) = &store_dir {
         counts.push(format!("Store: {} notes.", count_notes(store)));
     }
     if global.folder.is_some() {
@@ -267,40 +323,27 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
         counts.push(format!("This project: {}.", memories_label(mine.len())));
     }
     counts.extend(due_line(&due, false));
-    let waiting = global
-        .memories
-        .iter()
-        .filter(|m| m.triage == Some("pending") && m.is_live(&day))
-        .count();
-    if waiting > 0 {
-        let (verb, noun) = if waiting == 1 {
-            ("awaits", "lesson")
-        } else {
-            ("await", "lessons")
-        };
-        counts.push(format!(
-            "Triage: {waiting} general {noun} {verb} triage (mem curate --global)."
-        ));
-    }
-
-    let Start { lines: extra, worse, .. } =
-        rules::start(&project_memories, &global.memories, &day, env)
-            .map_err(|why| unsupported(why.0))?;
+    counts.extend(triage_line(&global.memories, &day));
+    let Start {
+        lines: extra,
+        worse,
+        ..
+    } = rules::start(&project.memories, &global.memories, &day, env)
+        .map_err(|why| unsupported(why.0))?;
     counts.extend(worse);
 
     let lines = Lines {
         counts,
         mine: &mine,
-        notice: found.notice,
-        store_due: found.store_due,
+        notice: notices.notice,
+        store_due: notices.store_due,
     }
     .build();
-    let rows = memory_rows(&mine);
     let limit = usize::try_from(request.limit).unwrap_or(0);
     let text = if !mine.is_empty() && limit > 0 {
-        fit(&lines, &extra, &rows, limit)
+        fit(&lines, &extra, &memory_rows(&mine), limit)
     } else {
-        [lines.as_slice(), extra.as_slice()].concat().join("\n")
+        [lines, extra].concat().join("\n")
     };
     if text.chars().any(|c| u32::from(c) >= STAND_IN_FIRST) {
         return Err(unsupported("a name Python cannot print"));

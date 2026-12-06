@@ -75,7 +75,10 @@ fn values_that_this_port_cannot_write_back_go_to_python() {
         let text = ok.replace("\"link\": \"slug\"", odd);
         assert!(run(root.path(), Some(&text)).is_err(), "{odd}");
     }
-    let repeated = ok.replace("\"link\": \"slug\"", "\"link\": \"a\",\n    \"link\": \"b\"");
+    let repeated = ok.replace(
+        "\"link\": \"slug\"",
+        "\"link\": \"a\",\n    \"link\": \"b\"",
+    );
     assert!(run(root.path(), Some(&repeated)).is_err());
     assert!(run(root.path(), Some("{\"a\": NaN}")).is_err());
 }
@@ -83,16 +86,29 @@ fn values_that_this_port_cannot_write_back_go_to_python() {
 #[test]
 fn a_registry_python_cannot_read_is_not_written_by_python_either() {
     let root = tempfile::tempdir().expect("tempdir");
-    for broken in ["", "{", "[]", "{\"a\": 1}", "{\"a\": {\"path\": 3}}", "{\"a\": {}}"] {
+    for broken in [
+        "",
+        "{",
+        "[]",
+        "{\"a\": 1}",
+        "{\"a\": {\"path\": 3}}",
+        "{\"a\": {}}",
+    ] {
         assert_eq!(run(root.path(), Some(broken)), Ok(()), "{broken:?}");
     }
     std::fs::write(root.path().join("data").join("projects.json"), b"\xff\xfe").expect("written");
-    let env = Env::from_pairs([("MEM_DATA", root.path().join("data").to_str().expect("utf-8"))]);
+    let env = Env::from_pairs([(
+        "MEM_DATA",
+        root.path().join("data").to_str().expect("utf-8"),
+    )]);
     assert_eq!(refresh(&env, &root.path().join("demo"), TODAY), Ok(()));
     // a folder where the file should be: reading it fails, Python raises, nothing is written
     let folder = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(folder.path().join("data").join("projects.json")).expect("folder");
-    let env = Env::from_pairs([("MEM_DATA", folder.path().join("data").to_str().expect("utf-8"))]);
+    let env = Env::from_pairs([(
+        "MEM_DATA",
+        folder.path().join("data").to_str().expect("utf-8"),
+    )]);
     assert_eq!(refresh(&env, &folder.path().join("demo"), TODAY), Ok(()));
 }
 
