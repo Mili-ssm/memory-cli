@@ -19,7 +19,7 @@ mod tracked;
 use crate::config::Env;
 use crate::memories::{Memory, Scope, load_memories, load_memories_within, standing};
 use crate::usage::resolve;
-use folders::{Folders, parent_labels};
+pub(crate) use folders::{Folders, parent_labels};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

@@ -123,23 +123,32 @@ fn without_verbatim(path: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
-/// `Path.resolve()` of a path that may not exist: the deepest existing ancestor resolved, the rest appended.
+/// `Path.resolve()` of a path that may not exist: made absolute, the deepest existing ancestor resolved, the rest
+/// appended with its `.` and `..` folded away (as `os.path.realpath` does for a tail that is not there).
 pub(crate) fn resolve(path: &Path) -> std::path::PathBuf {
-    let mut rest = Vec::new();
-    let mut here = path;
-    loop {
-        if let Ok(done) = here.canonicalize() {
-            let done = without_verbatim(done);
-            return rest.iter().rev().fold(done, |acc, part| acc.join(part));
-        }
-        match (here.parent(), here.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name);
-                here = parent;
+    use std::path::Component;
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let parts: Vec<Component> = absolute.components().collect();
+    for existing in (1..=parts.len()).rev() {
+        let prefix: std::path::PathBuf = parts[..existing].iter().collect();
+        let Ok(done) = prefix.canonicalize() else {
+            continue;
+        };
+        let mut done = without_verbatim(done);
+        let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+        for part in &parts[existing..] {
+            match part {
+                Component::Normal(name) => rest.push(name),
+                // `..` cancels the last name kept, else climbs out of the resolved part
+                Component::ParentDir if rest.pop().is_none() => {
+                    done.pop();
+                }
+                _ => {}
             }
-            _ => return path.to_owned(),
         }
+        return rest.into_iter().fold(done, |acc, part| acc.join(part));
     }
+    absolute
 }
 
 /// Appends `entry` (after the time `t`, and `outside` when a store is given) to the usage log. `MEM_USAGE_LOG=0`
@@ -190,6 +199,7 @@ pub fn utc_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::{Json, dumps};
+    use std::path::Path;
 
     #[test]
     fn verbatim_paths_lose_their_prefix_like_python_resolve() {
@@ -204,6 +214,17 @@ mod tests {
                 std::path::PathBuf::from(want)
             );
         }
+    }
+
+    #[test]
+    fn resolve_makes_a_missing_path_absolute_and_folds_its_dots() {
+        let here = super::resolve(Path::new("."));
+        assert_eq!(
+            super::resolve(Path::new("zz-missing")),
+            here.join("zz-missing")
+        );
+        assert_eq!(super::resolve(Path::new("zz-missing/../b")), here.join("b"));
+        assert_eq!(super::resolve(&here.join("a/./b/..")), here.join("a"));
     }
 
     #[test]
