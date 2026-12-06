@@ -17,31 +17,38 @@ import concurrent.futures
 import datetime
 import json
 import os
-import shutil
 import subprocess
 import sys
-import sysconfig
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core import frontmatter
 from memory_cli.memories import write
 from parity import yaml_canon
+from parity.write_cli_world import (
+    BYTE_RATE,
+    LAUNCHER,
+    TODAY,
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
 from support.paths import ENGINE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from parity.write_cli_world import (
+        Run,
+    )
 
 pytestmark = pytest.mark.slow
-
-LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
-TODAY = datetime.date(2026, 12, 6)
-NOW = "1796544000"  # 2026-12-06T08:00:00Z
-IGNORED = {"memory-write.lock"}
-# what each run leaves: the records' canonical forms differ in bytes (not in types) only where `yaml::dump` documents it
-BYTE_RATE: dict[str, int] = {"bytes": 0, "types": 0}
 
 
 def day(offset: int) -> str:
@@ -113,48 +120,10 @@ GLOBAL_ONLY = {
 }
 
 
-@dataclass
-class Machine:
-    root: Path
-    env: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def project(self) -> Path:
-        return self.root / "home" / "proj"
-
-    @property
-    def store(self) -> Path:
-        return self.root / "home" / "store"
-
-    @property
-    def data(self) -> Path:
-        return self.root / "home" / "data"
-
-    @property
-    def elsewhere(self) -> Path:
-        return self.root / "home" / "elsewhere"
-
-
 def build(root: Path) -> Machine:
-    home = root / "home"
     machine = Machine(root)
-    machine.env = {
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / "config"),
-        "MEM_STORE": str(machine.store),
-        "MEM_DATA": str(machine.data),
-        "MEM_TODAY": TODAY.isoformat(),
-        "MEM_TEST_CLOCK": "1",
-        "MEM_TEST_NOW": NOW,
-        "PYTHONUTF8": "1",
-    }
-    machine.elsewhere.mkdir(parents=True)
-    machine.project.mkdir(parents=True)
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(machine.project)]
-    subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
-    subprocess.run(
-        [*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True
-    )
+    machine.env = pinned_env(machine)
+    init_project(machine)
     project_folder = machine.project / ".memory"
     global_folder = machine.store / "memories"
     project_folder.mkdir()
@@ -212,130 +181,6 @@ def cli(machine: Machine, *args: str, today: str | None = None) -> None:
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory) -> Machine:
     return build(tmp_path_factory.mktemp("confirm-cli"))
-
-
-@pytest.fixture(scope="module")
-def lone(mem_binary, tmp_path_factory) -> list[str]:
-    """The binary with no `mem-py` beside it: a call it defers fails, so a passing case ran natively."""
-    if not LAUNCHER.is_file():
-        pytest.skip("no mem-py launcher in this environment")
-    folder = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, folder / "mem")
-    return [str(folder / "mem")]
-
-
-@pytest.fixture(scope="module")
-def beside(mem_binary, tmp_path_factory) -> list[str]:
-    if not LAUNCHER.is_file():
-        pytest.skip("no mem-py launcher in this environment")
-    folder = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, folder / "mem")
-    shutil.copy2(LAUNCHER, folder)
-    return [str(folder / "mem")]
-
-
-@dataclass
-class Call:
-    args: list[str]
-    env: dict[str, str] = field(default_factory=dict)
-    where: str = "project"
-
-
-Run = tuple[int, str, str]
-
-
-def reset(machine: Machine, work: Path) -> Path:
-    """A fresh copy of the machine at `work`; the same path every time within one test."""
-    if work.exists():
-        shutil.rmtree(work)
-    shutil.copytree(machine.root, work, symlinks=True)
-    return work
-
-
-def execute(command: list[str], machine: Machine, work: Path, calls: list[Call]) -> list[Run]:
-    home = work / "home"
-    results = []
-    for call in calls:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-        base = {
-            key: value.replace(str(machine.root), str(work)) for key, value in machine.env.items()
-        }
-        env |= base | call.env
-        done = subprocess.run(
-            [*command, *call.args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=env,
-            cwd=home / ("proj" if call.where == "project" else "elsewhere"),
-            check=False,
-            timeout=120,
-        )
-        results.append((
-            done.returncode,
-            done.stdout.replace(str(work), "WORK"),
-            done.stderr.replace(str(work), "WORK"),
-        ))
-    return results
-
-
-def snapshot(work: Path) -> dict[str, Any]:
-    """Every file under the machine: records as their canonical tagged form, the rest as bytes."""
-    seen: dict[str, Any] = {}
-    for path in sorted(work.rglob("*")):
-        relative = path.relative_to(work)
-        if ".git" in relative.parts or not path.is_file() or path.name in IGNORED:
-            continue
-        data = path.read_bytes()
-        if path.suffix == ".md":
-            parts = frontmatter.split(data.decode("utf-8"))
-            seen[relative.as_posix()] = (
-                None
-                if parts is None
-                else (
-                    yaml_canon.load(parts.head, "safe"),
-                    parts.body,
-                    parts.bom,
-                    parts.eol,
-                    parts.close,
-                )
-            )
-        else:
-            seen[relative.as_posix()] = data
-    return seen
-
-
-def raw(work: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(work).as_posix(): path.read_bytes()
-        for path in sorted(work.rglob("*.md"))
-        if ".git" not in path.relative_to(work).parts
-    }
-
-
-def compare(
-    native: list[str],
-    machine: Machine,
-    tmp_path: Path,
-    calls: list[Call],
-    setup: Callable[[Path], None] | None = None,
-) -> list[Run]:
-    where = tmp_path / "m"
-    outcomes = []
-    for command in ([str(LAUNCHER)], native):
-        work = reset(machine, where)
-        if setup is not None:
-            setup(work)
-        before = raw(work)
-        results = execute(command, machine, work, calls)
-        outcomes.append((results, snapshot(work), raw(work), before))
-    (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
-    assert rs_results == py_results
-    assert rs_files == py_files
-    for name, text in py_raw.items():
-        if text != before.get(name):
-            BYTE_RATE["bytes" if rs_raw[name] == text else "types"] += 1
-    return py_results
 
 
 def seed_registry(content: str | None) -> Callable[[Path], None]:

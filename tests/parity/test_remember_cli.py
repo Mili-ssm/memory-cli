@@ -11,46 +11,31 @@ Skipped when the Rust binary or the `mem-py` launcher is missing.
 from __future__ import annotations
 
 import concurrent.futures
-import datetime
-import os
-import shutil
 import subprocess
-import sysconfig
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from memory_cli.core import frontmatter
-from parity import yaml_canon
+from parity.write_cli_world import (
+    BYTE_RATE,
+    LAUNCHER,
+    Call,
+    Machine,
+    compare,
+    environment,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
-LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
-TODAY = datetime.date(2026, 12, 6)
-NOW = "1796544000"
-BYTE_RATE: dict[str, int] = {"bytes": 0, "types": 0}
 LESSON = ["remember", "--kind", "lesson", "--claim"]
-
-
-@dataclass
-class Machine:
-    root: Path
-    env: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass
-class Call:
-    args: list[str]
-    env: dict[str, str] = field(default_factory=dict)
-    where: str = "project"
-    stdin: str | None = None
-
-
-Run = tuple[int, str, str]
 
 
 def record(claim: str, *, kind: str = "lesson", body: str = "Body.", **extra: str) -> str:
@@ -72,26 +57,10 @@ EXISTING = {
 def build(root: Path) -> Machine:
     home = root / "home"
     machine = Machine(root)
-    machine.env = {
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / "config"),
-        "MEM_STORE": str(home / "store"),
-        "MEM_DATA": str(home / "data"),
-        "MEM_TODAY": TODAY.isoformat(),
-        "MEM_TEST_CLOCK": "1",
-        "MEM_TEST_NOW": NOW,
-        "PYTHONUTF8": "1",
-    }
-    (home / "elsewhere").mkdir(parents=True)
-    (home / "store").mkdir()
-    (home / "store" / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
-    project = home / "proj"
-    project.mkdir()
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(project)]
-    subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
-    subprocess.run(
-        [*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True
-    )
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    machine.store.mkdir()
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
     (home / "body.md").write_bytes(b"Why it matters.\r\nSecond line without end")
     return machine
 
@@ -99,33 +68,6 @@ def build(root: Path) -> Machine:
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory) -> Machine:
     return build(tmp_path_factory.mktemp("remember-cli"))
-
-
-@pytest.fixture(scope="module")
-def lone(mem_binary, tmp_path_factory) -> list[str]:
-    """The binary with no `mem-py` beside it: a call it defers fails, so a passing case ran natively."""
-    if not LAUNCHER.is_file():
-        pytest.skip("no mem-py launcher in this environment")
-    folder = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, folder / "mem")
-    return [str(folder / "mem")]
-
-
-@pytest.fixture(scope="module")
-def beside(mem_binary, tmp_path_factory) -> list[str]:
-    if not LAUNCHER.is_file():
-        pytest.skip("no mem-py launcher in this environment")
-    folder = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, folder / "mem")
-    shutil.copy2(LAUNCHER, folder)
-    return [str(folder / "mem")]
-
-
-def reset(machine: Machine, work: Path) -> Path:
-    if work.exists():
-        shutil.rmtree(work)
-    shutil.copytree(machine.root, work, symlinks=True)
-    return work
 
 
 def seeded(*names: str) -> Callable[[Path], None]:
@@ -138,91 +80,6 @@ def seeded(*names: str) -> Callable[[Path], None]:
             (folder / f"{name}.md").write_text(EXISTING[name], encoding="utf-8")
 
     return setup
-
-
-def environment(machine: Machine, work: Path, extra: dict[str, str]) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-    env |= {k: v.replace(str(machine.root), str(work)) for k, v in machine.env.items()}
-    return env | {k: v.replace(str(machine.root), str(work)) for k, v in extra.items()}
-
-
-def execute(command: list[str], machine: Machine, work: Path, calls: list[Call]) -> list[Run]:
-    results = []
-    for call in calls:
-        done = subprocess.run(
-            [*command, *call.args],
-            input=call.stdin,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=environment(machine, work, call.env),
-            cwd=work / "home" / ("proj" if call.where == "project" else "elsewhere"),
-            check=False,
-            timeout=120,
-        )
-        results.append((
-            done.returncode,
-            done.stdout.replace(str(work), "WORK"),
-            done.stderr.replace(str(work), "WORK"),
-        ))
-    return results
-
-
-def snapshot(work: Path) -> dict[str, object]:
-    """Every file under the machine: records as their canonical tagged form, the rest as bytes; the git exclude too."""
-    seen: dict[str, object] = {}
-    for path in sorted(work.rglob("*")):
-        relative = path.relative_to(work)
-        keep = relative.parts[-3:] == (".git", "info", "exclude")
-        if (
-            (".git" in relative.parts and not keep)
-            or not path.is_file()
-            or path.name == "memory-write.lock"
-        ):
-            continue
-        data = path.read_bytes()
-        if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
-            parts = frontmatter.split(data.decode("utf-8"))
-            seen[relative.as_posix()] = (
-                None
-                if parts is None
-                else (
-                    yaml_canon.load(parts.head, "safe"),
-                    parts.body,
-                    parts.bom,
-                    parts.eol,
-                    parts.close,
-                )
-            )
-        else:
-            seen[relative.as_posix()] = data
-    return seen
-
-
-def raw(work: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(work).as_posix(): path.read_bytes()
-        for path in sorted(work.rglob("*.md"))
-        if ".git" not in path.relative_to(work).parts
-    }
-
-
-def compare(native, machine, tmp_path, calls, setup=None) -> list[Run]:
-    outcomes = []
-    for command in ([str(LAUNCHER)], native):
-        work = reset(machine, tmp_path / "m")
-        if setup is not None:
-            setup(work)
-        before = raw(work)
-        results = execute(command, machine, work, calls)
-        outcomes.append((results, snapshot(work), raw(work), before))
-    (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
-    assert rs_results == py_results
-    assert rs_files == py_files
-    for name, text in py_raw.items():
-        if text != before.get(name):
-            BYTE_RATE["bytes" if rs_raw[name] == text else "types"] += 1
-    return py_results
 
 
 def deferred(engines, machine, tmp_path, calls, setup=None) -> str:
@@ -561,6 +418,27 @@ def test_a_link_remotes_file_hands_the_call_to_python(lone, beside, machine, tmp
         (path / "link-remotes").write_text("github.com/nobody/*\n", encoding="utf-8")
 
     deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
+
+
+STDIN_BODY = "Body from a pipe.\nSecond line.\n"
+
+
+def link_remotes(work: Path) -> None:
+    path = work / "home" / "config" / "agent-memory"
+    path.mkdir(parents=True)
+    (path / "link-remotes").write_text("github.com/nobody/*\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("setup", [None, link_remotes], ids=["native-otherwise", "deferred-anyway"])
+def test_a_body_on_standard_input_reaches_python_whole(setup, lone, beside, machine, tmp_path):
+    """A pipe cannot be read twice: the binary leaves it unread and Python writes the same body as when it runs alone."""
+    call = Call([*LESSON, "piped body", "--body-file", "/dev/stdin"], stdin=STDIN_BODY)
+    compare(beside, machine, tmp_path / "beside", [call], setup)
+    written = (tmp_path / "beside" / "m" / "home" / "proj" / ".memory" / "piped-body.md").read_text(
+        encoding="utf-8"
+    )
+    assert written.endswith(f"---\n{STDIN_BODY}")
+    deferred((lone, beside), machine, tmp_path / "lone", [call], setup)
 
 
 def test_a_memory_with_characters_the_tables_may_disagree_on_hands_the_call_to_python(

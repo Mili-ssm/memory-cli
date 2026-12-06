@@ -6,7 +6,13 @@
 //! check, the `.git/info/exclude` line, the one new file, the registry refresh, the usage line. A call this port
 //! cannot answer the way Python does (a session source, a transcript origin, the global scope, a text the secret
 //! scan may refuse, a project the store links by its remote, settings Python reports problems about) is decided
-//! before the first write and returns [`Outcome::Defer`] with the lock released.
+//! before the first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the
+//! body file is read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because
+//! Python could not read it again.
+//!
+//! Two situations defer more than they look: a non-empty `link-remotes` file defers every call (linking a project
+//! by its remote is not native yet), and one live memory in the folder with text outside the `STABLE` allowlist of
+//! `text.rs` defers every project write in that folder.
 
 mod text;
 
@@ -77,13 +83,25 @@ fn collapsed(text: &str) -> String {
 
 /// The text of `--body-file` as `common._memory_body` reads it: universal newlines. A file this port cannot read
 /// as Python does goes to Python.
-fn body_of(path: Option<&str>) -> Result<String, Outcome> {
+/// The body file as a path to read later. Only a regular file can be read again by Python after a deferral:
+/// standard input, a FIFO, a device or `/dev/fd/*` would reach it empty, so they defer before any read.
+fn body_path_of(path: Option<&str>) -> Result<Option<&str>, Outcome> {
     let Some(path) = path.filter(|path| !path.is_empty()) else {
-        return Ok(String::new());
+        return Ok(None);
     };
     if path == "-" {
         return defer("a body on standard input");
     }
+    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return defer("a body file that is not a regular file");
+    }
+    Ok(Some(path))
+}
+
+fn read_body(path: Option<&str>) -> Result<String, Outcome> {
+    let Some(path) = path else {
+        return Ok(String::new());
+    };
     let Ok(bytes) = std::fs::read(path) else {
         return defer("a body that cannot be read");
     };
@@ -282,11 +300,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
             2,
         ));
     }
-    let body = body_of(call.body_file)?;
-    let texts = [claim.as_str(), context.as_deref().unwrap_or(""), &body];
-    if may_hold_secret(&texts) {
-        return defer("a text the secret scan may refuse");
-    }
+    let body_path = body_path_of(call.body_file)?;
     let links = config::config_dir(call.env).map(|base| base.join(LINK_REMOTES));
     if call.env.get("MEM_PROJECT").is_none()
         && links
@@ -308,19 +322,25 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
     if files::is_link(&folder) || (folder.exists() && !folder.is_dir()) {
         return defer("a memory folder Python refuses or cannot create");
     }
+    let meta = record(call, &claim, context.as_deref(), end.as_deref());
+    let Ok(head) = yaml::dump(&Value::Map(meta), Layout::Block) else {
+        return defer("a record whose YAML this port does not write");
+    };
+    let Ok(registry) = register::plan(call.env, &project, call.today) else {
+        return defer("a registry of projects this port cannot write back");
+    };
+    // The body is read last: every other reason to hand the call over is settled first.
+    let body = read_body(body_path)?;
+    let texts = [claim.as_str(), context.as_deref().unwrap_or(""), &body];
+    if may_hold_secret(&texts) {
+        return defer("a text the secret scan may refuse");
+    }
     let body = if body.is_empty() || body.ends_with('\n') {
         body
     } else {
         body + "\n"
     };
-    let meta = record(call, &claim, context.as_deref(), end.as_deref());
-    let Ok(head) = yaml::dump(&Value::Map(meta), Layout::Block) else {
-        return defer("a record whose YAML this port does not write");
-    };
     let rendered = frontmatter::join(&head, &body, None);
-    let Ok(registry) = register::plan(call.env, &project, call.today) else {
-        return defer("a registry of projects this port cannot write back");
-    };
     Ok(Plan {
         project,
         folder,
