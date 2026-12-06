@@ -19,7 +19,15 @@ pub enum TopicsError {
 
 /// The topic ids with their parent (`None` when it has none or it is not a string), in file order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Topics(Vec<(String, Option<String>)>);
+pub struct Topics(Vec<Topic>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Topic {
+    id: String,
+    parent: Option<String>,
+    /// A mapping entry with no `parent` key: a domain (`root_topics`).
+    domain: bool,
+}
 
 impl Topics {
     /// Reads `<root>/topics.yaml`.
@@ -70,7 +78,9 @@ impl Topics {
                                 Some(Value::Str(parent)) => Some(parent.clone()),
                                 _ => None,
                             };
-                            topics.push((id, parent));
+                            let domain =
+                                matches!(&entry, Value::Map(_)) && get(&entry, "parent").is_none();
+                            topics.push(Topic { id, parent, domain });
                         }
                         _ if strict => return Err(TopicsError::Unsupported),
                         _ => {}
@@ -87,19 +97,27 @@ impl Topics {
 
     #[must_use]
     pub fn contains(&self, id: &str) -> bool {
-        self.0.iter().any(|(known, _)| known == id)
+        self.0.iter().any(|topic| topic.id == id)
+    }
+
+    /// The domains: ids whose entry is a mapping without a `parent` key, in file order.
+    pub fn domains(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .filter(|topic| topic.domain)
+            .map(|topic| topic.id.as_str())
     }
 
     /// The ids, in file order.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|(id, _)| id.as_str())
+        self.0.iter().map(|topic| topic.id.as_str())
     }
 
     fn parent(&self, id: &str) -> Option<&str> {
         self.0
             .iter()
-            .find(|(known, _)| known == id)
-            .and_then(|(_, parent)| parent.as_deref())
+            .find(|topic| topic.id == id)
+            .and_then(|topic| topic.parent.as_deref())
     }
 
     /// Known parents of `id`, nearest first; an unknown parent and a cycle end the walk and are not included.
@@ -120,6 +138,20 @@ impl Topics {
     #[must_use]
     pub fn root_of<'a>(&'a self, id: &'a str) -> &'a str {
         self.ancestors(id).last().copied().unwrap_or(id)
+    }
+
+    /// `leaf_topics`: the topics of `listed` that no other listed topic descends from, in their order.
+    #[must_use]
+    pub fn leaves<'a>(&self, listed: &[&'a str]) -> Vec<&'a str> {
+        listed
+            .iter()
+            .copied()
+            .filter(|topic| {
+                !listed
+                    .iter()
+                    .any(|other| other != topic && self.ancestors(other).contains(topic))
+            })
+            .collect()
     }
 
     /// `id` plus every topic that has it as an ancestor.

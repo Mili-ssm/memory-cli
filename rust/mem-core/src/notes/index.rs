@@ -1,0 +1,364 @@
+//! `mem index`: the generated blocks of the folder READMEs (`notes/index.py`). Every README is rendered and checked
+//! first and written only when all were accepted, so a refused README leaves the store as it was.
+
+use super::discover::{discover_notes, read_text};
+use super::show::get;
+use super::topics::Topics;
+use super::{Note, Stop};
+use crate::files;
+use crate::platform::safe_io;
+use crate::py;
+use crate::yaml::Value;
+use std::path::{Path, PathBuf};
+
+const INDEX_START: &str = "<!-- hub:index:start -->";
+const INDEX_END: &str = "<!-- hub:index:end -->";
+const FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
+const NO_ENTRIES: &str = "\n_No entries yet._\n";
+const BAD_MARKERS: &str = "index markers must be exactly one start marker followed by one end marker: remove the stray or duplicated markers";
+
+fn columns(folder: &str) -> &'static [&'static str] {
+    match folder {
+        "literature" => &["Year", "Title", "Kind", "Level", "Topics"],
+        "knowledge" => &["Claim", "Confidence", "Level", "Topics"],
+        _ => &["Started", "Title", "Status", "Topics"],
+    }
+}
+
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|").replace('\n', " ")
+}
+
+/// `str(meta.get(key, default))`.
+fn field(meta: &Value, key: &str, default: &str) -> String {
+    get(meta, key).map_or_else(|| default.to_owned(), py::str_of)
+}
+
+/// A note's path split into its domain folder and file name (`kind/<domain>/<name>`).
+fn parts(rel: &str) -> (&str, &str) {
+    let mut it = rel.split('/').skip(1);
+    (it.next().unwrap_or_default(), it.next().unwrap_or_default())
+}
+
+struct Row {
+    /// The literature sort key, `-year` for an integer year, else 0.
+    year: i128,
+    started: String,
+    name: String,
+    cells: Vec<String>,
+}
+
+fn listed_topics(meta: &Value) -> Vec<&str> {
+    match get(meta, "topics") {
+        Some(Value::List(items)) => items
+            .iter()
+            .filter_map(|t| match t {
+                Value::Str(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn row(note: &Note, topics: &Topics) -> Result<Row, Stop> {
+    let meta = &note.meta;
+    let mut leaves = topics.leaves(&listed_topics(meta));
+    leaves.sort_unstable();
+    let topic_cell = cell(&leaves.join(", "));
+    let (domain, name) = parts(&note.rel);
+    let superseded = get(meta, "superseded_by").is_some_and(|v| *v != Value::Null);
+    let mut row = Row {
+        year: 0,
+        started: String::new(),
+        name: name.to_owned(),
+        cells: Vec::new(),
+    };
+    let link = match note.kind {
+        "literature" => {
+            let year = get(meta, "year");
+            row.year = match year {
+                Some(Value::Int(digits)) => {
+                    -digits.parse::<i128>().map_err(|_| Stop::Unsupported)?
+                }
+                Some(Value::Bool(b)) => -i128::from(*b),
+                _ => 0,
+            };
+            let link = format!("[{}]({name})", cell(&field(meta, "title", name)));
+            row.cells = vec![
+                cell(&year.map_or_else(String::new, py::str_of)),
+                link,
+                cell(&field(meta, "kind", "")),
+                cell(&field(meta, "level", "")),
+                topic_cell,
+            ];
+            1
+        }
+        "knowledge" => {
+            let link = format!("[{}]({name})", cell(&field(meta, "claim", name)));
+            row.cells = vec![
+                link,
+                cell(&field(meta, "confidence", "")),
+                cell(&field(meta, "level", "")),
+                topic_cell,
+            ];
+            0
+        }
+        _ => {
+            domain.clone_into(&mut row.name);
+            row.started = field(meta, "started", "");
+            let link = format!(
+                "[{}]({domain}/README.md)",
+                cell(&field(meta, "title", domain))
+            );
+            row.cells = vec![
+                cell(&row.started),
+                link,
+                cell(&field(meta, "status", "")),
+                topic_cell,
+            ];
+            1
+        }
+    };
+    if superseded {
+        row.cells[link].push_str(" (superseded)");
+    }
+    Ok(row)
+}
+
+fn table(folder: &str, mut rows: Vec<Row>) -> Vec<String> {
+    if folder == "research" {
+        rows.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| a.name.cmp(&b.name)));
+    } else {
+        rows.sort_by(|a, b| a.year.cmp(&b.year).then_with(|| a.name.cmp(&b.name)));
+    }
+    let cols = columns(folder);
+    let mut lines = vec![
+        format!("| {} |", cols.join(" | ")),
+        format!("| {} |", vec!["---"; cols.len()].join(" | ")),
+    ];
+    lines.extend(rows.iter().map(|r| format!("| {} |", r.cells.join(" | "))));
+    lines
+}
+
+fn indexable<'a>(notes: &'a [Note], folder: &str) -> impl Iterator<Item = &'a Note> {
+    let folder = folder.to_owned();
+    notes
+        .iter()
+        .filter(move |n| n.kind == folder && n.error.is_none() && matches!(n.meta, Value::Map(_)))
+}
+
+fn domain_notes<'a>(notes: &'a [Note], folder: &str, domain: &str) -> Vec<&'a Note> {
+    indexable(notes, folder)
+        .filter(|n| parts(&n.rel).0 == domain)
+        .collect()
+}
+
+/// Headings of a note in its domain README: each most-specific known topic under the domain, else `general`.
+fn subtopics<'a>(note: &'a Note, domain: &str, topics: &Topics) -> Vec<&'a str> {
+    let known: Vec<&str> = listed_topics(&note.meta)
+        .into_iter()
+        .filter(|t| topics.contains(t))
+        .collect();
+    let mut found: Vec<&str> = topics
+        .leaves(&known)
+        .into_iter()
+        .filter(|t| *t != domain && topics.root_of(t) == domain)
+        .collect();
+    found.sort_unstable();
+    if found.is_empty() {
+        found.push("general");
+    }
+    found
+}
+
+fn domains(topics: &Topics) -> Vec<&str> {
+    let mut found: Vec<&str> = topics.domains().collect();
+    found.sort_unstable();
+    found
+}
+
+fn render_index(folder: &str, notes: &[Note], topics: &Topics) -> Result<String, Stop> {
+    if folder == "research" {
+        let rows = indexable(notes, folder)
+            .map(|n| row(n, topics))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(if rows.is_empty() {
+            NO_ENTRIES.to_owned()
+        } else {
+            format!("\n{}\n", table(folder, rows).join("\n"))
+        });
+    }
+    let mut lines = vec!["| Domain | Notes |".to_owned(), "| --- | --- |".to_owned()];
+    for domain in domains(topics) {
+        let count = domain_notes(notes, folder, domain).len();
+        if count > 0 {
+            lines.push(format!("| [{domain}]({domain}/README.md) | {count} |"));
+        }
+    }
+    Ok(if lines.len() == 2 {
+        NO_ENTRIES.to_owned()
+    } else {
+        format!("\n{}\n", lines.join("\n"))
+    })
+}
+
+/// One table per subtopic, `general` last.
+fn render_domain(
+    folder: &str,
+    domain: &str,
+    notes: &[Note],
+    topics: &Topics,
+) -> Result<String, Stop> {
+    let mut groups: Vec<(&str, Vec<Row>)> = Vec::new();
+    for note in domain_notes(notes, folder, domain) {
+        for heading in subtopics(note, domain, topics) {
+            let entry = row(note, topics)?;
+            match groups.iter_mut().find(|(name, _)| *name == heading) {
+                Some((_, rows)) => rows.push(entry),
+                None => groups.push((heading, vec![entry])),
+            }
+        }
+    }
+    if groups.is_empty() {
+        return Ok(NO_ENTRIES.to_owned());
+    }
+    groups.sort_by(|a, b| (a.0 == "general", a.0).cmp(&(b.0 == "general", b.0)));
+    let mut out: Vec<String> = Vec::new();
+    for (name, rows) in groups {
+        out.extend([String::new(), format!("### {name}"), String::new()]);
+        out.extend(table(folder, rows));
+    }
+    Ok(format!("{}\n", out.join("\n")))
+}
+
+/// Replaces the block between the markers, or appends one when there are no markers at all.
+fn with_index(text: &str, block: &str) -> Result<String, String> {
+    let (starts, ends) = (
+        text.matches(INDEX_START).count(),
+        text.matches(INDEX_END).count(),
+    );
+    let (start, end) = (text.find(INDEX_START), text.find(INDEX_END));
+    if (starts, ends) != (0, 0) {
+        match (start, end) {
+            (Some(s), Some(e)) if starts == 1 && ends == 1 && s < e => {
+                return Ok(format!(
+                    "{}{block}{}",
+                    &text[..s + INDEX_START.len()],
+                    &text[e..]
+                ));
+            }
+            _ => return Err(BAD_MARKERS.to_owned()),
+        }
+    }
+    let sep = if text.is_empty() || text.ends_with("\n\n") {
+        ""
+    } else if text.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    Ok(format!("{text}{sep}{INDEX_START}{block}{INDEX_END}\n"))
+}
+
+struct Target {
+    path: PathBuf,
+    rel: String,
+    block: String,
+    /// The text of a README that is missing; `None`: do not create it.
+    default: Option<String>,
+}
+
+fn purpose(folder: &str, domain: &str) -> String {
+    match folder {
+        "literature" => format!("Our readings of external sources about {domain}."),
+        _ => format!("Reusable conclusions about {domain}."),
+    }
+}
+
+fn targets(root: &Path, notes: &[Note], topics: &Topics) -> Result<Vec<Target>, Stop> {
+    let mut found = Vec::new();
+    let target = |rel: String, block: String, default: Option<String>| Target {
+        path: root.join(&rel),
+        rel,
+        block,
+        default,
+    };
+    for folder in FOLDERS {
+        let block = render_index(folder, notes, topics)?;
+        found.push(target(format!("{folder}/README.md"), block, None));
+        if folder == "research" {
+            continue;
+        }
+        for domain in domains(topics) {
+            let rel = format!("{folder}/{domain}/README.md");
+            let has_notes = !domain_notes(notes, folder, domain).is_empty();
+            if !has_notes && !files::is_file(&root.join(&rel)) {
+                continue;
+            }
+            let block = render_domain(folder, domain, notes, topics)?;
+            let mut capitalized = folder.to_owned();
+            capitalized[..1].make_ascii_uppercase();
+            let default = has_notes
+                .then(|| format!("# {capitalized}: {domain}\n\n{}\n", purpose(folder, domain)));
+            found.push(target(rel, block, default));
+        }
+    }
+    Ok(found)
+}
+
+/// The README text with its block rewritten; `None` when nothing is to be written.
+fn new_text(target: &Target) -> Result<Option<String>, Stop> {
+    let refused = |error: String| Stop::Message(format!("{}: {error}", target.rel));
+    if !files::is_file(&target.path) {
+        return match &target.default {
+            None => Ok(None),
+            Some(default) => with_index(default, &target.block)
+                .map(Some)
+                .map_err(refused),
+        };
+    }
+    let text = read_text(&target.path).map_err(refused)?;
+    let new = with_index(&text, &target.block).map_err(refused)?;
+    Ok((new != text).then_some(new))
+}
+
+/// A name Python reads as lone surrogates cannot be written by its `encode("utf-8")`: the caller hands such a store over.
+fn has_stand_in(rel: &str) -> bool {
+    files::code_points(rel).any(|c| (0xdc80..=0xdcff).contains(&c))
+}
+
+/// Rewrites every index block and returns the store-relative paths that changed.
+///
+/// # Errors
+/// [`Stop::Message`] with Python's text (a refused README, a failed write); [`Stop::Unsupported`] for a case left to
+/// Python: topics it words itself, a name that is not UTF-8, an integer year beyond 128 bits.
+pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
+    let topics = Topics::load(root)?;
+    let notes = discover_notes(root);
+    if notes.iter().any(|n| has_stand_in(&n.rel)) {
+        return Err(Stop::Unsupported);
+    }
+    let mut pending = Vec::new();
+    for target in targets(root, &notes, &topics)? {
+        if let Some(new) = new_text(&target)? {
+            pending.push((target, new));
+        }
+    }
+    for (target, new) in &pending {
+        let write = |path: &Path, step: std::io::Result<()>| {
+            step.map_err(|e| Stop::Message(files::io_error(path, &e).message))
+        };
+        if let Some(parent) = target.path.parent() {
+            write(parent, std::fs::create_dir_all(parent))?;
+        }
+        write(
+            &target.path,
+            safe_io::replace_file(&target.path, new.as_bytes(), None),
+        )?;
+    }
+    Ok(pending.into_iter().map(|(target, _)| target.rel).collect())
+}
+
+#[cfg(test)]
+mod tests;

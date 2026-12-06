@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// The largest memory file read (`memories.model.MAX_FILE_BYTES`): a repository's file can be any size.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
-fn io_error(path: &Path, error: &std::io::Error) -> PyError {
+pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
     let name = match error.kind() {
         std::io::ErrorKind::NotFound => "FileNotFoundError",
         std::io::ErrorKind::PermissionDenied => "PermissionError",

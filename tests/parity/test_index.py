@@ -1,0 +1,135 @@
+"""Differential test of the native `mem index` against `notes.index.apply_index` (Task 10c4 of the Rust port plan).
+
+Each case copies one store twice, runs `cmd_index` on one copy and the Rust binary on the other, and compares the
+bytes of every file, stdout, stderr and the exit code. A second Rust run must print nothing (fixpoint). Skipped when
+the Rust binary cannot be built or found (`MEM_RUST_BIN`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+from memory_cli.commands import read
+from parity import corpus
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+EDGE_TOPICS = (
+    "computing: {}\nml: {parent: computing}\nllm: {parent: ml}\nbio: {}\nempty: {}\n"
+    "orphan: {parent: nowhere}\nloop-a: {parent: loop-b}\nloop-b: {parent: loop-a}\n"
+    "nulled: {parent: null}\nplain: x\nñandú: {}\n"
+)
+OLD_BLOCK = "# Notes\n\nintro\n\n<!-- hub:index:start -->\nstale\n<!-- hub:index:end -->\n\ntail\n"
+STORE_FILES = {
+    "topics.yaml": EDGE_TOPICS,
+    "literature/computing/2020-a.md": (
+        "---\ntitle: 'A | B'\nyear: 2020\nkind: paper\nlevel: basic\ntopics: [llm, ml, computing]\n---\nx\n"
+    ),
+    "literature/computing/2021-b.md": (
+        '---\ntitle: "two\\nlines"\nyear: 2021\nkind: book\ntopics: [computing, computing]\n---\nx\n'
+    ),
+    "literature/computing/no-year.md": "---\nkind: web\nlevel: niche\ntopics: [unknown, ml]\n---\nx\n",
+    "literature/computing/str-year.md": "---\ntitle:\nyear: '2019'\nsuperseded_by: other\n---\nx\n",
+    "literature/computing/float-year.md": "---\ntitle: 3.50\nyear: 2018.5\ntopics: x\n---\nx\n",
+    "literature/computing/bool-year.md": "---\ntitle: yes\nyear: true\ntopics: [1, ml]\n---\nx\n",
+    "literature/bio/2022-ñ.md": "---\ntitle: Ñandú ✓\nyear: 2022\ntopics: [ñandú]\n---\nx\n",
+    "literature/empty/README.md": "# Literature: empty\n",
+    "knowledge/computing/c-one.md": (
+        "---\nclaim: One | two\nconfidence: high\nlevel: basic\ntopics: [llm]\n---\nx\n"
+    ),
+    "knowledge/computing/c-old.md": "---\nclaim: Old\nsuperseded_by: c-one\ntopics: [orphan, loop-a]\n---\nx\n",
+    "knowledge/computing/broken.md": "no frontmatter\n",
+    "knowledge/computing/list.md": "---\n- a\n---\nx\n",
+    "knowledge/plain/p.md": "---\nclaim: P\ntopics: [plain, nulled]\n---\nx\n",
+    "knowledge/README.md": OLD_BLOCK.replace("\n", "\r\n"),
+    "literature/README.md": "# Literature",
+    "research/2026-01-b/README.md": "---\ntitle: B\nstarted: 2026-01-02\nstatus: active\n---\nx\n",
+    "research/2026-01-a/README.md": "---\ntitle: A\nstarted: '2026-01'\nstatus: done\ntopics: [ml]\n---\nx\n",
+    "research/2025-z/README.md": "---\nstarted: 2025-12-31\nsuperseded_by: x\n---\nx\n",
+    "research/README.md": OLD_BLOCK,
+}
+BAD_MARKERS = {"research/README.md": "<!-- hub:index:end -->\n<!-- hub:index:start -->\n"}
+
+
+def copy_tree(source: Path, target: Path) -> None:
+    shutil.copytree(source, target)
+    (target / "mem-store.yaml").write_text("", encoding="utf-8")
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def edge_store(root: Path, extra: dict[str, str] | None = None) -> Path:
+    for rel, text in {**STORE_FILES, **(extra or {})}.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+    return root
+
+
+def corpus_store(root: Path, *, reset: bool) -> Path:
+    corpus.build(root)
+    if reset:  # no index yet: top READMEs without a block, domain READMEs gone
+        for kind in ("literature", "knowledge", "research"):
+            for path in (root / kind).glob("*/README.md"):
+                if kind != "research":
+                    path.unlink()
+            (root / kind / "README.md").write_text(f"# {kind}\n", encoding="utf-8")
+    return root
+
+
+@pytest.fixture(scope="module")
+def stores(tmp_path_factory) -> dict[str, Path]:
+    base = tmp_path_factory.mktemp("index-stores")
+    return {
+        "corpus-indexed": corpus_store(base / "corpus-indexed", reset=False),
+        "corpus-reset": corpus_store(base / "corpus-reset", reset=True),
+        "edges": edge_store(base / "edges"),
+        "bad-markers": edge_store(base / "bad-markers", BAD_MARKERS),
+    }
+
+
+def run_python(root: Path, capsys) -> tuple[int, str, str]:
+    code = read.cmd_index(argparse.Namespace(root=root))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def run_binary(binary: Path, root: Path) -> subprocess.CompletedProcess[str]:
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    return subprocess.run(
+        [str(binary), "--root", str(root), "index"],
+        capture_output=True,
+        text=True,
+        env=environment,
+        check=False,
+        timeout=120,
+    )
+
+
+@pytest.mark.parametrize("name", ["corpus-indexed", "corpus-reset", "edges", "bad-markers"])
+def test_native_index_writes_what_python_writes(name, stores, mem_binary, tmp_path, capsys):
+    python_root, rust_root = tmp_path / "python", tmp_path / "rust"
+    copy_tree(stores[name], python_root)
+    copy_tree(stores[name], rust_root)
+    code, out, err = run_python(python_root, capsys)
+    done = run_binary(mem_binary, rust_root)
+    assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
+    assert snapshot(rust_root) == snapshot(python_root)
+    assert ("updated" in out) == (name not in {"corpus-indexed", "bad-markers"})
+    if code == 0:
+        again = run_binary(mem_binary, rust_root)
+        assert (again.returncode, again.stdout, again.stderr) == (0, "", "")
