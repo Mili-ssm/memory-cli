@@ -179,7 +179,8 @@ fn append(
             return Ok(());
         }
     }
-    let line = dumps(&fields) + "\n";
+    // Python writes the line through `os.open` without `O_BINARY`, so on Windows the C runtime turns `\n` into `\r\n`.
+    let line = dumps(&fields) + if cfg!(windows) { "\r\n" } else { "\n" };
     std::fs::create_dir_all(path.parent().expect("the log has a folder"))?;
     let mut options = std::fs::OpenOptions::new();
     options.append(true).create(true);

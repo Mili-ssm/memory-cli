@@ -7,7 +7,7 @@
 
 mod index;
 mod project;
-mod register;
+pub mod register;
 mod status;
 mod store;
 

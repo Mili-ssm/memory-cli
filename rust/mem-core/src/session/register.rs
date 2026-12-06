@@ -2,7 +2,7 @@
 //! `commands/memory/shared.py::register_project`).
 //!
 //! Python rewrites `projects.json` on every start: the project's `seen` date becomes today, the file is replaced
-//! whole with `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"`. This port never writes: it builds the bytes
+//! whole with `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"`. Session start never writes: it builds the bytes
 //! Python would write (entries and keys in the order the file holds them) and compares them with the file. Equal
 //! bytes mean Python's write changes nothing, so the start goes on; any difference (a new project, an older `seen`
 //! date, a file written some other way) is [`Unsupported`] and the command goes to Python, which writes.
@@ -18,7 +18,7 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::fmt::{self, Write as _};
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const REGISTRY_FILE: &str = "projects.json";
 
@@ -150,65 +150,135 @@ fn usable(value: &Value) -> bool {
     })
 }
 
+/// What `register_project` writes: the file and the bytes, and whether they differ from what the file holds.
+pub struct Planned {
+    data: PathBuf,
+    bytes: String,
+    changes: bool,
+}
+
+impl Planned {
+    /// Whether the write would change `projects.json` (a new project, an older `seen` date, another layout).
+    #[must_use]
+    pub fn changes(&self) -> bool {
+        self.changes
+    }
+}
+
+/// `_registry_name` for a project the registry does not hold: the folder's name, `-2`, `-3` ... when taken.
+fn free_name(registry: &[(String, Vec<(String, Scalar)>)], path: &str) -> String {
+    let base = Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "project".to_owned());
+    let taken = |name: &str| registry.iter().any(|(held, _)| held == name);
+    let mut name = base.clone();
+    let mut n = 2;
+    while taken(&name) {
+        name = format!("{base}-{n}");
+        n += 1;
+    }
+    name
+}
+
+/// `register_project(data, project, today)`: the bytes Python writes to `projects.json`, built without writing
+/// (entries and keys in the order the file holds them). `None` when Python writes nothing (no data folder, or a
+/// registry it cannot read, which `register_project` swallows).
+///
+/// # Errors
+/// [`Unsupported`] when the registry holds something this port cannot write back byte for byte.
+pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, Unsupported> {
+    let Some(data) = data_dir(env) else {
+        return Ok(None);
+    };
+    let path = resolve(project);
+    let path = path
+        .to_str()
+        .ok_or_else(|| unsupported("a project path that is not UTF-8"))?;
+    let current = match std::fs::read(data.join(REGISTRY_FILE)) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(file) => Some(file),
+            Err(_) => return Ok(None),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(_) => return Ok(None), // `read_registry` raises: nothing is written
+    };
+    let mut registry: Vec<(String, Vec<(String, Scalar)>)> = Vec::new();
+    if let Some(file) = &current {
+        match pyjson::parse(file) {
+            Err(pyjson::OnlyPython) => {
+                return Err(unsupported("a registry only Python's json reads"));
+            }
+            Ok(Some(value)) if usable(&value) => {}
+            Ok(_) => return Ok(None),
+        }
+        let Ok(Ordered(parsed)) = serde_json::from_str::<Ordered<Ordered<Scalar>>>(file) else {
+            return Err(unsupported(
+                "a registry entry this port does not write back",
+            ));
+        };
+        registry = parsed
+            .into_iter()
+            .map(|(name, Ordered(entry))| (name, entry))
+            .collect();
+    }
+    let held = registry.iter().position(|(_, entry)| {
+        entry
+            .iter()
+            .any(|(key, value)| key == "path" && matches!(value, Scalar::Text(v) if v == path))
+    });
+    let at = held.unwrap_or_else(|| {
+        let name = free_name(&registry, path);
+        registry.push((
+            name,
+            vec![("path".to_owned(), Scalar::Text(path.to_owned()))],
+        ));
+        registry.len() - 1
+    });
+    let entry = &mut registry[at].1;
+    match entry.iter_mut().find(|(key, _)| key == "seen") {
+        Some((_, value)) => *value = Scalar::Text(today.to_owned()),
+        None => entry.push(("seen".to_owned(), Scalar::Text(today.to_owned()))),
+    }
+    let bytes = dump(&registry);
+    let changes = current.as_deref() != Some(bytes.as_str());
+    Ok(Some(Planned {
+        data,
+        bytes,
+        changes,
+    }))
+}
+
+/// Writes what [`plan`] built, as `_write_registry` does: a temporary file beside the registry, then a replace.
+///
+/// # Errors
+/// The I/O error of the folder, the write or the replace (Python swallows it: the command has succeeded).
+pub fn write(planned: &Planned) -> std::io::Result<()> {
+    std::fs::create_dir_all(&planned.data)?;
+    let target = planned.data.join(REGISTRY_FILE);
+    let temp = planned
+        .data
+        .join(format!("{REGISTRY_FILE}.{}.tmp", std::process::id()));
+    let done = std::fs::write(&temp, planned.bytes.as_bytes())
+        .and_then(|()| crate::platform::files::replace(&temp, &target));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    done
+}
+
 /// `register_project` for a session start: `Ok` when Python's write would leave `projects.json` as it is (or writes
 /// nothing at all).
 ///
 /// # Errors
 /// [`Unsupported`] when Python would create or change the file.
 pub(super) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
-    let Some(data) = data_dir(env) else {
-        return Ok(());
-    };
-    let path = resolve(project);
-    let path = path
-        .to_str()
-        .ok_or_else(|| unsupported("a project path that is not UTF-8"))?;
-    let bytes = match std::fs::read(data.join(REGISTRY_FILE)) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Err(unsupported(
-                "the registry of projects is missing: Python writes it",
-            ));
-        }
-        Err(_) => return Ok(()), // `read_registry` raises: nothing is written
-    };
-    let Ok(file) = String::from_utf8(bytes) else {
-        return Ok(());
-    };
-    match pyjson::parse(&file) {
-        Err(pyjson::OnlyPython) => {
-            return Err(unsupported("a registry only Python's json reads"));
-        }
-        Ok(Some(value)) if usable(&value) => {}
-        Ok(_) => return Ok(()),
-    }
-    let Ok(Ordered(parsed)) = serde_json::from_str::<Ordered<Ordered<Scalar>>>(&file) else {
-        return Err(unsupported(
-            "a registry entry this port does not write back",
-        ));
-    };
-    let mut registry: Vec<(String, Vec<(String, Scalar)>)> = parsed
-        .into_iter()
-        .map(|(name, Ordered(entry))| (name, entry))
-        .collect();
-    let held = registry.iter_mut().find(|(_, entry)| {
-        entry
-            .iter()
-            .any(|(key, value)| key == "path" && matches!(value, Scalar::Text(v) if v == path))
-    });
-    let Some((_, entry)) = held else {
-        return Err(unsupported(
-            "a project the registry does not hold: Python registers it",
-        ));
-    };
-    match entry.iter_mut().find(|(key, _)| key == "seen") {
-        Some((_, value)) => *value = Scalar::Text(today.to_owned()),
-        None => entry.push(("seen".to_owned(), Scalar::Text(today.to_owned()))),
-    }
-    if dump(&registry) == file {
-        Ok(())
-    } else {
-        Err(unsupported("a registry Python would write differently"))
+    match plan(env, project, today)? {
+        Some(planned) if planned.changes => Err(unsupported(
+            "Python would create or change the registry of projects",
+        )),
+        _ => Ok(()),
     }
 }
 
