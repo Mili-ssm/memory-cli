@@ -10,6 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The scans (`memories/scan`) take the `regex` crate with spelled-out classes and one hand-written look-behind (the API
+# key pattern) rather than `fancy-regex`: Python's `\s` and `(?i)` are matched exactly by explicit classes (the
+# differential test sweeps every code point), and a backtracking engine adds a dependency and a worst case on long text.
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf"] }
 saphyr-parser = "0.4.1"
 libyaml-safer = "0.3.0"

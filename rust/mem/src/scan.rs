@@ -171,11 +171,7 @@ mod tests {
             json!({"uncertain": "a text is not valid UTF-8"})
         );
         // "token=abcdefgh1"
-        let hex = "token=abcdefgh1"
-            .bytes()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        let found = json!({"op": "secret", "texts": [hex]});
+        let found = json!({"op": "secret", "texts": ["746f6b656e3d616263646566676831"]});
         assert_eq!(answer(&found), json!({"secret": "secret assignment"}));
     }
 }

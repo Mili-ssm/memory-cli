@@ -91,12 +91,14 @@ def test_ignorecase_folds_only_the_known_characters_onto_the_keyword_letters():
 
 def test_fold_of_every_code_point_matches_python_or_is_uncertain(binary):
     (answer,) = seam.ask_rust(binary, [{"op": "fold-range", "first": 0, "last": 0x10FFFF}])
-    rust = {n: folded for n, folded in answer["folds"]}
+    rust: dict[int, str | None] = dict(answer["folds"])
     python = dict(seam.folds(0, 0x10FFFF))
     uncertain = {n for n, folded in rust.items() if folded is None}
     for n in (rust.keys() | python.keys()) - uncertain:
         assert rust.get(n, chr(n)) == python.get(n, chr(n)), hex(n)
-    print(f"fold sweep: {len(rust.keys() | python.keys())} folding code points, {len(uncertain)} uncertain")
+    print(
+        f"fold sweep: {len(rust.keys() | python.keys())} folding code points, {len(uncertain)} uncertain"
+    )
     assert 0 < len(uncertain) <= MAX_UNCERTAIN_CODE_POINTS
 
 
@@ -146,7 +148,7 @@ def exotic(case: dict[str, Any]) -> bool:
 
 def test_term_files_against_texts_match_python(binary, homes):
     fixed = [name for name in homes if not name.startswith("random-")]
-    sets = [["acme", "corp"], ["secret", "project"], ["cafe", "́"], ["a ", "b"], []]
+    sets = [["acme", "corp"], ["secret", "project"], ["cafe", "\u0301"], ["a\u00a0", "b"], []]
     cases = [
         term_case(homes[name], name, texts, kind)
         for name in fixed
@@ -173,7 +175,15 @@ def test_random_term_lists_against_random_texts_match_python(binary, homes):
 
 
 def test_a_list_python_cannot_read_is_unreadable_never_clean(binary, homes):
-    unreadable = ["invalid-utf8", "overlong", "surrogate", "truncated", "latin1", "utf16", "directory"]
+    unreadable = [
+        "invalid-utf8",
+        "overlong",
+        "surrogate",
+        "truncated",
+        "latin1",
+        "utf16",
+        "directory",
+    ]
     unreadable += ["no-access"] if "no-access" in homes else []
     cases = [term_case(homes[name], name, ["secret project", "acme"], None) for name in unreadable]
     answers = seam.ask_rust(binary, cases)
@@ -182,7 +192,9 @@ def test_a_list_python_cannot_read_is_unreadable_never_clean(binary, homes):
 
 
 def test_no_list_means_no_hits(binary, homes):
-    cases = [term_case(homes[name], name, ["secret project"], None) for name in ("missing", "no-home")]
+    cases = [
+        term_case(homes[name], name, ["secret project"], None) for name in ("missing", "no-home")
+    ]
     assert seam.ask_rust(binary, cases) == [{"hits": []}] * 2
 
 

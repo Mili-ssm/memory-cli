@@ -11,7 +11,7 @@ RNG_SEED = 20261206
 LONG = 200_000
 
 # What Python's IGNORECASE folds onto the ASCII letters of the keywords and placeholders besides their two cases.
-EXTRA_CASES = {"s": "ſ", "i": "ıİ", "k": "K"}
+EXTRA_CASES = {"s": "\u017f", "i": "\u0131\u0130", "k": "\u212a"}
 KEYWORDS = ("password", "passwd", "secret", "api_key", "api-key", "apikey", "token")
 PLACEHOLDERS = ("changeme", "example", "xxx")
 
@@ -29,12 +29,20 @@ SECRET_TEXTS = [
     "AKIAABCDEFGHIJKLMNOPQ",
     "akiaabcdefghijklmnop",
     "AKIA abcdefghijklmnop",
-    *(f"{p}{'a' * n}" for p in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "ghx_", "github_pat_") for n in (19, 20, 21)),
+    *(
+        f"{p}{'a' * n}"
+        for p in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "ghx_", "github_pat_")
+        for n in (19, 20, 21)
+    ),
     "ghp_" + "a" * 10 + "-" * 10,
     "GHP_" + "a" * 20,
-    *(f"{prefix}sk-{'a' * n}" for prefix in ("", " ", "(", "risk-", "_", "-", ".", "1", "a", "é", " ", "\n") for n in (19, 20, 21)),
+    *(
+        f"{prefix}sk-{'a' * n}"
+        for prefix in ("", " ", "(", "risk-", "_", "-", ".", "1", "a", "\u00e9", "\u00a0", "\n")
+        for n in (19, 20, 21)
+    ),
     "sk-" + "a" * 10 + "-" + "b" * 9,
-    "sk-" + "a" * 10 + "é" + "b" * 10,
+    "sk-" + "a" * 10 + "\u00e9" + "b" * 10,
     "sk-" + "A1_-" * 5,
     "SK-" + "a" * 20,
     "asdsk-aaaaa_sk-" + "b" * 20,
@@ -45,9 +53,9 @@ SECRET_TEXTS = [
     *(f"xox{c}-{'a' * n}" for c in "bpars" for n in (9, 10)),
     "xoxz-" + "a" * 20,
     "xoxb-" + "a" * 5 + " " + "a" * 5,
-    "xoxb-" + "a" * 5 + " " + "a" * 5,
-    "xoxb-" + "a" * 5 + "​" + "a" * 5,
-    "xoxb-" + "é" * 10,
+    "xoxb-" + "a" * 5 + "\u00a0" + "a" * 5,
+    "xoxb-" + "a" * 5 + "\u200b" + "a" * 5,
+    "xoxb-" + "\u00e9" * 10,
     "https://user:secret@host.example",
     "https://user:pw@host",
     "https://user@host",
@@ -55,11 +63,11 @@ SECRET_TEXTS = [
     "https://:pw@host",
     "ftp://u:p/path@host",
     "https://u:p w@host",
-    "https://u:p w@host",
+    "https://u:p\u00a0w@host",
     "https://u:p\x1cw@host",
-    "https://u:p​w@host",
+    "https://u:p\u200bw@host",
     "https://u:p\nw@host",
-    "https://ué:pé@host",
+    "https://u\u00e9:p\u00e9@host",
     "see https://example.com/a:b@c",
     "mailto:me@example.com",
     "token=abcdefgh",
@@ -73,27 +81,27 @@ SECRET_TEXTS = [
     'token=""abcdefgh',
     "token=\n\nabcdefgh",
     "token=abcdefgh\n",
-    "token\"=abcdefgh",
+    'token"=abcdefgh',
     "token'  :  'abcdefgh",
     "token==abcdefgh",
     "tokens=abcdefgh",
     "mytoken=abcdefgh",
     "tokenizer=abcdefgh",
     "tokenx=abcdefgh",
-    "tokené=abcdefgh",
-    "tokeń=abcdefgh",
+    "token\u00e9=abcdefgh",
+    "token\u0301=abcdefgh",
     "token_=abcdefgh",
     "token1=abcdefgh",
-    "token = abcdefgh",
-    "token　=　abcdefgh",
+    "token\u00a0=\u00a0abcdefgh",
+    "token\u3000=\u3000abcdefgh",
     "token\x1c=\x1cabcdefgh",
     "token\x85=\x85abcdefgh",
-    "token = abcdefgh",
-    "token​=abcdefgh",
-    "token﻿=abcdefgh",
-    "token=abcdefg h",
-    "token=abcdefg​h",
-    "token=éééééééé",
+    "token\u2028=\u2028abcdefgh",
+    "token\u200b=abcdefgh",
+    "token\ufeff=abcdefgh",
+    "token=abcdefg\u00a0h",
+    "token=abcdefg\u200bh",
+    "token=\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
     "token=\U0001f600" * 8,
     "token=" + "\U0001f600" * 8,
     "password=abcdefgh",
@@ -115,14 +123,14 @@ SECRET_TEXTS = [
     "token=<unclosed",
     "token=...",
     "token=..",
-    "token=…",
-    "token=……………………",
+    "token=\u2026",
+    "token=\u2026\u2026\u2026\u2026\u2026\u2026\u2026\u2026",
     "token=xxxxxxxx",
     "token=xx",
     "token=XXXXXXXX",
     "token=changeme",
     "token=CHANGEME_please",
-    "token=\"changeme\"",
+    'token="changeme"',
     "token='<redacted>'",
     "token=example",
     "token=Example-value",
@@ -132,32 +140,32 @@ SECRET_TEXTS = [
     "token=changeme\ntoken=realsecret12",
     "token=<x> token=realsecret12",
     "token=xxxxxxxx password=realsecret12",
-    "token=\"abcdefg changeme\"",
-    "token=\"changem",
-    "token=\"\"changeme\"",
-    "token=\"xxx\"xxxxx",
+    'token="abcdefg changeme"',
+    'token="changem',
+    'token=""changeme"',
+    'token="xxx"xxxxx',
     "token='...'abcdefgh",
-    "token=ıxxxxxxxx",
-    "password=changKeme",
-    "paſſword=abcdefgh",
-    "api_Key=abcdefgh",
-    "apı_key=abcdefgh",
-    "apİ_key=abcdefgh",
-    "ſecret=abcdefgh",
-    "TOKEN=abcdefgh",
-    "toKen=abcdefgh",
-    "İıſK=abcdefgh",
-    "Paßword=abcdefgh",
-    "passörd=abcdefgh",
-    "τoken=abcdefgh",
-    "tоken=abcdefgh",
-    "ｔoken=abcdefgh",
+    "token=\u0131xxxxxxxx",
+    "password=chang\u212aeme",
+    "pa\u017f\u017fword=abcdefgh",
+    "api_\u212aey=abcdefgh",
+    "ap\u0131_key=abcdefgh",
+    "ap\u0130_key=abcdefgh",
+    "\u017fecret=abcdefgh",
+    "TO\u212aEN=abcdefgh",
+    "to\u212aen=abcdefgh",
+    "\u0130\u0131\u017f\u212a=abcdefgh",
+    "Pa\u00dfword=abcdefgh",
+    "pass\u00f6rd=abcdefgh",
+    "\u03c4oken=abcdefgh",
+    "t\u043eken=abcdefgh",
+    "\uff54oken=abcdefgh",
     "token\r\n=\r\nabcdefgh",
     "line one\r\nline two\r\ntoken=abcdefgh\r\n",
     "line one\r\nline two\r\nsk-" + "a" * 20 + "\r\n",
     "a\x00b token=abcdefgh",
     "\U0001f600 token=abcdefgh \U0001f600",
-    "‮token=abcdefgh",
+    "\u202etoken=abcdefgh",
     "tab\ttoken\t=\tabcdefgh",
     "token=abcdefgh" * 50,
     "token=" + "x" * 8 + "\ntoken=" + "realsecret1",
@@ -168,12 +176,12 @@ SECRET_TEXTS = [
     "sk-" * (LONG // 3),
     "sk-" + "a" * LONG,
     "token=" * (LONG // 6),
-    "token=\"" * (LONG // 7),
+    'token="' * (LONG // 7),
     "://" + "a" * LONG + ":b@",
     "://" + "a:" * (LONG // 2),
     "xoxb-" + "a" * LONG,
     "\n" * LONG + "token=abcdefgh",
-    " " * LONG + "password=abcdefgh",
+    "\u00a0" * LONG + "password=abcdefgh",
 ]
 
 # Several texts at once: the check joins them with a line feed.
@@ -198,20 +206,22 @@ SECRET_TEXT_SETS = [
 ]
 
 
+def folded_onto(word: str) -> list[tuple[str, str]]:
+    """`(prefix, rest)` around each letter of `word` that IGNORECASE folds a further character onto, once per character."""
+    return [
+        (f"{word[:at]}{extra}", word[at + 1 :])
+        for at, letter in enumerate(word)
+        for extra in EXTRA_CASES.get(letter, "")
+    ]
+
+
 def keyword_variants() -> list[str]:
     """Every keyword with each of its letters replaced by what IGNORECASE folds onto it, and the same for the
     placeholders after a plain key."""
-    found = []
-    for word in KEYWORDS:
-        for at, letter in enumerate(word):
-            for extra in EXTRA_CASES.get(letter, ""):
-                found.append(f"{word[:at]}{extra}{word[at + 1:]}=abcdefghij")
+    found = [f"{head}{tail}=abcdefghij" for word in KEYWORDS for head, tail in folded_onto(word)]
     for word in PLACEHOLDERS:
-        for at, letter in enumerate(word):
-            for extra in EXTRA_CASES.get(letter, ""):
-                found.append(f"token={word[:at]}{extra}{word[at + 1:]}")
-        found.append(f"token={word.upper()}")
-        found.append(f"token={word.title()}")
+        found.extend(f"token={head}{tail}" for head, tail in folded_onto(word))
+        found.extend((f"token={word.upper()}", f"token={word.title()}"))
     return found
 
 
@@ -220,16 +230,19 @@ def random_secret_texts(count: int) -> list[str]:
     pieces = [
         "sk-", "risk-", "AKIA", "ghp_", "github_pat_", "xoxb-", "://", "user:pass@", "u:p@",
         "-----BEGIN RSA PRIVATE KEY-----", "token", "TOKEN", "password", "passwd", "api_key", "api-key",
-        "apikey", "secret", "=", ":", " ", "\n", "\r\n", "\t", " ", "　", "'", '"', "<", ">",
-        "changeme", "example", "xxx", "...", "…", "A1b2", "0123456789", "_", "-", "é", "ß",
-        "ı", "İ", "ſ", "K", "\U0001f600", "\x1c", "\x85", " ", "​", "/", "@",
+        "apikey", "secret", "=", ":", " ", "\n", "\r\n", "\t", "\u00a0", "\u3000", "'", '"', "<", ">",
+        "changeme", "example", "xxx", "...", "\u2026", "A1b2", "90210", "_", "-", "\u00e9", "\u00df",
+        "\u0131", "\u0130", "\u017f", "\u212a", "\U0001f600", "\x1c", "\x85", "\u2028", "\u200b", "/", "@",
         "ABCDEFGHIJKLMNOP", "abcdefghijklmnopqrst", "hello world",
     ]  # fmt: skip
     found = []
     for _ in range(count):
         parts = [rng.choice(pieces) for _ in range(rng.randint(1, 14))]
         if rng.random() < 0.3:
-            parts.insert(rng.randint(0, len(parts)), "".join(rng.choices("abcXYZ019_-", k=rng.randint(17, 23))))
+            parts.insert(
+                rng.randint(0, len(parts)),
+                "".join(rng.choices("abcXYZ019_-", k=rng.randint(17, 23))),
+            )
         found.append("".join(parts))
     return found
 
@@ -261,7 +274,7 @@ TERM_FILES: dict[str, bytes] = {
         b"# A plain line is a hard term.\n"
     ),
     "comments-and-blanks": b"# comment\n\n   \n\t\nhard one\n  # indented comment\n#hash\nhard two  \n",
-    "soft": b'soft: acme\nsoft[rule]: internal\nsoft[note]: scratch\nsoft[synthesis]: digest\nhard\n',
+    "soft": b"soft: acme\nsoft[rule]: internal\nsoft[note]: scratch\nsoft[synthesis]: digest\nhard\n",
     "soft-odd": (
         b"soft:\nsoft: \nsoft[rule]:\nsoft[Rule]: upper\nsoft[]: empty\nsoft [rule]: space\nsoft[rule] : sp\n"
         b"soft[a-b]: dash\nsoft[ru le]: inner\nSOFT: shout\nsoftx: acme\nsoft[rule]\nsoft\nsoft[rule]:[x]: y\n"
@@ -274,19 +287,19 @@ TERM_FILES: dict[str, bytes] = {
     "crlf": b"secret project\r\nsoft: acme\r\n\r\nlast\r\n",
     "cr": b"secret project\rsoft: acme\r\rlast",
     "mixed-breaks": (
-        "one\x0btwo\x0cthree\x1cfour\x1dfive\x1esix\x85seven eight nine\r\ntwelve\n\nfourteen\n"
+        "one\x0btwo\x0cthree\x1cfour\x1dfive\x1esix\x85seven\u2028eight\u2029nine\r\ntwelve\n\nfourteen\n"
     ).encode(),
     "no-final-newline": b"secret project",
     "empty": b"",
     "whitespace-only": b"   \n\t\n",
-    "unicode": "café\nSTRASSE\nStraße\nΟΔΥΣΣΕΥΣ\nsoft: İstanbul\nsoft[rule]: ıı\n".encode(),
-    "nfd": "café\nnaïve\nsoft: José\n".encode(),
+    "unicode": "caf\u00e9\nSTRASSE\nStra\u00dfe\n\u039f\u0394\u03a5\u03a3\u03a3\u0395\u03a5\u03a3\nsoft: \u0130stanbul\nsoft[rule]: \u0131\u0131\n".encode(),
+    "nfd": "cafe\u0301\nnai\u0308ve\nsoft: Jose\u0301\n".encode(),
     "long-line": b"a" * 100_000 + b"\nsoft: " + b"b" * 100_000 + b"\n",
     "invalid-utf8": b"fine\n\xff\xfe\nmore\n",
     "overlong": b"fine\n\xc0\x80\n",
     "surrogate": b"fine\n\xed\xa0\x80\n",
     "truncated": b"fine\n\xe2\x82",
-    "latin1": "café\n".encode("latin-1"),
+    "latin1": "caf\u00e9\n".encode("latin-1"),
     "utf16": "secret\n".encode("utf-16"),
     "nul": b"secret\x00project\nsoft: a\x00b\n",
     "term-with-newline-like": b"two\xc2\xa0words\nthree  \xe2\x80\x83spaced   words\n",
@@ -302,8 +315,8 @@ TERM_TEXTS = [
     "The SECRET PROJECT is on",
     "secret\nproject",
     "secret\r\nproject",
-    "secret project",
-    "secret　　project",
+    "secret\u00a0project",
+    "secret\u3000\u3000project",
     "secret\x1cproject",
     "secretproject",
     "secret  \t project",
@@ -311,7 +324,7 @@ TERM_TEXTS = [
     "Acme Corp",
     "ACME CORP",
     "acme\ncorp",
-    "acme​corp",
+    "acme\u200bcorp",
     "acme corporation",
     "internal and acme",
     "scratch",
@@ -319,59 +332,59 @@ TERM_TEXTS = [
     "hard one",
     "hard\ntwo",
     "HARD TWO",
-    "Café",
+    "Caf\u00e9",
     "CAFE",
-    "café",
-    "CAFÉ",
-    "cafés are open",
-    "José",
-    "José",
+    "cafe\u0301",
+    "CAFE\u0301",
+    "caf\u00e9s are open",
+    "Jos\u00e9",
+    "Jose\u0301",
     "JOSE",
     "naive",
-    "naïve",
-    "NAÏVE",
-    "Straße",
+    "na\u00efve",
+    "NAI\u0308VE",
+    "Stra\u00dfe",
     "STRASSE",
     "strasse",
-    "STRAẞE",
-    "straße strasse",
-    "ΟΔΥΣΣΕΥΣ",
-    "οδυσσευς",
-    "οδυσσευσ",
-    "İstanbul",
+    "STRA\u1e9eE",
+    "stra\u00dfe strasse",
+    "\u039f\u0394\u03a5\u03a3\u03a3\u0395\u03a5\u03a3",
+    "\u03bf\u03b4\u03c5\u03c3\u03c3\u03b5\u03c5\u03c2",
+    "\u03bf\u03b4\u03c5\u03c3\u03c3\u03b5\u03c5\u03c3",
+    "\u0130stanbul",
     "ISTANBUL",
     "istanbul",
-    "ıstanbul",
-    "İstanbul",
-    "ıı",
+    "\u0131stanbul",
+    "I\u0307stanbul",
+    "\u0131\u0131",
     "II",
     "ii",
-    "İİ",
-    "ﬁnal",
+    "\u0130\u0130",
+    "\ufb01nal",
     "final",
-    "ＡＣＭＥ",
-    "ⒶⒸⓂⒺ",
+    "\uff21\uff23\uff2d\uff25",
+    "\u24b6\u24b8\u24c2\u24ba",
     "ACME",
-    "K",
+    "\u212a",
     "k",
     "K",
-    "²",
+    "\u00b2",
     "x2",
-    "①",
+    "\u2460",
     "1",
-    "㏏",
+    "\u33cf",
     "kg",
-    "ǅ",
-    "ᾀ",
-    "ŉ",
-    "한글",
+    "\u01c5",
+    "\u1f80",
+    "\u0149",
+    "\ud55c\uae00",
     "\U0001f600 acme \U0001f600",
     "\U0001f600",
     "\U0001f1e6\U0001f1e7",
-    "‮acme",
+    "\u202eacme",
     "line one\nline two with acme\r\nline three",
     "multi\nline\nsecret\nproject\nend",
-    " acme ",
+    "\u00a0acme\u00a0",
     "ACME" * 1000,
     "x" * 100_000 + " secret project",
     "ab" * 50_000,
@@ -379,9 +392,9 @@ TERM_TEXTS = [
     "\U00016ea0",
 ]
 
-RANDOM_ALPHABET = list("abcAB19 \n\t .-_") + list(
-    "éÉßẞσςΣıİḰ̈üÖå"
-) + ["\U0001f600", " ", "​", "ﬁ", "Ａ", "²", "ŉ"]  # fmt: skip
+RANDOM_ALPHABET = list("abcAB19 \n\t\u00a0.-_") + list(
+    "\u00e9\u00c9\u00df\u1e9e\u03c3\u03c2\u03a3\u0131\u0130\u212a\u0301\u0308\u00fc\u00d6\u00e5"
+) + ["\U0001f600", "\u2028", "\u200b", "\ufb01", "\uff21", "\u00b2", "\u0149"]  # fmt: skip
 
 
 def random_fold_words(count: int) -> list[str]:
@@ -401,7 +414,9 @@ def random_term_lists(lists: int, per_list: int) -> list[bytes]:
             if roll < 0.2:
                 lines.append("soft: " + word.replace("\n", " "))
             elif roll < 0.35:
-                lines.append(f"soft[{rng.choice(['rule', 'note', 'lesson'])}]: " + word.replace("\n", " "))
+                lines.append(
+                    f"soft[{rng.choice(['rule', 'note', 'lesson'])}]: " + word.replace("\n", " ")
+                )
             elif roll < 0.4:
                 lines.append("# " + word.replace("\n", " "))
             else:
@@ -414,17 +429,17 @@ def random_term_lists(lists: int, per_list: int) -> list[bytes]:
 REALISTIC_TEXTS = [
     "Run `uv run pytest -q` before every push; the full suite gates the merge.",
     "The deploy script reads DATABASE_URL from the environment, never from a file.",
-    "José prefers short answers in Spanish: señala el cambio y su verificación.",
-    "Il faut vérifier l'état du dépôt avant de fusionner; les règles d'équipe changent.",
-    "Grüße aus München: die Straße war gesperrt, Ärger mit der Bürokratie.",
+    "Jos\u00e9 prefers short answers in Spanish: se\u00f1ala el cambio y su verificaci\u00f3n.",
+    "Il faut v\u00e9rifier l'\u00e9tat du d\u00e9p\u00f4t avant de fusionner; les r\u00e8gles d'\u00e9quipe changent.",
+    "Gr\u00fc\u00dfe aus M\u00fcnchen: die Stra\u00dfe war gesperrt, \u00c4rger mit der B\u00fcrokratie.",
     "Lesson: a token budget is not a password; do not store either one in a note.",
     "The API returns 429 when the rate limit (60/min) is hit; back off for 2^n seconds.",
     "Use `git rebase --onto main topic~3 topic` to move three commits.\n\nSecond paragraph.\r\nThird.",
-    "Prices: £12, £5, 10€ is not Latin-1 but ± and ½ are; café × 3 ÷ 2.",
+    "Prices: \u00a312, \u00a35, 10\u20ac is not Latin-1 but \u00b1 and \u00bd are; caf\u00e9 \u00d7 3 \u00f7 2.",
     "Sky-high risk-parity portfolios are not credentials; neither is task-force-alpha.",
     "path=/home/user/project/src/main.rs:42:7 error[E0308]: mismatched types",
     "key points: one, two, three; secretary of state; tokenizer config; passwords policy",
-    "Núñez wrote: ¿qué pasa con la única solución? ¡Nada!",
+    "N\u00fa\u00f1ez wrote: \u00bfqu\u00e9 pasa con la \u00fanica soluci\u00f3n? \u00a1Nada!",
 ]
 
 

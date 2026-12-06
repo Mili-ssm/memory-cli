@@ -27,10 +27,8 @@ def hexed(text: str) -> str:
 
 def wire(case: dict[str, Any]) -> dict[str, Any]:
     """The case as `__scan` reads it."""
-    sent = {k: v for k, v in case.items() if k not in ("texts", "before", "after")}
-    for key in ("before", "after"):
-        if key in case:
-            sent[key] = hexed(case[key])
+    sent = {k: v for k, v in case.items() if k not in {"texts", "before", "after"}}
+    sent.update({key: hexed(case[key]) for key in ("before", "after") if key in case})
     if "texts" in case:
         sent["texts"] = [hexed(t) for t in case["texts"]]
     return sent
@@ -64,34 +62,38 @@ def runs(first: int, last: int, answer_of) -> list[list[Any]]:
     return found
 
 
+def terms_answer(case: dict[str, Any]) -> dict[str, Any]:
+    env = {"XDG_CONFIG_HOME": case["config_home"]}
+    try:
+        hits = terms.term_hits(case["texts"], env, case.get("kind"))
+    except terms.ForbiddenListError:
+        return {"error": "unreadable"}
+    return {
+        "hits": [{"line": t.line, "text": t.text, "soft": t.soft, "kind": t.kind} for t in hits]
+    }
+
+
 def python_answer(case: dict[str, Any]) -> dict[str, Any]:
     op = case["op"]
     if op == "secret":
         return {"secret": terms.secret_in(case["texts"])}
     if op == "terms":
-        env = {"XDG_CONFIG_HOME": case["config_home"]}
-        try:
-            hits = terms.term_hits(case["texts"], env, case.get("kind"))
-        except terms.ForbiddenListError:
-            return {"error": "unreadable"}
-        return {"hits": [{"line": t.line, "text": t.text, "soft": t.soft, "kind": t.kind} for t in hits]}
+        return terms_answer(case)
     if op == "fold":
         return {"fold": terms._fold(case["texts"][0])}
     if op == "fold-range":
         return {"folds": folds(case["first"], case["last"])}
-    if op == "secret-sweep":
-        before, after = case["before"], case["after"]
-        return {"runs": runs(case["first"], case["last"], lambda c: terms.secret_in([before + c + after]))}
-    raise AssertionError(op)
+    assert op == "secret-sweep", op
+    before, after = case["before"], case["after"]
+    return {
+        "runs": runs(case["first"], case["last"], lambda c: terms.secret_in([before + c + after]))
+    }
 
 
-def folds(first: int, last: int) -> list[list[Any]]:
-    """`[code point, fold]` for every code point of the range whose fold is not itself."""
-    found = []
-    for n in range(first, last + 1):
-        if n not in SURROGATES and (folded := terms._fold(chr(n))) != chr(n):
-            found.append([n, folded])
-    return found
+def folds(first: int, last: int) -> list[tuple[int, str]]:
+    """`(code point, fold)` for every code point of the range whose fold is not itself."""
+    every = (chr(n) for n in range(first, last + 1) if n not in SURROGATES)
+    return [(ord(c), folded) for c in every if (folded := terms._fold(c)) != c]
 
 
 def has_surrogate(case: dict[str, Any]) -> bool:
