@@ -1,0 +1,20 @@
+name: Windows fast disk
+description: >-
+  Speeds up the process- and file-heavy test suite on a Windows runner: turns off Defender's real-time scan and puts
+  TMP/TEMP (where pytest builds its stores) on a ReFS Dev Drive. A no-op on other systems.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: Set-MpPreference -DisableRealtimeMonitoring $true
+    - if: runner.os == 'Windows'
+      uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0  # v4.1.0
+      with:
+        drive-size: 10GB
+        env-mapping: |
+          TMP,{{ DEV_DRIVE }}/tmp
+          TEMP,{{ DEV_DRIVE }}/tmp
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: mkdir -p "$TMP" && echo "TMP=$TMP"

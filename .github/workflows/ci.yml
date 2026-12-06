@@ -24,6 +24,9 @@ env:
 jobs:
   # Pull requests run only the tests the change affects (scripts/affected.py); main, the nightly run, a manual run and
   # the release workflow run everything. A job is never skipped (`!cancelled()`, and it fails when `select` did), because a skipped required check can let a merge through.
+  # `tests/packaging` runs only in the `wheel` job, against the wheel it builds; in the suites it rebuilt the binary with
+  # a cold cargo release build (Windows: 2-4 min of one worker). Windows jobs use `windows-fast-disk` (Defender off,
+  # TMP on a Dev Drive).
   select:
     name: select tests
     runs-on: ubuntu-latest
@@ -99,7 +102,9 @@ jobs:
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
-          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20
+          targets=$(printf '%s\n' $targets | grep -v '^tests/packaging' || true)  # the `wheel` job runs them
+          if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
+          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
       - name: Nothing to test
         if: needs.select.outputs.tests == ''
         run: echo "::notice::No test is affected by this change"
@@ -119,6 +124,7 @@ jobs:
           echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: ./.github/actions/windows-fast-disk
       - uses: ./.github/actions/rust-toolchain
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
@@ -134,7 +140,9 @@ jobs:
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
-          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20
+          targets=$(printf '%s\n' $targets | grep -v '^tests/packaging' || true)  # the `wheel` job runs them
+          if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
+          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
       - name: Nothing to test
         if: needs.select.outputs.tests == ''
         run: echo "::notice::No test is affected by this change"
@@ -150,13 +158,14 @@ jobs:
         python: ["3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: ./.github/actions/windows-fast-disk
       - uses: ./.github/actions/rust-toolchain
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --group dev --python ${{ matrix.python }}
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
 
   lint:
     runs-on: ubuntu-latest
@@ -277,6 +286,8 @@ jobs:
       - if: needs.select.outputs.rust == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - if: needs.select.outputs.rust == 'true'
+        uses: ./.github/actions/windows-fast-disk
+      - if: needs.select.outputs.rust == 'true'
         uses: ./.github/actions/rust-toolchain
       - if: needs.select.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
@@ -290,7 +301,7 @@ jobs:
       - if: needs.select.outputs.rust == 'true'
         run: uv sync --group dev --python 3.12
       - if: needs.select.outputs.rust == 'true'
-        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
+        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
 
   # The wheel is a Rust binary (`mem`) plus the Python engine: it is built and installed with `uv tool install` on each OS,
   # because the binary finds the engine's Python from where uv puts it.
