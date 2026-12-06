@@ -28,6 +28,15 @@ const MAX_PARENT_FILES: usize = 2000;
 /// `parents.PARENT_BUDGET_SECONDS`: shared by all parents.
 const PARENT_BUDGET: Duration = Duration::from_millis(250);
 
+/// `parents.parent_budget`: [`PARENT_BUDGET`], or the milliseconds of `MEM_TEST_PARENT_BUDGET_MS` when
+/// `MEM_TEST_CLOCK=1` (a test-only override, like `MEM_TODAY`).
+fn parent_budget(env: &Env) -> Duration {
+    env.get("MEM_TEST_PARENT_BUDGET_MS")
+        .filter(|v| env.get("MEM_TEST_CLOCK") == Some("1") && v.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|v| v.parse().ok())
+        .map_or(PARENT_BUDGET, Duration::from_millis)
+}
+
 /// A case the port leaves to Python, with the reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported(pub String);
@@ -110,12 +119,13 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         None => Vec::new(),
     };
     let started = Instant::now();
+    let budget = parent_budget(request.env);
     for (folder, label) in parents.iter().zip(parent_labels(&parents)) {
         let loaded = load_memories_within(
             &folders.memory_folder(folder)?,
             Scope::Project,
             MAX_PARENT_FILES,
-            || started.elapsed() > PARENT_BUDGET,
+            || started.elapsed() > budget,
         );
         match loaded {
             Some(found) => lists.push((label, kept(found))),

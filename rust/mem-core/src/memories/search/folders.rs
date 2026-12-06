@@ -7,7 +7,7 @@
 //! to Python. So is every case where Python prints a message about the resolution (a broken `workspace.toml`).
 
 use super::Unsupported;
-use crate::config::{Env, config_dir, data_dir, resolve_store};
+use crate::config::{Env, config_dir, data_dir, expand_user, resolve_store};
 use crate::files::{is_dir, is_file, is_link};
 use crate::platform::executables::program;
 use crate::platform::modes::owned_by_me;
@@ -87,18 +87,6 @@ fn main_worktree(cwd: &Path, timeout: Option<Duration>) -> Option<PathBuf> {
     }
 }
 
-/// `Path(raw).expanduser()` for `~` and `~/rest`.
-fn expanduser(raw: &str, env: &Env) -> Result<PathBuf, Unsupported> {
-    let Some(rest) = raw.strip_prefix('~') else {
-        return Ok(PathBuf::from(raw));
-    };
-    if !(rest.is_empty() || rest.starts_with('/')) {
-        return Err(unsupported("a ~user path"));
-    }
-    let home = env.get("HOME").ok_or_else(|| unsupported("no HOME"))?;
-    Ok(under(home, rest.trim_start_matches('/')))
-}
-
 /// `Path(base) / rest`: `base` itself for an empty `rest`.
 fn under(base: &str, rest: &str) -> PathBuf {
     if rest.is_empty() {
@@ -169,7 +157,10 @@ impl<'a> Folders<'a> {
         timeout: Option<Duration>,
     ) -> Result<Option<PathBuf>, Unsupported> {
         if let Some(named) = self.env.get("MEM_PROJECT") {
-            return Ok(Some(resolve(&absolute(&expanduser(named, self.env)?))));
+            return Ok(Some(resolve(&absolute(
+                &expand_user(named, self.env)
+                    .map_err(|_| unsupported("a ~user or homeless path"))?,
+            ))));
         }
         Ok(main_worktree(cwd, timeout))
     }
@@ -220,7 +211,11 @@ impl<'a> Folders<'a> {
             .or_else(configured);
         if let Some(named) = named {
             if named == "~" || named.starts_with("~/") {
-                let home = self.env.get("HOME").ok_or_else(|| unsupported("no HOME"))?;
+                let home = self
+                    .env
+                    .get("HOME")
+                    .filter(|h| !h.is_empty()) // Python falls back to the password database
+                    .ok_or_else(|| unsupported("no HOME"))?;
                 return Ok(Some(under(home, named.get(2..).unwrap_or_default())));
             }
             return Ok(Some(PathBuf::from(named)));

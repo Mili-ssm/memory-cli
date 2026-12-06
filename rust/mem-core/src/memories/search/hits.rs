@@ -85,13 +85,17 @@ impl Scored<'_> {
     /// Best first: live before cold, more terms in the claim, more terms overall, more observed, newer, handle.
     fn order(&self, other: &Self) -> Ordering {
         let (a, b) = (self.memory, other.memory);
-        let created = |m: &Memory| m.created.clone().unwrap_or_else(|| "0001-01-01".to_owned());
+        let (created_a, created_b) = (a.created.as_deref(), b.created.as_deref());
         self.cold
             .cmp(&other.cold)
             .then_with(|| other.in_claim.cmp(&self.in_claim))
             .then_with(|| other.overall.cmp(&self.overall))
             .then_with(|| cmp_int(&b.observed, &a.observed))
-            .then_with(|| created(b).cmp(&created(a)))
+            .then_with(|| {
+                created_b
+                    .unwrap_or("0001-01-01")
+                    .cmp(created_a.unwrap_or("0001-01-01"))
+            })
             .then_with(|| a.handle.cmp(&b.handle))
     }
 }

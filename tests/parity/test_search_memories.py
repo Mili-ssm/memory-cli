@@ -298,13 +298,36 @@ def has_unsupported(binary, case: Case, monkeypatch, extra_env=None) -> tuple[st
     return found["unsupported"], messages
 
 
-@pytest.mark.parametrize("text", ["parents = [\n", "parents = 3\n", "parents = 'yes'\n", "\x00"])
+@pytest.mark.parametrize(
+    "text",
+    ["parents = [\n", "parents = 3\n", "parents = 'yes'\n", "\x00"],
+    ids=["open", "int", "string", "nul"],
+)
 def test_a_broken_workspace_file_is_left_to_python(mem_binary, tmp_path, monkeypatch, text):
     machine = build_alone(tmp_path)
     (machine.project / ".memory" / "workspace.toml").write_text(text, encoding="utf-8")
     why, messages = has_unsupported(mem_binary, case_of(machine), monkeypatch)
     assert why
     assert messages  # Python names the file in a message, which Rust does not reproduce
+
+
+TOML_1_1_ONLY = [  # TOML 1.1 syntax: Python 3.15's tomllib reads it, 3.12 to 3.14 do not
+    "parents = true\nt = {a = 1,\n b = 2}\n",
+    "parents = true\nt = {a = 1, b = 2,}\n",
+    'parents = true\ne = "\\e"\n',
+    "parents = true\nt = 07:32\n",
+]
+
+
+@pytest.mark.parametrize(
+    "text", TOML_1_1_ONLY, ids=["multiline-inline", "trailing-comma", "escape-e", "short-time"]
+)
+def test_toml_1_1_syntax_is_left_to_python(mem_binary, tmp_path, monkeypatch, text):
+    """Rust parses TOML 1.0 only, so what depends on the Python version (its tomllib) is Python's to answer."""
+    machine = build_alone(tmp_path)
+    (machine.project / ".memory" / "workspace.toml").write_text(text, encoding="utf-8")
+    why, _ = has_unsupported(mem_binary, case_of(machine), monkeypatch)
+    assert why
 
 
 @pytest.mark.parametrize(
@@ -349,3 +372,23 @@ def test_a_folder_over_the_file_cap_is_dropped(mem_binary, tmp_path, monkeypatch
     assert len(found["dropped"]) == len(lines) == 1
     assert [s[0] for s in found["scopes"]] == [s[0] for s in expected["scopes"]]
     assert "parent: home/ws" not in [s[0] for s in found["scopes"]]
+
+
+def test_a_parent_over_the_test_budget_is_dropped(mem_binary, tmp_path, monkeypatch, capsys):
+    machine = build_alone(tmp_path)
+    machine.env.update({"MEM_TEST_CLOCK": "1", "MEM_TEST_PARENT_BUDGET_MS": "0"})
+    case = case_of(machine)
+    found = rust_search(mem_binary, case)
+    expected = python_search(case, monkeypatch)
+    lines = [ln for ln in capsys.readouterr().err.splitlines() if "is not loaded" in ln]
+    assert len(found["dropped"]) == len(lines) >= 1
+    assert all(" 0 ms" in ln for ln in lines)
+    assert found["scopes"] == expected["scopes"]
+    assert not [s for s in found["scopes"] if s[0].startswith("parent")]
+
+
+def test_the_budget_override_needs_the_clock_gate(mem_binary, tmp_path, monkeypatch):
+    machine = build_alone(tmp_path)
+    machine.env["MEM_TEST_PARENT_BUDGET_MS"] = "0"
+    found = compare(mem_binary, monkeypatch, case_of(machine))
+    assert [s for s in found["scopes"] if s[0].startswith("parent")]
