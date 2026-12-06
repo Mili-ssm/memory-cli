@@ -18,6 +18,7 @@ fn registry_of(data: &Path, text: &str) {
 /// A file of one registered project at `project`, with the given `seen` and an entry before and after it.
 fn file_for(project: &Path, seen: &str) -> String {
     let here = crate::usage::resolve(project);
+    let here = here.to_str().expect("utf-8");
     let text = format!(
         "{{\n  \"a\": {{\n    \"path\": \"/x/a\",\n    \"seen\": \"2026-01-01\"\n  }},\n  \"demo\": {{\n    \"path\": {},\n    \"seen\": \"{seen}\",\n    \"link\": \"slug\"\n  }},\n  \"z\": {{\n    \"path\": \"/x/z\",\n    \"seen\": \"2026-01-02\"\n  }}\n}}\n",
         serde_json::to_string(here).expect("json")
