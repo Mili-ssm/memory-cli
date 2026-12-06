@@ -3,8 +3,8 @@
 //! and any other call returns `None` and goes to `mem-py` unchanged.
 //!
 //! Left to Python, by design: `--hook` (the hook's input, log and plugin-root record: Task 11), `MEM_HOST=codex` with no
-//! `mem` launcher on PATH (Python then names the absolute command), a sandboxed or protocol-pinned session, a parse error, an abbreviated option, a `--list` that is not
-//! a plain integer, and whatever `mem-core` returns `Unsupported` for (Python would write the registry or the due-count
+//! `mem` launcher on PATH (Python then names the absolute command), a sandboxed or protocol-pinned session, a parse
+//! error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for (Python would write the registry or the due-count
 //! cache, or print what the port does not reproduce). Every line is gathered before any is written, so a call that
 //! turns out to need Python has printed nothing.
 //!

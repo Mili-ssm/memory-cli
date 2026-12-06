@@ -54,7 +54,9 @@ fn lower_suffix(path: &Path) -> String {
 }
 
 /// `is_executable`: `path` is a file the system can run: an execute bit on Unix, an `.exe`/`.cmd`/`.bat` name on
-/// Windows. Unix tests the mode bits, not `access(X_OK)`: they differ only for a file the user may not reach.
+/// Windows. Unix tests the mode bits (`0o111`), where Python asks `os.access(X_OK)`. The two differ only for a file
+/// whose execute bit belongs to another user or that sits on a `noexec` mount; matching Python there needs libc
+/// `access()` (an `unsafe` call or a new dependency), so the port accepts the gap.
 #[must_use]
 pub fn is_executable(path: &Path) -> bool {
     is_executable_for(WINDOWS, path)
