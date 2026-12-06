@@ -49,6 +49,13 @@ pub fn token_set(text: &str) -> Tokens {
     tokenize(text).into_iter().collect()
 }
 
+/// The tokens that are not stop words: the query terms of `match_memories` (`set(tokens) - STOPWORDS`; unlike
+/// `terms`, an all-digit token stays).
+#[must_use]
+pub fn without_stopwords(tokens: &[String]) -> Tokens {
+    tokens.iter().filter(|t| !is_stopword(t)).cloned().collect()
+}
+
 /// `_terms`: the distinct terms `containment` counts: no all-digit token, no stop word.
 #[must_use]
 pub fn terms(tokens: &Tokens) -> Tokens {

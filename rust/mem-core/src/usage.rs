@@ -91,7 +91,7 @@ fn outside(root: &Path, cwd: &Path) -> bool {
 }
 
 /// `Path.resolve()` of a path that may not exist: the deepest existing ancestor resolved, the rest appended.
-fn resolve(path: &Path) -> std::path::PathBuf {
+pub(crate) fn resolve(path: &Path) -> std::path::PathBuf {
     let mut rest = Vec::new();
     let mut here = path;
     loop {

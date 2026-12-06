@@ -1,0 +1,179 @@
+//! The memory side of `mem search`: which memory lists a search sees from a working folder, and the hits of each for
+//! a query (`memories/visible.py::search_lists`, `memories/matching.py::match_memories`, `commands/read.py`).
+//!
+//! [`load`] reads the lists once per command: this project, its parents nearest first, its children when asked, and
+//! global, without the global memories still unconfirmed (`sightings.quarantined`). [`Loaded::hits`] answers one
+//! query. Other projects by name and every printing concern stay with the command.
+//!
+//! Not ported, so [`load`] returns [`Unsupported`] and the caller hands the command to Python: a project linked
+//! into the store, a broken `workspace.toml`, a `~user` path. The repository mark of a tracked parent record
+//! (`marked_tracked`) only changes how a hit prints, so it is not read here.
+
+mod folders;
+mod hits;
+mod lifetimes;
+
+use crate::config::Env;
+use crate::memories::{Memory, Scope, load_memories, load_memories_within, standing};
+use crate::usage::resolve;
+use folders::{Folders, parent_labels};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub use hits::ScopeHits;
+
+/// `parents.MAX_PARENT_FILES`: a parent or child with more `*.md` files is dropped whole.
+const MAX_PARENT_FILES: usize = 2000;
+/// `parents.PARENT_BUDGET_SECONDS`: shared by all parents.
+const PARENT_BUDGET: Duration = Duration::from_millis(250);
+
+/// A case the port leaves to Python, with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsupported(pub String);
+
+/// What a search is asked from.
+pub struct Request<'a> {
+    /// The working folder; `None` when it cannot be read.
+    pub cwd: Option<&'a Path>,
+    pub env: &'a Env,
+    /// The store named by `--root` when it is a folder.
+    pub store: Option<&'a Path>,
+    /// Also search the projects inside this one.
+    pub children: bool,
+    /// Resolved paths whose records parents and children leave out (a project asked for by name prints once).
+    pub exclude: &'a HashSet<PathBuf>,
+}
+
+/// The memories of one scope, under the label that names it in output.
+#[derive(Debug)]
+pub struct Held {
+    pub label: String,
+    pub memories: Vec<Memory>,
+}
+
+/// What a query is shown: the cap per scope and whether every status counts.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown {
+    pub cap: usize,
+    pub all_memories: bool,
+}
+
+/// The lists a search reads, in the order it prints them.
+#[derive(Debug)]
+pub struct Loaded {
+    pub scopes: Vec<Held>,
+    /// The files that could not be read as memories (the command says `skipped <path>` for each).
+    pub skipped: Vec<PathBuf>,
+    /// The parents and children left out for size or time (one stderr line each).
+    pub dropped: Vec<String>,
+}
+
+fn quarantined(memory: &Memory) -> bool {
+    memory.scope == Scope::Global.name() && standing(memory) == Some("unconfirmed")
+}
+
+/// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
+///
+/// # Errors
+/// [`Unsupported`] for a case Python must answer.
+pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
+    let folders = Folders::new(request.env)?;
+    let root = match request.cwd {
+        Some(cwd) => folders.project_root(cwd, None)?,
+        None => None,
+    };
+    let project = match &root {
+        Some(root) => load_memories(&folders.memory_folder(root)?, Scope::Project),
+        None => Vec::new(),
+    };
+    let global = match folders.memories_root(request.store)? {
+        Some(folder) => load_memories(&folder, Scope::Global),
+        None => Vec::new(),
+    };
+    let kept = |found: Vec<Memory>| -> Vec<Memory> {
+        found
+            .into_iter()
+            .filter(|m| {
+                request.exclude.is_empty()
+                    || !m
+                        .path
+                        .as_deref()
+                        .is_some_and(|p| request.exclude.contains(&resolve(p)))
+            })
+            .collect()
+    };
+    let mut dropped = Vec::new();
+    let mut lists = vec![("project".to_owned(), project)];
+    let parents = match request.cwd {
+        Some(cwd) => folders.parents(cwd)?,
+        None => Vec::new(),
+    };
+    let started = Instant::now();
+    for (folder, label) in parents.iter().zip(parent_labels(&parents)) {
+        let loaded = load_memories_within(
+            &folders.memory_folder(folder)?,
+            Scope::Project,
+            MAX_PARENT_FILES,
+            || started.elapsed() > PARENT_BUDGET,
+        );
+        match loaded {
+            Some(found) => lists.push((label, kept(found))),
+            None => dropped.push(folder.display().to_string()),
+        }
+    }
+    if let (true, Some(root)) = (request.children, &root) {
+        for child in folders.children(root)? {
+            match load_memories_within(&child.folder, Scope::Project, MAX_PARENT_FILES, || false) {
+                Some(found) => lists.push((format!("child: {}", child.name), kept(found))),
+                None => dropped.push(child.name),
+            }
+        }
+    }
+    lists.push(("global".to_owned(), global));
+    let skipped = lists
+        .iter()
+        .flat_map(|(_, found)| found.iter().filter(|m| m.error.is_some()))
+        .filter_map(|m| m.path.clone())
+        .collect();
+    let scopes = lists
+        .into_iter()
+        .map(|(label, found)| Held {
+            label,
+            memories: found.into_iter().filter(|m| !quarantined(m)).collect(),
+        })
+        .collect();
+    Ok(Loaded {
+        scopes,
+        skipped,
+        dropped,
+    })
+}
+
+impl Loaded {
+    /// The hits of each non-empty scope for `query_tokens` on `today` (an ISO date), in scope order.
+    /// `store` is the folder `--root` names, which holds the store's settings.
+    #[must_use]
+    pub fn hits(
+        &self,
+        query_tokens: &[String],
+        today: &str,
+        shown: Shown,
+        (env, store): (&Env, Option<&Path>),
+    ) -> Vec<ScopeHits<'_>> {
+        self.scopes
+            .iter()
+            .filter(|held| !held.memories.is_empty())
+            .map(|held| {
+                let forget_after = lifetimes::forget_after_of(env, store, &held.memories[0]);
+                hits::scope_hits(
+                    &held.label,
+                    &held.memories,
+                    query_tokens,
+                    today,
+                    (shown.cap, shown.all_memories, forget_after),
+                )
+            })
+            .collect()
+    }
+}

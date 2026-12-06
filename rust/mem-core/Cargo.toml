@@ -19,6 +19,7 @@ serde_json = "1"
 unicode-normalization = "0.1.26"
 tempfile = "3"
 caseless = "0.2.2"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
