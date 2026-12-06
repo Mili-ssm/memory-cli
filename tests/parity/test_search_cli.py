@@ -93,6 +93,7 @@ def run(command: list[str], data: Path, args: list[str], cwd: Path, environment:
         [*command, "search", *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=environment | {"MEM_DATA": str(data)},
         cwd=cwd,
         check=False,
@@ -112,6 +113,10 @@ def same_output(commands, machine, tmp_path, args, **where: Any):
     environment |= machine.env | {
         "MEM_TODAY": matching_store.TODAY.isoformat(),
         "MEM_TEST_CLOCK": "1",
+        # A loaded runner must not drop a parent at the product budget (0.25 s) on one side only.
+        "MEM_TEST_PARENT_BUDGET_MS": "60000",
+        # Python on Windows crashes printing non-cp1252 text (U+FB01) to a pipe: a defect outside this port.
+        "PYTHONUTF8": "1",
     }
     environment |= where.get("env") or {}
     results = {
