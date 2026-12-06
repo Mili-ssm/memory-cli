@@ -69,6 +69,15 @@ static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The type of a plain scalar. `Hub` drops the timestamp and bool resolvers (`notes.note.HubLoader`).
 pub(super) fn resolve(text: &str, profile: Profile) -> Kind {
+    // Every pattern above is anchored and needs one of these first characters (or no text at all, for null), so
+    // most words skip the regular expressions.
+    if text
+        .as_bytes()
+        .first()
+        .is_some_and(|b| !b"yYnNtTfFoO0123456789+-.<~=".contains(b))
+    {
+        return Kind::Str;
+    }
     RESOLVERS
         .iter()
         .filter(|r| profile == Profile::Safe || !matches!(r.kind, Kind::Bool | Kind::Timestamp))
