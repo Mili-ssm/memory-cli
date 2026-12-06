@@ -123,6 +123,13 @@ fn config_first_line(windows: bool, env: &Env, name: &str) -> Option<String> {
     (!text.is_empty()).then(|| py::first_line(&text).to_owned())
 }
 
+/// The first line of the config file `name` (`agent-memory/<name>`, as `config_lines(env, name)[0]`), unstripped;
+/// `None` when there is no file, folder or line.
+#[must_use]
+pub fn config_line(env: &Env, name: &str) -> Option<String> {
+    config_first_line(cfg!(windows), env, name)
+}
+
 /// Where the default store lives (`mem init` creates it there), whether or not it exists.
 #[must_use]
 pub fn default_store_path_for(windows: bool, env: &Env) -> Option<PathBuf> {
