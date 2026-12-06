@@ -49,7 +49,7 @@ jobs:
             rust=false
             while IFS= read -r file; do
               case "$file" in
-                tests/*) rust=true ;;
+                tests/* | memory_cli/*) rust=true ;;  # package .md files are templates the engine prints
                 *.md | docs/* | LICENSE* | .gitignore) ;;
                 *) rust=true ;;
               esac
