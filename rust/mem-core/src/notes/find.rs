@@ -28,7 +28,7 @@ pub struct Filters<'a> {
 /// Why the notes could not be listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
-    /// Python prints `mem: cannot find: <message>` and exits 1.
+    /// Python prints `mem: cannot <command>: <message>` and exits 1.
     Message(String),
     /// A case this port does not reproduce: the caller runs the Python engine.
     Unsupported,
