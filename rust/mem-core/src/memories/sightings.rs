@@ -36,27 +36,50 @@ fn normal_session(text: &str) -> bool {
         && rest.chars().count() <= MAX_SESSION_ID
 }
 
-/// Whether `entry` is a case, `<YYYY-MM-DD> session <id> <outcome>` (`sightings.case` is not None).
-#[must_use]
-pub(super) fn is_case(entry: &str) -> bool {
-    let (Some(date), Some(tail)) = (entry.get(..10), entry.get(11..)) else {
-        return false;
-    };
-    if !ascii_date_shape(date) || entry.as_bytes()[10] != b' ' || iso_date(date).is_err() {
-        return false;
-    }
-    OUTCOMES.iter().any(|outcome| {
-        tail.strip_suffix(outcome)
-            .and_then(|head| head.strip_suffix(' '))
-            .is_some_and(normal_session)
-    })
+/// A case of the log: `<YYYY-MM-DD> session <id> <outcome>` (`sightings.Case`).
+pub(super) struct Case<'a> {
+    pub(super) on: String,
+    pub(super) outcome: &'a str,
 }
 
-/// Whether `entry` is a version, `<YYYY-MM-DD> <short form>` (`sightings._version` is not None).
+/// `sightings.case`: the case of a log entry, else `None`.
+fn case(entry: &str) -> Option<Case<'static>> {
+    let (Some(date), Some(tail)) = (entry.get(..10), entry.get(11..)) else {
+        return None;
+    };
+    if !ascii_date_shape(date) || entry.as_bytes()[10] != b' ' {
+        return None;
+    }
+    let on = iso_date(date).ok()?;
+    OUTCOMES
+        .iter()
+        .find(|outcome| {
+            tail.strip_suffix(**outcome)
+                .and_then(|head| head.strip_suffix(' '))
+                .is_some_and(normal_session)
+        })
+        .map(|outcome| Case { on, outcome })
+}
+
+/// Whether `entry` is a case (`sightings.case` is not None).
+#[must_use]
+pub(super) fn is_case(entry: &str) -> bool {
+    case(entry).is_some()
+}
+
+/// `sightings._version`: (date, short form) of a version entry `<YYYY-MM-DD> <short form>`, else `None`.
+fn version(entry: &str) -> Option<(String, &str)> {
+    let (day, text) = entry.split_once(' ').unwrap_or((entry, ""));
+    (day.chars().count() == SHORT_DATE_LEN && valid_short(text))
+        .then(|| iso_date(day).ok())
+        .flatten()
+        .map(|on| (on, text))
+}
+
+/// Whether `entry` is a version (`sightings._version` is not None).
 #[must_use]
 pub(super) fn is_version(entry: &str) -> bool {
-    let (day, text) = entry.split_once(' ').unwrap_or((entry, ""));
-    day.chars().count() == SHORT_DATE_LEN && iso_date(day).is_ok() && valid_short(text)
+    version(entry).is_some()
 }
 
 /// The first ten characters, which order the versions.
@@ -120,7 +143,7 @@ fn edge(source: &str) -> Option<(String, String)> {
 }
 
 /// `sessions`: the distinct sessions of `sources` as normalized keys, in order.
-fn sessions(memory: &Memory) -> Vec<String> {
+pub(super) fn sessions(memory: &Memory) -> Vec<String> {
     let mut seen = HashSet::new();
     memory
         .sources
@@ -133,7 +156,7 @@ fn sessions(memory: &Memory) -> Vec<String> {
 
 /// `projects`: the distinct project keys of the sighting entries, one per session (its first keyed entry), a key
 /// that an edge entry names as the ancestor of another key present left out.
-fn projects(memory: &Memory) -> Vec<String> {
+pub(super) fn projects(memory: &Memory) -> Vec<String> {
     let mut first: Vec<(String, String)> = Vec::new();
     for (session, key) in memory.sources.iter().filter_map(|s| sighting(s)) {
         if let Some(key) = key
@@ -185,6 +208,96 @@ pub fn standing(memory: &Memory) -> Option<&'static str> {
         sessions(memory).len() >= sightings_needed(weight)
     };
     Some(if enough { "established" } else { "unconfirmed" })
+}
+
+/// `quarantined`: a global record not yet established.
+#[must_use]
+pub(super) fn quarantined(memory: &Memory) -> bool {
+    memory.scope == "global" && standing(memory) == Some("unconfirmed")
+}
+
+/// The tally of one version: the cases it was current for.
+struct Tally {
+    since: String,
+    worked: usize,
+    failed: usize,
+}
+
+impl Tally {
+    fn balance(&self) -> isize {
+        self.worked.cast_signed() - self.failed.cast_signed()
+    }
+}
+
+const FAILED_TO_LIST: usize = 2;
+
+/// `version_list`: the versions in file order (the loader sorted them); a lesson written before versions existed
+/// reads as one version dated `released`, or `created`.
+fn version_list(memory: &Memory) -> Vec<String> {
+    let found: Vec<String> = memory
+        .versions
+        .iter()
+        .filter_map(|v| version(v).map(|(on, _)| on))
+        .collect();
+    if !found.is_empty() {
+        return found;
+    }
+    match (
+        &memory.short,
+        memory.released.as_ref().or(memory.created.as_ref()),
+    ) {
+        (Some(short), Some(on)) if !short.is_empty() => vec![on.clone()],
+        _ => Vec::new(),
+    }
+}
+
+/// `tallies`: one per version; a case counts for the last version dated earlier than the case.
+fn tallies(memory: &Memory) -> Vec<Tally> {
+    let mut found: Vec<Tally> = version_list(memory)
+        .into_iter()
+        .map(|since| Tally {
+            since,
+            worked: 0,
+            failed: 0,
+        })
+        .collect();
+    for case in memory.log.iter().filter_map(|e| case(e)) {
+        if case.outcome == "seen" {
+            continue;
+        }
+        if let Some(owner) = found.iter_mut().rev().find(|t| t.since < case.on) {
+            if case.outcome == "failed" {
+                owner.failed += 1;
+            } else {
+                owner.worked += 1;
+            }
+        }
+    }
+    found
+}
+
+/// `got_worse`: the current version failed at least twice since `reviewed`, and failed more than it worked or
+/// stands below the version before it.
+#[must_use]
+pub(super) fn got_worse(memory: &Memory) -> bool {
+    let found = tallies(memory);
+    let Some(current) = found.last() else {
+        return false;
+    };
+    let previous = found.len().checked_sub(2).map(|i| &found[i]);
+    let recent = memory
+        .log
+        .iter()
+        .filter_map(|e| case(e))
+        .filter(|c| {
+            c.outcome == "failed"
+                && memory.reviewed.as_ref().is_none_or(|since| c.on > *since)
+                && c.on > current.since
+        })
+        .count();
+    recent >= FAILED_TO_LIST
+        && (current.failed > current.worked
+            || previous.is_some_and(|p| current.balance() < p.balance()))
 }
 
 #[cfg(test)]
