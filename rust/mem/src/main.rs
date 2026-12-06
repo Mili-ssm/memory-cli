@@ -10,75 +10,38 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
+use std::ffi::OsString;
+
 mod cli;
 mod confirm;
 mod fallback;
 mod find;
 mod hook;
 mod index;
-mod load_records;
-mod match_entries;
+mod parity;
 mod remember;
-mod scan;
 mod search;
-mod search_memories;
-mod search_rank;
-mod session_due;
 mod session_index;
-mod session_notices;
-mod session_rules;
 mod show;
-mod update_records;
-mod yaml_dump;
-mod yaml_load;
 
-/// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entries are the
-/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices`, `__session-rules`, `__scan`, `__update`, `__remember-text`, `__state-dir` and `__hold-write-lock`, `confirm` and `observe` of a handle (`confirm.rs`), `remember` for the project scope (`remember.rs`), `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`), `session-index` (`session_index.rs`) and `hook` for `offload-policy` and `session-index status` (`hook.rs`), which hand back any call they do not print by themselves.
-fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
-    match args.split_first() {
-        Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
-        Some((command, rest)) if command == yaml_dump::COMMAND => Some(yaml_dump::run(rest)),
-        Some((command, rest)) if command == load_records::MEMORIES => {
-            Some(load_records::run_memories(rest))
-        }
-        Some((command, rest)) if command == load_records::NOTES => {
-            Some(load_records::run_notes(rest))
-        }
-        Some((command, rest)) if command == match_entries::PAIRS_BY => {
-            Some(match_entries::run_pairs_by(rest))
-        }
-        Some((command, rest)) if command == match_entries::DUE_COUNTS => {
-            Some(match_entries::run_due_counts(rest))
-        }
-        Some((command, rest)) if command == search_rank::COMMAND => Some(search_rank::run(rest)),
-        Some((command, rest)) if command == search_memories::COMMAND => {
-            Some(search_memories::run(rest))
-        }
-        Some((command, rest)) if command == scan::COMMAND => Some(scan::run(rest)),
-        Some((command, rest)) if command == session_due::COMMAND => Some(session_due::run(rest)),
-        Some((command, rest)) if command == session_rules::COMMAND => {
-            Some(session_rules::run(rest))
-        }
-        Some((command, rest)) if command == session_notices::COMMAND => {
-            Some(session_notices::run(rest))
-        }
-        Some((command, _)) if command == remember::TEXT => Some(remember::run_text()),
-        Some((command, _)) if command == update_records::STATE_DIR => {
-            Some(update_records::run_state_dir())
-        }
-        Some((command, _)) if command == update_records::HOLD => Some(update_records::run_hold()),
-        Some((command, rest)) if command == update_records::COMMAND => {
-            Some(update_records::run(rest))
-        }
-        _ => hook::run(args)
-            .or_else(|| confirm::run(args))
-            .or_else(|| remember::run(args))
-            .or_else(|| show::run(args))
-            .or_else(|| find::run(args))
-            .or_else(|| index::run(args))
-            .or_else(|| search::run(args))
-            .or_else(|| session_index::run(args)),
-    }
+type Command = fn(&[OsString]) -> Option<i32>;
+
+/// The native commands, tried in this order; each module documents what it answers and hands back the rest.
+const COMMANDS: [Command; 8] = [
+    hook::run,
+    confirm::run,
+    remember::run,
+    show::run,
+    find::run,
+    index::run,
+    search::run,
+    session_index::run,
+];
+
+/// Runs a ported command and returns its exit code; `None` when the command is not ported. The hidden test-only
+/// probes (`parity.rs`) take precedence over the native commands.
+fn ported(args: &[OsString]) -> Option<i32> {
+    parity::run(args).or_else(|| COMMANDS.iter().find_map(|command| command(args)))
 }
 
 /// Whether `MEM_IMPL` (its value, when set) forces the Python engine.

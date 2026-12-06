@@ -24,7 +24,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The command word of the entry.
-pub(crate) const COMMAND: &str = "__session-due";
+pub(super) const COMMAND: &str = "__session-due";
 
 const USAGE: &str =
     "usage: mem __session-due [--project FOLDER] [--global DIR] [--no-passes] [--budget N]";
@@ -102,7 +102,7 @@ fn compute(args: &Args, env: &Env) -> Result<serde_json::Value, Unsupported> {
 }
 
 /// Runs `__session-due` with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some(args) = parse(args) else {
         eprintln!("{USAGE}");
         return 2;

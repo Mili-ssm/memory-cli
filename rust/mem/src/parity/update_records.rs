@@ -1,5 +1,5 @@
 //! `mem __update [--scope project|global] FILE < steps.json`: a hidden, test-only entry for the differential test
-//! of the write core (`tests/parity/test_update_records.py`). It applies the steps one by one under the write
+//! of the write core (`tests/parity/test_update_records.py`; `__state-dir` and `__hold-write-lock` serve `test_write_lock_cross.py`). It applies the steps one by one under the write
 //! lock, as a command does (`confirm` writes up to three times): each step may log the file first
 //! (`memories::log_before`, the `.curation-log` beside it) and then `memories::update` it. The stamp of the log
 //! line is `usage::utc_stamp` (`MEM_TEST_CLOCK=1` with `MEM_TEST_NOW`). Prints the canonical JSON of the memory
@@ -15,7 +15,7 @@
 //! (the read-modify-write of `observe`), so the tests can show that no update is lost between processes.
 //! (`["str", "x"]`, `["date", "2026-12-06"]`, `["int", "3"]`, `["list", [...]]`, `["null"]` for a YAML null).
 
-use crate::yaml_dump::decode;
+use super::yaml_dump::decode;
 use mem_core::config::Env;
 use mem_core::memories::{self, Scope, UpdateError};
 use mem_core::platform::write_lock::{self, BUSY_EXIT, LockError, NO_STATE_FOLDER};
@@ -27,7 +27,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 /// The command word that selects this entry.
-pub(crate) const COMMAND: &str = "__update";
+pub(super) const COMMAND: &str = "__update";
 /// The exit of a write Python makes and this port does not (the real command would hand the call over).
 const ONLY_PYTHON: i32 = 3;
 
@@ -105,7 +105,7 @@ fn apply(scope: Scope, file: &PathBuf, steps: &[Step], env: &Env) -> Result<Stri
 }
 
 /// Runs `__update` with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some((scope, file)) = arguments(args) else {
         eprintln!("usage: mem __update [--scope project|global] FILE < steps.json");
         return 2;
@@ -151,12 +151,12 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
 }
 
 /// The command word of the lock folder entry.
-pub(crate) const STATE_DIR: &str = "__state-dir";
+pub(super) const STATE_DIR: &str = "__state-dir";
 /// The command word of the lock holder entry.
-pub(crate) const HOLD: &str = "__hold-write-lock";
+pub(super) const HOLD: &str = "__hold-write-lock";
 
 /// Runs `__state-dir`: the lock folder on a line, or exit 1 without one.
-pub(crate) fn run_state_dir() -> i32 {
+pub(super) fn run_state_dir(_args: &[OsString]) -> i32 {
     match mem_core::config::state_dir(&Env::from_process()) {
         Some(folder) => {
             println!("{}", folder.display());
@@ -167,7 +167,7 @@ pub(crate) fn run_state_dir() -> i32 {
 }
 
 /// Runs `__hold-write-lock`: holds the lock until a line arrives on standard input.
-pub(crate) fn run_hold() -> i32 {
+pub(super) fn run_hold(_args: &[OsString]) -> i32 {
     let held = write_lock::held_in_state(&Env::from_process(), None, || {
         println!("held");
         let mut release = String::new();

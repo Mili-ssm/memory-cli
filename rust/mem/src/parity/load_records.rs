@@ -8,9 +8,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The command word that selects the memories entry.
-pub(crate) const MEMORIES: &str = "__load-memories";
+pub(super) const MEMORIES: &str = "__load-memories";
 /// The command word that selects the notes entry.
-pub(crate) const NOTES: &str = "__load-notes";
+pub(super) const NOTES: &str = "__load-notes";
 
 /// The scope and folders of `__load-memories`; the scope defaults to `global`.
 fn memory_args(args: &[OsString]) -> Option<(Scope, Vec<PathBuf>)> {
@@ -29,7 +29,7 @@ fn memory_args(args: &[OsString]) -> Option<(Scope, Vec<PathBuf>)> {
 }
 
 /// Runs `__load-memories` with the arguments after the command word and returns the exit code.
-pub(crate) fn run_memories(args: &[OsString]) -> i32 {
+pub(super) fn run_memories(args: &[OsString]) -> i32 {
     let Some((scope, folders)) = memory_args(args) else {
         eprintln!("usage: mem __load-memories [--scope project|global] DIR...");
         return 2;
@@ -43,7 +43,7 @@ pub(crate) fn run_memories(args: &[OsString]) -> i32 {
 }
 
 /// Runs `__load-notes` with the arguments after the command word and returns the exit code.
-pub(crate) fn run_notes(args: &[OsString]) -> i32 {
+pub(super) fn run_notes(args: &[OsString]) -> i32 {
     let [root] = args else {
         eprintln!("usage: mem __load-notes ROOT");
         return 2;
