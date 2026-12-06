@@ -667,7 +667,8 @@ def test_a_project_linked_to_a_store_folder(lone_commands, tmp_path):
 
 def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
     machine = build(tmp_path / "machine")
-    project = machine.home / 'ünï-日本 "q"' / "pröjeçt"
+    # `"` exercises the registry's JSON escapes; Windows forbids it in a file name, where `\` in the path does that.
+    project = machine.home / ('ünï-日本 "q"' if os.name != "nt" else "ünï-日本 'q'") / "pröjeçt"
     folder = project / ".memory"
     matching_store.build(folder, extra=4)
     other = machine.home / "elsewhere" / project.name
