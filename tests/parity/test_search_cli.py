@@ -4,7 +4,9 @@ Each case runs the Rust binary (with `mem-py` beside it, for what it hands over)
 deterministic machine (`memory_search_store`, plus the notes of `search_store` in its store), with a data folder of
 its own, and compares exit code, stdout, stderr and the usage-log line it appended (the time left out). The matrix
 crosses queries with the flags the binary answers by itself; one case per flag or condition it leaves to Python
-shows the binary's output is Python's. Skipped when the Rust binary or the `mem-py` launcher is missing.
+shows the binary's output is Python's. A second, clean machine (no broken memory file, which makes the binary defer)
+runs the matrix against a binary with no `mem-py` beside it, so a deferral there fails. Skipped when the Rust binary
+or the `mem-py` launcher is missing.
 """
 
 from __future__ import annotations
@@ -157,29 +159,39 @@ def test_native_search_prints_what_python_prints(query, flags, commands, machine
 @pytest.mark.parametrize("flags", NATIVE_FLAGS, ids=[" ".join(f) or "plain" for f in NATIVE_FLAGS])
 @pytest.mark.parametrize("query", QUERIES)
 def test_memories_search_runs_natively(query, flags, lone_commands, clean_machine, tmp_path):
-    code, _, err, entries = same_output(lone_commands, clean_machine, tmp_path, [query, *flags])
+    code, _, _, entries = same_output(lone_commands, clean_machine, tmp_path, [query, *flags])
     assert code == 0
-    assert "mem-py" not in err
     assert len(entries) == 1 + flags.count("--also")
 
 
-@pytest.mark.parametrize("scope", ["memories", "all"])
-def test_a_skipped_memory_file_is_left_to_python(scope, commands, machine, lone_commands, tmp_path):
-    """The one thing the clean machine cannot show: Python words the skipped-file lines, so the binary defers."""
-    args = ["lifetime probe", "--scope", scope, "--all-memories"]
-    same_output(commands, machine, tmp_path, args)
+def test_a_skipped_memory_file_is_left_to_python(
+    commands, machine, clean_machine, lone_commands, tmp_path
+):
+    """The one thing the clean machine cannot show: Python words the skipped-file lines, so the binary defers; the
+    same call on the clean machine runs natively, so the skipped file, not the arguments, is the cause."""
     environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-    environment |= machine.env | {
+    environment |= {
         "MEM_TODAY": matching_store.TODAY.isoformat(),
         "MEM_TEST_CLOCK": "1",
         "MEM_TEST_PARENT_BUDGET_MS": "60000",
         "PYTHONUTF8": "1",
     }
-    code, _, err, _ = run(
-        lone_commands["rust"], tmp_path / "lone", args, machine.project, environment
-    )
-    assert code != 0
-    assert "mem-py" in err
+    lone = lone_commands["rust"]
+    for scope in ("memories", "all"):
+        args = ["lifetime probe", "--scope", scope, "--all-memories"]
+        same_output(commands, machine, tmp_path / scope, args)
+        broken = run(
+            lone, tmp_path / scope / "lone", args, machine.project, environment | machine.env
+        )
+        assert (broken[0] != 0, "mem-py" in broken[2]) == (True, True)
+        clean = run(
+            lone,
+            tmp_path / scope / "clean",
+            args,
+            clean_machine.project,
+            environment | clean_machine.env,
+        )
+        assert (clean[0], "mem-py" in clean[2]) == (0, False)
 
 
 def test_the_matrix_prints_something(commands, machine, tmp_path):
