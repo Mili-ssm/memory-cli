@@ -372,7 +372,7 @@
  "help session-index": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem session-index [-h] [--hook] [--list N]\n\noptions:\n  -h, --help  show this help message and exit\n  --hook      read the hook's JSON from standard input (its cwd locates the\n              project) and log the call\n  --list N    also list up to N of the project's newest memories\n"
+  "stdout": "print the text that opens a session: usage rules and counts\n\nUsage: mem session-index [OPTIONS]\n\nOptions:\n      --hook      read the hook's JSON from standard input (its cwd locates the project) and log the call\n      --list <N>  also list up to N of the project's newest memories\n  -h, --help      Print help\n"
  },
  "help settle": {
   "code": 0,

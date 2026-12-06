@@ -119,7 +119,7 @@ def registry_bytes(data: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
-def side(
+def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     command: list[str],
     machine: Machine,
     where: Path,
@@ -144,7 +144,9 @@ def side(
     return done.returncode, done.stdout, done.stderr, before, registry_bytes(data)
 
 
-def compare(commands, machine: Machine, tmp_path: Path, args: list[str] | None = None, **where: Any) -> Result:
+def compare(
+    commands, machine: Machine, tmp_path: Path, args: list[str] | None = None, **where: Any
+) -> Result:
     results = {
         name: side(command, machine, tmp_path / name, args or [], **where)
         for name, command in commands.items()
@@ -335,6 +337,7 @@ ROW_OVERHEAD = len("  m:r00 [lesson, 2026-12-04] ")
 def sizes_for(target: int, tmp_path: Path) -> list[int]:
     """Claim sizes whose rows bring the counted text to `target` characters, the lines before them measured in Python."""
     rows = 12
+    room = 0
     for attempt in range(4):
         probe = build(tmp_path / f"probe{attempt}", only_rows_of([40] * rows))
         text = side([str(LAUNCHER)], probe, tmp_path / f"probe-run{attempt}", ["--list", "0"])[1]
@@ -345,7 +348,7 @@ def sizes_for(target: int, tmp_path: Path) -> list[int]:
         rows = needed
     total = room - rows * (1 + ROW_OVERHEAD)
     sizes = [total // rows + (1 if n < total % rows else 0) for n in range(rows)]
-    assert 1 <= min(sizes) and max(sizes) <= 100, (rows, sizes)
+    assert min(sizes) >= 1 and max(sizes) <= 100, (rows, sizes)
     return sizes
 
 
@@ -359,7 +362,9 @@ def test_the_text_is_cut_at_exactly_fifteen_hundred_characters(target, lone_comm
         assert len(text) == target
         assert "… and " not in text
     else:
-        assert "… and 1 more" in text  # the last row went: one row fewer, and the line that counts it
+        assert (
+            "… and 1 more" in text
+        )  # the last row went: one row fewer, and the line that counts it
 
 
 def global_lessons(machine: Machine) -> None:
@@ -387,9 +392,7 @@ def test_rules_and_their_layouts(name, layout, lone_commands, tmp_path):
     def digest(data: Path) -> None:
         rules_store.write_digest(data, machine.store / "memories", "fresh")
 
-    out = native(
-        lone_commands, machine, tmp_path / "run", ["--list", "3"], env=env, mutate=digest
-    )
+    out = native(lone_commands, machine, tmp_path / "run", ["--list", "3"], env=env, mutate=digest)
     assert "memory: lessons learned in earlier sessions" in out
     if name == "lessons":
         assert "Triage: 1 general lesson awaits triage (mem curate --global)." in out
@@ -487,7 +490,9 @@ def test_a_project_named_in_the_environment(lone_commands, shared, tmp_path):
     plain = shared.home / "plain"
     plain.mkdir(exist_ok=True)
     kid = shared.children / "kid-a"
-    out = native(lone_commands, shared, tmp_path, ["--list", "5"], cwd=plain, env={"MEM_PROJECT": str(kid)})
+    out = native(
+        lone_commands, shared, tmp_path, ["--list", "5"], cwd=plain, env={"MEM_PROJECT": str(kid)}
+    )
     assert "This project: " in out
 
 
@@ -506,7 +511,9 @@ def project_name(registry: dict[str, Any], machine: Machine) -> str:
     return next(name for name, entry in registry.items() if entry["path"] == here)
 
 
-def rewrite(change: Callable[[dict[str, Any], str], dict[str, Any] | str | bytes], machine: Machine):
+def rewrite(
+    change: Callable[[dict[str, Any], str], dict[str, Any] | str | bytes], machine: Machine
+):
     """A mutation of the registry that Python warmed: `change(registry, name of the project)` gives the new content."""
 
     def apply(data: Path) -> None:
@@ -519,7 +526,9 @@ def rewrite(change: Callable[[dict[str, Any], str], dict[str, Any] | str | bytes
             path.write_text(content, encoding="utf-8")
         else:
             path.write_text(
-                json.dumps(content, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+                json.dumps(content, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+                newline="\n",
             )
 
     return apply
@@ -527,6 +536,7 @@ def rewrite(change: Callable[[dict[str, Any], str], dict[str, Any] | str | bytes
 
 def test_the_registry_python_leaves_as_it_is_is_not_written(lone_commands, shared, tmp_path):
     results = compare(lone_commands, shared, tmp_path, ["--list", "2"])
+    assert results[4] is not None
     registry = json.loads(results[4])
     assert registry[project_name(registry, shared)]["seen"] == TODAY.isoformat()
     assert results[3] == results[4]
@@ -552,6 +562,7 @@ def test_an_older_seen_date_is_refreshed_by_python(commands, lone_commands, shar
     _, _, _, before, after = handed_over(
         commands, lone_commands, shared, tmp_path, mutate=rewrite(older, shared)
     )
+    assert before is not None
     assert b"2026-12-01" in before
     assert after != before
 
@@ -654,7 +665,7 @@ def test_a_project_linked_to_a_store_folder(lone_commands, tmp_path):
 
 def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
     machine = build(tmp_path / "machine")
-    project = machine.home / "ünï-日本 \"q\"" / "pröjeçt"
+    project = machine.home / 'ünï-日本 "q"' / "pröjeçt"
     folder = project / ".memory"
     matching_store.build(folder, extra=4)
     other = machine.home / "elsewhere" / project.name
@@ -663,7 +674,12 @@ def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
     registry[project.name] = {"path": str(other.resolve()), "seen": "2026-12-01", "link": None}
     (data_of(machine) / "projects.json").write_text(json.dumps(registry), encoding="utf-8")
     out = native(
-        lone_commands, machine, tmp_path / "run", ["--list", "3"], cwd=project, env={"MEM_PROJECT": str(project)}
+        lone_commands,
+        machine,
+        tmp_path / "run",
+        ["--list", "3"],
+        cwd=project,
+        env={"MEM_PROJECT": str(project)},
     )
     assert "This project: " in out
     written = json.loads((tmp_path / "run" / "rust" / "projects.json").read_text(encoding="utf-8"))
@@ -690,7 +706,9 @@ DEFERRED = {
 
 
 @pytest.mark.parametrize("name", DEFERRED)
-def test_a_call_the_binary_does_not_answer_goes_to_python(name, commands, lone_commands, shared, tmp_path):
+def test_a_call_the_binary_does_not_answer_goes_to_python(
+    name, commands, lone_commands, shared, tmp_path
+):
     code, out, err, _, _ = handed_over(
         commands,
         lone_commands,
@@ -700,7 +718,7 @@ def test_a_call_the_binary_does_not_answer_goes_to_python(name, commands, lone_c
         **({"warm": False} if name == "hook" else {}),
     )
     assert (code, bool(out)) in {(0, True), (2, False)} or name == "hook"
-    assert code != 0 or err == ""
+    assert code != 0 or not err
 
 
 @pytest.mark.parametrize(
@@ -746,4 +764,4 @@ def test_help_is_clap_s(lone_commands, tmp_path):
         assert done.stdout.startswith("print the text that opens a session")
         assert "--hook" in done.stdout
         assert "--list <N>" in done.stdout
-        assert done.stderr == ""
+        assert not done.stderr
