@@ -68,7 +68,7 @@ CLAUDE_ENV = (
 def machines(tmp_path_factory) -> dict[str, Machine]:
     root = tmp_path_factory.mktemp("search")
     corpus.build(root / "corpus")
-    return {
+    built = {
         "plain": memory_search_store.build(root / "plain", user_settings=False),
         "user": memory_search_store.build(root / "user", user_settings=True),
         "corpus": memory_search_store.build(
@@ -77,6 +77,15 @@ def machines(tmp_path_factory) -> dict[str, Machine]:
             global_folder=root / "corpus" / "memories",
         ),
     }
+    for machine in built.values():
+        with_test_budget(machine)
+    return built
+
+
+def with_test_budget(machine: Machine) -> Machine:
+    """A loaded runner must not drop a parent at the product budget (0.25 s) on one side only."""
+    machine.env.update({"MEM_TEST_CLOCK": "1", "MEM_TEST_PARENT_BUDGET_MS": "60000"})
+    return machine
 
 
 def corpus_queries(folder: Path) -> list[str]:
@@ -278,7 +287,7 @@ def test_a_project_asked_by_name_is_left_out_of_the_parents_and_children(
 
 
 def build_alone(tmp_path: Path) -> Machine:
-    return memory_search_store.build(tmp_path, user_settings=False)
+    return with_test_budget(memory_search_store.build(tmp_path, user_settings=False))
 
 
 def case_of(machine: Machine) -> Case:
@@ -394,6 +403,7 @@ def test_a_parent_over_the_test_budget_is_dropped(mem_binary, tmp_path, monkeypa
 
 def test_the_budget_override_needs_the_clock_gate(mem_binary, tmp_path, monkeypatch):
     machine = build_alone(tmp_path)
+    del machine.env["MEM_TEST_CLOCK"]
     machine.env["MEM_TEST_PARENT_BUDGET_MS"] = "0"
     found = compare(mem_binary, monkeypatch, case_of(machine))
     assert [s for s in found["scopes"] if s[0].startswith("parent")]

@@ -112,6 +112,10 @@ def machine(
 
 @pytest.fixture
 def utc(monkeypatch) -> Iterator[None]:
+    """Pin the local zone to UTC where `time.tzset` exists; on Windows both sides read the system zone."""
+    if not hasattr(time, "tzset"):
+        yield
+        return
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
     yield
