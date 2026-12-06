@@ -100,12 +100,9 @@ fn dumps(entry: &[(&str, Json)]) -> String {
     out
 }
 
+/// `_is_outside`: both sides through `Path.resolve()`, which accepts a missing path.
 fn outside(root: &Path, cwd: &Path) -> bool {
-    match (cwd.canonicalize(), root.canonicalize()) {
-        (Ok(here), Ok(root)) => !here.starts_with(root),
-        // Python resolves a missing root too; a missing one is never an ancestor of the working folder.
-        _ => true,
-    }
+    !resolve(cwd).starts_with(resolve(root))
 }
 
 /// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
@@ -231,9 +228,19 @@ fn rounded_timestamp(seconds: f64) -> Option<jiff::Timestamp> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Json, dumps, utc_stamp};
+    use super::{Json, dumps, outside, utc_stamp};
     use crate::config::Env;
     use std::path::Path;
+
+    #[test]
+    fn a_missing_root_or_folder_still_compares_by_its_resolved_path() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path().join("missing-store");
+        // Python's non-strict `resolve()`: a missing root is still an ancestor of a folder below it.
+        assert!(!outside(&root, &root.join("a/../b")));
+        assert!(outside(&root, &dir.path().join("elsewhere")));
+        assert!(outside(&root, &root.join("..")));
+    }
 
     #[test]
     fn verbatim_paths_lose_their_prefix_like_python_resolve() {
