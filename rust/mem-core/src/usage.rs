@@ -90,12 +90,28 @@ fn outside(root: &Path, cwd: &Path) -> bool {
     }
 }
 
+/// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
+/// `Path.resolve()` gives `C:\x` and `\\server\share`: drop the prefix so paths compare equal as text. Unchanged on Unix.
+fn without_verbatim(path: std::path::PathBuf) -> std::path::PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{unc}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 /// `Path.resolve()` of a path that may not exist: the deepest existing ancestor resolved, the rest appended.
 pub(crate) fn resolve(path: &Path) -> std::path::PathBuf {
     let mut rest = Vec::new();
     let mut here = path;
     loop {
         if let Ok(done) = here.canonicalize() {
+            let done = without_verbatim(done);
             return rest.iter().rev().fold(done, |acc, part| acc.join(part));
         }
         match (here.parent(), here.file_name()) {
@@ -156,6 +172,21 @@ pub fn utc_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::{Json, dumps};
+
+    #[test]
+    fn verbatim_paths_lose_their_prefix_like_python_resolve() {
+        for (raw, want) in [
+            (r"\\?\C:\Users\x", r"C:\Users\x"),
+            (r"\\?\UNC\server\share\x", r"\\server\share\x"),
+            (r"\\?\Volume{1}\x", r"\\?\Volume{1}\x"),
+            ("/home/x", "/home/x"),
+        ] {
+            assert_eq!(
+                super::without_verbatim(raw.into()),
+                std::path::PathBuf::from(want)
+            );
+        }
+    }
 
     #[test]
     fn dumps_matches_json_dumps_with_ascii_escapes() {
