@@ -19,6 +19,7 @@ use crate::memories::{
 };
 use crate::platform::executables;
 use crate::py::is_space;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,8 +30,9 @@ const INDEX_LIMIT: usize = 1500;
 const CLAIM_LIMIT: usize = 100;
 /// `_is_superseded_file` reads this many characters of a note.
 const HEAD_CHARS: usize = 16384;
-/// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded.
-const CHUNK_BYTES: u64 = 16 * 1024;
+/// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded: one more character than
+/// the head, so that a note of plain text is decoded once.
+const CHUNK_BYTES: u64 = HEAD_CHARS as u64 + 1;
 /// The first stand-in character of an undecodable file name byte.
 const STAND_IN_FIRST: u32 = 0x10_ff80;
 
@@ -59,6 +61,23 @@ fn unsupported(reason: &str) -> Unsupported {
     Unsupported(reason.to_owned())
 }
 
+/// `bytes` as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
+fn decode(bytes: &[u8]) -> Cow<'_, str> {
+    let text = String::from_utf8_lossy(bytes);
+    if !text.contains('\r') {
+        return text;
+    }
+    Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// The first `count` characters of `text`.
+fn first_chars(text: &str, count: usize) -> &str {
+    match text.char_indices().nth(count) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
+}
+
 /// `frontmatter.split(head)` has `superseded_by:` at the start of a line, for the first characters of a note read as
 /// Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
 fn is_superseded(path: &Path) -> bool {
@@ -75,13 +94,12 @@ fn is_superseded(path: &Path) -> bool {
         {
             return false;
         }
-        let eof = bytes.len() == before;
-        let text = String::from_utf8_lossy(&bytes)
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
+        // `read_to_end` on a `take` stops only at the limit or at the end of the file
+        let eof = ((bytes.len() - before) as u64) < CHUNK_BYTES;
+        let text = decode(&bytes);
         // the last character may still change with the next bytes (a split sequence, a `\r` before `\n`)
         if eof || text.chars().count() > HEAD_CHARS {
-            break text.chars().take(HEAD_CHARS).collect();
+            break first_chars(&text, HEAD_CHARS).to_owned();
         }
     };
     frontmatter::split(&head).is_some_and(|parts| {
@@ -263,24 +281,32 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         register::refresh(env, project, day)?;
     }
     let global_folder = memories_root.filter(|m| is_dir(m));
-    let global = Loaded {
-        memories: global_folder
+    // the global folder loads while this thread loads the project's and asks git which are tracked
+    let (global_memories, project_memories) = std::thread::scope(|scope| {
+        let global_load = global_folder
             .as_deref()
-            .map(|f| load_memories(f, Scope::Global))
-            .unwrap_or_default(),
+            .map(|f| scope.spawn(|| load_memories(f, Scope::Global)));
+        let mut memories = folder
+            .as_deref()
+            .map(|f| load_memories(f, Scope::Project))
+            .unwrap_or_default();
+        if let (Some(project), Some(folder)) = (&project, &folder) {
+            // a linked project's folder is the store's: git does not track it as the project's own
+            let marks = marks_at_start(project, *folder == project.join(PROJECT_DIR));
+            for memory in memories.iter_mut().filter(|m| marks.marks(&m.handle)) {
+                memory.mark_repository();
+            }
+        }
+        let global = global_load.map_or_else(Vec::new, |load| {
+            load.join().unwrap_or_else(|p| std::panic::resume_unwind(p))
+        });
+        (global, memories)
+    });
+    let global = Loaded {
+        memories: global_memories,
         folder: global_folder,
     };
-    let mut memories = folder
-        .as_deref()
-        .map(|f| load_memories(f, Scope::Project))
-        .unwrap_or_default();
-    if let (Some(project), Some(folder)) = (&project, &folder) {
-        // a linked project's folder is the store's: git does not track it as the project's own
-        let marks = marks_at_start(project, *folder == project.join(PROJECT_DIR));
-        for memory in memories.iter_mut().filter(|m| marks.marks(&m.handle)) {
-            memory.mark_repository();
-        }
-    }
+    let memories = project_memories;
     Ok(Places {
         store_dir,
         project: Loaded { folder, memories },
@@ -330,6 +356,24 @@ fn triage_line(global: &[Memory], day: &str) -> Option<String> {
 /// # Errors
 /// [`Unsupported`] for a case Python must answer: it would write, or print what this port does not reproduce.
 pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
+    // the notes are counted while the memories load: the walk and the reads touch other files
+    std::thread::scope(|scope| {
+        let notes = request
+            .store
+            .filter(|s| is_dir(s))
+            .map(|store| scope.spawn(|| count_notes(store)));
+        text_of(request, || {
+            notes.map_or(0, |count| {
+                count
+                    .join()
+                    .unwrap_or_else(|p| std::panic::resume_unwind(p))
+            })
+        })
+    })
+}
+
+/// `session_index` with the count of the store's notes (asked for only when the store is a folder) given as a call.
+fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String, Unsupported> {
     let env = request.env;
     let codex = env.get_exact("MEM_HOST") == Some("codex");
     // Python then appends how to run `mem` by its absolute path (`shell_mem`: the interpreter and plugin root)
@@ -354,8 +398,8 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
     mine.sort_by(|a, b| newest_first(a, b));
 
     let mut counts = vec![HEAD.to_owned()];
-    if let Some(store) = &store_dir {
-        counts.push(format!("Store: {} notes.", count_notes(store)));
+    if store_dir.is_some() {
+        counts.push(format!("Store: {} notes.", notes()));
     }
     if global.folder.is_some() {
         let live = global.memories.iter().filter(|m| readable(m, &day)).count();

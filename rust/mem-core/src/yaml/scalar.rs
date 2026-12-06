@@ -67,8 +67,25 @@ static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a literal pattern")
 });
 
+/// First bytes a typed scalar can start with. Every `RESOLVERS` pattern must be reachable from this set: a new
+/// or changed resolver that can start with another byte needs it added here (a test checks the known samples).
+const FIRST_BYTES: &[u8] = b"yYnNtTfFoO0123456789+-.<~=";
+
 /// The type of a plain scalar. `Hub` drops the timestamp and bool resolvers (`notes.note.HubLoader`).
 pub(super) fn resolve(text: &str, profile: Profile) -> Kind {
+    // Every pattern above is anchored and needs one of these first characters (or no text at all, for null), so
+    // most words skip the regular expressions.
+    if text
+        .as_bytes()
+        .first()
+        .is_some_and(|b| !FIRST_BYTES.contains(b))
+    {
+        return Kind::Str;
+    }
+    resolve_by_patterns(text, profile)
+}
+
+fn resolve_by_patterns(text: &str, profile: Profile) -> Kind {
     RESOLVERS
         .iter()
         .filter(|r| profile == Profile::Safe || !matches!(r.kind, Kind::Bool | Kind::Timestamp))
@@ -301,11 +318,71 @@ fn timestamp_value(text: &str) -> Result<Value, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, construct, resolve};
+    use super::{FIRST_BYTES, Kind, RESOLVERS, construct, resolve, resolve_by_patterns};
     use crate::yaml::{Profile, Value};
 
     fn kind(text: &str) -> Kind {
         resolve(text, Profile::Safe)
+    }
+
+    #[test]
+    fn the_first_byte_set_covers_every_resolver() {
+        let samples = [
+            "+1",
+            "-0x1F",
+            "0o17",
+            "0b101",
+            "1_000",
+            "1:30:00",
+            ".5",
+            "-.inf",
+            ".NaN",
+            "y",
+            "N",
+            "yes",
+            "On",
+            "OFF",
+            "true",
+            "False",
+            "~",
+            "null",
+            "Null",
+            "2026-12-06",
+            "2026-12-06T10:00:00Z",
+            "<<",
+            "=",
+            "0",
+            "010",
+            "1.5",
+            "-1.5e+3",
+            "+.INF",
+            "NO",
+            "tRUE",
+            "",
+        ];
+        for text in samples {
+            if let Some(byte) = text.as_bytes().first() {
+                assert!(
+                    FIRST_BYTES.contains(byte),
+                    "{text:?} starts outside the set"
+                );
+            }
+            for profile in [Profile::Safe, Profile::Hub] {
+                assert_eq!(
+                    resolve(text, profile),
+                    resolve_by_patterns(text, profile),
+                    "{text:?}"
+                );
+            }
+        }
+        // Each resolver is exercised by at least one sample, so none escapes the check above.
+        for resolver in RESOLVERS.iter() {
+            assert!(
+                samples.iter().any(|t| resolver.pattern.is_match(t)),
+                "no sample matches {:?}",
+                resolver.kind
+            );
+        }
     }
 
     #[test]
