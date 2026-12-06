@@ -41,7 +41,12 @@ fn run(cwd: &Path, args: &[&str], timeout: Option<Duration>, c_locale: bool) -> 
     });
     let deadline = timeout.map(|t| Instant::now() + t);
     let status = loop {
-        match child.try_wait().ok()? {
+        let Ok(state) = child.try_wait() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        };
+        match state {
             Some(status) => break status,
             None if deadline.is_some_and(|d| Instant::now() >= d) => {
                 let _ = child.kill();
