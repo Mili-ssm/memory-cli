@@ -109,19 +109,24 @@ def copies(source: Path, tmp_path: Path) -> tuple[Path, Path]:
 
 
 def compare(mem_binary, source: Path, steps: list[Step], tmp_path: Path) -> str:
-    """"" when the two agree and "deferred" when only Python writes it; the first difference raises."""
+    """ "" when the two agree and "deferred" when only Python writes it; the first difference raises."""
     py_file, rs_file = copies(source, tmp_path)
     state = tmp_path / "state"
     expected = run_python(py_file, steps)
     done = run_rust(mem_binary, rs_file, steps, state)
     if isinstance(expected, Exception):
         assert done.returncode == 1, (source.name, expected, done.stderr.decode())
-        assert rs_file.read_bytes() == source.read_bytes() or py_file.read_bytes() != source.read_bytes()
+        assert (
+            rs_file.read_bytes() == source.read_bytes()
+            or py_file.read_bytes() != source.read_bytes()
+        )
         return ""
     if done.returncode == ONLY_PYTHON:
         return "deferred"
     assert done.returncode == 0, (source.name, done.stderr.decode())
-    assert written(rs_file) == written(py_file), f"{source.name}\n{rs_file.read_text()}\n{py_file.read_text()}"
+    assert written(rs_file) == written(py_file), (
+        f"{source.name}\n{rs_file.read_text()}\n{py_file.read_text()}"
+    )
     rust_memory = json.loads(done.stdout)[0]
     rust_memory["error"] = rust_memory["error"] and rust_memory["error"].split(":")[0]
     python_memory = {**expected, "error": expected["error"] and expected["error"].split(":")[0]}
@@ -185,7 +190,9 @@ def shapes(memory) -> dict[str, list[Step]]:
     }
 
 
-def test_every_corpus_record_takes_the_update_sequences_alike(mem_binary, memories, tmp_path, capsys):
+def test_every_corpus_record_takes_the_update_sequences_alike(
+    mem_binary, memories, tmp_path, capsys
+):
     outcome: dict[str, int] = {"bytes": 0, "types": 0, "deferred": 0, "": 0}
     applied: dict[str, int] = {}
     for index, source in enumerate(memories):
@@ -203,7 +210,11 @@ def test_every_corpus_record_takes_the_update_sequences_alike(mem_binary, memori
             f"\nupdate parity: {compared} writes compared, record bytes equal {outcome['bytes']}/{compared}, "
             f"deferred {outcome['deferred']}, refused by both {outcome['']}"
         )
-    assert applied["edge-crlf.md"] and applied["edge-bom.md"] and applied["edge-no-trailing-newline.md"]
+    assert (
+        applied["edge-crlf.md"]
+        and applied["edge-bom.md"]
+        and applied["edge-no-trailing-newline.md"]
+    )
     assert compared > 8 * len(memories) // 2
     assert outcome["deferred"] == 0
 

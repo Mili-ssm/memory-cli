@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Rust port, step 3: `mem find` runs natively in the binary (all filters, `--topic`, `--handles`, every `--detail`, paging); calls it does not print by itself (parse errors, a missing store, a note with a YAML syntax error other than a duplicate key, an odd `topics.yaml`) still run through Python. `mem find --help` now uses the Rust parser's help layout.
 - Rust port, step 2: `mem show` of notes (paths, handles and prefixes, with `--section`, `--outline` and `--ranges`) runs natively in the binary, about 60 times faster to start (2 ms against 120 ms). Calls it does not print by itself (memory, synthesis and project handles, `--project`, a missing store) still run through Python. `mem show --help` now uses the Rust parser's help layout and its usage errors read `error: ...` with a `Usage:` line.
 - `MEM_IMPL=python` makes the `mem` binary run the Python engine for every command. Nothing is ported yet, so it changes nothing today; it will force the fallback once commands are ported.
+- `MEM_TEST_NOW=<epoch seconds>` with `MEM_TEST_CLOCK=1` also sets the `t` of the curation log and usage log lines, in Python and in the binary; for tests only, nothing changes without both. The binary has the write core (record update, frontmatter join, curation log, write lock) behind hidden test entries; no command uses it yet.
 - `MEM_TODAY=YYYY-MM-DD` with `MEM_TEST_CLOCK=1` sets the day the engine reads as today; for tests only, nothing changes without both.
 
 ## [0.9.1] - 2026-12-05

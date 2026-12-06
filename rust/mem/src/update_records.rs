@@ -5,8 +5,14 @@
 //! line is `usage::utc_stamp` (`MEM_TEST_CLOCK=1` with `MEM_TEST_NOW`). Prints the canonical JSON of the memory
 //! read back after the last step; exit 1 when Python refuses the update too, 3 when only Python can write it. Not in `--help`, not a supported command.
 //!
+//! `mem __state-dir` prints the folder the write lock lives in (nothing, exit 1, when there is none) and
+//! `mem __hold-write-lock` takes the lock, prints `held` and releases it when a line arrives on standard input:
+//! the cross-implementation lock tests (`tests/parity/test_write_lock_cross.py`) start from them.
+//!
 //! Standard input is `[{"today": "YYYY-MM-DD", "log": "<action>" | null, "changes": [[key, value], ...]}, ...]`:
 //! a value is JSON `null` to remove the key, else the canonical node of `mem __yaml-dump`
+//! A step may carry `"bump": "observed"`: the integer field is raised by one from the memory as the lock holds it
+//! (the read-modify-write of `observe`), so the tests can show that no update is lost between processes.
 //! (`["str", "x"]`, `["date", "2026-12-06"]`, `["int", "3"]`, `["list", [...]]`, `["null"]` for a YAML null).
 
 use crate::yaml_dump::decode;
@@ -28,6 +34,7 @@ const ONLY_PYTHON: i32 = 3;
 struct Step {
     today: String,
     log: Option<String>,
+    bump: bool,
     changes: Vec<(String, Option<Value>)>,
 }
 
@@ -47,6 +54,7 @@ fn step(node: &Json) -> Result<Step, String> {
     Ok(Step {
         today: text("today").ok_or("a step needs its today")?,
         log: text("log"),
+        bump: text("bump").as_deref() == Some("observed"),
         changes,
     })
 }
@@ -83,7 +91,12 @@ fn apply(scope: Scope, file: &PathBuf, steps: &[Step], env: &Env) -> Result<Stri
             memories::log_before(&memory, action, &usage::utc_stamp(env))
                 .map_err(|e| (1, e.text()))?;
         }
-        memory = memories::update(&memory, &step.today, &step.changes).map_err(|e| match e {
+        let mut changes = step.changes.clone();
+        if step.bump {
+            let next = memory.observed.parse::<u64>().map_or(1, |n| n + 1);
+            changes.push(("observed".to_owned(), Some(Value::Int(next.to_string()))));
+        }
+        memory = memories::update(&memory, &step.today, &changes).map_err(|e| match e {
             UpdateError::OnlyPython(why) => (ONLY_PYTHON, why),
             other => (1, other.to_string()),
         })?;
@@ -122,6 +135,42 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             eprintln!("mem: {error}");
             code
         }
+        Err(LockError::Busy(busy)) => {
+            eprintln!("mem: {busy}");
+            BUSY_EXIT
+        }
+        Err(LockError::Io(error)) => {
+            eprintln!("mem: {error}");
+            1
+        }
+    }
+}
+
+/// The command word of the lock folder entry.
+pub(crate) const STATE_DIR: &str = "__state-dir";
+/// The command word of the lock holder entry.
+pub(crate) const HOLD: &str = "__hold-write-lock";
+
+/// Runs `__state-dir`: the lock folder on a line, or exit 1 without one.
+pub(crate) fn run_state_dir() -> i32 {
+    match mem_core::config::state_dir(&Env::from_process()) {
+        Some(folder) => {
+            println!("{}", folder.display());
+            0
+        }
+        None => 1,
+    }
+}
+
+/// Runs `__hold-write-lock`: holds the lock until a line arrives on standard input.
+pub(crate) fn run_hold() -> i32 {
+    let held = write_lock::held_in_state(&Env::from_process(), None, || {
+        println!("held");
+        let mut release = String::new();
+        let _ = std::io::stdin().read_line(&mut release);
+    });
+    match held {
+        Ok(()) => 0,
         Err(LockError::Busy(busy)) => {
             eprintln!("mem: {busy}");
             BUSY_EXIT
