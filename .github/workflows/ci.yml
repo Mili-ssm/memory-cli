@@ -24,9 +24,10 @@ env:
 jobs:
   # Pull requests run only the tests the change affects (scripts/affected.py); main, the nightly run, a manual run and
   # the release workflow run everything. A job is never skipped (`!cancelled()`, and it fails when `select` did), because a skipped required check can let a merge through.
-  # `tests/packaging` runs only in the `wheel` job, against the wheel it builds; in the suites it rebuilt the binary with
-  # a cold cargo release build (Windows: 2-4 min of one worker). Windows jobs use `windows-fast-disk` (Defender off,
-  # TMP on a Dev Drive).
+  # On Python 3.12 `tests/packaging` runs only in the `wheel` job, against the wheel it builds: in the Windows 3.12 and
+  # parity suites its fixture rebuilt the binary with a cold cargo release build (PR #75: setup 240 s and 140 s on one
+  # Windows worker). The Linux/macOS matrix and the nightly Windows legs keep it for 3.14 and 3.15. Windows jobs use
+  # `windows-fast-disk` (Defender off, TMP on a Dev Drive).
   select:
     name: select tests
     runs-on: ubuntu-latest
@@ -102,9 +103,7 @@ jobs:
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
-          targets=$(printf '%s\n' $targets | grep -v '^tests/packaging' || true)  # the `wheel` job runs them
-          if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
-          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
+          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20
       - name: Nothing to test
         if: needs.select.outputs.tests == ''
         run: echo "::notice::No test is affected by this change"
@@ -140,7 +139,7 @@ jobs:
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
-          targets=$(printf '%s\n' $targets | grep -v '^tests/packaging' || true)  # the `wheel` job runs them
+          targets=$(printf '%s\n' $targets | grep -Ev '^tests/packaging(/|$)' || true)  # the `wheel` job runs them
           if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
           uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
       - name: Nothing to test
@@ -165,7 +164,7 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --group dev --python ${{ matrix.python }}
-      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
+      - run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20
 
   lint:
     runs-on: ubuntu-latest
