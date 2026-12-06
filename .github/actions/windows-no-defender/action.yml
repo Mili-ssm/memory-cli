@@ -1,0 +1,11 @@
+name: Windows without Defender scan
+description: >-
+  Turns off Defender's real-time scan on a Windows runner, for the process- and file-heavy test suite. A no-op on other
+  systems. A ReFS Dev Drive for TMP was measured on PR #78 and gave no gain (parity leg 20.0 min against 20.8), so it
+  is not used.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: Set-MpPreference -DisableRealtimeMonitoring $true
