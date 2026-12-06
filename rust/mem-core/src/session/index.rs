@@ -1,5 +1,5 @@
 //! The text `mem session-index` prints (`commands/hooks.py`: `_session_text`, `session_index` and the `_index_*`
-//! helpers), without `--hook` and for a Claude host: three counts, the rules, the notices and the project's newest
+//! helpers), without `--hook`: three counts, the rules (the Claude or the Codex wording), the notices and the project's newest
 //! memories, cut to 1,500 characters.
 //!
 //! Reads only. Python also refreshes the project's entry in the registry (`register`) and keeps the day's due-note
@@ -17,6 +17,7 @@ use crate::memories::{
     Attempts, Budget, Due, Folder, Marks, Memory, PAIR_WORK, PROJECT_DIR, Passes, Scan, Scope,
     due_counts, due_line, load_memories,
 };
+use crate::platform::executables;
 use crate::py::is_space;
 use std::cmp::Ordering;
 use std::io::Read;
@@ -39,6 +40,9 @@ const RULES: [&str; 2] = [
     "- To remember: preferences and personal matters -> auto memory; what a later session would need (a decision, constraint, pitfall or finding) -> mem remember, in English, with --global if it holds in any project and names no business; the project's current situation -> both.",
 ];
 const STATUS_LINE: &str = "- Resuming earlier work, or asked where things stand: dispatch memory:memory-status-checker before reading plans or the backlog yourself.";
+// Codex has no auto memory and no memory:* subagents (`session/index_rules.py`): its variants of the two lines above.
+const RULES_CODEX_LAST: &str = "- To remember: what a later session would need (a decision, constraint, pitfall or finding) -> mem remember, in English, with --global if it holds in any project and names no business; the project's current situation -> mem remember too.";
+const STATUS_LINE_CODEX: &str = "- Resuming earlier work, or asked where things stand: read the project's state memories with `mem memories --kind state` before reading plans or the backlog yourself.";
 
 /// What a session start is asked from.
 pub struct Index<'a> {
@@ -174,6 +178,7 @@ fn fit(lines: &[String], extra: &[String], rows: &[String], limit: usize) -> Str
 
 /// `_index_lines` and the lines before it: the head, the rules, the status line, the notice and the store's lines.
 struct Lines<'a> {
+    codex: bool,
     counts: Vec<String>,
     mine: &'a [&'a Memory],
     notice: Option<String>,
@@ -183,9 +188,24 @@ struct Lines<'a> {
 impl Lines<'_> {
     fn build(self) -> Vec<String> {
         let mut lines = vec![self.counts.join(" ")];
-        lines.extend(RULES.iter().map(|line| (*line).to_owned()));
+        lines.push(RULES[0].to_owned());
+        lines.push(
+            if self.codex {
+                RULES_CODEX_LAST
+            } else {
+                RULES[1]
+            }
+            .to_owned(),
+        );
         if self.mine.iter().any(|m| m.kind == "state") {
-            lines.push(STATUS_LINE.to_owned());
+            lines.push(
+                if self.codex {
+                    STATUS_LINE_CODEX
+                } else {
+                    STATUS_LINE
+                }
+                .to_owned(),
+            );
         }
         lines.extend(self.notice);
         lines.extend(self.store_due);
@@ -311,8 +331,10 @@ fn triage_line(global: &[Memory], day: &str) -> Option<String> {
 /// [`Unsupported`] for a case Python must answer: it would write, or print what this port does not reproduce.
 pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
     let env = request.env;
-    if env.get_exact("MEM_HOST") == Some("codex") {
-        return Err(unsupported("the Codex host words the text its own way"));
+    let codex = env.get_exact("MEM_HOST") == Some("codex");
+    // Python then appends how to run `mem` by its absolute path (`shell_mem`: the interpreter and plugin root)
+    if codex && executables::resolve("mem", None, true).is_none() {
+        return Err(unsupported("the Codex host has no `mem` launcher on PATH"));
     }
     let day = today(env);
     let found = places(request, &day)?;
@@ -342,8 +364,7 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
     if !mine.is_empty() {
         counts.push(format!("This project: {}.", memories_label(mine.len())));
     }
-    // codex hosts are handed to Python before this point (10d4b), so the line is always the Claude one
-    counts.extend(due_line(&due, false));
+    counts.extend(due_line(&due, codex));
     counts.extend(triage_line(&global.memories, &day));
     let Start {
         lines: extra,
@@ -354,6 +375,7 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
     counts.extend(worse);
 
     let lines = Lines {
+        codex,
         counts,
         mine: &mine,
         notice: notices.notice,

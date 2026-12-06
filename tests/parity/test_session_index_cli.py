@@ -7,7 +7,8 @@ the binary writes nothing, so a case it answers by itself must start from a regi
 Python warms every data folder first (it writes the day's due-note count and refreshes the project's `seen` date).
 
 A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
-cases the binary hands over (a new project, an older `seen` date, `--hook`, the Codex host, a sandbox, a parse error)
+cases the binary hands over (a new project, an older `seen` date, `--hook`, the Codex host with no `mem` on PATH, a
+sandbox, a parse error)
 run against the binary with `mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
@@ -730,13 +731,126 @@ def test_a_call_the_binary_does_not_answer_goes_to_python(
 
 @pytest.mark.parametrize(
     "extra",
-    [{"MEM_HOST": "codex"}, {"MEM_SANDBOX": "1"}, {"MEM_REQUIRE_PROTOCOL": "2"}],
-    ids=["codex", "sandbox", "protocol"],
+    [{"MEM_SANDBOX": "1"}, {"MEM_REQUIRE_PROTOCOL": "2"}],
+    ids=["sandbox", "protocol"],
 )
-def test_a_host_a_sandbox_or_a_pinned_protocol_goes_to_python(
+def test_a_sandbox_or_a_pinned_protocol_goes_to_python(
     extra, commands, lone_commands, shared, tmp_path
 ):
     handed_over(commands, lone_commands, shared, tmp_path, ["--list", "2"], env=extra, warm=False)
+
+
+MEM_NAMES = ("mem.exe", "mem.cmd", "mem.bat", "mem.com") if os.name == "nt" else ("mem",)
+
+
+def path_without_mem() -> str:
+    """The test's PATH minus every folder that holds a `mem` (the binary under test is itself named `mem`, and the
+    machine may have the real one installed): the Codex cases decide for themselves whether a `mem` resolves.
+    Dropping a folder loses nothing the runs need: both sides start by absolute path (`mem-py` is a launcher that
+    names its interpreter), and `git` is not looked up for these cases."""
+    return os.pathsep.join(
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if not (entry and any((Path(entry) / name).exists() for name in MEM_NAMES))
+    )
+
+
+@pytest.fixture(scope="module")
+def codex_path_with_mem(tmp_path_factory) -> str:
+    """The PATH without a `mem`, plus a folder with one executable `mem` (a stand-in: it is never run). Windows
+    takes a program by its suffix (`mem.exe`), POSIX by its execute bit."""
+    folder = tmp_path_factory.mktemp("path-mem")
+    stand_in = folder / ("mem.exe" if os.name == "nt" else "mem")
+    stand_in.write_text("#!/bin/sh\nexit 0\n")
+    stand_in.chmod(0o755)
+    return os.pathsep.join([str(folder), path_without_mem()])
+
+
+CODEX_CASES = {
+    "plain": (lambda m: None, ["--list", "2"]),
+    "no-state": (drop_states, ["--list", "2"]),
+    "rules": (global_lessons, ["--list", "3"]),
+    "big-rules": (big_rules, ["--list", "3"]),
+}
+
+
+@pytest.mark.parametrize("name", CODEX_CASES)
+def test_the_codex_text_is_native_when_a_mem_resolves(
+    name, lone_commands, codex_path_with_mem, tmp_path
+):
+    tweak, args = CODEX_CASES[name]
+    machine = build(tmp_path / "machine", tweak)
+    env: dict[str, str | None] = {"MEM_HOST": "codex", "PATH": codex_path_with_mem}
+    out = native(lone_commands, machine, tmp_path / "run", args, env=env)
+    assert "preferences and personal matters" not in out
+    assert "mem remember too." in out
+    assert "auto memory" not in out
+    if name == "no-state":
+        assert "mem memories --kind state" not in out
+    else:
+        assert "mem memories --kind state" in out
+        assert "memory-status-checker" not in out
+    if name in {"plain", "rules"}:
+        assert "memory-curation skill" in out
+        assert "memory:memory-curator" not in out
+    assert "not installed as a command" not in out
+
+
+@pytest.mark.parametrize("host", ["Codex", " codex", ""], ids=["upper", "space", "empty"])
+def test_a_host_that_is_not_exactly_codex_is_the_plain_text(
+    host, lone_commands, codex_path_with_mem, tmp_path
+):
+    env: dict[str, str | None] = {"MEM_HOST": host, "PATH": codex_path_with_mem}
+    out = native(
+        lone_commands, build(tmp_path / "machine"), tmp_path / "run", ["--list", "2"], env=env
+    )
+    assert "mem remember too." not in out
+
+
+def not_executable(folder: Path) -> None:
+    (folder / "mem").write_text("#!/bin/sh\nexit 0\n")
+    (folder / "mem").chmod(0o644)
+
+
+def a_directory(folder: Path) -> None:
+    (folder / ("mem.exe" if os.name == "nt" else "mem")).mkdir()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(
+            not_executable,
+            id="no-exec-bit",
+            marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no execute bit"),
+        ),
+        pytest.param(a_directory, id="directory"),
+    ],
+)
+def test_a_mem_that_cannot_run_is_missing_so_the_codex_text_goes_to_python(
+    make, commands, lone_commands, shared, tmp_path
+):
+    folder = tmp_path / "fake-mem"
+    folder.mkdir()
+    make(folder)
+    env: dict[str, str | None] = {
+        "MEM_HOST": "codex",
+        "PATH": os.pathsep.join([str(folder), path_without_mem()]),
+    }
+    _, out, _, _, _ = handed_over(
+        commands, lone_commands, shared, tmp_path / "case", ["--list", "2"], env=env, warm=False
+    )
+    assert "memory: mem is not installed as a command; run it as " in out
+
+
+def test_the_codex_text_with_no_mem_on_path_goes_to_python(
+    commands, lone_commands, shared, tmp_path
+):
+    env: dict[str, str | None] = {"MEM_HOST": "codex", "PATH": path_without_mem()}
+    _, out, _, _, _ = handed_over(
+        commands, lone_commands, shared, tmp_path, ["--list", "2"], env=env, warm=False
+    )
+    assert "memory: mem is not installed as a command; run it as " in out
 
 
 def test_a_clock_pin_that_is_not_a_day_goes_to_python(commands, lone_commands, shared, tmp_path):
