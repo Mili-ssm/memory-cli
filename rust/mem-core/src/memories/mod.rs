@@ -32,7 +32,7 @@ pub use model::{
 };
 pub use parse::parse_text;
 pub use remember::{
-    Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of,
+    Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
     words as claim_words,
 };
 pub(crate) use sightings::quarantined;

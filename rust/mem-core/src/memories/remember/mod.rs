@@ -30,7 +30,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use text::{readable, related};
 
-pub use text::{may_hold_secret, same_claim, slug_of, words};
+pub use text::{may_hold_secret, same_claim, slug_of, uncertain, words};
 
 const LINK_REMOTES: &str = "link-remotes";
 const EXCLUDE_LINES: [&str; 4] = [".memory/", ".memory", "/.memory/", "/.memory"];
@@ -253,6 +253,9 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
     if claim.is_empty() {
         return Err(refused("mem: the claim is empty.", 2));
     }
+    if uncertain(&claim) {
+        return defer("a claim with characters whose Unicode tables may differ");
+    }
     let context = call.context.map(collapsed).filter(|text| !text.is_empty());
     if let Some(topic) = call.topic.filter(|topic| !topic.is_empty())
         && !valid_topic(topic)
@@ -355,6 +358,11 @@ fn duplicates(same: &[&Memory]) -> Outcome {
 fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     let existing = load_memories(&plan.folder, Scope::Project);
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
+    if live.iter().any(|m| {
+        uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
+    }) {
+        return defer("a memory with characters whose Unicode tables may differ");
+    }
     if !call.force {
         let same = same_claims(&live, &plan.claim);
         if !same.is_empty() {

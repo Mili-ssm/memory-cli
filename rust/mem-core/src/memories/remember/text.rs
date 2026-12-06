@@ -12,6 +12,39 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 
+/// The non-ASCII characters whose case folding, NFKD form and word class this port and Python agree on across the
+/// Unicode versions of both (`tests/parity/test_remember_text.py` compares them one by one): blocks that have held
+/// no new letter or mark for a long time, and symbols. A text with any other character is [`uncertain`], and the
+/// command then goes to Python.
+const STABLE: [(u32, u32); 15] = [
+    (0x00A0, 0x02FF),
+    (0x0370, 0x03FF),
+    (0x0400, 0x04FF),
+    (0x2000, 0x206F),
+    (0x20A0, 0x20BF),
+    (0x2100, 0x214F),
+    (0x2190, 0x23FF),
+    (0x2500, 0x27BF),
+    (0x3000, 0x30FF),
+    (0x4E00, 0x9FA5),
+    (0xAC00, 0xD7A3),
+    (0xFF01, 0xFF5E),
+    (0x1F300, 0x1FAFF),
+    (0x2B00, 0x2BFF),
+    (0x2900, 0x297F),
+];
+
+/// Whether `text` holds a character outside [`STABLE`] (ASCII is always stable).
+#[must_use]
+pub fn uncertain(text: &str) -> bool {
+    text.chars().any(|c| {
+        !c.is_ascii()
+            && !STABLE
+                .iter()
+                .any(|(low, high)| (*low..=*high).contains(&u32::from(c)))
+    })
+}
+
 const SLUG_WORDS: usize = 8;
 const SLUG_LENGTH: usize = 60;
 

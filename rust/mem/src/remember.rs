@@ -8,8 +8,8 @@
 //! value that starts with `-`, and a call the engine cannot answer like Python before it writes.
 //!
 //! `mem __remember-text` is a hidden, test-only entry: it reads a JSON list of texts on standard input and prints,
-//! for each, the file name of the claim, its words as `_same_claim` reads them and whether the secret scan's screen
-//! holds it (`tests/parity/test_remember_text.py`).
+//! for each, the file name of the claim, its words as `_same_claim` reads them and the tokens of `matching.tokenize`, whether the secret scan's screen
+//! holds it and whether its characters are outside what both implementations are known to agree on (`tests/parity/test_remember_text.py`).
 
 use crate::cli::{self, BROKEN_PIPE};
 use mem_core::config::{self, Env};
@@ -131,7 +131,9 @@ pub(crate) fn run_text() -> i32 {
             serde_json::json!({
                 "slug": memories::slug_of(text),
                 "words": memories::claim_words(text),
+                "tokens": memories::tokenize(text),
                 "secret": memories::may_hold_secret(&[text]),
+                "uncertain": memories::uncertain(text),
             })
         })
         .collect();
