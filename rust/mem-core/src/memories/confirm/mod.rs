@@ -9,7 +9,7 @@
 //! decided before the first write and returns [`Outcome::Defer`] with the lock released, so the caller hands the
 //! whole command to Python.
 
-mod lifetimes;
+pub(super) mod lifetimes;
 
 use super::{MANUAL, Memory, Scope, UpdateError, load_memories, log_before, update, writable};
 use crate::config::Env;
@@ -20,7 +20,7 @@ use crate::usage::{self, Json, resolve};
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
 
-const STORE_MARKER: &str = "mem-store.yaml";
+pub(super) const STORE_MARKER: &str = "mem-store.yaml";
 
 /// What the command is asked.
 pub struct Call<'a> {
@@ -62,7 +62,7 @@ fn done(stdout: String, stderr: String, code: i32) -> Outcome {
 }
 
 /// `date + days` as an ISO date; `None` past year 9999 (Python raises there).
-fn plus_days(today: &str, days: i64) -> Option<String> {
+pub(super) fn plus_days(today: &str, days: i64) -> Option<String> {
     let day: jiff::civil::Date = today.parse().ok()?;
     let end = day
         .checked_add(jiff::Span::new().try_days(days).ok()?)
@@ -71,7 +71,7 @@ fn plus_days(today: &str, days: i64) -> Option<String> {
 }
 
 /// `inside(path, store)`: the path, symlinks resolved, is the store or lies in it.
-fn inside(path: &Path, store: &Path) -> bool {
+pub(super) fn inside(path: &Path, store: &Path) -> bool {
     resolve(path).starts_with(resolve(store))
 }
 
