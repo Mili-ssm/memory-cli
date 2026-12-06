@@ -89,6 +89,18 @@ pub(crate) fn main_worktree(cwd: &Path, timeout: Option<Duration>) -> Option<Pat
     }
 }
 
+/// The git call of `_tracked_names`: the NUL-separated paths git tracks under `.memory/`, within two seconds;
+/// `None` when git is missing, fails or times out.
+pub(crate) fn tracked_listing(project: &Path) -> Option<Vec<u8>> {
+    let done = run(
+        project,
+        &["ls-files", "-z", "--recurse-submodules", "--", ".memory"],
+        Some(Duration::from_secs(2)),
+        false,
+    )?;
+    (done.code == 0).then_some(done.stdout)
+}
+
 /// `_git_urls`: the `remote.<name>.url` lines of the configuration. `Some(empty)` when no key matches (git exits
 /// with 1), `None` when git fails or times out.
 pub(super) fn url_lines(project: &Path) -> Option<Vec<String>> {

@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(crate) use git::main_worktree;
+pub(crate) use git::{main_worktree, tracked_listing};
 pub use links::Link;
 pub use registry::{Entry, Invalid};
 

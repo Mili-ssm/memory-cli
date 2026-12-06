@@ -223,10 +223,10 @@ fn a_snippet_skips_the_title_headings_tables_and_fences() {
         .remove(0);
     note.body = "One\n# H\n|-|:-|\n```\ncode\n```\n  real   line  \n".into();
     let lines: Vec<&str> = note.body.lines().collect();
-    assert_eq!(snippet(&note, &lines), "real line");
+    assert_eq!(snippet(&note, &lines, &[], None), "real line");
     note.body = format!("{}\n", "é".repeat(300));
     let lines: Vec<&str> = note.body.lines().collect();
-    let cut = snippet(&note, &lines);
+    let cut = snippet(&note, &lines, &[], None);
     assert_eq!(cut.chars().count(), 200);
     assert!(cut.ends_with('\u{2026}'));
 }

@@ -20,12 +20,9 @@ fn choice(name: &'static str, label: &'static str, values: &'static [&'static st
         .value_parser(PossibleValuesParser::new(values))
 }
 
-fn command() -> Command {
-    Command::new("find")
-        .bin_name("mem find")
-        .about("list notes matching all filters")
-        .infer_long_args(true)
-        .disable_version_flag(true)
+/// The note filters and the output options `find` and `search` share, in the order argparse lists them.
+pub(crate) fn filter_arguments(command: Command) -> Command {
+    command
         .arg(choice("type", "TYPE", &["literature", "knowledge", "research"]))
         .arg(Arg::new("topic").long("topic").value_name("TOPIC"))
         .arg(choice("kind", "KIND",
@@ -64,23 +61,33 @@ fn command() -> Command {
             .default_value("titles")
             .help("per result: path only, title, key facts, a matching line, or the lead section"),
         )
-        .arg(
-            Arg::new("limit")
-                .long("limit")
-                .value_name("LIMIT")
-                .help("print at most N notes (default: 50)"),
-        )
-        .arg(
-            Arg::new("offset")
-                .long("offset")
-                .value_name("OFFSET")
-                .help("skip the first N notes (default: 0)"),
-        )
+}
+
+fn command() -> Command {
+    filter_arguments(
+        Command::new("find")
+            .bin_name("mem find")
+            .about("list notes matching all filters")
+            .infer_long_args(true)
+            .disable_version_flag(true),
+    )
+    .arg(
+        Arg::new("limit")
+            .long("limit")
+            .value_name("LIMIT")
+            .help("print at most N notes (default: 50)"),
+    )
+    .arg(
+        Arg::new("offset")
+            .long("offset")
+            .value_name("OFFSET")
+            .help("skip the first N notes (default: 0)"),
+    )
 }
 
 /// A count as argparse's `int()` takes it, in the plain form only (ASCII digits); `None` for anything else, which
 /// Python judges (a sign, spaces, underscores, other scripts' digits, a number past the machine's range).
-fn count(text: Option<&String>, default: usize) -> Option<usize> {
+pub(crate) fn count(text: Option<&String>, default: usize) -> Option<usize> {
     match text {
         None => Some(default),
         Some(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) => t.parse().ok(),
@@ -88,7 +95,7 @@ fn count(text: Option<&String>, default: usize) -> Option<usize> {
     }
 }
 
-fn detail(name: &str) -> Detail {
+pub(crate) fn detail(name: &str) -> Detail {
     match name {
         "paths" => Detail::Paths,
         "facts" => Detail::Facts,

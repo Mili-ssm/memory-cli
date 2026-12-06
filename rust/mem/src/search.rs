@@ -1,0 +1,295 @@
+//! `mem search`, native for what a session uses most: the query and `--also`, paging, `--scope`, `--detail`,
+//! `--all-notes`, `--all-memories`, `--children`, `--links`, `--handles` and the note filters. As `find.rs`: the
+//! binary prints only what the Python engine prints, and any other call returns `None` and goes to `mem-py`
+//! unchanged.
+//!
+//! Left to Python, by design: `--project`, `--all-projects` and `--deep` (other projects' memories, sources and
+//! syntheses); a parse error, an abbreviated option or a `--` (argparse words and reads those its own way); a query
+//! without words, `--links` with `--offset`; a store that is not a folder; a sandboxed or protocol-pinned session;
+//! whatever the loaders of `mem-core` return `Unsupported` for (a linked project Python would write, a note with a
+//! YAML error PyYAML words, a memory file that cannot be read, a parent dropped for size, a parent or child record
+//! that git tracks and Python marks `from repository`).
+//!
+//! The command line is `mem [--root ROOT] search QUERY [options]`. `--help` comes from clap. Every line is gathered
+//! before any is written, so a call that turns out to need Python has printed nothing.
+
+mod run;
+
+use crate::cli::{self, BROKEN_PIPE};
+use crate::find::{count, detail, filter_arguments};
+use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser, error::ErrorKind};
+use mem_core::config::{self, Env};
+use mem_core::memories::tokenize;
+use mem_core::notes::Detail;
+use mem_core::usage;
+use run::Stream;
+use std::ffi::OsString;
+use std::io::Write;
+
+const NOTE_LIMIT: usize = 10;
+
+/// Every long option of the argparse parser: an argument that starts with a dash and is none of these is argparse's
+/// to read (an abbreviation, a negative number, a typo).
+const KNOWN_FLAGS: [&str; 21] = [
+    "--limit",
+    "--offset",
+    "--also",
+    "--links",
+    "--scope",
+    "--deep",
+    "--all-memories",
+    "--all-notes",
+    "--project",
+    "--all-projects",
+    "--children",
+    "--type",
+    "--topic",
+    "--kind",
+    "--status",
+    "--confidence",
+    "--level",
+    "--superseded",
+    "--handles",
+    "--detail",
+    "--help",
+];
+
+fn command() -> Command {
+    let limit_help = format!(
+        "print at most N notes (default: {NOTE_LIMIT}); with --scope memories, at most N memories per scope (default: {} per scope)",
+        run::MEMORY_CAP
+    );
+    filter_arguments(
+        Command::new("search")
+            .bin_name("mem search")
+            .about("rank notes by BM25 relevance to a query")
+            .disable_version_flag(true)
+            .arg(Arg::new("query").required(true))
+            .arg(
+                Arg::new("limit")
+                    .long("limit")
+                    .value_name("LIMIT")
+                    .help(limit_help),
+            )
+            .arg(
+                Arg::new("offset")
+                    .long("offset")
+                    .value_name("OFFSET")
+                    .help("skip the first N results (default: 0)"),
+            )
+            .arg(
+                Arg::new("also")
+                    .long("also")
+                    .value_name("QUERY")
+                    .action(ArgAction::Append)
+                    .help("another query over the same corpus (repeatable); each list is headed `== <query> ==` and the note cut-off applies to each query (--all-notes shows all)"),
+            )
+            .arg(
+                Arg::new("links")
+                    .long("links")
+                    .action(ArgAction::SetTrue)
+                    .help("also list up to 10 notes linked to or from the first 10 printed results"),
+            )
+            .arg(
+                Arg::new("scope")
+                    .long("scope")
+                    .value_name("SCOPE")
+                    .value_parser(PossibleValuesParser::new(["all", "notes", "memories"]))
+                    .default_value("all")
+                    .help("what to search: notes and memories (default), only notes, only memories"),
+            )
+            .arg(
+                Arg::new("deep")
+                    .long("deep")
+                    .action(ArgAction::SetTrue)
+                    .help("also rank source notes and investigations, and list syntheses (default: knowledge notes and memories)"),
+            )
+            .arg(
+                Arg::new("all-memories")
+                    .long("all-memories")
+                    .action(ArgAction::SetTrue)
+                    .help("also match refuted, superseded, cold and forgotten memories"),
+            )
+            .arg(
+                Arg::new("all-notes")
+                    .long("all-notes")
+                    .action(ArgAction::SetTrue)
+                    .help("also list notes scoring under half the top note's score (hidden by default; a line after the results says how many)"),
+            )
+            .arg(
+                Arg::new("project")
+                    .long("project")
+                    .value_name("NAME")
+                    .action(ArgAction::Append)
+                    .help("also search this registered project's memories (repeatable; see mem projects list)"),
+            )
+            .arg(
+                Arg::new("all-projects")
+                    .long("all-projects")
+                    .action(ArgAction::SetTrue)
+                    .help("also search the memories of every registered project but the current one"),
+            )
+            .arg(
+                Arg::new("children")
+                    .long("children")
+                    .action(ArgAction::SetTrue)
+                    .help("also search the memories of the projects inside this one (see mem projects children)"),
+            ),
+    )
+}
+
+/// What to search: notes and memories, only notes, only memories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Where {
+    All,
+    Notes,
+    Memories,
+}
+
+/// A `mem search` call as the native path reads it.
+#[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per command line flag"
+)]
+pub(crate) struct Options {
+    pub(crate) queries: Vec<String>,
+    /// `--also` was given: each query is headed and the footer is left out.
+    pub(crate) also: bool,
+    pub(crate) limit: usize,
+    /// `--limit` as typed, which also sets the memories shown per scope under `--scope memories`.
+    pub(crate) asked_limit: Option<usize>,
+    pub(crate) offset: usize,
+    pub(crate) links: bool,
+    pub(crate) scope: Where,
+    pub(crate) all_memories: bool,
+    pub(crate) all_notes: bool,
+    pub(crate) children: bool,
+    pub(crate) handles: bool,
+    pub(crate) detail_name: String,
+    pub(crate) detail: Detail,
+    /// `--type`, `--topic`, `--kind`, `--status`, `--confidence`, `--level` in the order the usage log lists them.
+    pub(crate) filters: [(&'static str, Option<String>); 6],
+    pub(crate) superseded: bool,
+}
+
+impl Options {
+    /// `None` for what Python must answer: a flag left to it, or a number it reads differently.
+    fn from_matches(matches: &ArgMatches) -> Option<Self> {
+        let flag = |id: &str| matches.get_flag(id);
+        let text = |id: &str| matches.get_one::<String>(id).cloned();
+        if flag("deep") || flag("all-projects") || matches.contains_id("project") {
+            return None;
+        }
+        let asked_limit = match matches.get_one::<String>("limit") {
+            None => None,
+            some => Some(count(some, NOTE_LIMIT).filter(|n| *n >= 1)?),
+        };
+        let offset = count(matches.get_one("offset"), 0)?;
+        let queries: Vec<String> = std::iter::once(text("query")?)
+            .chain(
+                matches
+                    .get_many::<String>("also")
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            )
+            .collect();
+        let scope = match text("scope")?.as_str() {
+            "notes" => Where::Notes,
+            "memories" => Where::Memories,
+            _ => Where::All,
+        };
+        let detail_name = text("detail")?;
+        let filters = ["type", "topic", "kind", "status", "confidence", "level"]
+            .map(|name| (name, text(name)));
+        // argparse's own checks (`_search_check_args`): it words the refusal
+        let searchable = queries.iter().all(|q| !tokenize(q).is_empty());
+        if !searchable || (flag("links") && offset != 0) {
+            return None;
+        }
+        Some(Self {
+            also: queries.len() > 1,
+            queries,
+            limit: asked_limit.unwrap_or(NOTE_LIMIT),
+            asked_limit,
+            offset,
+            links: flag("links"),
+            scope,
+            all_memories: flag("all-memories"),
+            all_notes: flag("all-notes"),
+            children: flag("children"),
+            handles: flag("handles"),
+            detail: detail(&detail_name),
+            detail_name,
+            filters,
+            superseded: flag("superseded"),
+        })
+    }
+
+    /// The value of a filter by its flag name.
+    pub(crate) fn filter(&self, name: &str) -> Option<&str> {
+        self.filters
+            .iter()
+            .find(|(flag, _)| *flag == name)
+            .and_then(|(_, value)| value.as_deref())
+    }
+}
+
+/// Runs `mem search` and returns its exit code; `None` when the call is not one this binary prints by itself.
+pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+    let (root_arg, rest) = cli::split_args(args, &["search"])?;
+    let env = Env::from_process();
+    if cli::deferred_to_python(&env) {
+        return None;
+    }
+    let mut words = Vec::with_capacity(rest.len());
+    for word in rest {
+        let word = word.to_str()?;
+        let name = word.split('=').next().unwrap_or(word);
+        if word == "--" || (word.starts_with('-') && word != "-h" && !KNOWN_FLAGS.contains(&name)) {
+            return None;
+        }
+        words.push(word);
+    }
+    let matches = match command().try_get_matches_from(std::iter::once("mem search").chain(words)) {
+        Ok(matches) => matches,
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            let _ = error.print();
+            return Some(0);
+        }
+        // Any other parse error is argparse's to word and exit with: Python prints it
+        Err(_) => return None,
+    };
+    let options = Options::from_matches(&matches)?;
+    let root = config::resolve_store(root_arg, &env).ok()??;
+    if !root.is_dir() {
+        return None;
+    }
+    let done = run::execute(&options, &root, &env)?;
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    for (stream, text) in &done.events {
+        let written = match stream {
+            Stream::Out => stdout.write_all(text.as_bytes()),
+            Stream::Err => stdout
+                .flush()
+                .and_then(|()| stderr.write_all(text.as_bytes())),
+        };
+        if written.is_err() && *stream == Stream::Out {
+            return Some(BROKEN_PIPE);
+        }
+    }
+    if stdout.flush().is_err() {
+        return Some(BROKEN_PIPE);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for entry in &done.log {
+            usage::log_usage(Some(&root), entry, &env, &usage::utc_now(), &cwd);
+        }
+    }
+    Some(done.code)
+}
+
+#[cfg(test)]
+mod tests;

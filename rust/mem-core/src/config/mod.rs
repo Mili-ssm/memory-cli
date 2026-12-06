@@ -237,5 +237,15 @@ fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, Unsupporte
     })
 }
 
+/// `datetime.date.today()` as `YYYY-MM-DD`: the local day, or `MEM_TODAY` when `MEM_TEST_CLOCK=1` pins it (the
+/// caller has already sent a pin that is not a day to Python).
+#[must_use]
+pub fn today(env: &Env) -> String {
+    match (env.get("MEM_TEST_CLOCK"), env.get("MEM_TODAY")) {
+        (Some("1"), Some(day)) => day.to_owned(),
+        _ => jiff::Zoned::now().date().strftime("%Y-%m-%d").to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests;
