@@ -1,0 +1,222 @@
+use super::{Locations, Refusal};
+use crate::config::Env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct Machine {
+    _root: tempfile::TempDir,
+    store: PathBuf,
+    data: PathBuf,
+    project: PathBuf,
+}
+
+fn machine() -> Machine {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (store, data, project) = (base.join("store"), base.join("data"), base.join("project"));
+    for folder in [&store, &data, &project] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    Machine {
+        _root: root,
+        store,
+        data,
+        project,
+    }
+}
+
+fn link(machine: &Machine, slug: &str, yaml: &str) {
+    let folder = machine.store.join("projects").join(slug);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("mem-project.yaml"), format!("link:\n{yaml}")).unwrap();
+}
+
+fn register(machine: &Machine, extra: &str) {
+    let text = format!(
+        r#"{{"p": {{"path": "{}", "seen": "2026-12-01"{extra}}}}}"#,
+        machine.project.display()
+    );
+    fs::write(machine.data.join("projects.json"), text).unwrap();
+}
+
+fn env(machine: &Machine, extra: &[(&str, &str)]) -> Env {
+    let store = machine.store.to_str().unwrap();
+    let data = machine.data.to_str().unwrap();
+    let mut pairs = vec![("MEM_STORE", store), ("MEM_DATA", data)];
+    pairs.extend_from_slice(extra);
+    Env::from_pairs(pairs)
+}
+
+fn folder(
+    machine: &Machine,
+    extra: &[(&str, &str)],
+    remotes: Option<&[&str]>,
+) -> Result<PathBuf, Refusal> {
+    let env = env(machine, extra);
+    let locations = Locations::new(&env)?;
+    let remotes = remotes.map(|r| r.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    locations
+        .decide(&machine.project, &|| Ok(remotes.clone()))
+        .map(|found| found.map_or_else(|| machine.project.join(".memory"), |l| l.folder))
+}
+
+fn slug_folder(machine: &Machine, slug: &str) -> PathBuf {
+    machine.store.join("projects").join(slug)
+}
+
+fn is_python(answer: &Result<PathBuf, Refusal>) -> bool {
+    matches!(answer, Err(Refusal::Python(_)))
+}
+
+#[test]
+fn a_project_with_no_link_keeps_its_memory_folder() {
+    let m = machine();
+    fs::create_dir_all(m.store.join("projects").join("loose")).unwrap();
+    assert_eq!(
+        folder(&m, &[], Some(&["x.org/a"])),
+        Ok(m.project.join(".memory"))
+    );
+    assert_eq!(
+        folder(&m, &[("MEM_SANDBOX", "1")], None),
+        Ok(m.project.join(".memory"))
+    );
+}
+
+#[test]
+fn the_project_id_decides_when_the_repository_fits() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    let id = [("MEM_PROJECT_ID", "demo")];
+    assert_eq!(
+        folder(&m, &id, Some(&["x.org/a"])),
+        Ok(slug_folder(&m, "demo"))
+    );
+    assert_eq!(
+        folder(&m, &id, Some(&["y.org/b"])),
+        Ok(m.project.join(".memory"))
+    );
+    assert_eq!(
+        folder(&m, &[("MEM_PROJECT_ID", "ghost")], Some(&["z.org/z"])),
+        Ok(m.project.join(".memory"))
+    );
+    assert_eq!(folder(&m, &id, Some(&[])), Ok(m.project.join(".memory"))); // the link has a remote, the repository none
+    assert_eq!(
+        folder(&m, &[("MEM_PROJECT_ID", "ghost")], Some(&[])),
+        Err(Refusal::Unreachable)
+    );
+}
+
+#[test]
+fn a_link_with_no_remote_answers_a_repository_with_none() {
+    let m = machine();
+    link(&m, "demo", "  remotes: []\n");
+    assert_eq!(
+        folder(&m, &[("MEM_PROJECT_ID", "demo")], Some(&[])),
+        Ok(slug_folder(&m, "demo"))
+    );
+}
+
+#[test]
+fn a_tombstoned_project_id_gives_the_local_folder() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n  unlinked: 2026-12-01\n");
+    assert_eq!(
+        folder(&m, &[("MEM_PROJECT_ID", "demo")], Some(&["x.org/a"])),
+        Ok(m.project.join(".memory"))
+    );
+}
+
+#[test]
+fn the_registry_flag_decides_without_a_write() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    register(&m, r#", "link": "demo""#);
+    assert_eq!(
+        folder(&m, &[], Some(&["x.org/a"])),
+        Ok(slug_folder(&m, "demo"))
+    );
+}
+
+#[test]
+fn a_flag_that_changes_the_registry_or_prints_is_left_to_python() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    link(&m, "old", "  remotes: [x.org/o]\n  unlinked: 2026-12-01\n");
+    register(&m, r#", "link": "demo""#);
+    assert!(is_python(&folder(&m, &[], Some(&["y.org/b"])))); // stale: the flag goes, a line prints
+    register(&m, r#", "link": "old""#);
+    assert!(is_python(&folder(&m, &[], Some(&["x.org/o"])))); // unlinked elsewhere: flag goes, a line prints
+    register(&m, r#", "link": "ghost""#);
+    assert_eq!(
+        folder(&m, &[], Some(&["x.org/a"])),
+        Err(Refusal::Unreachable)
+    );
+    register(&m, r#", "link": "demo""#);
+    assert_eq!(folder(&m, &[], None), Err(Refusal::Unreachable)); // git cannot read the remotes
+}
+
+#[test]
+fn a_link_found_by_remote_is_recorded_by_python_only_when_there_is_a_registry_to_write() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    link(&m, "aaa", "  remotes: [x.org/a]\n");
+    assert!(is_python(&folder(&m, &[], Some(&["x.org/a"]))));
+    register(&m, "");
+    assert!(is_python(&folder(&m, &[], Some(&["x.org/a"]))));
+    let none = Env::from_pairs([
+        ("MEM_STORE", m.store.to_str().unwrap()),
+        ("MEM_SANDBOX", "0"),
+    ]);
+    let locations = Locations::new(&none).unwrap();
+    let found = locations.decide(&m.project, &|| Ok(Some(vec!["x.org/a".to_owned()])));
+    assert_eq!(found.unwrap().unwrap().slug, "aaa"); // slug order; no data folder, so nothing to write
+}
+
+#[test]
+fn a_mark_left_by_unlinking_clears_a_flag_only_when_one_is_there() {
+    let m = machine();
+    link(&m, "live", "  remotes: [x.org/l]\n"); // remotes are read only while a live link can match
+    link(&m, "old", "  remotes: [x.org/o]\n  unlinked: 2026-12-01\n");
+    assert_eq!(
+        folder(&m, &[], Some(&["x.org/o"])),
+        Ok(m.project.join(".memory"))
+    );
+    register(&m, "");
+    assert_eq!(
+        folder(&m, &[], Some(&["x.org/o"])),
+        Ok(m.project.join(".memory"))
+    );
+    register(&m, r#", "link": """#);
+    assert!(is_python(&folder(&m, &[], Some(&["x.org/o"]))));
+}
+
+#[test]
+fn a_registry_that_cannot_be_used_is_left_to_python() {
+    let m = machine();
+    fs::write(m.data.join("projects.json"), "{").unwrap();
+    assert!(is_python(&folder(&m, &[], Some(&[]))));
+    fs::write(
+        m.data.join("projects.json"),
+        r#"{"a": {"path": "/x"}, "b": {"path": "/x"}}"#,
+    )
+    .unwrap();
+    assert!(Locations::new(&env(&m, &[])).unwrap().registry().is_ok());
+    let both = format!(
+        r#"{{"a": {{"path": "{0}"}}, "b": {{"path": "{0}"}}}}"#,
+        m.project.display()
+    );
+    fs::write(m.data.join("projects.json"), both).unwrap();
+    assert!(is_python(&folder(&m, &[], Some(&[]))));
+}
+
+#[test]
+fn a_store_that_is_not_a_folder_holds_no_link() {
+    let m = machine();
+    let gone: &Path = &m.store;
+    fs::remove_dir_all(gone).unwrap();
+    assert_eq!(folder(&m, &[], Some(&[])), Ok(m.project.join(".memory")));
+    assert_eq!(
+        folder(&m, &[("MEM_PROJECT_ID", "demo")], Some(&[])),
+        Err(Refusal::Unreachable)
+    );
+}

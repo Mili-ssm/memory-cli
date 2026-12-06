@@ -5,6 +5,7 @@
 
 mod curation;
 mod load;
+pub mod locations;
 mod matching;
 mod model;
 mod parse;

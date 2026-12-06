@@ -76,6 +76,46 @@ def _folder(folder: Path, seed: int, *, extra: int) -> None:
     lifetime_probes(folder, seed)
 
 
+def set_remote(repo: Path, url: str, name: str = "origin") -> None:
+    _git(repo, "config", f"remote.{name}.url", url)
+
+
+def submodule(outer: Path) -> Path:
+    """A repository at `outer` with a submodule `sub` (added from a local repository); the submodule's folder."""
+    source = _repo(outer.parent / f"{outer.name}-source")
+    _git(source, "commit", "-q", "--allow-empty", "-m", "x")
+    _repo(outer)
+    _git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sub")
+    return outer / "sub"
+
+
+def link_folder(
+    store: Path, slug: str, remotes: list[str], *, unlinked: str | None = None, seed: int = 9
+) -> Path:
+    """The store folder of a linked project: its memories and a `link:` mapping in `mem-project.yaml`."""
+    folder = store / "projects" / slug
+    _folder(folder, seed, extra=7)
+    lines = ["link:", f"  remotes: {json.dumps(remotes)}"]
+    if unlinked is not None:
+        lines.append(f"  unlinked: {unlinked}")
+    (folder / "mem-project.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return folder
+
+
+def flag(machine: Machine, project: Path, slug: str | None, *, name: str = "flagged") -> None:
+    """Set `link` on the registry entry of `project` (added when it has none): this machine's flag."""
+    registry = machine.home / "state" / "agent-memory" / "projects.json"
+    entries = json.loads(registry.read_text(encoding="utf-8"))
+    path = str(project.resolve())
+    held = next((n for n, v in entries.items() if v["path"] == path), name)
+    entry = entries.setdefault(held, {"path": path, "seen": "2026-12-01"})
+    if slug is None:
+        entry.pop("link", None)
+    else:
+        entry["link"] = slug
+    registry.write_text(json.dumps(entries), encoding="utf-8")
+
+
 def _settings(path: Path, days: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"lifetimes:\n  forget_after: {days}\n", encoding="utf-8")

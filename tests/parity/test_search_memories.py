@@ -7,8 +7,10 @@ comes from `visible.search_lists`, the quarantine filter of `read._search_load_m
 `memory_search_store`) and on the parity corpus as the global folder, across working folders, children, `--all-memories`,
 caps, days and settings layers.
 
-A project linked into the store or a broken `workspace.toml` is left to Python: the entry says `unsupported`, and the
-test shows the engine had something to say there. Skipped when the Rust binary cannot be built or found
+A project linked into the store is resolved here (`MEM_PROJECT_ID`, the registry's `link:`, a remote the store's links
+name), except where Python would write the registry or print a line: a link it finds by remote (it records the match),
+a stale or unlinked flag, a folder the store lacks. A broken `workspace.toml` is left to Python too: the entry says
+`unsupported`, and the test shows the engine had something to say there. Skipped when the Rust binary cannot be built or found
 (`MEM_RUST_BIN`).
 """
 
@@ -25,7 +27,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from memory_cli.commands import read
 from memory_cli.memories import records, visible
-from memory_cli.memories.locations import LinkUnreachableError
+from memory_cli.memories.locations import LinkUnreachableError, forget_resolution
 from parity import corpus, matching_store, memory_search_store
 
 if TYPE_CHECKING:
@@ -126,6 +128,7 @@ def python_search(case: Case, monkeypatch) -> dict[str, Any]:
     for name, value in machine.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(case.cwd)
+    forget_resolution()  # the engine keeps its answers for the process; the machines here change between calls
     store = machine.store if flags["root"] else None
     asked = {p.resolve() for p in flags["exclude"]}
     scoped, messages = visible.search_lists(
@@ -342,14 +345,16 @@ def test_a_workspace_file_that_reads_is_answered_here(mem_binary, tmp_path, monk
     assert bool(parents) == (text != "parents = false\n")
 
 
-@pytest.mark.parametrize(
-    "extra", [{"MEM_PROJECT_ID": "demo"}, {}], ids=["project-id", "projects-folder"]
-)
-def test_a_linked_project_is_left_to_python(mem_binary, tmp_path, monkeypatch, extra):
+def test_a_project_id_naming_a_folder_without_a_link_is_left_to_python(
+    mem_binary, tmp_path, monkeypatch
+):
     machine = build_alone(tmp_path)
     (machine.store / "projects" / "demo").mkdir(parents=True)
-    why, _ = has_unsupported(mem_binary, case_of(machine), monkeypatch, extra)
+    why, messages = has_unsupported(
+        mem_binary, case_of(machine), monkeypatch, {"MEM_PROJECT_ID": "demo"}
+    )
     assert why
+    assert messages  # the project has no remote, so Python refuses the unknown link
 
 
 @pytest.mark.parametrize("name", ["MEM_SANDBOX", "MEM_PROJECT"])
@@ -392,3 +397,204 @@ def test_the_budget_override_needs_the_clock_gate(mem_binary, tmp_path, monkeypa
     machine.env["MEM_TEST_PARENT_BUDGET_MS"] = "0"
     found = compare(mem_binary, monkeypatch, case_of(machine))
     assert [s for s in found["scopes"] if s[0].startswith("parent")]
+
+
+# --- projects linked into the store ----------------------------------------------------------------------------
+
+REMOTE = "github.com/acme/demo"
+OTHER = "github.com/acme/other"
+LINKED_QUERIES = ["lifetime probe", "retries cache", "cache build retry queue"]
+
+
+def linked_case(machine: Machine, cwd: Path | None = None) -> Case:
+    given = flags(children=True, queries=LINKED_QUERIES)
+    return Case(machine, cwd or machine.project, given, TODAY)
+
+
+def linked_machine(tmp_path: Path, *, remotes=(REMOTE,), project_remote: str | None = REMOTE):
+    """A machine with the store's link `demo` and, unless None, the project's remote."""
+    machine = build_alone(tmp_path)
+    folder = memory_search_store.link_folder(machine.store, "demo", list(remotes))
+    if project_remote:
+        memory_search_store.set_remote(machine.project, f"https://{project_remote}.git")
+    return machine, folder
+
+
+def read_folder_of(found: dict[str, Any], folder: Path, label: str = "project") -> None:
+    """The scope `label` holds the memories of `folder` (a linked folder has a count of its own)."""
+    expected = [m for m in records.load_memories(folder, "project") if not records.quarantined(m)]
+    scope = next(s for s in found["scopes"] if s[0] == label)
+    assert scope[1] == len(expected) > 0
+    assert scope[1] != 60
+
+
+def registry_of(machine: Machine) -> dict[str, Any]:
+    return json.loads(
+        (machine.home / "state" / "agent-memory" / "projects.json").read_text(encoding="utf-8")
+    )
+
+
+@pytest.mark.parametrize("how", ["project-id", "flag"])
+@pytest.mark.parametrize("with_remote", [True, False], ids=["remote", "no-remote"])
+def test_a_project_linked_by_id_or_flag_is_answered_here(
+    mem_binary, tmp_path, monkeypatch, how, with_remote
+):
+    machine, folder = linked_machine(
+        tmp_path,
+        remotes=[REMOTE] if with_remote else [],
+        project_remote=REMOTE if with_remote else None,
+    )
+    if how == "flag":
+        memory_search_store.flag(machine, machine.project, "demo")
+    else:
+        machine.env["MEM_PROJECT_ID"] = "demo"
+    found = compare(mem_binary, monkeypatch, linked_case(machine))
+    read_folder_of(found, folder)
+
+
+def test_a_link_found_by_remote_is_recorded_by_python_then_read_here(
+    mem_binary, tmp_path, monkeypatch
+):
+    machine, folder = linked_machine(tmp_path)
+    case = linked_case(machine)
+    why, _ = has_unsupported(mem_binary, case, monkeypatch)
+    assert why  # Python writes `link: demo` in the registry
+    assert registry_of(machine)["itself"]["link"] == "demo"
+    read_folder_of(compare(mem_binary, monkeypatch, case), folder)
+
+
+def test_an_unlinked_mark_for_the_remote_gives_the_local_folder(mem_binary, tmp_path, monkeypatch):
+    machine, _ = linked_machine(tmp_path, remotes=[OTHER])
+    memory_search_store.link_folder(machine.store, "old", [REMOTE], unlinked="2026-11-01")
+    found = compare(mem_binary, monkeypatch, linked_case(machine))
+    assert next(s for s in found["scopes"] if s[0] == "project")[1] >= 60
+    assert "link" not in registry_of(machine)["itself"]
+    machine.env["MEM_PROJECT_ID"] = "old"  # the id of a tombstoned link does not resolve either
+    alone = Case(machine, machine.project, flags(queries=LINKED_QUERIES), TODAY)
+    assert (
+        next(s for s in compare(mem_binary, monkeypatch, alone)["scopes"] if s[0] == "project")[1]
+        >= 60
+    )
+
+
+def test_a_store_folder_without_a_link_and_an_unknown_id_give_the_local_folder(
+    mem_binary, tmp_path, monkeypatch
+):
+    machine = build_alone(tmp_path)
+    (machine.store / "projects" / "loose").mkdir(parents=True)
+    compare(mem_binary, monkeypatch, linked_case(machine))
+    memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
+    machine.env["MEM_PROJECT_ID"] = "ghost"  # the children have no remote: they would be refused
+    alone = Case(machine, machine.project, flags(queries=LINKED_QUERIES), TODAY)
+    found = compare(mem_binary, monkeypatch, alone)
+    assert next(s for s in found["scopes"] if s[0] == "project")[1] >= 60
+
+
+def stale_flag(machine: Machine) -> None:
+    memory_search_store.link_folder(machine.store, "demo", [REMOTE])
+    memory_search_store.set_remote(machine.project, f"https://{OTHER}.git")
+    memory_search_store.flag(machine, machine.project, "demo")
+
+
+def unlinked_flag(machine: Machine) -> None:
+    memory_search_store.link_folder(machine.store, "demo", [REMOTE], unlinked="2026-11-01")
+    memory_search_store.flag(machine, machine.project, "demo")
+
+
+def flag_without_folder(machine: Machine) -> None:
+    memory_search_store.flag(machine, machine.project, "ghost")
+
+
+def cleared_flag(machine: Machine) -> None:
+    memory_search_store.link_folder(machine.store, "demo", [OTHER])
+    memory_search_store.link_folder(machine.store, "old", [REMOTE], unlinked="2026-11-01")
+    memory_search_store.flag(machine, machine.project, "")
+
+
+def broken_link_file(machine: Machine) -> None:
+    folder = machine.store / "projects" / "bad"
+    folder.mkdir(parents=True)
+    (folder / "mem-project.yaml").write_text("link: [oops\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        (stale_flag, {}, "no longer the linked project"),
+        (unlinked_flag, {}, "was unlinked on another machine"),
+        (flag_without_folder, {}, "holds no folder for it"),
+        (cleared_flag, {}, "registry"),
+        (broken_link_file, {}, None),
+        (lambda m: None, {"MEM_PROJECT_ID": ""}, "holds no folder for it"),
+    ],
+    ids=[
+        "stale-flag",
+        "unlinked-flag",
+        "flag-without-folder",
+        "cleared-flag",
+        "broken-link-file",
+        "empty-id",
+    ],
+)
+def test_what_python_writes_or_prints_is_left_to_it(
+    mem_binary, tmp_path, monkeypatch, capsys, scenario
+):
+    setup, env, effect = scenario
+    machine = build_alone(tmp_path)
+    memory_search_store.set_remote(machine.project, f"https://{REMOTE}.git")
+    setup(machine)
+    before = registry_of(machine)
+    why, messages = has_unsupported(mem_binary, linked_case(machine), monkeypatch, env)
+    assert why
+    said = capsys.readouterr().err + " ".join(messages)
+    if effect is not None and effect != "registry":
+        assert effect in said
+    if setup in {stale_flag, unlinked_flag, cleared_flag}:
+        assert registry_of(machine) != before  # the write Rust leaves to Python
+
+
+def test_a_linked_worktree_is_resolved_through_its_main_worktree(mem_binary, tmp_path, monkeypatch):
+    machine = build_alone(tmp_path)
+    folder = memory_search_store.link_folder(machine.store, "mainlink", [])
+    memory_search_store.flag(machine, machine.home / "main-repo", "mainlink")
+    tree = machine.home / "ws" / "mid" / "tree"
+    found = compare(mem_binary, monkeypatch, linked_case(machine, tree))
+    read_folder_of(found, folder)
+
+
+def test_a_linked_parent_reads_its_store_folder_and_an_unreachable_one_is_passed_over(
+    mem_binary, tmp_path, monkeypatch
+):
+    machine = build_alone(tmp_path)
+    folder = memory_search_store.link_folder(machine.store, "mainlink", [])
+    main = machine.home / "main-repo"
+    memory_search_store.flag(machine, main, "mainlink")
+    found = compare(mem_binary, monkeypatch, linked_case(machine))
+    read_folder_of(found, folder, "parent: main-repo")
+    memory_search_store.flag(machine, main, "ghost")
+    found = compare(mem_binary, monkeypatch, linked_case(machine))
+    assert "parent: main-repo" not in [s[0] for s in found["scopes"]]
+
+
+def test_a_linked_child_reads_its_store_folder_and_a_missing_one_is_left_to_python(
+    mem_binary, tmp_path, monkeypatch
+):
+    machine = build_alone(tmp_path)
+    folder = memory_search_store.link_folder(machine.store, "kidlink", [])
+    kid = machine.children / "kid-a"
+    memory_search_store.flag(machine, kid, "kidlink")
+    found = compare(mem_binary, monkeypatch, linked_case(machine))
+    read_folder_of(found, folder, "child: kid-a")
+    memory_search_store.flag(machine, kid, "ghost")
+    why, _ = has_unsupported(mem_binary, linked_case(machine), monkeypatch)
+    assert why
+
+
+def test_a_submodule_is_resolved_as_its_own_project(mem_binary, tmp_path, monkeypatch):
+    machine = build_alone(tmp_path)
+    sub = memory_search_store.submodule(machine.home / "outer")
+    memory_search_store.set_remote(sub, "https://github.com/acme/sub.git", "upstream")
+    folder = memory_search_store.link_folder(machine.store, "sublink", ["github.com/acme/sub"])
+    memory_search_store.flag(machine, sub, "sublink")
+    found = compare(mem_binary, monkeypatch, linked_case(machine, sub))
+    read_folder_of(found, folder)

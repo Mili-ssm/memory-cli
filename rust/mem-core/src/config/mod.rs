@@ -39,6 +39,12 @@ impl Env {
         )
     }
 
+    /// `env.get(name)` with an empty value kept: for the rare test that is `is not None` in Python.
+    #[must_use]
+    pub fn get_exact(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
     /// `env.get(name)` where an empty value counts as unset, as every truthiness test in `config.py` does.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
