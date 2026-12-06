@@ -79,6 +79,25 @@ def machine(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
+def clean_machine(tmp_path_factory):
+    """The same machine without its unreadable memory files: nothing is left for the binary to hand to Python."""
+    root = tmp_path_factory.mktemp("search-cli-clean")
+    built = memory_search_store.build(root / "machine", user_settings=True, broken=False)
+    search_store.build(built.store, extra=30)
+    return built
+
+
+@pytest.fixture(scope="module")
+def lone_commands(mem_binary, tmp_path_factory):
+    """The binary with no `mem-py` beside it: a search it defers fails, so a passing case ran natively."""
+    if not LAUNCHER.is_file():
+        pytest.skip("no mem-py launcher in this environment")
+    bin_dir = tmp_path_factory.mktemp("lone-bin")
+    shutil.copy2(mem_binary, bin_dir / "mem")
+    return {"python": [str(LAUNCHER)], "rust": [str(bin_dir / "mem")]}
+
+
+@pytest.fixture(scope="module")
 def commands(mem_binary, tmp_path_factory):
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
@@ -133,6 +152,34 @@ def test_native_search_prints_what_python_prints(query, flags, commands, machine
     code, _, _, entries = same_output(commands, machine, tmp_path, [query, *flags])
     assert code == 0
     assert len(entries) == 1 + flags.count("--also")
+
+
+@pytest.mark.parametrize("flags", NATIVE_FLAGS, ids=[" ".join(f) or "plain" for f in NATIVE_FLAGS])
+@pytest.mark.parametrize("query", QUERIES)
+def test_memories_search_runs_natively(query, flags, lone_commands, clean_machine, tmp_path):
+    code, _, err, entries = same_output(lone_commands, clean_machine, tmp_path, [query, *flags])
+    assert code == 0
+    assert "mem-py" not in err
+    assert len(entries) == 1 + flags.count("--also")
+
+
+@pytest.mark.parametrize("scope", ["memories", "all"])
+def test_a_skipped_memory_file_is_left_to_python(scope, commands, machine, lone_commands, tmp_path):
+    """The one thing the clean machine cannot show: Python words the skipped-file lines, so the binary defers."""
+    args = ["lifetime probe", "--scope", scope, "--all-memories"]
+    same_output(commands, machine, tmp_path, args)
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment |= machine.env | {
+        "MEM_TODAY": matching_store.TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+        "MEM_TEST_PARENT_BUDGET_MS": "60000",
+        "PYTHONUTF8": "1",
+    }
+    code, _, err, _ = run(
+        lone_commands["rust"], tmp_path / "lone", args, machine.project, environment
+    )
+    assert code != 0
+    assert "mem-py" in err
 
 
 def test_the_matrix_prints_something(commands, machine, tmp_path):
