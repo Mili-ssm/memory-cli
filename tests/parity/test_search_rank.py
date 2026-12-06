@@ -172,7 +172,8 @@ def test_links_in_every_shape_are_followed_alike(run_rust, request, store):
         assert "literature/queue/README.md" in followed  # a folder
         assert "knowledge/cache/a-copy.md" not in followed  # in code
         assert "knowledge/cache/empty-body.md" in followed  # a span never crosses a blank line
-        assert "knowledge/cache/old.md" in python["knowledge/shard/reenter.md"]  # leaves the root, returns
+        # a link that leaves the root and returns
+        assert "knowledge/cache/old.md" in python["knowledge/shard/reenter.md"]
 
 
 @pytest.mark.parametrize("limit", [1, 3, 50])
