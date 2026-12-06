@@ -11,6 +11,7 @@ mod matching;
 mod model;
 mod parse;
 pub mod rules;
+pub mod scan;
 pub mod search;
 mod sightings;
 mod write;
