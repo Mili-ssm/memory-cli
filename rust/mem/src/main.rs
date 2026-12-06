@@ -1,4 +1,4 @@
-//! The `mem` command. `mem show` of notes, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) are native; every other argv runs the Python engine of the same installation.
+//! The `mem` command. `mem show` of notes, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-index status` are native; every other argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
 //!
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
@@ -13,6 +13,7 @@
 mod cli;
 mod fallback;
 mod find;
+mod hook;
 mod index;
 mod load_records;
 mod match_entries;
@@ -29,7 +30,7 @@ mod yaml_dump;
 mod yaml_load;
 
 /// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entries are the
-/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices`, `__session-rules`, `__update`, `__state-dir` and `__hold-write-lock`, and `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`) and `session-index` (`session_index.rs`), which hand back any call they do not print by themselves.
+/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices`, `__session-rules`, `__update`, `__state-dir` and `__hold-write-lock`, and `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`), `session-index` (`session_index.rs`) and `hook` for `offload-policy` and `session-index status` (`hook.rs`), which hand back any call they do not print by themselves.
 fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
     match args.split_first() {
         Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
@@ -64,7 +65,8 @@ fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
         Some((command, rest)) if command == update_records::COMMAND => {
             Some(update_records::run(rest))
         }
-        _ => show::run(args)
+        _ => hook::run(args)
+            .or_else(|| show::run(args))
             .or_else(|| find::run(args))
             .or_else(|| index::run(args))
             .or_else(|| search::run(args))
