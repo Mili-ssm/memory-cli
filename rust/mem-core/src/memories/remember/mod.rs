@@ -458,3 +458,6 @@ pub fn run(call: &Call) -> Outcome {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

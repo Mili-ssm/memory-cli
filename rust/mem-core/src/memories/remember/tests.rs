@@ -1,0 +1,132 @@
+use super::{Call, run};
+use crate::config::Env;
+use crate::memories::Outcome;
+use std::path::Path;
+
+struct World {
+    _dir: tempfile::TempDir,
+    env: Env,
+    project: std::path::PathBuf,
+}
+
+fn world() -> World {
+    let dir = tempfile::tempdir().expect("a folder");
+    let project = dir.path().join("proj");
+    std::fs::create_dir(&project).expect("a project");
+    let data = dir.path().join("data");
+    let config = dir.path().join("config");
+    let pairs = [
+        ("MEM_PROJECT", project.to_str().expect("utf-8")),
+        ("MEM_DATA", data.to_str().expect("utf-8")),
+        ("XDG_CONFIG_HOME", config.to_str().expect("utf-8")),
+        ("MEM_USAGE_LOG", "0"),
+    ];
+    World {
+        env: Env::from_pairs(pairs),
+        project,
+        _dir: dir,
+    }
+}
+
+fn call<'a>(env: &'a Env, cwd: &'a Path, kind: &'a str, claim: &'a str) -> Call<'a> {
+    Call {
+        env,
+        cwd,
+        store: None,
+        today: "2026-12-06",
+        kind,
+        claim,
+        context: None,
+        topic: None,
+        reach: None,
+        weight: None,
+        body_file: None,
+        force: false,
+        owner_approved: false,
+    }
+}
+
+fn done(outcome: Outcome) -> (String, String, i32) {
+    match outcome {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } => (stdout, stderr, code),
+        Outcome::Defer(why) => panic!("deferred: {why}"),
+    }
+}
+
+#[test]
+fn a_memory_is_written_named_after_its_claim_and_a_state_gets_its_end() {
+    let world = world();
+    let cwd = world.project.clone();
+    let (out, err, code) = done(run(&call(
+        &world.env,
+        &cwd,
+        "state",
+        "  A  state: of things ",
+    )));
+    assert_eq!(
+        (out.as_str(), err.as_str(), code),
+        ("m:a-state-of-things\t.memory/a-state-of-things.md\n", "", 0)
+    );
+    let text = std::fs::read_to_string(world.project.join(".memory/a-state-of-things.md"))
+        .expect("written");
+    assert_eq!(
+        text,
+        "---\nkind: state\nclaim: 'A state: of things'\ncreated: '2026-12-06'\nobserved: 1\nstatus: active\nvalid_until: '2027-01-05'\n---\n"
+    );
+}
+
+#[test]
+fn the_same_claim_is_refused_unless_forced_and_a_taken_name_gets_a_number() {
+    let world = world();
+    let cwd = world.project.clone();
+    done(run(&call(&world.env, &cwd, "lesson", "Twice")));
+    let (out, err, code) = done(run(&call(&world.env, &cwd, "lesson", "twice!")));
+    assert_eq!((out.as_str(), code), ("", 3));
+    assert!(err.starts_with("m:twice\tTwice\nmem: a memory with the same claim exists"));
+    let mut forced = call(&world.env, &cwd, "lesson", "Twice");
+    forced.force = true;
+    let (out, _, code) = done(run(&forced));
+    assert_eq!((out.as_str(), code), ("m:twice-2\t.memory/twice-2.md\n", 0));
+}
+
+#[test]
+fn what_python_refuses_before_writing_is_refused_the_same_way() {
+    let world = world();
+    let cwd = world.project.clone();
+    let (_, err, code) = done(run(&call(&world.env, &cwd, "lesson", " \t ")));
+    assert_eq!((err.as_str(), code), ("mem: the claim is empty.\n", 2));
+    let (_, err, code) = done(run(&call(&world.env, &cwd, "finding", "A finding")));
+    assert_eq!(
+        (err.as_str(), code),
+        ("mem: a finding needs at least one --source.\n", 2)
+    );
+    let mut topic = call(&world.env, &cwd, "lesson", "x");
+    topic.topic = Some("other");
+    let (_, _, code) = done(run(&topic));
+    assert_eq!(code, 2);
+    assert!(!world.project.join(".memory").exists());
+}
+
+#[test]
+fn what_the_port_cannot_answer_is_deferred_before_any_write() {
+    let world = world();
+    let cwd = world.project.clone();
+    for (kind, claim) in [
+        ("lesson", "password = hunter2hunter2"),
+        ("lesson", "Armenian \u{561}\u{562}"),
+        ("nope", "x"),
+    ] {
+        assert!(
+            matches!(run(&call(&world.env, &cwd, kind, claim)), Outcome::Defer(_)),
+            "{claim}"
+        );
+    }
+    let mut body = call(&world.env, &cwd, "lesson", "x");
+    body.body_file = Some("missing.md");
+    assert!(matches!(run(&body), Outcome::Defer(_)));
+    assert!(!world.project.join(".memory").exists());
+}
