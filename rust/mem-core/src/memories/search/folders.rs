@@ -38,14 +38,14 @@ fn under(base: &str, rest: &str) -> PathBuf {
 }
 
 /// A child project with a memory folder.
-pub(super) struct Child {
-    pub(super) name: String,
-    pub(super) path: PathBuf,
-    pub(super) folder: PathBuf,
+pub(crate) struct Child {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) folder: PathBuf,
 }
 
 /// The resolver of one search: the environment and the locations it reads once.
-pub(super) struct Folders<'a> {
+pub(crate) struct Folders<'a> {
     env: &'a Env,
     locations: Locations<'a>,
 }
@@ -59,7 +59,7 @@ fn refused(refusal: Refusal) -> Unsupported {
 }
 
 impl<'a> Folders<'a> {
-    pub(super) fn new(env: &'a Env) -> Result<Self, Unsupported> {
+    pub(crate) fn new(env: &'a Env) -> Result<Self, Unsupported> {
         Ok(Self {
             env,
             locations: Locations::new(env).map_err(refused)?,
@@ -67,7 +67,7 @@ impl<'a> Folders<'a> {
     }
 
     /// `project_root`: `MEM_PROJECT`, else the main worktree of `cwd`.
-    pub(super) fn project_root(
+    pub(crate) fn project_root(
         &self,
         cwd: &Path,
         timeout: Option<Duration>,
@@ -76,13 +76,26 @@ impl<'a> Folders<'a> {
     }
 
     /// `memory_folder`: the store folder the project is linked to, else its `.memory/`.
-    pub(super) fn memory_folder(&self, project: &Path) -> Result<PathBuf, Unsupported> {
+    pub(crate) fn memory_folder(&self, project: &Path) -> Result<PathBuf, Unsupported> {
         self.locations.memory_folder(project).map_err(refused)
+    }
+
+    /// `memory_folder` where Python's `LinkUnreachableError` is an answer, not a stop: `None` for a linked project
+    /// whose folder cannot be reached (the session start leaves that project out).
+    pub(crate) fn reachable_memory_folder(
+        &self,
+        project: &Path,
+    ) -> Result<Option<PathBuf>, Unsupported> {
+        match self.locations.memory_folder(project) {
+            Ok(folder) => Ok(Some(folder)),
+            Err(Refusal::Unreachable) => Ok(None),
+            Err(refusal) => Err(refused(refusal)),
+        }
     }
 
     /// `memories_root`: `MEM_MEMORIES`, else the first non-blank line of the `memories` config file, else the
     /// writable store's `memories/`.
-    pub(super) fn memories_root(
+    pub(crate) fn memories_root(
         &self,
         store: Option<&Path>,
     ) -> Result<Option<PathBuf>, Unsupported> {
@@ -147,7 +160,7 @@ impl<'a> Folders<'a> {
     }
 
     /// `find_parents`: the parent folders of the project found from `cwd`, nearest first.
-    pub(super) fn parents(&self, cwd: &Path) -> Result<Vec<PathBuf>, Unsupported> {
+    pub(crate) fn parents(&self, cwd: &Path) -> Result<Vec<PathBuf>, Unsupported> {
         if self.env.get("MEM_SANDBOX") == Some("1") {
             return Ok(Vec::new());
         }
@@ -186,7 +199,7 @@ impl<'a> Folders<'a> {
     }
 
     /// `find_children`: the registered projects strictly inside `project` that have a memory folder, by path.
-    pub(super) fn children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
+    pub(crate) fn children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
         if self.env.get("MEM_SANDBOX") == Some("1") {
             return Ok(Vec::new());
         }
@@ -233,7 +246,7 @@ fn parts(path: &Path) -> Vec<String> {
 
 /// `parent_labels`: `parent: <folder name>`; two folders with the same name get the shortest path tail that tells
 /// them apart.
-pub(super) fn parent_labels(paths: &[PathBuf]) -> Vec<String> {
+pub(crate) fn parent_labels(paths: &[PathBuf]) -> Vec<String> {
     let all: Vec<Vec<String>> = paths.iter().map(|p| parts(p)).collect();
     let names: Vec<Option<&std::ffi::OsStr>> = paths.iter().map(|p| p.file_name()).collect();
     all.iter()
