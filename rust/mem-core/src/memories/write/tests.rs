@@ -126,4 +126,10 @@ fn a_datetime_left_in_the_record_is_handed_to_python() {
         matches!(result, Err(UpdateError::OnlyPython(_))),
         "{result:?}"
     );
+    assert!(matches!(writable(&memory), Err(UpdateError::OnlyPython(_))));
+    let (_dir, plain) = load("no frontmatter\n");
+    assert!(
+        writable(&plain).is_ok(),
+        "Python's own refusals are not deferrals"
+    );
 }
