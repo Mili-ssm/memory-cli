@@ -88,6 +88,9 @@ pub struct Memory {
     pub moved_to: Option<String>,
     pub moved_from: Option<String>,
     pub moved_on: Option<String>,
+    /// `mark_repository` set it: a repository commits the file, so its owner confirmation is not the reader's.
+    #[serde(skip)]
+    pub from_repository: bool,
     /// The file the record was read from; not part of the record the tests compare.
     #[serde(skip)]
     pub path: Option<PathBuf>,
@@ -152,8 +155,15 @@ impl Memory {
             moved_to: None,
             moved_from: None,
             moved_on: None,
+            from_repository: false,
             path: None,
         }
+    }
+
+    /// `mark_repository` for one record: it came from a repository, and the owner confirmation in the file goes.
+    pub fn mark_repository(&mut self) {
+        self.from_repository = true;
+        self.owner_confirmed = None;
     }
 }
 

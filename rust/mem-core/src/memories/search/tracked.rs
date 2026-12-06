@@ -57,11 +57,10 @@ fn handles(listing: &[u8]) -> Option<HashSet<String>> {
     Some(found)
 }
 
-/// `marked_tracked` for `project`, whose memory folder is its own `.memory/` (`in_repository`); a project whose
-/// memories live elsewhere (a linked folder) marks nothing.
-#[must_use]
-pub fn marks_of(project: &Path, in_repository: bool) -> Marks {
-    if !git_above(project) || !in_repository {
+/// What `tracked_memories` says of `project`, whose memory folder is its own `.memory/` (`in_repository`; a linked
+/// project marks nothing). `failed` is what git missing, failing or timing out means.
+fn tracked(project: &Path, in_repository: bool, failed: Marks) -> Marks {
+    if !in_repository {
         return Marks::None;
     }
     let folder = project.join(MEMORY_DIR);
@@ -69,9 +68,26 @@ pub fn marks_of(project: &Path, in_repository: bool) -> Marks {
         return Marks::All;
     }
     match tracked_listing(project) {
-        None => Marks::All,
+        None => failed,
         Some(listing) => handles(&listing).map_or(Marks::All, Marks::Handles),
     }
+}
+
+/// `marked_tracked` for `project` (search's parents and children): no `.git` above marks nothing, and git failing
+/// marks every record (`failed=None`).
+#[must_use]
+pub fn marks_of(project: &Path, in_repository: bool) -> Marks {
+    if !git_above(project) {
+        return Marks::None;
+    }
+    tracked(project, in_repository, Marks::All)
+}
+
+/// `tracked_memories(project)` as session start calls it, with the default `failed=frozenset()`: git missing,
+/// failing or timing out marks nothing. It does not look for a `.git` above first.
+#[must_use]
+pub fn marks_at_start(project: &Path, in_repository: bool) -> Marks {
+    tracked(project, in_repository, Marks::None)
 }
 
 #[cfg(test)]
