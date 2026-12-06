@@ -6,7 +6,6 @@
 //! a line, the answer is [`Unsupported`] and the caller hands the command to Python.
 
 mod project;
-mod sha1;
 mod status;
 mod store;
 

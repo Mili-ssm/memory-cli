@@ -1,10 +1,17 @@
 //! The decision items of one folder's curation queue and the counts behind "Curation due"
 //! (`commands/curate.py`: `Decisions`, `_decisions`, `_changed_since`).
 //!
-//! Not ported: the "no short form" kind (it needs the corroborate fill rules; Python leaves it out without
-//! `attempts`).
+//! The "no short form" kind is `fill`; the "Curation due" line of session start, with its passes and marks, is
+//! `session`.
+
+mod fill;
+mod session;
+
+pub use fill::{Attempts, Fill};
+pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_line};
 
 use super::matching::{self, Budget};
+use super::rules::Unsupported;
 use super::{Memory, sightings};
 use crate::py::epoch_days;
 use jiff::Timestamp;
@@ -12,19 +19,21 @@ use jiff::tz::TimeZone;
 use std::collections::{BTreeMap, HashSet};
 
 const STALE_DAYS: i64 = 90;
+/// The longest lifetime a memory may be given (`lifetimes.MAX_DAYS`); `today` plus it must stay a Python `date`.
+const LONGEST_LIFETIME_DAYS: i64 = 36_500;
 const FREQUENT: u32 = 3;
 const STANDING_KINDS: [&str; 3] = ["constraint", "decision", "state"];
 const DATE_MIN: &str = "0001-01-01";
 const DATE_MAX: &str = "9999-12-31";
 
-/// The label of each kind of decision item, in the order the session-start line lists them. Python's "no short form"
-/// kind (`nofill`) is not ported, so it is not listed here.
-pub const LABELS: [(&str, &str); 6] = [
+/// The label of each kind of decision item, in the order the session-start line lists them.
+pub const LABELS: [(&str, &str); 7] = [
     ("refuted", "refuted again"),
     ("pair", "same or opposite"),
     ("state", "newer state"),
     ("seen", "seen often"),
     ("stale", "not confirmed in 90 days"),
+    ("nofill", "no short form"),
     ("moved", "moved, not reviewed"),
 ];
 
@@ -45,6 +54,7 @@ pub struct Decisions<'a> {
     pub state: Vec<Couple<'a>>,
     pub seen: Vec<&'a Memory>,
     pub stale: Vec<&'a Memory>,
+    pub nofill: Vec<&'a Memory>,
     pub moved: Vec<&'a Memory>,
     pub pairs_checked: bool,
 }
@@ -74,6 +84,7 @@ impl Decisions<'_> {
         for (name, items) in [
             ("seen", &self.seen),
             ("stale", &self.stale),
+            ("nofill", &self.nofill),
             ("moved", &self.moved),
         ] {
             for m in items {
@@ -97,36 +108,49 @@ impl Decisions<'_> {
 }
 
 /// What `decisions` takes besides the memories: `since` limits the pair kinds to pairs with a memory changed since
-/// then, `budget` is spent by those comparisons.
+/// then, `budget` is spent by those comparisons, `fill` turns on the "no short form" kind (the memories of a project
+/// folder already marked `from repository`).
 #[derive(Default)]
 pub struct Options<'a> {
     pub since: Option<&'a str>,
     pub budget: Option<&'a mut Budget>,
+    pub fill: Option<Fill<'a>>,
 }
 
 fn date_or<'a>(date: Option<&'a String>, default: &'a str) -> &'a str {
     date.map_or(default, String::as_str)
 }
 
-/// The day a file was last written in the local zone (`TZ` or the system's), as days since the epoch.
-fn written_day(memory: &Memory) -> Option<i64> {
-    let modified = std::fs::metadata(memory.path.as_ref()?)
-        .ok()?
-        .modified()
-        .ok()?;
-    let moment = Timestamp::try_from(modified).ok()?;
+/// The day a file was last written in the local zone (`TZ` or the system's), as days since the epoch; `None` when the
+/// file cannot be read, as `_changed_since` reads it.
+///
+/// # Errors
+/// [`Unsupported`] for a write time outside the years 1 to 9999: Python's `date.fromtimestamp` raises there (or
+/// fails with an `OSError` it catches, at the far end), and the folder's count is dropped.
+fn written_day(memory: &Memory) -> Result<Option<i64>, Unsupported> {
+    const OUT_OF_RANGE: Unsupported = Unsupported("a file write time outside the years 1 to 9999");
+    let Some(path) = memory.path.as_ref() else {
+        return Ok(None);
+    };
+    let Some(modified) = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()) else {
+        return Ok(None);
+    };
+    let moment = Timestamp::try_from(modified).map_err(|_| OUT_OF_RANGE)?;
     let day = TimeZone::system().to_datetime(moment).date();
-    epoch_days(&day.to_string())
+    if day.year() < 1 {
+        return Err(OUT_OF_RANGE);
+    }
+    Ok(epoch_days(&day.to_string()))
 }
 
 /// `_changed_since`: handles of the memories changed on or after `since`, newest change first: created then, or
 /// its file written then, or no `created`, or the file cannot be read.
-fn changed_since(live: &[&Memory], since: &str) -> Vec<String> {
+fn changed_since(live: &[&Memory], since: &str) -> Result<Vec<String>, Unsupported> {
     let since_day = epoch_days(since).unwrap_or(0);
     let max_day = epoch_days(DATE_MAX).unwrap_or(0);
     let mut found: Vec<(i64, &str)> = Vec::new();
     for m in live {
-        let written = written_day(m);
+        let written = written_day(m)?;
         let created = m.created.as_deref().and_then(epoch_days);
         if let (Some(created), Some(written)) = (created, written) {
             if created < since_day && written < since_day {
@@ -142,7 +166,20 @@ fn changed_since(live: &[&Memory], since: &str) -> Vec<String> {
             .cmp(day_a)
             .then_with(|| crate::files::code_points(a).cmp(crate::files::code_points(b)))
     });
-    found.into_iter().map(|(_, h)| h.to_owned()).collect()
+    Ok(found.into_iter().map(|(_, h)| h.to_owned()).collect())
+}
+
+/// Whether Python's date arithmetic on `today` (the stale cutoff, a lifetime's end) stays inside `date.min` and
+/// `date.max`; where it overflows Python raises and drops the folder's count.
+fn arithmetic_holds(today: &str) -> bool {
+    let (Some(day), Some(min), Some(max)) = (
+        epoch_days(today),
+        epoch_days(DATE_MIN),
+        epoch_days(DATE_MAX),
+    ) else {
+        return false;
+    };
+    day - STALE_DAYS >= min && day + LONGEST_LIFETIME_DAYS <= max
 }
 
 /// `not m.promote`: no `promote` mark, or an empty one.
@@ -208,17 +245,49 @@ fn split_pairs(found: Vec<matching::Pair<'_>>) -> (Vec<Couple<'_>>, Vec<Couple<'
     (same, state)
 }
 
+/// `_decision_nofill`: the memories the fill will not write; none without `fill`.
+fn nofill<'a>(
+    kept: &[&'a Memory],
+    fill: Option<Fill<'_>>,
+    today: &str,
+) -> Result<Vec<&'a Memory>, Unsupported> {
+    let Some(fill) = fill else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for memory in kept {
+        if fill.wont_write(memory, today)? {
+            found.push(*memory);
+        }
+    }
+    Ok(found)
+}
+
 /// `_decisions`: the decision items of one folder from what the loader returned: superseded memories and unreadable
 /// files are left out.
-#[must_use]
-pub fn decisions<'a>(loaded: &'a [Memory], today: &str, options: Options<'_>) -> Decisions<'a> {
-    let Options { since, mut budget } = options;
+///
+/// # Errors
+/// [`Unsupported`] where Python's `_decisions` raises: a day whose date arithmetic overflows, or a file write time
+/// outside the years 1 to 9999 (with `since`).
+pub fn decisions<'a>(
+    loaded: &'a [Memory],
+    today: &str,
+    options: Options<'_>,
+) -> Result<Decisions<'a>, Unsupported> {
+    if !arithmetic_holds(today) {
+        return Err(Unsupported("a day Python's date arithmetic overflows on"));
+    }
+    let Options {
+        since,
+        mut budget,
+        fill,
+    } = options;
     let kept: Vec<&Memory> = loaded
         .iter()
         .filter(|m| m.error.is_none() && m.superseded_by.is_none())
         .collect();
     let live: Vec<&Memory> = kept.iter().copied().filter(|m| m.is_live(today)).collect();
-    let among = since.map(|since| changed_since(&live, since));
+    let among = since.map(|since| changed_since(&live, since)).transpose()?;
     let among = among.as_deref();
     let refuted = matching::refuted_pairs(&kept, today, among, budget.as_deref_mut())
         .into_iter()
@@ -230,7 +299,7 @@ pub fn decisions<'a>(loaded: &'a [Memory], today: &str, options: Options<'_>) ->
         .filter(|m| sightings::standing(m) == Some("unconfirmed"))
         .map(|m| m.handle.as_str())
         .collect();
-    Decisions {
+    Ok(Decisions {
         refuted,
         same,
         state,
@@ -240,9 +309,10 @@ pub fn decisions<'a>(loaded: &'a [Memory], today: &str, options: Options<'_>) ->
             .filter(|m| m.scope == "project" && observed_often(m) && unpromoted(m))
             .collect(),
         stale: stale(&live, today, &unconfirmed),
+        nofill: nofill(&kept, fill, today)?,
         moved: moved(&live, &unconfirmed),
         pairs_checked: budget.is_none_or(|budget| !budget.exhausted),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -271,7 +341,13 @@ mod tests {
     }
 
     #[test]
-    fn the_unported_kind_is_not_listed() {
-        assert!(LABELS.iter().all(|(name, _)| *name != "nofill"));
+    fn the_labels_follow_python_s_order_with_the_fill_kind() {
+        let names: Vec<_> = LABELS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "refuted", "pair", "state", "seen", "stale", "nofill", "moved"
+            ]
+        );
     }
 }

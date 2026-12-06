@@ -6,12 +6,13 @@
 //! [`Unsupported`].
 
 use super::Unsupported;
-use super::sha1;
 use crate::files::is_file;
 use crate::py::is_space;
 use crate::usage::resolve;
 use serde_json::{Map, Value};
+use sha1::{Digest as _, Sha1};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const STATUS_NAME: &str = "status.json";
@@ -212,7 +213,15 @@ fn store_dir(data: &Path, job: &str, store: &Path) -> Result<PathBuf, Unsupporte
     let text = resolved
         .to_str()
         .ok_or_else(|| unsupported("a store path that is not UTF-8"))?;
-    Ok(data.join(job).join(&sha1::hex(text.as_bytes())[..12]))
+    // `hashlib.sha1(...).hexdigest()[:12]`: the first six bytes in lowercase hex.
+    let name = Sha1::digest(text.as_bytes())
+        .iter()
+        .take(6)
+        .fold(String::new(), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        });
+    Ok(data.join(job).join(name))
 }
 
 /// `auto_state.failure_line`.
