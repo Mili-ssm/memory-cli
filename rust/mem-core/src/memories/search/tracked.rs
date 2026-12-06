@@ -80,7 +80,7 @@ pub fn marks_of(project: &Path, in_repository: bool) -> Marks {
     if !git_above(project) {
         return Marks::None;
     }
-    tracked(project, in_repository, Marks::None)
+    tracked(project, in_repository, Marks::All)
 }
 
 /// `tracked_memories(project)` as session start calls it, with the default `failed=frozenset()`: git missing,

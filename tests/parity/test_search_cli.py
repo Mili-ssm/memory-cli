@@ -180,3 +180,63 @@ def test_deferred_calls_print_pythons_output(name, commands, machine, tmp_path):
 )
 def test_other_conditions_print_pythons_output(args, env, commands, machine, tmp_path):
     same_output(commands, machine, tmp_path, args, env=env)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for git is a shell script")
+@pytest.mark.parametrize("git", ["working", "failing"])
+def test_a_parent_marks_follow_git_and_every_record_when_git_cannot_say(git, commands, tmp_path):
+    """Python's `marked_tracked(failed=None)` marks every record of a parent `from repository` when `git ls-files`
+    fails, and only the tracked ones when it answers. (`machine` holds unreadable files, which Python answers.)"""
+    home = tmp_path / "home"
+    parent = home / "repo"
+    project = parent / "proj"
+    for folder in (parent, project):
+        (folder / ".memory").mkdir(parents=True)
+        matching_store.write_memory(
+            folder / ".memory", "tracked-one", {"claim": "Probe alpha routes retries"}
+        )
+        matching_store.write_memory(
+            folder / ".memory",
+            "loose-two",
+            {
+                "claim": "Probe beta routes retries",
+                "origin": "transcript",
+                "owner_confirmed": "2026-11-01",
+            },
+        )
+    subprocess.run(["git", "-C", str(parent), "init", "-q"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(parent), "add", ".memory/tracked-one.md"], check=True)
+    subprocess.run(["git", "-C", str(project), "init", "-q"], check=True, capture_output=True)
+    store = home / "store"
+    (store / "memories").mkdir(parents=True)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    real = shutil.which("git")
+    (shim / "git").write_text(
+        f'#!/bin/sh\ncase "$*" in *ls-files*) exit 1;; esac\nexec "{real}" "$@"\n',
+        encoding="utf-8",
+    )
+    (shim / "git").chmod(0o755)
+    path = os.environ["PATH"] if git == "working" else f"{shim}{os.pathsep}{os.environ['PATH']}"
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment |= {
+        "PATH": path,
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / "config"),
+        "XDG_STATE_HOME": str(home / "state"),
+        "XDG_DATA_HOME": str(home / "share"),
+        "MEM_STORE": str(store),
+        "MEM_TODAY": matching_store.TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+        "MEM_TEST_PARENT_BUDGET_MS": "60000",
+    }
+    results = {
+        name: run(command, tmp_path / name, ["probe", "--scope", "memories"], project, environment)
+        for name, command in commands.items()
+    }
+    assert results["rust"] == results["python"]
+    out = results["python"][1]
+    assert "-- memories (parent: repo) --" in out
+    parent_lines = out.split("-- memories (parent: repo) --")[1].splitlines()[1:3]
+    marked = {line.split("\t")[0]: "from repository" in line for line in parent_lines}
+    assert marked == {"m:tracked-one": True, "m:loose-two": git == "failing"}
