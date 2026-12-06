@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -433,6 +434,7 @@ def link_remotes(work: Path) -> None:
     (path / "link-remotes").write_text("github.com/nobody/*\n", encoding="utf-8")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="no /dev/stdin on Windows")
 @pytest.mark.parametrize("setup", [None, link_remotes], ids=["native-otherwise", "deferred-anyway"])
 def test_a_body_on_standard_input_reaches_python_whole(setup, lone, beside, machine, tmp_path):
     """A pipe cannot be read twice: the binary leaves it unread and Python writes the same body as when it runs alone."""
