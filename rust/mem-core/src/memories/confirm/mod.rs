@@ -9,18 +9,18 @@
 //! decided before the first write and returns [`Outcome::Defer`] with the lock released, so the caller hands the
 //! whole command to Python.
 
-pub(super) mod lifetimes;
-
+use super::command::lifetimes::load_for;
+use super::command::{
+    Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, plus_days,
+    refresh_registry, run_locked,
+};
 use super::{MANUAL, Memory, Scope, UpdateError, load_memories, log_before, update, writable};
 use crate::config::Env;
 use crate::memories::search::Folders;
-use crate::platform::write_lock::{self, LockError};
 use crate::session::register;
-use crate::usage::{self, Json, resolve};
+use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
-
-pub(super) const STORE_MARKER: &str = "mem-store.yaml";
 
 /// What the command is asked.
 pub struct Call<'a> {
@@ -35,44 +35,6 @@ pub struct Call<'a> {
     pub is_global: bool,
     /// Today as `YYYY-MM-DD`.
     pub today: &'a str,
-}
-
-/// What the command printed, or why Python must run it.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Nothing was written: Python answers.
-    Defer(String),
-    Done {
-        stdout: String,
-        stderr: String,
-        code: i32,
-    },
-}
-
-fn defer<T>(why: &str) -> Result<T, Outcome> {
-    Err(Outcome::Defer(why.to_owned()))
-}
-
-fn done(stdout: String, stderr: String, code: i32) -> Outcome {
-    Outcome::Done {
-        stdout,
-        stderr,
-        code,
-    }
-}
-
-/// `date + days` as an ISO date; `None` past year 9999 (Python raises there).
-pub(super) fn plus_days(today: &str, days: i64) -> Option<String> {
-    let day: jiff::civil::Date = today.parse().ok()?;
-    let end = day
-        .checked_add(jiff::Span::new().try_days(days).ok()?)
-        .ok()?;
-    (end.year() <= 9999).then(|| end.to_string())
-}
-
-/// `inside(path, store)`: the path, symlinks resolved, is the store or lies in it.
-pub(super) fn inside(path: &Path, store: &Path) -> bool {
-    resolve(path).starts_with(resolve(store))
 }
 
 /// The memory the call names in the chosen scope; `Defer` for everything Python words differently (a handle in
@@ -110,10 +72,7 @@ fn registry(
     let Some(root) = root.filter(|_| scope == Scope::Project) else {
         return Ok(None);
     };
-    match register::plan(call.env, root, call.today) {
-        Ok(planned) => Ok(planned),
-        Err(_) => defer("a registry of projects this port cannot write back"),
-    }
+    plan_registry(call.env, root, call.today)
 }
 
 struct Prepared<'a> {
@@ -135,10 +94,7 @@ fn prepare<'a>(
         return defer("an unreadable record");
     }
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
-    if call
-        .store
-        .is_some_and(|store| !store.join(STORE_MARKER).is_file() && inside(path, store))
-    {
+    if in_read_only_store(call.store, &[path]) {
         return defer("a record in a read-only store");
     }
     if let Some(refused) = moved(memory) {
@@ -160,8 +116,7 @@ fn prepare<'a>(
         Some(root) => folders.memory_folder(root).ok(),
         None => None,
     };
-    let Some(lifetimes) = lifetimes::load_for(call.env, call.store, folder.as_deref(), scope)
-    else {
+    let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), scope) else {
         return defer("settings Python reports problems about");
     };
     let mut changes = vec![
@@ -231,23 +186,14 @@ fn apply(call: &Call, prepared: &Prepared) -> Outcome {
         Err(UpdateError::Python(error)) => return failed(error.message),
         Err(error) => return failed(error.to_string()),
     };
-    if let (Some(root), true) = (&prepared.root, prepared.registry.is_some())
-        && let Ok(Some(planned)) = register::plan(call.env, root, call.today)
-        && planned.changes()
-    {
-        let _ = register::write(&planned); // a failure never changes what the command prints
+    if let (Some(root), true) = (&prepared.root, prepared.registry.is_some()) {
+        refresh_registry(call.env, root, call.today);
     }
     let entry = [
         ("cmd", Json::Str(call.command.to_owned())),
         ("scope", Json::Str(memory.scope.to_owned())),
     ];
-    usage::log_usage(
-        call.store,
-        &entry,
-        call.env,
-        &usage::utc_stamp(call.env),
-        Some(call.cwd),
-    );
+    log_usage_line(call.store, &entry, call.env, call.cwd);
     done(lines(memory, &after, call.today), String::new(), 0)
 }
 
@@ -265,47 +211,31 @@ fn moved(memory: &Memory) -> Option<Outcome> {
     ))
 }
 
-fn decide(call: &Call) -> Outcome {
-    let attempt = || -> Result<Outcome, Outcome> {
-        let Ok(folders) = Folders::new(call.env) else {
-            return defer("a location Python resolves with side effects");
-        };
-        let Ok(root) = folders.project_root(call.cwd, None) else {
-            return defer("a project root Python resolves with side effects");
-        };
-        let project = match &root {
-            Some(root) => match folders.memory_folder(root) {
-                Ok(folder) => load_memories(&folder, Scope::Project),
-                Err(_) => return defer("a linked project folder"),
-            },
-            None => Vec::new(),
-        };
-        let global = match folders.memories_root(call.store) {
-            Ok(Some(folder)) => load_memories(&folder, Scope::Global),
-            Ok(None) => Vec::new(),
-            Err(_) => return defer("a global folder Python resolves differently"),
-        };
-        let prepared = prepare(call, &folders, &project, &global, root)?;
-        Ok(apply(call, &prepared))
-    };
-    attempt().unwrap_or_else(|outcome| outcome)
-}
-
 /// Runs the command under the write lock. Nothing is written when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
-    match write_lock::held_in_state(call.env, None, || decide(call)) {
-        Ok(outcome) => outcome,
-        Err(LockError::Busy(busy)) => done(
-            String::new(),
-            format!("mem: {busy}\n"),
-            write_lock::BUSY_EXIT,
-        ),
-        Err(LockError::Io(_) | LockError::NoStateFolder) => {
-            Outcome::Defer("the write lock cannot be taken".to_owned())
-        }
-    }
+    run_locked(call.env, || decide(call))
 }
 
-#[cfg(test)]
-mod tests;
+fn decide(call: &Call) -> Result<Outcome, Outcome> {
+    let Ok(folders) = Folders::new(call.env) else {
+        return defer("a location Python resolves with side effects");
+    };
+    let Ok(root) = folders.project_root(call.cwd, None) else {
+        return defer("a project root Python resolves with side effects");
+    };
+    let project = match &root {
+        Some(root) => match folders.memory_folder(root) {
+            Ok(folder) => load_memories(&folder, Scope::Project),
+            Err(_) => return defer("a linked project folder"),
+        },
+        None => Vec::new(),
+    };
+    let global = match folders.memories_root(call.store) {
+        Ok(Some(folder)) => load_memories(&folder, Scope::Global),
+        Ok(None) => Vec::new(),
+        Err(_) => return defer("a global folder Python resolves differently"),
+    };
+    let prepared = prepare(call, &folders, &project, &global, root)?;
+    Ok(apply(call, &prepared))
+}

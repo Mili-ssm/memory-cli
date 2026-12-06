@@ -1,61 +1,27 @@
 //! The `forget_after` lifetime in force for a memory (`memories/lifetimes.py`, `commands/common.py::memory_lifetimes`).
 //! Search reads no other lifetime. A bad or unreadable settings file is skipped, as there; problems are not printed.
 
-use crate::config::{Env, config_dir};
+use crate::config::Env;
+use crate::memories::lifetimes::{PROJECT_FILE, layers};
 use crate::memories::{Memory, Scope};
-use crate::platform::safe_io::read_bounded;
-use crate::yaml::{Profile, Value, load};
 use std::path::Path;
 
 const FORGET_AFTER_DAYS: i64 = 60;
-const MAX_DAYS: i64 = 36500;
-const PROJECT_FILE: &str = "mem-project.yaml";
-const USER_FILE: &str = "settings.yaml";
-const STORE_MARKER: &str = "mem-store.yaml";
 const PROJECTS_DIR: &str = "projects";
-/// `project_file.MAX_BYTES`: a settings file from a cloned repository is not read when larger.
-const MAX_BYTES: u64 = 4 * 1024;
 
 /// `forget_after` in days; `None` is for ever.
 pub(super) type ForgetAfter = Option<i64>;
 
-fn read_small(path: &Path) -> Option<String> {
-    String::from_utf8(read_bounded(path, MAX_BYTES, false).ok()?).ok()
-}
-
-fn lookup<'a>(map: &'a Value, key: &str) -> Option<&'a Value> {
-    let Value::Map(pairs) = map else { return None };
-    pairs
-        .iter()
-        .find_map(|(k, v)| (*k == Value::Str(key.to_owned())).then_some(v))
-}
-
-/// The valid `lifetimes.forget_after` of one settings text: `Some(None)` for `none`, `Some(Some(days))` for a whole
-/// number of days from 1 to 36500, `None` when the text sets no valid one.
-fn layer(text: &str) -> Option<ForgetAfter> {
-    let doc = load(text, Profile::Safe).ok()?;
-    match lookup(lookup(&doc, "lifetimes")?, "forget_after")? {
-        Value::Str(word) if word == "none" => Some(None),
-        Value::Int(digits) => digits
-            .parse::<i64>()
-            .ok()
-            .filter(|days| (1..=MAX_DAYS).contains(days))
-            .map(Some),
-        _ => None,
-    }
-}
-
-/// The effective `forget_after`: the first valid value from project (project memories only), user, store.
+/// The effective `forget_after`: the first layer that sets a valid one, from project (project memories only),
+/// user, store. A layer with a problem still counts for what is valid in it.
 fn load_for(env: &Env, store: Option<&Path>, folder: Option<&Path>, scope: Scope) -> ForgetAfter {
-    let project = (scope == Scope::Project)
-        .then(|| folder.map(|f| f.join(PROJECT_FILE)))
-        .flatten();
-    let user = config_dir(env).map(|base| base.join(USER_FILE));
-    let store = store.map(|s| s.join(STORE_MARKER));
-    [project, user, store]
-        .into_iter()
-        .flatten()
-        .find_map(|path| layer(&read_small(&path)?))
+    layers(env, store, folder, scope)
+        .find_map(|layer| {
+            layer
+                .entries
+                .into_iter()
+                .find_map(|(key, days)| (key == "forget_after").then_some(days))
+        })
         .unwrap_or(Some(FORGET_AFTER_DAYS))
 }
 
@@ -83,12 +49,25 @@ pub(super) fn forget_after_of(env: &Env, store: Option<&Path>, memory: &Memory) 
 
 #[cfg(test)]
 mod tests {
-    use super::layer;
+    use super::load_for;
+    use crate::config::Env;
+    use crate::memories::Scope;
+
+    fn forget_after_of(settings: &str) -> Option<i64> {
+        let store = tempfile::tempdir().expect("tempdir");
+        let config = tempfile::tempdir().expect("tempdir");
+        let env = Env::from_pairs([("XDG_CONFIG_HOME", config.path().to_str().expect("utf-8"))]);
+        std::fs::write(store.path().join("mem-store.yaml"), settings).expect("written");
+        load_for(&env, Some(store.path()), None, Scope::Global)
+    }
 
     #[test]
     fn a_layer_sets_forget_after_only_when_valid() {
-        assert_eq!(layer("lifetimes:\n  forget_after: 90\n"), Some(Some(90)));
-        assert_eq!(layer("lifetimes:\n  forget_after: none\n"), Some(None));
+        assert_eq!(
+            forget_after_of("lifetimes:\n  forget_after: 90\n"),
+            Some(90)
+        );
+        assert_eq!(forget_after_of("lifetimes:\n  forget_after: none\n"), None);
         for bad in [
             "lifetimes:\n  forget_after: 0\n",
             "lifetimes:\n  forget_after: 36501\n",
@@ -101,11 +80,15 @@ mod tests {
             "lifetimes: {forget_after: 3\n",
             "",
         ] {
-            assert_eq!(layer(bad), None, "{bad:?}");
+            assert_eq!(forget_after_of(bad), Some(60), "{bad:?}");
         }
         assert_eq!(
-            layer("lifetimes:\n  forget_after: 36500\n"),
-            Some(Some(36500))
+            forget_after_of("lifetimes:\n  forget_after: 36500\n"),
+            Some(36500)
+        );
+        assert_eq!(
+            forget_after_of("lifetimes:\n  bogus: 1\n  forget_after: 9\n"),
+            Some(9)
         );
     }
 }
