@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import os
 import shutil
+import stat
 import subprocess
 import sysconfig
 from dataclasses import dataclass, field
@@ -86,10 +87,16 @@ def init_project(machine: Machine) -> None:
     )
 
 
+def _writable_then_retry(function, path, _error) -> None:
+    """Windows refuses to delete a read-only file, and git writes its objects read-only."""
+    Path(path).chmod(stat.S_IWRITE)
+    function(path)
+
+
 def reset(machine: Machine, work: Path) -> Path:
     """A fresh copy of the machine at `work`; the same path every time within one test."""
     if work.exists():
-        shutil.rmtree(work)
+        shutil.rmtree(work, onexc=_writable_then_retry)
     shutil.copytree(machine.root, work, symlinks=True)
     return work
 

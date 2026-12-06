@@ -11,6 +11,7 @@ Skipped when the Rust binary or the `mem-py` launcher is missing.
 from __future__ import annotations
 
 import concurrent.futures
+import json
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -315,7 +316,10 @@ def test_the_project_registry_is_written_byte_for_byte(registry, lone, machine, 
         path.unlink(missing_ok=True)
         if REGISTRIES[registry] is not None:
             path.write_text(
-                REGISTRIES[registry].replace("PROJECT", str(work / "home" / "proj")),
+                # as JSON holds it: a Windows path doubles its backslashes
+                REGISTRIES[registry].replace(
+                    "PROJECT", json.dumps(str(work / "home" / "proj"))[1:-1]
+                ),
                 encoding="utf-8",
             )
 
@@ -340,7 +344,7 @@ def test_a_project_the_registry_links_hands_the_call_to_python(lone, beside, mac
         registry.parent.mkdir(parents=True, exist_ok=True)
         project = work / "home" / "proj"
         registry.write_text(
-            f'{{"proj": {{"path": "{project}", "link": "proj", "seen": "2026-12-01"}}}}\n',
+            f'{{"proj": {{"path": {json.dumps(str(project))}, "link": "proj", "seen": "2026-12-01"}}}}\n',
             encoding="utf-8",
         )
 

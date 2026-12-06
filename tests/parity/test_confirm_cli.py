@@ -190,7 +190,9 @@ def seed_registry(content: str | None) -> Callable[[Path], None]:
             path.unlink(missing_ok=True)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content.replace("PROJECT", str(work / "home" / "proj")), encoding="utf-8")
+        # as JSON holds it: a Windows path doubles its backslashes
+        project = json.dumps(str(work / "home" / "proj"))[1:-1]
+        path.write_text(content.replace("PROJECT", project), encoding="utf-8")
 
     return setup
 

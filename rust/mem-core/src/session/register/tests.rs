@@ -132,8 +132,8 @@ fn planned_bytes(root: &Path, text: Option<&str>) -> Option<String> {
 #[test]
 fn a_new_project_is_registered_under_its_folder_name_and_a_free_suffix() {
     let root = tempfile::tempdir().expect("tempdir");
-    let here = crate::usage::resolve(&root.path().join("demo"));
-    let here = here.to_str().expect("utf-8");
+    // As JSON writes it: a Windows path doubles its backslashes.
+    let here = json_text(&crate::usage::resolve(&root.path().join("demo")));
     assert_eq!(
         planned_bytes(root.path(), None).expect("written"),
         format!(
@@ -149,8 +149,8 @@ fn a_new_project_is_registered_under_its_folder_name_and_a_free_suffix() {
 #[test]
 fn a_held_project_keeps_its_keys_and_gains_seen_last() {
     let root = tempfile::tempdir().expect("tempdir");
-    let here = crate::usage::resolve(&root.path().join("demo"));
-    let here = here.to_str().expect("utf-8");
+    // As JSON writes it: a Windows path doubles its backslashes.
+    let here = json_text(&crate::usage::resolve(&root.path().join("demo")));
     let text = format!("{{\"x\": {{\"link\": \"s\", \"path\": \"{here}\"}}}}");
     assert_eq!(
         planned_bytes(root.path(), Some(&text)).expect("written"),
@@ -169,4 +169,9 @@ fn nothing_is_planned_for_a_registry_python_cannot_read_or_without_a_data_folder
             .expect("ok")
             .is_none()
     );
+}
+
+/// A path as `json.dumps` writes it inside quotes.
+fn json_text(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\\', "\\\\")
 }
