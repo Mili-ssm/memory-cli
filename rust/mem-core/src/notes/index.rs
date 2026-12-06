@@ -1,5 +1,6 @@
 //! `mem index`: the generated blocks of the folder READMEs (`notes/index.py`). Every README is rendered and checked
-//! first and written only when all were accepted, so a refused README leaves the store as it was.
+//! first, so a refused README leaves the store as it was. Once all were accepted they are written one by one, as in
+//! Python: a write error (permissions, a full disk) can leave the earlier READMEs already written.
 
 use super::discover::{discover_notes, read_text};
 use super::show::get;
@@ -86,7 +87,10 @@ fn row(note: &Note, topics: &Topics) -> Result<Row, Stop> {
             };
             let link = format!("[{}]({name})", cell(&field(meta, "title", name)));
             row.cells = vec![
-                cell(&year.map_or_else(String::new, py::str_of)),
+                cell(&match year {
+                    None | Some(Value::Null) => String::new(),
+                    Some(value) => py::str_of(value),
+                }),
                 link,
                 cell(&field(meta, "kind", "")),
                 cell(&field(meta, "level", "")),

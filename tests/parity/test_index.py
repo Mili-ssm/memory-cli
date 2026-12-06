@@ -11,14 +11,12 @@ import argparse
 import os
 import shutil
 import subprocess
-from typing import TYPE_CHECKING
+import sysconfig
+from pathlib import Path
 
 import pytest
 from memory_cli.commands import read
 from parity import corpus
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
@@ -39,6 +37,9 @@ STORE_FILES = {
     "literature/computing/no-year.md": "---\nkind: web\nlevel: niche\ntopics: [unknown, ml]\n---\nx\n",
     "literature/computing/str-year.md": "---\ntitle:\nyear: '2019'\nsuperseded_by: other\n---\nx\n",
     "literature/computing/float-year.md": "---\ntitle: 3.50\nyear: 2018.5\ntopics: x\n---\nx\n",
+    "literature/computing/null-year.md": (
+        "---\ntitle: ~\nyear: null\nkind: ~\nlevel: null\nauthors: null\nsuperseded_by: null\ntopics: ~\n---\nx\n"
+    ),
     "literature/computing/bool-year.md": "---\ntitle: yes\nyear: true\ntopics: [1, ml]\n---\nx\n",
     "literature/bio/2022-ñ.md": "---\ntitle: Ñandú ✓\nyear: 2022\ntopics: [ñandú]\n---\nx\n",
     "literature/empty/README.md": "# Literature: empty\n",
@@ -133,3 +134,65 @@ def test_native_index_writes_what_python_writes(name, stores, mem_binary, tmp_pa
     if code == 0:
         again = run_binary(mem_binary, rust_root)
         assert (again.returncode, again.stdout, again.stderr) == (0, "", "")
+
+
+def unmarked(root: Path) -> None:
+    (root / "mem-store.yaml").unlink()
+
+
+def no_topics(root: Path) -> None:
+    (root / "topics.yaml").unlink()
+
+
+def binary_topics(root: Path) -> None:
+    (root / "topics.yaml").write_bytes(b"computing: {}\n\xff\xfe\n")
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "prepare"),
+    [
+        (["--bogus"], {}, None),
+        (["--"], {}, None),
+        (["extra"], {}, None),
+        ([], {"MEM_SANDBOX": "1"}, None),
+        ([], {}, unmarked),
+        ([], {}, no_topics),
+        ([], {}, binary_topics),
+    ],
+    ids=[
+        "parse-error",
+        "double-dash",
+        "positional",
+        "sandbox",
+        "no-store-marker",
+        "no-topics",
+        "non-utf8-topics",
+    ],
+)
+def test_other_calls_run_through_python(args, env, prepare, mem_binary, tmp_path):
+    """The binary hands these to `mem-py`: same exit code, stdout, stderr and files as the Python launcher itself."""
+    launcher = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+    if not launcher.is_file():
+        pytest.skip("no mem-py launcher in this environment")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shutil.copy2(mem_binary, bin_dir / "mem")
+    shutil.copy2(launcher, bin_dir)
+    source = edge_store(tmp_path / "source")
+    results = []
+    for name, command in (("python", [str(launcher)]), ("rust", [str(bin_dir / "mem")])):
+        root = tmp_path / name
+        copy_tree(source, root)
+        if prepare:
+            prepare(root)
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")} | env
+        done = subprocess.run(
+            [*command, "--root", str(root), "index", *args],
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+            timeout=120,
+        )
+        results.append(((done.returncode, done.stdout, done.stderr), snapshot(root)))
+    assert results[0] == results[1]

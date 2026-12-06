@@ -27,6 +27,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if cli::deferred_to_python(&env) || rest.iter().any(|a| a.to_str().is_none()) {
         return None;
     }
+    // clap reads a bare `--` as the end of options; argparse refuses it as an unrecognized argument
+    if rest.iter().any(|a| a == "--") {
+        return None;
+    }
     let words = std::iter::once(OsString::from("mem index")).chain(rest.iter().cloned());
     match command().try_get_matches_from(words) {
         Ok(_) => {}
