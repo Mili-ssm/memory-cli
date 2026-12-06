@@ -15,14 +15,13 @@ import json
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core import frontmatter
 from memory_cli.memories import journal, parse, write
 from parity import corpus, yaml_canon
-from parity.test_load_records import memory_dict
+from parity.records_world import LATER, NOW, Step, memory_dict, run_rust
 from support.paths import ENGINE
 
 if TYPE_CHECKING:
@@ -30,48 +29,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 
-LATER = corpus.LATER
-NOW = "1796544000"  # 2026-12-06T08:00:00Z
 STAMP = "2026-12-06T08:00:00Z"
 ONLY_PYTHON = 3  # the seam's exit for a value Python writes and the port hands back
-
-
-@dataclass
-class Step:
-    changes: dict[str, Any]
-    log: str | None = None
-    today: datetime.date = LATER
-
-
-def steps_json(steps: list[Step]) -> str:
-    return json.dumps([
-        {
-            "today": step.today.isoformat(),
-            "log": step.log,
-            "changes": [
-                [key, None if value is None else yaml_canon.canonical(value)]
-                for key, value in step.changes.items()
-            ],
-        }
-        for step in steps
-    ])
-
-
-def rust_env(state: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-    env.update(MEM_TEST_CLOCK="1", MEM_TEST_NOW=NOW, MEM_DATA=str(state), MEM_USAGE_LOG="0")
-    return env
-
-
-def run_rust(mem_binary: Path, file: Path, steps: list[Step], state: Path):
-    return subprocess.run(
-        [str(mem_binary), "__update", str(file)],
-        input=steps_json(steps).encode(),
-        capture_output=True,
-        env=rust_env(state),
-        check=False,
-        timeout=60,
-    )
 
 
 def run_python(file: Path, steps: list[Step]) -> dict[str, Any] | Exception:

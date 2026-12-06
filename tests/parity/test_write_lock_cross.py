@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from memory_cli.core import write_lock
-from parity.test_update_records import Step, run_rust
+from parity.records_world import Step, run_rust
 from support.paths import ENGINE
 
 if TYPE_CHECKING:
