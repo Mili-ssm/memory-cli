@@ -162,7 +162,7 @@
  "help index": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem index [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+  "stdout": "regenerate the index blocks in the folder READMEs\n\nUsage: mem index\n\nOptions:\n  -h, --help  Print help\n"
  },
  "help init": {
   "code": 0,
