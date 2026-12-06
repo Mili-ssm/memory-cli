@@ -30,4 +30,4 @@ pub use model::{
 pub use parse::parse_text;
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
-pub use write::{Changes, UpdateError, log_before, update};
+pub use write::{Changes, UpdateError, log_before, update, writable};

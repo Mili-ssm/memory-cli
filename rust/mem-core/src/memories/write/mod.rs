@@ -196,6 +196,25 @@ fn reparsed(memory: &Memory) -> Result<Memory, UpdateError> {
     Ok(read(path, scope_of(memory), &handle))
 }
 
+/// Whether this port can rewrite the memory's file, asked before any side effect so that a command decides
+/// native or Python before its first write (the log line included). A file Python itself refuses (unreadable, no
+/// frontmatter, not a mapping) passes: the update then fails the way Python's does.
+///
+/// # Errors
+/// [`UpdateError::OnlyPython`] when the record holds a value this port cannot write back (a datetime).
+pub fn writable(memory: &Memory) -> Result<(), UpdateError> {
+    let Some(path) = memory.path.as_deref() else {
+        return Ok(());
+    };
+    let Ok(text) = files::read_text_bounded(path, MAX_FILE_BYTES, memory.scope != "project") else {
+        return Ok(());
+    };
+    match apply(memory, "", &[], &text) {
+        Err(error @ UpdateError::OnlyPython(_)) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// `update`: rewrite the memory's file with the given frontmatter keys changed or added (`None` removes a key),
 /// `today` (an ISO date) being the date of the action. A new key is appended; a changed one keeps its place;
 /// `valid_until_set` follows `valid_until`. Keys this module does not know and the rest of the body survive; the

@@ -3,7 +3,7 @@
 //! lock, as a command does (`confirm` writes up to three times): each step may log the file first
 //! (`memories::log_before`, the `.curation-log` beside it) and then `memories::update` it. The stamp of the log
 //! line is `usage::utc_stamp` (`MEM_TEST_CLOCK=1` with `MEM_TEST_NOW`). Prints the canonical JSON of the memory
-//! read back after the last step. Not in `--help`, not a supported command.
+//! read back after the last step; exit 1 when Python refuses the update too, 3 when only Python can write it. Not in `--help`, not a supported command.
 //!
 //! Standard input is `[{"today": "YYYY-MM-DD", "log": "<action>" | null, "changes": [[key, value], ...]}, ...]`:
 //! a value is JSON `null` to remove the key, else the canonical node of `mem __yaml-dump`
@@ -11,7 +11,7 @@
 
 use crate::yaml_dump::decode;
 use mem_core::config::Env;
-use mem_core::memories::{self, Scope};
+use mem_core::memories::{self, Scope, UpdateError};
 use mem_core::platform::write_lock::{self, BUSY_EXIT, LockError};
 use mem_core::usage;
 use mem_core::yaml::Value;
@@ -22,6 +22,8 @@ use std::path::PathBuf;
 
 /// The command word that selects this entry.
 pub(crate) const COMMAND: &str = "__update";
+/// The exit of a write Python makes and this port does not (the real command would hand the call over).
+const ONLY_PYTHON: i32 = 3;
 
 struct Step {
     today: String,
@@ -64,18 +66,27 @@ fn arguments(args: &[OsString]) -> Option<(Scope, PathBuf)> {
     }
 }
 
-fn apply(scope: Scope, file: &PathBuf, steps: &[Step], env: &Env) -> Result<String, String> {
-    let folder = file.parent().ok_or("the file has no folder")?;
+/// The exit code for a failure and its message: 1 for what Python refuses too, 3 for what only Python writes.
+type Failure = (i32, String);
+
+fn apply(scope: Scope, file: &PathBuf, steps: &[Step], env: &Env) -> Result<String, Failure> {
+    let folder = file
+        .parent()
+        .ok_or((1, "the file has no folder".to_owned()))?;
     let mut memory = memories::load_memories(folder, scope)
         .into_iter()
         .find(|m| m.path.as_ref() == Some(file))
-        .ok_or("the file is not a memory of its folder")?;
+        .ok_or((1, "the file is not a memory of its folder".to_owned()))?;
+    memories::writable(&memory).map_err(|e| (ONLY_PYTHON, e.to_string()))?; // before the first side effect
     for step in steps {
         if let Some(action) = &step.log {
-            memories::log_before(&memory, action, &usage::utc_stamp(env)).map_err(|e| e.text())?;
+            memories::log_before(&memory, action, &usage::utc_stamp(env))
+                .map_err(|e| (1, e.text()))?;
         }
-        memory =
-            memories::update(&memory, &step.today, &step.changes).map_err(|e| e.to_string())?;
+        memory = memories::update(&memory, &step.today, &step.changes).map_err(|e| match e {
+            UpdateError::OnlyPython(why) => (ONLY_PYTHON, why),
+            other => (1, other.to_string()),
+        })?;
     }
     Ok(memories::to_json(&[memory]))
 }
@@ -107,9 +118,9 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             println!("{json}");
             0
         }
-        Ok(Err(error)) => {
+        Ok(Err((code, error))) => {
             eprintln!("mem: {error}");
-            1
+            code
         }
         Err(LockError::Busy(busy)) => {
             eprintln!("mem: {busy}");

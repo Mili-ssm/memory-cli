@@ -1,4 +1,4 @@
-use super::{UpdateError, update};
+use super::{UpdateError, update, writable};
 use crate::memories::{Memory, Scope, load_memories};
 use crate::yaml::Value;
 
