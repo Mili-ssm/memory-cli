@@ -68,7 +68,7 @@ CLAUDE_ENV = (
 def machines(tmp_path_factory) -> dict[str, Machine]:
     root = tmp_path_factory.mktemp("search")
     corpus.build(root / "corpus")
-    return {
+    built = {
         "plain": memory_search_store.build(root / "plain", user_settings=False),
         "user": memory_search_store.build(root / "user", user_settings=True),
         "corpus": memory_search_store.build(
@@ -77,6 +77,10 @@ def machines(tmp_path_factory) -> dict[str, Machine]:
             global_folder=root / "corpus" / "memories",
         ),
     }
+    for machine in built.values():
+        # A loaded runner must not drop a parent at the product budget (0.25 s) on one side only.
+        machine.env.update({"MEM_TEST_CLOCK": "1", "MEM_TEST_PARENT_BUDGET_MS": "60000"})
+    return built
 
 
 def corpus_queries(folder: Path) -> list[str]:
