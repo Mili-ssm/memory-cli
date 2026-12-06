@@ -177,12 +177,24 @@ pub fn link_targets(root: &Path, note: &Note) -> BTreeSet<String> {
         if rel.components().next() == Some(Component::ParentDir) {
             continue;
         }
-        let Some(rel) = rel.to_str() else { continue };
-        let is_folder = rel == "." || root.join(rel).is_dir();
-        targets.insert(match (is_folder, rel) {
+        // `/` on every OS, as Python's `as_posix()`: Windows' `relpath` joins with `\`.
+        let Some(parts) = rel
+            .components()
+            .map(|c| c.as_os_str().to_str())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let rel = if parts.is_empty() {
+            ".".to_owned()
+        } else {
+            parts.join("/")
+        };
+        let is_folder = rel == "." || root.join(&rel).is_dir();
+        targets.insert(match (is_folder, rel.as_str()) {
             (true, ".") => "README.md".to_owned(),
             (true, _) => format!("{rel}/README.md"),
-            _ => rel.to_owned(),
+            _ => rel,
         });
     }
     targets
