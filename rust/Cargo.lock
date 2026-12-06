@@ -255,6 +255,7 @@ dependencies = [
  "clap",
  "mem-core",
  "serde_json",
+ "tempfile",
  "windows-sys",
 ]
 

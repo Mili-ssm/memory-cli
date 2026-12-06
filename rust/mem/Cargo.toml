@@ -16,3 +16,6 @@ workspace = true
 mem-core = { version = "0.9.1", path = "../mem-core" }
 serde_json = "1"
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"] }
+
+[dev-dependencies]
+tempfile = "3"
