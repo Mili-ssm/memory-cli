@@ -21,7 +21,8 @@ pub struct Term {
 pub enum ListError {
     /// The file exists but cannot be read or decoded (Python's `ForbiddenListError`): the write is refused.
     Unreadable,
-    /// Python would not say the same (it raises where the file cannot even be looked up).
+    /// Python would not say the same where the file cannot even be looked up: 3.12 and 3.13 raise,
+    /// while from 3.14 `Path.exists` swallows the error and Python screens against no list (fails open).
     Uncertain(Uncertain),
 }
 
