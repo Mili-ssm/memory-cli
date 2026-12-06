@@ -54,60 +54,6 @@ fn flow(value: &Value, layout: Layout) -> bool {
     }
 }
 
-/// Python's `repr(float)`: shortest round-trip digits, exponent form below 1e-4 and from 1e16 (`1e+22`, `1e-07`).
-fn python_repr(number: f64) -> String {
-    let sign = if number.is_sign_negative() { "-" } else { "" };
-    if number == 0.0 {
-        return format!("{sign}0.0");
-    }
-    // Rust's `{:e}` gives the shortest round-trip digits as `d.ddde<exp>`.
-    let magnitude = number.abs();
-    let shortest = format!("{magnitude:e}");
-    // Both are shortest, but Rust breaks an exact tie upward and Python's `repr` to even: the exact formatter at the
-    // same length rounds to even, so it wins whenever it still reads back as the same float.
-    let precision = shortest.split_once('e').map_or(0, |(mantissa, _)| {
-        mantissa.chars().filter(char::is_ascii_digit).count() - 1
-    });
-    let exact = format!("{magnitude:.precision$e}");
-    let scientific = if exact.parse::<f64>() == Ok(magnitude) {
-        exact
-    } else {
-        shortest
-    };
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("`{:e}` always has an exponent");
-    let exponent: i32 = exponent.parse().expect("`{:e}` exponents are integers");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let count = i32::try_from(digits.len()).expect("a float has at most 17 digits");
-    if !(-4..16).contains(&exponent) {
-        let rest = &digits[1..];
-        let fraction = if rest.is_empty() {
-            String::new()
-        } else {
-            format!(".{rest}")
-        };
-        let exponent_sign = if exponent < 0 { '-' } else { '+' };
-        return format!(
-            "{sign}{}{fraction}e{exponent_sign}{:02}",
-            &digits[..1],
-            exponent.abs()
-        );
-    }
-    let point = exponent + 1; // digits before the decimal point
-    let body = if point <= 0 {
-        let zeros = "0".repeat(usize::try_from(-point).expect("point is not positive here"));
-        format!("0.{zeros}{digits}")
-    } else if point >= count {
-        let zeros = "0".repeat(usize::try_from(point - count).expect("point is at least count"));
-        format!("{digits}{zeros}.0")
-    } else {
-        let at = usize::try_from(point).expect("point is positive here");
-        format!("{}.{}", &digits[..at], &digits[at..])
-    };
-    format!("{sign}{body}")
-}
-
 /// The text PyYAML's `represent_float` writes.
 fn float_text(number: f64) -> String {
     if number.is_nan() {
@@ -115,7 +61,7 @@ fn float_text(number: f64) -> String {
     } else if number.is_infinite() {
         if number < 0.0 { "-.inf" } else { ".inf" }.into()
     } else {
-        let repr = python_repr(number);
+        let repr = crate::py::repr_float(number);
         match repr.split_once('e') {
             // `1e+22` reads as a string in YAML 1.1: the mantissa needs a point.
             Some((mantissa, exponent)) if !mantissa.contains('.') => {
@@ -226,7 +172,7 @@ pub fn dump(value: &Value, layout: Layout) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, dump, float_text, python_repr};
+    use super::{Layout, dump, float_text};
     use crate::yaml::{Profile, Value, load};
 
     fn s(text: &str) -> Value {
@@ -335,8 +281,7 @@ mod tests {
         for (number, text) in cases {
             assert_eq!(float_text(number), text);
         }
-        assert_eq!(python_repr(1e-7), "1e-07");
-        assert_eq!(float_text(70_368_744_177_664.62), "70368744177664.62");
+                assert_eq!(float_text(70_368_744_177_664.62), "70368744177664.62");
     }
 
     #[test]

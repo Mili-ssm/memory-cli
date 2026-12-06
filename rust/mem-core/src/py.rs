@@ -190,45 +190,64 @@ fn repr_str(out: &mut String, text: &str) {
     out.push(quote);
 }
 
-/// `repr(float)`: the shortest round-trip digits, in exponent form below 1e-4 and from 1e16.
-fn repr_float(f: f64) -> String {
-    if f.is_nan() {
+/// Python's `repr(float)`: shortest round-trip digits, exponent form below 1e-4 and from 1e16 (`1e+22`, `1e-07`).
+pub(crate) fn repr_float(number: f64) -> String {
+    if number.is_nan() {
         return "nan".into();
     }
-    if f.is_infinite() {
-        return if f < 0.0 { "-inf" } else { "inf" }.into();
+    if number.is_infinite() {
+        return if number < 0.0 { "-inf" } else { "inf" }.into();
     }
-    let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').expect("`{:e}` always has an exponent");
-    let exp: i32 = exp.parse().expect("an integer exponent");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let sign = if f.is_sign_negative() { "-" } else { "" };
-    if (-4..16).contains(&exp) {
-        let body = if let Ok(p) = usize::try_from(exp).map(|e| e + 1) {
-            if p >= digits.len() {
-                format!("{digits}{}.0", "0".repeat(p - digits.len()))
-            } else {
-                format!("{}.{}", &digits[..p], &digits[p..])
-            }
-        } else {
-            format!(
-                "0.{}{digits}",
-                "0".repeat(usize::try_from(-exp - 1).unwrap_or(0))
-            )
-        };
-        format!("{sign}{body}")
+    let sign = if number.is_sign_negative() { "-" } else { "" };
+    if number == 0.0 {
+        return format!("{sign}0.0");
+    }
+    // Rust's `{:e}` gives the shortest round-trip digits as `d.ddde<exp>`.
+    let magnitude = number.abs();
+    let shortest = format!("{magnitude:e}");
+    // Both are shortest, but Rust breaks an exact tie upward and Python's `repr` to even: the exact formatter at the
+    // same length rounds to even, so it wins whenever it still reads back as the same float.
+    let precision = shortest.split_once('e').map_or(0, |(mantissa, _)| {
+        mantissa.chars().filter(char::is_ascii_digit).count() - 1
+    });
+    let exact = format!("{magnitude:.precision$e}");
+    let scientific = if exact.parse::<f64>() == Ok(magnitude) {
+        exact
     } else {
-        let frac = if digits.len() > 1 {
-            format!("{}.{}", &digits[..1], &digits[1..])
+        shortest
+    };
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("`{:e}` always has an exponent");
+    let exponent: i32 = exponent.parse().expect("`{:e}` exponents are integers");
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let count = i32::try_from(digits.len()).expect("a float has at most 17 digits");
+    if !(-4..16).contains(&exponent) {
+        let rest = &digits[1..];
+        let fraction = if rest.is_empty() {
+            String::new()
         } else {
-            digits
+            format!(".{rest}")
         };
-        format!(
-            "{sign}{frac}e{}{:02}",
-            if exp < 0 { '-' } else { '+' },
-            exp.abs()
-        )
+        let exponent_sign = if exponent < 0 { '-' } else { '+' };
+        return format!(
+            "{sign}{}{fraction}e{exponent_sign}{:02}",
+            &digits[..1],
+            exponent.abs()
+        );
     }
+    let point = exponent + 1; // digits before the decimal point
+    let body = if point <= 0 {
+        let zeros = "0".repeat(usize::try_from(-point).expect("point is not positive here"));
+        format!("0.{zeros}{digits}")
+    } else if point >= count {
+        let zeros = "0".repeat(usize::try_from(point - count).expect("point is at least count"));
+        format!("{digits}{zeros}.0")
+    } else {
+        let at = usize::try_from(point).expect("point is positive here");
+        format!("{}.{}", &digits[..at], &digits[at..])
+    };
+    format!("{sign}{body}")
 }
 
 /// The fields of `YYYY-MM-DDTHH:MM:SS[.ffffff]` (a date alone reads with a zero clock).
@@ -532,6 +551,11 @@ mod tests {
             (123_456_789.125, "123456789.125"),
             (-0.0, "-0.0"),
             (1e15, "1000000000000000.0"),
+            (1e-7, "1e-07"),
+            // Exact tie: Python rounds the last digit to even where Rust's shortest output rounds up.
+            (70_368_744_177_664.62, "70368744177664.62"),
+            (f64::NAN, "nan"),
+            (f64::NEG_INFINITY, "-inf"),
         ] {
             assert_eq!(repr_float(f), text);
         }
