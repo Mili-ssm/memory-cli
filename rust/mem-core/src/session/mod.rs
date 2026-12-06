@@ -17,6 +17,7 @@ use crate::config::{Env, data_dir};
 use crate::files::is_dir;
 use crate::memories::search::Folders;
 pub use crate::memories::search::Unsupported;
+use crate::py;
 use std::path::Path;
 
 /// What a session start is asked from.
@@ -45,7 +46,7 @@ pub fn now(env: &Env) -> f64 {
     let pinned = env
         .get("MEM_TEST_NOW")
         .filter(|_| env.get("MEM_TEST_CLOCK") == Some("1"))
-        .and_then(|v| v.parse().ok());
+        .and_then(py::float);
     pinned.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

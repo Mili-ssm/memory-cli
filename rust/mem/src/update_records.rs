@@ -18,7 +18,7 @@
 use crate::yaml_dump::decode;
 use mem_core::config::Env;
 use mem_core::memories::{self, Scope, UpdateError};
-use mem_core::platform::write_lock::{self, BUSY_EXIT, LockError};
+use mem_core::platform::write_lock::{self, BUSY_EXIT, LockError, NO_STATE_FOLDER};
 use mem_core::usage;
 use mem_core::yaml::Value;
 use serde_json::Value as Json;
@@ -143,6 +143,10 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             eprintln!("mem: {error}");
             1
         }
+        Err(LockError::NoStateFolder) => {
+            eprintln!("mem: {NO_STATE_FOLDER}");
+            ONLY_PYTHON
+        }
     }
 }
 
@@ -178,6 +182,10 @@ pub(crate) fn run_hold() -> i32 {
         Err(LockError::Io(error)) => {
             eprintln!("mem: {error}");
             1
+        }
+        Err(LockError::NoStateFolder) => {
+            eprintln!("mem: {NO_STATE_FOLDER}");
+            ONLY_PYTHON
         }
     }
 }

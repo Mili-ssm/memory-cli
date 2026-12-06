@@ -62,9 +62,19 @@ COMBINATIONS = {
     "xdg-state": lambda base: {"XDG_STATE_HOME": str(base / "xdg")},
     "home": lambda base: {"HOME": str(base / "home"), "USERPROFILE": str(base / "home")},
     "local-app-data": lambda base: {"LOCALAPPDATA": str(base / "local")},
+    # a relative folder is resolved against the working directory, which every process of a test shares
+    "relative-mem-data": lambda _base: {"MEM_DATA": "relative-data"},
+    "relative-xdg-state": lambda _base: {"XDG_STATE_HOME": "relative-xdg"},
 }
 if WINDOWS:
     del COMBINATIONS["xdg-state"]  # the Windows rules put `LOCALAPPDATA` first for a plain machine
+    del COMBINATIONS["relative-xdg-state"]
+    # `LOCALAPPDATA` unset: the home is `HOMEDRIVE` + `HOMEPATH`
+    COMBINATIONS["home-drive-and-path"] = lambda base: dict(
+        zip(("HOMEDRIVE", "HOMEPATH"), os.path.splitdrive(str(base / "home")), strict=True)
+    )
+    # `os.environ` upper-cases its keys on Windows, so a variable in any case is the same one
+    COMBINATIONS["mixed-case-local-app-data"] = lambda base: {"LocalAppData": str(base / "local")}
 DROPPED = (
     "MEM_DATA",
     "XDG_STATE_HOME",
@@ -83,7 +93,9 @@ def environment(extra: dict[str, str]) -> dict[str, str]:
     return env | extra
 
 
-def python(code: str, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+def python(
+    code: str, env: dict[str, str], *args: str, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-c", code, *args],
         capture_output=True,
@@ -91,14 +103,15 @@ def python(code: str, env: dict[str, str], *args: str) -> subprocess.CompletedPr
         env=env,
         check=False,
         timeout=60,
+        cwd=cwd,
     )
 
 
 @contextmanager
-def holding(command: list[str], env: dict[str, str]) -> Generator[None]:
+def holding(command: list[str], env: dict[str, str], cwd: Path) -> Generator[None]:
     """A process that holds the write lock until the block ends."""
     held = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd
     )
     try:
         assert held.stdout is not None
@@ -123,9 +136,14 @@ def record(tmp_path) -> Path:
 def test_both_implementations_name_the_same_state_folder(combination, mem_binary, tmp_path):
     env = environment(COMBINATIONS[combination](tmp_path))
     rust = subprocess.run(
-        [str(mem_binary), "__state-dir"], capture_output=True, text=True, env=env, check=False
+        [str(mem_binary), "__state-dir"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        cwd=tmp_path,
     )
-    folder = python(STATE, env).stdout.strip()
+    folder = python(STATE, env, cwd=tmp_path).stdout.strip()
     assert folder
     assert rust.stdout.strip() == folder
 
@@ -144,7 +162,7 @@ def test_without_home_both_take_the_home_of_the_account(mem_binary):
 @pytest.mark.parametrize("combination", COMBINATIONS)
 def test_a_lock_held_by_python_excludes_a_rust_writer(combination, mem_binary, tmp_path, record):
     env = environment(COMBINATIONS[combination](tmp_path))
-    with holding([sys.executable, "-c", HOLDER], env):
+    with holding([sys.executable, "-c", HOLDER], env, tmp_path):
         busy = subprocess.run(
             [str(mem_binary), "__update", str(record)],
             input=json.dumps([{"today": "2026-12-06", "changes": [["observed", ["int", "2"]]]}]),
@@ -153,6 +171,7 @@ def test_a_lock_held_by_python_excludes_a_rust_writer(combination, mem_binary, t
             env=env,
             check=False,
             timeout=60,
+            cwd=tmp_path,
         )
         assert busy.returncode == write_lock.BUSY_EXIT, busy.stderr
         assert "another mem command is writing memories" in busy.stderr
@@ -165,6 +184,7 @@ def test_a_lock_held_by_python_excludes_a_rust_writer(combination, mem_binary, t
         env=env,
         check=False,
         timeout=60,
+        cwd=tmp_path,
     )
     assert done.returncode == 0, done.stderr
     assert "observed: 2" in record.read_text(encoding="utf-8")
@@ -173,9 +193,40 @@ def test_a_lock_held_by_python_excludes_a_rust_writer(combination, mem_binary, t
 @pytest.mark.parametrize("combination", COMBINATIONS)
 def test_a_lock_held_by_rust_excludes_a_python_writer(combination, mem_binary, tmp_path):
     env = environment(COMBINATIONS[combination](tmp_path))
-    with holding([str(mem_binary), "__hold-write-lock"], env):
-        assert python(CONTENDER, env).stdout.strip() == "busy"
-    assert python(CONTENDER, env).stdout.strip() == "ran"
+    with holding([str(mem_binary), "__hold-write-lock"], env, tmp_path):
+        assert python(CONTENDER, env, cwd=tmp_path).stdout.strip() == "busy"
+    assert python(CONTENDER, env, cwd=tmp_path).stdout.strip() == "ran"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only a Windows account can lack every home variable")
+def test_with_no_home_at_all_python_crashes_and_rust_writes_nothing(mem_binary, tmp_path, record):
+    """`Path.home()` raises `RuntimeError` outside the "unusable folder" handling: the port must not write there."""
+    env = environment({})
+    crashed = python(CONTENDER, env)
+    assert crashed.returncode != 0
+    assert "RuntimeError" in crashed.stderr
+    refused = subprocess.run(
+        [str(mem_binary), "__update", str(record)],
+        input=json.dumps([{"today": "2026-12-06", "changes": [["observed", ["int", "2"]]]}]),
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+    assert refused.returncode == 3, refused.stderr
+    assert record.read_bytes() == RECORD.encode()
+    holder = subprocess.run(
+        [str(mem_binary), "__hold-write-lock"],
+        input="\n",
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+    assert holder.returncode == 3, holder.stderr
+    assert "held" not in holder.stdout
 
 
 def test_an_unusable_state_folder_runs_unlocked_in_both(mem_binary, tmp_path, record):

@@ -20,11 +20,27 @@ const APP_DIR: &str = "agent-memory";
 pub struct Env(HashMap<String, String>);
 
 impl Env {
+    /// The process environment; on Windows the names are upper-cased, as Python's `os.environ` keys them (the
+    /// system treats names as case-insensitive, so `LocalAppData` is `LOCALAPPDATA`).
     #[must_use]
     pub fn from_process() -> Self {
+        Self::from_vars(cfg!(windows), std::env::vars_os())
+    }
+
+    fn from_vars(
+        windows: bool,
+        vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    ) -> Self {
         Self(
-            std::env::vars_os()
+            vars.into_iter()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .map(|(k, v)| {
+                    if windows {
+                        (k.to_uppercase(), v)
+                    } else {
+                        (k, v)
+                    }
+                })
                 .collect(),
         )
     }
@@ -146,11 +162,19 @@ fn account_home(windows: bool, env: &Env) -> Option<PathBuf> {
         let path = env.get_exact("HOMEPATH")?;
         let drive = env.get_exact("HOMEDRIVE").unwrap_or_default();
         let sep = |c: char| c == '/' || c == '\\';
-        let joined = if drive.is_empty() || path.starts_with(sep) || drive.ends_with(sep) {
-            format!("{drive}{path}")
+        // `ntpath.join(drive, path)`: a bare `C:` takes the path as it is (`C:Users\x`), a longer base gets a
+        // separator when neither side has one
+        let base = if drive.get(1..2) == Some(":") {
+            drive.get(2..).unwrap_or_default()
         } else {
-            format!("{drive}\\{path}")
+            drive
         };
+        let joined =
+            if base.is_empty() || base.ends_with(sep) || path.is_empty() || path.starts_with(sep) {
+                format!("{drive}{path}")
+            } else {
+                format!("{drive}\\{path}")
+            };
         return Some(PathBuf::from(joined));
     }
     let home = match env.get_exact("HOME") {

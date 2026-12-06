@@ -53,6 +53,24 @@ pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// `float(text)` for the forms a clock pin takes: surrounding whitespace is ignored and single underscores may sit
+/// between digits (`1_000.5`); `None` where Python raises `ValueError`.
+#[must_use]
+pub fn float(text: &str) -> Option<f64> {
+    let text = strip(text);
+    let bytes = text.as_bytes();
+    let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
+    let underscored = |i: usize| i > 0 && digit(i - 1) && digit(i + 1);
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'_' && !underscored(i))
+    {
+        return None;
+    }
+    text.replace('_', "").parse().ok()
+}
+
 /// `str.splitlines()`: the lines without their boundaries, and no empty last line for a final boundary.
 #[must_use]
 pub fn splitlines(text: &str) -> Vec<&str> {
@@ -476,8 +494,23 @@ pub fn iso_date(text: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{iso_date, line_count, repr, repr_float, splitlines, strip};
+    use super::{float, iso_date, line_count, repr, repr_float, splitlines, strip};
     use crate::yaml::Value;
+
+    #[test]
+    fn float_reads_what_python_float_reads() {
+        for (text, want) in [
+            ("1796544000", Some(1_796_544_000.0)),
+            (" 1_000.5\n", Some(1000.5)),
+            ("1e3", Some(1000.0)),
+            ("-.5", Some(-0.5)),
+        ] {
+            assert_eq!(float(text), want, "{text:?}");
+        }
+        for text in ["", "_1", "1_", "1__0", "1_.5", "1._5", "1 0", "0x10", "1,5"] {
+            assert_eq!(float(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn splitlines_matches_python() {

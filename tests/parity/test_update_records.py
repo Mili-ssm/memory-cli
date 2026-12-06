@@ -14,6 +14,7 @@ import datetime
 import json
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,7 @@ from memory_cli.core import frontmatter
 from memory_cli.memories import journal, parse, write
 from parity import corpus, yaml_canon
 from parity.test_load_records import memory_dict
+from support.paths import ENGINE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -145,6 +147,129 @@ def memories(tmp_path_factory) -> list[Path]:
     root = tmp_path_factory.mktemp("update-store") / "store"
     corpus.build(root)
     return sorted((root / corpus.MEMORIES).glob("*.md"))
+
+
+# What the owner types into `mem remember`: values a YAML emitter must quote, keep or fold.
+TRICKY_CLAIMS = [
+    "Tabs\there and  inner  spaces",
+    "  leading and trailing spaces  ",
+    "Numeric looking 1e3",
+    "0x10",
+    "1e3",
+    "yes",
+    "null",
+    "~",
+    "2026-12-01",
+    "12:30:45",
+    "Colon: inside and a # hash",
+    "# starts with a hash",
+    "[a, b] looks like a flow list",
+    "{a: b} looks like a flow map",
+    "- looks like a list item",
+    "Emoji \U0001f600 and accents \u00e9\u00f1",
+    "It's a 'quoted' and \"double\" claim",
+    "Percent % and at @ and backtick `",
+    "A very long claim " + "word " * 60,
+    "Carriage\rreturn in the middle",
+]
+TRICKY_CONTEXTS = [
+    "line one\nline two",
+    "crlf\r\nline",
+    "tabs\tand: colons # and hashes",
+    "  padded  ",
+    "[x, y]",
+    "\U0001f600 emoji context",
+    "context " + "long " * 80,
+]
+
+
+def cli_env(root: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    env.update(
+        PYTHONPATH=str(ENGINE),
+        PYTHONUTF8="1",
+        HOME=str(root / "home"),
+        MEM_DATA=str(root / "data"),
+        MEM_STORE=str(root / "store"),
+        MEM_SANDBOX="1",
+        MEM_TEST_CLOCK="1",
+        MEM_TODAY="2026-12-05",
+        MEM_USAGE_LOG="0",
+    )
+    return env
+
+
+def cli_runner(root: Path, env: dict[str, str]):
+    def mem(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "memory_cli", *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=120,
+            cwd=root,
+        )
+
+    return mem
+
+
+def rewrite(mem, handle: str, index: int) -> None:
+    """The commands that change a record after `remember`: an observation, a confirmation, an edit."""
+    mem("observe", "--global", handle)
+    note = TRICKY_CONTEXTS[index % len(TRICKY_CONTEXTS)].replace("\n", " ")
+    mem("confirm", "--global", handle, "--source", f"session s{index}", "--note", note)
+    if index % 3 == 0:
+        mem("memory", "edit", "--global", handle, "--claim", f"Edited: {TRICKY_CLAIMS[index]}")
+    if index % 4 == 0:
+        mem("memory", "edit", "--global", handle, "--context", TRICKY_CONTEXTS[-1 - index % 3])
+
+
+@pytest.fixture(scope="module")
+def cli_memories(tmp_path_factory) -> list[Path]:
+    """Records the Python CLI wrote and rewrote (`remember`, `confirm --note`, `observe`, `memory edit`), the way an
+    agent's commands leave them, as opposed to the corpus the `memories.write` functions build."""
+    root = tmp_path_factory.mktemp("cli-store")
+    env = cli_env(root)
+    (root / "home").mkdir()
+    mem = cli_runner(root, env)
+    assert mem("init", str(root / "store")).returncode == 0
+    handles = []
+    for index, claim in enumerate(TRICKY_CLAIMS):
+        context = (
+            ["--context", TRICKY_CONTEXTS[index % len(TRICKY_CONTEXTS)]] if index % 2 == 0 else []
+        )
+        done = mem("remember", "--global", "--kind", "lesson", "--claim", claim, *context)
+        if done.returncode == 0:
+            handles.append(done.stdout.split("\t")[0])
+    assert len(handles) >= len(TRICKY_CLAIMS) // 2, "the CLI refused most of the claims"
+    env["MEM_TODAY"] = "2026-12-06"
+    for index, handle in enumerate(handles):
+        rewrite(mem, handle, index)
+    files = sorted((root / "store" / corpus.MEMORIES).glob("*.md"))
+    assert len(files) == len(handles)
+    return files
+
+
+def test_records_the_cli_wrote_take_the_update_sequences_alike(
+    mem_binary, cli_memories, tmp_path, capsys
+):
+    outcome: dict[str, int] = {"bytes": 0, "types": 0, "deferred": 0, "": 0}
+    for index, source in enumerate(cli_memories):
+        memory = parse._parse(source, "global")
+        for name, steps in shapes(memory).items():
+            case = tmp_path / f"{index}-{name}"
+            case.mkdir()
+            outcome[compare(mem_binary, source, steps, case)] += 1
+    compared = outcome["bytes"] + outcome["types"]
+    with capsys.disabled():
+        print(
+            f"\nupdate parity (CLI-written records): {len(cli_memories)} records, {compared} writes compared, "
+            f"record bytes equal {outcome['bytes']}/{compared}, deferred {outcome['deferred']}, "
+            f"refused by both {outcome['']}"
+        )
+    assert compared > 8 * len(cli_memories) // 2
+    assert outcome["deferred"] == 0
 
 
 @pytest.fixture(autouse=True)
