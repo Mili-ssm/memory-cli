@@ -49,7 +49,7 @@ def _repo(folder: Path) -> Path:
     return folder
 
 
-def lifetime_probes(folder: Path, seed: int) -> None:
+def lifetime_probes(folder: Path, seed: int, *, broken: bool = True) -> None:
     """Memories whose end dates and claims make every lifetime and every tie matter."""
     for n, offset in enumerate(ENDS):
         claim = CLAIMS[(n + seed) % len(CLAIMS)]
@@ -67,13 +67,16 @@ def lifetime_probes(folder: Path, seed: int) -> None:
     matching_store.write_memory(
         folder, f"probe-{seed}-refuted", {"claim": CLAIMS[0], "status": "refuted"}
     )
-    (folder / f"probe-{seed}-broken.md").write_text("---\nclaim: [oops\n---\n", encoding="utf-8")
+    if broken:
+        (folder / f"probe-{seed}-broken.md").write_text(
+            "---\nclaim: [oops\n---\n", encoding="utf-8"
+        )
     (folder / "notes.txt").write_text("not a memory", encoding="utf-8")
 
 
-def _folder(folder: Path, seed: int, *, extra: int) -> None:
+def _folder(folder: Path, seed: int, *, extra: int, broken: bool = True) -> None:
     matching_store.build(folder, extra=extra)
-    lifetime_probes(folder, seed)
+    lifetime_probes(folder, seed, broken=broken)
 
 
 def set_remote(repo: Path, url: str, name: str = "origin") -> None:
@@ -121,23 +124,28 @@ def _settings(path: Path, days: object) -> None:
     path.write_text(f"lifetimes:\n  forget_after: {days}\n", encoding="utf-8")
 
 
-def build(root: Path, *, user_settings: bool, global_folder: Path | None = None) -> Machine:
-    """The machine under `root`; the global folder is `global_folder` when given (the parity corpus)."""
+def build(
+    root: Path, *, user_settings: bool, global_folder: Path | None = None, broken: bool = True
+) -> Machine:
+    """The machine under `root`; the global folder is `global_folder` when given (the parity corpus).
+
+    `broken=False` leaves out the unreadable memory file of every folder: a search then has nothing to hand to Python.
+    """
     home = root / "home"
     main = _repo(home / "main-repo")
     _git(main, "commit", "-q", "--allow-empty", "-m", "x")
-    _folder(main / ".memory", 1, extra=0)
+    _folder(main / ".memory", 1, extra=0, broken=broken)
     (home / "ws" / "mid").mkdir(parents=True)
     _git(main, "worktree", "add", "-q", str(home / "ws" / "mid" / "tree"), "-b", "wt")
     top = home / "ws"
-    _folder(top / ".memory", 2, extra=20)
+    _folder(top / ".memory", 2, extra=20, broken=broken)
     _settings(top / ".memory" / "mem-project.yaml", "none")
     # above the project: `ws` (same name as the top one, so the labels need a longer tail), `tree` (a linked
     # worktree top that maps to `main-repo`), `mid` (no memory folder: passed over), the top `ws`
     inner = home / "ws" / "mid" / "tree" / "ws"
-    _folder(inner / ".memory", 3, extra=0)
+    _folder(inner / ".memory", 3, extra=0, broken=broken)
     project = _repo(inner / "project")
-    _folder(project / ".memory", 4, extra=60)
+    _folder(project / ".memory", 4, extra=60, broken=broken)
     _settings(project / ".memory" / "mem-project.yaml", 45)
     kids = project / "libs"
     registry: dict[str, dict[str, str]] = {}
@@ -145,7 +153,7 @@ def build(root: Path, *, user_settings: bool, global_folder: Path | None = None)
         kid = _repo(kids / name)
         registry[name] = {"path": str(kid), "seen": "2026-12-01"}
         if name != "no-folder":
-            _folder(kid / ".memory", 5 + len(name), extra=0)
+            _folder(kid / ".memory", 5 + len(name), extra=0, broken=broken)
     registry["outside"] = {"path": str(home / "elsewhere"), "seen": "2026-12-01"}
     registry["itself"] = {"path": str(project), "seen": "2026-12-01"}
     state = home / "state" / "agent-memory"
@@ -155,7 +163,7 @@ def build(root: Path, *, user_settings: bool, global_folder: Path | None = None)
     store.mkdir()
     _settings(store / "mem-store.yaml", 20)
     if global_folder is None:
-        _folder(store / "memories", 6, extra=15)
+        _folder(store / "memories", 6, extra=15, broken=broken)
     env = {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / "config"),
