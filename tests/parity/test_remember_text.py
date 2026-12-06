@@ -1,4 +1,4 @@
-"""Differential test of the text rules of the native `mem remember` (Task 12c of the Rust port plan).
+r"""Differential test of the text rules of the native `mem remember` (Task 12c of the Rust port plan).
 
 `mem __remember-text` answers, for each text, the file name of the claim, its words as `_same_claim` reads them and
 its tokens and whether the screen for the secret scan holds it. Python's `slug_of`, `re.findall(r"\\w+", casefold)`,
@@ -39,11 +39,11 @@ SECRETS = [
     "the API_KEY: abcdefgh",
     "api-key=abcdefghij",
     "apikey =abcdefghij",
-    "token = abcdefghij",
+    "token\u00a0=\u2003abcdefghij",
     "SECRET  :  abcdefghijk",
-    "ſecret = abcdefghij",
-    "toKen = abcdefghij",
-    "pass​word = abcdefghij",
+    "\u017fecret = abcdefghij",
+    "to\u212aen = abcdefghij",
+    "pass\u200bword = abcdefghij",
 ]
 PLAIN = [
     "A plain claim",
@@ -96,7 +96,7 @@ def test_every_character_has_the_slug_and_the_words_python_gives(mem_binary):
 def test_the_characters_of_everyday_text_are_trusted(mem_binary):
     everyday = [
         *"abcXYZ019 _-.,;:!?\"'()[]{}<>/\\@#$%^&*+=~`|\t\n",
-        *"éèñüöçåøßÀÉÑ¿¡«»“”‘’–—…•·€£¥™©®°±×÷→←↑↓✓✗⚠",
+        *"éèñüöçåøßÀÉÑ¿¡«»“”\u2018\u2019\u2013—…•·€£¥™©®°±\u00d7÷→←↑↓✓✗⚠",
         *"αβγΔΩабвГДЖ日本語한국어ひらがなカタカナ😀🚀👍",
     ]
     got = ask(mem_binary, everyday)
@@ -117,7 +117,7 @@ def test_words_and_slugs_agree_across_character_pairs_and_mixed_scripts(mem_bina
         "٣ arabic digit",
         "²³ powers",
         "Ǆ ǅ ǆ",
-        "  spaced out　text  ",
+        "  spaced\u00a0out\u3000text  ",
         *[f"{a}{b}" for a, b in itertools.product("aZ_e\u0307ß٣", repeat=2)],
     ]
     flagged = []
