@@ -68,7 +68,7 @@ pub(super) fn is_case(entry: &str) -> bool {
 }
 
 /// `sightings._version`: (date, short form) of a version entry `<YYYY-MM-DD> <short form>`, else `None`.
-fn version(entry: &str) -> Option<(String, &str)> {
+pub(super) fn version(entry: &str) -> Option<(String, &str)> {
     let (day, text) = entry.split_once(' ').unwrap_or((entry, ""));
     (day.chars().count() == SHORT_DATE_LEN && valid_short(text))
         .then(|| iso_date(day).ok())

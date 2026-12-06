@@ -1,7 +1,7 @@
 //! Memories: the record, its vocabularies and how the engine reads them (`memory_cli/memories/{model,parse}.py`).
 //!
 //! Reading is lenient: a bad optional value reads as absent, and a file that cannot be read or lacks a required
-//! field becomes a record with `error` set, never a failure of the load. Writing is not ported yet.
+//! field becomes a record with `error` set, never a failure of the load. Writing is `write` (`update`, `log_before`).
 
 mod curation;
 mod load;
@@ -12,6 +12,7 @@ mod parse;
 pub mod rules;
 pub mod search;
 mod sightings;
+mod write;
 
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan,
@@ -29,3 +30,4 @@ pub use model::{
 pub use parse::parse_text;
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
+pub use write::{Changes, UpdateError, log_before, update, writable};

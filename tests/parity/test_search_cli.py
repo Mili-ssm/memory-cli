@@ -299,3 +299,28 @@ def test_a_parent_marks_follow_git_and_every_record_when_git_cannot_say(git, com
     parent_lines = out.split("-- memories (parent: repo) --")[1].splitlines()[1:3]
     marked = {line.split("\t")[0]: "from repository" in line for line in parent_lines}
     assert marked == {"m:tracked-one": True, "m:loose-two": git == "failing"}
+
+
+def test_the_usage_log_time_is_pinned_by_the_test_clock_in_both(commands, machine, tmp_path):
+    """`MEM_TEST_NOW` with `MEM_TEST_CLOCK=1` sets the `t` of the usage line, in Python and in the binary."""
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment |= machine.env | {
+        "MEM_TODAY": matching_store.TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+        "MEM_TEST_NOW": "1796544000",
+        "MEM_TEST_PARENT_BUDGET_MS": "60000",
+        "PYTHONUTF8": "1",
+    }
+    for name, command in commands.items():
+        data = tmp_path / name
+        done = subprocess.run(
+            [*command, "search", QUERIES[0]],
+            capture_output=True,
+            env=environment | {"MEM_DATA": str(data)},
+            cwd=machine.project,
+            check=False,
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stderr
+        lines = (data / "usage" / "log.jsonl").read_text("utf-8").splitlines()
+        assert json.loads(lines[0])["t"] == "2026-12-06T08:00:00Z", name

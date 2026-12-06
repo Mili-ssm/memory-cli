@@ -31,7 +31,7 @@ fn items(payload: Option<&Json>) -> Result<&Vec<Json>, String> {
 }
 
 /// The value of one canonical JSON node `[tag, payload...]`.
-fn decode(node: &Json) -> Result<Value, String> {
+pub(crate) fn decode(node: &Json) -> Result<Value, String> {
     let parts = node.as_array().ok_or("a node is an array")?;
     let text = |at: usize| -> Result<String, String> {
         parts

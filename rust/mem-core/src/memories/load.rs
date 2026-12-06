@@ -6,7 +6,7 @@ use crate::files::{self, MAX_FILE_BYTES};
 use std::path::{Path, PathBuf};
 
 /// `Path.stem` of a `.md` file name: the name without the suffix, except that `.md` alone is all stem.
-fn stem(name: &str) -> &str {
+pub(super) fn stem(name: &str) -> &str {
     if name.len() == 3 {
         name
     } else {
@@ -14,7 +14,7 @@ fn stem(name: &str) -> &str {
     }
 }
 
-fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
+pub(super) fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
     let mut memory = match files::read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
         Ok(text) => parse_text(scope, handle, &text),
         Err(failure) => Memory::failed(scope, handle, &failure),

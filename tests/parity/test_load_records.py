@@ -12,68 +12,28 @@ from the engine's own steps which Python errors those are.
 
 from __future__ import annotations
 
-import dataclasses
-import datetime
 import json
 import os
 import random
-import re
 import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from memory_cli.core import frontmatter
-from memory_cli.core.yaml_load import safe_load
 from memory_cli.memories import parse as memory_parse
 from memory_cli.notes import note as note_module
 from parity import corpus, yaml_canon
+from parity.records_world import YAML_ERROR, cut_date_error, memory_dict
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
-YAML_ERROR = "YAMLError"
-# Python words a bad ISO date differently from version to version (3.12 to 3.15): both sides are cut to the status.
-DATE_ERROR = re.compile(r"^ValueError: (Invalid isoformat string.*|(year|month|day)\b.*)$")
-DATE_ERROR_TEXT = "ValueError: not an ISO date"
 NOTE_YAML_ERROR = "invalid YAML in frontmatter"
 WINDOWS = sys.platform == "win32"
 
 
 # --- the Python side ---------------------------------------------------------------------------------------
-
-
-def yaml_stage_failed(path: Path) -> bool:
-    """The engine's own steps up to the YAML load fail with something other than the checks after it."""
-    try:
-        parts = frontmatter.split(path.read_bytes().decode("utf-8"))
-        if parts is not None:
-            safe_load(parts.head)
-    except (UnicodeDecodeError, OSError):
-        return False
-    except Exception:  # ruff: ignore[blind-except] - any PyYAML failure, as `_parse` treats them
-        return True
-    return False
-
-
-def memory_dict(memory: Any) -> dict[str, Any]:
-    record = dataclasses.asdict(memory)
-    for name in ("path", "from_repository"):
-        del record[name]
-    for key, value in record.items():
-        if isinstance(value, datetime.date):
-            record[key] = value.isoformat()
-    record["observed"] = str(record["observed"])
-    if memory.error and yaml_stage_failed(memory.path):
-        record["error"] = YAML_ERROR
-    return cut_date_error(record)
-
-
-def cut_date_error(record: dict[str, Any]) -> dict[str, Any]:
-    if record["error"] and DATE_ERROR.match(record["error"]):
-        record["error"] = DATE_ERROR_TEXT
-    return record
 
 
 def python_memories(folders: list[Path], scope: str) -> list[dict[str, Any]]:

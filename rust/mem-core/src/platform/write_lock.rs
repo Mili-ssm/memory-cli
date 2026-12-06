@@ -4,18 +4,21 @@
 //! it); it is the innermost lock; a caller that cannot get it within `LOCK_WAIT` exits with `BUSY_EXIT`, and an
 //! engine caller that starts a `mem` child retries it with `run_retrying`.
 //!
-//! Differences: the state folder is the caller's (`jobs.state_dir` is not ported yet; `files::private_dir` is
-//! called on it, as Python does, and no owner or mode check follows, as in Python), and
-//! re-entrancy is per thread, where Python's is per process (a locked command that calls another one must not
+//! Differences: [`held`] takes the state folder from the caller (`files::private_dir` is called on it, as Python
+//! does, and no owner or mode check follows, as in Python); [`held_in_state`] resolves it as `jobs.state_dir`
+//! does, and re-entrancy is per thread, where Python's is per process (a locked command that calls another one must not
 //! wait for itself; Python has one thread of commands).
 
 use super::{files, locks};
+use crate::config::{self, Env};
 use std::cell::Cell;
 use std::fmt;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// What a caller says when [`LockError::NoStateFolder`] stops a write.
+pub const NO_STATE_FOLDER: &str = "no home folder to keep the write lock in";
 pub const LOCK_NAME: &str = "memory-write.lock";
 /// Hooks time out at 5-10 s, so a hook call never waits longer than this.
 pub const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -67,6 +70,9 @@ pub enum LockError {
     Busy(BusyError),
     /// Locking failed for a reason other than another holder; the command must not run unlocked.
     Io(io::Error),
+    /// No state folder at all: Python's `Path.home()` raises there, so the write is the Python command's to
+    /// refuse; this port never writes where Python would not, and the caller defers before any side effect.
+    NoStateFolder,
 }
 
 /// `_take`: the exclusive lock (dropping it releases it), `Ok(None)` when it stayed busy for `wait`. The outer
@@ -95,7 +101,7 @@ fn take(folder: &Path, wait: Duration) -> Result<io::Result<Option<std::fs::File
 }
 
 /// `held`: run `block` holding the write lock whose file lives in `folder`; `Busy` when it stays busy for `wait`
-/// (default `LOCK_WAIT`). Re-entrant within a thread. With no usable state folder the block runs unlocked, as
+/// (default `LOCK_WAIT`). Re-entrant within a thread. With an unusable state folder the block runs unlocked, as
 /// before the lock existed; any other failure to lock is an error instead of running unlocked.
 ///
 /// # Errors
@@ -121,6 +127,31 @@ pub fn held<T>(
     Ok(block())
 }
 
+/// [`held`] with the lock in the state folder `jobs.state_dir` names for `env`.
+///
+/// # Errors
+/// As [`held`], and `NoStateFolder` when there is none (Python raises outside its "unusable folder" handling, so
+/// the block is not run).
+pub fn held_in_state<T>(
+    env: &Env,
+    wait: Option<Duration>,
+    block: impl FnOnce() -> T,
+) -> Result<T, LockError> {
+    held_in_state_for(cfg!(windows), env, wait, block)
+}
+
+fn held_in_state_for<T>(
+    windows: bool,
+    env: &Env,
+    wait: Option<Duration>,
+    block: impl FnOnce() -> T,
+) -> Result<T, LockError> {
+    match config::state_dir_for(windows, env) {
+        Some(folder) => held(&folder, wait, block),
+        None => Err(LockError::NoStateFolder),
+    }
+}
+
 /// `exits_busy` / `locked`: run a command (its exit code) under the lock; a busy lock prints the message and
 /// answers `BUSY_EXIT`.
 ///
@@ -140,6 +171,7 @@ pub fn locked(folder: &Path, command: impl FnOnce() -> i32) -> Result<i32, io::E
             Ok(BUSY_EXIT)
         }
         Err(LockError::Io(error)) => Err(error),
+        Err(LockError::NoStateFolder) => Err(io::Error::other(NO_STATE_FOLDER)),
     }
 }
 
@@ -232,6 +264,15 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         let ran = held(&file.join("state"), None, || 1).unwrap();
         assert_eq!(ran, 1);
+    }
+
+    #[test]
+    fn test_with_no_state_folder_at_all_the_block_does_not_run() {
+        // Windows with no variable that names a home: `Path.home()` raises in Python
+        let mut ran = false;
+        let refused = held_in_state_for(true, &Env::default(), None, || ran = true);
+        assert!(matches!(refused, Err(LockError::NoStateFolder)));
+        assert!(!ran, "nothing may be written where Python would crash");
     }
 
     #[test]

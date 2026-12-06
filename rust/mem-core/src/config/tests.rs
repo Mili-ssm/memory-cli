@@ -1,6 +1,6 @@
 use super::{
-    Env, StoreSource, config_dir_for, data_dir_for, default_store_path_for, expanduser,
-    resolve_store_for, store_source_for,
+    Env, StoreSource, account_home, config_dir_for, data_dir_for, default_store_path_for,
+    expanduser, resolve_store_for, state_dir_for, store_source_for,
 };
 use std::path::PathBuf;
 
@@ -197,4 +197,61 @@ fn expanduser_follows_posixpath_for_a_home_of_the_root() {
     assert_eq!(at("/", "~"), p("/"));
     assert_eq!(at("/h/", "~/x/y"), p("/h/x/y"));
     assert_eq!(at("/h", "~"), p("/h"));
+}
+
+#[test]
+fn state_dir_is_the_data_dir_or_the_home_the_account_gives() {
+    assert_eq!(state_dir_for(false, &env(&[("MEM_DATA", "/d")])), p("/d"));
+    assert_eq!(
+        state_dir_for(false, &env(&[("HOME", "/h/")])),
+        p("/h/.local/state/agent-memory")
+    );
+    // a variable that exists but is empty is the root, as `Path.home()` reads it
+    assert_eq!(
+        state_dir_for(false, &env(&[("HOME", "")])),
+        p("/.local/state/agent-memory")
+    );
+    assert_eq!(
+        state_dir_for(true, &env(&[("USERPROFILE", "C:\\u")])),
+        p("C:\\u/.local/state/agent-memory")
+    );
+    assert_eq!(account_home(true, &env(&[])), None);
+    assert_eq!(
+        account_home(true, &env(&[("HOMEDRIVE", "C:"), ("HOMEPATH", "\\u")])),
+        p("C:\\u")
+    );
+}
+
+#[test]
+fn a_windows_home_path_joins_as_ntpath_does() {
+    let home = |drive: &str, path: &str| {
+        account_home(true, &env(&[("HOMEDRIVE", drive), ("HOMEPATH", path)]))
+    };
+    // a bare drive letter takes a relative path as it is
+    assert_eq!(home("C:", "Users\\x"), p("C:Users\\x"));
+    assert_eq!(home("C:\\", "Users\\x"), p("C:\\Users\\x"));
+    assert_eq!(home("D:\\h", "u"), p("D:\\h\\u"));
+    assert_eq!(home("D:\\h\\", "u"), p("D:\\h\\u"));
+    assert_eq!(home("", "Users\\x"), p("Users\\x"));
+}
+
+#[test]
+fn windows_names_are_upper_cased_as_os_environ_keys_them() {
+    let vars = || {
+        [("LocalAppData", "C:\\l"), ("Path", "x")]
+            .map(|(k, v)| (std::ffi::OsString::from(k), std::ffi::OsString::from(v)))
+    };
+    let windows = Env::from_vars(true, vars());
+    assert_eq!(state_dir_for(true, &windows), p("C:\\l/agent-memory/state"));
+    assert_eq!(windows.get("PATH"), Some("x"));
+    let posix = Env::from_vars(false, vars());
+    assert_eq!(posix.get("LOCALAPPDATA"), None);
+    assert_eq!(posix.get("LocalAppData"), Some("C:\\l"));
+}
+
+#[cfg(unix)]
+#[test]
+fn without_home_the_account_gives_one() {
+    let home = account_home(false, &env(&[])).expect("the test account has a home");
+    assert!(home.is_absolute(), "{home:?}");
 }

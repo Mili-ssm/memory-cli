@@ -196,9 +196,42 @@ pub fn utc_now() -> String {
         .to_string()
 }
 
+/// `utc_stamp`: [`utc_now`], or the instant `MEM_TEST_NOW` names when `MEM_TEST_CLOCK=1` pins it (a test-only
+/// override both implementations honor, so the suite can compare the `t` of their log lines).
+#[must_use]
+pub fn utc_stamp(env: &Env) -> String {
+    let pinned = env.get("MEM_TEST_CLOCK") == Some("1") && env.get("MEM_TEST_NOW").is_some();
+    pinned
+        .then(|| crate::session::now(env))
+        .and_then(rounded_timestamp)
+        .map_or_else(utc_now, |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+
+/// `datetime.fromtimestamp(seconds, UTC)` down to the second: the fraction is first rounded to microseconds, half
+/// to even, so `1796544000.9999996` is the next second.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a pinned instant is a handful of seconds since the epoch"
+)]
+fn rounded_timestamp(seconds: f64) -> Option<jiff::Timestamp> {
+    if !seconds.is_finite() {
+        return None;
+    }
+    let micros = (seconds.fract() * 1e6).round_ties_even();
+    let carry = if micros >= 1e6 {
+        1
+    } else if micros < 0.0 {
+        -1
+    } else {
+        0
+    };
+    jiff::Timestamp::from_second(seconds.trunc() as i64 + carry).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Json, dumps};
+    use super::{Json, dumps, utc_stamp};
+    use crate::config::Env;
     use std::path::Path;
 
     #[test]
@@ -256,5 +289,19 @@ mod tests {
         let mut out = String::new();
         super::write_string(&mut out, &text);
         assert_eq!(out, "\"\\udce9\"");
+    }
+
+    #[test]
+    fn the_stamp_is_pinned_only_with_the_test_clock_flag() {
+        let pinned = Env::from_pairs([("MEM_TEST_CLOCK", "1"), ("MEM_TEST_NOW", "1796544000.9")]);
+        assert_eq!(utc_stamp(&pinned), "2026-12-06T08:00:00Z");
+        let rounds_up = Env::from_pairs([
+            ("MEM_TEST_CLOCK", "1"),
+            ("MEM_TEST_NOW", " 1_796_544_000.9999996\n"),
+        ]);
+        assert_eq!(utc_stamp(&rounds_up), "2026-12-06T08:00:01Z");
+        let unflagged = Env::from_pairs([("MEM_TEST_NOW", "1796544000")]);
+        assert_ne!(utc_stamp(&unflagged), "2026-12-06T08:00:00Z");
+        assert!(utc_stamp(&Env::default()).ends_with('Z'));
     }
 }

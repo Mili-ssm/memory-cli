@@ -319,7 +319,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     if let Ok(cwd) = std::env::current_dir() {
         for entry in &done.log {
-            usage::log_usage(Some(&root), entry, &env, &usage::utc_now(), &cwd);
+            usage::log_usage(Some(&root), entry, &env, &usage::utc_stamp(&env), &cwd);
         }
     }
     Some(done.code)
