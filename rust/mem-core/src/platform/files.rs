@@ -31,7 +31,10 @@ pub const RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// What an open asks for: the `os.open` flags of Python callers.
 #[derive(Debug, Clone, Copy)]
-#[allow(clippy::struct_excessive_bools)] // the `os.open` flags, one per bit
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the `os.open` flags, one per bit"
+)]
 pub struct OpenFlags {
     pub read: bool,
     pub write: bool,
@@ -218,7 +221,10 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
         }
     }
     for folder in missing.into_iter().rev() {
-        #[cfg_attr(not(unix), allow(unused_mut))]
+        #[cfg_attr(
+            not(unix),
+            allow(unused_mut, reason = "only the Unix body mutates the builder")
+        )]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {

@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 /// The command word that selects this entry.
-pub const COMMAND: &str = "__yaml-dump";
+pub(crate) const COMMAND: &str = "__yaml-dump";
 
 fn layout(args: &[OsString]) -> Option<Layout> {
     match args {
@@ -80,7 +80,7 @@ fn decode(node: &Json) -> Result<Value, String> {
 }
 
 /// Runs the entry with the arguments after the command word and returns the exit code.
-pub fn run(args: &[OsString]) -> i32 {
+pub(crate) fn run(args: &[OsString]) -> i32 {
     let Some(layout) = layout(args) else {
         eprintln!("usage: mem __yaml-dump --style A|B|C < canonical-json");
         return 2;

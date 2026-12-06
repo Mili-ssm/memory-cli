@@ -7,7 +7,7 @@ engine in its own process carries `pytest.mark.inprocess_only` and is skipped in
 
 `MEM_IMPL=rust` runs the Rust `mem` binary instead of `python -m memory_cli` (the `mem-*` entries stay Python, as they
 ship). The binary hands every command it has not ported to a sibling `mem-py`, so `prepare` lays out what an install
-has: a folder holding `mem` (`MEM_RUST_BIN`, an absolute path, else `cargo build -p mem` once per session, honouring
+has: a folder holding `mem` (`MEM_RUST_BIN`, an absolute path, else `cargo build --profile fast -p mem` once per session, honouring
 `CARGO_TARGET_DIR`) and a copy of this environment's `mem-py` console script (on Windows a trampoline that embeds its
 interpreter path, so the copy runs; no shim, and no test-only lookup in the binary)."""
 
@@ -52,7 +52,16 @@ def rust() -> bool:
 def _build_rust_binary() -> Path:
     rust_root = Path(__file__).resolve().parents[2] / "rust"
     built = subprocess.run(
-        ["cargo", "build", "--locked", "-p", "mem", "--message-format=json-render-diagnostics"],
+        [
+            "cargo",
+            "build",
+            "--profile",
+            "fast",
+            "--locked",
+            "-p",
+            "mem",
+            "--message-format=json-render-diagnostics",
+        ],
         cwd=rust_root,
         capture_output=True,
         text=True,

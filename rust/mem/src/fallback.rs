@@ -31,7 +31,7 @@ fn launcher() -> Option<PathBuf> {
 }
 
 /// Ends the process with the engine's exit code; returns only on failure, with the code to end with.
-pub fn run(args: &[OsString]) -> i32 {
+pub(crate) fn run(args: &[OsString]) -> i32 {
     let Some(launcher) = launcher() else {
         eprintln!("mem: the Python launcher `{LAUNCHER}` is not next to this binary");
         return EXIT_FAILURE;
@@ -57,7 +57,10 @@ fn start(command: &mut Command) -> std::io::Result<i32> {
 fn start(command: &mut Command) -> std::io::Result<i32> {
     // SAFETY: plain FFI call with a null handler and `TRUE`, which only turns Ctrl+C handling off for this process.
     // The child (Python) installs its own handler.
-    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 1) };
+    #[expect(unsafe_code, reason = "FFI call into the Windows console API")]
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 1)
+    };
     // The exit code is a `u32` on Windows; an `i32` keeps the bit pattern `process::exit` passes on.
     Ok(command.status()?.code().unwrap_or(EXIT_FAILURE))
 }

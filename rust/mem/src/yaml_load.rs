@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::io::Read;
 
 /// The command word that selects this entry.
-pub const COMMAND: &str = "__yaml-load";
+pub(crate) const COMMAND: &str = "__yaml-load";
 
 fn profile(args: &[OsString]) -> Option<Profile> {
     match args {
@@ -21,7 +21,7 @@ fn profile(args: &[OsString]) -> Option<Profile> {
 }
 
 /// Runs the entry with the arguments after the command word and returns the exit code.
-pub fn run(args: &[OsString]) -> i32 {
+pub(crate) fn run(args: &[OsString]) -> i32 {
     let Some(profile) = profile(args) else {
         eprintln!("usage: mem __yaml-load --profile safe|hub < frontmatter");
         return 2;

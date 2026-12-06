@@ -20,7 +20,10 @@ pub fn chmod_file(file: &File, mode: u32) -> io::Result<()> {
     chmod_file_for(WINDOWS, file, mode)
 }
 
-#[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))]
+#[cfg_attr(
+    not(unix),
+    allow(clippy::unnecessary_wraps, reason = "only the Unix body can fail")
+)]
 fn chmod_file_for(windows: bool, file: &File, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     if !windows {
@@ -65,7 +68,10 @@ fn unix_umask() -> u32 {
         use rustix::fs::Mode;
         let mask = rustix::process::umask(Mode::empty());
         rustix::process::umask(mask);
-        #[allow(clippy::cast_lossless)] // `u16` on macOS, `u32` elsewhere
+        #[allow(
+            clippy::cast_lossless,
+            reason = "`u16` on macOS, `u32` elsewhere: only the former fires"
+        )]
         let bits = mask.bits() as u32;
         bits
     })
@@ -88,7 +94,10 @@ pub fn has_mode(path: &Path, mode: u32) -> io::Result<bool> {
     has_mode_for(WINDOWS, path, mode)
 }
 
-#[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))]
+#[cfg_attr(
+    not(unix),
+    allow(clippy::unnecessary_wraps, reason = "only the Unix body can fail")
+)]
 fn has_mode_for(windows: bool, path: &Path, mode: u32) -> io::Result<bool> {
     #[cfg(unix)]
     if !windows {

@@ -9,12 +9,16 @@ cannot see. A test that imports `mem` also follows `mem`'s own imports, so a mod
 selects the tests that call `mem`. The architecture and packaging tests scan the whole tree, so they run with any engine change.
 
 A change to shared infrastructure, or to a file this script cannot map, selects everything: it fails safe.
-Output: `--list` prints test paths separated by spaces, `ALL`, or nothing; `--run` runs pytest on the selection.
+A change under `rust/` selects `cargo test -p <crate>` for the touched crates (`mem-core` also selects `mem`, which depends
+on it), the packaging tests, and the CLI tests of the ported commands run as the Rust binary (`MEM_IMPL=rust`).
+Output: `--list` prints test paths separated by spaces, `ALL`, or nothing; `--list-rust` prints the Rust part (`cargo:`
+crates, `rust-pytest:` paths); `--run` runs pytest on the selection, then the Rust part.
 Standard library only."""
 
 import argparse
 import ast
 import functools
+import os
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -51,6 +55,22 @@ FULL_RUN_EXACT = {
 }
 FULL_RUN_PREFIXES = ("memory_cli/core/", ".github/", "tests/support/")
 TEST_DEPTH = 3  # tests/<folder>/<file>.py
+RUST_DIR = "rust"
+# Crates in dependency order; a change to one selects it and every crate after it that depends on it.
+RUST_CRATES = {"mem-core": ("mem-core", "mem"), "mem": ("mem",)}
+RUST_WORKSPACE_FILES = {  # workspace-wide: lints, profiles, lockfile and toolchain settings reach every crate
+    "Cargo.toml",
+    "Cargo.lock",
+    "clippy.toml",
+    "deny.toml",
+    ".cargo/config.toml",
+}
+RUST_PYTEST = (
+    "tests/parity",
+    "tests/commands",
+    "tests/mem",
+)  # the CLI tests of the ported commands, run with `MEM_IMPL=rust`
+RUST_PYTHON_TESTS = ("tests/packaging",)  # the wheel packs the binary
 ALWAYS_RUN = (
     "tests/architecture",
     "tests/packaging",
@@ -152,6 +172,28 @@ def _under(closures: dict[str, set[str]], folder: str) -> set[str]:
     return {t for t in closures if t.startswith(f"{folder}/")}
 
 
+def _rust_crates(path: str) -> tuple[str, ...] | None:
+    """Crates a changed file under `rust/` affects; None when it needs the full suite."""
+    parts = PurePosixPath(path).relative_to(RUST_DIR).parts
+    if "/".join(parts) in RUST_WORKSPACE_FILES:
+        return tuple(RUST_CRATES["mem-core"])
+    return RUST_CRATES.get(parts[0]) if len(parts) > 1 else None
+
+
+def rust_plan(changed: list[str]) -> tuple[list[str], list[str]]:
+    """`(crates to `cargo test -p`, pytest paths to run with MEM_IMPL=rust)`; both empty without a Rust change.
+
+    Computed even when `select` returns `ALL`: the full run covers the Python suite, not the cargo tests. A file
+    `_rust_crates` cannot map adds none here (it makes `select` return `ALL`, which includes the Rust-mode tests)."""
+    crates: set[str] = set()
+    for raw in changed:
+        path = PurePosixPath(raw).as_posix()
+        if path.startswith(f"{RUST_DIR}/"):
+            crates.update(() if _is_docs(path) else _rust_crates(path) or ())
+    ordered = [c for c in RUST_CRATES["mem-core"] if c in crates]
+    return (ordered, [t for t in RUST_PYTEST if (REPO / t).is_dir()] if ordered else [])
+
+
 def _engine_selection(path: str, closures: dict[str, set[str]]) -> set[str] | None:
     """Tests of one changed `memory_cli` file; None when it needs the full suite."""
     rel = path.removeprefix(f"{ROOT}/")
@@ -174,28 +216,35 @@ def _test_selection(path: str, closures: dict[str, set[str]]) -> set[str] | None
     return _under(closures, posix.parent.as_posix())  # a helper or conftest of one folder
 
 
+def _selection_for(path: str, closures: dict[str, set[str]]) -> set[str] | None:
+    """Tests of one changed file; None when it needs the full suite."""
+    if path in FULL_RUN_EXACT or path.startswith(FULL_RUN_PREFIXES):
+        return None
+    if _is_docs(path):  # also `rust/README.md`: documentation maps to no tests
+        return set()
+    if path.startswith(f"{RUST_DIR}/"):
+        return (
+            set() if _rust_crates(path) else None
+        )  # its tests are added by `select` and `rust_plan`
+    if path.startswith(f"{ROOT}/"):
+        return _engine_selection(path, closures)
+    return _test_selection(path, closures)
+
+
 def select(changed: list[str]) -> list[str] | str:
     """Test paths (sorted), or `ALL`; an empty list means nothing is affected."""
     closures = test_closures()
     selected: set[str] = set()
-    engine_changed = False
     for raw in changed:
-        path = PurePosixPath(raw).as_posix()
-        if path in FULL_RUN_EXACT or path.startswith(FULL_RUN_PREFIXES):
-            return ALL
-        if _is_docs(path):
-            continue
-        found = (
-            _engine_selection(path, closures)
-            if path.startswith(f"{ROOT}/")
-            else _test_selection(path, closures)
-        )
+        found = _selection_for(PurePosixPath(raw).as_posix(), closures)
         if found is None:
             return ALL
-        engine_changed = engine_changed or path.startswith(f"{ROOT}/")
         selected |= found
-    if engine_changed:
+    paths = [PurePosixPath(raw).as_posix() for raw in changed]
+    if any(path.startswith(f"{ROOT}/") and not _is_docs(path) for path in paths):
         selected |= {t for t in closures if t.startswith(ALWAYS_RUN)}
+    if any(path.startswith(f"{RUST_DIR}/") and not _is_docs(path) for path in paths):
+        selected |= {t for t in closures if t.startswith(RUST_PYTHON_TESTS)}
     return sorted(selected)
 
 
@@ -232,18 +281,52 @@ def main() -> int:
     parser.add_argument("--base", help="compare with `git diff BASE...HEAD`")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--list", action="store_true", help="print the selection")
+    mode.add_argument(
+        "--list-rust", action="store_true", help="print the Rust crates and CLI tests"
+    )
     mode.add_argument("--run", action="store_true", help="run pytest on the selection")
     args = parser.parse_args()
-    selection = select(changed_files(args.base, args.files))
+    changed = changed_files(args.base, args.files)
+    selection = select(changed)
+    crates, rust_targets = rust_plan(changed)
     if args.list:
         print(selection if isinstance(selection, str) else " ".join(selection))
-        return 0
-    if not selection:
+    elif args.list_rust:
+        _print_rust(selection, crates, rust_targets)
+    elif selection or crates:
+        return _run(selection, crates, rust_targets)
+    else:
         print("No test is affected by this change.")
-        return 0
-    targets = ["tests"] if selection == ALL else list(selection)
+    return 0
+
+
+def _print_rust(selection: list[str] | str, crates: list[str], rust_targets: list[str]) -> None:
+    if selection == ALL:
+        print(ALL)
+    if crates:
+        print(f"cargo: {' '.join(crates)}")
+        print(f"rust-pytest: {' '.join(rust_targets)}")
+
+
+def _run(selection: list[str] | str, crates: list[str], rust_targets: list[str]) -> int:
+    """Pytest on the selection, then `cargo test` per crate and the CLI tests as the Rust binary."""
+    failed = 0
+    if selection:
+        failed |= _pytest(["tests"] if selection == ALL else list(selection), {})
+    for crate in crates:
+        failed |= subprocess.run(
+            ["cargo", "test", "--profile", "fast", "--locked", "-p", crate],
+            cwd=REPO / RUST_DIR,
+            check=False,
+        ).returncode
+    if crates:
+        failed |= _pytest(rust_targets, {"MEM_IMPL": "rust"})
+    return int(failed != 0)
+
+
+def _pytest(targets: list[str], env: dict[str, str]) -> int:
     cmd = [sys.executable, "-m", "pytest", *targets, "-q", "-n", "auto", "-p", "no:cacheprovider"]
-    return subprocess.run(cmd, cwd=REPO, check=False).returncode
+    return subprocess.run(cmd, cwd=REPO, check=False, env={**os.environ, **env}).returncode
 
 
 if __name__ == "__main__":

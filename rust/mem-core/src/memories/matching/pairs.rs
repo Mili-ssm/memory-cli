@@ -105,10 +105,11 @@ fn each_pair(
 }
 
 /// The fewest shared terms out of `size` that reach `floor`, by the same division `containment` uses.
-#[allow(
+#[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    reason = "term counts are far below 2^52, and the ratio is non-negative"
 )]
 fn needed(size: usize, floor: f64) -> usize {
     let ratio = |count: usize| count as f64 / size as f64;

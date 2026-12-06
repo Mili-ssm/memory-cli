@@ -8,7 +8,10 @@ fn env<'a>(pairs: &[(&'a str, &'a str)]) -> Env {
     Env::from_pairs(pairs.iter().copied())
 }
 
-#[allow(clippy::unnecessary_wraps)] // the expected value of a function that returns an `Option`
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the expected value of a function that returns an `Option`"
+)]
 fn p(text: &str) -> Option<PathBuf> {
     Some(PathBuf::from(text))
 }
