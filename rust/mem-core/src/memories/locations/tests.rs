@@ -32,10 +32,10 @@ fn link(machine: &Machine, slug: &str, yaml: &str) {
 }
 
 fn register(machine: &Machine, extra: &str) {
-    let text = format!(
-        r#"{{"p": {{"path": "{}", "seen": "2026-12-01"{extra}}}}}"#,
-        machine.project.display()
-    );
+    // As Python writes it: `json.dumps(str(project.resolve()))`, no verbatim prefix, backslashes escaped.
+    let path =
+        serde_json::to_string(&super::resolve(&machine.project).display().to_string()).unwrap();
+    let text = format!(r#"{{"p": {{"path": {path}, "seen": "2026-12-01"{extra}}}}}"#);
     fs::write(machine.data.join("projects.json"), text).unwrap();
 }
 
@@ -201,10 +201,8 @@ fn a_registry_that_cannot_be_used_is_left_to_python() {
     )
     .unwrap();
     assert!(Locations::new(&env(&m, &[])).unwrap().registry().is_ok());
-    let both = format!(
-        r#"{{"a": {{"path": "{0}"}}, "b": {{"path": "{0}"}}}}"#,
-        m.project.display()
-    );
+    let path = serde_json::to_string(&super::resolve(&m.project).display().to_string()).unwrap();
+    let both = format!(r#"{{"a": {{"path": {path}}}, "b": {{"path": {path}}}}}"#);
     fs::write(m.data.join("projects.json"), both).unwrap();
     assert!(is_python(&folder(&m, &[], Some(&[]))));
 }
