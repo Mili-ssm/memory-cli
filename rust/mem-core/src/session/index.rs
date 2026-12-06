@@ -19,6 +19,7 @@ use crate::memories::{
 };
 use crate::platform::executables;
 use crate::py::is_space;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,8 +30,9 @@ const INDEX_LIMIT: usize = 1500;
 const CLAIM_LIMIT: usize = 100;
 /// `_is_superseded_file` reads this many characters of a note.
 const HEAD_CHARS: usize = 16384;
-/// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded.
-const CHUNK_BYTES: u64 = 16 * 1024;
+/// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded: one more character than
+/// the head, so that a note of plain text is decoded once.
+const CHUNK_BYTES: u64 = HEAD_CHARS as u64 + 1;
 /// The first stand-in character of an undecodable file name byte.
 const STAND_IN_FIRST: u32 = 0x10_ff80;
 
@@ -59,6 +61,23 @@ fn unsupported(reason: &str) -> Unsupported {
     Unsupported(reason.to_owned())
 }
 
+/// `bytes` as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
+fn decode(bytes: &[u8]) -> Cow<'_, str> {
+    let text = String::from_utf8_lossy(bytes);
+    if !text.contains('\r') {
+        return text;
+    }
+    Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// The first `count` characters of `text`.
+fn first_chars(text: &str, count: usize) -> &str {
+    match text.char_indices().nth(count) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
+}
+
 /// `frontmatter.split(head)` has `superseded_by:` at the start of a line, for the first characters of a note read as
 /// Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
 fn is_superseded(path: &Path) -> bool {
@@ -75,13 +94,12 @@ fn is_superseded(path: &Path) -> bool {
         {
             return false;
         }
-        let eof = bytes.len() == before;
-        let text = String::from_utf8_lossy(&bytes)
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
+        // `read_to_end` on a `take` stops only at the limit or at the end of the file
+        let eof = ((bytes.len() - before) as u64) < CHUNK_BYTES;
+        let text = decode(&bytes);
         // the last character may still change with the next bytes (a split sequence, a `\r` before `\n`)
         if eof || text.chars().count() > HEAD_CHARS {
-            break text.chars().take(HEAD_CHARS).collect();
+            break first_chars(&text, HEAD_CHARS).to_owned();
         }
     };
     frontmatter::split(&head).is_some_and(|parts| {
