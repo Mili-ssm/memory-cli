@@ -15,6 +15,9 @@ runs:
         env-mapping: |
           TMP,{{ DEV_DRIVE }}/tmp
           TEMP,{{ DEV_DRIVE }}/tmp
+    # pwsh, not bash: Git Bash rewrites TMP to its own /tmp, and Python ignores a TEMP folder that does not exist.
     - if: runner.os == 'Windows'
-      shell: bash
-      run: mkdir -p "$TMP" && echo "TMP=$TMP"
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path $env:TMP | Out-Null
+        python -c "import tempfile; print('temp folder:', tempfile.gettempdir())"
