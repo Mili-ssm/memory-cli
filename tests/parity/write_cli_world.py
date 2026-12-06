@@ -80,7 +80,11 @@ def init_project(machine: Machine) -> None:
     """The folders of the machine and a git project with one commit."""
     machine.elsewhere.mkdir(parents=True)
     machine.project.mkdir(parents=True)
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(machine.project)]
+    # No background auto-maintenance: its transient `maintenance.lock` races the per-case copy of the machine.
+    git = [
+        *("git", "-c", "user.name=t", "-c", "user.email=t@t"),
+        *("-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(machine.project)),
+    ]
     subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
     subprocess.run(
         [*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True
