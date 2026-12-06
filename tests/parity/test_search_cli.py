@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sysconfig
 from pathlib import Path
+from typing import Any
 
 import pytest
 from parity import matching_store, memory_search_store, search_store
@@ -83,37 +84,36 @@ def commands(mem_binary, tmp_path_factory):
     return {"python": [str(LAUNCHER)], "rust": [str(bin_dir / "mem")]}
 
 
-def run(
-    command: list[str], machine, data: Path, args: list[str], cwd: Path, env: dict[str, str] | None
-):
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-    environment |= machine.env | {
-        "MEM_DATA": str(data),
-        "MEM_TODAY": matching_store.TODAY.isoformat(),
-        "MEM_TEST_CLOCK": "1",
-    }
-    environment |= env or {}
+def run(command: list[str], data: Path, args: list[str], cwd: Path, environment: dict[str, str]):
     done = subprocess.run(
         [*command, "search", *args],
         capture_output=True,
         text=True,
-        env=environment,
+        env=environment | {"MEM_DATA": str(data)},
         cwd=cwd,
         check=False,
         timeout=120,
     )
     log = data / "usage" / "log.jsonl"
-    entries = [json.loads(line) for line in log.read_text("utf-8").splitlines()] if log.is_file() else []
+    entries = (
+        [json.loads(line) for line in log.read_text("utf-8").splitlines()] if log.is_file() else []
+    )
     for entry in entries:
         entry.pop("t", None)
     return done.returncode, done.stdout, done.stderr, entries
 
 
-def same_output(commands, machine, tmp_path, args, cwd=None, env=None):
-    results = {}
-    for name, command in commands.items():
-        data = tmp_path / name
-        results[name] = run(command, machine, data, args, cwd or machine.project, env)
+def same_output(commands, machine, tmp_path, args, **where: Any):
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment |= machine.env | {
+        "MEM_TODAY": matching_store.TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+    }
+    environment |= where.get("env") or {}
+    results = {
+        name: run(command, tmp_path / name, args, where.get("cwd") or machine.project, environment)
+        for name, command in commands.items()
+    }
     assert results["rust"] == results["python"]
     return results["python"]
 
@@ -134,7 +134,7 @@ def test_the_matrix_prints_something(commands, machine, tmp_path):
 @pytest.mark.parametrize("where", ["project", "home"])
 def test_working_folder_does_not_change_agreement(where, commands, machine, tmp_path):
     cwd = machine.project if where == "project" else machine.home
-    same_output(commands, machine, tmp_path, ["lifetime probe", "--all-memories"], cwd)
+    same_output(commands, machine, tmp_path, ["lifetime probe", "--all-memories"], cwd=cwd)
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))
