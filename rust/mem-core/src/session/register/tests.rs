@@ -1,4 +1,4 @@
-use super::{Ordered, Scalar, dump, refresh};
+use super::{Ordered, Scalar, dump, plan, refresh, write};
 use crate::config::Env;
 use std::path::Path;
 
@@ -115,4 +115,58 @@ fn a_registry_python_cannot_read_is_not_written_by_python_either() {
 #[test]
 fn an_empty_registry_dumps_as_python_does() {
     assert_eq!(dump(&[]), "{}\n");
+}
+
+fn planned_bytes(root: &Path, text: Option<&str>) -> Option<String> {
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).expect("data");
+    if let Some(text) = text {
+        registry_of(&data, text);
+    }
+    let env = Env::from_pairs([("MEM_DATA", data.to_str().expect("utf-8"))]);
+    let planned = plan(&env, &root.join("demo"), TODAY).expect("supported")?;
+    write(&planned).expect("written");
+    Some(std::fs::read_to_string(data.join("projects.json")).expect("read back"))
+}
+
+#[test]
+fn a_new_project_is_registered_under_its_folder_name_and_a_free_suffix() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let here = crate::usage::resolve(&root.path().join("demo"));
+    let here = here.to_str().expect("utf-8");
+    assert_eq!(
+        planned_bytes(root.path(), None).expect("written"),
+        format!(
+            "{{\n  \"demo\": {{\n    \"path\": \"{here}\",\n    \"seen\": \"{TODAY}\"\n  }}\n}}\n"
+        )
+    );
+    let taken = "{\"demo\": {\"path\": \"/else/demo\", \"seen\": \"2026-01-01\"}, \"demo-2\": {\"path\": \"/else/d2\"}}";
+    let written = planned_bytes(root.path(), Some(taken)).expect("written");
+    assert!(written.contains("\"demo-3\": {"), "{written}");
+    assert!(written.contains(&format!("\"seen\": \"{TODAY}\"")));
+}
+
+#[test]
+fn a_held_project_keeps_its_keys_and_gains_seen_last() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let here = crate::usage::resolve(&root.path().join("demo"));
+    let here = here.to_str().expect("utf-8");
+    let text = format!("{{\"x\": {{\"link\": \"s\", \"path\": \"{here}\"}}}}");
+    assert_eq!(
+        planned_bytes(root.path(), Some(&text)).expect("written"),
+        format!(
+            "{{\n  \"x\": {{\n    \"link\": \"s\",\n    \"path\": \"{here}\",\n    \"seen\": \"{TODAY}\"\n  }}\n}}\n"
+        )
+    );
+}
+
+#[test]
+fn nothing_is_planned_for_a_registry_python_cannot_read_or_without_a_data_folder() {
+    let root = tempfile::tempdir().expect("tempdir");
+    assert!(planned_bytes(root.path(), Some("{oops")).is_none());
+    assert!(
+        plan(&Env::from_pairs([]), &root.path().join("demo"), TODAY)
+            .expect("ok")
+            .is_none()
+    );
 }

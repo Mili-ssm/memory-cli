@@ -58,7 +58,7 @@ def record(claim: str, *, kind: str = "lesson", observed: int | None = 2, **extr
     return "\n".join([*lines, "---", "Body line.", ""])
 
 
-FINDING = {"kind": "finding", "sources": "\n- https://example.org/a"}
+FINDING: dict[str, Any] = {"kind": "finding", "sources": "\n- https://example.org/a"}
 RECORDS: dict[str, str] = {
     "live-lesson": record("A live lesson"),
     "live-finding": record("A finding without end", **FINDING),
@@ -69,7 +69,9 @@ RECORDS: dict[str, str] = {
     "state-forgotten-age": record("A state past forget_after", kind="state", valid_until=day(-90)),
     "manual-ended": record("Manual and past", valid_until=day(-5), valid_until_set="manual"),
     "manual-future": record("Manual and ahead", valid_until=day(40), valid_until_set="manual"),
-    "manual-none-state": record("State with no end by hand", kind="state", valid_until_set="manual"),
+    "manual-none-state": record(
+        "State with no end by hand", kind="state", valid_until_set="manual"
+    ),
     "forgotten": record("A forgotten one", status="forgotten", forgotten=day(-9)),
     "refuted": record("A refuted one", status="refuted", refuted=day(-9)),
     "decision": record("A decision", kind="decision", observed=7),
@@ -103,7 +105,9 @@ GLOBAL_ONLY = {
     "g-lesson": record("A global lesson"),
     "g-finding": record("A global finding", valid_until=day(5), **FINDING),
     "g-quarantined": record(
-        "A global transcript lesson still unconfirmed", origin="transcript", sources="\n- session s1"
+        "A global transcript lesson still unconfirmed",
+        origin="transcript",
+        sources="\n- session s1",
     ),
     "g-manual": record("Global manual end", valid_until=day(-2), valid_until_set="manual"),
 }
@@ -148,7 +152,9 @@ def build(root: Path) -> Machine:
     machine.project.mkdir(parents=True)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(machine.project)]
     subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
-    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True)
+    subprocess.run(
+        [*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True
+    )
     project_folder = machine.project / ".memory"
     global_folder = machine.store / "memories"
     project_folder.mkdir()
@@ -265,7 +271,11 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
             check=False,
             timeout=120,
         )
-        results.append((done.returncode, done.stdout.replace(str(work), "WORK"), done.stderr.replace(str(work), "WORK")))
+        results.append((
+            done.returncode,
+            done.stdout.replace(str(work), "WORK"),
+            done.stderr.replace(str(work), "WORK"),
+        ))
     return results
 
 
@@ -282,7 +292,13 @@ def snapshot(work: Path) -> dict[str, Any]:
             seen[relative.as_posix()] = (
                 None
                 if parts is None
-                else (yaml_canon.load(parts.head, "safe"), parts.body, parts.bom, parts.eol, parts.close)
+                else (
+                    yaml_canon.load(parts.head, "safe"),
+                    parts.body,
+                    parts.bom,
+                    parts.eol,
+                    parts.close,
+                )
             )
         else:
             seen[relative.as_posix()] = data
@@ -423,7 +439,11 @@ def test_a_repeated_confirm_the_same_day_counts_twice(lone, machine, tmp_path):
         lone,
         machine,
         tmp_path,
-        [Call(["confirm", "state-ended"]), Call(["observe", "state-ended"]), Call(["confirm", "state-ended"])],
+        [
+            Call(["confirm", "state-ended"]),
+            Call(["observe", "state-ended"]),
+            Call(["confirm", "state-ended"]),
+        ],
     )
     assert [out.split("\t")[1].split(";")[0].strip() for _, out, _ in outcomes] == [
         "observed 3",
@@ -472,11 +492,19 @@ UNREADABLE_REGISTRIES = {
 
 @pytest.mark.parametrize("registry", list(REGISTRIES))
 def test_the_project_registry_is_refreshed_byte_for_byte(registry, lone, machine, tmp_path):
-    compare(lone, machine, tmp_path, [Call(["confirm", "live-lesson"])], seed_registry(REGISTRIES[registry]))
+    compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "live-lesson"])],
+        seed_registry(REGISTRIES[registry]),
+    )
 
 
 @pytest.mark.parametrize("registry", list(UNREADABLE_REGISTRIES))
-def test_a_registry_that_locations_cannot_use_goes_to_python(registry, lone, beside, machine, tmp_path):
+def test_a_registry_that_locations_cannot_use_goes_to_python(
+    registry, lone, beside, machine, tmp_path
+):
     setup = seed_registry(UNREADABLE_REGISTRIES[registry])
     calls = [Call(["confirm", "live-lesson"])]
     compare(beside, machine, tmp_path / "beside", calls, setup)
@@ -539,7 +567,10 @@ DEFERRED = {
     "for-default": (["confirm", "transcript", "--for", "default"], {}),
     "until": (["confirm", "live-lesson", "--until", "2027-01-01"], {}),
     "outcome": (["confirm", "live-lesson", "--source", "session s9", "--outcome", "worked"], {}),
-    "seen-on": (["confirm", "live-lesson", "--source", "session s9", "--seen-on", "2026-12-01"], {}),
+    "seen-on": (
+        ["confirm", "live-lesson", "--source", "session s9", "--seen-on", "2026-12-01"],
+        {},
+    ),
     "observe-for": (["observe", "live-lesson", "--for", "none"], {}),
     "abbreviation": (["confirm", "live-lesson", "--glob"], {}),
     "abbreviated-for": (["confirm", "live-lesson", "--fo", "3d"], {}),
@@ -620,9 +651,15 @@ def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
     calls = [Call(["confirm", "--global", "g-lesson"], env={"MEM_MEMORIES": "STORE/memories"})]
+
     # MEM_MEMORIES is resolved against the copy: spell it out
     def spelled(command: list[str], work: Path) -> list[Run]:
-        return execute(command, machine, work, [Call(calls[0].args, env={"MEM_MEMORIES": str(work / "home" / "store" / "memories")})])
+        return execute(
+            command,
+            machine,
+            work,
+            [Call(calls[0].args, env={"MEM_MEMORIES": str(work / "home" / "store" / "memories")})],
+        )
 
     outcomes = []
     for command in ([str(LAUNCHER)], lone):
@@ -699,7 +736,9 @@ def test_python_and_rust_confirm_on_one_memory_lose_no_increment(lone, machine, 
     parts = frontmatter.split(path.read_text("utf-8"))
     assert parts is not None
     observed = yaml_canon.load(parts.head, "safe")
-    assert ["int", str(start + 2 * rounds)] in [value for _, value in observed[1] if isinstance(value, list)]
+    assert ["int", str(start + 2 * rounds)] in [
+        value for _, value in observed[1] if isinstance(value, list)
+    ]
 
 
 def test_the_byte_rate_of_the_written_records_is_reported(capsys):
