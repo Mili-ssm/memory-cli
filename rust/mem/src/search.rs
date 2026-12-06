@@ -4,7 +4,8 @@
 //! unchanged.
 //!
 //! Left to Python, by design: `--project`, `--all-projects` and `--deep` (other projects' memories, sources and
-//! syntheses); a parse error, an abbreviated option or a `--` (argparse words and reads those its own way); a query
+//! syntheses); a parse error, an abbreviated option or a `--` that is not `[options] -- QUERY` (a `--` after an option
+//! that wants a value, a second `--`, words after the query, no query: argparse words and reads those its own way); a query
 //! without words, `--links` with `--offset`; a store that is not a folder; a sandboxed or protocol-pinned session;
 //! whatever the loaders of `mem-core` return `Unsupported` for (a linked project Python would write, a note with a
 //! YAML error PyYAML words, a memory file that cannot be read, a parent dropped for size, a parent or child record
@@ -27,6 +28,19 @@ use std::ffi::OsString;
 use std::io::Write;
 
 const NOTE_LIMIT: usize = 10;
+
+/// The options that take no value: after one of these a `--` starts the query; after any other option argparse
+/// reads the `--` its own way.
+const SWITCHES: [&str; 8] = [
+    "--links",
+    "--deep",
+    "--all-memories",
+    "--all-notes",
+    "--all-projects",
+    "--children",
+    "--superseded",
+    "--handles",
+];
 
 /// Every long option of the argparse parser: an argument that starts with a dash and is none of these is argparse's
 /// to read (an abbreviation, a negative number, a typo).
@@ -244,13 +258,33 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None;
     }
     let mut words = Vec::with_capacity(rest.len());
+    let mut after_dashes = 0;
     for word in rest {
         let word = word.to_str()?;
+        if words.contains(&"--") {
+            // everything after the first `--` is positional for argparse; only the one query is native
+            after_dashes += 1;
+            words.push(word);
+            continue;
+        }
         let name = word.split('=').next().unwrap_or(word);
-        if word == "--" || (word.starts_with('-') && word != "-h" && !KNOWN_FLAGS.contains(&name)) {
+        let dashes = word == "--";
+        // `--` after an option that wants a value is argparse's to read
+        let after_value = dashes
+            && words.last().is_some_and(|last| {
+                last.starts_with("--") && !last.contains('=') && !SWITCHES.contains(last)
+            });
+        if after_value
+            || (!dashes && word.starts_with('-') && word != "-h" && !KNOWN_FLAGS.contains(&name))
+        {
             return None;
         }
         words.push(word);
+    }
+    if words.contains(&"--")
+        && (after_dashes != 1 || words.iter().filter(|w| **w == "--").count() != 1)
+    {
+        return None;
     }
     let matches = match command().try_get_matches_from(std::iter::once("mem search").chain(words)) {
         Ok(matches) => matches,

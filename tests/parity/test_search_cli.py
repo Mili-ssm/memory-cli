@@ -57,7 +57,11 @@ DEFERRED = {
     "all-projects": ["--all-projects"],
     "deep": ["--deep"],
     "abbreviation": ["--lim", "2"],
-    "double-dash": ["--"],
+    "dashes-alone": ["--"],
+    "dashes-then-limit": ["--", "--limit", "3"],
+    "second-dashes": ["--", "--", "retry"],
+    "dashes-after-value-option": ["--also", "--", "retry"],
+    "query-before-dashes": ["retry", "--", "cache"],
     "bad-limit": ["--limit", "0"],
     "bad-offset": ["--offset", "x"],
     "links-with-offset": ["--links", "--offset", "1"],
@@ -135,6 +139,22 @@ def test_the_matrix_prints_something(commands, machine, tmp_path):
 def test_working_folder_does_not_change_agreement(where, commands, machine, tmp_path):
     cwd = machine.project if where == "project" else machine.home
     same_output(commands, machine, tmp_path, ["lifetime probe", "--all-memories"], cwd=cwd)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--", "cache queue"],
+        ["--scope", "memories", "--limit", "3", "--", "cache"],
+        ["--", "-dash-query"],
+        ["--also", "retry", "--", "cache queue"],
+        ["--", "cache", "--limit", "3"],
+        ["--"],
+    ],
+    ids=["query", "options-before", "dash-query", "also", "limit-after", "alone"],
+)
+def test_double_dash_calls_print_pythons_output(args, commands, machine, tmp_path):
+    same_output(commands, machine, tmp_path, args)
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

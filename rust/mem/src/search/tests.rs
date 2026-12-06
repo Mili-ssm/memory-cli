@@ -25,6 +25,10 @@ fn what_argparse_words_goes_to_python_before_any_store_is_read() {
         &["--lim", "3"][..],
         &["--bogus"],
         &["--", "x"],
+        &["--limit", "3", "--", "x"],
+        &["--also", "--", "x"],
+        &["--", "--", "x"],
+        &["--"],
         &["x", "-3"],
         &["x", "--limit", "0"],
     ] {
