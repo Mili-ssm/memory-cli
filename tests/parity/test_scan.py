@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from parity import scan_corpus as corpus
 from parity import scan_seam as seam
+from support.privileges import running_as_root
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -132,7 +133,8 @@ def homes(tmp_path_factory) -> dict[str, str]:
     found["no-home"] = str(root / "no-such-folder")
     for i, content in enumerate(corpus.random_term_lists(60, 12)):
         home(f"random-{i}").write_bytes(content)
-    if os.geteuid() != 0:
+    # Windows ignores mode 0 and root ignores modes: only elsewhere is the file really unreadable.
+    if os.name != "nt" and not running_as_root():
         home("no-access").write_bytes(b"secret project\n")
         (root / "no-access" / "agent-memory" / "forbidden-terms").chmod(0)
     return found
