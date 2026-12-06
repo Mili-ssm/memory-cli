@@ -11,6 +11,7 @@ no longer importable by its pickled name. It exists so the suite's clock pin rea
 import datetime
 import os
 import sys
+import time
 from collections.abc import Mapping
 
 _REAL_DATE = datetime.date
@@ -51,3 +52,16 @@ def pin_from_env(env: Mapping[str, str] | None = None) -> None:
             return day
 
     datetime.date = Pinned  # type: ignore[misc]
+
+
+def now(env: Mapping[str, str] | None = None) -> float:
+    """`time.time()`, or the seconds `MEM_TEST_NOW` names when `MEM_TEST_CLOCK=1` gates it: the same test-only pin for
+    the instant the session start notices compare with (the Rust port reads it too)."""
+    env = os.environ if env is None else env
+    pinned = env.get("MEM_TEST_NOW", "")
+    if env.get("MEM_TEST_CLOCK") == "1":
+        try:
+            return float(pinned)
+        except ValueError:
+            pass
+    return time.time()
