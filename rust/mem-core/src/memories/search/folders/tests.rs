@@ -20,5 +20,9 @@ fn a_shared_folder_name_takes_the_shortest_tail_that_tells_them_apart() {
 
 #[test]
 fn identical_tails_all_the_way_up_keep_the_whole_path() {
-    assert_eq!(labels(&["/ws", "/ws"]), ["parent: //ws", "parent: //ws"]);
+    // The root is a path part of its own, joined with `/` like Python's `"/".join(parts)`: `//ws`, and on Windows
+    // (`PureWindowsPath("/ws").parts == ("\\", "ws")`) `\/ws`.
+    let root = if cfg!(windows) { "\\" } else { "/" };
+    let want = format!("parent: {root}/ws");
+    assert_eq!(labels(&["/ws", "/ws"]), [want.clone(), want]);
 }

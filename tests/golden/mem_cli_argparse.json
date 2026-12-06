@@ -4,6 +4,11 @@
   "stderr": "",
   "stdout": "usage: mem find [-h] [--type {literature,knowledge,research}] [--topic TOPIC]\n                [--kind {paper,book,article,web,talk,repo,dataset}]\n                [--status {idea,active,paused,done,abandoned}]\n                [--confidence {high,medium,low}]\n                [--level {basic,beginner,intermediate,advanced,expert,niche}]\n                [--superseded] [--handles]\n                [--detail {paths,titles,facts,snippet,summary}]\n                [--limit LIMIT] [--offset OFFSET]\n\noptions:\n  -h, --help            show this help message and exit\n  --type {literature,knowledge,research}\n  --topic TOPIC\n  --kind {paper,book,article,web,talk,repo,dataset}\n  --status {idea,active,paused,done,abandoned}\n  --confidence {high,medium,low}\n  --level {basic,beginner,intermediate,advanced,expert,niche}\n  --superseded          also list notes that a unified note replaced\n  --handles             print a short handle in place of each path (accepted\n                        wherever a note is named)\n  --detail {paths,titles,facts,snippet,summary}\n                        per result: path only, title, key facts, a matching\n                        line, or the lead section\n  --limit LIMIT         print at most N notes (default: 50)\n  --offset OFFSET       skip the first N notes (default: 0)\n"
  },
+ "help index": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem index [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
  "help read": {
   "code": 0,
   "stderr": "",
