@@ -100,8 +100,9 @@ fn dumps(entry: &[(&str, Json)]) -> String {
 }
 
 /// `_is_outside`: both sides through `Path.resolve()`, which accepts a missing path.
-fn outside(root: &Path, cwd: &Path) -> bool {
-    !resolve(cwd).starts_with(resolve(root))
+/// `_is_outside`: an unreadable working folder (`cwd` is `None`) counts as outside, as Python's `OSError` branch.
+fn outside(root: &Path, cwd: Option<&Path>) -> bool {
+    cwd.is_none_or(|cwd| !resolve(cwd).starts_with(resolve(root)))
 }
 
 /// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
@@ -148,8 +149,14 @@ pub(crate) fn resolve(path: &Path) -> std::path::PathBuf {
 }
 
 /// Appends `entry` (after the time `t`, and `outside` when a store is given) to the usage log. `MEM_USAGE_LOG=0`
-/// turns it off; the log is never written inside the store.
-pub fn log_usage(root: Option<&Path>, entry: &[(&str, Json)], env: &Env, now: &str, cwd: &Path) {
+/// turns it off; the log is never written inside the store. `cwd` is `None` when the working folder cannot be read.
+pub fn log_usage(
+    root: Option<&Path>,
+    entry: &[(&str, Json)],
+    env: &Env,
+    now: &str,
+    cwd: Option<&Path>,
+) {
     if env.get("MEM_USAGE_LOG") == Some("0") {
         return;
     }
@@ -161,7 +168,7 @@ fn append(
     entry: &[(&str, Json)],
     env: &Env,
     now: &str,
-    cwd: &Path,
+    cwd: Option<&Path>,
 ) -> std::io::Result<()> {
     let Some(data) = config::data_dir(env) else {
         return Ok(());
@@ -236,9 +243,15 @@ mod tests {
         let dir = tempfile::tempdir().expect("a folder");
         let root = dir.path().join("missing-store");
         // Python's non-strict `resolve()`: a missing root is still an ancestor of a folder below it.
-        assert!(!outside(&root, &root.join("a/../b")));
-        assert!(outside(&root, &dir.path().join("elsewhere")));
-        assert!(outside(&root, &root.join("..")));
+        assert!(!outside(&root, Some(&root.join("a/../b"))));
+        assert!(outside(&root, Some(&dir.path().join("elsewhere"))));
+        assert!(outside(&root, Some(&root.join(".."))));
+    }
+
+    #[test]
+    fn an_unreadable_working_folder_counts_as_outside() {
+        // Python's `_is_outside` answers True when `Path.cwd()` raises.
+        assert!(outside(Path::new("/any/store"), None));
     }
 
     #[test]
