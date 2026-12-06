@@ -1,0 +1,376 @@
+//! The text `mem session-index` prints (`commands/hooks.py`: `_session_text`, `session_index` and the `_index_*`
+//! helpers), without `--hook` and for a Claude host: three counts, the rules, the notices and the project's newest
+//! memories, cut to 1,500 characters.
+//!
+//! Reads only. Python also refreshes the project's entry in the registry (`register`) and keeps the day's due-note
+//! count; where either would write, and wherever a piece of the text is [`Unsupported`], the answer is that error and
+//! the command goes to Python before it prints anything.
+
+use super::register;
+use super::{Notices, Request, Unsupported, notices, now};
+use crate::config::{Env, data_dir, today};
+use crate::files::{self, code_points, is_dir, subfolders};
+use crate::frontmatter;
+use crate::memories::rules::{self, Start};
+use crate::memories::search::{Folders, marks_at_start};
+use crate::memories::{
+    Attempts, Budget, Due, Folder, Marks, Memory, PAIR_WORK, PROJECT_DIR, Passes, Scan, Scope,
+    due_counts, due_line, load_memories,
+};
+use crate::py::is_space;
+use std::cmp::Ordering;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// `_INDEX_LIMIT`: the text without the rules block, in characters.
+const INDEX_LIMIT: usize = 1500;
+/// `_CLAIM_LIMIT`.
+const CLAIM_LIMIT: usize = 100;
+/// `_is_superseded_file` reads this many characters of a note.
+const HEAD_CHARS: usize = 16384;
+/// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded.
+const CHUNK_BYTES: u64 = 16 * 1024;
+/// The first stand-in character of an undecodable file name byte.
+const STAND_IN_FIRST: u32 = 0x10_ff80;
+
+const HEAD: &str = "memory: the mem command searches notes and memories (skill: memory).";
+const RULES: [&str; 2] = [
+    "- Before you act on this project, change something or research a topic: mem search \"<topic in English>\". It returns decisions, constraints and pitfalls recorded earlier that the files do not show.",
+    "- To remember: preferences and personal matters -> auto memory; what a later session would need (a decision, constraint, pitfall or finding) -> mem remember, in English, with --global if it holds in any project and names no business; the project's current situation -> both.",
+];
+const STATUS_LINE: &str = "- Resuming earlier work, or asked where things stand: dispatch memory:memory-status-checker before reading plans or the backlog yourself.";
+
+/// What a session start is asked from.
+pub struct Index<'a> {
+    /// The working folder.
+    pub cwd: &'a Path,
+    pub env: &'a Env,
+    /// The store `--root` or the environment names, whether or not it is a folder.
+    pub store: Option<&'a Path>,
+    /// `--list`: how many of the project's newest memories to list (below zero is none).
+    pub limit: i64,
+}
+
+fn unsupported(reason: &str) -> Unsupported {
+    Unsupported(reason.to_owned())
+}
+
+/// `frontmatter.split(head)` has `superseded_by:` at the start of a line, for the first characters of a note read as
+/// Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
+fn is_superseded(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    let head: String = loop {
+        let before = bytes.len();
+        if (&mut file)
+            .take(CHUNK_BYTES)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return false;
+        }
+        let eof = bytes.len() == before;
+        let text = String::from_utf8_lossy(&bytes)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        // the last character may still change with the next bytes (a split sequence, a `\r` before `\n`)
+        if eof || text.chars().count() > HEAD_CHARS {
+            break text.chars().take(HEAD_CHARS).collect();
+        }
+    };
+    frontmatter::split(&head).is_some_and(|parts| {
+        let block = parts.head();
+        block.starts_with("superseded_by:") || block.contains("\nsuperseded_by:")
+    })
+}
+
+/// `_count_notes`: the notes by file name, those with `superseded_by` in their frontmatter left out.
+fn count_notes(store: &Path) -> usize {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for kind in ["literature", "knowledge"] {
+        for (_, folder) in subfolders(&store.join(kind)) {
+            found.extend(
+                files::glob_suffix(&folder, ".md")
+                    .into_iter()
+                    .filter(|(name, _)| name != "README.md")
+                    .map(|(_, path)| path),
+            );
+        }
+    }
+    for (_, folder) in subfolders(&store.join("research")) {
+        let readme = folder.join("README.md");
+        if std::fs::metadata(&readme).is_ok() {
+            found.push(readme);
+        }
+    }
+    found.iter().filter(|path| !is_superseded(path)).count()
+}
+
+/// `memories_label`.
+fn memories_label(count: usize) -> String {
+    if count == 1 {
+        "1 memory".to_owned()
+    } else {
+        format!("{count} memories")
+    }
+}
+
+/// A missing date sorts as `date.min`.
+fn created(m: &Memory) -> &str {
+    m.created.as_deref().unwrap_or("0001-01-01")
+}
+
+/// `observed` is the digits of a positive integer, so the longer one is the larger.
+fn observed(m: &Memory) -> (usize, &str) {
+    (m.observed.len(), &m.observed)
+}
+
+/// Orders the project's live memories: the current situation first, then the most observed, the newest, by handle.
+fn newest_first(a: &Memory, b: &Memory) -> Ordering {
+    let state = |m: &Memory| m.kind != "state";
+    state(a)
+        .cmp(&state(b))
+        .then_with(|| observed(b).cmp(&observed(a)))
+        .then_with(|| created(b).cmp(created(a)))
+        .then_with(|| code_points(&a.handle).cmp(code_points(&b.handle)))
+}
+
+/// `_index_memory_rows`.
+fn memory_rows(mine: &[&Memory]) -> Vec<String> {
+    mine.iter()
+        .map(|m| {
+            let words: Vec<&str> = m.claim.split(is_space).filter(|w| !w.is_empty()).collect();
+            let mut claim = words.join(" ");
+            if claim.chars().count() > CLAIM_LIMIT {
+                claim = claim.chars().take(CLAIM_LIMIT).collect::<String>() + "…";
+            }
+            let created = m.created.as_deref().unwrap_or("undated");
+            format!("  m:{} [{}, {created}] {claim}", m.handle, m.kind)
+        })
+        .collect()
+}
+
+/// `_index_fit`: as many rows as fit [`INDEX_LIMIT`] (the rules block does not count), at most `limit`.
+fn fit(lines: &[String], extra: &[String], rows: &[String], limit: usize) -> String {
+    let mut shown = limit.min(rows.len());
+    loop {
+        let tail: Option<String> = (shown < rows.len()).then(|| {
+            format!(
+                "  … and {} more: mem search \"<words>\" --scope memories",
+                rows.len() - shown
+            )
+        });
+        let counted = [lines, &rows[..shown], tail.as_slice()].concat().join("\n");
+        if counted.chars().count() <= INDEX_LIMIT || shown == 0 {
+            return [lines, extra, &rows[..shown], tail.as_slice()]
+                .concat()
+                .join("\n");
+        }
+        shown -= 1;
+    }
+}
+
+/// `_index_lines` and the lines before it: the head, the rules, the status line, the notice and the store's lines.
+struct Lines<'a> {
+    counts: Vec<String>,
+    mine: &'a [&'a Memory],
+    notice: Option<String>,
+    store_due: Vec<String>,
+}
+
+impl Lines<'_> {
+    fn build(self) -> Vec<String> {
+        let mut lines = vec![self.counts.join(" ")];
+        lines.extend(RULES.iter().map(|line| (*line).to_owned()));
+        if self.mine.iter().any(|m| m.kind == "state") {
+            lines.push(STATUS_LINE.to_owned());
+        }
+        lines.extend(self.notice);
+        lines.extend(self.store_due);
+        lines
+    }
+}
+
+/// A memory folder that exists and what the loader found in it.
+struct Loaded {
+    folder: Option<PathBuf>,
+    memories: Vec<Memory>,
+}
+
+impl Loaded {
+    fn as_folder(&self) -> Option<Folder<'_>> {
+        self.folder.as_deref().map(|path| Folder {
+            path,
+            memories: &self.memories,
+        })
+    }
+}
+
+fn readable(m: &Memory, day: &str) -> bool {
+    m.is_live(day) && !crate::memories::quarantined(m)
+}
+
+/// Where the text reads from, once the notices are built and the project is registered.
+struct Places {
+    store_dir: Option<PathBuf>,
+    project: Loaded,
+    global: Loaded,
+    notices: Notices,
+}
+
+/// The folders of a start, its notices and the registry check (`_session_text` up to `session_index`), then both
+/// folders' memories, the project's marked `from repository` where git tracks them.
+fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
+    let env = request.env;
+    let folders = Folders::new(env)?;
+    let project = folders.project_root(request.cwd, None)?;
+    let store_dir = request.store.filter(|s| is_dir(s)).map(Path::to_owned);
+    let memories_root = folders.memories_root(store_dir.as_deref())?;
+    let found = notices(&Request {
+        cwd: request.cwd,
+        env,
+        store: request.store,
+        today: day,
+        now: now(env),
+    })?;
+    let folder = match &project {
+        Some(project) => folders.reachable_memory_folder(project)?,
+        None => None,
+    };
+    if let Some(project) = &project {
+        register::refresh(env, project, day)?;
+    }
+    let global_folder = memories_root.filter(|m| is_dir(m));
+    let global = Loaded {
+        memories: global_folder
+            .as_deref()
+            .map(|f| load_memories(f, Scope::Global))
+            .unwrap_or_default(),
+        folder: global_folder,
+    };
+    let mut memories = folder
+        .as_deref()
+        .map(|f| load_memories(f, Scope::Project))
+        .unwrap_or_default();
+    if let (Some(project), Some(folder)) = (&project, &folder) {
+        // a linked project's folder is the store's: git does not track it as the project's own
+        let marks = marks_at_start(project, *folder == project.join(PROJECT_DIR));
+        for memory in memories.iter_mut().filter(|m| marks.marks(&m.handle)) {
+            memory.mark_repository();
+        }
+    }
+    Ok(Places {
+        store_dir,
+        project: Loaded { folder, memories },
+        global,
+        notices: found,
+    })
+}
+
+/// The "Curation due" count of both folders (`_index_due_counts`), one pair budget for both.
+fn due_of(env: &Env, day: &str, project: &Loaded, global: &Loaded) -> Result<Due, Unsupported> {
+    let passes = Passes::read(env).map_err(|why| unsupported(why.0))?;
+    let marks = Marks::read(env).map_err(|why| unsupported(why.0))?;
+    let attempts = Attempts::read(data_dir(env).as_deref()).map_err(|why| unsupported(why.0))?;
+    let scan = Scan {
+        today: day,
+        passes: Some(&passes),
+        marks: &marks,
+        attempts: &attempts,
+    };
+    due_counts(
+        project.as_folder(),
+        global.as_folder(),
+        &scan,
+        &mut Budget::new(PAIR_WORK),
+    )
+    .map_err(|why| unsupported(why.0))
+}
+
+/// `_index_triage_line`.
+fn triage_line(global: &[Memory], day: &str) -> Option<String> {
+    let waiting = global
+        .iter()
+        .filter(|m| m.triage == Some("pending") && m.is_live(day))
+        .count();
+    let (verb, noun) = match waiting {
+        0 => return None,
+        1 => ("awaits", "lesson"),
+        _ => ("await", "lessons"),
+    };
+    Some(format!(
+        "Triage: {waiting} general {noun} {verb} triage (mem curate --global)."
+    ))
+}
+
+/// The text of a session start from `request`, without the final newline `print` adds.
+///
+/// # Errors
+/// [`Unsupported`] for a case Python must answer: it would write, or print what this port does not reproduce.
+pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
+    let env = request.env;
+    if env.get_exact("MEM_HOST") == Some("codex") {
+        return Err(unsupported("the Codex host words the text its own way"));
+    }
+    let day = today(env);
+    let found = places(request, &day)?;
+    let Places {
+        store_dir,
+        project,
+        global,
+        notices,
+    } = found;
+    let due = due_of(env, &day, &project, &global)?;
+
+    let mut mine: Vec<&Memory> = project
+        .memories
+        .iter()
+        .filter(|m| m.is_live(&day))
+        .collect();
+    mine.sort_by(|a, b| newest_first(a, b));
+
+    let mut counts = vec![HEAD.to_owned()];
+    if let Some(store) = &store_dir {
+        counts.push(format!("Store: {} notes.", count_notes(store)));
+    }
+    if global.folder.is_some() {
+        let live = global.memories.iter().filter(|m| readable(m, &day)).count();
+        counts.push(format!("Global memories: {live}."));
+    }
+    if !mine.is_empty() {
+        counts.push(format!("This project: {}.", memories_label(mine.len())));
+    }
+    // codex hosts are handed to Python before this point (10d4b), so the line is always the Claude one
+    counts.extend(due_line(&due, false));
+    counts.extend(triage_line(&global.memories, &day));
+    let Start {
+        lines: extra,
+        worse,
+        ..
+    } = rules::start(&project.memories, &global.memories, &day, env)
+        .map_err(|why| unsupported(why.0))?;
+    counts.extend(worse);
+
+    let lines = Lines {
+        counts,
+        mine: &mine,
+        notice: notices.notice,
+        store_due: notices.store_due,
+    }
+    .build();
+    let limit = usize::try_from(request.limit).unwrap_or(0);
+    let text = if !mine.is_empty() && limit > 0 {
+        fit(&lines, &extra, &memory_rows(&mine), limit)
+    } else {
+        [lines, extra].concat().join("\n")
+    };
+    if text.chars().any(|c| u32::from(c) >= STAND_IN_FIRST) {
+        return Err(unsupported("a name Python cannot print"));
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests;

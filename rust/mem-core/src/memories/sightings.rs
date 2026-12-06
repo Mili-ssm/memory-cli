@@ -212,7 +212,7 @@ pub fn standing(memory: &Memory) -> Option<&'static str> {
 
 /// `quarantined`: a global record not yet established.
 #[must_use]
-pub(super) fn quarantined(memory: &Memory) -> bool {
+pub(crate) fn quarantined(memory: &Memory) -> bool {
     memory.scope == "global" && standing(memory) == Some("unconfirmed")
 }
 
