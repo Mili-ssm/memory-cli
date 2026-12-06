@@ -39,6 +39,12 @@ impl Env {
         )
     }
 
+    /// `env.get(name)` with an empty value kept: for the rare test that is `is not None` in Python.
+    #[must_use]
+    pub fn get_exact(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
     /// `env.get(name)` where an empty value counts as unset, as every truthiness test in `config.py` does.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
@@ -229,6 +235,16 @@ fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, Unsupporte
     } else {
         Path::new(base).join(rest)
     })
+}
+
+/// `datetime.date.today()` as `YYYY-MM-DD`: the local day, or `MEM_TODAY` when `MEM_TEST_CLOCK=1` pins it (the
+/// caller has already sent a pin that is not a day to Python).
+#[must_use]
+pub fn today(env: &Env) -> String {
+    match (env.get("MEM_TEST_CLOCK"), env.get("MEM_TODAY")) {
+        (Some("1"), Some(day)) => day.to_owned(),
+        _ => jiff::Zoned::now().date().strftime("%Y-%m-%d").to_string(),
+    }
 }
 
 #[cfg(test)]

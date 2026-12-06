@@ -1,0 +1,182 @@
+"""Differential test of the native `mem search` against the Python launcher (Task 10c3 of the Rust port plan).
+
+Each case runs the Rust binary (with `mem-py` beside it, for what it hands over) and `mem-py` itself on one
+deterministic machine (`memory_search_store`, plus the notes of `search_store` in its store), with a data folder of
+its own, and compares exit code, stdout, stderr and the usage-log line it appended (the time left out). The matrix
+crosses queries with the flags the binary answers by itself; one case per flag or condition it leaves to Python
+shows the binary's output is Python's. Skipped when the Rust binary or the `mem-py` launcher is missing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sysconfig
+from pathlib import Path
+from typing import Any
+
+import pytest
+from parity import matching_store, memory_search_store, search_store
+
+pytestmark = pytest.mark.slow
+
+LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+QUERIES = ["cache queue", "lifetime probe", "retry token", "garcia cafe", "zzzz nothing", "the"]
+NATIVE_FLAGS = [
+    [],
+    ["--limit", "2"],
+    ["--limit", "1", "--offset", "1"],
+    ["--offset", "50"],
+    ["--scope", "notes"],
+    ["--scope", "memories"],
+    ["--scope", "memories", "--limit", "2"],
+    ["--detail", "paths"],
+    ["--detail", "snippet"],
+    ["--detail", "titles"],
+    ["--detail", "facts"],
+    ["--detail", "summary"],
+    ["--handles"],
+    ["--all-notes"],
+    ["--all-memories"],
+    ["--all-memories", "--scope", "memories", "--handles"],
+    ["--children"],
+    ["--links"],
+    ["--links", "--detail", "paths", "--all-notes"],
+    ["--also", "vault shard"],
+    ["--also", "retry", "--also", "index lock", "--limit", "3"],
+    ["--type", "knowledge"],
+    ["--topic", "cache"],
+    ["--kind", "paper", "--level", "basic"],
+    ["--status", "active", "--confidence", "high"],
+    ["--superseded"],
+]
+DEFERRED = {
+    "project": ["--project", "kid-a"],
+    "all-projects": ["--all-projects"],
+    "deep": ["--deep"],
+    "abbreviation": ["--lim", "2"],
+    "dashes-alone": ["--"],
+    "dashes-then-limit": ["--", "--limit", "3"],
+    "second-dashes": ["--", "--", "retry"],
+    "dashes-after-value-option": ["--also", "--", "retry"],
+    "query-before-dashes": ["retry", "--", "cache"],
+    "bad-limit": ["--limit", "0"],
+    "bad-offset": ["--offset", "x"],
+    "links-with-offset": ["--links", "--offset", "1"],
+    "bad-scope": ["--scope", "bogus"],
+    "empty-word-also": ["--also", "!!!"],
+}
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory):
+    root = tmp_path_factory.mktemp("search-cli")
+    built = memory_search_store.build(root / "machine", user_settings=True)
+    search_store.build(built.store, extra=30)
+    return built
+
+
+@pytest.fixture(scope="module")
+def commands(mem_binary, tmp_path_factory):
+    if not LAUNCHER.is_file():
+        pytest.skip("no mem-py launcher in this environment")
+    bin_dir = tmp_path_factory.mktemp("bin")
+    shutil.copy2(mem_binary, bin_dir / "mem")
+    shutil.copy2(LAUNCHER, bin_dir)
+    return {"python": [str(LAUNCHER)], "rust": [str(bin_dir / "mem")]}
+
+
+def run(command: list[str], data: Path, args: list[str], cwd: Path, environment: dict[str, str]):
+    done = subprocess.run(
+        [*command, "search", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=environment | {"MEM_DATA": str(data)},
+        cwd=cwd,
+        check=False,
+        timeout=120,
+    )
+    log = data / "usage" / "log.jsonl"
+    entries = (
+        [json.loads(line) for line in log.read_text("utf-8").splitlines()] if log.is_file() else []
+    )
+    for entry in entries:
+        entry.pop("t", None)
+    return done.returncode, done.stdout, done.stderr, entries
+
+
+def same_output(commands, machine, tmp_path, args, **where: Any):
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    environment |= machine.env | {
+        "MEM_TODAY": matching_store.TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+        # A loaded runner must not drop a parent at the product budget (0.25 s) on one side only.
+        "MEM_TEST_PARENT_BUDGET_MS": "60000",
+        # Python on Windows crashes printing non-cp1252 text (U+FB01) to a pipe: a defect outside this port.
+        "PYTHONUTF8": "1",
+    }
+    environment |= where.get("env") or {}
+    results = {
+        name: run(command, tmp_path / name, args, where.get("cwd") or machine.project, environment)
+        for name, command in commands.items()
+    }
+    assert results["rust"] == results["python"]
+    return results["python"]
+
+
+@pytest.mark.parametrize("flags", NATIVE_FLAGS, ids=[" ".join(f) or "plain" for f in NATIVE_FLAGS])
+@pytest.mark.parametrize("query", QUERIES)
+def test_native_search_prints_what_python_prints(query, flags, commands, machine, tmp_path):
+    code, _, _, entries = same_output(commands, machine, tmp_path, [query, *flags])
+    assert code == 0
+    assert len(entries) == 1 + flags.count("--also")
+
+
+def test_the_matrix_prints_something(commands, machine, tmp_path):
+    _, out, _, _ = same_output(commands, machine, tmp_path, ["cache queue", "--all-memories"])
+    assert "cache" in out
+
+
+@pytest.mark.parametrize("where", ["project", "home"])
+def test_working_folder_does_not_change_agreement(where, commands, machine, tmp_path):
+    cwd = machine.project if where == "project" else machine.home
+    same_output(commands, machine, tmp_path, ["lifetime probe", "--all-memories"], cwd=cwd)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--", "cache queue"],
+        ["--scope", "memories", "--limit", "3", "--", "cache"],
+        ["--", "-dash-query"],
+        ["--also", "retry", "--", "cache queue"],
+        ["--", "cache", "--limit", "3"],
+        ["--"],
+    ],
+    ids=["query", "options-before", "dash-query", "also", "limit-after", "alone"],
+)
+def test_double_dash_calls_print_pythons_output(args, commands, machine, tmp_path):
+    same_output(commands, machine, tmp_path, args)
+
+
+@pytest.mark.parametrize("name", list(DEFERRED))
+def test_deferred_calls_print_pythons_output(name, commands, machine, tmp_path):
+    same_output(commands, machine, tmp_path, ["cache queue", *DEFERRED[name]])
+
+
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        ([""], None),
+        (["!!!"], None),
+        (["cache"], {"MEM_SANDBOX": "1"}),
+        (["cache"], {"MEM_TODAY": "not-a-day"}),
+        (["cache"], {"MEM_STORE": "/nonexistent-store-folder"}),
+    ],
+    ids=["empty-query", "no-words", "sandbox", "bad-clock-pin", "store-missing"],
+)
+def test_other_conditions_print_pythons_output(args, env, commands, machine, tmp_path):
+    same_output(commands, machine, tmp_path, args, env=env)

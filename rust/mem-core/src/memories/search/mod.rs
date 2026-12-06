@@ -5,13 +5,16 @@
 //! global, without the global memories still unconfirmed (`sightings.quarantined`). [`Loaded::hits`] answers one
 //! query. Other projects by name and every printing concern stay with the command.
 //!
-//! Not ported, so [`load`] returns [`Unsupported`] and the caller hands the command to Python: a project linked
-//! into the store, a broken `workspace.toml`, a `~user` path. The repository mark of a tracked parent record
+//! Not ported, so [`load`] returns [`Unsupported`] and the caller hands the command to Python: where resolving a
+//! linked project would make Python write the registry or print a line (`memories::locations::Refusal`), a broken
+//! `workspace.toml`, a `~user` path. The repository mark of a tracked parent record
 //! (`marked_tracked`) only changes how a hit prints, so it is not read here.
 
 mod folders;
 mod hits;
 mod lifetimes;
+mod line;
+mod tracked;
 
 use crate::config::Env;
 use crate::memories::{Memory, Scope, load_memories, load_memories_within, standing};
@@ -22,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub use hits::ScopeHits;
+pub use line::{handle_line, memory_line};
+pub use tracked::{Marks, marks_of};
 
 /// `parents.MAX_PARENT_FILES`: a parent or child with more `*.md` files is dropped whole.
 const MAX_PARENT_FILES: usize = 2000;

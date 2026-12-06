@@ -21,7 +21,9 @@ const STOPWORDS: [&str; 82] = [
 /// The distinct tokens of a claim.
 pub type Tokens = HashSet<String>;
 
-fn is_stopword(token: &str) -> bool {
+/// Whether `token` is in `matching.STOPWORDS`.
+#[must_use]
+pub fn is_stopword(token: &str) -> bool {
     STOPWORDS.binary_search(&token).is_ok()
 }
 

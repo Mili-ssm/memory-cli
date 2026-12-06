@@ -149,6 +149,8 @@ pub struct ScopeHits<'a> {
     pub more: usize,
     /// How many matching memories search hides because their end date is long past (none with `all_memories`).
     pub forgotten: usize,
+    /// The `forget_after` of this scope's lifetimes, in days; `None` for ever. It names the stage of an ended hit.
+    pub forget_after: Option<i64>,
 }
 
 /// `_search_scope_hits`: the hits of `loaded` (at most `cap`), how many more match, and the forgotten matches it
@@ -186,6 +188,7 @@ pub(super) fn scope_hits<'a>(
         more: found.len() - shown,
         hits: found.into_iter().take(shown).collect(),
         forgotten,
+        forget_after,
     }
 }
 

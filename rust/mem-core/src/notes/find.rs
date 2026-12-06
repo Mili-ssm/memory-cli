@@ -6,8 +6,11 @@ use super::discover::{discover_notes, note_files};
 use super::resolve::handle;
 use super::show::{get, in_fence, key_facts, summary_lines};
 use super::topics::{Topics, TopicsError, unknown_topic_message};
+use crate::memories::tokenize;
 use crate::py;
 use crate::yaml::Value;
+use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 const KINDS: [&str; 3] = ["literature", "knowledge", "research"];
@@ -155,9 +158,15 @@ pub(super) fn title(note: &Note) -> String {
     get(&note.meta, key).map_or_else(String::new, py::str_of)
 }
 
-/// The first body line that is not blank, a heading, a table separator, inside a fenced block or the title itself,
-/// with whitespace collapsed and cut at 200 characters (`snippet` without query terms).
-fn snippet(note: &Note, lines: &[&str]) -> String {
+/// The body line (not blank, heading, table separator or inside a fenced block, nor the title itself) with the
+/// highest total weight of its distinct `terms` (`weights`, else 1 each), the earliest on a tie; without terms the
+/// first such line. Whitespace is collapsed and the text cut at 200 characters (`snippet`).
+fn snippet(
+    note: &Note,
+    lines: &[&str],
+    terms: &[String],
+    weights: Option<&BTreeMap<String, f64>>,
+) -> String {
     let squash = |text: &str| {
         text.split(py::is_space)
             .filter(|w| !w.is_empty())
@@ -166,15 +175,39 @@ fn snippet(note: &Note, lines: &[&str]) -> String {
     };
     let fenced = in_fence(lines);
     let title = squash(&title(note));
-    let first = lines.iter().zip(fenced).find(|(line, inside)| {
+    let mut wanted: Vec<&String> = Vec::new();
+    for term in terms {
+        if !wanted.contains(&term) {
+            wanted.push(term);
+        }
+    }
+    let weight = |line: &str| -> f64 {
+        if wanted.is_empty() {
+            return 0.0;
+        }
+        let held: HashSet<String> = tokenize(line).into_iter().collect();
+        wanted
+            .iter()
+            .filter(|t| held.contains(**t))
+            .map(|t| weights.map_or(1.0, |w| w.get(*t).copied().unwrap_or(0.0)))
+            .sum()
+    };
+    let mut best: Option<(&str, f64)> = None;
+    for (line, inside) in lines.iter().zip(fenced) {
         let stripped = py::strip(line);
-        !inside
+        let keep = !inside
             && !stripped.is_empty()
             && squash(line) != title
             && !line.trim_start_matches(py::is_space).starts_with('#')
-            && !stripped.chars().all(|c| "|-: ".contains(c))
-    });
-    let Some((line, _)) = first else {
+            && !stripped.chars().all(|c| "|-: ".contains(c));
+        if keep {
+            let score = weight(line);
+            if best.is_none_or(|(_, top)| score > top) {
+                best = Some((line, score));
+            }
+        }
+    }
+    let Some((line, _)) = best else {
         return String::new();
     };
     let text = squash(line);
@@ -187,14 +220,44 @@ fn snippet(note: &Note, lines: &[&str]) -> String {
     }
 }
 
+/// What a result line shows besides the note: the options of `format_hit`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HitOptions<'a> {
+    /// Printed as `\t<score:.2>` after the path; omitted when `None`.
+    pub score: Option<f64>,
+    /// The query terms and their weights, which choose the `snippet` line.
+    pub terms: &'a [String],
+    pub weights: Option<&'a BTreeMap<String, f64>>,
+    /// A short handle that replaces the path.
+    pub name: Option<&'a str>,
+}
+
 /// The output lines of one note; `name` (a short handle) replaces the path.
 #[must_use]
 pub fn format_hit(note: &Note, detail: Detail, name: Option<&str>) -> Vec<String> {
-    let shown = name.unwrap_or(&note.rel);
+    format_hit_with(
+        note,
+        detail,
+        &HitOptions {
+            name,
+            ..HitOptions::default()
+        },
+    )
+}
+
+/// `format_hit` with a score and the query's terms.
+#[must_use]
+pub fn format_hit_with(note: &Note, detail: Detail, options: &HitOptions) -> Vec<String> {
+    let shown = options.name.unwrap_or(&note.rel);
     if detail == Detail::Paths {
         return vec![shown.to_owned()];
     }
-    let mut first = format!("{shown}\t{}", title(note));
+    let mut first = shown.to_owned();
+    if let Some(score) = options.score {
+        let _ = write!(first, "\t{score:.2}");
+    }
+    first.push('\t');
+    first.push_str(&title(note));
     if detail == Detail::Titles {
         if note.kind == "knowledge" && get(&note.meta, "disputed").is_some_and(py::truthy) {
             first.push_str("  [disputed]");
@@ -209,7 +272,7 @@ pub fn format_hit(note: &Note, detail: Detail, name: Option<&str>) -> Vec<String
     match detail {
         Detail::Summary => lines.extend(summary_lines(note.kind, &body)),
         Detail::Snippet => {
-            let text = snippet(note, &body);
+            let text = snippet(note, &body, options.terms, options.weights);
             if !text.is_empty() {
                 lines.push(format!("  {text}"));
             }

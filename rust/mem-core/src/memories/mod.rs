@@ -5,6 +5,7 @@
 
 mod curation;
 mod load;
+pub mod locations;
 mod matching;
 mod model;
 mod parse;
@@ -14,7 +15,7 @@ mod sightings;
 pub use curation::{Decisions, LABELS, Options, decisions};
 pub use load::{load_memories, load_memories_within, to_json};
 pub use matching::{
-    Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, pairs, pairs_by,
+    Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, is_stopword, pairs, pairs_by,
     refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
 pub use model::{

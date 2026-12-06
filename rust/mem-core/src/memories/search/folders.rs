@@ -2,28 +2,23 @@
 //! `locations.project_root`, `memory_folder`, `memories_root`, `parents.find_parents`, `parent_labels`,
 //! `children.find_children`).
 //!
-//! A project linked into a store (`MEM_PROJECT_ID`, a `link:` in the registry, a folder under `<store>/projects`)
-//! needs the link rules and git remotes, which are not ported: such a call is [`Unsupported`] and the caller hands it
-//! to Python. So is every case where Python prints a message about the resolution (a broken `workspace.toml`).
+//! Where a project's memories live is `memories::locations`; a case it refuses (Python would write the registry or
+//! print a line) is [`Unsupported`] and the caller hands the command to Python. So is every case where Python prints
+//! a message about the resolution (a broken `workspace.toml`, a linked project whose folder cannot be reached).
 
 use super::Unsupported;
-use crate::config::{Env, config_dir, data_dir, expand_user, resolve_store};
+use crate::config::{Env, config_dir};
 use crate::files::{is_dir, is_file, is_link};
-use crate::platform::executables::program;
+use crate::memories::locations::{Locations, Refusal, main_worktree};
 use crate::platform::modes::owned_by_me;
 use crate::platform::safe_io::{SafeIoError, read_bounded};
 use crate::py::strip;
 use crate::usage::resolve;
-use std::cell::OnceCell;
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const REGISTRY_FILE: &str = "projects.json";
 const WORKSPACE_FILE: &str = "workspace.toml";
-const PROJECTS_DIR: &str = "projects";
 /// `project_file.MAX_BYTES`.
 const MAX_SMALL_BYTES: u64 = 4 * 1024;
 /// `parents.GIT_TIMEOUT`: per git call.
@@ -31,60 +26,6 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn unsupported(reason: &str) -> Unsupported {
     Unsupported(reason.to_owned())
-}
-
-/// The stdout of `git -C cwd args...` when it succeeds with UTF-8 output; `None` on any failure or timeout.
-fn git(cwd: &Path, args: &[&str], timeout: Option<Duration>) -> Option<String> {
-    let mut child = Command::new(program("git", None, false).ok()?)
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut out = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        out.read_to_end(&mut bytes).ok().map(|_| bytes)
-    });
-    let deadline = timeout.map(|t| Instant::now() + t);
-    let status = loop {
-        match child.try_wait().ok()? {
-            Some(status) => break status,
-            None if deadline.is_some_and(|d| Instant::now() >= d) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            None => thread::sleep(Duration::from_millis(1)),
-        }
-    };
-    let bytes = reader.join().ok()??;
-    status
-        .success()
-        .then(|| String::from_utf8(bytes).ok())
-        .flatten()
-}
-
-/// `_toplevel`.
-fn toplevel(cwd: &Path, timeout: Option<Duration>) -> Option<PathBuf> {
-    let out = git(cwd, &["rev-parse", "--show-toplevel"], timeout)?;
-    let line = strip(&out);
-    (!line.is_empty()).then(|| PathBuf::from(line))
-}
-
-/// `_main_worktree`: the first worktree git lists (its folder, even for a submodule).
-fn main_worktree(cwd: &Path, timeout: Option<Duration>) -> Option<PathBuf> {
-    let out = git(cwd, &["worktree", "list", "--porcelain"], timeout)?;
-    let first = out.lines().find_map(|l| l.strip_prefix("worktree "))?;
-    let first = PathBuf::from(first);
-    if first.join(".git").exists() {
-        Some(first)
-    } else {
-        toplevel(cwd, timeout)
-    }
 }
 
 /// `Path(base) / rest`: `base` itself for an empty `rest`.
@@ -96,13 +37,6 @@ fn under(base: &str, rest: &str) -> PathBuf {
     }
 }
 
-/// A registered project: its name and the path as the registry holds it.
-pub(super) struct Entry {
-    pub(super) name: String,
-    pub(super) path: PathBuf,
-    link: Option<String>,
-}
-
 /// A child project with a memory folder.
 pub(super) struct Child {
     pub(super) name: String,
@@ -110,44 +44,26 @@ pub(super) struct Child {
     pub(super) folder: PathBuf,
 }
 
-/// The resolver of one search: the environment, and what is read once (the registry, the store's links).
+/// The resolver of one search: the environment and the locations it reads once.
 pub(super) struct Folders<'a> {
     env: &'a Env,
-    store: Option<PathBuf>,
-    registry: OnceCell<Option<Vec<Entry>>>,
+    locations: Locations<'a>,
+}
+
+/// A refusal of `memories::locations` as the caller's [`Unsupported`].
+fn refused(refusal: Refusal) -> Unsupported {
+    match refusal {
+        Refusal::Python(reason) => Unsupported(reason),
+        Refusal::Unreachable => unsupported("a linked project whose folder cannot be reached"),
+    }
 }
 
 impl<'a> Folders<'a> {
     pub(super) fn new(env: &'a Env) -> Result<Self, Unsupported> {
-        let store = resolve_store(None, env).map_err(|_| unsupported("a ~user store path"))?;
         Ok(Self {
             env,
-            store,
-            registry: OnceCell::new(),
+            locations: Locations::new(env).map_err(refused)?,
         })
-    }
-
-    /// `read_registry`: `None` when the file is missing or unusable.
-    fn registry(&self) -> Option<&[Entry]> {
-        self.registry
-            .get_or_init(|| {
-                let text = std::fs::read_to_string(data_dir(self.env)?.join(REGISTRY_FILE)).ok()?;
-                let serde_json::Value::Object(map) = serde_json::from_str(&text).ok()? else {
-                    return None;
-                };
-                map.into_iter()
-                    .map(|(name, v)| {
-                        let path = v.get("path")?.as_str()?.to_owned();
-                        let link = v.get("link").and_then(|l| l.as_str()).map(str::to_owned);
-                        Some(Entry {
-                            name,
-                            path: PathBuf::from(path),
-                            link,
-                        })
-                    })
-                    .collect()
-            })
-            .as_deref()
     }
 
     /// `project_root`: `MEM_PROJECT`, else the main worktree of `cwd`.
@@ -156,38 +72,12 @@ impl<'a> Folders<'a> {
         cwd: &Path,
         timeout: Option<Duration>,
     ) -> Result<Option<PathBuf>, Unsupported> {
-        if let Some(named) = self.env.get("MEM_PROJECT") {
-            return Ok(Some(resolve(&absolute(
-                &expand_user(named, self.env)
-                    .map_err(|_| unsupported("a ~user or homeless path"))?,
-            ))));
-        }
-        Ok(main_worktree(cwd, timeout))
+        self.locations.project_root(cwd, timeout).map_err(refused)
     }
 
-    /// `memory_folder`: the project's `.memory/`, unless the project may be linked into the store.
+    /// `memory_folder`: the store folder the project is linked to, else its `.memory/`.
     pub(super) fn memory_folder(&self, project: &Path) -> Result<PathBuf, Unsupported> {
-        let local = project.join(crate::memories::PROJECT_DIR);
-        if self.env.get("MEM_SANDBOX") == Some("1") {
-            return Ok(local);
-        }
-        let linked_store = self.store.as_ref().is_some_and(|s| {
-            is_dir(s)
-                && match std::fs::read_dir(s.join(PROJECTS_DIR)) {
-                    Err(e) => e.kind() != ErrorKind::NotFound,
-                    Ok(entries) => entries.flatten().any(|e| is_dir(&e.path())),
-                }
-        });
-        let here = resolve(project);
-        let flagged = self.registry().is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|e| e.path == here && e.link.as_deref().is_some_and(|l| !l.is_empty()))
-        });
-        if self.env.get("MEM_PROJECT_ID").is_some() || linked_store || flagged {
-            return Err(unsupported("a project linked into the store"));
-        }
-        Ok(local)
+        self.locations.memory_folder(project).map_err(refused)
     }
 
     /// `memories_root`: `MEM_MEMORIES`, else the first non-blank line of the `memories` config file, else the
@@ -247,7 +137,11 @@ impl<'a> Folders<'a> {
 
     /// `_usable_memory`: the memory folder is a real folder owned by the current user.
     fn usable_memory(&self, folder: &Path) -> Result<bool, Unsupported> {
-        let memory = self.memory_folder(folder)?;
+        let memory = match self.locations.memory_folder(folder) {
+            Ok(memory) => memory,
+            Err(Refusal::Unreachable) => return Ok(false), // Python: not usable, the walk goes on above
+            Err(refusal) => return Err(refused(refusal)),
+        };
         Ok(std::fs::symlink_metadata(&memory)
             .is_ok_and(|info| is_dir(&memory) && !is_link(&memory) && owned_by_me(&info)))
     }
@@ -298,7 +192,7 @@ impl<'a> Folders<'a> {
         }
         let root = resolve(project);
         let mut found = Vec::new();
-        for entry in self.registry().unwrap_or_default() {
+        for entry in self.locations.registry().unwrap_or_default() {
             if !entry.path.starts_with(&root) || entry.path == root || !is_dir(&entry.path) {
                 continue;
             }
@@ -319,10 +213,6 @@ impl<'a> Folders<'a> {
 /// `home in path.parents`.
 fn below(path: &Path, home: &Path) -> bool {
     path.starts_with(home) && path != home
-}
-
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// `_through_main_worktree`: `folder`, or the main worktree when it is the top of a linked one (`.git` is a file).

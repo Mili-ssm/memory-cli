@@ -10,8 +10,11 @@ use std::path::Path;
 #[derive(Clone)]
 pub enum Json {
     Bool(bool),
+    Int(i64),
     Str(String),
     List(Vec<Json>),
+    /// An object; the keys keep the order given, as a Python dict does.
+    Obj(Vec<(String, Json)>),
 }
 
 fn write_string(out: &mut String, text: &str) {
@@ -52,6 +55,9 @@ impl Json {
     fn write(&self, out: &mut String) {
         match self {
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Int(n) => {
+                let _ = write!(out, "{n}");
+            }
             Json::Str(text) => write_string(out, text),
             Json::List(items) => {
                 out.push('[');
@@ -62,6 +68,18 @@ impl Json {
                     item.write(out);
                 }
                 out.push(']');
+            }
+            Json::Obj(pairs) => {
+                out.push('{');
+                for (i, (key, value)) in pairs.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    write_string(out, key);
+                    out.push_str(": ");
+                    value.write(out);
+                }
+                out.push('}');
             }
         }
     }
@@ -198,10 +216,16 @@ mod tests {
             ),
             ("outline", Json::Bool(false)),
             ("sections", Json::List(vec![])),
+            ("limit", Json::Int(10)),
+            (
+                "filters",
+                Json::Obj(vec![("topic".into(), Json::Str("x".into()))]),
+            ),
+            ("none", Json::Obj(vec![])),
         ];
         assert_eq!(
             dumps(&entry),
-            r#"{"cmd": "show", "paths": ["a\"b\\c\n\u00e9\ud83d\ude00\u007f"], "outline": false, "sections": []}"#
+            r#"{"cmd": "show", "paths": ["a\"b\\c\n\u00e9\ud83d\ude00\u007f"], "outline": false, "sections": [], "limit": 10, "filters": {"topic": "x"}, "none": {}}"#
         );
     }
 
