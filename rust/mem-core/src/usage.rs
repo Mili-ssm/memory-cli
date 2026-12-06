@@ -31,9 +31,8 @@ fn write_string(out: &mut String, text: &str) {
             ' '..='~' => out.push(c),
             _ => {
                 let n = u32::from(c);
-                if (0x10_ff80..=0x10_ffff).contains(&n) {
-                    // the stand-in of an invalid byte: Python's lone surrogate U+DC00 + byte
-                    let _ = write!(out, "\\u{:04x}", 0xdc00 + (n - 0x10_ff00));
+                if let Some(surrogate) = crate::files::surrogate_of(c) {
+                    let _ = write!(out, "\\u{surrogate:04x}");
                 } else if n > 0xffff {
                     let m = n - 0x1_0000;
                     let _ = write!(

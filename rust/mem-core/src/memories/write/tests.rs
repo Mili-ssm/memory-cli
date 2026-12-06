@@ -139,7 +139,7 @@ fn an_empty_short_form_is_no_implicit_version_like_pythons_version_list() {
     let (_dir, mut memory) = load(&format!("---\n{RECORD}---\nb\n"));
     memory.short = Some(String::new());
     memory.released = Some("2026-12-01".into());
-    assert!(super::version_list(&memory).is_empty());
+    assert_eq!(super::version_list(&memory), Vec::<(String, String)>::new());
     memory.short = Some("old one".into());
     assert_eq!(
         super::version_list(&memory),

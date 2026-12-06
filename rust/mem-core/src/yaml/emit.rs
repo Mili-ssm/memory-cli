@@ -281,7 +281,7 @@ mod tests {
         for (number, text) in cases {
             assert_eq!(float_text(number), text);
         }
-                assert_eq!(float_text(70_368_744_177_664.62), "70368744177664.62");
+        assert_eq!(float_text(70_368_744_177_664.62), "70368744177664.62");
     }
 
     #[test]
