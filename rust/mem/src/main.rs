@@ -11,6 +11,7 @@
 )]
 
 mod cli;
+mod confirm;
 mod fallback;
 mod find;
 mod hook;
@@ -66,6 +67,7 @@ fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
             Some(update_records::run(rest))
         }
         _ => hook::run(args)
+            .or_else(|| confirm::run(args))
             .or_else(|| show::run(args))
             .or_else(|| find::run(args))
             .or_else(|| index::run(args))
