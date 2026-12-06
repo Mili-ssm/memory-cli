@@ -37,6 +37,10 @@ GLOBAL_LESSONS = {
     "g-under": ({}, 1),
     "g-stale-digest": ({}, "stale"),
     "g-bool": ({}, True),
+    "g-false": ({}, False),
+    "g-null": ({}, "null"),
+    "g-negative": ({}, -5),
+    "g-stale-high": ({}, "stale-high"),
     "g-float": ({}, 2.0),
     "g-text": ({}, "2"),
     "g-no-count": ({}, "none"),
@@ -67,6 +71,10 @@ def entry(claim: str, count: object) -> object:
     """The attempts entry a `count` stands for: a number on the claim, or one of the malformed shapes."""
     if count == "list":
         return [2]
+    if count == "null":
+        return {"digest": digest_of(claim), "count": None}
+    if count == "stale-high":
+        return {"digest": digest_of(claim + " older"), "count": 9}
     if count == "none":
         return {"digest": digest_of(claim)}
     if count == "stale":

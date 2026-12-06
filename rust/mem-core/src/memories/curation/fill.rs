@@ -29,7 +29,7 @@ impl Attempts {
     /// `_fill_attempts`: the `lessons` object of `corroborate/fill-attempts.json` in the data folder.
     ///
     /// # Errors
-    /// [`Unsupported`] for text Python's `json` reads and Rust does not, or a count too large to tell from a float.
+    /// [`Unsupported`] for text Python's `json` reads and Rust does not.
     pub fn read(data: Option<&Path>) -> Result<Self, Unsupported> {
         let Some(text) =
             data.and_then(|dir| pyjson::read_text(&dir.join("corroborate").join(FILE)))
@@ -45,30 +45,33 @@ impl Attempts {
         let Some(Value::Object(lessons)) = root.remove("lessons") else {
             return Ok(Self::default());
         };
-        if lessons.values().any(huge_count) {
-            return Err(Unsupported("a fill attempt count beyond 64 bits"));
-        }
         Ok(Self { lessons })
     }
 
     /// `attempt_count(entry, digest) >= FILL_ATTEMPTS`: attempts stored for the lesson on this claim digest; a
     /// malformed entry, or a bool count, reads as zero.
-    fn gave_up(&self, key: &str, claim: &str) -> bool {
+    ///
+    /// # Errors
+    /// [`Unsupported`] when the entry read has a count too large to tell from a float.
+    fn gave_up(&self, key: &str, claim: &str) -> Result<bool, Unsupported> {
         let Some(Value::Object(entry)) = self.lessons.get(key) else {
-            return false;
+            return Ok(false);
         };
-        entry.get("digest").and_then(Value::as_str) == Some(&claim_digest(claim))
-            && entry
-                .get("count")
-                .and_then(Value::as_u64)
-                .is_some_and(|count| count >= FILL_ATTEMPTS)
+        if entry.get("digest").and_then(Value::as_str) != Some(&claim_digest(claim)) {
+            return Ok(false);
+        }
+        let count = entry.get("count");
+        if count.is_some_and(huge_count) {
+            return Err(Unsupported("a fill attempt count beyond 64 bits"));
+        }
+        Ok(count
+            .and_then(Value::as_u64)
+            .is_some_and(|count| count >= FILL_ATTEMPTS))
     }
 }
 
-fn huge_count(entry: &Value) -> bool {
-    entry.get("count").is_some_and(|count| {
-        count.is_f64() && count.as_f64().is_some_and(|n| n.abs() >= EXACT_INTEGER)
-    })
+fn huge_count(count: &Value) -> bool {
+    count.is_f64() && count.as_f64().is_some_and(|n| n.abs() >= EXACT_INTEGER)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -103,24 +106,27 @@ pub struct Fill<'a> {
 
 impl Fill<'_> {
     /// `fill_wont_write`; `memory` is marked by `mark_repository` where the repository tracks it.
-    pub(super) fn wont_write(&self, memory: &Memory, today: &str) -> bool {
+    ///
+    /// # Errors
+    /// [`Unsupported`] from the attempts entry of the lesson.
+    pub(super) fn wont_write(&self, memory: &Memory, today: &str) -> Result<bool, Unsupported> {
         if !(eligible(memory, today)
             && memory.triage != Some("pending")
             && memory.load != Some("index"))
         {
-            return false;
+            return Ok(false);
         }
         if memory.short.as_deref().is_some_and(valid_short) {
-            return false;
+            return Ok(false);
         }
         let key = self.project_key.map_or_else(
             || format!("g:{}", memory.handle),
             |project| format!("{project}:{}", memory.handle),
         );
-        self.attempts.gave_up(&key, &memory.claim)
+        Ok(self.attempts.gave_up(&key, &memory.claim)?
             || (self.project_key.is_some()
                 && (memory.from_repository
-                    || (memory.weight == Some("strong") && memory.owner_confirmed.is_none())))
+                    || (memory.weight == Some("strong") && memory.owner_confirmed.is_none()))))
     }
 }
 
@@ -157,13 +163,18 @@ mod tests {
                 r#"{{"lessons": {{"g:a": {{"digest": "{digest}", "count": {count}}}}}}}"#
             ))
         };
-        assert!(entry("2", &digest).gave_up("g:a", "claim"));
-        assert!(!entry("1", &digest).gave_up("g:a", "claim"));
-        assert!(!entry("2", "stale").gave_up("g:a", "claim"));
-        for odd in ["true", "2.0", "\"2\"", "null", "-5"] {
-            assert!(!entry(odd, &digest).gave_up("g:a", "claim"), "{odd}");
+        let gave_up = |attempts: Attempts, key: &str| attempts.gave_up(key, "claim");
+        assert_eq!(gave_up(entry("2", &digest), "g:a"), Ok(true));
+        assert_eq!(gave_up(entry("1", &digest), "g:a"), Ok(false));
+        assert_eq!(gave_up(entry("2", "stale"), "g:a"), Ok(false));
+        for odd in ["true", "false", "2.0", "\"2\"", "null", "-5"] {
+            assert_eq!(gave_up(entry(odd, &digest), "g:a"), Ok(false), "{odd}");
         }
-        assert!(!entry("2", &digest).gave_up("g:b", "claim"));
+        assert_eq!(gave_up(entry("2", &digest), "g:b"), Ok(false));
+        // Only the entry looked up on its present claim defers on a count beyond 64 bits.
+        assert!(gave_up(entry("1e30", &digest), "g:a").is_err());
+        assert_eq!(gave_up(entry("1e30", "stale"), "g:a"), Ok(false));
+        assert_eq!(gave_up(entry("1e30", &digest), "g:b"), Ok(false));
     }
 
     #[test]

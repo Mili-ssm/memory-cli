@@ -41,8 +41,23 @@ mod tests {
     fn what_only_python_reads_is_told_apart_from_what_nobody_reads() {
         assert!(parse("{\"a\": 1}").is_ok_and(|v| v.is_some()));
         assert_eq!(parse("{"), Ok(None));
-        for text in ["NaN", "[Infinity]", "\"\\ud800\"", "1e999"] {
+        let deep = "[".repeat(200) + &"]".repeat(200);
+        for text in ["NaN", "[Infinity]", "\"\\ud800\"", "1e999", "-1e999", &deep] {
             assert_eq!(parse(text), Err(OnlyPython), "{text}");
         }
+    }
+
+    /// `serde_json::Error::classify` calls both a number out of range and a syntax error `Syntax`, so `parse` reads
+    /// the message. This pins the two messages it matches: a `serde_json` bump that rewords them fails here.
+    #[test]
+    fn the_serde_json_messages_parse_matches_are_pinned() {
+        let message = |text: &str| {
+            serde_json::from_str::<serde_json::Value>(text)
+                .expect_err("not read")
+                .to_string()
+        };
+        assert!(message("1e999").contains("out of range"));
+        assert!(message(&("[".repeat(200) + &"]".repeat(200))).contains("recursion limit"));
+        assert!(!message("{").contains("out of range"));
     }
 }

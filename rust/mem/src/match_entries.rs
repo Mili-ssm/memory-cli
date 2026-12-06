@@ -146,7 +146,7 @@ pub(crate) fn run_due_counts(args: &[OsString]) -> i32 {
     };
     let loaded = load(&args);
     let mut budget = args.budget.map(Budget::new);
-    let found = memories::decisions(
+    let Ok(found) = memories::decisions(
         &loaded,
         &args.today,
         Options {
@@ -154,7 +154,10 @@ pub(crate) fn run_due_counts(args: &[OsString]) -> i32 {
             budget: budget.as_mut(),
             fill: None,
         },
-    );
+    ) else {
+        print(&json!({"unsupported": "a day or a write time Python's date arithmetic rejects"}));
+        return 0;
+    };
     let notes = args.notes.as_ref().map(|root| {
         let (retests, rereads) = notes::due_counts(root, &args.today);
         json!([retests, rereads])

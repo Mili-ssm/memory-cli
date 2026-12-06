@@ -1,8 +1,13 @@
 //! The "Curation due" count of the session start text (`commands/hooks.py`: `_DueScan`, `_index_count_due`,
 //! `_index_due_counts`, `_index_due_line`, `PAIR_WORK`; `commands/curate.py`: `read_passes`, `read_marks`).
 //!
-//! Not reproduced: Python leaves a folder out of the count, and marks the count incomplete, when counting it raises
-//! (`_index_add_due`). The functions here have no failure to catch.
+//! Python leaves a folder out of the count, and marks the count incomplete, when counting it raises
+//! (`_index_add_due`); Rust never prints a count Python would not, so each input that makes Python raise is
+//! [`Unsupported`] here and the command defers to Python. Those inputs, found by reading `_decisions` and what it
+//! calls: a file write time outside the years 1 to 9999 (`date.fromtimestamp` in `_changed_since`, with `since`); a
+//! day whose date arithmetic overflows (`today - 90 days`, `today + lifetime`); a folder or project path that is not
+//! UTF-8 (`project_key` encodes it). The state files cannot raise (`read_passes`, `read_marks` and `read_json` catch
+//! every failure), and the loader and the pair search are total over what the loader returns.
 
 use super::super::Memory;
 use super::super::matching::Budget;
@@ -147,7 +152,7 @@ fn add(
                 project_key: project.as_deref(),
             }),
         },
-    );
+    )?;
     let known = scan.marks.known(&key);
     for (item, label) in found.keys() {
         if !known.is_some_and(|known| known.contains(&item)) {

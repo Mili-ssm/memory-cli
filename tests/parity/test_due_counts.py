@@ -8,8 +8,9 @@ form" kind and the shared pair budget (`+` when it ran out).
 
 Where Rust cannot read what Python reads it says `unsupported` and the caller defers to Python: a state file with `NaN`,
 `Infinity`, a lone surrogate escape or a number out of range, a fill attempt count that is an integer beyond 64 bits
-(Rust reads it as a float), a folder path that is not UTF-8. Python's failure of one folder's count (`_index_add_due`)
-is not reproduced. Both sides read a file's write day in the local zone, pinned to UTC. Skipped when the Rust binary
+(Rust reads it as a float), a folder path that is not UTF-8, and each input that makes Python's count of a folder
+raise (`_index_add_due` then leaves the folder out and marks the count incomplete, which Rust never prints): a file
+write time outside the years 1 to 9999 and a day whose date arithmetic overflows. Both sides read a file's write day in the local zone, pinned to UTC. Skipped when the Rust binary
 cannot be built or found (`MEM_RUST_BIN`).
 """
 
@@ -118,9 +119,9 @@ def utc(monkeypatch) -> Iterator[None]:
     time.tzset()
 
 
-def environment(m: Machine, host: str | None) -> dict[str, str]:
+def environment(m: Machine, host: str | None, today: str = TODAY.isoformat()) -> dict[str, str]:
     env = {"PATH": os.environ["PATH"], "HOME": str(m.root / "home"), "MEM_DATA": str(m.data)}
-    env |= {"MEM_TODAY": TODAY.isoformat(), "MEM_TEST_CLOCK": "1", "TZ": "UTC"}
+    env |= {"MEM_TODAY": today, "MEM_TEST_CLOCK": "1", "TZ": "UTC"}
     if host is not None:
         env["MEM_HOST"] = host
     return env
@@ -141,7 +142,7 @@ def python_due(m: Machine, env: dict[str, str], monkeypatch, *, budget: int, pas
         else []
     )
     scan = hooks._DueScan(
-        TODAY,
+        datetime.date.fromisoformat(env["MEM_TODAY"]),
         curate.read_passes(os.environ) if passes else None,
         curate.read_marks(os.environ),
         tracked,
@@ -199,8 +200,16 @@ class Due:
             )
         return machine(root, self.stores[name], which, git, attempts)
 
-    def python(self, m: Machine, *, host=None, budget=150_000, passes=True) -> dict[str, Any]:
-        return python_due(m, environment(m, host), self.monkeypatch, budget=budget, passes=passes)
+    def python(
+        self, m: Machine, *, host=None, budget=150_000, passes=True, today=TODAY
+    ) -> dict[str, Any]:
+        return python_due(
+            m,
+            environment(m, host, today.isoformat()),
+            self.monkeypatch,
+            budget=budget,
+            passes=passes,
+        )
 
     def agree(self, m: Machine, *, host=None, budget=150_000, passes=True) -> dict[str, Any]:
         expected = self.python(m, host=host, budget=budget, passes=passes)
@@ -209,8 +218,9 @@ class Due:
         assert found == expected
         return found
 
-    def unsupported(self, m: Machine) -> str:
-        found = rust_due(self.binary, m, environment(m, None), budget=150_000, passes=True)
+    def unsupported(self, m: Machine, today: datetime.date = TODAY) -> str:
+        env = environment(m, None, today.isoformat())
+        found = rust_due(self.binary, m, env, budget=150_000, passes=True)
         assert found["unsupported"], found
         return found["unsupported"]
 
@@ -356,6 +366,17 @@ PASSES = [
     '{"{project}": "2026-13-01"}',
     '{"{project}": "2026-12-01", "other": null}',
     '{"{project}": "20261201", "{global}": "2026-W49-1"}',
+    # ISO forms `date.fromisoformat` rejects (Python 3.12 to 3.15 agree): a whole file of them reads as none
+    '{"{project}": "2026-02-30", "{global}": "2026-12-04"}',
+    '{"{project}": "0000-01-01", "{global}": "2026-12-04"}',
+    '{"{project}": "2025-W53-1", "{global}": "2026-12-04"}',
+    '{"{project}": "2026-12-01T00:00", "{global}": "2026-12-04"}',
+    '{"{project}": "2026-12-01 ", "{global}": "2026-12-04"}',
+    # and forms it accepts: the basic format and week dates
+    '{"{project}": "20261201", "{global}": "2026-12-04"}',
+    '{"{project}": "2026-W53-1", "{global}": "2026-12-04"}',
+    '{"{project}": "2026W491", "{global}": "2026-12-04"}',
+    '{"{project}": "2026-W49", "{global}": "2026-12-04"}',
     '{"{project}": "2026-12-01", "{project}": "2026-12-04"}',
     '{"{global}": "2026-12-04"}',
 ]
@@ -441,8 +462,22 @@ def test_an_attempt_count_beyond_64_bits_is_left_to_python(due):
     assert "64 bits" in due.unsupported(m)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="a symbolic link needs a privilege on Windows")
 def test_the_folders_are_keyed_by_their_resolved_path(due):
+    m = due.machine("edges")
+    write_passes(m, 3)
+    write_marks(m, 2)
+    plain = due.agree(m)
+    # the same folders spelled with a `..` segment are found by the same keys (any platform)
+    (m.root / "x").mkdir()
+    assert m.global_ is not None
+    assert m.project is not None
+    dotted = Machine(m.root, m.project, m.root / "x" / ".." / m.global_.name, m.data)
+    assert due.python(dotted) == plain
+    assert due.agree(dotted) == plain
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a symbolic link needs a privilege on Windows")
+def test_a_symbolic_link_to_a_folder_is_keyed_by_its_target(due):
     m = due.machine("edges")
     write_passes(m, 3)
     link = m.root / "link"
@@ -451,3 +486,37 @@ def test_the_folders_are_keyed_by_their_resolved_path(due):
     expected = due.python(m)
     assert due.python(linked) == expected  # the same folder, found by the same key
     due.agree(linked)
+
+
+# --- what makes Python's count of a folder raise ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("seconds", [10**12, -(10**11)], ids=["year-33658", "year-1"])
+def test_a_write_time_outside_the_years_1_to_9999_is_left_to_python(due, seconds):
+    m = due.machine("edges", which="project")
+    write_passes(m, 3)
+    whole = due.python(m)
+    victim = min(m.project.glob("*.md"))
+    try:
+        os.utime(victim, (seconds, seconds))
+        written = os.stat(victim).st_mtime
+    except (OSError, OverflowError):
+        pytest.skip("the file system cannot hold the time")
+    with pytest.raises((ValueError, OverflowError)):
+        datetime.date.fromtimestamp(written)
+    dropped = due.python(m)
+    assert not dropped["complete"]  # Python leaves the folder out of the count
+    assert dropped["due"] != whole["due"]
+    assert "write time" in due.unsupported(m)
+
+
+@pytest.mark.parametrize("day", ["0001-02-01", "9999-12-31"])
+def test_a_day_whose_date_arithmetic_overflows_is_left_to_python(due, day):
+    today = datetime.date.fromisoformat(day)
+    m = due.machine("edges", which="project")
+    write_passes(m, 3)
+    if day < "5":  # `today - 90 days` raises
+        dropped = due.python(m, today=today)
+        assert not dropped["complete"]
+        assert dropped["due"] == {}
+    assert "date arithmetic" in due.unsupported(m, today)
