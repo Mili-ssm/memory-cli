@@ -6,7 +6,8 @@ folders given; the same shape comes from `matching.pairs_by`, `matching.refuted_
 edges of every rule (see `matching_store`). Skipped when the Rust binary cannot be built or found (`MEM_RUST_BIN`).
 
 Both sides read a file's write day in the local zone; `test_since_limits_the_pairs_to_changed_memories` pins `TZ` for
-both where `time.tzset` exists. The "no short form" kind needs the corroborate rules and is not ported (Python leaves it out without `attempts`).
+both where `time.tzset` exists. The "no short form" kind needs the fill attempts, which these entries do not take
+(Python leaves it out without `attempts`): `test_due_counts.py` covers it.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 
-# The one gap between the engine and `mem-core`: the "no short form" kind needs the corroborate fill rules.
+# Left out of both sides: the "no short form" kind needs the fill attempts that `__due-counts` does not take.
 NOT_PORTED_KIND = curate._DECISION_LABELS["nofill"]
 TODAY = matching_store.TODAY
 DAYS = [TODAY, TODAY + datetime.timedelta(days=1), TODAY + datetime.timedelta(days=-1)]

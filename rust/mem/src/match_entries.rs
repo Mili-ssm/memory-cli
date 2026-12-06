@@ -152,6 +152,7 @@ pub(crate) fn run_due_counts(args: &[OsString]) -> i32 {
         Options {
             since: args.since.as_deref(),
             budget: budget.as_mut(),
+            fill: None,
         },
     );
     let notes = args.notes.as_ref().map(|root| {

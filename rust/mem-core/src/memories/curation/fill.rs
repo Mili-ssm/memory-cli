@@ -1,0 +1,175 @@
+//! The "no short form" decision kind: established lessons the automatic short-form fill will not write
+//! (`corroborate/decide.py`: `fill_wont_write`, `attempt_count`, `fill_key`, `claim_digest`; `commands/common.py`:
+//! `_fill_attempts`; `memories/locations.py`: `project_key`).
+
+use super::super::Memory;
+use super::super::model::valid_short;
+use super::super::rules::{Unsupported, eligible};
+use crate::pyjson;
+use serde_json::{Map, Value};
+use sha1::Sha1;
+use sha2::{Digest as _, Sha256};
+use std::fmt::Write as _;
+use std::path::Path;
+
+/// Failed fills on one claim after which the fill gives up.
+const FILL_ATTEMPTS: u64 = 2;
+const PROJECT_KEY_LEN: usize = 12;
+const FILE: &str = "fill-attempts.json";
+/// Past this an integer read as a float: its digits are lost, and Python still sees an integer.
+const EXACT_INTEGER: f64 = 9.0e18;
+
+/// The fill's attempts per lesson (`fill_key` -> entry); anything missing, unreadable or malformed reads as none.
+#[derive(Debug, Clone, Default)]
+pub struct Attempts {
+    lessons: Map<String, Value>,
+}
+
+impl Attempts {
+    /// `_fill_attempts`: the `lessons` object of `corroborate/fill-attempts.json` in the data folder.
+    ///
+    /// # Errors
+    /// [`Unsupported`] for text Python's `json` reads and Rust does not, or a count too large to tell from a float.
+    pub fn read(data: Option<&Path>) -> Result<Self, Unsupported> {
+        let Some(text) =
+            data.and_then(|dir| pyjson::read_text(&dir.join("corroborate").join(FILE)))
+        else {
+            return Ok(Self::default());
+        };
+        let Ok(parsed) = pyjson::parse(&text) else {
+            return Err(Unsupported("a fill attempts file only Python's json reads"));
+        };
+        let Some(Value::Object(mut root)) = parsed else {
+            return Ok(Self::default());
+        };
+        let Some(Value::Object(lessons)) = root.remove("lessons") else {
+            return Ok(Self::default());
+        };
+        if lessons.values().any(huge_count) {
+            return Err(Unsupported("a fill attempt count beyond 64 bits"));
+        }
+        Ok(Self { lessons })
+    }
+
+    /// `attempt_count(entry, digest) >= FILL_ATTEMPTS`: attempts stored for the lesson on this claim digest; a
+    /// malformed entry, or a bool count, reads as zero.
+    fn gave_up(&self, key: &str, claim: &str) -> bool {
+        let Some(Value::Object(entry)) = self.lessons.get(key) else {
+            return false;
+        };
+        entry.get("digest").and_then(Value::as_str) == Some(&claim_digest(claim))
+            && entry
+                .get("count")
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count >= FILL_ATTEMPTS)
+    }
+}
+
+fn huge_count(entry: &Value) -> bool {
+    entry.get("count").is_some_and(|count| {
+        count.is_f64() && count.as_f64().is_some_and(|n| n.abs() >= EXACT_INTEGER)
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
+/// `claim_digest`: the SHA-256 of the claim as stored.
+fn claim_digest(claim: &str) -> String {
+    hex(&Sha256::digest(claim.as_bytes()))
+}
+
+/// `project_key`: the first 12 hexadecimal characters of the SHA-1 of the resolved path; `None` for a path Python
+/// cannot encode to UTF-8 (the caller defers).
+#[must_use]
+pub(super) fn project_key(resolved: &Path) -> Option<String> {
+    let text = resolved.to_str()?;
+    let mut key = hex(&Sha1::digest(text.as_bytes()));
+    key.truncate(PROJECT_KEY_LEN);
+    Some(key)
+}
+
+/// What the "no short form" kind needs from the folder: the attempts, and the project key (`None` for the global
+/// folder).
+#[derive(Debug, Clone, Copy)]
+pub struct Fill<'a> {
+    pub attempts: &'a Attempts,
+    pub project_key: Option<&'a str>,
+}
+
+impl Fill<'_> {
+    /// `fill_wont_write`; `memory` is marked by `mark_repository` where the repository tracks it.
+    pub(super) fn wont_write(&self, memory: &Memory, today: &str) -> bool {
+        if !(eligible(memory, today)
+            && memory.triage != Some("pending")
+            && memory.load != Some("index"))
+        {
+            return false;
+        }
+        if memory.short.as_deref().is_some_and(valid_short) {
+            return false;
+        }
+        let key = self.project_key.map_or_else(
+            || format!("g:{}", memory.handle),
+            |project| format!("{project}:{}", memory.handle),
+        );
+        self.attempts.gave_up(&key, &memory.claim)
+            || (self.project_key.is_some()
+                && (memory.from_repository
+                    || (memory.weight == Some("strong") && memory.owner_confirmed.is_none())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Attempts, claim_digest, project_key};
+    use std::path::Path;
+
+    fn attempts(json: &str) -> Attempts {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let folder = dir.path().join("corroborate");
+        std::fs::create_dir(&folder).expect("folder");
+        std::fs::write(folder.join("fill-attempts.json"), json).expect("file");
+        Attempts::read(Some(dir.path())).expect("read")
+    }
+
+    #[test]
+    fn the_hashes_are_python_s() {
+        assert_eq!(
+            claim_digest("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            project_key(Path::new("abc")).as_deref(),
+            Some("a9993e364706")
+        );
+    }
+
+    #[test]
+    fn only_an_integer_count_on_the_present_claim_gives_up() {
+        let digest = claim_digest("claim");
+        let entry = |count: &str, digest: &str| {
+            attempts(&format!(
+                r#"{{"lessons": {{"g:a": {{"digest": "{digest}", "count": {count}}}}}}}"#
+            ))
+        };
+        assert!(entry("2", &digest).gave_up("g:a", "claim"));
+        assert!(!entry("1", &digest).gave_up("g:a", "claim"));
+        assert!(!entry("2", "stale").gave_up("g:a", "claim"));
+        for odd in ["true", "2.0", "\"2\"", "null", "-5"] {
+            assert!(!entry(odd, &digest).gave_up("g:a", "claim"), "{odd}");
+        }
+        assert!(!entry("2", &digest).gave_up("g:b", "claim"));
+    }
+
+    #[test]
+    fn a_malformed_file_reads_as_no_attempts() {
+        for text in ["", "[]", "{\"lessons\": []}", "{", "{\"lessons\": 3}"] {
+            assert!(attempts(text).lessons.is_empty(), "{text}");
+        }
+    }
+}

@@ -13,7 +13,10 @@ pub mod rules;
 pub mod search;
 mod sightings;
 
-pub use curation::{Decisions, LABELS, Options, decisions};
+pub use curation::{
+    Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan,
+    decisions, due_counts, due_line,
+};
 pub use load::{load_memories, load_memories_within, to_json};
 pub use matching::{
     Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, is_stopword, pairs, pairs_by,

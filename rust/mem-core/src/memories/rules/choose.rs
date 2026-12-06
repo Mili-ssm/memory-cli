@@ -34,7 +34,7 @@ impl Choice<'_> {
 
 /// Every condition to load except `triage` and `short`.
 #[must_use]
-pub(super) fn eligible(m: &Memory, today: &str) -> bool {
+pub(crate) fn eligible(m: &Memory, today: &str) -> bool {
     if m.error.is_some() || !m.is_live(today) || m.origin != Some("transcript") {
         return false;
     }
