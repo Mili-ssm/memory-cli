@@ -146,7 +146,7 @@ pub enum Detail {
 }
 
 /// `str(meta.get("claim" or "title", ""))`.
-fn title(note: &Note) -> String {
+pub(super) fn title(note: &Note) -> String {
     let key = if note.kind == "knowledge" {
         "claim"
     } else {

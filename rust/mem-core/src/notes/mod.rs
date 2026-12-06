@@ -7,6 +7,7 @@ mod due;
 mod find;
 mod index;
 mod resolve;
+mod search;
 mod show;
 mod topics;
 
@@ -15,6 +16,7 @@ pub use due::due_counts;
 pub use find::{Detail, Filters, Matched, Stop, format_hit, matching_notes, short_handles};
 pub use index::apply_index;
 pub use resolve::{Resolved, resolve_note};
+pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Mode, note_block};
 pub use topics::{Topics, TopicsError, unknown_topic_message};
 

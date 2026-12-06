@@ -1,0 +1,201 @@
+//! The hub-relative paths a note links to (`search._link_targets` over `links._relative_links` with reference
+//! definitions): links in fenced blocks and code spans do not count; a folder link means its `README.md`.
+//!
+//! Paths are resolved lexically against the note's folder, as Python does with the absolute root, so a link that
+//! leaves the root and re-enters it counts; a target that ends outside the root, or an absolute one, names no note
+//! of the corpus, so it is left out.
+
+use super::super::Note;
+use super::super::show::in_fence;
+use crate::platform::files::relpath;
+use regex::Regex;
+use std::collections::BTreeSet;
+use std::path::{Component, Path};
+use std::sync::LazyLock;
+
+/// Python's `\s` (Unicode white space and the ASCII separators U+001C to U+001F), spelled out for a character
+/// class because the regex crate is built without its Unicode tables.
+macro_rules! space {
+    () => {
+        r"\t\n\x0b\x0c\r \x1c-\x1f\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}"
+    };
+}
+
+static LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\[[^\]]*\]\([",
+        space!(),
+        r"]*(?:<([^<>\n]*)>|((?:[^()",
+        space!(),
+        r"]|\([^()",
+        space!(),
+        r"]*\))+))(?:[",
+        space!(),
+        r#"]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?["#,
+        space!(),
+        r"]*\)"
+    ))
+    .expect("the link pattern is valid")
+});
+
+static REFDEF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"^ {0,3}\[[^\]]+\]:[ \t]*(?:<([^<>\n]*)>|([^"#,
+        space!(),
+        r#"]+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$"#
+    ))
+    .expect("the reference pattern is valid")
+});
+
+static SCHEME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:").expect("the scheme pattern is valid")
+});
+
+/// `_blank`-ing of code: the fenced lines emptied and the inline code spans replaced by their newlines.
+fn strip_code(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let kept: Vec<&str> = lines
+        .iter()
+        .zip(in_fence(&lines))
+        .map(|(line, fenced)| if fenced { "" } else { *line })
+        .collect();
+    blank_code_spans(&kept.join("\n"))
+}
+
+/// Whether a blank line (a newline, spaces or tabs, a newline) starts at `at`.
+fn blank_line_at(bytes: &[u8], at: usize) -> bool {
+    bytes[at] == b'\n'
+        && bytes[at + 1..]
+            .iter()
+            .position(|b| !matches!(b, b' ' | b'\t'))
+            .is_some_and(|skip| bytes[at + 1 + skip] == b'\n')
+}
+
+/// `_CODE_SPAN.sub(_blank, text)`: a run of `n` backticks, text with no blank line, and the next run of exactly
+/// `n` backticks; the span's characters become its newlines. A run that closes nothing is skipped whole.
+pub(super) fn blank_code_spans(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let run_end = |from: usize| from + bytes[from..].iter().take_while(|b| **b == b'`').count();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let open_end = run_end(at);
+        let width = open_end - at;
+        let mut close = None;
+        let mut probe = open_end;
+        while probe < bytes.len() && !blank_line_at(bytes, probe) {
+            if bytes[probe] == b'`' {
+                let end = run_end(probe);
+                if probe > open_end && end - probe == width {
+                    close = Some(end);
+                    break;
+                }
+                probe = end;
+            } else {
+                probe += 1;
+            }
+        }
+        if let Some(end) = close {
+            out.push_str(&text[copied..at]);
+            out.push_str(&"\n".repeat(text[at..end].matches('\n').count()));
+            copied = end;
+            at = end;
+        } else {
+            at = open_end;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// `urllib.parse.unquote`: `%XX` escapes decoded as UTF-8, invalid bytes replaced.
+pub(super) fn unquote(text: &str) -> String {
+    if !text.contains('%') {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut raw = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = |i: usize| bytes.get(i).and_then(|b| char::from(*b).to_digit(16));
+        if bytes[at] == b'%'
+            && let (Some(high), Some(low)) = (hex(at + 1), hex(at + 2))
+        {
+            raw.push(u8::try_from(high * 16 + low).unwrap_or(0));
+            at += 3;
+        } else {
+            raw.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+/// The file parts of the relative links of `text` outside code, in order.
+pub(super) fn file_parts(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in strip_code(text).split('\n') {
+        let mut spans: Vec<&str> = LINK
+            .captures_iter(line)
+            .filter_map(|c| c.get(1).or_else(|| c.get(2)))
+            .map(|m| m.as_str())
+            .collect();
+        if let Some(c) = REFDEF.captures(line) {
+            spans.extend(c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()));
+        }
+        for target in spans {
+            if target.starts_with(['#']) || target.starts_with("mailto:") || SCHEME.is_match(target)
+            {
+                continue;
+            }
+            let part = unquote(target.split('#').next().unwrap_or(""));
+            if !part.is_empty() {
+                found.push(part);
+            }
+        }
+    }
+    found
+}
+
+/// Hub-relative paths `note` links to (a folder link means its `README.md`).
+#[must_use]
+pub fn link_targets(root: &Path, note: &Note) -> BTreeSet<String> {
+    let folder = note.rel.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let mut targets = BTreeSet::new();
+    for part in file_parts(&note.body) {
+        if part.starts_with('/') || part.contains('\0') {
+            continue;
+        }
+        let Ok(rel) = relpath(&root.join(folder).join(&part), root) else {
+            continue;
+        };
+        if rel.components().next() == Some(Component::ParentDir) {
+            continue;
+        }
+        // `/` on every OS, as Python's `as_posix()`: Windows' `relpath` joins with `\`.
+        let Some(parts) = rel
+            .components()
+            .map(|c| c.as_os_str().to_str())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let rel = if parts.is_empty() {
+            ".".to_owned()
+        } else {
+            parts.join("/")
+        };
+        let is_folder = rel == "." || root.join(&rel).is_dir();
+        targets.insert(match (is_folder, rel.as_str()) {
+            (true, ".") => "README.md".to_owned(),
+            (true, _) => format!("{rel}/README.md"),
+            _ => rel,
+        });
+    }
+    targets
+}
