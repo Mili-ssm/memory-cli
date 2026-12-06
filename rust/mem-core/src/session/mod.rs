@@ -73,12 +73,12 @@ pub fn notices(request: &Request) -> Result<Notices, Unsupported> {
     .collect();
 
     if let Some(project) = &project {
-        // A linked folder that cannot be reached leaves the project out; its parents are not walked either
+        // A linked folder that cannot be reached leaves out the project's leftovers only; the relatives stay
         let folder = folders.reachable_memory_folder(project)?;
         if let Some(folder) = &folder {
             lines.extend(project::leftovers_line(project, folder)?);
-            lines.extend(project::parents_line(&folders, request.cwd)?);
         }
+        lines.extend(project::parents_line(&folders, request.cwd)?);
         lines.extend(project::children_line(&folders, project)?);
     }
     let store_due = match store_dir {

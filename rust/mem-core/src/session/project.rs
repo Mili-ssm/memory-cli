@@ -20,17 +20,22 @@ fn memories_label(count: usize) -> String {
 
 /// `children.live_file_count`: the top-level `*.md` entries that are not dot files, by name.
 fn live_file_count(folder: &Path) -> usize {
+    // An error anywhere in the scan counts nothing, as `except OSError: return 0` does around the whole sum
     let Ok(entries) = std::fs::read_dir(folder) else {
         return 0;
     };
-    entries
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name();
-            let bytes = name.as_encoded_bytes();
-            bytes.ends_with(b".md") && !bytes.starts_with(b".")
-        })
-        .count()
+    let mut count = 0;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return 0;
+        };
+        let name = entry.file_name();
+        let bytes = name.as_encoded_bytes();
+        if bytes.ends_with(b".md") && !bytes.starts_with(b".") {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// `project_move.leftovers`: the regular files under `local`, links and temporary files not counted.

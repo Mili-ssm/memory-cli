@@ -1,4 +1,4 @@
-"""`MEM_TODAY` is a test-only clock: it needs `MEM_TEST_CLOCK=1`, and a bad value says so."""
+"""`MEM_TODAY` and `MEM_TEST_NOW` are test-only clocks: they need `MEM_TEST_CLOCK=1`, and a bad day says so."""
 
 import datetime
 
@@ -19,3 +19,9 @@ def test_a_bad_day_exits_2_with_a_message(capsys):
         today._day({"MEM_TODAY": "tomorrow", "MEM_TEST_CLOCK": "1"})
     assert stop.value.code == 2
     assert "MEM_TODAY must be YYYY-MM-DD" in capsys.readouterr().err
+
+
+def test_the_instant_is_pinned_only_with_the_test_clock_flag():
+    assert today.now({"MEM_TEST_NOW": "5.5", "MEM_TEST_CLOCK": "1"}) == pytest.approx(5.5)
+    assert today.now({"MEM_TEST_NOW": "5.5"}) > 1e9
+    assert today.now({"MEM_TEST_NOW": "soon", "MEM_TEST_CLOCK": "1"}) > 1e9

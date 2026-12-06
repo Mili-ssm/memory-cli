@@ -8,7 +8,7 @@ deterministic machine (`memory_search_store`) in every state the notices read.
 
 Rust never writes: where Python would write (the day's due-count cache, the registry while it resolves a link) or
 reads a value whose text this port does not reproduce, the entry says `unsupported` and the command goes to Python.
-Time is pinned for both sides: `time.time` here, `MEM_TEST_NOW` there (gated by `MEM_TEST_CLOCK=1`).
+Time is pinned for both sides by `MEM_TEST_NOW` (gated by `MEM_TEST_CLOCK=1`).
 Skipped when the Rust binary cannot be built or found (`MEM_RUST_BIN`).
 """
 
@@ -18,7 +18,6 @@ import json
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -161,7 +160,13 @@ def python_notices(
         for name, value in env.items():
             patch.setenv(name, value)
         patch.chdir(cwd)
-        patch.setattr(time, "time", lambda: NOW)
+        patch.setenv(
+            "MEM_TEST_CLOCK", "1"
+        )  # the engine's own pin (`core.today.now`), as Rust reads it
+        patch.setenv("MEM_TEST_NOW", str(NOW))
+        # `_session_text` registers the project as a child of its parents first: a registry write, which Rust leaves
+        # to Task 10d4a, so the oracle never runs it (the calls below are the rest of `_session_text`, in its order)
+        patch.setattr(hooks, "register_project", lambda project: None)
         forget_resolution()
         try:
             project = records.project_root(cwd, os.environ)
@@ -351,6 +356,19 @@ def test_a_store_that_is_not_a_folder_still_names_its_job_folder(mem_binary, mac
     found = agree(mem_binary, monkeypatch, machine, store=missing)
     assert found["notice"].startswith("Automatic curation failed")
     assert found["store"] == []
+
+
+@pytest.mark.parametrize("name", ["no-such-store", "gone/../no-such-store", "./no-such-store"])
+def test_a_missing_relative_store_resolves_against_the_working_folder(
+    mem_binary, machine, monkeypatch, name
+):
+    folder = outside(machine)
+    put(
+        auto_state.auto_dir(data_of(machine), (folder / "no-such-store").resolve()) / "status.json",
+        json.dumps({"failure": FAILED}),
+    )
+    found = agree(mem_binary, monkeypatch, machine, cwd=folder, store=Path(name))
+    assert found["notice"].startswith("Automatic curation failed")
 
 
 # --- the settled line ----------------------------------------------------------------------------------------
@@ -799,7 +817,9 @@ def test_a_symlinked_folder_in_the_leftovers_is_left_to_python(mem_binary, tmp_p
 def test_an_unreachable_link_leaves_the_project_out_of_the_lines(mem_binary, tmp_path, monkeypatch):
     machine = alone(tmp_path)
     memory_search_store.flag(machine, machine.project, "ghost")
-    found = agree(mem_binary, monkeypatch, machine, cwd=machine.project)
+    # `_relatives_lines` asks for the parents of a project even then: their walk fails closed on the same link and
+    # tells the owner on stderr, which Rust never prints, so the command goes to Python
+    found = left_to_python(mem_binary, monkeypatch, machine, cwd=machine.project)
     assert found["notice"].startswith("Child projects")  # no parents, no leftovers
 
 

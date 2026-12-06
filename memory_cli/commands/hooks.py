@@ -18,6 +18,7 @@ from memory_cli.capture import state as capture_state
 from memory_cli.commands import common, curate, install
 from memory_cli.commands.memory import register_project
 from memory_cli.core import auto_state, frontmatter, jobs, resources
+from memory_cli.core.today import now as pinned_now
 from memory_cli.memories import children, project_move, records, relatives, rules
 from memory_cli.session import compact_log
 from memory_cli.session import notices as session_notices
@@ -468,10 +469,10 @@ def _session_notices(store: Path | None, memories: Path | None) -> str | None:
     """The failure lines of the background runs, one per line; None when there are none."""
     notices = []
     for make in (
-        lambda: auto_state.failure_line(common.data_dir(os.environ), store, time.time()),
-        lambda: settle_state.failure_line(common.data_dir(os.environ), store, time.time()),
-        lambda: capture_state.failure_line(common.data_dir(os.environ), time.time()),
-        lambda: _corroborate_failure_line(common.data_dir(os.environ), time.time()),
+        lambda: auto_state.failure_line(common.data_dir(os.environ), store, pinned_now()),
+        lambda: settle_state.failure_line(common.data_dir(os.environ), store, pinned_now()),
+        lambda: capture_state.failure_line(common.data_dir(os.environ), pinned_now()),
+        lambda: _corroborate_failure_line(common.data_dir(os.environ), pinned_now()),
         lambda: settle_state.settled_line(memories),
     ):
         found = _session_notice(make)

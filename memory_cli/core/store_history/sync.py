@@ -9,7 +9,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -18,6 +17,7 @@ from memory_cli.core.platform import executables, locks, processes
 from memory_cli.core.store_history import commit, git_run, merge_apply
 from memory_cli.core.store_history.git_run import GitError, GitTimeoutError
 from memory_cli.core.store_history.merge_apply import _Merge
+from memory_cli.core.today import now as pinned_now
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -154,7 +154,7 @@ def push_pending(
 ) -> bool:
     """Whether a listed store has commits not pushed since an attempt over PENDING_SECONDS ago. File reads only."""
     try:
-        age = (time.time() if now is None else now) - _pending_path(store).stat().st_mtime
+        age = (pinned_now() if now is None else now) - _pending_path(store).stat().st_mtime
     except OSError:
         return False
     return age > PENDING_SECONDS and push_listed(store, env)
