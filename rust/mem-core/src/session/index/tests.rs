@@ -112,6 +112,37 @@ fn a_superseded_note_is_told_by_the_first_characters_of_its_frontmatter() {
         !is_superseded(&root.path().join("late.md")),
         "past 16,384 characters"
     );
+    // the window counts characters, not bytes: multibyte text before the line still leaves it inside or pushes it out
+    for (name, pad, expected) in [("in", 16_384 - 40, true), ("out", 16_384 - 10, false)] {
+        let text = format!("---\nclaim: {}\nsuperseded_by: y\n---\n", "é".repeat(pad));
+        put(root.path(), &format!("{name}.md"), text.as_bytes());
+        assert_eq!(
+            is_superseded(&root.path().join(format!("{name}.md"))),
+            expected,
+            "{name}"
+        );
+    }
+    // an `é` whose two bytes fall either side of the 16 KB chunk edge, the closing fence just inside the window or
+    // pushed out of it by characters after it
+    for (name, after, expected) in [("edge-in", 0, true), ("edge-out", 6, false)] {
+        let text = format!(
+            "---\nsuperseded_by: y\nclaim: {}{}é{}\n---\n",
+            "é".repeat(9),
+            "x".repeat(16_337),
+            "x".repeat(after)
+        );
+        assert_eq!(
+            text.as_bytes()[16_383],
+            0xC3,
+            "an é starts one byte before the edge"
+        );
+        put(root.path(), &format!("{name}.md"), text.as_bytes());
+        assert_eq!(
+            is_superseded(&root.path().join(format!("{name}.md"))),
+            expected,
+            "{name}"
+        );
+    }
     assert!(!is_superseded(&root.path().join("missing.md")));
     assert!(!is_superseded(root.path()), "a folder cannot be read");
 }

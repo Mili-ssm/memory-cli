@@ -108,6 +108,7 @@ def run(command: list[str], args: list[str], env: dict[str, str], cwd: Path, **k
         encoding="utf-8",
         env=env,
         cwd=cwd,
+        stdin=subprocess.DEVNULL,
         check=False,
         timeout=180,
         **kw,
@@ -709,6 +710,7 @@ DEFERRED = {
 def test_a_call_the_binary_does_not_answer_goes_to_python(
     name, commands, lone_commands, shared, tmp_path
 ):
+    # `handed_over` proves the lone binary refuses (non-zero, names mem-py) and the full one equals Python
     code, out, err, _, _ = handed_over(
         commands,
         lone_commands,
@@ -717,8 +719,12 @@ def test_a_call_the_binary_does_not_answer_goes_to_python(
         DEFERRED[name],
         **({"warm": False} if name == "hook" else {}),
     )
-    assert (code, bool(out)) in {(0, True), (2, False)} or name == "hook"
-    assert code != 0 or not err
+    if code == 0:
+        assert out
+        assert not err
+    else:
+        assert code == 2
+        assert err
 
 
 @pytest.mark.parametrize(

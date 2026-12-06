@@ -28,8 +28,8 @@ const INDEX_LIMIT: usize = 1500;
 const CLAIM_LIMIT: usize = 100;
 /// `_is_superseded_file` reads this many characters of a note.
 const HEAD_CHARS: usize = 16384;
-/// Bytes that always hold [`HEAD_CHARS`] characters: four a character.
-const HEAD_BYTES: u64 = 4 * HEAD_CHARS as u64;
+/// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded.
+const CHUNK_BYTES: u64 = 16 * 1024;
 /// The first stand-in character of an undecodable file name byte.
 const STAND_IN_FIRST: u32 = 0x10_ff80;
 
@@ -58,15 +58,28 @@ fn unsupported(reason: &str) -> Unsupported {
 /// `frontmatter.split(head)` has `superseded_by:` at the start of a line, for the first characters of a note read as
 /// Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
 fn is_superseded(path: &Path) -> bool {
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path).and_then(|f| f.take(HEAD_BYTES).read_to_end(&mut bytes));
-    if read.is_err() {
+    let Ok(mut file) = std::fs::File::open(path) else {
         return false;
-    }
-    let text = String::from_utf8_lossy(&bytes)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    let head: String = text.chars().take(HEAD_CHARS).collect();
+    };
+    let mut bytes = Vec::new();
+    let head: String = loop {
+        let before = bytes.len();
+        if (&mut file)
+            .take(CHUNK_BYTES)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return false;
+        }
+        let eof = bytes.len() == before;
+        let text = String::from_utf8_lossy(&bytes)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        // the last character may still change with the next bytes (a split sequence, a `\r` before `\n`)
+        if eof || text.chars().count() > HEAD_CHARS {
+            break text.chars().take(HEAD_CHARS).collect();
+        }
+    };
     frontmatter::split(&head).is_some_and(|parts| {
         let block = parts.head();
         block.starts_with("superseded_by:") || block.contains("\nsuperseded_by:")
@@ -104,16 +117,23 @@ fn memories_label(count: usize) -> String {
     }
 }
 
+/// A missing date sorts as `date.min`.
+fn created(m: &Memory) -> &str {
+    m.created.as_deref().unwrap_or("0001-01-01")
+}
+
+/// `observed` is the digits of a positive integer, so the longer one is the larger.
+fn observed(m: &Memory) -> (usize, &str) {
+    (m.observed.len(), &m.observed)
+}
+
 /// Orders the project's live memories: the current situation first, then the most observed, the newest, by handle.
 fn newest_first(a: &Memory, b: &Memory) -> Ordering {
     let state = |m: &Memory| m.kind != "state";
-    let created = |m: &Memory| m.created.clone().unwrap_or_else(|| "0001-01-01".to_owned());
-    // `observed` is the digits of a positive integer, so the longer one is the larger
-    let observed = |m: &Memory| (m.observed.len(), m.observed.clone());
     state(a)
         .cmp(&state(b))
         .then_with(|| observed(b).cmp(&observed(a)))
-        .then_with(|| created(b).cmp(&created(a)))
+        .then_with(|| created(b).cmp(created(a)))
         .then_with(|| code_points(&a.handle).cmp(code_points(&b.handle)))
 }
 
@@ -322,6 +342,7 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
     if !mine.is_empty() {
         counts.push(format!("This project: {}.", memories_label(mine.len())));
     }
+    // codex hosts are handed to Python before this point (10d4b), so the line is always the Claude one
     counts.extend(due_line(&due, false));
     counts.extend(triage_line(&global.memories, &day));
     let Start {
