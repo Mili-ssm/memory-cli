@@ -4,7 +4,7 @@ The hidden `mem __search-memories` entry loads the lists a search sees from its 
 query and scope, the hits in order, how many more match and how many forgotten matches search hides. The same shape
 comes from `visible.search_lists`, the quarantine filter of `read._search_load_memories` and
 `read._search_scope_hits` (the real functions, in this process). Both must agree on a deterministic machine (see
-`search_store`) and on the parity corpus as the global folder, across working folders, children, `--all-memories`,
+`memory_search_store`) and on the parity corpus as the global folder, across working folders, children, `--all-memories`,
 caps, days and settings layers.
 
 A project linked into the store or a broken `workspace.toml` is left to Python: the entry says `unsupported`, and the
@@ -26,12 +26,12 @@ import pytest
 from memory_cli.commands import read
 from memory_cli.memories import records, visible
 from memory_cli.memories.locations import LinkUnreachableError
-from parity import corpus, matching_store, search_store
+from parity import corpus, matching_store, memory_search_store
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from parity.search_store import Machine
+    from parity.memory_search_store import Machine
 
 pytestmark = pytest.mark.slow
 
@@ -67,9 +67,9 @@ def machines(tmp_path_factory) -> dict[str, Machine]:
     root = tmp_path_factory.mktemp("search")
     corpus.build(root / "corpus")
     return {
-        "plain": search_store.build(root / "plain", user_settings=False),
-        "user": search_store.build(root / "user", user_settings=True),
-        "corpus": search_store.build(
+        "plain": memory_search_store.build(root / "plain", user_settings=False),
+        "user": memory_search_store.build(root / "user", user_settings=True),
+        "corpus": memory_search_store.build(
             root / "with-corpus",
             user_settings=True,
             global_folder=root / "corpus" / "memories",
@@ -275,7 +275,7 @@ def test_a_project_asked_by_name_is_left_out_of_the_parents_and_children(
 
 
 def build_alone(tmp_path: Path) -> Machine:
-    return search_store.build(tmp_path, user_settings=False)
+    return memory_search_store.build(tmp_path, user_settings=False)
 
 
 def case_of(machine: Machine) -> Case:
