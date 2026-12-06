@@ -27,7 +27,7 @@ jobs:
   # On Python 3.12 `tests/packaging` runs only in the `wheel` job, against the wheel it builds: in the Windows 3.12 and
   # parity suites its fixture rebuilt the binary with a cold cargo release build (PR #75: setup 240 s and 140 s on one
   # Windows worker). The Linux/macOS matrix and the nightly Windows legs keep it for 3.14 and 3.15. Windows jobs use
-  # `windows-fast-disk` (Defender off, TMP on a Dev Drive).
+  # `windows-fast-disk` (Defender real-time scan off).
   select:
     name: select tests
     runs-on: ubuntu-latest
