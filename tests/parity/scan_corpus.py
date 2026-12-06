@@ -301,7 +301,7 @@ TERM_FILES: dict[str, bytes] = {
     "truncated": b"fine\n\xe2\x82",
     "latin1": "caf\u00e9\n".encode("latin-1"),
     "utf16": "secret\n".encode("utf-16"),
-    "nul": b"secret\x00project\nsoft: a\x00b\n",
+    "nul-byte": b"secret\x00project\nsoft: a\x00b\n",
     "term-with-newline-like": b"two\xc2\xa0words\nthree  \xe2\x80\x83spaced   words\n",
     "unassigned": "\U0001e6e3\nsoft: \U00016ea0\nplain\n".encode(),
 }
