@@ -27,4 +27,5 @@ pub use model::{
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
 pub use parse::parse_text;
+pub(crate) use sightings::quarantined;
 pub use sightings::standing;

@@ -5,9 +5,13 @@
 //! Reads only. Where Python would write (the day's due-count cache, the registry while it resolves a link) or print
 //! a line, the answer is [`Unsupported`] and the caller hands the command to Python.
 
+mod index;
 mod project;
+mod register;
 mod status;
 mod store;
+
+pub use index::{Index, session_index};
 
 use crate::config::{Env, data_dir};
 use crate::files::is_dir;
