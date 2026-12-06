@@ -196,6 +196,14 @@ pub fn resolve_store_for(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedPath;
 
+/// `Path(raw).expanduser()` for the forms `~` and `~/rest`, from `HOME` on this platform.
+///
+/// # Errors
+/// [`UnsupportedPath`] for a `~user` form, or when the home is not in the environment.
+pub fn expand_user(raw: &str, env: &Env) -> Result<PathBuf, UnsupportedPath> {
+    expanduser(cfg!(windows), raw, env)
+}
+
 /// `Path(raw).expanduser()` for the forms `~` and `~/rest`, from `HOME` (`USERPROFILE` on Windows, as `ntpath` reads
 /// it first).
 fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, UnsupportedPath> {

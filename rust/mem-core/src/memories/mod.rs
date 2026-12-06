@@ -8,13 +8,14 @@ mod load;
 mod matching;
 mod model;
 mod parse;
+pub mod search;
 mod sightings;
 
 pub use curation::{Decisions, LABELS, Options, decisions};
-pub use load::{load_memories, to_json};
+pub use load::{load_memories, load_memories_within, to_json};
 pub use matching::{
     Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, pairs, pairs_by,
-    refuted_pairs, terms, token_set, tokenize,
+    refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
 pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,

@@ -42,6 +42,9 @@ MAX_PARENT_FILES = (
 # Shared by all parents, checked between files; a parent that does not fit is dropped with one stderr line. One parent of
 # 2,000 records loads in p50 77 ms, p95 84-124 ms on Linux; a slow Windows runner once dropped parents at 0.25 s (#44).
 PARENT_BUDGET_SECONDS = 0.25
+BUDGET_TEST_VARIABLE = (
+    "MEM_TEST_PARENT_BUDGET_MS"  # milliseconds; honored only with MEM_TEST_CLOCK=1, like MEM_TODAY
+)
 
 
 @dataclass(frozen=True)
@@ -212,6 +215,14 @@ def mark_if_parent(
     return marked_tracked(folder, memories) if folder in find_parents(cwd, env).paths else memories
 
 
+def parent_budget(env: Mapping[str, str]) -> float:
+    """PARENT_BUDGET_SECONDS, or the test-only override a gated environment names."""
+    value = env.get(BUDGET_TEST_VARIABLE, "")
+    if env.get("MEM_TEST_CLOCK") == "1" and value.isascii() and value.isdigit():
+        return int(value) / 1000
+    return PARENT_BUDGET_SECONDS
+
+
 def load_parent_memories(
     cwd: Path, env: Mapping[str, str]
 ) -> tuple[list[ParentMemories], tuple[str, ...]]:
@@ -220,9 +231,10 @@ def load_parent_memories(
     is dropped whole with one line on stderr naming its folder."""
     found = find_parents(cwd, env)
     started = time.monotonic()
+    budget = parent_budget(env)
 
     def out_of_time() -> bool:
-        return time.monotonic() - started > PARENT_BUDGET_SECONDS
+        return time.monotonic() - started > budget
 
     loaded: list[ParentMemories] = []
     for folder, label in zip(found.paths, parent_labels(found.paths), strict=True):
@@ -231,7 +243,7 @@ def load_parent_memories(
         )
         if memories is None:
             print(
-                f"mem: the parent {folder} is not loaded: over {MAX_PARENT_FILES} files or {PARENT_BUDGET_SECONDS * 1000:.0f} ms",
+                f"mem: the parent {folder} is not loaded: over {MAX_PARENT_FILES} files or {budget * 1000:.0f} ms",
                 file=sys.stderr,
             )
             continue

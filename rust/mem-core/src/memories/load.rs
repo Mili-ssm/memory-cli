@@ -3,7 +3,7 @@
 use super::parse::parse_text;
 use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `Path.stem` of a `.md` file name: the name without the suffix, except that `.md` alone is all stem.
 fn stem(name: &str) -> &str {
@@ -23,14 +23,12 @@ fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
     memory
 }
 
-/// The memories of `folder`, in file-stem order; none when it is missing, and for a project scope when the folder
-/// itself is a symlink. A project file that is a symlink is skipped.
-#[must_use]
-pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
-    if !files::is_dir(folder) || (scope == Scope::Project && files::is_link(folder)) {
-        return Vec::new();
-    }
-    let mut found: Vec<_> = files::glob_suffix(folder, ".md")
+fn loadable(folder: &Path, scope: Scope) -> bool {
+    files::is_dir(folder) && !(scope == Scope::Project && files::is_link(folder))
+}
+
+fn paths_in(names: Vec<(String, PathBuf)>, scope: Scope) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<_> = names
         .into_iter()
         .filter(|(_, path)| {
             files::is_file(path) && !(scope == Scope::Project && files::is_link(path))
@@ -38,9 +36,45 @@ pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
         .collect();
     found.sort_by(|(a, _), (b, _)| files::code_points(stem(a)).cmp(files::code_points(stem(b))));
     found
+}
+
+/// The memories of `folder`, in file-stem order; none when it is missing, and for a project scope when the folder
+/// itself is a symlink. A project file that is a symlink is skipped.
+#[must_use]
+pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
+    if !loadable(folder, scope) {
+        return Vec::new();
+    }
+    paths_in(files::glob_suffix(folder, ".md"), scope)
         .iter()
         .map(|(name, path)| read(path, scope, stem(name)))
         .collect()
+}
+
+/// `load_memories_within`: like `load_memories`, but `None` (nothing loaded) when the folder holds more than
+/// `max_files` `*.md` files, counted before any is read, or when `out_of_time` says so between two files.
+#[must_use]
+pub fn load_memories_within(
+    folder: &Path,
+    scope: Scope,
+    max_files: usize,
+    mut out_of_time: impl FnMut() -> bool,
+) -> Option<Vec<Memory>> {
+    if !loadable(folder, scope) {
+        return Some(Vec::new());
+    }
+    let names = files::glob_suffix(folder, ".md");
+    if names.len() > max_files {
+        return None;
+    }
+    let mut found = Vec::new();
+    for (name, path) in paths_in(names, scope) {
+        if out_of_time() {
+            return None;
+        }
+        found.push(read(&path, scope, stem(&name)));
+    }
+    Some(found)
 }
 
 /// The canonical JSON the differential tests compare: an array of the records, field by field.
