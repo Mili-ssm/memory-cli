@@ -10,6 +10,7 @@ pub mod locations;
 mod matching;
 mod model;
 mod parse;
+mod remember;
 pub mod rules;
 pub mod scan;
 pub mod search;
@@ -31,6 +32,10 @@ pub use model::{
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
 pub use parse::parse_text;
+pub use remember::{
+    Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
+    words as claim_words,
+};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
 pub use write::{Changes, UpdateError, log_before, update, writable};

@@ -24,7 +24,7 @@ const OTHER_KEYS: [&str; 3] = ["unconfirmed", "lapsed", "forget_after"];
 const NEEDS_NUMBER: [&str; 2] = ["unconfirmed", "lapsed"];
 
 /// The days of each key; `None` is for ever.
-pub(super) struct Lifetimes {
+pub(in crate::memories) struct Lifetimes {
     days: HashMap<&'static str, Option<i64>>,
 }
 
@@ -41,7 +41,7 @@ impl Lifetimes {
     }
 
     /// `Lifetimes.of(kind)`.
-    pub(super) fn of(&self, key: &str) -> Option<i64> {
+    pub(in crate::memories) fn of(&self, key: &str) -> Option<i64> {
         self.days.get(key).copied().flatten()
     }
 }
@@ -106,7 +106,7 @@ fn parse(text: &str) -> Result<Vec<(&'static str, Option<i64>)>, ()> {
 
 /// The effective lifetimes of a memory of `scope`, or `None` when Python would print a problem about them.
 /// `folder` is the memory folder of the current project (read only for a project memory).
-pub(super) fn load_for(
+pub(in crate::memories) fn load_for(
     env: &Env,
     store: Option<&Path>,
     folder: Option<&Path>,

@@ -89,6 +89,18 @@ pub(crate) fn main_worktree(cwd: &Path, timeout: Option<Duration>) -> Option<Pat
     }
 }
 
+/// `_git_common_dir`: the absolute common directory of the repository of `project`, with no time limit;
+/// `None` on any failure.
+pub(crate) fn common_dir(project: &Path) -> Option<PathBuf> {
+    let out = stdout_of(
+        project,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        None,
+    )?;
+    let line = strip(&out);
+    (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
 /// The git call of `_tracked_names`: the NUL-separated paths git tracks under `.memory/`, within two seconds;
 /// `None` when git is missing, fails or times out.
 pub(crate) fn tracked_listing(project: &Path) -> Option<Vec<u8>> {
