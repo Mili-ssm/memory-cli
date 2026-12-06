@@ -1,0 +1,192 @@
+"""What the differential tests of the native write commands (`mem remember`, `mem confirm`) share: one machine
+(a git project, a store, a data folder) copied per case, run through `mem-py` and through the Rust binary, and
+compared by exit code, output and every file under it (records as their canonical tagged form).
+"""
+
+from __future__ import annotations
+
+import datetime
+import os
+import shutil
+import stat
+import subprocess
+import sysconfig
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from memory_cli.core import frontmatter
+from parity import yaml_canon
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+TODAY = datetime.date(2026, 12, 6)
+NOW = "1796544000"  # 2026-12-06T08:00:00Z
+# what each run leaves: the records' canonical forms differ in bytes (not in types) only where `yaml::dump` documents it
+BYTE_RATE: dict[str, int] = {"bytes": 0, "types": 0}
+IGNORED = {"memory-write.lock"}
+
+
+@dataclass
+class Machine:
+    root: Path
+    env: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def project(self) -> Path:
+        return self.root / "home" / "proj"
+
+    @property
+    def store(self) -> Path:
+        return self.root / "home" / "store"
+
+    @property
+    def data(self) -> Path:
+        return self.root / "home" / "data"
+
+    @property
+    def elsewhere(self) -> Path:
+        return self.root / "home" / "elsewhere"
+
+
+@dataclass
+class Call:
+    args: list[str]
+    env: dict[str, str] = field(default_factory=dict)
+    where: str = "project"
+    stdin: str | None = None
+
+
+Run = tuple[int, str, str]
+
+
+def pinned_env(machine: Machine) -> dict[str, str]:
+    """The environment of the machine: the pins of the home, the store, the data folder and the clock."""
+    return {
+        "HOME": str(machine.root / "home"),
+        "XDG_CONFIG_HOME": str(machine.root / "home" / "config"),
+        "MEM_STORE": str(machine.store),
+        "MEM_DATA": str(machine.data),
+        "MEM_TODAY": TODAY.isoformat(),
+        "MEM_TEST_CLOCK": "1",
+        "MEM_TEST_NOW": NOW,
+        "PYTHONUTF8": "1",
+    }
+
+
+def init_project(machine: Machine) -> None:
+    """The folders of the machine and a git project with one commit."""
+    machine.elsewhere.mkdir(parents=True)
+    machine.project.mkdir(parents=True)
+    # No background auto-maintenance: its transient `maintenance.lock` races the per-case copy of the machine.
+    git = [
+        *("git", "-c", "user.name=t", "-c", "user.email=t@t"),
+        *("-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(machine.project)),
+    ]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(
+        [*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True
+    )
+
+
+def _writable_then_retry(function, path, _error) -> None:
+    """Windows refuses to delete a read-only file, and git writes its objects read-only."""
+    Path(path).chmod(stat.S_IWRITE)
+    function(path)
+
+
+def reset(machine: Machine, work: Path) -> Path:
+    """A fresh copy of the machine at `work`; the same path every time within one test."""
+    if work.exists():
+        shutil.rmtree(work, onexc=_writable_then_retry)
+    shutil.copytree(machine.root, work, symlinks=True)
+    return work
+
+
+def environment(machine: Machine, work: Path, extra: dict[str, str]) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    env |= {k: v.replace(str(machine.root), str(work)) for k, v in machine.env.items()}
+    return env | {k: v.replace(str(machine.root), str(work)) for k, v in extra.items()}
+
+
+def execute(command: list[str], machine: Machine, work: Path, calls: list[Call]) -> list[Run]:
+    results = []
+    for call in calls:
+        done = subprocess.run(
+            [*command, *call.args],
+            input=call.stdin,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=environment(machine, work, call.env),
+            cwd=work / "home" / ("proj" if call.where == "project" else "elsewhere"),
+            check=False,
+            timeout=120,
+        )
+        results.append((
+            done.returncode,
+            done.stdout.replace(str(work), "WORK"),
+            done.stderr.replace(str(work), "WORK"),
+        ))
+    return results
+
+
+def snapshot(work: Path) -> dict[str, Any]:
+    """Every file under the machine: records as their canonical tagged form, the rest as bytes; the git exclude too."""
+    seen: dict[str, Any] = {}
+    for path in sorted(work.rglob("*")):
+        relative = path.relative_to(work)
+        keep = relative.parts[-3:] == (".git", "info", "exclude")
+        if (".git" in relative.parts and not keep) or not path.is_file() or path.name in IGNORED:
+            continue
+        data = path.read_bytes()
+        if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
+            parts = frontmatter.split(data.decode("utf-8"))
+            seen[relative.as_posix()] = (
+                None
+                if parts is None
+                else (
+                    yaml_canon.load(parts.head, "safe"),
+                    parts.body,
+                    parts.bom,
+                    parts.eol,
+                    parts.close,
+                )
+            )
+        else:
+            seen[relative.as_posix()] = data
+    return seen
+
+
+def raw(work: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(work).as_posix(): path.read_bytes()
+        for path in sorted(work.rglob("*.md"))
+        if ".git" not in path.relative_to(work).parts
+    }
+
+
+def compare(
+    native: list[str],
+    machine: Machine,
+    tmp_path: Path,
+    calls: list[Call],
+    setup: Callable[[Path], None] | None = None,
+) -> list[Run]:
+    outcomes = []
+    for command in ([str(LAUNCHER)], native):
+        work = reset(machine, tmp_path / "m")
+        if setup is not None:
+            setup(work)
+        before = raw(work)
+        results = execute(command, machine, work, calls)
+        outcomes.append((results, snapshot(work), raw(work), before))
+    (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
+    assert rs_results == py_results
+    assert rs_files == py_files
+    for name, text in py_raw.items():
+        if text != before.get(name):
+            BYTE_RATE["bytes" if rs_raw[name] == text else "types"] += 1
+    return py_results
