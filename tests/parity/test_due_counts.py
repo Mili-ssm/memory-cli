@@ -502,8 +502,12 @@ def test_a_write_time_outside_the_years_1_to_9999_is_left_to_python(due, seconds
         written = os.stat(victim).st_mtime
     except (OSError, OverflowError):
         pytest.skip("the file system cannot hold the time")
-    with pytest.raises((ValueError, OverflowError)):
+    try:
         datetime.date.fromtimestamp(written)
+    except (ValueError, OverflowError):
+        pass
+    else:  # ext4 clamps times to the years 1901-2446, so the time Python reads is valid there
+        pytest.skip("the file system clamps the time into the valid years")
     dropped = due.python(m)
     assert not dropped["complete"]  # Python leaves the folder out of the count
     assert dropped["due"] != whole["due"]
