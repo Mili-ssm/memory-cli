@@ -5,7 +5,7 @@
 //! as soon as one layer would have a problem, so that the command goes to Python before it has written anything.
 
 use crate::config::Env;
-use crate::memories::lifetimes::layers;
+use crate::memories::lifetimes::{FORGET_AFTER_DAYS, layers};
 use crate::memories::{KINDS, Scope};
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,7 +23,7 @@ impl Lifetimes {
         days.insert("state", Some(30));
         days.insert("unconfirmed", Some(30));
         days.insert("lapsed", Some(60));
-        days.insert("forget_after", Some(60));
+        days.insert("forget_after", Some(FORGET_AFTER_DAYS));
         Self { days }
     }
 

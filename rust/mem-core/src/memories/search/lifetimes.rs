@@ -2,11 +2,10 @@
 //! Search reads no other lifetime. A bad or unreadable settings file is skipped, as there; problems are not printed.
 
 use crate::config::Env;
-use crate::memories::lifetimes::{PROJECT_FILE, layers};
+use crate::memories::lifetimes::{FORGET_AFTER_DAYS, PROJECT_FILE, layers};
 use crate::memories::{Memory, Scope};
 use std::path::Path;
 
-const FORGET_AFTER_DAYS: i64 = 60;
 const PROJECTS_DIR: &str = "projects";
 
 /// `forget_after` in days; `None` is for ever.

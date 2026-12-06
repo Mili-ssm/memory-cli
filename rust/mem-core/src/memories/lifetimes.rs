@@ -18,7 +18,9 @@ const MAX_DAYS: i64 = 36_500;
 const MAX_BYTES: u64 = 4 * 1024;
 pub(in crate::memories) const PROJECT_FILE: &str = "mem-project.yaml";
 const USER_FILE: &str = "settings.yaml";
-pub(in crate::memories) const STORE_MARKER: &str = "mem-store.yaml";
+pub(in crate::memories) use crate::config::STORE_MARKER;
+/// The default `forget_after` (`lifetimes.DEFAULTS`), shared by the strict and the lenient reader.
+pub(in crate::memories) const FORGET_AFTER_DAYS: i64 = 60;
 /// The keys besides the kinds (`lifetimes.KEYS`).
 const OTHER_KEYS: [&str; 3] = ["unconfirmed", "lapsed", "forget_after"];
 const NEEDS_NUMBER: [&str; 2] = ["unconfirmed", "lapsed"];
