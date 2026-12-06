@@ -3,8 +3,10 @@
 //! Reading is lenient: a bad optional value reads as absent, and a file that cannot be read or lacks a required
 //! field becomes a record with `error` set, never a failure of the load. Writing is `write` (`update`, `log_before`).
 
+mod command;
 mod confirm;
 mod curation;
+mod lifetimes;
 mod load;
 pub mod locations;
 mod matching;
@@ -16,7 +18,8 @@ pub mod search;
 mod sightings;
 mod write;
 
-pub use confirm::{Call, Outcome, run as confirm};
+pub use command::Outcome;
+pub use confirm::{Call, run as confirm};
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan,
     decisions, due_counts, due_line,
