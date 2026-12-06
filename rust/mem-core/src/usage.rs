@@ -31,9 +31,8 @@ fn write_string(out: &mut String, text: &str) {
             ' '..='~' => out.push(c),
             _ => {
                 let n = u32::from(c);
-                if (0x10_ff80..=0x10_ffff).contains(&n) {
-                    // the stand-in of an invalid byte: Python's lone surrogate U+DC00 + byte
-                    let _ = write!(out, "\\u{:04x}", 0xdc00 + (n - 0x10_ff00));
+                if let Some(surrogate) = crate::files::surrogate_of(c) {
+                    let _ = write!(out, "\\u{surrogate:04x}");
                 } else if n > 0xffff {
                     let m = n - 0x1_0000;
                     let _ = write!(
@@ -100,12 +99,10 @@ fn dumps(entry: &[(&str, Json)]) -> String {
     out
 }
 
-fn outside(root: &Path, cwd: &Path) -> bool {
-    match (cwd.canonicalize(), root.canonicalize()) {
-        (Ok(here), Ok(root)) => !here.starts_with(root),
-        // Python resolves a missing root too; a missing one is never an ancestor of the working folder.
-        _ => true,
-    }
+/// `_is_outside`: both sides through `Path.resolve()`, which accepts a missing path.
+/// `_is_outside`: an unreadable working folder (`cwd` is `None`) counts as outside, as Python's `OSError` branch.
+fn outside(root: &Path, cwd: Option<&Path>) -> bool {
+    cwd.is_none_or(|cwd| !resolve(cwd).starts_with(resolve(root)))
 }
 
 /// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
@@ -152,8 +149,14 @@ pub(crate) fn resolve(path: &Path) -> std::path::PathBuf {
 }
 
 /// Appends `entry` (after the time `t`, and `outside` when a store is given) to the usage log. `MEM_USAGE_LOG=0`
-/// turns it off; the log is never written inside the store.
-pub fn log_usage(root: Option<&Path>, entry: &[(&str, Json)], env: &Env, now: &str, cwd: &Path) {
+/// turns it off; the log is never written inside the store. `cwd` is `None` when the working folder cannot be read.
+pub fn log_usage(
+    root: Option<&Path>,
+    entry: &[(&str, Json)],
+    env: &Env,
+    now: &str,
+    cwd: Option<&Path>,
+) {
     if env.get("MEM_USAGE_LOG") == Some("0") {
         return;
     }
@@ -165,7 +168,7 @@ fn append(
     entry: &[(&str, Json)],
     env: &Env,
     now: &str,
-    cwd: &Path,
+    cwd: Option<&Path>,
 ) -> std::io::Result<()> {
     let Some(data) = config::data_dir(env) else {
         return Ok(());
@@ -231,9 +234,25 @@ fn rounded_timestamp(seconds: f64) -> Option<jiff::Timestamp> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Json, dumps, utc_stamp};
+    use super::{Json, dumps, outside, utc_stamp};
     use crate::config::Env;
     use std::path::Path;
+
+    #[test]
+    fn a_missing_root_or_folder_still_compares_by_its_resolved_path() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path().join("missing-store");
+        // Python's non-strict `resolve()`: a missing root is still an ancestor of a folder below it.
+        assert!(!outside(&root, Some(&root.join("a/../b"))));
+        assert!(outside(&root, Some(&dir.path().join("elsewhere"))));
+        assert!(outside(&root, Some(&root.join(".."))));
+    }
+
+    #[test]
+    fn an_unreadable_working_folder_counts_as_outside() {
+        // Python's `_is_outside` answers True when `Path.cwd()` raises.
+        assert!(outside(Path::new("/any/store"), None));
+    }
 
     #[test]
     fn verbatim_paths_lose_their_prefix_like_python_resolve() {

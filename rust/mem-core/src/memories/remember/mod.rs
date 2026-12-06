@@ -434,7 +434,7 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
         &entry,
         call.env,
         &usage::utc_stamp(call.env),
-        call.cwd,
+        Some(call.cwd),
     );
     Ok(Outcome::Done {
         stdout: format!(

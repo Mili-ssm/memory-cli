@@ -246,7 +246,7 @@ fn apply(call: &Call, prepared: &Prepared) -> Outcome {
         &entry,
         call.env,
         &usage::utc_stamp(call.env),
-        call.cwd,
+        Some(call.cwd),
     );
     done(lines(memory, &after, call.today), String::new(), 0)
 }
