@@ -3,17 +3,17 @@
 //! any other value it prints its refusal (exit 78), so the call goes to it unchanged.
 
 use mem_core::config::Env;
-use mem_core::py;
 
 const VARIABLE: &str = "MEM_REQUIRE_PROTOCOL";
 /// `PROTOCOLS` of `core/protocol.py`.
 const SERVED: [u32; 2] = [1, 2];
 
-/// The value `int(text)` gives, for the forms this port reads: surrounding whitespace, a `+`, ASCII digits with single
-/// underscores between them, leading zeros. `None` for everything else (a `-`, digits of other scripts, a number too
-/// long for a `u32`): Python reads those, serves none of them, and refuses.
+/// The value `int(text)` gives, for the forms this port reads: surrounding Unicode whitespace (not `str.strip()`'s
+/// `\x1c`-`\x1f`, which `int()` rejects), a `+`, ASCII digits with single underscores between them, leading zeros.
+/// `None` for everything else (a `-`, digits of other scripts such as `'٢'`, which `int()` reads as 2, a number too long
+/// for a `u32`): the call then defers, and Python judges it.
 fn python_int(text: &str) -> Option<u32> {
-    let text = py::strip(text);
+    let text = text.trim_matches(char::is_whitespace);
     let digits = match text.as_bytes().first()? {
         b'+' => &text[1..],
         _ => text, // a `-` falls out below: no negative number is a revision, so Python judges it
@@ -79,6 +79,8 @@ mod tests {
             "0x2",
             "2.0",
             "\u{662}",
+            "\u{1c}2",
+            "2\u{1f}",
             "99999999999999999999",
         ] {
             assert_eq!(python_int(text), None, "{text:?}");
