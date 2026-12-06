@@ -2,7 +2,7 @@
 //! and a live one against a refuted one (`refuted_pairs`), with the comparison budget they share
 //! (`memories/matching.py`).
 
-use super::tokens::{MIN_TERMS, Tokens, containment, terms, token_set};
+use super::tokens::{MIN_TERMS, Tokens, containment, is_stopword, terms, token_set, tokenize};
 use crate::files::code_points;
 use crate::memories::Memory;
 use std::cmp::Ordering;
@@ -74,7 +74,6 @@ fn sort_found(found: &mut [Pair<'_>]) {
 /// Every index pair once, or those with an `among` memory in the order of `among`; `visit` returns false to stop.
 fn each_pair(
     live: &[&Memory],
-    index: &HashMap<&str, usize>,
     among: Option<&[String]>,
     mut visit: impl FnMut(usize, usize) -> bool,
 ) {
@@ -88,6 +87,11 @@ fn each_pair(
         }
         return;
     };
+    let index: HashMap<&str, usize> = live
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.handle.as_str(), i))
+        .collect();
     let mut seen: HashSet<&str> = HashSet::new();
     for handle in among {
         let Some(&i) = index.get(handle.as_str()) else {
@@ -123,31 +127,142 @@ fn needed(size: usize, floor: f64) -> usize {
     count
 }
 
+/// A claim's words as ids into one shared table, sorted and distinct: comparing two claims is a merge, not hashing.
+type Ids = Vec<u32>;
+
+/// The claims of one search as ids: `tokens` (every distinct token) and `terms` (those `containment` counts), per claim.
+struct Claims {
+    /// The token behind each id.
+    words: Vec<String>,
+    tokens: Vec<Ids>,
+    terms: Vec<Ids>,
+}
+
+impl Claims {
+    fn of(live: &[&Memory]) -> Self {
+        let mut ids: HashMap<String, u32> = HashMap::new();
+        let mut words: Vec<String> = Vec::new();
+        let mut counted: Vec<bool> = Vec::new();
+        let mut tokens = Vec::with_capacity(live.len());
+        for memory in live {
+            let mut mine: Ids = tokenize(&memory.claim)
+                .into_iter()
+                .map(|token| {
+                    *ids.entry(token).or_insert_with_key(|token| {
+                        words.push(token.clone());
+                        counted.push(
+                            !token.bytes().all(|b| b.is_ascii_digit()) && !is_stopword(token),
+                        );
+                        u32::try_from(words.len() - 1).expect("fewer than 2^32 distinct tokens")
+                    })
+                })
+                .collect();
+            mine.sort_unstable();
+            mine.dedup();
+            tokens.push(mine);
+        }
+        let terms = tokens
+            .iter()
+            .map(|mine| {
+                mine.iter()
+                    .copied()
+                    .filter(|&id| counted[id as usize])
+                    .collect()
+            })
+            .collect();
+        Self {
+            words,
+            tokens,
+            terms,
+        }
+    }
+
+    /// `containment(terms of i, tokens of j)`.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "counts of words, far below 2^52"
+    )]
+    fn containment(&self, i: usize, j: usize) -> f64 {
+        let (mine, other) = (&self.terms[i], &self.tokens[j]);
+        if mine.len() < MIN_TERMS {
+            return 0.0;
+        }
+        let (mut a, mut b, mut shared) = (0, 0, 0_usize);
+        while a < mine.len() && b < other.len() {
+            match mine[a].cmp(&other[b]) {
+                Ordering::Less => a += 1,
+                Ordering::Greater => b += 1,
+                Ordering::Equal => {
+                    shared += 1;
+                    a += 1;
+                    b += 1;
+                }
+            }
+        }
+        shared as f64 / mine.len() as f64
+    }
+}
+
+/// A set of index pairs `(i, j)`, `i < j`, as bits of the upper triangle.
+struct PairBits {
+    rows: Vec<usize>,
+    bits: Vec<u64>,
+}
+
+impl PairBits {
+    fn new(size: usize) -> Self {
+        let mut rows = Vec::with_capacity(size);
+        let mut total = 0;
+        for i in 0..size {
+            rows.push(total);
+            total += size - i - 1;
+        }
+        Self {
+            rows,
+            bits: vec![0; total.div_ceil(64)],
+        }
+    }
+
+    fn insert(&mut self, i: usize, j: usize) {
+        let at = self.rows[i] + j - i - 1;
+        self.bits[at / 64] |= 1 << (at % 64);
+    }
+
+    fn contains(&self, i: usize, j: usize) -> bool {
+        let at = self.rows[i] + j - i - 1;
+        self.bits[at / 64] >> (at % 64) & 1 == 1
+    }
+}
+
 /// Every pair `(i, j)`, `i < j`, that may reach `floor` (above 0, at most 1) in either direction; a pair left out
 /// cannot. A claim of `n` terms needs `c` of them in the other claim, so one of its `n - c + 1` rarest terms must
 /// be in it (prefix filter).
-fn candidates(tokens: &[Tokens], claim_terms: &[Tokens], floor: f64) -> HashSet<(usize, usize)> {
+fn candidates(claims: &Claims, floor: f64) -> PairBits {
     // No pair scores above 1: a larger floor keeps nothing, and the clamp keeps `needed` within the claim's size.
     let floor = floor.min(1.0);
-    let mut postings: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (j, claim_tokens) in tokens.iter().enumerate() {
-        for token in claim_tokens {
-            postings.entry(token).or_default().push(j);
+    let mut postings: Vec<Vec<usize>> = vec![Vec::new(); claims.words.len()];
+    for (j, claim_tokens) in claims.tokens.iter().enumerate() {
+        for &token in claim_tokens {
+            postings[token as usize].push(j);
         }
     }
-    let mut found = HashSet::new();
-    for (i, mine) in claim_terms.iter().enumerate() {
+    let mut found = PairBits::new(claims.tokens.len());
+    for (i, mine) in claims.terms.iter().enumerate() {
         if mine.len() < MIN_TERMS {
             continue;
         }
-        let rank = |t: &&String| postings.get(t.as_str()).map_or(0, Vec::len);
-        let mut rarest: Vec<&String> = mine.iter().collect();
-        rarest.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+        let mut rarest: Vec<u32> = mine.clone();
+        rarest.sort_unstable_by(|&a, &b| {
+            postings[a as usize]
+                .len()
+                .cmp(&postings[b as usize].len())
+                .then_with(|| claims.words[a as usize].cmp(&claims.words[b as usize]))
+        });
         let take = mine.len() + 1 - needed(mine.len(), floor);
         for term in rarest.into_iter().take(take) {
-            for &j in postings.get(term.as_str()).map_or(&[][..], Vec::as_slice) {
+            for &j in &postings[term as usize] {
                 if j != i {
-                    found.insert((i.min(j), i.max(j)));
+                    found.insert(i.min(j), i.max(j));
                 }
             }
         }
@@ -165,21 +280,15 @@ fn distinct(a: &Memory, b: &Memory) -> bool {
 #[must_use]
 pub fn pairs_by<'a>(memories: &[&'a Memory], today: &str, how: PairSearch<'_>) -> Vec<Pair<'a>> {
     let live = live_by_handle(memories, today);
-    let index: HashMap<&str, usize> = live
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.handle.as_str(), i))
-        .collect();
-    let tokens: Vec<Tokens> = live.iter().map(|m| token_set(&m.claim)).collect();
-    let claim_terms: Vec<Tokens> = tokens.iter().map(terms).collect();
-    let near = (how.floor > 0.0).then(|| candidates(&tokens, &claim_terms, how.floor));
+    let claims = Claims::of(&live);
+    let near = (how.floor > 0.0).then(|| candidates(&claims, how.floor));
     let PairSearch {
         among,
         mut budget,
         floor,
     } = how;
     let mut found = Vec::new();
-    each_pair(&live, &index, among, |i, j| {
+    each_pair(&live, among, |i, j| {
         let (a, b) = (live[i], live[j]);
         if distinct(a, b) {
             return true;
@@ -187,11 +296,10 @@ pub fn pairs_by<'a>(memories: &[&'a Memory], today: &str, how: PairSearch<'_>) -
         if budget.as_mut().is_some_and(|budget| !budget.spend()) {
             return false;
         }
-        if near.as_ref().is_some_and(|near| !near.contains(&(i, j))) {
+        if near.as_ref().is_some_and(|near| !near.contains(i, j)) {
             return true; // cannot reach the floor; the budget was spent above
         }
-        let score =
-            containment(&claim_terms[i], &tokens[j]).max(containment(&claim_terms[j], &tokens[i]));
+        let score = claims.containment(i, j).max(claims.containment(j, i));
         if score >= floor {
             found.push((a, b, score));
         }
@@ -319,13 +427,17 @@ mod tests {
 
     #[test]
     fn a_floor_above_one_needs_no_more_than_the_claim_has() {
-        let tokens = vec![
-            ["alpha", "beta", "gamma"]
-                .map(String::from)
-                .into_iter()
-                .collect(),
-        ];
-        assert!(super::candidates(&tokens, &tokens, 2.0).is_empty());
+        let memory = |claim: &str| {
+            let mut memory = Memory::base(Scope::Project, "a");
+            memory.claim = claim.to_owned();
+            memory
+        };
+        let (one, two) = (memory("alpha beta gamma"), memory("alpha beta gamma"));
+        // a floor above 1 is read as 1, which two copies reach
+        let claims = super::Claims::of(&[&one, &two]);
+        assert!(super::candidates(&claims, 2.0).contains(0, 1));
+        let alone = super::Claims::of(&[&one]);
+        assert_eq!(super::candidates(&alone, 2.0).bits, vec![0; 0]);
     }
 
     #[test]
