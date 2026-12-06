@@ -528,3 +528,24 @@ def test_a_day_whose_date_arithmetic_overflows_is_left_to_python(due, day):
         assert not dropped["complete"]
         assert dropped["due"] == {}
     assert "date arithmetic" in due.unsupported(m, today)
+
+
+@pytest.mark.parametrize("budget", [20_000, 40_000])
+def test_a_budget_that_runs_out_in_the_project_folder_agrees(due, budget):
+    alone = due.agree(due.machine("crowd", which="project", sub="a"), budget=budget)
+    both = due.agree(due.machine("crowd"), budget=budget)
+    assert not alone["complete"]
+    assert not both["complete"]
+    assert both["line"][0].startswith("Curation due: ")
+    assert "+ items" in both["line"][0]
+
+
+@pytest.mark.parametrize("budget", [90_000, 100_000, 120_000])
+def test_a_budget_that_runs_out_in_the_global_folder_agrees(due, budget):
+    alone = due.agree(due.machine("crowd", which="project", sub="a"), budget=budget)
+    both = due.agree(due.machine("crowd"), budget=budget)
+    full = due.agree(due.machine("crowd", sub="f"))
+    assert alone["complete"]
+    assert not both["complete"]
+    assert "+ items" in both["line"][0]
+    assert sum(alone["due"].values()) < sum(both["due"].values()) < sum(full["due"].values())
