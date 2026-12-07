@@ -285,14 +285,20 @@ mod edge_parser {
 
     #[test]
     fn super_inside_a_module_stays_in_the_module() {
-        assert!(edges("memories/scan.rs", "use super::session::X;").is_empty());
+        assert_eq!(
+            edges("memories/scan.rs", "use super::session::X;"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn two_supers_from_depth_two_reach_the_root() {
         let source = "use super::super::session::X;";
         assert_eq!(edges("memories/locations.rs", source), ["session"]);
-        assert!(edges("memories/locations/register.rs", source).is_empty());
+        assert_eq!(
+            edges("memories/locations/register.rs", source),
+            Vec::<String>::new()
+        );
         assert_eq!(
             edges(
                 "memories/locations/register.rs",
@@ -328,12 +334,15 @@ mod edge_parser {
 
     #[test]
     fn a_super_head_that_is_no_module_is_an_item_of_an_inline_module() {
-        assert!(edges("py.rs", "use super::float;").is_empty());
+        assert_eq!(edges("py.rs", "use super::float;"), Vec::<String>::new());
         assert_eq!(edges("py.rs", "use crate::float;"), ["float"]);
     }
 
     #[test]
     fn a_longer_identifier_ending_in_crate_is_no_path() {
-        assert!(edges("py.rs", "let x = mycrate::a::b;").is_empty());
+        assert_eq!(
+            edges("py.rs", "let x = mycrate::a::b;"),
+            Vec::<String>::new()
+        );
     }
 }
