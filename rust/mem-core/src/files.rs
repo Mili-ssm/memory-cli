@@ -220,6 +220,60 @@ fn without_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
+/// `os.path.realpath(path, strict=True)`: the absolute path with every symlink followed. On Unix each component
+/// keeps the spelling given unless it is a link, as Python's walk does; `canonicalize` would return the spelling
+/// on disk, which differs on a case-insensitive volume (macOS). On Windows Python asks the system for the final
+/// path, as `canonicalize` does.
+///
+/// # Errors
+/// A component that does not exist or cannot be read, or more than 40 links.
+pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(not(unix))]
+    {
+        path.canonicalize().map(without_verbatim)
+    }
+    #[cfg(unix)]
+    {
+        use std::path::Component;
+        const PARENT: &str = "..";
+        // Components still to walk, the next one last.
+        fn push(pending: &mut Vec<std::ffi::OsString>, path: &Path) {
+            for part in path.components().rev() {
+                match part {
+                    Component::Normal(name) => pending.push(name.to_owned()),
+                    Component::ParentDir => pending.push(PARENT.into()),
+                    _ => {}
+                }
+            }
+        }
+        let mut pending = Vec::new();
+        push(&mut pending, &std::path::absolute(path)?);
+        let mut done = PathBuf::from("/");
+        let mut links = 0;
+        while let Some(part) = pending.pop() {
+            if part == PARENT {
+                done.pop();
+                continue;
+            }
+            let next = done.join(&part);
+            if !fs::symlink_metadata(&next)?.file_type().is_symlink() {
+                done = next;
+                continue;
+            }
+            links += 1;
+            if links > 40 {
+                return Err(std::io::Error::other("too many levels of symbolic links"));
+            }
+            let target = fs::read_link(&next)?;
+            if target.is_absolute() {
+                done = PathBuf::from("/");
+            }
+            push(&mut pending, &target);
+        }
+        Ok(done)
+    }
+}
+
 /// `Path.resolve()` of a path that may not exist: made absolute, the deepest existing ancestor resolved, the rest
 /// appended with its `.` and `..` folded away (as `os.path.realpath` does for a tail that is not there).
 pub(crate) fn resolve(path: &Path) -> PathBuf {
@@ -228,7 +282,7 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
     let parts: Vec<Component> = absolute.components().collect();
     for existing in (1..=parts.len()).rev() {
         let prefix: PathBuf = parts[..existing].iter().collect();
-        let Ok(done) = prefix.canonicalize() else {
+        let Ok(done) = real_path(&prefix) else {
             continue;
         };
         let mut done = without_verbatim(done);
@@ -252,6 +306,25 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
 mod tests {
     use super::{resolve, without_verbatim};
     use std::path::{Path, PathBuf};
+
+    /// Python's walk: links followed (relative, absolute, `..` after a link climbs from its target), other names
+    /// kept as given, a loop refused.
+    #[cfg(unix)]
+    #[test]
+    fn real_path_follows_links_as_python_does() {
+        use super::real_path;
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = real_path(tmp.path()).unwrap();
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        symlink("a/b", base.join("rel")).unwrap();
+        symlink(base.join("a"), base.join("abs")).unwrap();
+        symlink("loop", base.join("loop")).unwrap();
+        assert_eq!(real_path(&base.join("rel/../b")).unwrap(), base.join("a/b"));
+        assert_eq!(real_path(&base.join("abs/b")).unwrap(), base.join("a/b"));
+        assert!(real_path(&base.join("a/missing")).is_err());
+        assert!(real_path(&base.join("loop")).is_err());
+    }
 
     #[cfg(unix)]
     #[test]

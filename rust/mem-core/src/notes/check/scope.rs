@@ -1,6 +1,7 @@
 //! The `PATH` arguments of `mem check`: the notes or folders whose problems are printed (`read._scopes`,
 //! `read._in_scopes`).
 
+use crate::files;
 use crate::notes::Stop;
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use std::path::Path;
 /// [`Stop::Message`] with Python's text for the first argument that is not; [`Stop::Unsupported`] for a path
 /// whose resolution this port does not reproduce (not UTF-8, a NUL).
 pub(super) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop> {
-    let hub = root.canonicalize().map_err(|_| Stop::Unsupported)?;
+    let hub = files::real_path(root).map_err(|_| Stop::Unsupported)?;
     let mut found = Vec::new();
     for arg in paths {
         if arg.contains('\0') {
@@ -22,8 +23,7 @@ pub(super) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop
         } else {
             root.join(asked)
         };
-        let inside = joined
-            .canonicalize()
+        let inside = files::real_path(&joined)
             .ok()
             .and_then(|path| path.strip_prefix(&hub).ok().map(Path::to_owned));
         let Some(inside) = inside else {

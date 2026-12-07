@@ -42,7 +42,7 @@ fn posix(path: &Path) -> String {
 /// root-relative path. An exact handle or path wins over prefixes. No note is parsed.
 #[must_use]
 pub fn resolve_note(root: &Path, arg: &str, prefix: bool) -> Resolved {
-    let Ok(root) = root.canonicalize() else {
+    let Ok(root) = files::real_path(root) else {
         return Resolved::None;
     };
     let asked = Path::new(arg);
@@ -52,7 +52,7 @@ pub fn resolve_note(root: &Path, arg: &str, prefix: bool) -> Resolved {
         root.join(asked)
     };
     // `Path.resolve()` of a file that exists; one that does not cannot satisfy `is_file` below.
-    if let Ok(path) = joined.canonicalize()
+    if let Ok(path) = files::real_path(&joined)
         && path.extension().is_some_and(|e| e == "md")
         && files::is_file(&path)
         && let Ok(rel) = path.strip_prefix(&root)
