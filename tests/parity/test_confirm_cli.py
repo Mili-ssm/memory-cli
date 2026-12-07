@@ -338,6 +338,35 @@ def test_a_global_memory_is_confirmed_as_python_does(handle, where, lone, machin
     assert code == 0
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        [command, handle]
+        for command in ("confirm", "observe")
+        for handle in ("g-lesson", "g-finding", "g-quarantined")
+    ],
+)
+@pytest.mark.parametrize("where", ["project", "elsewhere"])
+def test_a_handle_found_only_in_global_is_confirmed_without_the_flag(
+    words, where, lone, machine, tmp_path
+):
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(words, where=where)])
+    assert code == 0
+
+
+@pytest.mark.parametrize("handle", ["g-quarantined", "g-lesson"])
+def test_the_owner_confirms_a_global_handle_without_the_flag(handle, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["confirm", handle, "--by-owner"])
+
+
+@pytest.mark.parametrize("handle", ["live-lesson", "both-scopes"])
+def test_a_handle_in_both_scopes_means_the_project_one_without_the_flag(
+    handle, lone, machine, tmp_path
+):
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(["confirm", handle])])
+    assert code == 0
+
+
 def test_a_root_that_is_not_a_folder_changes_nothing_for_a_memory(lone, machine, tmp_path):
     [(code, _, _)] = compare(
         lone, machine, tmp_path, [Call(["--root", "NOWHERE", "confirm", "live-lesson"])]
@@ -898,8 +927,6 @@ DEFERRED = {
     "unknown-handle": (["confirm", "no-such-memory"], {}),
     "by-owner-unknown-handle": (["confirm", "no-such-memory", "--by-owner"], {}),
     "empty-handle": (["confirm", ""], {}),
-    "global-only-without-flag": (["confirm", "g-lesson"], {}),
-    "by-owner-global-only-without-flag": (["confirm", "g-quarantined", "--by-owner"], {}),
     "global-missing": (["confirm", "--global", "no-such-memory"], {}),
     "broken-record": (["confirm", "broken"], {}),
     "no-frontmatter-record": (["confirm", "no-frontmatter"], {}),
@@ -958,7 +985,7 @@ def test_the_bad_settings_of_a_layer_go_to_python_which_words_the_problem(
 
 
 def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    calls = [Call(["confirm", "live-lesson"], where="elsewhere")]
+    calls = [Call(["confirm", "decision"], where="elsewhere")]
     compare(beside, machine, tmp_path / "beside", calls)
     work = reset(machine, tmp_path / "lone")
     [(_, _, err)] = execute(lone, machine, work, calls)

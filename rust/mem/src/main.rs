@@ -1,4 +1,4 @@
-//! The `mem` command. `mem confirm` / `mem observe` of a memory handle, `mem remember` in the project scope, `mem show` of notes, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-index status` are native; every other argv runs the Python engine of the same installation.
+//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` of a memory handle, `mem remember` in the project scope, `mem show` of notes, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-index status` are native; every other argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
 //!
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
@@ -12,7 +12,7 @@
 
 use hooks::{hook, session_index};
 use mem_core::config::Env;
-use memory::{confirm, remember};
+use memory::{confirm, mark, remember};
 use read::{find, index, search, show};
 use std::ffi::OsString;
 
@@ -26,10 +26,11 @@ mod read;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 8] = [
+const COMMANDS: [Command; 9] = [
     hook::run,
     confirm::run,
     remember::run,
+    mark::run,
     show::run,
     find::run,
     index::run,

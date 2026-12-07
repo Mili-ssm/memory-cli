@@ -3,7 +3,9 @@
 //! same in Python for both commands; what differs (which paths are checked, which entry is logged) stays in the
 //! command.
 
+pub(super) mod act;
 pub(super) mod lifetimes;
+pub(super) mod scope;
 pub(super) mod screen;
 
 use super::lifetimes::STORE_MARKER;

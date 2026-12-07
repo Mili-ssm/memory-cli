@@ -1,0 +1,220 @@
+//! The newest entry of a record's curation log that no restore has used yet (`memories/journal.py::last_log_entry`
+//! with `_parsed_log`, `entry_keys`, `undone_refs`, `is_undone`).
+//!
+//! The text is read by the caller; a line only Python's `json` reads, or an entry whose fields print differently
+//! from `str()` of a Python value this port does not model, is an `Err` with the reason: the call goes to Python.
+
+use crate::py::json;
+use crate::py::strip;
+use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+/// A log entry as `last_log_entry` returns it, the fields the command uses.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Found {
+    /// The text of the file before the logged action.
+    pub(super) before: String,
+    /// The hash of its line: what the undo marker names.
+    pub(super) key: String,
+    /// `str(entry.get("action"))`.
+    pub(super) action: String,
+    /// `str(entry.get("t"))[:10]`.
+    pub(super) day: String,
+    /// The unreadable lines of the log.
+    pub(super) skipped: usize,
+}
+
+/// `entry_keys`: a short hash of each line, with `#n` added to the n-th repeat of an identical one.
+fn entry_keys(lines: &[&str]) -> Vec<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    lines
+        .iter()
+        .map(|line| {
+            let digest = Sha256::digest(line.as_bytes());
+            let mut hex = String::with_capacity(16);
+            for byte in &digest[..8] {
+                let _ = write!(hex, "{byte:02x}");
+            }
+            let count = seen.entry(hex.clone()).or_insert(0);
+            let at = *count;
+            *count += 1;
+            if at == 0 { hex } else { format!("{hex}#{at}") }
+        })
+        .collect()
+}
+
+/// What `str(value)` prints for a field Python reads as text or `None`; `Err` for any other JSON value.
+fn shown(value: Option<&Value>) -> Result<&str, &'static str> {
+    match value {
+        None | Some(Value::Null) => Ok("None"),
+        Some(Value::String(text)) => Ok(text),
+        Some(_) => Err("a log entry whose action or time is not text"),
+    }
+}
+
+/// The restore markers' references: entry keys and line numbers.
+#[derive(Default)]
+struct Undone {
+    keys: HashSet<String>,
+    numbers: HashSet<u64>,
+}
+
+impl Undone {
+    /// `undone_refs`, for one entry. A reference that is `true`/`false` equals a line number in Python, and `-0`
+    /// reads as `0` there: both go to Python.
+    fn add(&mut self, entry: &Map<String, Value>) -> Result<(), &'static str> {
+        if entry.get("action") != Some(&Value::String("restore".to_owned())) {
+            return Ok(());
+        }
+        match entry.get("undone") {
+            Some(Value::String(key)) => {
+                self.keys.insert(key.clone());
+            }
+            Some(Value::Number(n)) if n.is_u64() => {
+                self.numbers.insert(n.as_u64().unwrap_or(0));
+            }
+            Some(Value::Number(n)) if n.is_f64() && n.as_f64() == Some(0.0) => {
+                return Err(
+                    "an undo marker that names a zero in a form this port does not tell apart",
+                );
+            }
+            Some(Value::Bool(_)) => return Err("an undo marker that names a truth value"),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn has(&self, number: usize, key: &str) -> bool {
+        self.keys.contains(key) || self.numbers.contains(&(number as u64))
+    }
+}
+
+/// `last_log_entry` over the text of the log, for the memory with this handle.
+///
+/// # Errors
+/// The reason the call goes to Python.
+pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'static str> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut skipped = 0;
+    let mut parsed: Vec<Option<Map<String, Value>>> = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let mut entry = None;
+        if !strip(line).is_empty() {
+            match json::parse(line) {
+                Err(_) => return Err("a log line only Python's json reads"),
+                Ok(None) => skipped += 1,
+                Ok(Some(Value::Object(map))) => {
+                    if map.get("handle") == Some(&Value::String(handle.to_owned())) {
+                        entry = Some(map);
+                    }
+                }
+                Ok(Some(_)) => {}
+            }
+        }
+        parsed.push(entry);
+    }
+    let mut undone = Undone::default();
+    for entry in parsed.iter().flatten() {
+        undone.add(entry)?;
+    }
+    let keys = entry_keys(&lines);
+    for (number, entry) in parsed.iter().enumerate().rev() {
+        let Some(entry) = entry else { continue };
+        let Some(Value::String(before)) = entry.get("before") else {
+            continue;
+        };
+        if undone.has(number, &keys[number]) {
+            continue;
+        }
+        let action = shown(entry.get("action"))?.to_owned();
+        let day: String = shown(entry.get("t"))?.chars().take(10).collect();
+        return Ok(Some(Found {
+            before: before.clone(),
+            key: keys[number].clone(),
+            action,
+            day,
+            skipped,
+        }));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_entry;
+
+    fn line(action: &str, before: &str) -> String {
+        format!(
+            "{{\"t\": \"2026-12-06T08:00:00Z\", \"action\": \"{action}\", \"handle\": \"a\", \"before\": \"{before}\"}}"
+        )
+    }
+
+    #[test]
+    fn the_newest_entry_of_the_handle_wins_and_unreadable_lines_are_counted() {
+        let text = format!(
+            "{}\nnot json\n{}\n{{\"handle\": \"b\", \"before\": \"x\"}}\n",
+            line("confirm", "one"),
+            line("refute", "two")
+        );
+        let found = last_entry(&text, "a").unwrap().unwrap();
+        assert_eq!(
+            (
+                found.before.as_str(),
+                found.action.as_str(),
+                found.day.as_str(),
+                found.skipped
+            ),
+            ("two", "refute", "2026-12-06", 1)
+        );
+    }
+
+    #[test]
+    fn an_entry_a_marker_named_by_key_or_by_line_number_is_skipped() {
+        let first = line("confirm", "one");
+        let second = line("refute", "two");
+        let by_key = last_entry(&format!("{first}\n{second}\n"), "a")
+            .unwrap()
+            .unwrap();
+        let marker = format!(
+            "{{\"action\": \"restore\", \"handle\": \"a\", \"undone\": \"{}\"}}",
+            by_key.key
+        );
+        let after_key = last_entry(&format!("{first}\n{second}\n{marker}\n"), "a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_key.before, "one");
+        let by_line = "{\"action\": \"restore\", \"handle\": \"a\", \"undone\": 1}";
+        let after_line = last_entry(&format!("{first}\n{second}\n{by_line}\n"), "a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_line.before, "one");
+    }
+
+    #[test]
+    fn a_repeated_line_gets_its_own_key() {
+        let same = line("confirm", "one");
+        let found = last_entry(&format!("{same}\n{same}\n"), "a")
+            .unwrap()
+            .unwrap();
+        assert!(found.key.ends_with("#1"));
+    }
+
+    #[test]
+    fn what_python_reads_differently_goes_to_python() {
+        let marker = |undone: &str| {
+            format!(
+                "{}\n{{\"action\": \"restore\", \"handle\": \"a\", \"undone\": {undone}}}\n",
+                line("confirm", "one")
+            )
+        };
+        assert!(last_entry(&marker("true"), "a").is_err());
+        assert!(last_entry(&marker("-0"), "a").is_err());
+        assert!(last_entry(&marker("1.5"), "a").is_ok());
+        assert!(last_entry("{\"handle\": \"a\", \"before\": NaN}\n", "a").is_err());
+        let odd = "{\"t\": 5, \"action\": \"x\", \"handle\": \"a\", \"before\": \"b\"}\n";
+        assert!(last_entry(odd, "a").is_err());
+        assert_eq!(last_entry("\n \n", "a"), Ok(None));
+    }
+}

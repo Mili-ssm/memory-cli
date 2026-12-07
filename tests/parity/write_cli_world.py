@@ -1,4 +1,4 @@
-"""What the differential tests of the native write commands (`mem remember`, `mem confirm`) share: one machine
+"""What the differential tests of the native write commands (`mem remember`, `mem confirm`, `mem refute`, `mem forget`, `mem restore`) share: one machine
 (a git project, a store, a data folder) copied per case, run through `mem-py` and through the Rust binary, and
 compared by exit code, output and every file under it (records as their canonical tagged form).
 """
@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sysconfig
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,9 +26,16 @@ if TYPE_CHECKING:
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 TODAY = datetime.date(2026, 12, 6)
 NOW = "1796544000"  # 2026-12-06T08:00:00Z
+PINNED_STAMP = "2026-12-06T08:00:00Z"
 # what each run leaves: the records' canonical forms differ in bytes (not in types) only where `yaml::dump` documents it
 BYTE_RATE: dict[str, int] = {"bytes": 0, "types": 0}
 IGNORED = {"memory-write.lock"}
+# Python stamps the undo marker of `restore` with the real clock, which `MEM_TEST_CLOCK` does not pin
+RESTORE_STAMP = re.compile(rb'("t": ")[^"]*(", "action": "restore")')
+# What a restore writes, in the key order of Python's `journal.undo_marker_line`
+RESTORE_MARKER = re.compile(
+    r'\{"t": "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "action": "restore", "handle": "[^"]*", "undone": "[^"]*"\}'
+)
 
 
 @dataclass
@@ -58,6 +67,11 @@ class Call:
     where: str = "project"
     stdin: str | None = None
 
+
+WHERE = {
+    "project": "proj",
+    "elsewhere": "elsewhere",
+}  # any other `where` is a folder under the home
 
 Run = tuple[int, str, str]
 
@@ -121,7 +135,7 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
             text=True,
             encoding="utf-8",
             env=environment(machine, work, call.env),
-            cwd=work / "home" / ("proj" if call.where == "project" else "elsewhere"),
+            cwd=work / "home" / WHERE.get(call.where, call.where),
             check=False,
             timeout=120,
         )
@@ -142,6 +156,8 @@ def snapshot(work: Path) -> dict[str, Any]:
         if (".git" in relative.parts and not keep) or not path.is_file() or path.name in IGNORED:
             continue
         data = path.read_bytes()
+        if path.name == ".curation-log":
+            data = RESTORE_STAMP.sub(rb"\1MASKED\2", data)
         if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
             parts = frontmatter.split(data.decode("utf-8"))
             seen[relative.as_posix()] = (
@@ -168,6 +184,23 @@ def raw(work: Path) -> dict[str, bytes]:
     }
 
 
+def restore_markers(work: Path) -> list[str]:
+    """The restore markers in every `.curation-log` under the machine."""
+    return [
+        line
+        for path in sorted(work.rglob(".curation-log"))
+        for line in path.read_text("utf-8", errors="replace").splitlines()
+        if '"action": "restore"' in line
+    ]
+
+
+def assert_real_stamps(before: list[str], after: list[str]) -> None:
+    """Each marker a call wrote has the format of Python's `t`, and the real time: `MEM_TEST_CLOCK` pins none."""
+    for line in (Counter(after) - Counter(before)).elements():
+        assert RESTORE_MARKER.fullmatch(line), line
+        assert f'"t": "{PINNED_STAMP}"' not in line, line
+
+
 def compare(
     native: list[str],
     machine: Machine,
@@ -181,7 +214,9 @@ def compare(
         if setup is not None:
             setup(work)
         before = raw(work)
+        markers = restore_markers(work)
         results = execute(command, machine, work, calls)
+        assert_real_stamps(markers, restore_markers(work))
         outcomes.append((results, snapshot(work), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
     assert rs_results == py_results
