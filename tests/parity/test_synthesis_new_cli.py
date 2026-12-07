@@ -102,6 +102,9 @@ def test_a_synthesis_is_written_with_its_summary_slot_and_a_usage_line(lone, mac
     [
         {"title": "Colons: quotes ' and \" in a title #1"},
         {"title": "Título con ñ ✓ y 日本語"},
+        {"title": "\U0001f600 end"},
+        {"title": "\U0001f600\ufeffx"},
+        {"title": "\U0010ffffx"},
         {"title": "yes"},
         {"title": "2026-12-06"},
         {"title": "  padded title  "},

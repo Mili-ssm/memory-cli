@@ -3,8 +3,8 @@
 //! Python writes the first line of `yaml.safe_dump(value, allow_unicode=True, default_flow_style=True,
 //! width=inf)` and drops the rest, so a value that dumps to several lines loses its continuation lines. That
 //! defect is neither copied nor fixed here: such a value is [`SetFieldError::MultiLine`] and the caller hands the
-//! call to Python. A text with a line break inside it counts as one even where this emitter would write it on a
-//! single line, because Python then cuts it.
+//! call to Python. A text with any line break inside it (U+2028 included) counts as one even where a dump may stay
+//! on one line: deferring is always safe, guessing which breaks PyYAML folds is not.
 
 use super::{Parts, join, lines_of, split};
 use crate::py::is_space;
