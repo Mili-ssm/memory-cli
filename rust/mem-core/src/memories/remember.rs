@@ -25,6 +25,7 @@ use super::command::{
     Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, plus_days,
     refresh_registry, run_locked, strict_date,
 };
+use super::model::short_is_backed;
 use super::{
     MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, Scope, WEIGHTS, load_memories, locations,
     valid_short, valid_topic,
@@ -38,7 +39,7 @@ use crate::memories::search::Folders;
 use crate::py::{line_count, squash, strip, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
-use fields::{short_is_backed, stored_sources};
+use fields::stored_sources;
 use screen::{Texts, screen};
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Write as _};
