@@ -54,4 +54,4 @@ pub(crate) use sightings::quarantined;
 pub use sightings::standing;
 pub use triage::{Verb as TriageVerb, triage};
 pub use unsupported::Unsupported;
-pub use write::{Changes, UpdateError, log_before, update, writable};
+pub use write::{Changes, UpdateError, log_before, log_text_before, update, writable};

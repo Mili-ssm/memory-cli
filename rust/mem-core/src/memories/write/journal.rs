@@ -66,6 +66,22 @@ fn marker(now: &str, handle: &str, key: &str) -> String {
     ])
 }
 
+/// `log_before` for the file at `path` (a record that is not a memory, such as a synthesis): append `before`, the
+/// file's whole current text, to the `.curation-log` beside it, under `handle`. `now` is the stamp `usage::utc_stamp`
+/// gives.
+///
+/// # Errors
+/// The error of appending to the log, which the caller words with `files::io_error` on the log's path.
+pub fn log_text_before(
+    path: &Path,
+    (handle, action): (&str, &str),
+    before: &str,
+    now: &str,
+) -> std::io::Result<()> {
+    let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
+    safe_io::append_text(&log, &line(now, action, handle, before))
+}
+
 /// `log_before`: append the file's whole current text to the `.curation-log` beside it, before an action changes
 /// the file. `now` is the stamp `usage::utc_stamp` gives.
 ///
@@ -79,8 +95,7 @@ pub fn log_before(memory: &Memory, action: &str, now: &str) -> Result<(), PyErro
     let bytes = std::fs::read(path).map_err(|e| io_error(path, &e))?;
     let before = decode_utf8(bytes)?;
     let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-    safe_io::append_text(&log, &line(now, action, &memory.handle, &before))
-        .map_err(|e| io_error(&log, &e))
+    log_text_before(path, (&memory.handle, action), &before, now).map_err(|e| io_error(&log, &e))
 }
 
 /// `journal.restore`: put back the text a log entry holds, byte for byte, through a temporary file, then log that
