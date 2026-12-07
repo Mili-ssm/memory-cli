@@ -27,7 +27,7 @@ fn load_for(env: &Env, store: Option<&Path>, folder: Option<&Path>, scope: Scope
 /// `memory_lifetimes(args, m).of("forget_after")`: the user and store settings for a global memory; for a project
 /// memory those of its own folder, and the built-in table when the folder is not a project folder.
 pub(super) fn forget_after_of(env: &Env, store: Option<&Path>, memory: &Memory) -> ForgetAfter {
-    if memory.scope == Scope::Global.name() {
+    if memory.scope == Scope::Global {
         return load_for(env, store, None, Scope::Global);
     }
     let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {

@@ -2,7 +2,7 @@
 //! `_version`), and the standing its sources give it (`sighting`, `edge`, `sessions`, `projects`, `standing`).
 
 use super::model::valid_short;
-use super::{MANUAL, Memory};
+use super::{MANUAL, Memory, Scope};
 use crate::py::dates::iso_date;
 use crate::py::is_space;
 use crate::yaml::Value;
@@ -269,7 +269,7 @@ pub fn standing(memory: &Memory) -> Option<&'static str> {
         return Some("established");
     }
     let weight = memory.weight.unwrap_or("medium");
-    let enough = if memory.scope == "global" {
+    let enough = if memory.scope == Scope::Global {
         projects(memory).len() >= GLOBAL_MIN_PROJECTS
             && (weight != "strong" || sessions(memory).len() >= sightings_needed("strong"))
     } else {
@@ -300,7 +300,7 @@ pub(super) fn standing_changes(
         };
         changes.push(("valid_until".to_owned(), end));
     }
-    if after.scope == "global" && established {
+    if after.scope == Scope::Global && established {
         if before.released.is_none() {
             changes.push(("released".to_owned(), date(today)));
             if after.owner_confirmed.is_none() && after.weight.unwrap_or("medium") == "strong" {
@@ -317,7 +317,7 @@ pub(super) fn standing_changes(
 /// `quarantined`: a global record not yet established.
 #[must_use]
 pub(crate) fn quarantined(memory: &Memory) -> bool {
-    memory.scope == "global" && standing(memory) == Some("unconfirmed")
+    memory.scope == Scope::Global && standing(memory) == Some("unconfirmed")
 }
 
 /// The tally of one version: the cases it was current for.

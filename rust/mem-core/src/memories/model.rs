@@ -30,7 +30,8 @@ pub const PROJECT_DIR: &str = ".memory";
 pub const GLOBAL_DIR: &str = "memories";
 
 /// Where a memory lives: it decides whether a symlink is followed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Scope {
     Project,
     Global,
@@ -50,7 +51,7 @@ impl Scope {
 /// record whose `error` is set holds the defaults below, whatever its file said.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Memory {
-    pub scope: &'static str,
+    pub scope: Scope,
     pub handle: String,
     pub kind: &'static str,
     pub claim: String,
@@ -117,7 +118,7 @@ impl Memory {
     #[must_use]
     pub fn base(scope: Scope, handle: &str) -> Self {
         Self {
-            scope: scope.name(),
+            scope,
             handle: handle.to_owned(),
             kind: "lesson",
             claim: String::new(),

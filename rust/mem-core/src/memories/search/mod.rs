@@ -80,7 +80,7 @@ pub struct Loaded {
 }
 
 fn quarantined(memory: &Memory) -> bool {
-    memory.scope == Scope::Global.name() && standing(memory) == Some("unconfirmed")
+    memory.scope == Scope::Global && standing(memory) == Some("unconfirmed")
 }
 
 /// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.

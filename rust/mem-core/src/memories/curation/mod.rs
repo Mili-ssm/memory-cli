@@ -12,7 +12,7 @@ pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_l
 
 use super::Unsupported;
 use super::matching::{self, Budget};
-use super::{Memory, sightings};
+use super::{Memory, Scope, sightings};
 use crate::py::dates::epoch_days;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -227,7 +227,11 @@ fn moved<'a>(live: &[&'a Memory], unconfirmed: &HashSet<&str>) -> Vec<&'a Memory
 fn split_pairs(found: Vec<matching::Pair<'_>>) -> (Vec<Couple<'_>>, Vec<Couple<'_>>) {
     let (mut same, mut state) = (Vec::new(), Vec::new());
     for (a, b, _) in found {
-        if a.kind == "state" && b.kind == "state" && a.scope == "project" && b.scope == "project" {
+        if a.kind == "state"
+            && b.kind == "state"
+            && a.scope == Scope::Project
+            && b.scope == Scope::Project
+        {
             let rank = |m: &Memory| {
                 (
                     date_or(m.created.as_ref(), DATE_MIN).to_owned(),
@@ -309,7 +313,7 @@ pub fn decisions<'a>(
         seen: live
             .iter()
             .copied()
-            .filter(|m| m.scope == "project" && observed_often(m) && unpromoted(m))
+            .filter(|m| m.scope == Scope::Project && observed_often(m) && unpromoted(m))
             .collect(),
         stale: stale(&live, today, &unconfirmed),
         nofill: nofill(&kept, fill, today)?,
