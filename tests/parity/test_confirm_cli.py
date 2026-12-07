@@ -592,7 +592,7 @@ UNTIL_HANDLES = [
         for h in UNTIL_HANDLES
         for c, u in (("confirm", "2027-03-01"), ("observe", "2020-01-01"))
     ],
-    ids=lambda case: "-".join(case),
+    ids="-".join,
 )
 def test_until_sets_a_date_chosen_by_hand(case, lone, machine, tmp_path):
     command, handle, until = case
