@@ -6,6 +6,7 @@ mod discover;
 mod due;
 mod find;
 mod index;
+mod meta;
 mod resolve;
 mod search;
 mod show;

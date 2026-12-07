@@ -2,6 +2,7 @@
 //! `_sections`, `_outline_ranges`, `_key_facts`).
 
 use super::discover::{read_text, split};
+use super::meta::{get, in_fence};
 use crate::py;
 use crate::yaml::Value;
 use crate::yaml::python;
@@ -23,42 +24,6 @@ fn casefold(text: &str) -> String {
 
 fn words(text: &str) -> usize {
     text.split(py::is_space).filter(|w| !w.is_empty()).count()
-}
-
-/// Per line: whether it is a fence line or inside a fenced code block (`links._in_fence`).
-pub(super) fn in_fence(lines: &[&str]) -> Vec<bool> {
-    /// The run of backticks or tildes of an opening fence (up to three leading spaces), else `None`.
-    fn fence(line: &str) -> Option<&str> {
-        let rest = line.trim_start_matches(' ');
-        if line.len() - rest.len() > 3 {
-            return None;
-        }
-        let first = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
-        let run = rest.len() - rest.trim_start_matches(first).len();
-        (run >= 3).then(|| &rest[..run])
-    }
-    let mut flags = Vec::with_capacity(lines.len());
-    let mut open: Option<&str> = None;
-    for line in lines {
-        let found = fence(line);
-        match open {
-            None => {
-                open = found;
-                flags.push(open.is_some());
-            }
-            Some(current) => {
-                if let Some(run) = found
-                    && run.starts_with(&current[..1])
-                    && run.len() >= current.len()
-                    && py::strip(line) == run
-                {
-                    open = None;
-                }
-                flags.push(true);
-            }
-        }
-    }
-    flags
 }
 
 /// `(0-based index, level)` of each Markdown heading outside fenced code: `#` to `####`, then blank, then a
@@ -176,16 +141,6 @@ fn outline_ranges(lines: &[&str], body_line: usize) -> Vec<String> {
             )
         })
         .collect()
-}
-
-pub(super) fn get<'a>(meta: &'a Value, key: &str) -> Option<&'a Value> {
-    match meta {
-        Value::Map(pairs) => pairs
-            .iter()
-            .find(|(k, _)| matches!(k, Value::Str(s) if s == key))
-            .map(|(_, v)| v),
-        _ => None,
-    }
 }
 
 /// One line of the fields an agent needs to judge a note; missing fields are left out.

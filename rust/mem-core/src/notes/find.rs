@@ -3,8 +3,9 @@
 
 use super::Note;
 use super::discover::{discover_notes, note_files};
+use super::meta::{get, in_fence, title};
 use super::resolve::handle;
-use super::show::{get, in_fence, key_facts, summary_lines};
+use super::show::{key_facts, summary_lines};
 use super::topics::{Topics, TopicsError, unknown_topic_message};
 use crate::memories::tokenize;
 use crate::py;
@@ -147,16 +148,6 @@ pub enum Detail {
     Facts,
     Snippet,
     Summary,
-}
-
-/// `str(meta.get("claim" or "title", ""))`.
-pub(super) fn title(note: &Note) -> String {
-    let key = if note.kind == "knowledge" {
-        "claim"
-    } else {
-        "title"
-    };
-    get(&note.meta, key).map_or_else(String::new, python::str_of)
 }
 
 /// The body line (not blank, heading, table separator or inside a fenced block, nor the title itself) with the

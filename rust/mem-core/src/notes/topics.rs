@@ -2,7 +2,7 @@
 //! commands that filter notes by topic.
 
 use super::discover::read_text;
-use super::show::get;
+use super::meta::get;
 use crate::files;
 use crate::yaml::{self, Profile, Value};
 use std::collections::HashSet;

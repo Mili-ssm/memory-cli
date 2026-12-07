@@ -6,8 +6,9 @@ mod links;
 mod tests;
 
 use super::Note;
-use super::find::{Filters, Stop, matching_notes, title};
-use super::show::get;
+use super::find::{Filters, Stop, matching_notes};
+use super::meta::get;
+use super::meta::title;
 use crate::memories::tokenize;
 use crate::yaml::Value;
 use crate::yaml::python;
