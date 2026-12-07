@@ -4,6 +4,7 @@
 //! Python prints a line on stderr for every problem it finds; this port reads the same files and answers `None`
 //! as soon as one layer would have a problem, so that the command goes to Python before it has written anything.
 
+use super::{Outcome, defer, plus_days};
 use crate::config::Env;
 use crate::memories::lifetimes::{FORGET_AFTER_DAYS, layers};
 use crate::memories::{KINDS, Scope};
@@ -30,6 +31,22 @@ impl Lifetimes {
     /// `Lifetimes.of(kind)`.
     pub(in crate::memories) fn of(&self, key: &str) -> Option<i64> {
         self.days.get(key).copied().flatten()
+    }
+
+    /// `Lifetimes.end(key, today)`: the date `days` after `today` (an ISO date), `None` for ever; the answer is a
+    /// deferral past the year 9999, where Python raises.
+    pub(in crate::memories) fn end(
+        &self,
+        key: &str,
+        today: &str,
+    ) -> Result<Option<String>, Outcome> {
+        let Some(days) = self.of(key) else {
+            return Ok(None);
+        };
+        match plus_days(today, days) {
+            Some(end) => Ok(Some(end)),
+            None => defer("an end date past the year 9999"),
+        }
     }
 }
 

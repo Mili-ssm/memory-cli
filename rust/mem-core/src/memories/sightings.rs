@@ -1,9 +1,10 @@
 //! The entries of a memory's `log` and `versions` that the reader keeps (`memories/sightings.py`: `case`,
 //! `_version`), and the standing its sources give it (`sighting`, `edge`, `sessions`, `projects`, `standing`).
 
-use super::Memory;
 use super::model::valid_short;
+use super::{MANUAL, Memory};
 use crate::py::{is_space, iso_date};
+use crate::yaml::Value;
 use std::collections::HashSet;
 
 const SHORT_DATE_LEN: usize = 10;
@@ -132,6 +133,11 @@ fn sighting(source: &str) -> Option<(String, Option<String>)> {
         None => (text, None),
     };
     (text.chars().count() - SESSION_PREFIX.len() <= MAX_SESSION_ID).then_some((text, key))
+}
+
+/// `session_key`: the normalized `session <id>` part of a session source (the project left out), else `None`.
+pub(super) fn session_key(source: &str) -> Option<String> {
+    sighting(source).map(|(session, _)| session)
 }
 
 /// `sighting_entry`: the entry of a sighting as it is stored.
@@ -271,6 +277,42 @@ pub fn standing(memory: &Memory) -> Option<&'static str> {
     Some(if enough { "established" } else { "unconfirmed" })
 }
 
+/// `standing_changes`: the frontmatter changes that follow from the standing of `after` (a transcript record), in
+/// Python's order: its end date (left alone when `after` carries the manual mark; an unconfirmed record gets
+/// `unconfirmed_end`, the `unconfirmed` lifetime from today), and the release of a global record the first time it
+/// is established, awaiting triage unless the owner confirmed it (that confirmation is the triage). `before` is the
+/// record as it is stored.
+pub(super) fn standing_changes(
+    before: &Memory,
+    after: &Memory,
+    today: &str,
+    unconfirmed_end: Option<&str>,
+) -> Vec<(String, Option<Value>)> {
+    let established = standing(after) == Some("established");
+    let date = |day: &str| Some(Value::Date(day.to_owned()));
+    let mut changes = Vec::new();
+    if after.valid_until_set != Some(MANUAL) {
+        let end = if established {
+            None
+        } else {
+            unconfirmed_end.and_then(date)
+        };
+        changes.push(("valid_until".to_owned(), end));
+    }
+    if after.scope == "global" && established {
+        if before.released.is_none() {
+            changes.push(("released".to_owned(), date(today)));
+            if after.owner_confirmed.is_none() && after.weight.unwrap_or("medium") == "strong" {
+                changes.push(("triage".to_owned(), Some(Value::Str("pending".to_owned()))));
+            }
+        }
+        if after.owner_confirmed.is_some() {
+            changes.push(("triage".to_owned(), None));
+        }
+    }
+    changes
+}
+
 /// `quarantined`: a global record not yet established.
 #[must_use]
 pub(crate) fn quarantined(memory: &Memory) -> bool {
@@ -398,5 +440,57 @@ mod tests {
         assert!(is_version("2026-12-05 A short form"));
         assert!(!is_version("2026-12-05"));
         assert!(!is_version("2026-12-05  padded"));
+    }
+}
+
+#[cfg(test)]
+mod standing_tests {
+    use super::{Memory, standing_changes};
+    use crate::memories::Scope;
+    use crate::yaml::Value;
+
+    fn transcript(scope: Scope) -> Memory {
+        let mut memory = Memory::base(scope, "m");
+        memory.origin = Some("transcript");
+        memory.sources = vec!["session s1".to_owned()];
+        memory
+    }
+
+    fn keys(changes: &[(String, Option<Value>)]) -> Vec<&str> {
+        changes.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    #[test]
+    fn the_owner_confirmation_clears_the_end_and_releases_a_global_record_without_triage() {
+        let before = transcript(Scope::Global);
+        let after = Memory {
+            owner_confirmed: Some("2026-12-06".to_owned()),
+            ..before.clone()
+        };
+        let changes = standing_changes(&before, &after, "2026-12-06", Some("2027-01-05"));
+        assert_eq!(keys(&changes), ["valid_until", "released", "triage"]);
+        assert_eq!(changes[0].1, None);
+        assert_eq!(changes[2].1, None);
+    }
+
+    #[test]
+    fn an_unconfirmed_record_gets_the_unconfirmed_end_and_a_manual_end_is_left_alone() {
+        let before = transcript(Scope::Project);
+        let changes = standing_changes(&before, &before, "2026-12-06", Some("2027-01-05"));
+        assert_eq!(
+            changes,
+            [(
+                "valid_until".to_owned(),
+                Some(Value::Date("2027-01-05".to_owned()))
+            )]
+        );
+        let manual = Memory {
+            valid_until_set: Some(super::MANUAL),
+            ..before.clone()
+        };
+        assert_eq!(
+            standing_changes(&before, &manual, "2026-12-06", None).len(),
+            0
+        );
     }
 }

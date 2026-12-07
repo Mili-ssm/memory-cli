@@ -37,6 +37,11 @@ pub(super) fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     }
 }
 
+/// The answer of a command that refuses before it writes: `mem: <message>` on stderr, exit 2.
+pub(super) fn refuse(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 2)
+}
+
 /// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the
 /// answer is [`Outcome::Defer`].
 pub(super) fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) -> Outcome {

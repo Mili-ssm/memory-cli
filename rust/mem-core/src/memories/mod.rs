@@ -20,7 +20,7 @@ mod sightings;
 mod write;
 
 pub use command::Outcome;
-pub use confirm::{Call, run as confirm};
+pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan,
     decisions, due_counts, due_line,

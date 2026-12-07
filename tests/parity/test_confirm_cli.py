@@ -852,7 +852,6 @@ DEFERRED = {
     "for-zero": (["confirm", "live-lesson", "--for", "0d"], {}),
     "for-too-long": (["confirm", "live-lesson", "--for", "36501d"], {}),
     "for-word": (["confirm", "live-lesson", "--for", "week"], {}),
-    "for-overflow": (["confirm", "live-lesson", "--for", "3d"], {"MEM_TODAY": "9999-12-30"}),
     "outcome-unknown": (["confirm", "live-lesson", "--source", "x", "--outcome", "lost"], {}),
     "seen-on-not-a-day": (
         ["confirm", "live-lesson", "--source", "x", "--seen-on", "2026-02-30"],
@@ -866,12 +865,12 @@ DEFERRED = {
     "dash-value": (["confirm", "live-lesson", "--source", "x", "--note", "-text"], {}),
     "missing-value": (["confirm", "live-lesson", "--for"], {}),
     "note-with-a-secret": (
-        ["confirm", "live-lesson", "--source", "x", "--note", "password: hunter2"],
+        ["confirm", "live-lesson", "--source", "x", "--note", "password: hunter2hunter2"],
         {},
     ),
     "note-with-a-secret-alone": (["confirm", "live-lesson", "--note", "ghp_" + "a" * 30], {}),
     "by-owner-note-with-a-secret": (
-        ["confirm", "transcript", "--by-owner", "--note", "token = abc"],
+        ["confirm", "transcript", "--by-owner", "--note", "token = abcdefghijkl"],
         {},
     ),
     "equals-form": (["confirm", "live-lesson", "--for=3d"], {}),
@@ -915,6 +914,18 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock to defer"
     assert "mem-py" in err and code != 0
+
+
+@pytest.mark.parametrize("args", [["--for", "3d"], ["--for", "default"]])
+def test_an_end_past_the_year_9999_goes_to_python_before_the_lock(args, lone, machine, tmp_path):
+    # Python raises an OverflowError there: only the binary's half is checked
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    locks = sorted(work.rglob("memory-write.lock"))
+    calls = [Call(["confirm", "finding-soon", *args], env={"MEM_TODAY": "9999-12-30"})]
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert "mem-py" in err and code != 0
+    assert snapshot(work) == before and sorted(work.rglob("memory-write.lock")) == locks
 
 
 def test_the_bad_settings_of_a_layer_go_to_python_which_words_the_problem(
