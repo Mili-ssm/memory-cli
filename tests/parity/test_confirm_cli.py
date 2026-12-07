@@ -100,6 +100,47 @@ RECORDS: dict[str, str] = {
         sources="\n- session s1\n- session s2",
         valid_until=day(-3),
     ),
+    "transcript-unconfirmed": record(
+        "A transcript lesson one session shows",
+        origin="transcript",
+        sources="\n- session s1",
+        valid_until=day(20),
+    ),
+    "transcript-confirmed": record(
+        "A transcript lesson the owner confirmed",
+        origin="transcript",
+        sources="\n- session s1",
+        owner_confirmed=day(-2),
+    ),
+    "transcript-forgotten": record(
+        "A forgotten transcript lesson",
+        origin="transcript",
+        sources="\n- session s1",
+        status="forgotten",
+        forgotten=day(-9),
+    ),
+    "transcript-manual-past": record(
+        "A transcript lesson with a manual past end",
+        origin="transcript",
+        sources="\n- session s1",
+        valid_until=day(-5),
+        valid_until_set="manual",
+    ),
+    "transcript-end-set": record(
+        "A transcript lesson with an end",
+        origin="transcript",
+        weight="light",
+        sources="\n- session s1",
+        valid_until=day(20),
+    ),
+    "live-sessioned": record(
+        "A lesson that names a session", sources="\n- session s1\n- notes.txt"
+    ),
+    "no-newline-body": record("A body with no final line break").replace(
+        "Body line.\n", "Body line."
+    ),
+    "empty-body": record("A lesson with no body").replace("Body line.\n", ""),
+    "sources-odd": record("Sources that need quoting", sources="\n- '123'\n- 'a: b'\n- -dash"),
     "moved": record("A moved memory", moved_to="'../elsewhere/live-lesson'"),
     "moved-bare": record("Moved with no folder", moved_to="live-lesson"),
     "both-scopes": record("In both scopes"),
@@ -117,6 +158,39 @@ GLOBAL_ONLY = {
         sources="\n- session s1",
     ),
     "g-manual": record("Global manual end", valid_until=day(-2), valid_until_set="manual"),
+    "g-strong": record(
+        "A strong global transcript lesson",
+        origin="transcript",
+        weight="strong",
+        sources="\n- session s1",
+    ),
+    "g-released": record(
+        "A global transcript lesson already released",
+        origin="transcript",
+        sources="\n- session s1",
+        released=day(-4),
+    ),
+    "g-triage": record(
+        "A global transcript lesson awaiting triage",
+        origin="transcript",
+        sources="\n- session s1",
+        triage="pending",
+        valid_until=day(9),
+    ),
+}
+# project records that also exist in the global scope
+IN_BOTH = {
+    "live-lesson",
+    "both-scopes",
+    "finding-soon",
+    "transcript",
+    "transcript-unconfirmed",
+    "transcript-end-set",
+    "live-sessioned",
+    "crlf",
+    "no-newline-body",
+    "empty-body",
+    "sources-odd",
 }
 
 
@@ -131,7 +205,7 @@ def build(root: Path) -> Machine:
     (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
     for name, text in RECORDS.items():
         (project_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
-        if name in {"live-lesson", "both-scopes", "finding-soon", "transcript"}:
+        if name in IN_BOTH:
             (global_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
     for name, text in GLOBAL_ONLY.items():
         (global_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
@@ -415,37 +489,424 @@ def test_a_settings_layer_changes_the_renewal(lone, machine, tmp_path):
     ]
 
 
+def run_one(lone, machine, tmp_path, args, **options):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)])
+    return code, out, err
+
+
+BY_OWNER_PROJECT = [
+    "transcript",
+    "transcript-unconfirmed",
+    "transcript-end-set",
+    "transcript-manual-past",
+    "transcript-ended",
+]
+BY_OWNER_GLOBAL = [
+    "g-quarantined",
+    "g-strong",
+    "g-released",
+    "g-triage",
+    "transcript",
+    "transcript-unconfirmed",
+]
+
+
+@pytest.mark.parametrize("command", ["confirm", "observe"])
+@pytest.mark.parametrize("handle", BY_OWNER_PROJECT)
+def test_the_owner_confirms_a_project_transcript_lesson(command, handle, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [command, handle, "--by-owner"])
+    assert (code, out.split("\t")[1].split("\n")[0]) == (0, "confirmed by the owner")
+
+
+@pytest.mark.parametrize("handle", BY_OWNER_GLOBAL)
+@pytest.mark.parametrize("where", ["project", "elsewhere"])
+def test_the_owner_confirms_a_global_transcript_lesson(handle, where, lone, machine, tmp_path):
+    code, _, _ = run_one(
+        lone, machine, tmp_path, ["confirm", "--global", handle, "--by-owner"], where=where
+    )
+    assert code == 0
+
+
+@pytest.mark.parametrize("where", ["project", "elsewhere"])
+def test_the_owner_cannot_confirm_a_global_lesson_written_through_the_cli(
+    where, lone, machine, tmp_path
+):
+    code, _, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["confirm", "--global", "cli-written-lesson", "--by-owner"],
+        where=where,
+    )
+    assert code == 2
+
+
+def test_the_owner_confirming_twice_changes_nothing_and_answers_3(lone, machine, tmp_path):
+    outcomes = compare(
+        lone,
+        machine,
+        tmp_path,
+        [
+            Call(["confirm", "transcript", "--by-owner"]),
+            Call(["confirm", "transcript", "--by-owner"]),
+        ],
+    )
+    assert [code for code, _, _ in outcomes] == [0, 3]
+    assert "already confirmed by the owner" in outcomes[1][1]
+
+
+def test_a_lesson_already_confirmed_by_the_owner_answers_3(lone, machine, tmp_path):
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["confirm", "transcript-confirmed", "--by-owner"]
+    )
+    assert (code, out) == (
+        3,
+        "m:transcript-confirmed\talready confirmed by the owner: nothing changed\n",
+    )
+
+
+BY_OWNER_REFUSED = {
+    "not-a-transcript": ["confirm", "live-lesson", "--by-owner"],
+    "not-active": ["confirm", "transcript-forgotten", "--by-owner"],
+    "with-source": ["confirm", "transcript", "--by-owner", "--source", "session s9"],
+    "with-until": ["confirm", "transcript", "--by-owner", "--until", "2027-01-01"],
+    "with-for": ["confirm", "transcript", "--by-owner", "--for", "3d"],
+    "with-for-default": ["confirm", "transcript", "--by-owner", "--for", "default"],
+    "with-note": ["confirm", "transcript", "--by-owner", "--note", "text"],
+    "global-not-a-transcript": ["confirm", "--global", "g-lesson", "--by-owner"],
+}
+
+
+@pytest.mark.parametrize("case", list(BY_OWNER_REFUSED))
+def test_the_refusals_of_by_owner_are_python_words(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, BY_OWNER_REFUSED[case])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ")
+
+
+UNTIL_HANDLES = [
+    "live-lesson",
+    "live-finding",
+    "finding-later",
+    "state-ended",
+    "manual-ended",
+    "manual-none-state",
+    "transcript",
+    "transcript-ended",
+    "crlf",
+    "extra-keys",
+]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (c, h, u)
+        for h in UNTIL_HANDLES
+        for c, u in (("confirm", "2027-03-01"), ("observe", "2020-01-01"))
+    ],
+    ids="-".join,
+)
+def test_until_sets_a_date_chosen_by_hand(case, lone, machine, tmp_path):
+    command, handle, until = case
+    code, _, _ = run_one(lone, machine, tmp_path, [command, handle, "--until", until])
+    assert code == 0
+
+
+@pytest.mark.parametrize("until", ["20270301", "2027-W09-1", "2027-03-01"])
+def test_until_takes_the_forms_of_python_date_parsing(until, lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, ["confirm", "live-lesson", "--until", until])
+    assert code == 0
+
+
+FOR_VALUES = ["3d", "36500d", "none", "default"]
+FOR_HANDLES = [
+    "live-lesson",
+    "live-finding",
+    "state-ended",
+    "state-cold",
+    "manual-ended",
+    "manual-none-state",
+    "transcript",
+    "transcript-unconfirmed",
+    "transcript-ended",
+]
+
+
+@pytest.mark.parametrize("value", FOR_VALUES)
+@pytest.mark.parametrize("handle", FOR_HANDLES)
+def test_for_chooses_the_end_by_a_span_none_or_the_default(value, handle, lone, machine, tmp_path):
+    [(code, _out, err)] = compare(
+        lone, machine, tmp_path, [Call(["observe", handle, "--for", value])]
+    )
+    assert code in {0, 2}, err
+    if handle == "transcript-unconfirmed":
+        assert code == 2 and "confirmed only by another session" in err
+
+
+def test_for_default_on_an_unconfirmed_transcript_lesson_gives_its_standing_end(
+    lone, machine, tmp_path
+):
+    code, _, _ = run_one(
+        lone, machine, tmp_path, ["confirm", "transcript-ended", "--for", "default"]
+    )
+    assert code == 0
+
+
+def test_for_default_follows_the_settings_of_the_kind(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / ".memory" / "mem-project.yaml").write_text(
+            "lifetimes:\n  state: 12\n  unconfirmed: 9\n", encoding="utf-8"
+        )
+
+    outcomes = compare(
+        lone,
+        machine,
+        tmp_path,
+        [
+            Call(["confirm", "state-cold", "--for", "default"]),
+            Call(["confirm", "transcript-ended", "--for", "default"]),
+        ],
+        setup,
+    )
+    assert [code for code, _, _ in outcomes] == [0, 0]
+
+
+END_CONFLICTS = {
+    "until-and-for": ["confirm", "live-lesson", "--until", "2027-01-01", "--for", "3d"],
+    "unconfirmed-transcript-until": ["confirm", "transcript-unconfirmed", "--until", "2027-01-01"],
+    "note-without-source": ["confirm", "live-lesson", "--note", "text"],
+    "outcome-without-source": ["confirm", "live-lesson", "--outcome", "worked"],
+    "seen-on-without-source": ["confirm", "live-lesson", "--seen-on", "2026-12-01"],
+    "empty-source": ["confirm", "live-lesson", "--source", " "],
+    "future-seen-on": ["confirm", "live-lesson", "--source", "x", "--seen-on", "2026-12-07"],
+    "source-of-a-forgotten-memory": ["confirm", "forgotten", "--source", "https://x.example"],
+}
+
+
+@pytest.mark.parametrize("case", list(END_CONFLICTS))
+def test_option_conflicts_are_refused_in_the_words_of_python(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, END_CONFLICTS[case])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ")
+
+
+PLAIN_SOURCES = [
+    ["--source", "session s9"],
+    ["--source", "https://example.org/new"],
+    ["--source", "  padded source  "],
+    ["--source", "session s1"],
+    ["--source", "Session   S1"],
+    ["--source", "notes.txt"],
+    ["--source", "session s9", "--note", "Seen again   in\tanother session"],
+    ["--source", "session s9", "--note", "  "],
+    ["--source", "session s9", "--note", "Línea con ñ ✓"],
+    ["--source", "session s1", "--note", "text of a counted source"],
+    ["--source", "session s9", "--outcome", "worked"],
+    ["--source", "session s9", "--outcome", "failed", "--seen-on", "2026-12-01"],
+    ["--source", "session s9", "--seen-on", "2026-12-06"],
+    ["--source", "session s9", "--until", "2027-02-01"],
+    ["--source", "session s1", "--until", "2027-02-01"],
+    ["--source", "session s9", "--for", "none"],
+    ["--source", "session s1", "--for", "default"],
+]
+SOURCE_HANDLES = [
+    "live-lesson",
+    "live-sessioned",
+    "finding-soon",
+    "state-ended",
+    "manual-ended",
+    "crlf",
+    "no-newline-body",
+    "empty-body",
+    "sources-odd",
+    "extra-keys",
+]
+
+
+@pytest.mark.parametrize("options", PLAIN_SOURCES, ids=lambda o: " ".join(o)[:40])
+@pytest.mark.parametrize("handle", ["live-sessioned", "live-lesson", "crlf", "state-ended"])
+def test_a_source_is_added_to_a_memory_that_is_not_from_a_transcript(
+    handle, options, lone, machine, tmp_path
+):
+    code, _, err = run_one(lone, machine, tmp_path, ["confirm", handle, *options])
+    assert code in {0, 3}, err
+
+
+@pytest.mark.parametrize("handle", SOURCE_HANDLES)
+def test_a_source_and_a_note_are_written_in_python_order_and_form(handle, lone, machine, tmp_path):
+    code, _, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["confirm", handle, "--source", "session s9", "--note", "A  note", "--until", "2027-05-05"],
+    )
+    assert code == 0
+
+
+def test_a_repeated_source_answers_3_in_both(lone, machine, tmp_path):
+    outcomes = compare(
+        lone,
+        machine,
+        tmp_path,
+        [
+            Call(["confirm", "live-lesson", "--source", "session s9"]),
+            Call(["observe", "live-lesson", "--source", "session  s9"]),
+        ],
+    )
+    assert [code for code, _, _ in outcomes] == [0, 3]
+
+
+@pytest.mark.parametrize("handle", ["g-lesson", "both-scopes", "sources-odd"])
+def test_a_source_on_a_global_memory(handle, lone, machine, tmp_path):
+    code, _, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["confirm", "--global", handle, "--source", "session s9", "--note", "clean text"],
+    )
+    assert code == 0
+
+
+def test_a_clean_note_on_a_global_memory_makes_the_terms_list_as_python_does(
+    lone, machine, tmp_path
+):
+    def setup(work: Path) -> None:
+        (work / "home" / "config" / "agent-memory" / "forbidden-terms").unlink(missing_ok=True)
+
+    compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "--global", "g-lesson", "--source", "x", "--note", "clean"])],
+        setup,
+    )
+    assert (tmp_path / "m" / "home" / "config" / "agent-memory" / "forbidden-terms").is_file()
+
+
+def test_a_clean_note_refused_afterwards_still_leaves_the_terms_list_made(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (work / "home" / "config" / "agent-memory" / "forbidden-terms").unlink(missing_ok=True)
+
+    [(code, _, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "--global", "g-lesson", "--note", "clean"])],
+        setup,
+    )
+    assert code == 2
+    assert (tmp_path / "m" / "home" / "config" / "agent-memory" / "forbidden-terms").is_file()
+
+
+def terms(text: str | bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    "text", ["unrelated\n", "soft[state]: zebra\n", "# header\n\n"], ids=["hard", "kind", "blank"]
+)
+def test_a_note_that_matches_no_term_goes_through_on_a_global_memory(text, lone, machine, tmp_path):
+    [(code, _, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "--global", "g-lesson", "--source", "x", "--note", "the Zebra"])],
+        terms(text),
+    )
+    assert code == 0
+
+
+@pytest.mark.parametrize("text", ["zebra\n", "soft: ZEBRA\n", b"\xff\xfe not utf-8\n"])
+def test_a_note_with_a_term_or_an_unreadable_list_goes_to_python(
+    text, lone, beside, machine, tmp_path
+):
+    calls = [Call(["confirm", "--global", "g-lesson", "--source", "x", "--note", "the Zebra"])]
+    compare(beside, machine, tmp_path / "beside", calls, terms(text))
+    work = reset(machine, tmp_path / "lone")
+    terms(text)(work)
+    before = snapshot(work)
+    locks = sorted(work.rglob("memory-write.lock"))
+    [(_, _, err)] = execute(lone, machine, work, calls)
+    assert "mem-py" in err and snapshot(work) == before
+    assert sorted(work.rglob("memory-write.lock")) == locks
+
+
+def test_a_term_does_not_stop_a_note_on_a_project_memory(lone, machine, tmp_path):
+    [(code, _, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "live-lesson", "--source", "x", "--note", "the Zebra"])],
+        terms("zebra\n"),
+    )
+    assert code == 0
+
+
 DEFERRED = {
-    "source": (["confirm", "live-lesson", "--source", "session s9"], {}),
     "source-transcript": (["confirm", "transcript", "--source", "session s9"], {}),
-    "note": (["confirm", "live-lesson", "--source", "session s9", "--note", "text"], {}),
-    "by-owner": (["confirm", "transcript", "--by-owner"], {}),
-    "for": (["confirm", "live-lesson", "--for", "3d"], {}),
-    "for-default": (["confirm", "transcript", "--for", "default"], {}),
-    "until": (["confirm", "live-lesson", "--until", "2027-01-01"], {}),
-    "outcome": (["confirm", "live-lesson", "--source", "session s9", "--outcome", "worked"], {}),
-    "seen-on": (
-        ["confirm", "live-lesson", "--source", "session s9", "--seen-on", "2026-12-01"],
+    "source-transcript-by-note": (
+        ["confirm", "transcript", "--source", "session s9", "--note", "text"],
         {},
     ),
-    "observe-for": (["observe", "live-lesson", "--for", "none"], {}),
-    "abbreviation": (["confirm", "live-lesson", "--glob"], {}),
-    "abbreviated-for": (["confirm", "live-lesson", "--fo", "3d"], {}),
+    "outcome-transcript": (
+        ["confirm", "transcript", "--source", "session s9", "--outcome", "worked"],
+        {},
+    ),
+    "source-not-a-session-on-a-transcript": (["confirm", "transcript", "--source", "notes"], {}),
+    "until-not-a-date": (["confirm", "live-lesson", "--until", "soon"], {}),
+    "until-not-a-real-day": (["confirm", "live-lesson", "--until", "2027-02-30"], {}),
+    "until-padded": (["confirm", "live-lesson", "--until", " 2027-01-01"], {}),
+    "for-zero": (["confirm", "live-lesson", "--for", "0d"], {}),
+    "for-too-long": (["confirm", "live-lesson", "--for", "36501d"], {}),
+    "for-word": (["confirm", "live-lesson", "--for", "week"], {}),
+    "outcome-unknown": (["confirm", "live-lesson", "--source", "x", "--outcome", "lost"], {}),
+    "seen-on-not-a-day": (
+        ["confirm", "live-lesson", "--source", "x", "--seen-on", "2026-02-30"],
+        {},
+    ),
+    "seen-on-week-form": (
+        ["confirm", "live-lesson", "--source", "x", "--seen-on", "2026-W49-1"],
+        {},
+    ),
+    "repeated-option": (["confirm", "live-lesson", "--for", "3d", "--for", "4d"], {}),
+    "dash-value": (["confirm", "live-lesson", "--source", "x", "--note", "-text"], {}),
+    "missing-value": (["confirm", "live-lesson", "--for"], {}),
+    "note-with-a-secret": (
+        ["confirm", "live-lesson", "--source", "x", "--note", "password: hunter2hunter2"],
+        {},
+    ),
+    "note-with-a-secret-alone": (["confirm", "live-lesson", "--note", "ghp_" + "a" * 30], {}),
+    "by-owner-note-with-a-secret": (
+        ["confirm", "transcript", "--by-owner", "--note", "token = abcdefghijkl"],
+        {},
+    ),
     "equals-form": (["confirm", "live-lesson", "--for=3d"], {}),
     "no-handle": (["confirm"], {}),
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
+    "abbreviation": (["confirm", "live-lesson", "--glob"], {}),
+    "abbreviated-for": (["confirm", "live-lesson", "--fo", "3d"], {}),
+    "abbreviated-by-owner": (["confirm", "transcript", "--by-o"], {}),
     "dashes": (["confirm", "--", "live-lesson"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
     "unknown-handle": (["confirm", "no-such-memory"], {}),
+    "by-owner-unknown-handle": (["confirm", "no-such-memory", "--by-owner"], {}),
     "empty-handle": (["confirm", ""], {}),
     "global-only-without-flag": (["confirm", "g-lesson"], {}),
+    "by-owner-global-only-without-flag": (["confirm", "g-quarantined", "--by-owner"], {}),
     "global-missing": (["confirm", "--global", "no-such-memory"], {}),
     "broken-record": (["confirm", "broken"], {}),
     "no-frontmatter-record": (["confirm", "no-frontmatter"], {}),
     "datetime-value": (["confirm", "datetime-record"], {}),
     "huge-count": (["confirm", "big-observed"], {}),
     "sandbox": (["confirm", "live-lesson"], {"MEM_SANDBOX": "1"}),
+    "by-owner-sandbox": (["confirm", "transcript", "--by-owner"], {"MEM_SANDBOX": "1"}),
     "protocol": (["confirm", "live-lesson"], {"MEM_REQUIRE_PROTOCOL": "1"}),
     "bad-clock-pin": (["confirm", "live-lesson"], {"MEM_TODAY": "not-a-day"}),
     "abbreviated-command": (["conf", "live-lesson"], {}),
@@ -461,9 +922,23 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     compare(beside, machine, tmp_path / "beside", calls)
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
+    locks = sorted(work.rglob("memory-write.lock"))
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock to defer"
     assert "mem-py" in err and code != 0
+
+
+@pytest.mark.parametrize("args", [["--for", "3d"], ["--for", "default"]])
+def test_an_end_past_the_year_9999_goes_to_python_before_the_lock(args, lone, machine, tmp_path):
+    # Python raises an OverflowError there: only the binary's half is checked
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    locks = sorted(work.rglob("memory-write.lock"))
+    calls = [Call(["confirm", "finding-soon", *args], env={"MEM_TODAY": "9999-12-30"})]
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert "mem-py" in err and code != 0
+    assert snapshot(work) == before and sorted(work.rglob("memory-write.lock")) == locks
 
 
 def test_the_bad_settings_of_a_layer_go_to_python_which_words_the_problem(

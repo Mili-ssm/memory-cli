@@ -4,6 +4,7 @@
 //! command.
 
 pub(super) mod lifetimes;
+pub(super) mod screen;
 
 use super::lifetimes::STORE_MARKER;
 use crate::config::Env;
@@ -36,8 +37,14 @@ pub(super) fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     }
 }
 
+/// The answer of a command that refuses before it writes: `mem: <message>` on stderr, exit 2.
+pub(super) fn refuse(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 2)
+}
+
 /// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the
-/// answer is [`Outcome::Defer`].
+/// answer is [`Outcome::Defer`]. Callers settle every deferral before this; one reached here means another writer
+/// changed the record in between, and the lock file it leaves is the one `mem-py` then takes anyway.
 pub(super) fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) -> Outcome {
     match write_lock::held_in_state(env, None, || decide().unwrap_or_else(|outcome| outcome)) {
         Ok(outcome) => outcome,
@@ -59,6 +66,27 @@ pub(super) fn plus_days(today: &str, days: i64) -> Option<String> {
         .checked_add(jiff::Span::new().try_days(days).ok()?)
         .ok()?;
     (end.year() <= 9999).then(|| end.to_string())
+}
+
+/// A date as `parser_args.date_arg` takes it: `YYYY-MM-DD` in ASCII digits, a real day of a year from 1. Python's
+/// `date.fromisoformat` takes other forms too, but the pattern in front of it does not.
+#[must_use]
+pub(super) fn strict_date(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let shaped = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(at, b)| {
+            if at == 4 || at == 7 {
+                *b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i16>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let real = shaped
+        && year >= 1
+        && jiff::civil::Date::new(year, i8::try_from(month).ok()?, i8::try_from(day).ok()?).is_ok();
+    real.then_some(text)
 }
 
 /// `inside(path, store)`: the path, symlinks resolved, is the store or lies in it.

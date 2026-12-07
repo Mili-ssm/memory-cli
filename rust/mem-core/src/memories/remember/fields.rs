@@ -40,27 +40,6 @@ const ABSOLUTES: [&str; 12] = [
     "proves",
 ];
 
-/// A date as `parser_args.date_arg` takes it: `YYYY-MM-DD` in ASCII digits, a real day of a year from 1. Python's
-/// `date.fromisoformat` takes other forms too, but the pattern in front of it does not.
-#[must_use]
-pub(super) fn strict_date(text: &str) -> Option<&str> {
-    let bytes = text.as_bytes();
-    let shaped = bytes.len() == 10
-        && bytes.iter().enumerate().all(|(at, b)| {
-            if at == 4 || at == 7 {
-                *b == b'-'
-            } else {
-                b.is_ascii_digit()
-            }
-        });
-    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i16>().ok();
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let real = shaped
-        && year >= 1
-        && jiff::civil::Date::new(year, i8::try_from(month).ok()?, i8::try_from(day).ok()?).is_ok();
-    real.then_some(text)
-}
-
 /// `_words` of `model.py` for ASCII text: the runs of `[a-z']` of the lower-cased text, outer apostrophes cut.
 fn words(text: &str) -> Vec<String> {
     text.to_ascii_lowercase()
@@ -122,26 +101,7 @@ pub(super) fn stored_sources(
 
 #[cfg(test)]
 mod tests {
-    use super::{short_is_backed, stored_sources, strict_date};
-
-    #[test]
-    fn only_a_real_iso_day_is_a_date() {
-        for good in ["2026-12-06", "0001-01-01", "2028-02-29"] {
-            assert_eq!(strict_date(good), Some(good));
-        }
-        for bad in [
-            "2027-02-30",
-            "2027-1-1",
-            "0000-01-01",
-            "20270101",
-            "2027-01-01 ",
-            "\u{ff12}027-01-01",
-            "2027-13-01",
-            "",
-        ] {
-            assert_eq!(strict_date(bad), None, "{bad:?}");
-        }
-    }
+    use super::{short_is_backed, stored_sources};
 
     #[test]
     fn a_short_form_must_not_be_stronger_than_its_claim() {
