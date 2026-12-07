@@ -104,16 +104,17 @@ def repository(machine: Machine, work: Path) -> dict[str, object]:
     }
 
 
+HOOK_LOG = "home/data/hooks/log.jsonl"  # in the snapshotted work folder, like the usage log (which is compared whole)
 HOOK_MS = re.compile(
     rb'"(ms|t)": ("[^"]*"|\d+)'
-)  # the hook log stamps each call with the real clock
+)  # the hook log stamps each call with the real clock; the usage log is pinned by `MEM_TEST_NOW`
 
 
 def masked(files: dict[str, object]) -> dict[str, object]:
-    return {
-        name: HOOK_MS.sub(rb'"\1": 0', value) if isinstance(value, bytes) else value
-        for name, value in files.items()
-    }
+    log = files.get(HOOK_LOG)
+    if isinstance(log, bytes):
+        files = {**files, HOOK_LOG: HOOK_MS.sub(rb'"\1": 0', log)}
+    return files
 
 
 def outcome(command, machine, tmp_path, calls, setup):

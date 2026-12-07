@@ -169,3 +169,30 @@ fn any_other_commit_failure_is_not_retried() {
     );
     assert_eq!(git.calls.borrow().len(), 1);
 }
+
+/// A "git" that exits at once but leaves a child holding its stdout: `Process::run` must give up at the deadline
+/// with the timeout text, not wait for the child.
+#[cfg(unix)]
+#[test]
+fn a_child_holding_the_pipe_open_after_git_exits_times_out() {
+    use super::Process;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("git");
+    std::fs::write(&program, "#!/bin/sh\nsleep 30 &\nexit 0\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let process = Process {
+        program: program.display().to_string(),
+        store: dir.path().to_path_buf(),
+        removals: Vec::new(),
+        timeout: std::time::Duration::from_millis(300),
+    };
+    let started = std::time::Instant::now();
+    let fault = process.run(&["status".to_owned()]).unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let Fault::Timeout(text) = fault else {
+        panic!("expected a timeout, got {fault:?}");
+    };
+    assert!(text.starts_with("Command '['"), "{text}");
+    assert!(text.ends_with("' timed out after 10 seconds"), "{text}");
+}

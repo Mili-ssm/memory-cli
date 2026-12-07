@@ -8,8 +8,9 @@
 //! (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the tree that is
 //! not text, no git on `PATH`.
 //!
-//! `mem check` runs here once, before the lock, on the working tree: it is Python's validator, which runs after the
-//! staging but reads the same files, and a store it cannot judge must be handed over before the lock is taken.
+//! `mem check` runs here once, before the lock, only to decide native or deferred: a store it cannot judge must be
+//! handed over before the lock is taken. The validation that holds files back runs again after the staging (the
+//! engine calls it), where Python's does, so a note written in between is checked too.
 
 use crate::cli;
 use mem_core::config::{self, Env};
@@ -43,9 +44,8 @@ fn absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The git runner and the paths `mem check` finds a problem in, once the call is one this port answers; `None`
-/// when Python must answer it.
-fn decide(root: &Path, env: &Env) -> Option<(Process, Vec<String>)> {
+/// The git runner, once the call is one this port answers; `None` when Python must answer it.
+fn decide(root: &Path, env: &Env) -> Option<Process> {
     let git_dir = root.join(".git");
     let pushed = config::config_dir(env).is_none_or(|dir| !absent(&dir.join("push")));
     let lock_is_link = std::fs::symlink_metadata(git_dir.join("mem-commit.lock"))
@@ -61,11 +61,14 @@ fn decide(root: &Path, env: &Env) -> Option<(Process, Vec<String>)> {
     }
     let runner = Process::new(root.to_path_buf())?;
     oversized(root)?;
-    let problems = check(root).ok()?;
-    Some((
-        runner,
-        problems.into_iter().map(|problem| problem.path).collect(),
-    ))
+    check(root).ok()?; // only whether the store can be judged natively; the result is not used
+    Some(runner)
+}
+
+/// `invalid_changed`'s `check(store)`: the paths with a problem now; `None` when the store cannot be judged.
+fn problems(root: &Path) -> Option<Vec<String>> {
+    let found = check(root).ok()?;
+    Some(found.into_iter().map(|problem| problem.path).collect())
 }
 
 fn log_line(root: &Path, env: &Env, kind: &str, reason: &str) {
@@ -130,7 +133,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None;
     }
     let root: PathBuf = config::resolve_store(root_arg, &env).ok()??;
-    let (runner, bad) = decide(&root, &env)?;
+    let runner = decide(&root, &env)?;
     let stamp = local_stamp();
     let message = |files: usize| {
         if text.is_empty() {
@@ -144,7 +147,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         &Request {
             store: &root,
             message: &message,
-            bad: &bad,
+            validate: &|| problems(&root),
             lock_wait: LOCK_WAIT,
             now: unix_now(),
         },

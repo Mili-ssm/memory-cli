@@ -14,13 +14,22 @@ fn store() -> tempfile::TempDir {
 }
 
 fn run(git: &Script, store: &Path, bad: &[String], wait: Duration) -> Report {
+    run_with(git, store, &|| Some(bad.to_vec()), wait)
+}
+
+fn run_with(
+    git: &Script,
+    store: &Path,
+    validate: &dyn Fn() -> Option<Vec<String>>,
+    wait: Duration,
+) -> Report {
     let message = |count: usize| format!("{count} files");
     commit_if_changed(
         git,
         &Request {
             store,
             message: &message,
-            bad,
+            validate,
             lock_wait: wait,
             now: 0.0,
         },
@@ -94,6 +103,48 @@ fn a_file_a_writer_changed_meanwhile_is_held_silently() {
     assert!(git.lines().contains(&"reset -q -- a.md".to_owned()));
     // the list names what failed the validator, not what a writer changed meanwhile
     assert!(!dir.path().join(".git").join(HELD_NAME).exists());
+}
+
+#[test]
+fn the_validator_runs_after_the_staging_and_before_the_unstaging() {
+    let dir = store();
+    let git = repo("a.md\0b.md\0", "", 1);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let validate = || {
+        *seen.borrow_mut() = git.lines();
+        Some(vec!["b.md".to_owned()])
+    };
+    let report = run_with(&git, dir.path(), &validate, Duration::ZERO);
+    assert_eq!(report.held, ["b.md"]);
+    assert_eq!(
+        *seen.borrow(),
+        [
+            "ls-files -u",
+            "add -A -- .",
+            "diff --cached --name-only -z --diff-filter=d"
+        ]
+    );
+}
+
+#[test]
+fn nothing_staged_never_asks_the_validator() {
+    let dir = store();
+    let git = repo("", "", 0);
+    let validate = || -> Option<Vec<String>> { panic!("the validator ran with nothing staged") };
+    assert_eq!(
+        run_with(&git, dir.path(), &validate, Duration::ZERO),
+        Report::default()
+    );
+}
+
+#[test]
+fn a_store_that_became_unjudgeable_commits_nothing() {
+    let dir = store();
+    let git = repo("a.md\0", "", 1);
+    let report = run_with(&git, dir.path(), &|| None, Duration::ZERO);
+    assert_eq!(report.error.as_deref(), Some(super::UNJUDGEABLE_TEXT));
+    assert_eq!(report.commit, None);
+    assert!(!git.lines().iter().any(|line| line.starts_with("commit")));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Mirrors `memory_cli/core/store_history/commit.py` (`_commit`, `_stage`, `_hold_back`, `_commit_staged`,
 //! `commit_if_changed`) for a call the caller has already checked is one this port answers: no merge marker of
-//! `merge_apply`, a validator result (`bad`) computed before the lock, names that are text.
+//! `merge_apply`, a validator (`validate`) the caller knows can judge the store, names that are text.
 //!
 //! The sequence of git calls, the lock, the files under `.git` and the error texts are Python's. The decisions
 //! are pure functions (`failing`, `rename_sources`, `held_list`); git runs through the [`Runner`] seam.
@@ -36,6 +36,8 @@ const LOCAL_DIRS: [&str; 7] = [
     ".sources",
     ".playwright-mcp",
 ];
+/// No Python text exists for this case (Python can judge every store): the reason says what happened.
+pub const UNJUDGEABLE_TEXT: &str = "check could not judge the store: nothing committed";
 const IN_PROGRESS_MARKERS: [&str; 5] = [
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
@@ -63,8 +65,9 @@ pub struct Request<'a> {
     pub store: &'a Path,
     /// The message, from the number of files the commit holds.
     pub message: &'a dyn Fn(usize) -> String,
-    /// The paths the validator (`mem check` on the working tree) found a problem in, computed before the lock.
-    pub bad: &'a [String],
+    /// The validator: the paths `mem check` on the working tree finds a problem in, `None` when it cannot judge the
+    /// store. Called after the staging, as Python's validator is, so a note written before `git add` is checked.
+    pub validate: &'a dyn Fn() -> Option<Vec<String>>,
     /// How long the commit lock may stay busy (`LOCK_WAIT`, read at call time).
     pub lock_wait: Duration,
     /// `time.time()` as seconds since the epoch, for the age of a left-over `index.lock`.
@@ -178,7 +181,14 @@ fn names(output: &str) -> Vec<String> {
 
 /// `_hold_back`: unstage the files that fail the validator and any that a writer changed while this ran; the
 /// first group is returned.
-fn hold_back(runner: &dyn Runner, bad: &[String]) -> Result<Vec<String>, GitError> {
+///
+/// The caller judged the store natively before any effect, so `validate` answering `None` here means a writer
+/// changed it since (a file only Python could judge). The call can no longer be handed over: committing unchecked
+/// is the one thing Python never does, so it stops with an error and leaves the staged files for the next run.
+fn hold_back(
+    runner: &dyn Runner,
+    validate: &dyn Fn() -> Option<Vec<String>>,
+) -> Result<Vec<String>, GitError> {
     let staged = names(&git_run::git(
         runner,
         &["diff", "--cached", "--name-only", "-z", "--diff-filter=d"],
@@ -186,7 +196,8 @@ fn hold_back(runner: &dyn Runner, bad: &[String]) -> Result<Vec<String>, GitErro
     if staged.is_empty() {
         return Ok(Vec::new());
     }
-    let failed = failing(&staged, bad);
+    let bad = validate().ok_or_else(|| GitError(UNJUDGEABLE_TEXT.to_owned()))?;
+    let failed = failing(&staged, &bad);
     // writers do not take the commit lock: a file that differs from the index now changed after it was staged
     let mut diff = vec!["diff", "--name-only", "-z", "--"];
     diff.extend(staged.iter().map(String::as_str));
@@ -245,7 +256,7 @@ fn stage(
     let pathspecs = exclude_args(&big);
     add.extend(pathspecs.iter().map(String::as_str));
     git_run::git(runner, &add)?;
-    let held = hold_back(runner, request.bad)?;
+    let held = hold_back(runner, request.validate)?;
     report.held.clone_from(&held);
     // only after the gate ran, so a reader never sees a list this run has not decided yet
     let path = store.join(".git").join(HELD_NAME);

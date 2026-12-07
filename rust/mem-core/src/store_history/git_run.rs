@@ -11,6 +11,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -109,6 +110,7 @@ pub struct Process {
     program: String,
     store: PathBuf,
     removals: Vec<OsString>,
+    timeout: Duration,
 }
 
 impl Process {
@@ -121,6 +123,7 @@ impl Process {
             program,
             store,
             removals: env_removals(cfg!(windows), &names),
+            timeout: TIMEOUT,
         })
     }
 
@@ -134,12 +137,25 @@ impl Process {
     }
 }
 
-fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+/// Reads a pipe to its end on a thread of its own and sends the bytes: the caller waits for them against its
+/// deadline, as `subprocess.run(timeout=...)` does, instead of joining a thread a stray child keeps open.
+fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
     thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = pipe.read_to_end(&mut bytes);
-        bytes
-    })
+        let _ = send.send(bytes);
+    });
+    receive
+}
+
+/// The bytes of a pipe, `None` when it stayed open past `deadline`.
+fn collect(pipe: Option<mpsc::Receiver<Vec<u8>>>, deadline: Instant) -> Option<Vec<u8>> {
+    let Some(pipe) = pipe else {
+        return Some(Vec::new());
+    };
+    pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {
@@ -167,11 +183,11 @@ impl Runner for Process {
         })?;
         let out = child.stdout.take().map(drain);
         let err = child.stderr.take().map(drain);
-        let started = Instant::now();
+        let deadline = Instant::now() + self.timeout;
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) if started.elapsed() >= TIMEOUT => break None,
+                Ok(None) if Instant::now() >= deadline => break None,
                 Ok(None) => thread::sleep(Duration::from_millis(5)),
                 Err(error) => {
                     let _ = child.kill();
@@ -181,19 +197,19 @@ impl Runner for Process {
                 }
             }
         };
-        let Some(status) = status else {
+        // git exiting is not enough: a child it left (a hook, `gc --auto`) may hold the pipes open, and Python's
+        // read is bounded by the same deadline
+        let finished = status.and_then(|status| {
+            Some(Output {
+                code: exit_code(status),
+                stdout: collect(out, deadline)?,
+                stderr: collect(err, deadline)?,
+            })
+        });
+        finished.ok_or_else(|| {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Fault::Timeout(timeout_text(&full)));
-        };
-        let collect = |pipe: Option<thread::JoinHandle<Vec<u8>>>| {
-            pipe.map(|handle| handle.join().unwrap_or_default())
-                .unwrap_or_default()
-        };
-        Ok(Output {
-            code: exit_code(status),
-            stdout: collect(out),
-            stderr: collect(err),
+            Fault::Timeout(timeout_text(&full))
         })
     }
 }
