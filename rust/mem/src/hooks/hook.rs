@@ -1,9 +1,9 @@
-//! `mem hook <event> [--host claude|codex]`, native for `offload-policy` and `session-index status`.
+//! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env` and `session-index status`.
 //!
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
 //! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! a sandboxed or clock-pinned session, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`protocol`).
+//! a sandboxed or clock-pinned session, a `session-env` that `session_env` hands over, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`protocol`).
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -11,6 +11,7 @@
 mod input;
 mod offload_policy;
 mod protocol;
+mod session_env;
 mod status;
 
 use crate::cli;
@@ -24,6 +25,7 @@ const HOSTS: [&str; 2] = ["claude", "codex"];
 #[derive(Debug, PartialEq, Eq)]
 enum Native {
     OffloadPolicy { codex: bool },
+    SessionEnv,
     SessionIndexStatus,
 }
 
@@ -68,6 +70,7 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
     let event = words.first().filter(|word| !word.starts_with('-'))?;
     match *event {
         "offload-policy" => Some(Native::OffloadPolicy { codex }),
+        "session-env" if !session_env::settles(env) => Some(Native::SessionEnv),
         "session-index" if positional(words).first() == Some(&"status") => {
             Some(Native::SessionIndexStatus)
         }
@@ -89,6 +92,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let native = plan(&words, &env)?;
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
+        Native::SessionEnv => {
+            if session_env::needs_python(&env) {
+                return None; // before the first write, and standard input is never read
+            }
+            session_env::run(&env);
+            return Some(0);
+        }
         Native::SessionIndexStatus => {
             input::drain_stdin(input::DEADLINE);
             status::output(&env)
@@ -109,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_native_events_and_nothing_else() {
+    fn the_native_events_and_nothing_else() {
         let none = Env::default();
         assert_eq!(
             plan(&["offload-policy"], &none),
@@ -137,13 +147,27 @@ mod tests {
             ),
             Some(Native::SessionIndexStatus)
         );
+        assert_eq!(plan(&["session-env", "x"], &none), Some(Native::SessionEnv));
+        assert_eq!(
+            plan(
+                &["session-env"],
+                &env(&[("CLAUDE_PLUGIN_OPTION_AUTO_SETTLE", "false")])
+            ),
+            Some(Native::SessionEnv)
+        );
+        assert_eq!(
+            plan(
+                &["session-env"],
+                &env(&[("CLAUDE_PLUGIN_OPTION_AUTO_SETTLE", "true")])
+            ),
+            None
+        );
         for words in [
             &[][..],
             &["--host", "codex"],
             &["session-index"],
             &["session-index", "--host", "status"],
             &["session-index", "full"],
-            &["session-env"],
             &["no-such-event"],
             &["offload-policy", "--host"],
             &["offload-policy", "--host", "Codex"],
