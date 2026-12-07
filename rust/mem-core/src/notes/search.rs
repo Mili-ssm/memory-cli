@@ -1,7 +1,7 @@
 //! Ranking notes for `mem search`: the BM25F corpus, `rank`, the cut-off, `term_idf`, `holders` and `linked_notes`
 //! (`notes/search.py`). Scores replicate Python's float operations in the same order, so they compare equal.
 
-mod links;
+pub(in crate::notes) mod links;
 #[cfg(test)]
 mod tests;
 
