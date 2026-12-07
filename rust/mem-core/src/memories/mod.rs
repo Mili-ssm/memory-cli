@@ -14,6 +14,7 @@ mod model;
 mod parse;
 mod remember;
 pub mod rules;
+pub mod scan;
 pub mod search;
 mod sightings;
 mod write;

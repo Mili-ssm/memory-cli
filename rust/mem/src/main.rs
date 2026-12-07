@@ -19,6 +19,7 @@ mod index;
 mod load_records;
 mod match_entries;
 mod remember;
+mod scan;
 mod search;
 mod search_memories;
 mod search_rank;
@@ -32,7 +33,7 @@ mod yaml_dump;
 mod yaml_load;
 
 /// Runs a ported command and returns its exit code; `None` when the command is not ported. The only entries are the
-/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices`, `__session-rules`, `__update`, `__remember-text`, `__state-dir` and `__hold-write-lock`, `confirm` and `observe` of a handle (`confirm.rs`), `remember` for the project scope (`remember.rs`), `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`), `session-index` (`session_index.rs`) and `hook` for `offload-policy` and `session-index status` (`hook.rs`), which hand back any call they do not print by themselves.
+/// hidden test-only `__yaml-load`, `__yaml-dump`, `__load-memories`, `__load-notes`, `__pairs-by`, `__due-counts`, `__search-rank`, `__search-memories`, `__session-due`, `__session-notices`, `__session-rules`, `__scan`, `__update`, `__remember-text`, `__state-dir` and `__hold-write-lock`, `confirm` and `observe` of a handle (`confirm.rs`), `remember` for the project scope (`remember.rs`), `show` for notes (`show.rs`), `find` (`find.rs`), `index` (`index.rs`), `search` (`search.rs`), `session-index` (`session_index.rs`) and `hook` for `offload-policy` and `session-index status` (`hook.rs`), which hand back any call they do not print by themselves.
 fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
     match args.split_first() {
         Some((command, rest)) if command == yaml_load::COMMAND => Some(yaml_load::run(rest)),
@@ -53,6 +54,7 @@ fn ported(args: &[std::ffi::OsString]) -> Option<i32> {
         Some((command, rest)) if command == search_memories::COMMAND => {
             Some(search_memories::run(rest))
         }
+        Some((command, rest)) if command == scan::COMMAND => Some(scan::run(rest)),
         Some((command, rest)) if command == session_due::COMMAND => Some(session_due::run(rest)),
         Some((command, rest)) if command == session_rules::COMMAND => {
             Some(session_rules::run(rest))
