@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,7 @@ from parity.write_cli_world import (
     execute,
     init_project,
     pinned_env,
+    remove_tree,
     reset,
     snapshot,
 )
@@ -422,7 +424,7 @@ def gitfile(work: Path) -> None:
 
 
 def no_repository(work: Path) -> None:
-    shutil.rmtree(store_of(work) / ".git")
+    remove_tree(store_of(work) / ".git")
 
 
 def odd_name(work: Path) -> None:
@@ -456,7 +458,6 @@ DEFERRED = {
     "no-store-marker": (COMMIT, {}, chain(no_marker, touch_note)),
     "gitfile": (COMMIT, {}, chain(gitfile, touch_note)),
     "not-a-repository": (COMMIT, {}, no_repository),
-    "name-that-is-not-text": (COMMIT, {}, odd_name),
     "lock-is-a-link": (COMMIT, {}, chain(lock_link, touch_note)),
     "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
     "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
@@ -465,6 +466,8 @@ DEFERRED = {
     "bad-clock-pin": (COMMIT, {"MEM_TODAY": "not-a-day"}, touch_note),
     "store-that-does-not-exist": (["--root", "NOWHERE", *COMMIT], {}, None),
 }
+if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
+    DEFERRED["name-that-is-not-text"] = (COMMIT, {}, odd_name)
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

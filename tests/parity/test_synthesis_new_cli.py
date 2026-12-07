@@ -1,0 +1,303 @@
+"""Differential test of the native `mem synthesis new` against the Python launcher (Task 12d2a of the Rust port plan).
+
+Same method as `test_new_cli.py`: one machine (a project, a store with a topic tree and two syntheses, a data folder)
+is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the Rust binary;
+exit code, stdout, stderr and every file and folder under the machine (syntheses as their canonical tagged form, the
+usage log as bytes) are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
+deferral cases show that the binary writes nothing and hands the call over. `--summary-file` and every refusal of
+Python's are Python's.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+TOPICS = (
+    "cache: {}\nqueue: {parent: cache}\nshard: {parent: queue}\nvault: {}\nnet: {}\nloose: null\n"
+)
+
+
+def synthesis_text(topics: str, body: str = "## Summary\n\nWhat it says.\n") -> str:
+    return f"---\ntitle: Existing\ntopics: {topics}\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n{body}"
+
+
+EXISTING = {
+    "syntheses/queues.md": synthesis_text("[queue]"),
+    "syntheses/vaults.md": synthesis_text(
+        "[vault, net]", "## Summary\n\n```\n## Not a heading\n```\n"
+    ),
+}
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    store = machine.store
+    store.mkdir(parents=True)
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8")
+    for rel, text in EXISTING.items():
+        (store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (store / rel).write_text(text, encoding="utf-8")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("synthesis-new-cli"))
+
+
+def new(**changes: str) -> list[str]:
+    options = {"title": "Cache design", "topics": "cache", "slug": "cache-design", **changes}
+    return ["synthesis", "new", *(w for k, v in options.items() for w in (f"--{k}", v))]
+
+
+def run_one(lone, machine, tmp_path, args, **options):
+    setup = options.pop("setup", None)
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+# --- what is written -----------------------------------------------------------------------------------------------
+
+
+def test_a_synthesis_is_written_with_its_summary_slot_and_a_usage_line(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, new())
+    assert (code, out, err) == (0, "s:cache-design\tsyntheses/cache-design.md\n", "")
+    work = tmp_path / "m"
+    assert (
+        (store_of(work) / "syntheses" / "cache-design.md")
+        .read_text("utf-8")
+        .endswith("---\n\n## Summary\n\n\n")
+    )
+    usage = (work / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert '"cmd": "synthesis", "action": "new"' in usage
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": "Colons: quotes ' and \" in a title #1"},
+        {"title": "Título con ñ ✓ y 日本語"},
+        {"title": "\U0001f600 end"},
+        {"title": "\U0001f600\ufeffx"},
+        {"title": "\U0010ffffx"},
+        {"title": "yes"},
+        {"title": "2026-12-06"},
+        {"title": "  padded title  "},
+        {"title": ""},
+        {"title": "{summary} slot"},
+        {"title": "{frontmatter} slot"},
+        {"topics": "shard"},
+        {"topics": "shard, cache"},
+        {"topics": " cache ,, shard "},
+        {"topics": "cache,cache"},
+        {"topics": "loose"},
+        {"slug": "a"},
+        {"slug": "a1-b2-" + "c" * 60},
+    ],
+    ids=str,
+)
+def test_every_field_is_dumped_as_python_does(changes, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, new(**changes))
+    assert code == 0, err
+
+
+def test_a_store_without_a_syntheses_folder_gets_one(lone, machine, tmp_path):
+    def none(work: Path) -> None:
+        for path in (store_of(work) / "syntheses").glob("*.md"):
+            path.unlink()
+        (store_of(work) / "syntheses").rmdir()
+
+    code, _, err = run_one(lone, machine, tmp_path, new(topics="cache"), setup=none)
+    assert code == 0, err
+
+
+def test_two_syntheses_in_a_row_cover_different_topics(lone, machine, tmp_path):
+    calls = [Call(new()), Call(new(topics="shard", slug="shards", title="Shards"))]
+    assert {code for code, _, _ in compare(lone, machine, tmp_path, calls)} == {0}
+
+
+def test_the_forbidden_terms_list_is_made_when_there_is_none(lone, machine, tmp_path):
+    compare(lone, machine, tmp_path, [Call(new())])
+    assert (tmp_path / "m" / "home" / "config" / "agent-memory" / "forbidden-terms").is_file()
+
+
+def terms(text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    return setup
+
+
+def test_an_approved_soft_term_goes_through(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        [*new(title="The zebra design"), "--owner-approved"],
+        setup=terms("soft: zebra\n"),
+    )
+    assert code == 0, err
+
+
+def test_a_usage_log_that_is_turned_off_stays_empty(lone, machine, tmp_path):
+    compare(lone, machine, tmp_path, [Call(new(), env={"MEM_USAGE_LOG": "0"})])
+    assert not (tmp_path / "m" / "home" / "data" / "usage").exists()
+
+
+def test_the_call_from_another_folder_marks_the_usage_line_outside(lone, machine, tmp_path):
+    compare(lone, machine, tmp_path, [Call(new(), where="elsewhere")])
+    usage = (tmp_path / "m" / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert '"outside": true' in usage
+
+
+# --- what Python answers -------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, *, oracle=True, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = options.pop("setup", None)
+    calls = [Call(args, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+def write_in(rel: str, text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = store_of(work) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    return setup
+
+
+def syntheses_is_a_file(work: Path) -> None:
+    folder = store_of(work) / "syntheses"
+    for path in folder.glob("*.md"):
+        path.unlink()
+    folder.rmdir()
+    folder.write_text("not a folder", encoding="utf-8")
+
+
+def summary_file(work: Path) -> None:
+    (work / "home" / "proj" / "summary.txt").write_text("A summary\n", encoding="utf-8")
+
+
+def no_topics_file(work: Path) -> None:
+    (store_of(work) / "topics.yaml").unlink()
+
+
+DEFERRED = {
+    "summary-file": ([*new(), "--summary-file", "summary.txt"], {}, summary_file, None),
+    "summary-stdin": ([*new(), "--summary-file", "-"], {}, None, "A summary\n"),
+    "secret": (new(title="password: hunter2hunter2"), {}, None, None),
+    "hard-term": (new(title="The zebra design"), {}, terms("zebra\n"), None),
+    "hard-term-in-slug": (new(slug="zebra-design"), {}, terms("zebra\n"), None),
+    "soft-term-unapproved": (new(title="The zebra design"), {}, terms("soft: zebra\n"), None),
+    "unknown-topic": (new(topics="nowhere"), {}, None, None),
+    "no-topic": (new(topics=" , "), {}, None, None),
+    "covered-topic": (new(topics="queue"), {}, None, None),
+    "covered-second-topic": (new(topics="cache, net"), {}, None, None),
+    "bad-slug": (new(slug="Bad Slug"), {}, None, None),
+    "double-hyphen-slug": (new(slug="a--b"), {}, None, None),
+    "existing-file": (new(slug="queues", topics="cache"), {}, None, None),
+    "control-character": (new(title="two\nlines"), {}, None, None),
+    "syntheses-is-a-file": (new(), {}, syntheses_is_a_file, None),
+    "broken-synthesis": (
+        new(),
+        {},
+        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
+        None,
+    ),
+    "synthesis-without-summary": (
+        new(),
+        {},
+        write_in("syntheses/other.md", synthesis_text("[loose]", "## Details\n\ntext\n")),
+        None,
+    ),
+    "synthesis-with-a-non-ascii-heading": (
+        new(),
+        {},
+        write_in("syntheses/other.md", synthesis_text("[loose]", "## Résumé\n\ntext\n")),
+        None,
+    ),
+    "synthesis-with-a-tab-heading": (
+        new(),
+        {},
+        write_in("syntheses/other.md", synthesis_text("[loose]", "##\tSummary\n\ntext\n")),
+        None,
+    ),
+    "synthesis-with-a-bad-date": (
+        new(),
+        {},
+        write_in(
+            "syntheses/other.md",
+            "---\ntitle: T\ntopics: [loose]\ncreated: x\nupdated: 2026-12-01 10:00:00\n---\n\n## Summary\n",
+        ),
+        None,
+    ),
+    "no-topics-file": (new(), {}, no_topics_file, None),
+    "missing-option": (new()[:-2], {}, None, None),
+    "repeated-option": ([*new(), "--slug", "again"], {}, None, None),
+    "dash-value": (new(title="- a dash start"), {}, None, None),
+    "abbreviated": ([w.replace("--title", "--tit") for w in new()], {}, None, None),
+    "equals-form": (["synthesis", "new", "--title=a"], {}, None, None),
+    "help": (["synthesis", "new", "--help"], {}, None, None),
+    "list-is-not-ported-here": (["synthesis", "list"], {}, None, None),
+    "sandbox": (new(), {"MEM_SANDBOX": "1"}, None, None),
+    "protocol": (new(), {"MEM_REQUIRE_PROTOCOL": "1"}, None, None),
+    "bad-clock-pin": (new(), {"MEM_TODAY": "not-a-day"}, None, None),
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, env, setup, stdin = DEFERRED[case]
+    defers((lone, beside, machine, tmp_path), args, env=env, setup=setup, stdin=stdin)
+
+
+def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+    def read_only(work: Path) -> None:
+        (store_of(work) / "mem-store.yaml").unlink()
+
+    defers((lone, beside, machine, tmp_path), new(), setup=read_only)
+
+
+def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *new()])

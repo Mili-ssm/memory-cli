@@ -1,0 +1,71 @@
+use super::{Unjudged, covered_by, topics_of};
+
+fn file(head: &str, body: &str) -> String {
+    format!("---\n{head}---\n\n{body}")
+}
+
+const HEAD: &str = "title: T\ntopics: [a, b]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n";
+
+#[test]
+fn a_synthesis_that_loads_gives_its_topics() {
+    for body in [
+        "## Summary\n\ntext\n",
+        "intro\n\n##   Summary  \r\n",
+        "```\n## Other\n```\n## SUMMARY\n",
+        "~~~\n```\n## Other\n~~~\n## Summary\n",
+    ] {
+        assert_eq!(
+            topics_of(&file(HEAD, body)),
+            Ok(vec!["a".to_owned(), "b".to_owned()]),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_python_skips_with_an_error_is_not_judged() {
+    let cases = [
+        file(HEAD, "## Other\n\n## Summary\n"),
+        file(HEAD, "no heading\n"),
+        file(HEAD, "```\n## Summary\n"),
+        file(HEAD, "##\tSummary\n"),
+        file(HEAD, "## Sümmary\n"),
+        file(
+            "title: ''\ntopics: [a]\ncreated: x\nupdated: x\n",
+            "## Summary\n",
+        ),
+        file(
+            "title: T\ntopics: a\ncreated: x\nupdated: x\n",
+            "## Summary\n",
+        ),
+        file(
+            "title: T\ntopics: [1]\ncreated: x\nupdated: x\n",
+            "## Summary\n",
+        ),
+        file(
+            "title: T\ntopics: [a]\ncreated: 2026-12-01 10:00:00\nupdated: x\n",
+            "## Summary\n",
+        ),
+        file("title: T\ntopics: [a]\nupdated: x\n", "## Summary\n"),
+        file("title: T\ntopics: [a\n", "## Summary\n"),
+        "no frontmatter\n## Summary\n".to_owned(),
+    ];
+    for text in cases {
+        assert_eq!(topics_of(&text), Err(Unjudged), "{text:?}");
+    }
+}
+
+#[test]
+fn a_folder_gives_the_topics_of_each_markdown_file() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(covered_by(&dir.path().join("none")), Ok(Vec::new()));
+    std::fs::write(dir.path().join("a.md"), file(HEAD, "## Summary\n")).unwrap();
+    std::fs::write(dir.path().join("note.txt"), "not a synthesis").unwrap();
+    std::fs::create_dir(dir.path().join("dir.md")).unwrap();
+    assert_eq!(
+        covered_by(dir.path()),
+        Ok(vec![vec!["a".into(), "b".into()]])
+    );
+    std::fs::write(dir.path().join("bad.md"), "broken").unwrap();
+    assert_eq!(covered_by(dir.path()), Err(Unjudged));
+}

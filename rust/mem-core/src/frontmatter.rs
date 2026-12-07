@@ -5,6 +5,10 @@
 //! no newline after it. `split` borrows every piece from the text, so `bom + "---" + eol + inner + close + body`
 //! is the input byte for byte.
 
+mod set_field;
+
+pub use set_field::{SetFieldError, set_field};
+
 const BOM: &str = "\u{feff}";
 const FENCE: &str = "---";
 

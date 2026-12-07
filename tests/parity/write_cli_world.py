@@ -106,15 +106,19 @@ def init_project(machine: Machine) -> None:
 
 
 def _writable_then_retry(function, path, _error) -> None:
-    """Windows refuses to delete a read-only file, and git writes its objects read-only."""
     Path(path).chmod(stat.S_IWRITE)
     function(path)
+
+
+def remove_tree(path: Path) -> None:
+    """`shutil.rmtree` that also deletes read-only files: Windows refuses them, and git writes its objects so."""
+    shutil.rmtree(path, onexc=_writable_then_retry)
 
 
 def reset(machine: Machine, work: Path) -> Path:
     """A fresh copy of the machine at `work`; the same path every time within one test."""
     if work.exists():
-        shutil.rmtree(work, onexc=_writable_then_retry)
+        remove_tree(work)
     shutil.copytree(machine.root, work, symlinks=True)
     return work
 
