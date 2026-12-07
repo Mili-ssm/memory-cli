@@ -89,11 +89,7 @@ pub fn fold(text: &str) -> Result<String, Uncertain> {
         .filter(|c| canonical_combining_class(*c) == 0)
         .collect();
     let folded = caseless::default_case_fold_str(&bare);
-    Ok(folded
-        .split(py::is_space)
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" "))
+    Ok(py::squash(&folded))
 }
 
 /// `term_hits`: the terms found in any text, or in all of them joined, in file order; a soft term with a kind counts

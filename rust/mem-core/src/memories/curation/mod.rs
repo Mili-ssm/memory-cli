@@ -10,9 +10,9 @@ mod session;
 pub use fill::{Attempts, Fill};
 pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_line};
 
+use super::Unsupported;
 use super::matching::{self, Budget};
-use super::rules::Unsupported;
-use super::{Memory, sightings};
+use super::{Memory, Scope, sightings};
 use crate::py::dates::epoch_days;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -112,9 +112,29 @@ impl Decisions<'_> {
 /// folder already marked `from repository`).
 #[derive(Default)]
 pub struct Options<'a> {
-    pub since: Option<&'a str>,
+    pub since: Option<Since<'a>>,
     pub budget: Option<&'a mut Budget>,
     pub fill: Option<Fill<'a>>,
+}
+
+/// The `since` day and how a memory's file write day is read. The lookup is injected: `Since::of_files` reads file
+/// metadata and the system zone, lazily and only for the memories `changed_since` asks about (as Python does);
+/// tests pass a closure, so the decision over days needs no files.
+#[derive(Clone, Copy)]
+pub struct Since<'a> {
+    pub date: &'a str,
+    pub written: &'a dyn Fn(&Memory) -> Result<Option<i64>, Unsupported>,
+}
+
+impl<'a> Since<'a> {
+    /// `since` with the write day read from the memory's file.
+    #[must_use]
+    pub fn of_files(date: &'a str) -> Self {
+        Self {
+            date,
+            written: &written_day,
+        }
+    }
 }
 
 fn date_or<'a>(date: Option<&'a String>, default: &'a str) -> &'a str {
@@ -128,7 +148,8 @@ fn date_or<'a>(date: Option<&'a String>, default: &'a str) -> &'a str {
 /// [`Unsupported`] for a write time outside the years 1 to 9999: Python's `date.fromtimestamp` raises there (or
 /// fails with an `OSError` it catches, at the far end), and the folder's count is dropped.
 fn written_day(memory: &Memory) -> Result<Option<i64>, Unsupported> {
-    const OUT_OF_RANGE: Unsupported = Unsupported("a file write time outside the years 1 to 9999");
+    const OUT_OF_RANGE: Unsupported =
+        Unsupported::fixed("a file write time outside the years 1 to 9999");
     let Some(path) = memory.path.as_ref() else {
         return Ok(None);
     };
@@ -145,12 +166,12 @@ fn written_day(memory: &Memory) -> Result<Option<i64>, Unsupported> {
 
 /// `_changed_since`: handles of the memories changed on or after `since`, newest change first: created then, or
 /// its file written then, or no `created`, or the file cannot be read.
-fn changed_since(live: &[&Memory], since: &str) -> Result<Vec<String>, Unsupported> {
-    let since_day = epoch_days(since).unwrap_or(0);
+fn changed_since(live: &[&Memory], since: Since<'_>) -> Result<Vec<String>, Unsupported> {
+    let since_day = epoch_days(since.date).unwrap_or(0);
     let max_day = epoch_days(DATE_MAX).unwrap_or(0);
     let mut found: Vec<(i64, &str)> = Vec::new();
     for m in live {
-        let written = written_day(m)?;
+        let written = (since.written)(m)?;
         let created = m.created.as_deref().and_then(epoch_days);
         if let (Some(created), Some(written)) = (created, written) {
             if created < since_day && written < since_day {
@@ -226,7 +247,11 @@ fn moved<'a>(live: &[&'a Memory], unconfirmed: &HashSet<&str>) -> Vec<&'a Memory
 fn split_pairs(found: Vec<matching::Pair<'_>>) -> (Vec<Couple<'_>>, Vec<Couple<'_>>) {
     let (mut same, mut state) = (Vec::new(), Vec::new());
     for (a, b, _) in found {
-        if a.kind == "state" && b.kind == "state" && a.scope == "project" && b.scope == "project" {
+        if a.kind == "state"
+            && b.kind == "state"
+            && a.scope == Scope::Project
+            && b.scope == Scope::Project
+        {
             let rank = |m: &Memory| {
                 (
                     date_or(m.created.as_ref(), DATE_MIN).to_owned(),
@@ -275,7 +300,9 @@ pub fn decisions<'a>(
     options: Options<'_>,
 ) -> Result<Decisions<'a>, Unsupported> {
     if !arithmetic_holds(today) {
-        return Err(Unsupported("a day Python's date arithmetic overflows on"));
+        return Err(Unsupported::new(
+            "a day Python's date arithmetic overflows on",
+        ));
     }
     let Options {
         since,
@@ -306,7 +333,7 @@ pub fn decisions<'a>(
         seen: live
             .iter()
             .copied()
-            .filter(|m| m.scope == "project" && observed_often(m) && unpromoted(m))
+            .filter(|m| m.scope == Scope::Project && observed_often(m) && unpromoted(m))
             .collect(),
         stale: stale(&live, today, &unconfirmed),
         nofill: nofill(&kept, fill, today)?,
@@ -317,7 +344,7 @@ pub fn decisions<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{LABELS, unpromoted};
+    use super::{LABELS, Since, changed_since, unpromoted};
     use crate::memories::{Memory, Scope};
 
     #[test]
@@ -328,6 +355,21 @@ mod tests {
         assert!(unpromoted(&memory));
         memory.promote = Some("no");
         assert!(!unpromoted(&memory));
+    }
+
+    #[test]
+    fn changed_since_decides_from_the_days_it_is_given() {
+        let mut old = Memory::base(Scope::Project, "old");
+        old.created = Some("2024-01-01".into());
+        let mut touched = Memory::base(Scope::Project, "touched");
+        touched.created = Some("2024-01-01".into());
+        let written = |m: &Memory| Ok(Some(if m.handle == "touched" { 20_000 } else { 100 }));
+        let since = Since {
+            date: "2024-06-01",
+            written: &written,
+        };
+        let live = [&old, &touched];
+        assert_eq!(changed_since(&live, since).unwrap(), ["touched"]);
     }
 
     /// Without `tzdb-bundle-platform` jiff leaves a Windows system zone unknown, which reads as UTC.

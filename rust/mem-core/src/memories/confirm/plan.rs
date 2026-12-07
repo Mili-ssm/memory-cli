@@ -10,7 +10,7 @@ use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, defer, refuse};
 use crate::memories::sightings::{session_key, standing, standing_changes};
 use crate::memories::{MANUAL, Memory};
-use crate::py::{is_space, strip};
+use crate::py::{squash, strip};
 use crate::yaml::Value;
 use std::collections::HashSet;
 
@@ -230,10 +230,9 @@ fn plain_source(memory: &Memory, source: &str, note: Option<&str>) -> Option<Wri
         } else {
             format!("{body}\n")
         };
-        let words: Vec<&str> = note.split(is_space).filter(|w| !w.is_empty()).collect();
         changes.push((
             "body".to_owned(),
-            Some(Value::Str(format!("{head}{}\n", words.join(" ")))),
+            Some(Value::Str(format!("{head}{}\n", squash(note)))),
         ));
     }
     (!changes.is_empty()).then_some(changes)

@@ -10,7 +10,7 @@ const TEMP_SUFFIX: &str = ".mem-move.tmp";
 const CHILDREN_LISTED: usize = 5;
 
 /// `children.memories_label`.
-fn memories_label(count: usize) -> String {
+pub(super) fn memories_label(count: usize) -> String {
     if count == 1 {
         "1 memory".to_owned()
     } else {
@@ -58,7 +58,7 @@ fn leftovers(local: &Path) -> Result<usize, Unsupported> {
                 stack.push(path);
             } else if is_link(&path) {
                 if is_dir(&path) {
-                    return Err(Unsupported("a symlinked folder in .memory/".to_owned()));
+                    return Err(Unsupported::new("a symlinked folder in .memory/"));
                 }
             } else if kind.is_file()
                 && !entry

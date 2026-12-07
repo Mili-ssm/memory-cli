@@ -11,8 +11,11 @@
 //!
 //! Python's `closes the fd when fdopen fails` cases have no Rust counterpart: a `File` closes on drop.
 
+use super::WINDOWS;
 use super::files::{self, OpenFlags};
 use super::modes;
+use crate::files::{MAX_FILE_BYTES, decode_utf8, io_error, is_link};
+use crate::py::PyError;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -89,6 +92,48 @@ pub fn read_bounded(
         )));
     }
     Ok(data)
+}
+
+/// `safe_io.read_bounded` then a UTF-8 decode, with the exception Python raises: the text of a regular file of at
+/// most `limit` bytes. A project file is never opened through a symlink; `follow_symlinks` is true for the global
+/// folder.
+///
+/// # Errors
+/// Too large, not a regular file or a symlink, undecodable, or an I/O error, each as the `PyError` Python raises.
+pub fn read_text_bounded(
+    path: &Path,
+    limit: u64,
+    follow_symlinks: bool,
+) -> Result<String, PyError> {
+    match read_bounded(path, limit, follow_symlinks) {
+        Ok(bytes) => decode_utf8(bytes),
+        Err(SafeIoError::Unsafe(text)) => Err(PyError::new("UnsafePathError", text)),
+        Err(SafeIoError::TooLarge(_)) => Err(PyError::new(
+            "FileTooLargeError",
+            format!("larger than {} KiB, not read", MAX_FILE_BYTES / 1024),
+        )),
+        Err(SafeIoError::Io(error)) => Err(open_error(path, &error)),
+    }
+}
+
+/// The text of a failed `os.open`. On Windows Python opens through the C runtime, which reports `errno` values
+/// with their C texts (`[Errno 2] No such file or directory`), not the Win32 code and message `std` gives.
+fn open_error(path: &Path, error: &std::io::Error) -> PyError {
+    if WINDOWS {
+        // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND map to ENOENT, ERROR_ACCESS_DENIED to EACCES.
+        let crt = match error.raw_os_error() {
+            Some(2 | 3) => Some(("FileNotFoundError", 2, "No such file or directory")),
+            Some(5) => Some(("PermissionError", 13, "Permission denied")),
+            _ => None,
+        };
+        if let Some((name, errno, text)) = crt {
+            return PyError::new(
+                name,
+                format!("[Errno {errno}] {text}: '{}'", path.display()),
+            );
+        }
+    }
+    io_error(path, error)
 }
 
 /// `safe_io.read_tail`: the last `limit` bytes of a regular file, opened like `read_bounded`, without the first
@@ -181,7 +226,7 @@ pub fn append_text(path: &Path, text: &str) -> io::Result<()> {
 /// # Errors
 /// `Unsafe`, with the offending path.
 pub fn refuse_symlink_chain(root: &Path, path: &Path) -> Result<(), SafeIoError> {
-    if files::is_link(root) {
+    if is_link(root) {
         return Err(SafeIoError::Unsafe(format!(
             "{} is a symlink",
             root.display()
@@ -197,7 +242,7 @@ pub fn refuse_symlink_chain(root: &Path, path: &Path) -> Result<(), SafeIoError>
     let mut current: PathBuf = root.to_path_buf();
     for part in below {
         current.push(part);
-        if files::is_link(&current) {
+        if is_link(&current) {
             return Err(SafeIoError::Unsafe(format!(
                 "{} is a symlink",
                 current.display()
@@ -251,7 +296,7 @@ mod tests {
         }
         replace_file(&target, b"new", None).unwrap();
         assert_eq!(fs::read_to_string(&victim).unwrap(), "precious");
-        assert!(!files::is_link(&target));
+        assert!(!is_link(&target));
         assert_eq!(fs::read(&target).unwrap(), b"new");
         #[cfg(unix)]
         assert_eq!(mode_of(&target), 0o666 & !modes::umask());
@@ -362,6 +407,52 @@ mod tests {
                 Err(SafeIoError::Unsafe(_))
             ));
             assert_eq!(read_bounded(&link, 9, true).unwrap(), b"12345");
+        }
+    }
+
+    #[test]
+    fn test_read_text_bounded_maps_each_failure_to_python_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        fs::write(&file, "ab").unwrap();
+        assert_eq!(read_text_bounded(&file, 5, false).unwrap(), "ab");
+        let big = read_text_bounded(&file, 1, false).unwrap_err();
+        assert_eq!(
+            big.text(),
+            "FileTooLargeError: larger than 1024 KiB, not read"
+        );
+        // Windows refuses to open a folder at all (access denied), so only POSIX reaches the regular-file check.
+        #[cfg(unix)]
+        {
+            let place = dir.path().display();
+            let not_file = read_text_bounded(dir.path(), 9, false).unwrap_err();
+            assert_eq!(
+                not_file.text(),
+                format!("UnsafePathError: {place} is not a regular file")
+            );
+        }
+        let missing = dir.path().join("none");
+        let gone = read_text_bounded(&missing, 9, false).unwrap_err();
+        assert_eq!(
+            gone.text(),
+            format!(
+                "FileNotFoundError: [Errno 2] No such file or directory: '{}'",
+                missing.display()
+            )
+        );
+        fs::write(&file, b"\xff").unwrap();
+        let bad = read_text_bounded(&file, 9, false).unwrap_err();
+        assert_eq!(
+            bad.text(),
+            "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+        );
+        let link = dir.path().join("link");
+        if symlink(&link, &file) {
+            let refused = read_text_bounded(&link, 9, false).unwrap_err();
+            assert_eq!(
+                refused.text(),
+                format!("UnsafePathError: {} is a symlink", link.display())
+            );
         }
     }
 

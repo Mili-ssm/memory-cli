@@ -4,6 +4,7 @@
 
 use super::Note;
 use super::discover::discover_notes;
+use super::meta::get;
 use super::topics::Topics;
 use crate::py::dates::{epoch_days, iso_date};
 use crate::yaml::Value;
@@ -14,13 +15,8 @@ const MODEL_SPECIFIC_ROOT: &str = "llm";
 const RETEST_DAYS: i64 = 365;
 const REREAD_DAYS: i64 = 182;
 
-fn get<'a>(map: &'a [(Value, Value)], key: &str) -> Option<&'a Value> {
-    map.iter()
-        .find_map(|(k, v)| matches!(k, Value::Str(s) if s == key).then_some(v))
-}
-
-fn text<'a>(map: &'a [(Value, Value)], key: &str) -> Option<&'a str> {
-    match get(map, key) {
+fn text<'a>(meta: &'a Value, key: &str) -> Option<&'a str> {
+    match get(meta, key) {
         Some(Value::Str(s)) => Some(s),
         _ => None,
     }
@@ -44,9 +40,7 @@ fn iso_days(value: &str) -> Option<i64> {
 
 /// Whether `note` is a note of `kind` under `home` that lists a topic of `scope`, with the day of its `field`.
 fn due_day(note: &Note, kind: &str, home: &str, scope: &HashSet<&str>, field: &str) -> Option<i64> {
-    let Value::Map(meta) = &note.meta else {
-        return None;
-    };
+    let meta = &note.meta;
     if note.kind != kind || note.error.is_some() || !note.rel.starts_with(home) {
         return None;
     }
@@ -84,8 +78,7 @@ pub fn due_counts(root: &Path, today: &str) -> (usize, usize) {
         {
             retests += 1;
         }
-        if let Value::Map(meta) = &note.meta
-            && text(meta, "kind") == Some("web")
+        if text(&note.meta, "kind") == Some("web")
             && due_day(&note, "literature", &literature, &scope, "added")
                 .is_some_and(|day| today - day > REREAD_DAYS)
         {

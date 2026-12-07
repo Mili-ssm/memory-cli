@@ -12,7 +12,7 @@
 
 use crate::config::{Env, data_dir};
 use crate::files::resolve;
-use crate::memories::search::Unsupported;
+use crate::memories::Unsupported;
 use crate::py::json;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
@@ -136,10 +136,6 @@ fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
     out
 }
 
-fn unsupported(reason: &str) -> Unsupported {
-    Unsupported(reason.to_owned())
-}
-
 /// Whether `read_registry` accepts the value: a mapping of mappings, each with a text `path`.
 fn usable(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
@@ -195,7 +191,7 @@ pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, U
     let path = resolve(project);
     let path = path
         .to_str()
-        .ok_or_else(|| unsupported("a project path that is not UTF-8"))?;
+        .ok_or_else(|| Unsupported::new("a project path that is not UTF-8"))?;
     let current = match std::fs::read(data.join(REGISTRY_FILE)) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(file) => Some(file),
@@ -208,13 +204,13 @@ pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, U
     if let Some(file) = &current {
         match json::parse(file) {
             Err(json::OnlyPython) => {
-                return Err(unsupported("a registry only Python's json reads"));
+                return Err(Unsupported::new("a registry only Python's json reads"));
             }
             Ok(Some(value)) if usable(&value) => {}
             Ok(_) => return Ok(None),
         }
         let Ok(Ordered(parsed)) = serde_json::from_str::<Ordered<Ordered<Scalar>>>(file) else {
-            return Err(unsupported(
+            return Err(Unsupported::new(
                 "a registry entry this port does not write back",
             ));
         };
@@ -275,7 +271,7 @@ pub fn write(planned: &Planned) -> std::io::Result<()> {
 /// [`Unsupported`] when Python would create or change the file.
 pub(crate) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
     match plan(env, project, today)? {
-        Some(planned) if planned.changes => Err(unsupported(
+        Some(planned) if planned.changes => Err(Unsupported::new(
             "Python would create or change the registry of projects",
         )),
         _ => Ok(()),

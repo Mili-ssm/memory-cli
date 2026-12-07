@@ -13,5 +13,5 @@ mod tests;
 
 pub(crate) use choose::eligible;
 pub use choose::{Choice, choose};
-pub use digest::{Digest, Unsupported, read_digest, topics_of};
+pub use digest::{Digest, read_digest, topics_of};
 pub use start::{Start, Stats, start};

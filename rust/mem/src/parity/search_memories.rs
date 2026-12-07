@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::Instant;
 
 /// The command word of the entry.
 pub(super) const COMMAND: &str = "__search-memories";
@@ -80,6 +81,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         store,
         children: args.children,
         exclude: &args.exclude,
+        clock: Instant::now,
     };
     let output = match load(&request) {
         Err(why) => json!({"unsupported": why.0}),

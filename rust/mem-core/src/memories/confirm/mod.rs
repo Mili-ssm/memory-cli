@@ -87,7 +87,7 @@ fn scanned(call: &Call, memory: &Memory) -> Result<Screened, Outcome> {
         call.env,
         (&note, &note),
         memory.kind,
-        memory.scope == "global" && !note.is_empty(),
+        memory.scope == Scope::Global && !note.is_empty(),
         false,
     )
 }
@@ -121,11 +121,7 @@ fn prepare(
         return Err(refused);
     }
     let screened = scanned(call, memory)?;
-    let scope = if memory.scope == "project" {
-        Scope::Project
-    } else {
-        Scope::Global
-    };
+    let scope = memory.scope;
     if writable(memory).is_err() {
         return defer("a record whose YAML this port does not write back");
     }
@@ -201,7 +197,7 @@ fn apply(call: &Call, decision: Decision) -> Outcome {
     }
     let entry = [
         ("cmd", Json::Str(call.command.to_owned())),
-        ("scope", Json::Str(memory.scope.to_owned())),
+        ("scope", Json::Str(memory.scope.name().to_owned())),
     ];
     log_usage_line(call.store, &entry, call.env, call.cwd);
     let stdout = match plan.report {

@@ -6,6 +6,7 @@
 //! count; where either would write, and wherever a piece of the text is [`Unsupported`], the answer is that error and
 //! the command goes to Python before it prints anything.
 
+use super::project::memories_label;
 use super::{Notices, Request, Unsupported, notices};
 use crate::config::now;
 use crate::config::{Env, data_dir, today};
@@ -19,7 +20,7 @@ use crate::memories::{
     due_counts, due_line, load_memories,
 };
 use crate::platform::executables;
-use crate::py::is_space;
+use crate::py::{squash, universal_newlines};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::Read;
@@ -56,17 +57,13 @@ pub struct Index<'a> {
     pub limit: i64,
 }
 
-fn unsupported(reason: &str) -> Unsupported {
-    Unsupported(reason.to_owned())
-}
-
 /// `bytes` as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
 fn decode(bytes: &[u8]) -> Cow<'_, str> {
     let text = String::from_utf8_lossy(bytes);
     if !text.contains('\r') {
         return text;
     }
-    Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    Cow::Owned(universal_newlines(&text))
 }
 
 /// The first `count` characters of `text`.
@@ -77,8 +74,9 @@ fn first_chars(text: &str, count: usize) -> &str {
     }
 }
 
-/// `frontmatter.split(head)` has `superseded_by:` at the start of a line, for the first characters of a note read as
-/// Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
+/// `_is_superseded_file`: whether the frontmatter of the note at `path` has a `superseded_by:` line. Only the first
+/// [`HEAD_CHARS`] characters count, read as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r`
+/// read as `\n`; a file that cannot be opened is not superseded.
 fn is_superseded(path: &Path) -> bool {
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
@@ -108,6 +106,7 @@ fn is_superseded(path: &Path) -> bool {
 }
 
 /// `_count_notes`: the notes by file name, those with `superseded_by` in their frontmatter left out.
+/// Not `notes::discover`'s `note_files`: Python's `_count_notes` differs from `discover_notes` on purpose.
 fn count_notes(store: &Path) -> usize {
     let mut found: Vec<PathBuf> = Vec::new();
     for kind in ["literature", "knowledge"] {
@@ -127,15 +126,6 @@ fn count_notes(store: &Path) -> usize {
         }
     }
     found.iter().filter(|path| !is_superseded(path)).count()
-}
-
-/// `memories_label`.
-fn memories_label(count: usize) -> String {
-    if count == 1 {
-        "1 memory".to_owned()
-    } else {
-        format!("{count} memories")
-    }
 }
 
 /// A missing date sorts as `date.min`.
@@ -162,8 +152,7 @@ fn newest_first(a: &Memory, b: &Memory) -> Ordering {
 fn memory_rows(mine: &[&Memory]) -> Vec<String> {
     mine.iter()
         .map(|m| {
-            let words: Vec<&str> = m.claim.split(is_space).filter(|w| !w.is_empty()).collect();
-            let mut claim = words.join(" ");
+            let mut claim = squash(&m.claim);
             if claim.chars().count() > CLAIM_LIMIT {
                 claim = claim.chars().take(CLAIM_LIMIT).collect::<String>() + "…";
             }
@@ -316,9 +305,9 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
 
 /// The "Curation due" count of both folders (`_index_due_counts`), one pair budget for both.
 fn due_of(env: &Env, day: &str, project: &Loaded, global: &Loaded) -> Result<Due, Unsupported> {
-    let passes = Passes::read(env).map_err(|why| unsupported(why.0))?;
-    let marks = Marks::read(env).map_err(|why| unsupported(why.0))?;
-    let attempts = Attempts::read(data_dir(env).as_deref()).map_err(|why| unsupported(why.0))?;
+    let passes = Passes::read(env)?;
+    let marks = Marks::read(env)?;
+    let attempts = Attempts::read(data_dir(env).as_deref())?;
     let scan = Scan {
         today: day,
         passes: Some(&passes),
@@ -331,7 +320,6 @@ fn due_of(env: &Env, day: &str, project: &Loaded, global: &Loaded) -> Result<Due
         &scan,
         &mut Budget::new(PAIR_WORK),
     )
-    .map_err(|why| unsupported(why.0))
 }
 
 /// `_index_triage_line`.
@@ -377,7 +365,9 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
     let codex = env.get_exact("MEM_HOST") == Some("codex");
     // Python then appends how to run `mem` by its absolute path (`shell_mem`: the interpreter and plugin root)
     if codex && executables::resolve("mem", None, true).is_none() {
-        return Err(unsupported("the Codex host has no `mem` launcher on PATH"));
+        return Err(Unsupported::new(
+            "the Codex host has no `mem` launcher on PATH",
+        ));
     }
     let day = today(env);
     let found = places(request, &day)?;
@@ -413,8 +403,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
         lines: extra,
         worse,
         ..
-    } = rules::start(&project.memories, &global.memories, &day, env)
-        .map_err(|why| unsupported(why.0))?;
+    } = rules::start(&project.memories, &global.memories, &day, env)?;
     counts.extend(worse);
 
     let lines = Lines {
@@ -435,7 +424,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
         .chars()
         .any(|c| crate::files::surrogate_of(c).is_some())
     {
-        return Err(unsupported("a name Python cannot print"));
+        return Err(Unsupported::new("a name Python cannot print"));
     }
     Ok(text)
 }

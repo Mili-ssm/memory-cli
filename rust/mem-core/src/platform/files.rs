@@ -118,13 +118,6 @@ pub fn is_link_refusal(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.downcast_ref::<LinkRefused>().is_some())
 }
 
-/// `files.is_link`: `path` is a symlink, or on Windows a junction (std counts both as links).
-#[must_use]
-pub fn is_link(path: &Path) -> bool {
-    path.symlink_metadata()
-        .is_ok_and(|info| info.file_type().is_symlink())
-}
-
 /// `files.is_remote_or_device_path`: on Windows, a UNC path (`\\server\share`) or a device path (`\\?\`, `\\.\`,
 /// `\??\` prefix); `/` counts as `\` first, as Windows reads it. False on Unix, where a leading `//` is local.
 #[must_use]
@@ -170,7 +163,7 @@ fn options(flags: OpenFlags, follow_symlinks: bool, nonblock: bool) -> OpenOptio
 
 fn open(path: &Path, flags: OpenFlags, follow_symlinks: bool, nonblock: bool) -> io::Result<File> {
     #[cfg(windows)]
-    if !follow_symlinks && is_link(path) {
+    if !follow_symlinks && crate::files::is_link(path) {
         // Python's `lstat` first: also catches a junction, which cannot be opened as a file at all
         return Err(link_error(path));
     }
@@ -350,6 +343,7 @@ pub fn replace_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::is_link;
     use std::io::{Read, Write};
 
     fn denied() -> io::Error {

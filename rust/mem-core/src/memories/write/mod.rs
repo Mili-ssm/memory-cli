@@ -16,9 +16,9 @@ pub use journal::log_before;
 use super::load::{read, stem};
 use super::sightings::version_list;
 use super::{Memory, Scope};
-use crate::files::{self, MAX_FILE_BYTES};
+use crate::files::MAX_FILE_BYTES;
 use crate::frontmatter;
-use crate::platform::safe_io;
+use crate::platform::safe_io::{self, read_text_bounded};
 use crate::py::PyError;
 use crate::yaml::{self, Layout, Profile, Value};
 use std::fmt;
@@ -50,14 +50,6 @@ impl fmt::Display for UpdateError {
 }
 
 impl std::error::Error for UpdateError {}
-
-fn scope_of(memory: &Memory) -> Scope {
-    if memory.scope == "project" {
-        Scope::Project
-    } else {
-        Scope::Global
-    }
-}
 
 fn is_key(key: &Value, name: &str) -> bool {
     matches!(key, Value::Str(text) if text == name)
@@ -175,7 +167,7 @@ fn reparsed(memory: &Memory) -> Result<Memory, UpdateError> {
         .file_name()
         .map(|name| stem(&name.to_string_lossy()).to_owned())
         .unwrap_or_default();
-    Ok(read(path, scope_of(memory), &handle))
+    Ok(read(path, memory.scope, &handle))
 }
 
 /// Whether this port can rewrite the memory's file, asked before any side effect so that a command decides
@@ -188,7 +180,7 @@ pub fn writable(memory: &Memory) -> Result<(), UpdateError> {
     let Some(path) = memory.path.as_deref() else {
         return Ok(());
     };
-    let Ok(text) = files::read_text_bounded(path, MAX_FILE_BYTES, memory.scope != "project") else {
+    let Ok(text) = read_text_bounded(path, MAX_FILE_BYTES, memory.scope != Scope::Project) else {
         return Ok(());
     };
     match apply(memory, "", &[], &text) {
@@ -210,7 +202,7 @@ pub fn update(memory: &Memory, today: &str, changes: &Changes) -> Result<Memory,
         .path
         .as_deref()
         .ok_or_else(|| UpdateError::Python(PyError::new("ValueError", "the memory has no file")))?;
-    let text = files::read_text_bounded(path, MAX_FILE_BYTES, memory.scope != "project")
+    let text = read_text_bounded(path, MAX_FILE_BYTES, memory.scope != Scope::Project)
         .map_err(UpdateError::Python)?;
     let rewritten = apply(memory, today, changes, &text)?;
     safe_io::replace_file(path, rewritten.as_bytes(), None).map_err(UpdateError::Io)?;

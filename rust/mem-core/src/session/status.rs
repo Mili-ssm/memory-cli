@@ -8,7 +8,7 @@
 use super::Unsupported;
 use crate::files::is_file;
 use crate::files::resolve;
-use crate::py::is_space;
+use crate::py::{squash, universal_newlines};
 use serde_json::{Map, Value};
 use sha1::{Digest as _, Sha1};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const STATUS_NAME: &str = "status.json";
 const STALE_RUNNING_SECONDS: f64 = 3600.0;
-const REASON_CAP: usize = 200;
+pub(super) const REASON_CAP: usize = 200;
 const SETTLE_LOG: &str = ".settle-log";
 const SETTLE_STATE: &str = ".settle-state.json";
 /// The settlings that changed a record, in the order the line lists them.
@@ -25,12 +25,11 @@ const SETTLE_WORDS: [(&str, &str); 2] = [("merge", "merged"), ("supersede", "sup
 /// Past this many seconds the local day may fall in year 10000, where Python raises.
 const LATEST_SECONDS: f64 = 253_402_214_400.0;
 
-pub(super) fn unsupported(reason: &str) -> Unsupported {
-    Unsupported(reason.to_owned())
-}
-
 /// `json.loads` of a text: `None` when Python would also fail. Python reads `NaN`, `Infinity` and numbers past
 /// the float range, which serde does not.
+///
+/// Not `py::json::parse`: that one also defers a lone surrogate escape and nesting past 128, which here read as not
+/// JSON. Merging them would widen what this command defers to Python.
 pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
     match serde_json::from_str::<Value>(text) {
         Ok(value) => Ok(Some(value)),
@@ -39,7 +38,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
                 || text.contains("Infinity")
                 || error.to_string().starts_with("number out of range")
             {
-                Err(unsupported(
+                Err(Unsupported::new(
                     "a JSON number Python reads and this port does not",
                 ))
             } else {
@@ -52,7 +51,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
 /// `Path.read_text(encoding="utf-8")` with universal newlines; `None` when it raises.
 pub(super) fn read_text(path: &Path) -> Option<String> {
     let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
-    Some(text.replace("\r\n", "\n").replace('\r', "\n"))
+    Some(universal_newlines(&text))
 }
 
 /// `jobs.read_json`: the file's object, `{}` for anything else.
@@ -86,7 +85,7 @@ pub(super) fn int_of(value: Option<&Value>) -> Result<Option<i64>, Unsupported> 
     match value {
         Some(Value::Bool(b)) => Ok(Some(i64::from(*b))),
         Some(Value::Number(n)) if n.is_i64() => Ok(n.as_i64()),
-        Some(Value::Number(n)) if n.is_u64() => Err(unsupported("an integer past 64 bits")),
+        Some(Value::Number(n)) if n.is_u64() => Err(Unsupported::new("an integer past 64 bits")),
         _ => Ok(None),
     }
 }
@@ -98,7 +97,7 @@ fn text_of(value: &Value) -> Result<String, Unsupported> {
         Value::Null => Ok("None".to_owned()),
         Value::Bool(b) => Ok(if *b { "True" } else { "False" }.to_owned()),
         Value::Number(n) if n.is_i64() || n.is_u64() => Ok(n.to_string()),
-        _ => Err(unsupported(
+        _ => Err(Unsupported::new(
             "a value whose Python text this port does not reproduce",
         )),
     }
@@ -107,8 +106,7 @@ fn text_of(value: &Value) -> Result<String, Unsupported> {
 /// `" ".join(text.split())[:200]`.
 fn reason_of(value: &Value) -> Result<String, Unsupported> {
     let text = text_of(value)?;
-    let words: Vec<&str> = text.split(is_space).filter(|w| !w.is_empty()).collect();
-    Ok(words.join(" ").chars().take(REASON_CAP).collect())
+    Ok(squash(&text).chars().take(REASON_CAP).collect())
 }
 
 fn log_of(value: &Value) -> Result<String, Unsupported> {
@@ -158,7 +156,7 @@ fn failure(status: &Map<String, Value>, now: f64) -> Option<Failure> {
 /// The local day of a timestamp, as `datetime.fromtimestamp(seconds).date().isoformat()`; `None` where Python raises.
 fn local_day(seconds: f64) -> Result<Option<String>, Unsupported> {
     if !(0.0..=LATEST_SECONDS).contains(&seconds) {
-        return Err(unsupported(
+        return Err(Unsupported::new(
             "a timestamp whose local day depends on the platform",
         ));
     }
@@ -184,7 +182,7 @@ fn day_of(at: &Value, now: f64) -> Result<Option<String>, Unsupported> {
     match at {
         Value::Number(n) => n.as_f64().map_or(Ok(None), local_day),
         Value::Bool(_) => local_day(1.0),
-        Value::String(_) => Err(unsupported("a text where a timestamp is read")),
+        Value::String(_) => Err(Unsupported::new("a text where a timestamp is read")),
         _ => Ok(None),
     }
 }
@@ -212,7 +210,7 @@ fn store_dir(data: &Path, job: &str, store: &Path) -> Result<PathBuf, Unsupporte
     let resolved = resolve(store);
     let text = resolved
         .to_str()
-        .ok_or_else(|| unsupported("a store path that is not UTF-8"))?;
+        .ok_or_else(|| Unsupported::new("a store path that is not UTF-8"))?;
     // `hashlib.sha1(...).hexdigest()[:12]`: the first six bytes in lowercase hex.
     let name = Sha1::digest(text.as_bytes())
         .iter()
@@ -304,7 +302,7 @@ fn read_log(folder: &Path) -> Result<Option<Vec<Map<String, Value>>>, Unsupporte
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(None); // a UnicodeDecodeError is not caught: the line is left out
     };
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = universal_newlines(&text);
     let mut found = Vec::new();
     for line in text.split('\n') {
         if let Some(Value::Object(entry)) = parse(line)? {

@@ -1,11 +1,11 @@
 //! The digest file of the loaded lessons and its fingerprints (`digest/lessons.py`: `read`, `topics_of`;
 //! `memories/fingerprints.py`).
 
-use super::super::Memory;
+use super::super::{Memory, Unsupported};
 use super::choose::{INDEX, OVER, choose};
 use crate::files::{code_points, escape_json};
 use crate::py::json;
-use crate::py::{is_space, line_count, strip};
+use crate::py::{line_count, squash, strip};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
@@ -16,10 +16,6 @@ const FILE: &str = "rules-digest.json";
 const HEADING_LIMIT: usize = 80;
 const SHORT_LIMIT: usize = 120;
 const MIN_LESSONS: usize = 2;
-
-/// An input Rust cannot read the way Python does; the caller defers to Python.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsupported(pub &'static str);
 
 /// A handle or claim holds a stand-in for an undecodable file name byte: Python cannot encode it to hash it, so its
 /// digest path fails and the block prints without the digest.
@@ -110,8 +106,7 @@ pub(super) fn fingerprint(parts: &[&str]) -> Result<String, Unhashable> {
         if i > 0 {
             text.push('\0');
         }
-        let words: Vec<&str> = part.split(is_space).filter(|w| !w.is_empty()).collect();
-        text.push_str(&words.join(" "));
+        text.push_str(&squash(part));
     }
     let hash = Sha256::digest(text.as_bytes());
     Ok(hash.iter().take(8).fold(String::new(), |mut out, byte| {
@@ -189,7 +184,7 @@ pub fn read_digest(data: Option<&Path>) -> Result<Digest, Unsupported> {
         Ok(Some(raw)) => raw,
         Ok(None) => return Ok(Digest::default()),
         Err(json::OnlyPython) => {
-            return Err(Unsupported("a digest file only Python's json reads"));
+            return Err(Unsupported::new("a digest file only Python's json reads"));
         }
     };
     let Some(topics) = raw.get("topics").and_then(Value::as_object) else {

@@ -18,7 +18,8 @@ mod tracked;
 
 use crate::config::Env;
 use crate::files::resolve;
-use crate::memories::{Memory, Scope, load_memories, load_memories_within, standing};
+use crate::memories::sightings::quarantined;
+use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_within};
 pub(crate) use folders::{Folders, parent_labels};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -42,10 +43,6 @@ fn parent_budget(env: &Env) -> Duration {
         .map_or(PARENT_BUDGET, Duration::from_millis)
 }
 
-/// A case the port leaves to Python, with the reason.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsupported(pub String);
-
 /// What a search is asked from.
 pub struct Request<'a> {
     /// The working folder; `None` when it cannot be read.
@@ -57,6 +54,9 @@ pub struct Request<'a> {
     pub children: bool,
     /// Resolved paths whose records parents and children leave out (a project asked for by name prints once).
     pub exclude: &'a HashSet<PathBuf>,
+    /// The clock of the parents' time budget, read once the project and global memories are loaded and the
+    /// parents found, where Python's `parents.py` starts it.
+    pub clock: fn() -> Instant,
 }
 
 /// The memories of one scope, under the label that names it in output.
@@ -81,10 +81,6 @@ pub struct Loaded {
     pub skipped: Vec<PathBuf>,
     /// The parents and children left out for size or time (one stderr line each).
     pub dropped: Vec<String>,
-}
-
-fn quarantined(memory: &Memory) -> bool {
-    memory.scope == Scope::Global.name() && standing(memory) == Some("unconfirmed")
 }
 
 /// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
@@ -123,7 +119,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         Some(cwd) => folders.parents(cwd)?,
         None => Vec::new(),
     };
-    let started = Instant::now();
+    let started = (request.clock)();
     let budget = parent_budget(request.env);
     for (folder, label) in parents.iter().zip(parent_labels(&parents)) {
         let loaded = load_memories_within(

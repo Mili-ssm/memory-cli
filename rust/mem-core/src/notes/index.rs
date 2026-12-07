@@ -3,7 +3,7 @@
 //! Python: a write error (permissions, a full disk) can leave the earlier READMEs already written.
 
 use super::discover::{discover_notes, read_text};
-use super::show::get;
+use super::meta::get;
 use super::topics::Topics;
 use super::{Note, Stop};
 use crate::files;

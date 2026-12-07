@@ -3,6 +3,7 @@
 use super::parse::parse_text;
 use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
+use crate::platform::safe_io::read_text_bounded;
 use std::path::{Path, PathBuf};
 
 /// `Path.stem` of a `.md` file name: the name without the suffix, except that `.md` alone is all stem.
@@ -15,7 +16,7 @@ pub(super) fn stem(name: &str) -> &str {
 }
 
 pub(super) fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
-    let mut memory = match files::read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
+    let mut memory = match read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
         Ok(text) => parse_text(scope, handle, &text),
         Err(failure) => Memory::failed(scope, handle, &failure),
     };
@@ -42,13 +43,7 @@ fn paths_in(names: Vec<(String, PathBuf)>, scope: Scope) -> Vec<(String, PathBuf
 /// itself is a symlink. A project file that is a symlink is skipped.
 #[must_use]
 pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
-    if !loadable(folder, scope) {
-        return Vec::new();
-    }
-    paths_in(files::glob_suffix(folder, ".md"), scope)
-        .iter()
-        .map(|(name, path)| read(path, scope, stem(name)))
-        .collect()
+    load_memories_within(folder, scope, usize::MAX, || false).unwrap_or_default()
 }
 
 /// `load_memories_within`: like `load_memories`, but `None` (nothing loaded) when the folder holds more than

@@ -1,7 +1,7 @@
 //! How the loaded lessons print: the block in its three layouts, and the line for those that did not fit
 //! (`rules.block`, `grouped`, `_digested`, `index_lines`, `more_line`).
 
-use super::super::Memory;
+use super::super::{Memory, Scope};
 use super::choose::{Choice, INDEX, OVER, RULES_LIMIT, entry, line};
 use super::digest::{Digest, Unhashable};
 use crate::files::code_points;
@@ -72,7 +72,7 @@ fn digest_plan<'a>(
             used_heads += head.chars().count();
             let mut items: Vec<Item> = Vec::new();
             for m in ms {
-                let text = if m.scope == "global" {
+                let text = if m.scope == Scope::Global {
                     speaking.digest.line(topic, m, lessons)?
                 } else {
                     None

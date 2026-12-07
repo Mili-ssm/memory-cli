@@ -6,8 +6,9 @@ mod links;
 mod tests;
 
 use super::Note;
-use super::find::{Filters, Stop, matching_notes, title};
-use super::show::get;
+use super::find::{Filters, Stop, matching_notes};
+use super::meta::get;
+use super::meta::title;
 use crate::memories::tokenize;
 use crate::yaml::Value;
 use crate::yaml::python;
@@ -18,7 +19,7 @@ use std::sync::OnceLock;
 pub use links::link_targets;
 
 const BM25_K1: f64 = 2.0;
-/// Field order matters: Python sums the weighted frequencies in this order.
+/// The searchable fields: the title and the body (see [`fields`]).
 const FIELDS: usize = 2;
 const FIELD_WEIGHTS: [f64; FIELDS] = [8.0, 1.0];
 const FIELD_B: [f64; FIELDS] = [0.3, 0.75];
@@ -205,7 +206,8 @@ impl Corpus {
         scored
     }
 
-    /// The length-normalized term frequency summed over the fields, in field order.
+    /// The length-normalized term frequency summed over the fields, in field order: Python adds the weighted
+    /// frequencies in that order, so the sum is not reorderable (float addition).
     fn weighted_frequency(&self, index: usize, term: &str) -> f64 {
         let mut tf = 0.0_f64;
         for f in 0..FIELDS {

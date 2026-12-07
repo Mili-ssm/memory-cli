@@ -6,10 +6,10 @@
 //! print a line) is [`Unsupported`] and the caller hands the command to Python. So is every case where Python prints
 //! a message about the resolution (a broken `workspace.toml`, a linked project whose folder cannot be reached).
 
-use super::Unsupported;
 use crate::config::{Env, config_dir};
 use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
+use crate::memories::Unsupported;
 use crate::memories::locations::{Locations, Refusal, main_worktree};
 use crate::platform::modes::owned_by_me;
 use crate::platform::safe_io::{SafeIoError, read_bounded};
@@ -23,10 +23,6 @@ const WORKSPACE_FILE: &str = "workspace.toml";
 const MAX_SMALL_BYTES: u64 = 4 * 1024;
 /// `parents.GIT_TIMEOUT`: per git call.
 const GIT_TIMEOUT: Duration = Duration::from_secs(2);
-
-fn unsupported(reason: &str) -> Unsupported {
-    Unsupported(reason.to_owned())
-}
 
 /// `Path(base) / rest`: `base` itself for an empty `rest`.
 fn under(base: &str, rest: &str) -> PathBuf {
@@ -53,8 +49,8 @@ pub(crate) struct Folders<'a> {
 /// A refusal of `memories::locations` as the caller's [`Unsupported`].
 fn refused(refusal: Refusal) -> Unsupported {
     match refusal {
-        Refusal::Python(reason) => Unsupported(reason),
-        Refusal::Unreachable => unsupported("a linked project whose folder cannot be reached"),
+        Refusal::Python(reason) => Unsupported::new(reason),
+        Refusal::Unreachable => Unsupported::new("a linked project whose folder cannot be reached"),
     }
 }
 
@@ -118,7 +114,7 @@ impl<'a> Folders<'a> {
                     .env
                     .get("HOME")
                     .filter(|h| !h.is_empty()) // Python falls back to the password database
-                    .ok_or_else(|| unsupported("no HOME"))?;
+                    .ok_or_else(|| Unsupported::new("no HOME"))?;
                 return Ok(Some(under(home, named.get(2..).unwrap_or_default())));
             }
             return Ok(Some(PathBuf::from(named)));
@@ -134,17 +130,17 @@ impl<'a> Folders<'a> {
         let bytes = match read_bounded(&file, MAX_SMALL_BYTES, false) {
             Ok(bytes) => bytes,
             Err(SafeIoError::Io(e)) if e.kind() == ErrorKind::NotFound => return Ok(true),
-            Err(_) => return Err(unsupported("an unreadable workspace.toml")),
+            Err(_) => return Err(Unsupported::new("an unreadable workspace.toml")),
         };
-        let text =
-            String::from_utf8(bytes).map_err(|_| unsupported("an unreadable workspace.toml"))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| Unsupported::new("an unreadable workspace.toml"))?;
         let table: toml::Table = text
             .parse()
-            .map_err(|_| unsupported("a broken workspace.toml"))?;
+            .map_err(|_| Unsupported::new("a broken workspace.toml"))?;
         match table.get("parents") {
             None => Ok(true),
             Some(toml::Value::Boolean(flag)) => Ok(*flag),
-            Some(_) => Err(unsupported("a workspace.toml with a bad `parents`")),
+            Some(_) => Err(Unsupported::new("a workspace.toml with a bad `parents`")),
         }
     }
 
@@ -164,7 +160,10 @@ impl<'a> Folders<'a> {
         if self.env.get("MEM_SANDBOX") == Some("1") {
             return Ok(Vec::new());
         }
-        let home = self.env.get("HOME").ok_or_else(|| unsupported("no HOME"))?;
+        let home = self
+            .env
+            .get("HOME")
+            .ok_or_else(|| Unsupported::new("no HOME"))?;
         let home = resolve(Path::new(home));
         let Some(root) = self.project_root(cwd, Some(GIT_TIMEOUT))? else {
             return Ok(Vec::new());

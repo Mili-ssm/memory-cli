@@ -3,8 +3,9 @@
 //! `_fill_attempts`; `memories/locations.py`: `project_key`).
 
 use super::super::Memory;
+use super::super::Unsupported;
 use super::super::model::valid_short;
-use super::super::rules::{Unsupported, eligible};
+use super::super::rules::eligible;
 use crate::py::json;
 use serde_json::{Map, Value};
 use sha1::Sha1;
@@ -36,7 +37,9 @@ impl Attempts {
             return Ok(Self::default());
         };
         let Ok(parsed) = json::parse(&text) else {
-            return Err(Unsupported("a fill attempts file only Python's json reads"));
+            return Err(Unsupported::new(
+                "a fill attempts file only Python's json reads",
+            ));
         };
         let Some(Value::Object(mut root)) = parsed else {
             return Ok(Self::default());
@@ -61,7 +64,7 @@ impl Attempts {
         }
         let count = entry.get("count");
         if count.is_some_and(huge_count) {
-            return Err(Unsupported("a fill attempt count beyond 64 bits"));
+            return Err(Unsupported::new("a fill attempt count beyond 64 bits"));
         }
         Ok(count
             .and_then(Value::as_u64)

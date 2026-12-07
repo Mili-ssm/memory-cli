@@ -35,7 +35,7 @@ use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
-use crate::py::{is_space, line_count, strip};
+use crate::py::{line_count, squash, strip, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
 use fields::{short_is_backed, stored_sources};
@@ -89,14 +89,6 @@ fn refused(message: &str, code: i32) -> Outcome {
     done(String::new(), format!("{message}\n"), code)
 }
 
-/// `" ".join(text.split())`.
-fn collapsed(text: &str) -> String {
-    text.split(is_space)
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// The body file as a path to read later. Only a regular file can be read again by Python after a deferral:
 /// standard input, a FIFO, a device or `/dev/fd/*` would reach it empty, so they defer before any read.
 fn body_path_of(path: Option<&str>) -> Result<Option<&str>, Outcome> {
@@ -124,7 +116,7 @@ fn read_body(path: Option<&str>) -> Result<String, Outcome> {
     let Ok(text) = String::from_utf8(bytes) else {
         return defer("a body that is not UTF-8");
     };
-    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+    Ok(universal_newlines(&text))
 }
 
 /// What the options settle for the new file besides the claim.
@@ -201,7 +193,7 @@ fn plan_exclude(project: &Path, folder: &Path) -> Result<Exclude, Outcome> {
     let existing = if exclude.exists() {
         match std::fs::read(&exclude) {
             Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => text.replace("\r\n", "\n").replace('\r', "\n"),
+                Ok(text) => universal_newlines(&text),
                 Err(_) => return defer("an exclude file that is not UTF-8"),
             },
             Err(_) => return Ok(Exclude::Failed),
@@ -324,21 +316,21 @@ struct Stored {
 /// The refusals Python prints for the text of the call, which read nothing; and the claim, context and short form
 /// as stored.
 fn refusals(call: &Call) -> Result<Stored, Outcome> {
-    let claim = collapsed(call.claim);
+    let claim = squash(call.claim);
     if claim.is_empty() {
         return Err(refused("mem: the claim is empty.", 2));
     }
     if uncertain(&claim) {
         return defer("a claim with characters whose Unicode tables may differ");
     }
-    let context = call.context.map(collapsed).filter(|text| !text.is_empty());
+    let context = call.context.map(squash).filter(|text| !text.is_empty());
     if call.short.is_some_and(|short| line_count(short) > 1) {
         return Err(refused(
             "mem: the short form must be one line: it has a line break.",
             2,
         ));
     }
-    let short = call.short.map(collapsed);
+    let short = call.short.map(squash);
     if short
         .as_deref()
         .is_some_and(|short| !short.is_empty() && !valid_short(short))

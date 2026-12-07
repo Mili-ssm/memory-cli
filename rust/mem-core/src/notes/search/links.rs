@@ -6,7 +6,7 @@
 //! of the corpus, so it is left out.
 
 use super::super::Note;
-use super::super::show::in_fence;
+use super::super::meta::in_fence;
 use crate::platform::files::relpath;
 use regex::Regex;
 use std::collections::BTreeSet;

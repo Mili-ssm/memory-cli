@@ -48,6 +48,21 @@ pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// `" ".join(text.split())`: runs of whitespace become one space, the ends are trimmed.
+#[must_use]
+pub fn squash(text: &str) -> String {
+    text.split(is_space)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Python's text mode newlines: `\r\n` and a lone `\r` read as `\n`.
+#[must_use]
+pub fn universal_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// `str.strip()`.
 #[must_use]
 pub fn strip(text: &str) -> &str {
@@ -129,7 +144,7 @@ pub fn is_zero_int(digits: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{float, line_count, splitlines, strip};
+    use super::{float, line_count, splitlines, squash, strip, universal_newlines};
 
     #[test]
     fn float_reads_what_python_float_reads() {
@@ -153,6 +168,13 @@ mod tests {
         assert_eq!(splitlines("\n\nx"), ["", "", "x"]);
         assert_eq!(splitlines(""), [] as [&str; 0]);
         assert_eq!(splitlines("x").len(), line_count("x"));
+    }
+
+    #[test]
+    fn squash_and_newlines_match_python() {
+        assert_eq!(squash(" a \u{2003}\tb\n\nc "), "a b c");
+        assert_eq!(squash(""), "");
+        assert_eq!(universal_newlines("a\r\nb\rc\n\r\r\n"), "a\nb\nc\n\n\n");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use super::Note;
 use crate::files;
 use crate::frontmatter;
+use crate::py::universal_newlines;
 use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -12,13 +13,16 @@ const BOM: char = '\u{feff}';
 /// `_read_text` after the read: LF endings (Python's text mode turns a lone CR into LF too) and no BOM.
 fn normalized(text: &str) -> String {
     let text = text.strip_prefix(BOM).unwrap_or(text);
-    text.replace("\r\n", "\n").replace('\r', "\n")
+    universal_newlines(text)
 }
+
+/// The error text of a file that is not UTF-8; `Topics` tells it from the other read failures by it.
+pub(super) const NOT_UTF8: &str = "file is not valid UTF-8";
 
 pub(super) fn read_text(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path)
         .map_err(|e| format!("file cannot be read ({})", files::os_message(&e)))?;
-    let text = String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8".to_owned())?;
+    let text = String::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
     Ok(normalized(&text))
 }
 

@@ -17,12 +17,13 @@ pub mod rules;
 pub mod scan;
 pub mod search;
 mod sightings;
+mod unsupported;
 mod write;
 
 pub use command::Outcome;
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curation::{
-    Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan,
+    Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
 };
 pub use load::{load_memories, load_memories_within, to_json};
@@ -41,4 +42,5 @@ pub use remember::{
 };
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
+pub use unsupported::Unsupported;
 pub use write::{Changes, UpdateError, log_before, update, writable};

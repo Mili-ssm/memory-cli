@@ -1,8 +1,8 @@
 //! Which lessons load and the line each one prints (`rules.eligible`, `choose`, `mark_of`, `shown_text`, `line`).
 
-use super::super::Memory;
 use super::super::model::valid_short;
 use super::super::sightings::{got_worse, projects, quarantined, sessions, standing};
+use super::super::{Memory, Scope};
 use crate::files::code_points;
 use crate::py::{is_space, strip};
 use std::cmp::Reverse;
@@ -41,7 +41,7 @@ pub(crate) fn eligible(m: &Memory, today: &str) -> bool {
     if standing(m) != Some("established") || quarantined(m) || m.load == Some("no") {
         return false;
     }
-    m.scope == "global" || m.owner_confirmed.is_some() || sessions(m).len() >= MIN_SESSIONS
+    m.scope == Scope::Global || m.owner_confirmed.is_some() || sessions(m).len() >= MIN_SESSIONS
 }
 
 type Rank = (
@@ -72,7 +72,7 @@ fn rank(m: &Memory) -> Rank {
 }
 
 fn sightings_count(m: &Memory) -> usize {
-    if m.scope == "global" {
+    if m.scope == Scope::Global {
         projects(m).len()
     } else {
         sessions(m).len()
@@ -89,7 +89,7 @@ pub(super) fn mark_of(m: &Memory) -> String {
         return String::new();
     }
     let n = sightings_count(m);
-    let unit = if m.scope == "global" {
+    let unit = if m.scope == Scope::Global {
         "project"
     } else {
         "session"
@@ -202,7 +202,7 @@ pub fn choose<'a>(project: &'a [Memory], global: &'a [Memory], today: &str) -> C
         }
     }
     let (mut ordered, others): (Vec<&Memory>, Vec<&Memory>) =
-        ready.into_iter().partition(|m| m.scope == "project");
+        ready.into_iter().partition(|m| m.scope == Scope::Project);
     ordered.sort_by_cached_key(|m| rank(m));
     let mut rest = ordered.split_off(PROJECT_FIRST.min(ordered.len()));
     rest.extend(others);
