@@ -1,5 +1,7 @@
 //! Mirrors `memory_cli/commands/memory/edit.py` (`cmd_memory`).
 //!
+//! Not `../edit.rs`, which is `mem new` (`commands/edit.py`).
+//!
 //! `mem memory edit HANDLE`, native for `[--root ROOT] memory edit HANDLE [--claim TEXT] [--context TEXT]
 //! [--short TEXT] [--user-read] [--reworded] [--topic TEXT] [--no-load | --index-only | --load] [--shrink]
 //! [--owner-approved] [--global]`, each option given once and spelled in full with its value in the next word

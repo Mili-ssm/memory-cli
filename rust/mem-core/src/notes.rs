@@ -19,7 +19,7 @@ pub use find::{
     Detail, Filters, HitOptions, Matched, Stop, format_hit, format_hit_with, matching_notes,
     short_handles,
 };
-pub use index::{apply_index, check_index};
+pub use index::{Rendered, apply_index, check_index, render_pending};
 pub use new::{Request as NewRequest, new_note};
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};

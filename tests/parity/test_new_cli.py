@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import memory_cli
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
@@ -315,3 +316,18 @@ def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
 
 def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *knowledge()])
+
+
+def test_an_index_that_cannot_be_written_is_the_error_of_the_write_not_a_created_note(
+    lone, machine, tmp_path
+):
+    """Python words only a refused render as "was created but the index was not updated"; an `OSError` is
+    `mem: ...`. The text of a failed rename names Python's random temporary file, so it is compared by its start."""
+    runs = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        (work / "home" / "store" / "knowledge" / "cache" / "README.md").mkdir()
+        [(code, out, err)] = execute(command, machine, work, [Call(knowledge(topics="cache"))])
+        runs.append((code, out, err.split(": '")[0], snapshot(work)))
+    assert runs[0] == runs[1]
+    assert runs[0][:3] == (1, "", "mem: [Errno 21] Is a directory")

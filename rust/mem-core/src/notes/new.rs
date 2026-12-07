@@ -15,7 +15,7 @@ use super::find::Filters;
 use super::meta::title;
 use super::search::Corpus;
 use super::topics::Topics;
-use super::{apply_index, check_index};
+use super::{check_index, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, defer, done, screen, tokenize};
@@ -180,15 +180,23 @@ fn write_and_report(call: &Request, root: &Path, args: &Args, planned: &plan::Pl
     if let Err(error) = safe_io::replace_file(&target, planned.text.as_bytes(), None) {
         return failed(&files::io_error(&target, &error).message);
     }
-    if let Err(stop) = apply_index(root) {
-        let why = match stop {
-            super::Stop::Message(message) => message,
-            super::Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
-        };
-        return failed(&format!(
-            "{} was created but the index was not updated ({why}): fix it, then run mem index",
-            planned.rel
-        ));
+    // Python words only a refused render (`FrontmatterError`) as "created but"; a failed write is its `OSError`.
+    match render_pending(root) {
+        Err(stop) => {
+            let why = match stop {
+                super::Stop::Message(message) => message,
+                super::Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
+            };
+            return failed(&format!(
+                "{} was created but the index was not updated ({why}): fix it, then run mem index",
+                planned.rel
+            ));
+        }
+        Ok(rendered) => {
+            if let Err(message) = rendered.write() {
+                return failed(&message);
+            }
+        }
     }
     let hints = match (call.kind, similar_query(call.kind, args)) {
         ("research", _) => research_hint(&planned.rel),
