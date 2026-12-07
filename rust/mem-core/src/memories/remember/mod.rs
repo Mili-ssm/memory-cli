@@ -20,9 +20,10 @@ mod screen;
 mod text;
 
 use super::command::lifetimes::load_for;
+use super::command::screen::Screened;
 use super::command::{
     Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, plus_days,
-    refresh_registry, run_locked,
+    refresh_registry, run_locked, strict_date,
 };
 use super::{
     MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, Scope, WEIGHTS, load_memories, locations,
@@ -37,8 +38,8 @@ use crate::py::{is_space, line_count, strip};
 use crate::session::register;
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
-use fields::{short_is_backed, stored_sources, strict_date};
-use screen::{Screened, Texts, screen};
+use fields::{short_is_backed, stored_sources};
+use screen::{Texts, screen};
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
