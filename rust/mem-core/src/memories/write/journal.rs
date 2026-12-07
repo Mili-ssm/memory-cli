@@ -7,7 +7,7 @@ use crate::py::PyError;
 use std::fmt::Write as _;
 use std::path::Path;
 
-const CURATION_LOG: &str = ".curation-log";
+pub(in crate::memories) const CURATION_LOG: &str = ".curation-log";
 
 /// `json.dumps` of a string with `ensure_ascii=False`: quotes, backslashes and C0 controls are escaped, nothing
 /// else.

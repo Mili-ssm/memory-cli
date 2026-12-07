@@ -12,7 +12,7 @@
 mod journal;
 
 pub use journal::log_before;
-pub(super) use journal::restore;
+pub(super) use journal::{CURATION_LOG, restore};
 
 use super::load::{read, stem};
 use super::sightings::version_list;

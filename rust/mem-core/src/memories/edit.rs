@@ -1,0 +1,333 @@
+//! `mem memory edit` (`commands/memory/edit.py::cmd_memory`): replace the claim or the context of a memory, set or
+//! remove its short form and topic, switch its loading. The memory, the refusals, the scan of the texts, the undo
+//! of a failed write and the order of the effects are the shared handle-based command (`command::act`); here is
+//! the pure plan of what changes in the record.
+//!
+//! Native: `--claim`, `--context`, `--short`, `--user-read`, `--reworded`, `--topic`, `--no-load`,
+//! `--index-only`, `--load`, `--shrink`. The body (`--body-file` reads a file or standard input), `--reword-failed`
+//! and a global write while the settle flag may start a run go to Python, decided before anything is written.
+
+use super::command::act::{Call, Command, Effect, Plan, run_with};
+use super::command::{Outcome, defer, refuse, run_locked};
+use super::model::short_is_backed;
+use super::scan::secret_in;
+use super::write::CURATION_LOG;
+use super::{Memory, Scope, valid_short, valid_topic};
+use crate::py::{is_space, line_count, squash};
+use crate::yaml::Value;
+
+const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
+const SHORT_LIMIT: usize = 120;
+/// `syntheses.edit.SHRINK_RATIO`: a text with fewer words than this share of the old one is a shrink.
+const SHRINK_RATIO: f64 = 0.8;
+
+const COMMAND: Command = Command {
+    name: "memory",
+    action: Some("edit"),
+    refuses_moved: true,
+    takes_approval: true,
+    undoes_failure: true,
+};
+
+/// The switch of `load`: `--no-load`, `--index-only`, `--load`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+    Never,
+    IndexOnly,
+    Remove,
+}
+
+/// What `mem memory edit` is asked to write; the texts as typed.
+#[derive(Default)]
+pub struct Options<'a> {
+    pub claim: Option<&'a str>,
+    pub context: Option<&'a str>,
+    pub short: Option<&'a str>,
+    pub topic: Option<&'a str>,
+    pub load: Option<Load>,
+    pub user_read: bool,
+    pub reworded: bool,
+    pub shrink: bool,
+}
+
+/// The texts of the call after `_memory_edit_inputs` cleaned them: whitespace folded.
+struct Cleaned {
+    claim: Option<String>,
+    context: Option<String>,
+    short: Option<String>,
+}
+
+fn words(text: &str) -> usize {
+    text.split(is_space).filter(|word| !word.is_empty()).count()
+}
+
+/// `document._links`: the targets of the `[label](target)` links of a text, as `_LINK` finds them.
+fn links(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(open) = text[at..].find('[').map(|i| at + i) {
+        let label = &text[open + 1..];
+        let target = label
+            .find(']')
+            .and_then(|close| label[close + 1..].strip_prefix('('))
+            .and_then(|inner| {
+                let end = inner.find(|c: char| c == ')' || is_space(c))?;
+                (end > 0 && inner[end..].starts_with(')'))
+                    .then_some((&inner[..end], inner.len() - end - 1))
+            });
+        match target {
+            Some((link, left)) => {
+                found.push(link);
+                at = text.len() - left;
+            }
+            None => at = open + 1,
+        }
+    }
+    found
+}
+
+/// `_guard_shrink(old, new, sentences=False)`: the refusal of a claim that drops over 20 % of the words or a link.
+fn shrink_refusal(old: &str, new: &str) -> Option<String> {
+    let dropped = words(old).saturating_sub(words(new));
+    let kept = links(new);
+    let mut lost: Vec<&str> = Vec::new();
+    for link in links(old) {
+        if !kept.contains(&link) && !lost.contains(&link) {
+            lost.push(link);
+        }
+    }
+    // word counts are far below 2^52: the products are exact
+    #[expect(clippy::cast_precision_loss, reason = "a word count is far below 2^52")]
+    let shrunk = (words(new) as f64) < SHRINK_RATIO * words(old) as f64;
+    if lost.is_empty() && !shrunk {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if dropped > 0 {
+        parts.push(format!("{dropped} words"));
+    }
+    if !lost.is_empty() {
+        parts.push(format!("the links {}", lost.join(", ")));
+    }
+    let tail = parts.pop().unwrap_or_default();
+    let what = if parts.is_empty() {
+        tail
+    } else {
+        format!("{} and {tail}", parts.join(", "))
+    };
+    Some(format!(
+        "the new text drops {what}; use --shrink if that is meant."
+    ))
+}
+
+/// What `_memory_edit_flags_refused` and `_memory_edit_inputs` refuse before any memory is looked up.
+fn refused_early(options: &Options) -> Option<String> {
+    if options.reworded && (options.short.is_none_or(str::is_empty) || options.user_read) {
+        return Some("--reworded goes with a non-empty --short and without --user-read: it marks a model's rewording.".to_owned());
+    }
+    None
+}
+
+/// The refusals of `_memory_edit_inputs` that follow the check of what was asked.
+fn refused_texts(options: &Options, cleaned: &Cleaned) -> Option<String> {
+    if cleaned.claim.as_deref() == Some("") {
+        return Some("the claim is empty.".to_owned());
+    }
+    if options.short.is_some_and(|short| line_count(short) > 1) {
+        return Some("the short form must be one line: it has a line break.".to_owned());
+    }
+    if cleaned
+        .short
+        .as_deref()
+        .is_some_and(|short| !short.is_empty() && !valid_short(short))
+    {
+        return Some(format!(
+            "the short form must be one line of at most {SHORT_LIMIT} characters."
+        ));
+    }
+    if options
+        .topic
+        .is_some_and(|topic| !topic.is_empty() && !valid_topic(topic))
+    {
+        return Some(
+            "the topic must be one or two lowercase words, at most 24 characters, not \"other\"."
+                .to_owned(),
+        );
+    }
+    None
+}
+
+/// What `_memory_edit_target` refuses before the scan of the texts: a memory that is not active, a `--user-read`
+/// without `--short`, a short form stronger than its claim (the words of that refusal are Python's).
+fn checks(
+    options: &Options,
+    cleaned: &Cleaned,
+    call: &Call,
+    memory: &Memory,
+) -> Result<(), Outcome> {
+    if memory.scope == Scope::Global
+        && memory.origin != Some("pipeline")
+        && call.env.get(SETTLE_FLAG) == Some("1")
+    {
+        return defer("a global write that may start a settle run");
+    }
+    let log = memory.path.as_deref().and_then(std::path::Path::parent);
+    if log.is_some_and(|folder| {
+        let log = folder.join(CURATION_LOG);
+        log.exists() && !log.is_file()
+    }) {
+        return defer("a curation log that is not a file");
+    }
+    if memory.status != "active" {
+        return Err(refuse(&format!(
+            "m:{h} is {status}: run mem restore m:{h} to bring it back before editing it.",
+            h = memory.handle,
+            status = memory.status
+        )));
+    }
+    if options.user_read && cleaned.short.is_none() {
+        return Err(refuse(
+            "--user-read goes with --short: it says the owner read that text.",
+        ));
+    }
+    let claim = cleaned.claim.as_deref().unwrap_or(&memory.claim);
+    if let Some(short) = cleaned.short.as_deref().filter(|short| !short.is_empty())
+        && !options.user_read
+        && !short_is_backed(claim, short)
+    {
+        return defer("a short form Python refuses or whose words this port cannot read");
+    }
+    Ok(())
+}
+
+fn text(value: &str) -> Value {
+    Value::Str(value.to_owned())
+}
+
+/// `_memory_edit_wording`, `_memory_edit_short` and `_memory_edit_topic_load`: the changes in Python's order, what
+/// they touched, and the refusal of a claim that shrinks.
+fn plan(
+    options: &Options,
+    cleaned: &Cleaned,
+    memory: &Memory,
+    today: &str,
+) -> Result<Plan, Outcome> {
+    let mut changes: Vec<(String, Option<Value>)> = Vec::new();
+    let mut what: Vec<&str> = Vec::new();
+    let mut set = |key: &str, value: Option<Value>| changes.push((key.to_owned(), value));
+    if let Some(claim) = &cleaned.claim {
+        if !options.shrink
+            && let Some(message) = shrink_refusal(&memory.claim, claim)
+        {
+            return Err(refuse(&message));
+        }
+        set("claim", Some(text(claim)));
+        what.push("claim");
+    }
+    if let Some(context) = &cleaned.context {
+        set("context", (!context.is_empty()).then(|| text(context)));
+        what.push("context");
+    }
+    let mut short_removed = false;
+    if let Some(short) = &cleaned.short {
+        set("short", (!short.is_empty()).then(|| text(short)));
+        let by_model = !short.is_empty() && !options.user_read;
+        set("short_by", by_model.then(|| Value::Str("model".to_owned())));
+        if options.reworded {
+            set("reworded", Some(Value::Date(today.to_owned())));
+        }
+        what.push("short");
+    } else if cleaned
+        .claim
+        .as_deref()
+        .is_some_and(|claim| claim != memory.claim)
+        && (memory
+            .short
+            .as_deref()
+            .is_some_and(|short| !short.is_empty())
+            || memory.short_by.is_some())
+    {
+        // a short form never outlives the claim it was drawn from
+        set("short", None);
+        set("short_by", None);
+        if memory
+            .short
+            .as_deref()
+            .is_some_and(|short| !short.is_empty())
+        {
+            what.push("short removed");
+            short_removed = true;
+        }
+    }
+    if let Some(topic) = options.topic {
+        set("topic", (!topic.is_empty()).then(|| text(topic)));
+        what.push("topic");
+    }
+    if let Some(load) = options.load {
+        set(
+            "load",
+            match load {
+                Load::Never => Some(text("no")),
+                Load::IndexOnly => Some(text("index")),
+                Load::Remove => None,
+            },
+        );
+        what.push("load");
+    }
+    Ok(Plan {
+        effects: vec![Effect::LogBefore("edit"), Effect::Update(changes)],
+        stderr: String::new(),
+        notice: if short_removed {
+            "mem: the short form was removed with the old claim: write a new one with --short\n"
+                .to_owned()
+        } else {
+            String::new()
+        },
+        lines: vec![format!("m:{}\tedited {}", memory.handle, what.join(", "))],
+    })
+}
+
+/// `mem memory edit`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`]; a refusal
+/// that needs no memory is answered under the write lock, as Python's is.
+#[must_use]
+pub fn edit(call: &Call, options: &Options) -> Outcome {
+    let answer = |message: &str| run_locked(call.env, || Ok(refuse(message)));
+    if let Some(message) = refused_early(options) {
+        return answer(&message);
+    }
+    if options.claim.is_none()
+        && options.context.is_none()
+        && options.short.is_none()
+        && options.topic.is_none()
+        && options.load.is_none()
+    {
+        return Outcome::Defer(
+            "a call that asks for nothing: Python words the usage error".to_owned(),
+        );
+    }
+    let cleaned = Cleaned {
+        claim: options.claim.map(squash),
+        context: options.context.map(squash),
+        short: options.short.map(squash),
+    };
+    if let Some(message) = refused_texts(options, &cleaned) {
+        return answer(&message);
+    }
+    let texts: Vec<&str> = [&cleaned.claim, &cleaned.context, &cleaned.short]
+        .into_iter()
+        .filter_map(|text| text.as_deref().filter(|text| !text.is_empty()))
+        .collect();
+    if secret_in(&texts).is_some() {
+        return Outcome::Defer("a text the secret scan refuses".to_owned());
+    }
+    run_with(
+        call,
+        &COMMAND,
+        &texts,
+        |memory| checks(options, &cleaned, call, memory),
+        |memory| plan(options, &cleaned, memory, call.today),
+    )
+}
+
+#[cfg(test)]
+mod tests;
