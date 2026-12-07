@@ -2,6 +2,7 @@
 //! (`discover_notes`, `_read_note`, `split_frontmatter`). The frontmatter is loaded with the Hub profile and kept as
 //! a value: field validation belongs to `mem check` and the writers, not to reading.
 
+mod check;
 mod discover;
 mod due;
 mod find;
@@ -12,6 +13,7 @@ mod search;
 mod show;
 mod topics;
 
+pub use check::{Problem, check, check_scoped};
 pub use discover::{discover_notes, to_json};
 pub use due::due_counts;
 pub use find::{

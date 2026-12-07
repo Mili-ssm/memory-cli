@@ -136,16 +136,24 @@ pub(super) fn unquote(text: &str) -> String {
     String::from_utf8_lossy(&raw).into_owned()
 }
 
-/// The file parts of the relative links of `text` outside code, in order.
-pub(super) fn file_parts(text: &str) -> Vec<String> {
+/// A relative link outside code: its line, its target as written and the decoded file part of the target.
+pub(in crate::notes) struct Link {
+    pub line: usize,
+    pub target: String,
+    pub file_part: String,
+}
+
+/// `_relative_links`: each relative link of `text` outside code; anchors and URLs are skipped. Reference
+/// definitions count as links only with `refs` (`check` keeps its own scan).
+pub(in crate::notes) fn relative_links(text: &str, refs: bool) -> Vec<Link> {
     let mut found = Vec::new();
-    for line in strip_code(text).split('\n') {
+    for (index, line) in strip_code(text).split('\n').enumerate() {
         let mut spans: Vec<&str> = LINK
             .captures_iter(line)
             .filter_map(|c| c.get(1).or_else(|| c.get(2)))
             .map(|m| m.as_str())
             .collect();
-        if let Some(c) = REFDEF.captures(line) {
+        if refs && let Some(c) = REFDEF.captures(line) {
             spans.extend(c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()));
         }
         for target in spans {
@@ -153,13 +161,25 @@ pub(super) fn file_parts(text: &str) -> Vec<String> {
             {
                 continue;
             }
-            let part = unquote(target.split('#').next().unwrap_or(""));
-            if !part.is_empty() {
-                found.push(part);
+            let file_part = unquote(target.split('#').next().unwrap_or(""));
+            if !file_part.is_empty() {
+                found.push(Link {
+                    line: index + 1,
+                    target: target.to_owned(),
+                    file_part,
+                });
             }
         }
     }
     found
+}
+
+/// The file parts of the relative links of `text` outside code, reference definitions included, in order.
+pub(super) fn file_parts(text: &str) -> Vec<String> {
+    relative_links(text, true)
+        .into_iter()
+        .map(|link| link.file_part)
+        .collect()
 }
 
 /// Hub-relative paths `note` links to (a folder link means its `README.md`).

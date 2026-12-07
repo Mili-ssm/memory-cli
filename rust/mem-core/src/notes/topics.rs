@@ -113,7 +113,7 @@ impl Topics {
         self.0.iter().map(|topic| topic.id.as_str())
     }
 
-    fn parent(&self, id: &str) -> Option<&str> {
+    pub(super) fn parent(&self, id: &str) -> Option<&str> {
         self.0
             .iter()
             .find(|topic| topic.id == id)
@@ -121,7 +121,7 @@ impl Topics {
     }
 
     /// Known parents of `id`, nearest first; an unknown parent and a cycle end the walk and are not included.
-    fn ancestors(&self, id: &str) -> Vec<&str> {
+    pub(super) fn ancestors(&self, id: &str) -> Vec<&str> {
         let mut found: Vec<&str> = Vec::new();
         let mut current = self.parent(id);
         while let Some(parent) = current {
