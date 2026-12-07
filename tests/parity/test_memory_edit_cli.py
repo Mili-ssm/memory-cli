@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import stat
 from typing import TYPE_CHECKING, Any
 
@@ -482,6 +483,9 @@ def test_a_text_with_a_term_or_an_unreadable_list_goes_to_python(
     defers((lone, beside, machine, tmp_path), args, setup=terms(text))
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows keeps a mode-0 file readable (it only becomes read-only)"
+)
 @pytest.mark.skipif(running_as_root(), reason="root reads a file whatever its mode")
 def test_an_unreadable_curation_log_goes_to_python(lone, beside, machine, tmp_path):
     def unreadable_log(work: Path) -> None:
