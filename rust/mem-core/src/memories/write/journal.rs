@@ -31,18 +31,10 @@ fn json_string(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// The line `log_before` appends: `{"t": ..., "action": ..., "handle": ..., "before": ...}` and a newline.
-fn line(now: &str, action: &str, handle: &str, before: &str) -> String {
+/// `json.dumps` of an object whose values are all strings: `{"k": "v", ...}` and a newline.
+fn object(pairs: &[(&str, &str)]) -> String {
     let mut out = String::from("{");
-    for (i, (key, value)) in [
-        ("t", now),
-        ("action", action),
-        ("handle", handle),
-        ("before", before),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, (key, value)) in pairs.iter().enumerate() {
         if i > 0 {
             out.push_str(", ");
         }
@@ -52,6 +44,26 @@ fn line(now: &str, action: &str, handle: &str, before: &str) -> String {
     }
     out.push_str("}\n");
     out
+}
+
+/// The line `log_before` appends: `{"t": ..., "action": ..., "handle": ..., "before": ...}` and a newline.
+fn line(now: &str, action: &str, handle: &str, before: &str) -> String {
+    object(&[
+        ("t", now),
+        ("action", action),
+        ("handle", handle),
+        ("before", before),
+    ])
+}
+
+/// The line `undo_marker_line` gives: the restore that used the log entry with this `key`.
+fn marker(now: &str, handle: &str, key: &str) -> String {
+    object(&[
+        ("t", now),
+        ("action", "restore"),
+        ("handle", handle),
+        ("undone", key),
+    ])
 }
 
 /// `log_before`: append the file's whole current text to the `.curation-log` beside it, before an action changes
@@ -71,9 +83,29 @@ pub fn log_before(memory: &Memory, action: &str, now: &str) -> Result<(), PyErro
         .map_err(|e| io_error(&log, &e))
 }
 
+/// `journal.restore`: put back the text a log entry holds, byte for byte, through a temporary file, then log that
+/// the entry with `key` was used. `now` is the stamp `usage::utc_stamp` gives.
+///
+/// # Errors
+/// The exception Python raises when the file cannot be replaced or the log cannot be appended.
+pub(in crate::memories) fn restore(
+    memory: &Memory,
+    before: &str,
+    key: &str,
+    now: &str,
+) -> Result<(), PyError> {
+    let path = memory
+        .path
+        .as_deref()
+        .ok_or_else(|| PyError::new("ValueError", "the memory has no file"))?;
+    safe_io::replace_file(path, before.as_bytes(), None).map_err(|e| io_error(path, &e))?;
+    let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
+    safe_io::append_text(&log, &marker(now, &memory.handle, key)).map_err(|e| io_error(&log, &e))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::line;
+    use super::{line, marker};
 
     #[test]
     fn the_line_is_json_dumps_without_ascii_escapes() {
@@ -85,6 +117,14 @@ mod tests {
                 "x\n\"é\"\u{1}\u{7f}😀\\\r\t"
             ),
             "{\"t\": \"2026-12-06T08:00:00Z\", \"action\": \"confirm\", \"handle\": \"a-b\", \"before\": \"x\\n\\\"é\\\"\\u0001\u{7f}😀\\\\\\r\\t\"}\n"
+        );
+    }
+
+    #[test]
+    fn the_undo_marker_is_json_dumps_of_its_four_keys() {
+        assert_eq!(
+            marker("2026-12-06T08:00:00Z", "a-é", "0123456789abcdef#1"),
+            "{\"t\": \"2026-12-06T08:00:00Z\", \"action\": \"restore\", \"handle\": \"a-é\", \"undone\": \"0123456789abcdef#1\"}\n"
         );
     }
 }

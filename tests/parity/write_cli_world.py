@@ -1,4 +1,4 @@
-"""What the differential tests of the native write commands (`mem remember`, `mem confirm`) share: one machine
+"""What the differential tests of the native write commands (`mem remember`, `mem confirm`, `mem refute`, `mem forget`, `mem restore`) share: one machine
 (a git project, a store, a data folder) copied per case, run through `mem-py` and through the Rust binary, and
 compared by exit code, output and every file under it (records as their canonical tagged form).
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -27,6 +28,8 @@ NOW = "1796544000"  # 2026-12-06T08:00:00Z
 # what each run leaves: the records' canonical forms differ in bytes (not in types) only where `yaml::dump` documents it
 BYTE_RATE: dict[str, int] = {"bytes": 0, "types": 0}
 IGNORED = {"memory-write.lock"}
+# Python stamps the undo marker of `restore` with the real clock, which `MEM_TEST_CLOCK` does not pin
+RESTORE_STAMP = re.compile(rb'("t": ")[^"]*(", "action": "restore")')
 
 
 @dataclass
@@ -142,6 +145,8 @@ def snapshot(work: Path) -> dict[str, Any]:
         if (".git" in relative.parts and not keep) or not path.is_file() or path.name in IGNORED:
             continue
         data = path.read_bytes()
+        if path.name == ".curation-log":
+            data = RESTORE_STAMP.sub(rb"\1MASKED\2", data)
         if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
             parts = frontmatter.split(data.decode("utf-8"))
             seen[relative.as_posix()] = (

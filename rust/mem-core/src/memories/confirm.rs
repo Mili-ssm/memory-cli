@@ -16,15 +16,14 @@ mod options;
 mod plan;
 
 use super::command::lifetimes::load_for;
+use super::command::scope::{self, Scopes};
 use super::command::screen::{Screened, screen};
 use super::command::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, refresh_registry,
-    refuse, run_locked,
+    Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, refuse, run_locked,
 };
-use super::{Memory, Scope, UpdateError, load_memories, log_before, update, writable};
+use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
 use crate::memories::locations::register;
-use crate::memories::search::Folders;
 use crate::usage::{self, Json};
 use plan::{Plan, Report, manual_end_note, plan};
 use std::path::{Path, PathBuf};
@@ -45,33 +44,6 @@ pub struct Call<'a> {
     pub options: Options<'a>,
     /// Today as `YYYY-MM-DD`.
     pub today: &'a str,
-}
-
-/// The memory the call names in the chosen scope; `Defer` for everything Python words differently (a handle in
-/// no chosen scope: the parents and children are asked, a global one without `--global`: the parents are asked).
-fn chosen<'a>(
-    call: &Call,
-    project: &'a [Memory],
-    global: &'a [Memory],
-) -> Result<&'a Memory, Outcome> {
-    let name = call.handle.strip_prefix("m:").unwrap_or(call.handle);
-    let scope = if call.is_global { global } else { project };
-    match scope.iter().rev().find(|m| m.handle == name) {
-        Some(memory) => Ok(memory),
-        None => defer("the handle is not in the chosen scope"),
-    }
-}
-
-/// The registry write after the command, as `_act` does for a project memory: `Ok(None)` when none is made.
-fn registry(
-    call: &Call,
-    root: Option<&Path>,
-    scope: Scope,
-) -> Result<Option<register::Planned>, Outcome> {
-    let Some(root) = root.filter(|_| scope == Scope::Project) else {
-        return Ok(None);
-    };
-    plan_registry(call.env, root, call.today)
 }
 
 /// `_reason_allowed` for `--note`: no secret in it and, for a global memory, no forbidden term. A text that is
@@ -102,14 +74,9 @@ struct Decision {
     root: Option<PathBuf>,
 }
 
-fn prepare(
-    call: &Call,
-    folders: &Folders,
-    project: &[Memory],
-    global: &[Memory],
-    root: Option<PathBuf>,
-) -> Result<Decision, Outcome> {
-    let memory = chosen(call, project, global)?;
+fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
+    let root = scopes.root.clone();
+    let memory = scopes.chosen(call.handle, call.is_global)?;
     if memory.error.is_some() {
         return defer("an unreadable record");
     }
@@ -117,19 +84,19 @@ fn prepare(
     if in_read_only_store(call.store, &[path]) {
         return defer("a record in a read-only store");
     }
-    if let Some(refused) = moved(memory) {
+    if let Some(refused) = scope::moved(memory) {
         return Err(refused);
     }
     let screened = scanned(call, memory)?;
-    let scope = memory.scope;
+    let kind_scope = memory.scope;
     if writable(memory).is_err() {
         return defer("a record whose YAML this port does not write back");
     }
     let folder = match &root {
-        Some(root) => folders.memory_folder(root).ok(),
+        Some(root) => scopes.folders.memory_folder(root).ok(),
         None => None,
     };
-    let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), scope) else {
+    let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), kind_scope) else {
         return defer("settings Python reports problems about");
     };
     let verdict = match plan(memory, &call.options, &lifetimes, call.today) {
@@ -137,7 +104,7 @@ fn prepare(
         other => other,
     };
     let registry = if verdict.is_ok() {
-        registry(call, root.as_deref(), scope)?
+        scope::registry(call.env, root.as_deref(), kind_scope, call.today)?
     } else {
         None
     };
@@ -207,16 +174,6 @@ fn apply(call: &Call, decision: Decision) -> Outcome {
     done(stdout, String::new(), if plan.repeated { 3 } else { 0 })
 }
 
-/// `moved to` refusal: a record the dead source of a `mem move`.
-fn moved(memory: &Memory) -> Option<Outcome> {
-    let to = memory.moved_to.as_deref()?;
-    let project = to.rsplit_once('/').map_or("", |(head, _)| head);
-    Some(refuse(&format!(
-        "m:{} moved to {project}: run it there",
-        memory.handle
-    )))
-}
-
 /// Runs the command. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
@@ -230,23 +187,5 @@ pub fn run(call: &Call) -> Outcome {
 
 fn decide(call: &Call) -> Result<Decision, Outcome> {
     call.options.parsed()?;
-    let Ok(folders) = Folders::new(call.env) else {
-        return defer("a location Python resolves with side effects");
-    };
-    let Ok(root) = folders.project_root(call.cwd, None) else {
-        return defer("a project root Python resolves with side effects");
-    };
-    let project = match &root {
-        Some(root) => match folders.memory_folder(root) {
-            Ok(folder) => load_memories(&folder, Scope::Project),
-            Err(_) => return defer("a linked project folder"),
-        },
-        None => Vec::new(),
-    };
-    let global = match folders.memories_root(call.store) {
-        Ok(Some(folder)) => load_memories(&folder, Scope::Global),
-        Ok(None) => Vec::new(),
-        Err(_) => return defer("a global folder Python resolves differently"),
-    };
-    prepare(call, &folders, &project, &global, root)
+    prepare(call, &scope::load(call.env, call.cwd, call.store)?)
 }
