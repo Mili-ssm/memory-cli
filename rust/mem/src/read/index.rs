@@ -6,12 +6,11 @@
 //!
 //! The command line is `mem [--root ROOT] index`. `--help` comes from clap.
 
-use crate::cli::{self, BROKEN_PIPE};
-use clap::{Command, error::ErrorKind};
+use crate::cli::{self, Parsed, Step};
+use clap::Command;
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Stop};
 use std::ffi::OsString;
-use std::io::Write;
 
 const STORE_MARKER: &str = "mem-store.yaml";
 
@@ -22,26 +21,24 @@ fn command() -> Command {
         .disable_version_flag(true)
 }
 
+/// What `mem index WORDS...` asks, `None` when Python must answer it before any store is read.
+fn plan(rest: &[OsString], env: &Env) -> Option<Step<()>> {
+    if cli::defers_for_sandbox_clock_or_protocol(env) {
+        return None;
+    }
+    match cli::parse(command(), &cli::plain_words(rest)?) {
+        Parsed::Help(error) => Some(Step::Help(error)),
+        Parsed::Matches(_) => Some(Step::Run(())),
+        Parsed::Defer => None,
+    }
+}
+
 /// Runs `mem index` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["index"])?;
     let env = Env::from_process();
-    if cli::deferred_to_python(&env) || rest.iter().any(|a| a.to_str().is_none()) {
-        return None;
-    }
-    // clap reads a bare `--` as the end of options; argparse refuses it as an unrecognized argument
-    if rest.iter().any(|a| a == "--") {
-        return None;
-    }
-    let words = std::iter::once(OsString::from("mem index")).chain(rest.iter().cloned());
-    match command().try_get_matches_from(words) {
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
-            let _ = error.print();
-            return Some(0);
-        }
-        // Any other parse error is argparse's to word and exit with: Python prints it
-        Err(_) => return None,
+    if let Step::Help(error) = plan(rest, &env)? {
+        return Some(cli::print_help(&error));
     }
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !root.is_dir() || !root.join(STORE_MARKER).is_file() {
@@ -55,15 +52,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
                 out.push('\n');
                 out
             });
-            let mut stdout = std::io::stdout().lock();
-            if stdout
-                .write_all(out.as_bytes())
-                .and_then(|()| stdout.flush())
-                .is_err()
-            {
-                return Some(BROKEN_PIPE);
-            }
-            Some(0)
+            Some(cli::emit(out.as_bytes(), b"").err().unwrap_or(0))
         }
         Err(Stop::Message(message)) => {
             eprintln!("mem: cannot build the index: {message}");

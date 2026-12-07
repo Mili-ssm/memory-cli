@@ -9,11 +9,10 @@
 //! an abbreviated or `=` option, a value that starts with `-`, and a call the engine cannot answer like Python
 //! before it writes (a transcript origin, a session, a scan hit, the settle flag on a global write ...).
 
-use crate::cli::{self, BROKEN_PIPE};
+use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{self, Outcome, RememberCall, Scope};
 use std::ffi::OsString;
-use std::io::Write;
 
 const COMMAND: &str = "remember";
 
@@ -92,7 +91,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &[COMMAND])?;
     let options = parse(rest)?;
     let env = Env::from_process();
-    if cli::deferred_to_python(&env) {
+    if cli::defers_for_sandbox_clock_or_protocol(&env) {
         return None;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
@@ -132,18 +131,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             stdout,
             stderr,
             code,
-        } => {
-            let mut out = std::io::stdout().lock();
-            if out
-                .write_all(stdout.as_bytes())
-                .and_then(|()| out.flush())
-                .is_err()
-            {
-                return Some(BROKEN_PIPE);
-            }
-            let _ = std::io::stderr().lock().write_all(stderr.as_bytes());
-            Some(code)
-        }
+        } => Some(
+            cli::emit(stdout.as_bytes(), stderr.as_bytes())
+                .err()
+                .unwrap_or(code),
+        ),
     }
 }
 

@@ -6,13 +6,12 @@
 //!
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
-use crate::cli::{self, BROKEN_PIPE};
-use clap::{Arg, ArgAction, Command, error::ErrorKind};
+use crate::cli::{self, Parsed, Step};
+use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Mode, Resolved};
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
-use std::io::Write;
 use std::path::Path;
 
 const AMBIGUOUS_LISTED: usize = 10;
@@ -81,31 +80,33 @@ fn contiguous(matches: &clap::ArgMatches, id: &str) -> bool {
     indices.windows(2).all(|pair| pair[1] == pair[0] + 1)
 }
 
-/// Runs `mem show` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = split_args(args)?;
-    let env = Env::from_process();
-    if cli::deferred_to_python(&env) {
+/// A call `mem show` prints by itself, before the store is looked at.
+struct Request {
+    paths: Vec<String>,
+    sections: Vec<String>,
+    mode: Mode,
+}
+
+/// A path argument that can only be a note: a bare word that is neither may name a memory, which only Python looks up.
+fn note_shaped(path: &str) -> bool {
+    path.contains('/') || path.as_bytes().ends_with(b".md") // exact, as `endswith`
+}
+
+/// What `mem show WORDS...` asks, `None` when Python must answer it before any store is read.
+fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
+    if cli::defers_for_sandbox_clock_or_protocol(env) {
         return None;
     }
-    let words = std::iter::once(OsString::from("mem show")).chain(rest.iter().cloned());
-    if rest.iter().any(|a| a.to_str().is_none()) {
-        return None;
-    }
-    let matches = match command().try_get_matches_from(words) {
-        Ok(matches) => matches,
-        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
-            let _ = error.print();
-            return Some(0);
-        }
-        // Any other parse error is argparse's to word and exit with: Python prints it
-        Err(_) => return None,
+    let matches = match cli::parse(command(), &cli::plain_words(rest)?) {
+        Parsed::Help(error) => return Some(Step::Help(error)),
+        Parsed::Matches(matches) => matches,
+        Parsed::Defer => return None,
     };
     // argparse takes `PATH...` as one run: a path after an option is an error there, and clap accepts it
-    if !contiguous(&matches, "paths") || rest.iter().any(|a| a == "--") {
+    if !contiguous(&matches, "paths") {
         return None;
     }
-    let paths: Vec<&String> = matches.get_many("paths")?.collect();
+    let paths: Vec<String> = matches.get_many::<String>("paths")?.cloned().collect();
     let sections: Vec<String> = matches
         .get_many::<String>("section")
         .map(|s| s.cloned().collect())
@@ -121,32 +122,57 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     {
         return None;
     }
-    let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() {
-        return None;
-    }
-    // A bare word that names no note may name a memory, which only Python looks up.
-    let note_like = |p: &str| {
-        p.contains('/')
-            || p.as_bytes().ends_with(b".md") // exact, as `endswith`
-            || !matches!(notes::resolve_note(&root, p, true), Resolved::None)
-    };
-    if !paths.iter().all(|p| note_like(p)) {
-        return None;
-    }
-    if flag("outline") && !sections.is_empty() {
-        eprintln!("mem: --outline and --section cannot be used together");
-        return Some(2);
-    }
     let mode = Mode {
         sections: sections.clone(),
         outline: flag("outline"),
         ranges: flag("ranges"),
     };
-    Some(show(&root, &env, &paths, &sections, &mode))
+    Some(Step::Run(Request {
+        paths,
+        sections,
+        mode,
+    }))
 }
 
-fn show(root: &Path, env: &Env, paths: &[&String], sections: &[String], mode: &Mode) -> i32 {
+/// Runs `mem show` and returns its exit code; `None` when the call is not one this binary prints by itself.
+pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+    let (root_arg, rest) = split_args(args)?;
+    let env = Env::from_process();
+    let request = match plan(rest, &env)? {
+        Step::Help(error) => return Some(cli::print_help(&error)),
+        Step::Run(request) => request,
+    };
+    let root = config::resolve_store(root_arg, &env).ok()??;
+    if !root.is_dir() {
+        return None;
+    }
+    let note_like = |p: &String| {
+        note_shaped(p) || !matches!(notes::resolve_note(&root, p, true), Resolved::None)
+    };
+    if !request.paths.iter().all(note_like) {
+        return None;
+    }
+    let Request {
+        paths,
+        sections,
+        mode,
+    } = request;
+    if mode.outline && !sections.is_empty() {
+        eprintln!("mem: --outline and --section cannot be used together");
+        return Some(2);
+    }
+    match show(&root, &paths, &mode) {
+        Ok(shown) => {
+            log_usage(&root, &env, &shown, &sections, &mode);
+            Some(0)
+        }
+        Err(code) => Some(code),
+    }
+}
+
+/// Prints the notes asked for; the notes shown, once each, when every one was found and readable, else the exit
+/// status (1, or 141 when the reader closed the pipe).
+fn show(root: &Path, paths: &[String], mode: &Mode) -> Result<Vec<String>, i32> {
     let mut blocks = Vec::new();
     let mut shown: Vec<String> = Vec::new();
     let mut ok = true;
@@ -176,40 +202,36 @@ fn show(root: &Path, env: &Env, paths: &[&String], sections: &[String], mode: &M
         }
     }
     if !blocks.is_empty() {
-        let mut out = std::io::stdout().lock();
-        if writeln!(out, "{}", blocks.join("\n\n"))
-            .and_then(|()| out.flush())
-            .is_err()
-        {
-            return BROKEN_PIPE;
+        cli::emit(format!("{}\n", blocks.join("\n\n")).as_bytes(), b"")?;
+    }
+    if !ok {
+        return Err(1);
+    }
+    let mut unique: Vec<String> = Vec::new();
+    for rel in shown {
+        if !unique.contains(&rel) {
+            unique.push(rel);
         }
     }
-    if ok {
-        let mut unique: Vec<String> = Vec::new();
-        for rel in shown {
-            if !unique.contains(&rel) {
-                unique.push(rel);
-            }
-        }
-        let strings = |items: &[String]| Json::List(items.iter().cloned().map(Json::Str).collect());
-        {
-            let cwd = std::env::current_dir().ok();
-            usage::log_usage(
-                Some(root),
-                &[
-                    ("cmd", Json::Str("show".into())),
-                    ("paths", strings(&unique)),
-                    ("memories", Json::List(Vec::new())),
-                    ("sections", strings(sections)),
-                    ("outline", Json::Bool(mode.outline)),
-                ],
-                env,
-                &usage::utc_stamp(env),
-                cwd.as_deref(),
-            );
-        }
-    }
-    i32::from(!ok)
+    Ok(unique)
+}
+
+fn log_usage(root: &Path, env: &Env, shown: &[String], sections: &[String], mode: &Mode) {
+    let strings = |items: &[String]| Json::List(items.iter().cloned().map(Json::Str).collect());
+    let cwd = std::env::current_dir().ok();
+    usage::log_usage(
+        Some(root),
+        &[
+            ("cmd", Json::Str("show".into())),
+            ("paths", strings(shown)),
+            ("memories", Json::List(Vec::new())),
+            ("sections", strings(sections)),
+            ("outline", Json::Bool(mode.outline)),
+        ],
+        env,
+        &usage::utc_stamp(env),
+        cwd.as_deref(),
+    );
 }
 
 #[cfg(test)]

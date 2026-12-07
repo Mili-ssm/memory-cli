@@ -7,12 +7,11 @@
 //! The command line is `mem [--root ROOT] find [options]`. `--help` comes from clap.
 
 use super::args::{count, detail, filter_arguments};
-use crate::cli::{self, BROKEN_PIPE};
-use clap::{Arg, Command, error::ErrorKind};
+use crate::cli::{self, Parsed, Step};
+use clap::{Arg, ArgMatches, Command};
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Filters, Stop};
 use std::ffi::OsString;
-use std::io::Write;
 
 const DEFAULT_LIMIT: usize = 50;
 
@@ -38,25 +37,44 @@ fn command() -> Command {
     )
 }
 
+/// A call `mem find` prints by itself: the parsed filters and the page asked for.
+struct Request {
+    matches: ArgMatches,
+    limit: usize,
+    offset: usize,
+}
+
+/// What `mem find WORDS...` asks, `None` when Python must answer it before any store is read.
+fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
+    if cli::defers_for_sandbox_clock_or_protocol(env) {
+        return None;
+    }
+    let matches = match cli::parse(command(), &cli::plain_words(rest)?) {
+        Parsed::Help(error) => return Some(Step::Help(error)),
+        Parsed::Matches(matches) => matches,
+        Parsed::Defer => return None,
+    };
+    let limit = count(matches.get_one("limit"), DEFAULT_LIMIT).filter(|n| *n >= 1)?;
+    let offset = count(matches.get_one("offset"), 0)?;
+    Some(Step::Run(Request {
+        matches,
+        limit,
+        offset,
+    }))
+}
+
 /// Runs `mem find` and returns its exit code; `None` when the call is not one this binary prints by itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["find"])?;
     let env = Env::from_process();
-    if cli::deferred_to_python(&env) || rest.iter().any(|a| a.to_str().is_none() || a == "--") {
-        return None;
-    }
-    let words = std::iter::once(OsString::from("mem find")).chain(rest.iter().cloned());
-    let matches = match command().try_get_matches_from(words) {
-        Ok(matches) => matches,
-        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
-            let _ = error.print();
-            return Some(0);
-        }
-        // Any other parse error is argparse's to word and exit with: Python prints it
-        Err(_) => return None,
+    let Request {
+        matches,
+        limit,
+        offset,
+    } = match plan(rest, &env)? {
+        Step::Help(error) => return Some(cli::print_help(&error)),
+        Step::Run(request) => request,
     };
-    let limit = count(matches.get_one("limit"), DEFAULT_LIMIT).filter(|n| *n >= 1)?;
-    let offset = count(matches.get_one("offset"), 0)?;
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !root.is_dir() {
         return None;
@@ -98,29 +116,23 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             out.push('\n');
         }
     }
-    let mut stdout = std::io::stdout().lock();
-    if stdout
-        .write_all(out.as_bytes())
-        .and_then(|()| stdout.flush())
-        .is_err()
-    {
-        return Some(BROKEN_PIPE);
-    }
-    footer(offset, page.len(), total);
-    Some(0)
+    let status = cli::emit(out.as_bytes(), footer(offset, page.len(), total).as_bytes());
+    Some(status.err().unwrap_or(0))
 }
 
-/// `_page_footer`: where the page ends and how to go on, on stderr.
-fn footer(offset: usize, shown: usize, total: usize) {
+/// `_page_footer`: where the page ends and how to go on, for stderr.
+fn footer(offset: usize, shown: usize, total: usize) -> String {
     if shown > 0 && offset + shown < total {
-        eprintln!(
-            "-- {}-{} of {total}; next: --offset {} --",
+        format!(
+            "-- {}-{} of {total}; next: --offset {} --\n",
             offset + 1,
             offset + shown,
             offset + shown
-        );
+        )
     } else if shown == 0 && offset > 0 {
-        eprintln!("-- offset {offset} is past the {total} matches --");
+        format!("-- offset {offset} is past the {total} matches --\n")
+    } else {
+        String::new()
     }
 }
 
