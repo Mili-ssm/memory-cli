@@ -12,6 +12,7 @@ mod new;
 mod resolve;
 mod search;
 mod show;
+mod synthesis;
 mod topics;
 
 pub use check::{Problem, check, check_scoped};
@@ -26,6 +27,7 @@ pub use new::{Request as NewRequest, new_note};
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Mode, note_block};
+pub use synthesis::{Request as NewSynthesisRequest, new_synthesis};
 pub use topics::{Topics, TopicsError, unknown_topic_message};
 
 use crate::yaml::Value;
