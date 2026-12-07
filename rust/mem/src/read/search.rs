@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/read.py` (`cmd_search`).
+//!
 //! `mem search`, native for what a session uses most: the query and `--also`, paging, `--scope`, `--detail`,
 //! `--all-notes`, `--all-memories`, `--children`, `--links`, `--handles` and the note filters. As `find.rs`: the
 //! binary prints only what the Python engine prints, and any other call returns `None` and goes to `mem-py`
@@ -16,9 +18,9 @@
 
 mod run;
 
-use crate::cli::{self, BROKEN_PIPE};
-use crate::find::{count, detail, filter_arguments};
-use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser, error::ErrorKind};
+use super::args::{count, detail, filter_arguments};
+use crate::cli::{self, BROKEN_PIPE, Parsed, Step};
+use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::{self, Env};
 use mem_core::memories::tokenize;
 use mem_core::notes::Detail;
@@ -250,11 +252,9 @@ impl Options {
     }
 }
 
-/// Runs `mem search` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["search"])?;
-    let env = Env::from_process();
-    if cli::deferred_to_python(&env) {
+/// What `mem search WORDS...` asks, `None` when Python must answer it before any store is read.
+fn plan(rest: &[OsString], env: &Env) -> Option<Step<Options>> {
+    if cli::defers_for_sandbox_clock_or_protocol(env) {
         return None;
     }
     let mut words = Vec::with_capacity(rest.len());
@@ -286,21 +286,27 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     {
         return None;
     }
-    let matches = match command().try_get_matches_from(std::iter::once("mem search").chain(words)) {
-        Ok(matches) => matches,
-        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
-            let _ = error.print();
-            return Some(0);
-        }
-        // Any other parse error is argparse's to word and exit with: Python prints it
-        Err(_) => return None,
+    match cli::parse(command(), &words) {
+        Parsed::Help(error) => Some(Step::Help(error)),
+        Parsed::Matches(matches) => Options::from_matches(&matches).map(Step::Run),
+        Parsed::Defer => None,
+    }
+}
+
+/// Runs `mem search` and returns its exit code; `None` when the call is not one this binary prints by itself.
+pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+    let (root_arg, rest) = cli::split_args(args, &["search"])?;
+    let env = Env::from_process();
+    let options = match plan(rest, &env)? {
+        Step::Help(error) => return Some(cli::print_help(&error)),
+        Step::Run(options) => options,
     };
-    let options = Options::from_matches(&matches)?;
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !root.is_dir() {
         return None;
     }
     let done = run::execute(&options, &root, &env)?;
+    // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
     for (stream, text) in &done.events {

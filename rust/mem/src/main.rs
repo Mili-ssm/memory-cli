@@ -10,19 +10,18 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
+use hooks::{hook, session_index};
+use mem_core::config::Env;
+use memory::{confirm, remember};
+use read::{find, index, search, show};
 use std::ffi::OsString;
 
 mod cli;
-mod confirm;
 mod fallback;
-mod find;
-mod hook;
-mod index;
+mod hooks;
+mod memory;
 mod parity;
-mod remember;
-mod search;
-mod session_index;
-mod show;
+mod read;
 
 type Command = fn(&[OsString]) -> Option<i32>;
 
@@ -44,14 +43,14 @@ fn ported(args: &[OsString]) -> Option<i32> {
     parity::run(args).or_else(|| COMMANDS.iter().find_map(|command| command(args)))
 }
 
-/// Whether `MEM_IMPL` (its value, when set) forces the Python engine.
-fn python_forced(impl_choice: Option<&std::ffi::OsStr>) -> bool {
-    impl_choice.is_some_and(|value| value == "python")
+/// Whether `MEM_IMPL=python` forces the Python engine (a value that is not text is no `python`).
+fn python_forced(env: &Env) -> bool {
+    env.get("MEM_IMPL") == Some("python")
 }
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !python_forced(std::env::var_os("MEM_IMPL").as_deref())
+    if !python_forced(&Env::from_process())
         && let Some(code) = ported(&args)
     {
         std::process::exit(code);
@@ -62,13 +61,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::python_forced;
-    use std::ffi::OsStr;
+    use mem_core::config::Env;
 
     #[test]
     fn only_the_value_python_forces_the_fallback() {
-        assert!(python_forced(Some(OsStr::new("python"))));
-        assert!(!python_forced(None));
-        assert!(!python_forced(Some(OsStr::new("rust"))));
-        assert!(!python_forced(Some(OsStr::new("python-process"))));
+        let forced =
+            |pairs: &[(&str, &str)]| python_forced(&Env::from_pairs(pairs.iter().copied()));
+        assert!(forced(&[("MEM_IMPL", "python")]));
+        assert!(!forced(&[]));
+        assert!(!forced(&[("MEM_IMPL", "rust")]));
+        assert!(!forced(&[("MEM_IMPL", "python-process")]));
     }
 }

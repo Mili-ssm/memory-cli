@@ -1,4 +1,6 @@
-use super::{command, count, run};
+use super::{command, plan, run};
+use crate::cli::Step;
+use mem_core::config::Env;
 use std::ffi::OsString;
 
 fn os(args: &[&str]) -> Vec<OsString> {
@@ -33,19 +35,22 @@ fn the_options_parse_as_argparse_defines_them() {
 }
 
 #[test]
-fn a_count_is_plain_digits_and_anything_else_is_pythons_to_judge() {
-    let text = |s: &str| Some(s.to_owned());
-    assert_eq!(count(None, 50), Some(50));
-    assert_eq!(count(text("007").as_ref(), 50), Some(7));
-    for odd in [
-        "",
-        "-1",
-        "+4",
-        "1_0",
-        " 4",
-        "\u{663}",
-        "99999999999999999999999",
-    ] {
-        assert_eq!(count(text(odd).as_ref(), 50), None, "{odd:?}");
+fn the_page_and_the_words_decide_before_any_store_is_read() {
+    let env = Env::default();
+    let planned = |rest: &[&str]| plan(&os(rest), &env);
+    match planned(&["--limit", "3", "--offset=2"]) {
+        Some(Step::Run(request)) => assert_eq!((request.limit, request.offset), (3, 2)),
+        _ => panic!("a page is native"),
     }
+    assert!(matches!(planned(&["--help"]), Some(Step::Help(_))));
+    for rest in [
+        &["--limit", "0"][..],
+        &["--limit", "x"],
+        &["--offset", "-1"],
+        &["--"],
+        &["extra"],
+    ] {
+        assert!(planned(rest).is_none(), "{rest:?}");
+    }
+    assert!(plan(&os(&[]), &Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")])).is_none());
 }

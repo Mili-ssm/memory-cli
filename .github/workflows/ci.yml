@@ -222,6 +222,9 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - if: needs.select.outputs.rust == 'true'
         run: cargo test --locked
+      # A tracked `.rs` file under rust/*/src that no cargo unit compiles (its tests never run).
+      - if: needs.select.outputs.rust == 'true'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} ../scripts/check_rust_orphans.py
 
   # Dependency policy (rust/deny.toml: advisories, licenses, bans) and unused dependencies; one Linux job, the
   # lockfile is the same everywhere. Runs with the other Rust legs.

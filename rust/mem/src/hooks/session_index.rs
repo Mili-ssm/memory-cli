@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/hooks.py` (`cmd_session_index`).
+//!
 //! `mem session-index`, native for the plain call: `[--root ROOT] session-index [--list N]` prints the text that
 //! opens a session (`mem-core/session/index.rs`). As `search.rs`, the binary prints only what the Python engine prints
 //! and any other call returns `None` and goes to `mem-py` unchanged.
@@ -10,12 +12,11 @@
 //!
 //! `--help` comes from clap.
 
-use crate::cli::{self, BROKEN_PIPE};
+use crate::cli;
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
 use mem_core::session::{Index, session_index};
 use std::ffi::OsString;
-use std::io::Write;
 
 fn command() -> Command {
     Command::new("session-index")
@@ -72,21 +73,23 @@ fn parse(words: &[&str]) -> Option<Asked> {
     Some(Asked::List(limit))
 }
 
+/// What `mem session-index WORDS...` asks, `None` when Python must answer it before any store is read.
+fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
+    if cli::defers_for_sandbox_clock_or_protocol(env) {
+        return None;
+    }
+    let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
+    parse(&words)
+}
+
 /// Runs `mem session-index` and returns its exit code; `None` when the call is not one this binary prints by itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["session-index"])?;
     let env = Env::from_process();
-    if cli::deferred_to_python(&env) {
-        return None;
-    }
-    let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
-    let limit = match parse(&words)? {
+    let limit = match plan(rest, &env)? {
         Asked::Help => {
             let help = command().try_get_matches_from(["mem session-index", "--help"]);
-            if let Err(error) = help {
-                let _ = error.print();
-            }
-            return Some(0);
+            return Some(help.err().map_or(0, |error| cli::print_help(&error)));
         }
         Asked::List(limit) => limit,
     };
@@ -99,22 +102,31 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         limit,
     })
     .ok()?;
-    let mut stdout = std::io::stdout().lock();
-    if stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.write_all(b"\n"))
-        .and_then(|()| stdout.flush())
-        .is_err()
-    {
-        return Some(BROKEN_PIPE);
-    }
-    Some(0)
+    Some(
+        cli::emit(format!("{text}\n").as_bytes(), b"")
+            .err()
+            .unwrap_or(0),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, command, limit_of, parse};
+    use super::{Asked, command, limit_of, parse, plan};
     use clap::error::ErrorKind;
+    use mem_core::config::Env;
+    use std::ffi::OsString;
+
+    #[test]
+    fn the_environment_and_the_words_decide_before_any_store_is_read() {
+        let os = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            plan(&os(&["--list", "2"]), &Env::default()),
+            Some(Asked::List(2))
+        );
+        let sandbox = Env::from_pairs([("MEM_SANDBOX", "1")]);
+        assert_eq!(plan(&os(&[]), &sandbox), None);
+        assert_eq!(plan(&os(&["--hook"]), &Env::default()), None);
+    }
 
     #[test]
     fn a_list_is_a_plain_integer_and_the_last_one_wins() {

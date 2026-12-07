@@ -59,7 +59,7 @@ fn owner(rel: &Path) -> String {
 }
 
 /// The module path of a source file: `memories/locations/register.rs` gives `memories::locations::register`,
-/// `memories/mod.rs` and `memories.rs` give `memories`.
+/// `memories.rs` gives `memories`.
 fn module_path(rel: &Path) -> Vec<String> {
     let mut parts: Vec<String> = rel
         .components()
@@ -67,9 +67,6 @@ fn module_path(rel: &Path) -> Vec<String> {
         .collect();
     if let Some(last) = parts.last_mut() {
         *last = last.strip_suffix(".rs").unwrap_or(last).to_owned();
-    }
-    if parts.last().is_some_and(|last| last == "mod") {
-        parts.pop();
     }
     parts
 }
@@ -272,9 +269,8 @@ mod edge_parser {
     }
 
     #[test]
-    fn module_paths_drop_the_extension_and_mod() {
+    fn module_paths_drop_the_extension() {
         assert_eq!(module_path(Path::new("py.rs")), ["py"]);
-        assert_eq!(module_path(Path::new("memories/mod.rs")), ["memories"]);
         assert_eq!(module_path(Path::new("a/b/c.rs")), ["a", "b", "c"]);
     }
 

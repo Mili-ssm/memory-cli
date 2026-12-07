@@ -105,7 +105,7 @@ def test_git_diff_reports_renames_as_deletions():
     ("path", "crates"),
     [
         ("rust/mem-core/src/yaml.rs", ["mem-core", "mem"]),  # `mem` depends on `mem-core`
-        ("rust/mem/src/find.rs", ["mem"]),
+        ("rust/mem/src/read/find.rs", ["mem"]),
         ("rust/mem/Cargo.toml", ["mem"]),
         ("rust/Cargo.toml", ["mem-core", "mem"]),  # lints and profiles reach every crate
         ("rust/Cargo.lock", ["mem-core", "mem"]),
@@ -137,7 +137,7 @@ def test_rust_documentation_selects_no_tests():
 
 def test_a_full_python_selection_still_prints_the_rust_plan(monkeypatch, capsys):
     """`rust/...` with `tests/conftest.py`: the Python part is ALL, the cargo tests and Rust-mode CLI tests still run."""
-    changed = ["rust/mem/src/find.rs", "tests/conftest.py"]
+    changed = ["rust/mem/src/read/find.rs", "tests/conftest.py"]
     monkeypatch.setattr("sys.argv", ["affected.py", "--list-rust", *changed])
     assert affected.main() == 0
     assert capsys.readouterr().out.splitlines() == [

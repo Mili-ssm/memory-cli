@@ -23,6 +23,7 @@ allow_attributes_without_reason = "warn"
 undocumented_unsafe_blocks = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
+mod_module_files = "deny"
 
 [profile.release]
 opt-level = 3  # measured: "s" is 2.1 MB vs 2.7 MB but `mem find` p50 +31% (53 -> 70 ms, 2000 notes); "z" +122%

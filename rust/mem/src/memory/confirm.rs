@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/memory/marks.py` (`cmd_confirm`).
+//!
 //! `mem confirm` and `mem observe`, native for `[--root ROOT] confirm|observe HANDLE [--global] [--by-owner]
 //! [--until DATE] [--for SPAN] [--source TEXT] [--note TEXT] [--outcome WORD] [--seen-on DATE]`, each option given
 //! once and spelled in full with its value in the next word: count one more observation of a memory
@@ -6,11 +8,10 @@
 //! `mem-py` unchanged: the decision is made before the lock and the first write, so the Python engine runs the
 //! command from the start.
 
-use crate::cli::{self, BROKEN_PIPE};
+use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{Call, ConfirmOptions, Outcome, confirm};
 use std::ffi::OsString;
-use std::io::Write;
 
 const COMMANDS: [&str; 2] = ["confirm", "observe"];
 
@@ -59,7 +60,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
     let (handle, is_global, options) = parse(rest)?;
     let env = Env::from_process();
-    if cli::deferred_to_python(&env) {
+    if cli::defers_for_sandbox_clock_or_protocol(&env) {
         return None;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
@@ -82,18 +83,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             stdout,
             stderr,
             code,
-        } => {
-            let mut out = std::io::stdout().lock();
-            if out
-                .write_all(stdout.as_bytes())
-                .and_then(|()| out.flush())
-                .is_err()
-            {
-                return Some(BROKEN_PIPE);
-            }
-            let _ = std::io::stderr().lock().write_all(stderr.as_bytes());
-            Some(code)
-        }
+        } => Some(
+            cli::emit(stdout.as_bytes(), stderr.as_bytes())
+                .err()
+                .unwrap_or(code),
+        ),
     }
 }
 

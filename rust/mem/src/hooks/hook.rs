@@ -61,7 +61,7 @@ fn positional<'a>(words: &[&'a str]) -> Vec<&'a str> {
 
 /// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
 fn plan(words: &[&str], env: &Env) -> Option<Native> {
-    if cli::sandboxed_or_clock_pinned(env) || !protocol::accepted(env) {
+    if cli::defers_for_sandbox_or_clock(env) || !protocol::accepted(env) {
         return None;
     }
     let codex = codex_host(words, env)?;

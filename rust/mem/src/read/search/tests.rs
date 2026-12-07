@@ -1,4 +1,6 @@
-use super::{Options, Where, command, run};
+use super::{Options, Where, command, plan, run};
+use crate::cli::Step;
+use mem_core::config::Env;
 use std::ffi::OsString;
 
 fn os(args: &[&str]) -> Vec<OsString> {
@@ -20,7 +22,7 @@ fn only_search_with_an_exact_root_is_taken() {
 }
 
 #[test]
-fn what_argparse_words_goes_to_python_before_any_store_is_read() {
+fn the_plan_hands_what_argparse_words_to_python_before_the_store_is_resolved() {
     for rest in [
         &["--lim", "3"][..],
         &["--bogus"],
@@ -35,8 +37,17 @@ fn what_argparse_words_goes_to_python_before_any_store_is_read() {
         let mut args = vec!["search", "q"];
         args.extend(rest);
         // a query word first, so a refusal can only come from the guard on the options
-        assert_eq!(run(&os(&args)), None, "{rest:?}");
+        assert!(plan(&os(&args[1..]), &Env::default()).is_none(), "{rest:?}");
     }
+}
+
+#[test]
+fn a_query_help_and_the_environment_are_planned_without_a_store() {
+    let env = Env::default();
+    assert!(matches!(plan(&os(&["--", "-x"]), &env), Some(Step::Run(_))));
+    assert!(matches!(plan(&os(&["q", "-h"]), &env), Some(Step::Help(_))));
+    let sandbox = Env::from_pairs([("MEM_SANDBOX", "1")]);
+    assert!(plan(&os(&["q"]), &sandbox).is_none());
 }
 
 #[test]
