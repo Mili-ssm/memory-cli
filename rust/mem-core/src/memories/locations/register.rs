@@ -10,8 +10,8 @@
 //! A registry Python cannot read (`read_registry` raises `ValueError`, which `register_project` swallows) is not
 //! written either, so there is nothing to defer.
 
-use super::Unsupported;
 use crate::config::{Env, data_dir};
+use crate::memories::search::Unsupported;
 use crate::pyjson;
 use crate::usage::resolve;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
@@ -273,7 +273,7 @@ pub fn write(planned: &Planned) -> std::io::Result<()> {
 ///
 /// # Errors
 /// [`Unsupported`] when Python would create or change the file.
-pub(super) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
+pub fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
     match plan(env, project, today)? {
         Some(planned) if planned.changes => Err(unsupported(
             "Python would create or change the registry of projects",

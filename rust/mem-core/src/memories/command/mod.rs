@@ -8,8 +8,8 @@ pub(super) mod screen;
 
 use super::lifetimes::STORE_MARKER;
 use crate::config::Env;
+use crate::memories::locations::register;
 use crate::platform::write_lock::{self, LockError};
-use crate::session::register;
 use crate::usage::{self, Json, resolve};
 use std::path::Path;
 

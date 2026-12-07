@@ -6,11 +6,11 @@
 //! count; where either would write, and wherever a piece of the text is [`Unsupported`], the answer is that error and
 //! the command goes to Python before it prints anything.
 
-use super::register;
 use super::{Notices, Request, Unsupported, notices, now};
 use crate::config::{Env, data_dir, today};
 use crate::files::{self, code_points, is_dir, subfolders};
 use crate::frontmatter;
+use crate::memories::locations::register;
 use crate::memories::rules::{self, Start};
 use crate::memories::search::{Folders, marks_at_start};
 use crate::memories::{

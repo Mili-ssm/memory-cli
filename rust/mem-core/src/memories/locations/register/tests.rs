@@ -27,7 +27,7 @@ fn file_for(project: &Path, seen: &str) -> String {
     text
 }
 
-fn run(root: &Path, text: Option<&str>) -> Result<(), super::Unsupported> {
+fn run(root: &Path, text: Option<&str>) -> Result<(), crate::memories::search::Unsupported> {
     let data = root.join("data");
     std::fs::create_dir_all(&data).expect("data");
     if let Some(text) = text {

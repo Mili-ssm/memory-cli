@@ -9,6 +9,7 @@
 
 mod git;
 mod links;
+pub mod register;
 mod registry;
 mod remote;
 
