@@ -6,8 +6,8 @@ syntheses, a data folder) is built once; each case resets a copy, runs the comma
 runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine (syntheses as their
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
-over. The note options of `add`, a text on standard input, a part with a reference in its body and every refusal of
-Python's are Python's.
+over. The note options of `add`, a text on standard input, a part whose references Python refuses (an orphan, one the
+`Sources:` line does not list, a `%` escape or a non-ASCII text) and every other refusal of Python's are Python's.
 """
 
 from __future__ import annotations
@@ -349,7 +349,6 @@ DEFERRED_ADD = {
     ),
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
     "origin-option": (add("s:queues", "H", "--origin", "research"), part(), {}),
-    "reference-in-the-body": (add(), part(f"A claim.[LRU]({LRU})", f"Sources: [LRU]({LRU})"), {}),
     "bracket-in-the-body": (add(), part("An array a[0] holds it."), {}),
     "code-in-the-body": (add(), part("Use `queue.put`."), {}),
     "word-before-experience": (add(), part(sources="Sources: inexperience 2026-12-01"), {}),
@@ -450,16 +449,6 @@ DEFERRED_APPEND = {
     "adds-nothing": (append(), "Sources: experience 2026-11-30\n", {}),
     "empty-text": (append(), "  \n", {}),
     "text-with-a-heading": (append(), "## Inner\n\nx\n", {}),
-    "text-with-a-reference": (append(), f"More.[LRU]({LRU})\n\nSources: [LRU]({LRU})\n", {}),
-    "text-with-a-reference-in-an-old-body": (
-        append("s:queues#cited"),
-        "More.\n",
-        {
-            "setup": store_file(
-                "syntheses/queues.md", QUEUES.replace("Caches evict.", f"Caches evict.[LRU]({LRU})")
-            )
-        },
-    ),
     "section-without-sources": (
         append("s:queues#cited"),
         "More.\n",
@@ -509,6 +498,137 @@ def test_what_the_binary_leaves_to_python_in_append_is_left_before_any_write(
     args, text, options = DEFERRED_APPEND[case]
     stdin = "x\n" if args[-1] == "-" else None
     defers((lone, beside, machine, tmp_path), args, text, stdin=stdin, **options)
+
+
+# --- parts with references in the body ------------------------------------------------------------------------------
+
+PAPER = "../literature/cache/paper.md"
+BOTH = f"Sources: [LRU]({LRU}), [Paper]({PAPER})"
+CITED = f"Sources: [LRU]({LRU})"
+REFERENCED = {
+    "after-the-sentence": part(f"Caches evict.[LRU]({LRU})", CITED),
+    "after-a-space": part(f"Caches evict. [LRU]({LRU})", CITED),
+    "no-closing-punctuation": part(f"Caches evict [LRU]({LRU})", CITED),
+    "inside-the-sentence": part(f"The [LRU]({LRU}) policy evicts.", CITED),
+    "two-in-a-run": part(f"Caches evict.[LRU]({LRU}), [Paper]({PAPER})", BOTH),
+    "two-sentences": part(f"One.[LRU]({LRU}) Two.[Paper]({PAPER})", BOTH),
+    "on-two-lines": part(f"One.[LRU]({LRU})\nTwo [Paper]({PAPER}) again.", BOTH),
+    "fragment-and-dots": part(
+        f"One.[LRU]({LRU}#top) Two.[x](../knowledge/./cache/../cache/lru.md)", CITED
+    ),
+    "list-items": f"- One.[LRU]({LRU})\n1. Two.[Paper]({PAPER})\n\n{BOTH}\n",
+    "table-row": f"| a | b |\n|---|---|\n| x [LRU]({LRU}) | y |\n\n{CITED}\n",
+    "quoted-closer": part(f'"Caches evict."[LRU]({LRU}) (Really.)[LRU]({LRU})', CITED),
+    "abbreviation": part(f"Eviction, e.g. by age.[LRU]({LRU})", CITED),
+    "et-al": part(f"Smith et al.[LRU]({LRU})", CITED),
+    "bold-label": part(f"**What it is.** Caches evict.[LRU]({LRU})", CITED),
+    "colon-intro": f"Kinds:[LRU]({LRU})\n- a\n- b\n\n{CITED}\n",
+    "other-links": part(f"See [site](https://example.org/x) and [a](other.md).[LRU]({LRU})", CITED),
+    "the-same-note-twice": part(f"One.[LRU]({LRU}) Two.[LRU]({LRU}#a)", CITED),
+    "reference-and-experience": part(f"One.[LRU]({LRU})", f"{CITED}, experience 2026-12-01"),
+    "literature": part(f"One.[Paper]({PAPER})", f"Sources: [P]({PAPER})"),
+}
+
+
+@pytest.mark.parametrize("case", list(REFERENCED))
+def test_a_part_with_references_is_written_as_python_does(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, add(), REFERENCED[case])
+    assert (code, out, err) == (0, "s:queues#hot-path\tadded\n", "")
+
+
+OLD_BODY = QUEUES.replace("Caches evict.", f"Caches evict.[LRU]({LRU})")
+APPENDED = {
+    "text-with-a-reference": (
+        append(),
+        f"More.[LRU]({LRU})\n\nSources: [LRU]({LRU})\n",
+        {},
+    ),
+    "the-note-is-already-on-the-line": (append("s:queues#cited"), f"More.[LRU]({LRU})\n", {}),
+    "a-second-note": (
+        append("s:queues#cited"),
+        f"More.[Paper]({PAPER})\n\nSources: [P]({PAPER})\n",
+        {},
+    ),
+    "reference-in-an-old-body": (
+        append("s:queues#cited"),
+        "More.\n",
+        {"setup": store_file("syntheses/queues.md", OLD_BODY)},
+    ),
+    "both-old-and-new": (
+        append("s:queues#cited"),
+        f"More.[LRU]({LRU})\n",
+        {"setup": store_file("syntheses/queues.md", OLD_BODY)},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(APPENDED))
+def test_an_appended_text_with_references_is_merged_as_python_does(case, lone, machine, tmp_path):
+    args, text, options = APPENDED[case]
+    code, out, err = run_one(lone, machine, tmp_path, args, text, **options)
+    assert code == 0 and out.endswith("\tappended\n"), err
+
+
+UNLISTED = f"Sources: [Paper]({PAPER})"
+REFUSED_ADD = {
+    "orphan-at-the-start": part(f"[LRU]({LRU}) Caches evict.", CITED),
+    "orphan-alone-on-a-line": part(f"Caches evict.\n\n[LRU]({LRU})", CITED),
+    "orphan-in-a-label": part(f"**What [x]({LRU}).** Caches evict.", CITED),
+    "orphan-after-a-list-mark": part(f"- [LRU]({LRU}) Caches evict.", CITED),
+    "note-not-on-the-sources-line": part(f"Caches evict.[LRU]({LRU})", UNLISTED),
+    "note-with-experience-only": part(f"Caches evict.[LRU]({LRU})"),
+    "one-of-two-unlisted": part(f"One.[LRU]({LRU}) Two.[Paper]({PAPER})", CITED),
+    "missing-note": part(
+        "One.[x](../knowledge/cache/none.md)", "Sources: [x](../knowledge/cache/none.md)"
+    ),
+    "escaped-reference": part("One.[x](../knowledge/cache/l%72u.md)", CITED),
+    "escaped-other-link": part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED),
+    "shown-number-with-a-reference": part(f"One [1] two.[LRU]({LRU})", CITED),
+    "shown-number-alone": part("An array a[0] holds it."),
+    "accent-with-a-reference": part(f"Líneas.[LRU]({LRU})", CITED),
+    "code-with-a-reference": part(f"Use `put`.[LRU]({LRU})", CITED),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_ADD))
+def test_a_part_whose_references_python_refuses_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    defers((lone, beside, machine, tmp_path), add(), REFUSED_ADD[case])
+
+
+REFUSED_APPEND = {
+    "unlisted-note": (append("s:queues#cited"), f"More.[Paper]({PAPER})\n", {}),
+    "orphan": (append(), f"[LRU]({LRU}) More.\n\nSources: [LRU]({LRU})\n", {}),
+    "orphan-in-an-old-body": (
+        append("s:queues#cited"),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md",
+                QUEUES.replace("Caches evict.", f"[LRU]({LRU}) Caches evict."),
+            )
+        },
+    ),
+    "unlisted-in-an-old-body": (
+        append("s:queues#cited"),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md",
+                QUEUES.replace("Caches evict.", f"Caches evict.[Paper]({PAPER})"),
+            )
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_APPEND))
+def test_an_appended_text_whose_references_python_refuses_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, text, options = REFUSED_APPEND[case]
+    defers((lone, beside, machine, tmp_path), args, text, **options)
 
 
 def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
