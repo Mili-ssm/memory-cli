@@ -42,13 +42,7 @@ fn paths_in(names: Vec<(String, PathBuf)>, scope: Scope) -> Vec<(String, PathBuf
 /// itself is a symlink. A project file that is a symlink is skipped.
 #[must_use]
 pub fn load_memories(folder: &Path, scope: Scope) -> Vec<Memory> {
-    if !loadable(folder, scope) {
-        return Vec::new();
-    }
-    paths_in(files::glob_suffix(folder, ".md"), scope)
-        .iter()
-        .map(|(name, path)| read(path, scope, stem(name)))
-        .collect()
+    load_memories_within(folder, scope, usize::MAX, || false).unwrap_or_default()
 }
 
 /// `load_memories_within`: like `load_memories`, but `None` (nothing loaded) when the folder holds more than

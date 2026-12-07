@@ -6,6 +6,7 @@
 //! count; where either would write, and wherever a piece of the text is [`Unsupported`], the answer is that error and
 //! the command goes to Python before it prints anything.
 
+use super::project::memories_label;
 use super::{Notices, Request, Unsupported, notices};
 use crate::config::now;
 use crate::config::{Env, data_dir, today};
@@ -123,15 +124,6 @@ fn count_notes(store: &Path) -> usize {
         }
     }
     found.iter().filter(|path| !is_superseded(path)).count()
-}
-
-/// `memories_label`.
-fn memories_label(count: usize) -> String {
-    if count == 1 {
-        "1 memory".to_owned()
-    } else {
-        format!("{count} memories")
-    }
 }
 
 /// A missing date sorts as `date.min`.
