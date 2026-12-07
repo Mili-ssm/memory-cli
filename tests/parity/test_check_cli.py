@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import sysconfig
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -194,6 +195,9 @@ NATIVE: dict[str, Callable[[Path], object]] = {
     "link-anchor-url-mailto": lambda r: edit(
         r, KNOW, "See [", "[a](#x) [b](https://a.b/c) [c](mailto:a@b.c) [d](%41.md) See ["
     ),
+    "reference-definition-is-no-link": lambda r: edit(
+        r, KNOW, "See [", "[a][r]\n\n[r]: nope.md\n\nSee ["
+    ),
     "stale-index": lambda r: edit(r, "knowledge/computing/README.md", "medium", "high"),
     "missing-domain-readme": lambda r: (r / "literature/computing/README.md").unlink(),
     "bad-index-markers": lambda r: edit(r, "knowledge/README.md", "<!-- hub:index:end -->", ""),
@@ -242,6 +246,11 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: [\n---\n"),
     "non-ascii-author": lambda r: edit(r, LIT, "Vaswani", "Vásquez"),
 }
+
+if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
+    DEFERRED["non-utf8-name"] = lambda r: (
+        r / "knowledge/computing" / os.fsdecode(b"bad\xff.md")
+    ).write_text(knowledge_note(), encoding="utf-8")
 
 ARGUMENTS = {
     "none": [],

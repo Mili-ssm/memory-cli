@@ -164,6 +164,17 @@ def test_memories_search_runs_natively(query, flags, lone_commands, clean_machin
     assert len(entries) == 1 + flags.count("--also")
 
 
+def test_search_links_count_reference_definitions(lone_commands, clean_machine, tmp_path):
+    """`links.md` reaches `ref-only.md` only through a reference definition, which search (unlike `check`) follows."""
+    _, out, _, _ = same_output(
+        lone_commands,
+        clean_machine,
+        tmp_path,
+        ["linking", "--links", "--detail", "paths", "--scope", "notes"],
+    )
+    assert "knowledge/cache/ref-only.md" in out
+
+
 def test_a_skipped_memory_file_is_left_to_python(
     commands, machine, clean_machine, lone_commands, tmp_path
 ):
