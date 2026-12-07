@@ -11,7 +11,6 @@ use crate::py::PyError;
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The largest memory file read (`memories.model.MAX_FILE_BYTES`): a repository's file can be any size.
@@ -44,43 +43,6 @@ pub fn os_message(error: &std::io::Error) -> String {
         Some(at) => text[..at].to_owned(),
         None => text,
     }
-}
-
-/// `safe_io.read_bounded` then a UTF-8 decode: the text of a regular file of at most `limit` bytes. A project file is
-/// never opened through a symlink; `follow_symlinks` is true for the global folder.
-///
-/// # Errors
-/// The exception Python raises: too large, not a regular file or a symlink, undecodable, or an I/O error.
-pub fn read_text_bounded(
-    path: &Path,
-    limit: u64,
-    follow_symlinks: bool,
-) -> Result<String, PyError> {
-    if !follow_symlinks && is_link(path) {
-        return Err(PyError::new(
-            "UnsafePathError",
-            format!("{} is a symlink", path.display()),
-        ));
-    }
-    let file = fs::File::open(path).map_err(|e| io_error(path, &e))?;
-    let metadata = file.metadata().map_err(|e| io_error(path, &e))?;
-    if !metadata.is_file() {
-        return Err(PyError::new(
-            "UnsafePathError",
-            format!("{} is not a regular file", path.display()),
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| io_error(path, &e))?;
-    if bytes.len() as u64 > limit {
-        return Err(PyError::new(
-            "FileTooLargeError",
-            format!("larger than {} KiB, not read", MAX_FILE_BYTES / 1024),
-        ));
-    }
-    decode_utf8(bytes)
 }
 
 /// `bytes.decode("utf-8")` with Python's `UnicodeDecodeError` text.

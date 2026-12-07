@@ -3,6 +3,7 @@
 use super::parse::parse_text;
 use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
+use crate::platform::safe_io::read_text_bounded;
 use std::path::{Path, PathBuf};
 
 /// `Path.stem` of a `.md` file name: the name without the suffix, except that `.md` alone is all stem.
@@ -15,7 +16,7 @@ pub(super) fn stem(name: &str) -> &str {
 }
 
 pub(super) fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
-    let mut memory = match files::read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
+    let mut memory = match read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
         Ok(text) => parse_text(scope, handle, &text),
         Err(failure) => Memory::failed(scope, handle, &failure),
     };
