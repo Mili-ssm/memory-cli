@@ -595,10 +595,8 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     } = &plan.target;
     let existing = load_memories(folder, *scope);
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
-    if live.iter().any(|m| {
-        uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
-    }) {
-        return defer("a memory with characters whose Unicode tables may differ");
+    if let Some(outcome) = deferral_by_records(call, plan, &live) {
+        return Ok(outcome);
     }
     if !call.force {
         let same = same_claims(&live, &plan.claim);
@@ -664,9 +662,36 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
     match settle(call) {
-        Ok(plan) => run_locked(call.env, || apply(call, &plan)),
+        Ok(plan) => deferral_before_lock(call, &plan)
+            .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan))),
         Err(outcome) => outcome,
     }
+}
+
+/// The reasons to defer that read the records, asked once before the lock so such a deferral leaves no lock file
+/// or state folder behind; `apply` asks again under the lock, where another writer may have changed the folder.
+fn deferral_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
+    let existing = load_memories(&plan.target.folder, plan.target.scope);
+    let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
+    deferral_by_records(call, plan, &live)
+}
+
+/// A live memory with characters whose Unicode tables may differ, or, when no duplicate answers the call first,
+/// a set of related memories this port cannot order.
+fn deferral_by_records(call: &Call, plan: &Plan, live: &[&Memory]) -> Option<Outcome> {
+    if live.iter().any(|m| {
+        uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
+    }) {
+        return Some(Outcome::Defer(
+            "a memory with characters whose Unicode tables may differ".to_owned(),
+        ));
+    }
+    if !call.force && !same_claims(live, &plan.claim).is_empty() {
+        return None;
+    }
+    related(&readable(live), &plan.claim)
+        .is_none()
+        .then(|| Outcome::Defer("a count this port cannot order".to_owned()))
 }
 
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a

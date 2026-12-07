@@ -148,32 +148,32 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
 
 
 def snapshot(work: Path) -> dict[str, Any]:
-    """Every file under the machine: records as their canonical tagged form, the rest as bytes; the git exclude too."""
+    """Every file and folder under the machine (a folder made and left empty is a side effect too): records as
+    their canonical tagged form, the rest as bytes; of `.git`, only the exclude file."""
     seen: dict[str, Any] = {}
     for path in sorted(work.rglob("*")):
         relative = path.relative_to(work)
         keep = relative.parts[-3:] == (".git", "info", "exclude")
-        if (".git" in relative.parts and not keep) or not path.is_file() or path.name in IGNORED:
+        if ".git" in relative.parts and not keep:
             continue
-        data = path.read_bytes()
-        if path.name == ".curation-log":
-            data = RESTORE_STAMP.sub(rb"\1MASKED\2", data)
-        if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
-            parts = frontmatter.split(data.decode("utf-8"))
-            seen[relative.as_posix()] = (
-                None
-                if parts is None
-                else (
-                    yaml_canon.load(parts.head, "safe"),
-                    parts.body,
-                    parts.bom,
-                    parts.eol,
-                    parts.close,
-                )
-            )
-        else:
-            seen[relative.as_posix()] = data
+        if path.is_dir():
+            seen[relative.as_posix() + "/"] = "folder"
+        elif path.is_file() and path.name not in IGNORED:
+            seen[relative.as_posix()] = _content(path, relative)
     return seen
+
+
+def _content(path: Path, relative: Path) -> Any:
+    """A record as its canonical tagged form, the curation log with restore stamps masked, anything else as bytes."""
+    data = path.read_bytes()
+    if path.name == ".curation-log":
+        return RESTORE_STAMP.sub(rb"\1MASKED\2", data)
+    if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
+        parts = frontmatter.split(data.decode("utf-8"))
+        if parts is None:
+            return None
+        return (yaml_canon.load(parts.head, "safe"), parts.body, parts.bom, parts.eol, parts.close)
+    return data
 
 
 def raw(work: Path) -> dict[str, bytes]:

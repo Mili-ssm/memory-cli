@@ -171,7 +171,7 @@ def test_the_reason_is_squashed_and_written_as_python_does(lone, machine, tmp_pa
 
 
 @pytest.mark.parametrize("reason", [None, "", "   \n ", "x" * 201])
-def test_a_hold_without_a_usable_reason_is_refused_under_the_lock(reason, lone, machine, tmp_path):
+def test_a_hold_without_a_usable_reason_is_refused(reason, lone, machine, tmp_path):
     args = ["triage", "hold", "g-plain", *([] if reason is None else ["--because", reason])]
     code, out, err = run_one(lone, machine, tmp_path, args)
     assert (code, out) == (2, "")
