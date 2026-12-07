@@ -60,6 +60,12 @@ impl Env {
         )
     }
 
+    /// Every variable, for the helpers that take a plain map (`find_claude`).
+    #[must_use]
+    pub fn vars(&self) -> &HashMap<String, String> {
+        &self.0
+    }
+
     /// `env.get(name)` with an empty value kept: for the rare test that is `is not None` in Python.
     #[must_use]
     pub fn get_exact(&self, name: &str) -> Option<&str> {
@@ -224,12 +230,15 @@ pub fn default_store_path_for(windows: bool, env: &Env) -> Option<PathBuf> {
 }
 
 /// The default store when it holds the marker; a folder without it is not ours to write to.
-fn default_store_for(windows: bool, env: &Env) -> Option<PathBuf> {
+#[must_use]
+pub fn default_store_for(windows: bool, env: &Env) -> Option<PathBuf> {
     let path = default_store_path_for(windows, env)?;
     files::is_file(&path.join(STORE_MARKER)).then_some(path)
 }
 
-fn config_store(windows: bool, env: &Env) -> String {
+/// The first line of the `store` config file, stripped; empty when there is no file, folder or line.
+#[must_use]
+pub fn config_store(windows: bool, env: &Env) -> String {
     config_first_line(windows, env, "store")
         .map(|line| py::strip(&line).to_owned())
         .unwrap_or_default()
