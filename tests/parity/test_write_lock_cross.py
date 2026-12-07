@@ -244,7 +244,20 @@ def rust_bumps(mem_binary: Path, record: Path, env: dict[str, str], rounds: int)
     step = json.dumps([{"today": "2026-12-06", "bump": "observed", "changes": []}])
     failures = []
     for _ in range(rounds):
-        done = subprocess.run(
+        done = bump_until_free(mem_binary, record, env, step)
+        if done.returncode != 0:
+            failures.append(f"{done.returncode}: {done.stderr}")
+    return failures
+
+
+def bump_until_free(
+    mem_binary: Path, record: Path, env: dict[str, str], step: str
+) -> subprocess.CompletedProcess[str]:
+    """One bump, run again while the lock stays busy past the binary's 2 s wait (exit 6 writes nothing): the Python
+    workers wait 30 s, and on a loaded runner four writers can hold the lock longer than 2 s between them."""
+
+    def bump() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [str(mem_binary), "__update", str(record)],
             input=step,
             capture_output=True,
@@ -253,9 +266,14 @@ def rust_bumps(mem_binary: Path, record: Path, env: dict[str, str], rounds: int)
             check=False,
             timeout=120,
         )
-        if done.returncode != 0:
-            failures.append(f"{done.returncode}: {done.stderr}")
-    return failures
+
+    done = bump()
+    for _ in range(14):
+        if done.returncode != write_lock.BUSY_EXIT:
+            break
+        done = bump()
+    return done
+    return done
 
 
 def test_python_and_rust_writers_together_lose_no_update(mem_binary, tmp_path, record):
