@@ -508,7 +508,6 @@ BY_OWNER_GLOBAL = [
     "g-triage",
     "transcript",
     "transcript-unconfirmed",
-    "cli-written-lesson",
 ]
 
 
@@ -519,13 +518,27 @@ def test_the_owner_confirms_a_project_transcript_lesson(command, handle, lone, m
     assert (code, out.split("\t")[1].split("\n")[0]) == (0, "confirmed by the owner")
 
 
-@pytest.mark.parametrize("handle", BY_OWNER_GLOBAL[:-1])
+@pytest.mark.parametrize("handle", BY_OWNER_GLOBAL)
 @pytest.mark.parametrize("where", ["project", "elsewhere"])
 def test_the_owner_confirms_a_global_transcript_lesson(handle, where, lone, machine, tmp_path):
     code, _, _ = run_one(
         lone, machine, tmp_path, ["confirm", "--global", handle, "--by-owner"], where=where
     )
     assert code == 0
+
+
+@pytest.mark.parametrize("where", ["project", "elsewhere"])
+def test_the_owner_cannot_confirm_a_global_lesson_written_through_the_cli(
+    where, lone, machine, tmp_path
+):
+    code, _, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["confirm", "--global", "cli-written-lesson", "--by-owner"],
+        where=where,
+    )
+    assert code == 2
 
 
 def test_the_owner_confirming_twice_changes_nothing_and_answers_3(lone, machine, tmp_path):
