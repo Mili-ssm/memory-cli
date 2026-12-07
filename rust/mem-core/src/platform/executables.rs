@@ -322,7 +322,8 @@ pub fn find_claude_with(
     }
     if let Some(parent) = parent.filter(|parent| {
         // `Path::file_name` splits on `\` only on Windows, and Python's `Path` does as the real system does
-        let name = parent.rsplit(['/', '\\']).next().unwrap_or("");
+        let separators: &[char] = if windows { &['/', '\\'] } else { &['/'] };
+        let name = parent.rsplit(separators).next().unwrap_or("");
         matches!(name, "claude" | "claude.exe")
     }) {
         return parent;
@@ -630,6 +631,15 @@ mod tests {
                 parent
             );
         }
+    }
+
+    #[test]
+    fn test_a_backslash_separates_the_parent_only_on_windows() {
+        // Python: `Path("/x\\claude").name` is `x\\claude` on POSIX and `claude` on Windows
+        let parent = Some("/x\\claude".to_owned());
+        let path = env(&[("PATH", String::new())]);
+        assert_eq!(find_claude_with(false, &path, parent.clone()), "");
+        assert_eq!(find_claude_with(true, &path, parent), "/x\\claude");
     }
 
     #[test]

@@ -171,6 +171,7 @@ mod tests {
             &["no-such-event"],
             &["offload-policy", "--host"],
             &["offload-policy", "--host", "Codex"],
+            &["session-env", "--host", "Codex"],
             &["offload-policy", "--host="],
             &["session-index", "status", "--host", "x"],
         ] {
@@ -198,6 +199,7 @@ mod tests {
             &[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "tomorrow")],
         ] {
             assert_eq!(plan(&words, &env(pairs)), None, "{pairs:?}");
+            assert_eq!(plan(&["session-env"], &env(pairs)), None, "{pairs:?}");
         }
     }
 

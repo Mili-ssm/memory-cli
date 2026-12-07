@@ -9,7 +9,7 @@
 //! not ported) and, in `needs_python`, a default store to make with `mem init` (a store option or config file may still name another
 //! store, which only the order of the writes tells, so any missing marker defers), a default store folder Python
 //! would print in another spelling than `PathBuf` does, and a current folder that is gone (Python's
-//! `Path.cwd()` fails there and the hook prints its error).
+//! `Path.cwd()` fails there and the hook prints its error). On Windows every call is handed over.
 
 mod env_file;
 mod option_file;
@@ -34,7 +34,13 @@ pub(super) fn settles(env: &Env) -> bool {
 
 /// Whether the rest of the module text sends the call to Python. Reads the file system, writes nothing.
 pub(super) fn needs_python(env: &Env) -> bool {
-    default_store_unservable(env) || std::env::current_dir().is_err()
+    needs_python_on(WINDOWS, env)
+}
+
+/// Windows always goes to Python: the parity suite skips there (Python spells the default store with
+/// `WindowsPath`), so no run would check a native answer.
+fn needs_python_on(windows: bool, env: &Env) -> bool {
+    windows || default_store_unservable(env) || std::env::current_dir().is_err()
 }
 
 /// No store option and a default store that is missing (`mem init` runs) or that Python prints differently.
@@ -125,6 +131,13 @@ fn export_choices(env: &Env, claude: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_hands_every_call_to_python() {
+        let env = Env::from_pairs([(OPTION_STORE, "/s")]);
+        assert!(needs_python_on(true, &env));
+        assert!(!needs_python_on(false, &env));
+    }
 
     #[test]
     fn a_path_python_would_respell_is_not_served() {

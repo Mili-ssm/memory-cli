@@ -62,3 +62,81 @@ fn write_both(base: &Path, file: &Path, record: &Path, data: &[u8]) -> std::io::
     safe_io::replace_file(file, data, None)?;
     safe_io::replace_file(record, data, None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A config folder `<tmp>/agent-memory` and its env; the folder itself is not made.
+    fn setup() -> (tempfile::TempDir, Env, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([("XDG_CONFIG_HOME", tmp.path().to_str().unwrap())]);
+        let base = tmp.path().join("agent-memory");
+        (tmp, env, base)
+    }
+
+    fn files(base: &Path, name: &str) -> (Option<String>, Option<String>) {
+        let get = |n: String| fs::read_to_string(base.join(n)).ok();
+        (get(name.to_owned()), get(format!("{name}.hook")))
+    }
+
+    fn some(text: &str) -> (Option<String>, Option<String>) {
+        (Some(text.to_owned()), Some(text.to_owned()))
+    }
+
+    #[test]
+    fn a_set_option_writes_file_and_record_when_the_file_is_missing() {
+        let (_tmp, env, base) = setup();
+        sync(&env, "store", "/s");
+        assert_eq!(files(&base, "store"), some("/s\n"));
+    }
+
+    #[test]
+    fn a_set_option_replaces_a_file_that_equals_its_record() {
+        let (_tmp, env, base) = setup();
+        sync(&env, "store", "/old");
+        sync(&env, "store", "/new");
+        assert_eq!(files(&base, "store"), some("/new\n"));
+    }
+
+    #[test]
+    fn a_hand_written_file_is_kept_when_set() {
+        let (_tmp, env, base) = setup();
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("store"), "mine\n").unwrap();
+        sync(&env, "store", "/s");
+        assert_eq!(files(&base, "store"), (Some("mine\n".to_owned()), None));
+        fs::write(base.join("store.hook"), "other\n").unwrap();
+        sync(&env, "store", "/s");
+        assert_eq!(
+            files(&base, "store"),
+            (Some("mine\n".to_owned()), Some("other\n".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_cleared_option_removes_file_and_record_when_the_file_is_ours() {
+        let (_tmp, env, base) = setup();
+        sync(&env, "store", "/s");
+        sync(&env, "store", "");
+        assert_eq!(files(&base, "store"), (None, None));
+    }
+
+    #[test]
+    fn a_cleared_option_keeps_a_hand_written_file_but_drops_the_record() {
+        let (_tmp, env, base) = setup();
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("store"), "mine\n").unwrap();
+        fs::write(base.join("store.hook"), "other\n").unwrap();
+        sync(&env, "store", "");
+        assert_eq!(files(&base, "store"), (Some("mine\n".to_owned()), None));
+    }
+
+    #[test]
+    fn a_cleared_option_with_nothing_there_makes_nothing() {
+        let (_tmp, env, base) = setup();
+        sync(&env, "store", "");
+        assert!(!base.exists());
+    }
+}
