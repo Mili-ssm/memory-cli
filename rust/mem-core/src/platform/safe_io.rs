@@ -400,12 +400,16 @@ mod tests {
             big.text(),
             "FileTooLargeError: larger than 1024 KiB, not read"
         );
-        let place = dir.path().display();
-        let not_file = read_text_bounded(dir.path(), 9, false).unwrap_err();
-        assert_eq!(
-            not_file.text(),
-            format!("UnsafePathError: {place} is not a regular file")
-        );
+        // Windows refuses to open a folder at all (access denied), so only POSIX reaches the regular-file check.
+        #[cfg(unix)]
+        {
+            let place = dir.path().display();
+            let not_file = read_text_bounded(dir.path(), 9, false).unwrap_err();
+            assert_eq!(
+                not_file.text(),
+                format!("UnsafePathError: {place} is not a regular file")
+            );
+        }
         let missing = dir.path().join("none");
         let gone = read_text_bounded(&missing, 9, false).unwrap_err();
         assert_eq!(

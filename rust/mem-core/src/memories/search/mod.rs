@@ -18,7 +18,8 @@ mod tracked;
 
 use crate::config::Env;
 use crate::files::resolve;
-use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_within, standing};
+use crate::memories::sightings::quarantined;
+use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_within};
 pub(crate) use folders::{Folders, parent_labels};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -77,10 +78,6 @@ pub struct Loaded {
     pub skipped: Vec<PathBuf>,
     /// The parents and children left out for size or time (one stderr line each).
     pub dropped: Vec<String>,
-}
-
-fn quarantined(memory: &Memory) -> bool {
-    memory.scope == Scope::Global && standing(memory) == Some("unconfirmed")
 }
 
 /// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
