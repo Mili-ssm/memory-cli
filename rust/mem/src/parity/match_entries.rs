@@ -10,7 +10,7 @@
 use mem_core::files::escape_json;
 use mem_core::memories::{self, Budget, Memory, Options, PairSearch, Scope};
 use mem_core::notes;
-use mem_core::py::iso_date;
+use mem_core::py::dates::iso_date;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::ffi::OsString;

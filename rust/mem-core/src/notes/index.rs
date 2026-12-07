@@ -8,8 +8,8 @@ use super::topics::Topics;
 use super::{Note, Stop};
 use crate::files;
 use crate::platform::safe_io;
-use crate::py;
 use crate::yaml::Value;
+use crate::yaml::python;
 use std::path::{Path, PathBuf};
 
 const INDEX_START: &str = "<!-- hub:index:start -->";
@@ -32,7 +32,7 @@ fn cell(text: &str) -> String {
 
 /// `str(meta.get(key, default))`.
 fn field(meta: &Value, key: &str, default: &str) -> String {
-    get(meta, key).map_or_else(|| default.to_owned(), py::str_of)
+    get(meta, key).map_or_else(|| default.to_owned(), python::str_of)
 }
 
 /// A note's path split into its domain folder and file name (`kind/<domain>/<name>`).
@@ -89,7 +89,7 @@ fn row(note: &Note, topics: &Topics) -> Result<Row, Stop> {
             row.cells = vec![
                 cell(&match year {
                     None | Some(Value::Null) => String::new(),
-                    Some(value) => py::str_of(value),
+                    Some(value) => python::str_of(value),
                 }),
                 link,
                 cell(&field(meta, "kind", "")),

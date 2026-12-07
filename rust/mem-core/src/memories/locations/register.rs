@@ -13,7 +13,7 @@
 use crate::config::{Env, data_dir};
 use crate::files::resolve;
 use crate::memories::search::Unsupported;
-use crate::pyjson;
+use crate::py::json;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::fmt::{self, Write as _};
@@ -206,8 +206,8 @@ pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, U
     };
     let mut registry: Vec<(String, Vec<(String, Scalar)>)> = Vec::new();
     if let Some(file) = &current {
-        match pyjson::parse(file) {
-            Err(pyjson::OnlyPython) => {
+        match json::parse(file) {
+            Err(json::OnlyPython) => {
                 return Err(unsupported("a registry only Python's json reads"));
             }
             Ok(Some(value)) if usable(&value) => {}

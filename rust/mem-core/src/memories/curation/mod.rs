@@ -13,7 +13,7 @@ pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_l
 use super::matching::{self, Budget};
 use super::rules::Unsupported;
 use super::{Memory, sightings};
-use crate::py::epoch_days;
+use crate::py::dates::epoch_days;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use std::collections::{BTreeMap, HashSet};
