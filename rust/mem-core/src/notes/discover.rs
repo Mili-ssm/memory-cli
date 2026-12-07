@@ -3,6 +3,7 @@
 use super::Note;
 use crate::files;
 use crate::frontmatter;
+use crate::py::universal_newlines;
 use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ const BOM: char = '\u{feff}';
 /// `_read_text` after the read: LF endings (Python's text mode turns a lone CR into LF too) and no BOM.
 fn normalized(text: &str) -> String {
     let text = text.strip_prefix(BOM).unwrap_or(text);
-    text.replace("\r\n", "\n").replace('\r', "\n")
+    universal_newlines(text)
 }
 
 pub(super) fn read_text(path: &Path) -> Result<String, String> {

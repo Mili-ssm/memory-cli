@@ -168,14 +168,8 @@ fn snippet(
     terms: &[String],
     weights: Option<&BTreeMap<String, f64>>,
 ) -> String {
-    let squash = |text: &str| {
-        text.split(py::is_space)
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
     let fenced = in_fence(lines);
-    let title = squash(&title(note));
+    let title = py::squash(&title(note));
     let mut wanted: Vec<&String> = Vec::new();
     for term in terms {
         if !wanted.contains(&term) {
@@ -198,7 +192,7 @@ fn snippet(
         let stripped = py::strip(line);
         let keep = !inside
             && !stripped.is_empty()
-            && squash(line) != title
+            && py::squash(line) != title
             && !line.trim_start_matches(py::is_space).starts_with('#')
             && !stripped.chars().all(|c| "|-: ".contains(c));
         if keep {
@@ -211,7 +205,7 @@ fn snippet(
     let Some((line, _)) = best else {
         return String::new();
     };
-    let text = squash(line);
+    let text = py::squash(line);
     if text.chars().count() <= SNIPPET_WIDTH {
         text
     } else {

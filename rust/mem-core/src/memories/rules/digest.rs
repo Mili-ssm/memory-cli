@@ -5,7 +5,7 @@ use super::super::{Memory, Unsupported};
 use super::choose::{INDEX, OVER, choose};
 use crate::files::{code_points, escape_json};
 use crate::py::json;
-use crate::py::{is_space, line_count, strip};
+use crate::py::{line_count, squash, strip};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
@@ -106,8 +106,7 @@ pub(super) fn fingerprint(parts: &[&str]) -> Result<String, Unhashable> {
         if i > 0 {
             text.push('\0');
         }
-        let words: Vec<&str> = part.split(is_space).filter(|w| !w.is_empty()).collect();
-        text.push_str(&words.join(" "));
+        text.push_str(&squash(part));
     }
     let hash = Sha256::digest(text.as_bytes());
     Ok(hash.iter().take(8).fold(String::new(), |mut out, byte| {

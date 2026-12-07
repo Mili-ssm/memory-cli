@@ -5,17 +5,16 @@
 //! [`Unsupported`] and the command goes to Python.
 
 use super::Unsupported;
-use super::status::{parse, read_text};
+use super::status::{REASON_CAP, parse, read_text};
 use crate::config::{Env, config_dir};
 use crate::files::resolve;
 use crate::notes::due_counts;
-use crate::py::{is_space, splitlines, strip};
+use crate::py::{splitlines, squash, strip};
 use serde_json::Value;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 const DUE_CACHE_NAME: &str = "due-counts.json";
-const REASON_CAP: usize = 200;
 const PENDING_SECONDS: f64 = 60.0;
 const MARKERS: [&str; 5] = [
     "MERGE_HEAD",
@@ -40,8 +39,7 @@ fn history_lines(git: &Path) -> Vec<String> {
         ));
     }
     if let Some(text) = read_text(&git.join("mem-commit-failed")) {
-        let words: Vec<&str> = text.split(is_space).filter(|w| !w.is_empty()).collect();
-        let joined: String = words.join(" ").chars().take(REASON_CAP).collect();
+        let joined: String = squash(&text).chars().take(REASON_CAP).collect();
         let reason = if joined.is_empty() {
             "unknown"
         } else {

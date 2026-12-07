@@ -7,7 +7,7 @@
 
 use super::hits::{Stage, stage};
 use crate::memories::{Memory, standing};
-use crate::py::is_space;
+use crate::py::squash;
 
 const FROM_REPOSITORY: &str = "from repository";
 
@@ -73,12 +73,7 @@ pub fn memory_line(
         .map_or_else(String::new, |end| format!(", until {end}"));
     let dead =
         dead_label(memory, today, forget_after).map_or_else(String::new, |d| format!(", {d}"));
-    let claim = memory
-        .claim
-        .split(is_space)
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let claim = squash(&memory.claim);
     format!(
         "m:{}\t[memory: {}, observed {}, {created}{until}{}{dead}{}]\t{claim}",
         memory.handle,

@@ -8,7 +8,7 @@
 use super::Unsupported;
 use crate::files::is_file;
 use crate::files::resolve;
-use crate::py::is_space;
+use crate::py::{squash, universal_newlines};
 use serde_json::{Map, Value};
 use sha1::{Digest as _, Sha1};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const STATUS_NAME: &str = "status.json";
 const STALE_RUNNING_SECONDS: f64 = 3600.0;
-const REASON_CAP: usize = 200;
+pub(super) const REASON_CAP: usize = 200;
 const SETTLE_LOG: &str = ".settle-log";
 const SETTLE_STATE: &str = ".settle-state.json";
 /// The settlings that changed a record, in the order the line lists them.
@@ -48,7 +48,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
 /// `Path.read_text(encoding="utf-8")` with universal newlines; `None` when it raises.
 pub(super) fn read_text(path: &Path) -> Option<String> {
     let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
-    Some(text.replace("\r\n", "\n").replace('\r', "\n"))
+    Some(universal_newlines(&text))
 }
 
 /// `jobs.read_json`: the file's object, `{}` for anything else.
@@ -103,8 +103,7 @@ fn text_of(value: &Value) -> Result<String, Unsupported> {
 /// `" ".join(text.split())[:200]`.
 fn reason_of(value: &Value) -> Result<String, Unsupported> {
     let text = text_of(value)?;
-    let words: Vec<&str> = text.split(is_space).filter(|w| !w.is_empty()).collect();
-    Ok(words.join(" ").chars().take(REASON_CAP).collect())
+    Ok(squash(&text).chars().take(REASON_CAP).collect())
 }
 
 fn log_of(value: &Value) -> Result<String, Unsupported> {
@@ -300,7 +299,7 @@ fn read_log(folder: &Path) -> Result<Option<Vec<Map<String, Value>>>, Unsupporte
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(None); // a UnicodeDecodeError is not caught: the line is left out
     };
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = universal_newlines(&text);
     let mut found = Vec::new();
     for line in text.split('\n') {
         if let Some(Value::Object(entry)) = parse(line)? {

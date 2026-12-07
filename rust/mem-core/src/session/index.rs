@@ -19,7 +19,7 @@ use crate::memories::{
     due_counts, due_line, load_memories,
 };
 use crate::platform::executables;
-use crate::py::is_space;
+use crate::py::{squash, universal_newlines};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::Read;
@@ -62,7 +62,7 @@ fn decode(bytes: &[u8]) -> Cow<'_, str> {
     if !text.contains('\r') {
         return text;
     }
-    Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    Cow::Owned(universal_newlines(&text))
 }
 
 /// The first `count` characters of `text`.
@@ -158,8 +158,7 @@ fn newest_first(a: &Memory, b: &Memory) -> Ordering {
 fn memory_rows(mine: &[&Memory]) -> Vec<String> {
     mine.iter()
         .map(|m| {
-            let words: Vec<&str> = m.claim.split(is_space).filter(|w| !w.is_empty()).collect();
-            let mut claim = words.join(" ");
+            let mut claim = squash(&m.claim);
             if claim.chars().count() > CLAIM_LIMIT {
                 claim = claim.chars().take(CLAIM_LIMIT).collect::<String>() + "…";
             }

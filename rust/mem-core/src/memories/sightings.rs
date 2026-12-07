@@ -4,7 +4,7 @@
 use super::model::valid_short;
 use super::{MANUAL, Memory, Scope};
 use crate::py::dates::iso_date;
-use crate::py::is_space;
+use crate::py::squash;
 use crate::yaml::Value;
 use std::collections::HashSet;
 
@@ -27,12 +27,11 @@ fn ascii_date_shape(text: &str) -> bool {
 /// Whether a session text is its own normal form: single spaces, lower case, `session <id>` of at most 200
 /// characters, no `project` word (`session_key(text) == text`).
 fn normal_session(text: &str) -> bool {
-    let words: Vec<&str> = text.split(is_space).filter(|w| !w.is_empty()).collect();
     let rest = match text.strip_prefix(SESSION_PREFIX) {
         Some(rest) if !rest.is_empty() => rest,
         _ => return false,
     };
-    words.join(" ") == text
+    squash(text) == text
         && text.to_lowercase() == text
         && !rest.split(' ').any(|w| w == "project")
         && rest.chars().count() <= MAX_SESSION_ID
@@ -98,12 +97,7 @@ const GLOBAL_MIN_PROJECTS: usize = 2;
 
 /// `" ".join(source.split()).lower()`.
 fn normalized(source: &str) -> String {
-    source
-        .split(is_space)
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    squash(source).to_lowercase()
 }
 
 fn project_key(text: &str) -> bool {
