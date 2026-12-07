@@ -210,3 +210,45 @@ fn a_global_write_that_may_start_a_settle_run_or_holds_a_term_is_deferred_before
     }
     assert!(!folder.exists());
 }
+
+#[test]
+fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the_lock_uncreated() {
+    let (world, folder) = global_world();
+    let config = world.dir.path().join("config");
+    let data = world.dir.path().join("data");
+    let env = |extra: &'static [(&'static str, &'static str)]| {
+        let mut pairs = vec![
+            ("MEM_MEMORIES", folder.to_str().expect("utf-8")),
+            ("MEM_DATA", data.to_str().expect("utf-8")),
+            ("XDG_CONFIG_HOME", config.to_str().expect("utf-8")),
+            ("MEM_USAGE_LOG", "0"),
+        ];
+        pairs.extend_from_slice(extra);
+        Env::from_pairs(pairs)
+    };
+    let cwd = world.project.clone();
+    let settle = env(&[("MEM_SETTLE_AUTO", "1")]);
+    let plain = env(&[]);
+    let mut flagged = call(&settle, &cwd, "lesson", "Fine");
+    flagged.scope = Scope::Global;
+    let mut transcript = call(&plain, &cwd, "lesson", "Fine");
+    transcript.scope = Scope::Global;
+    transcript.origin = Some("transcript");
+    let mut bad_date = call(&plain, &cwd, "lesson", "Fine");
+    bad_date.scope = Scope::Global;
+    bad_date.until = Some("2027-13-45");
+    let mut refused = call(&plain, &cwd, "lesson", " ");
+    refused.scope = Scope::Global;
+    for (case, answer) in [
+        ("settle flag", run(&flagged)),
+        ("transcript", run(&transcript)),
+        ("bad date", run(&bad_date)),
+        ("empty claim", run(&refused)),
+    ] {
+        let deferred = matches!(answer, Outcome::Defer(_));
+        assert_eq!(deferred, case != "empty claim", "{case}");
+    }
+    assert!(!config.join("agent-memory").exists());
+    assert!(!data.exists(), "no state folder or lock file");
+    assert!(!folder.exists());
+}

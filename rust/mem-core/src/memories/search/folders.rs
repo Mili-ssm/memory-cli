@@ -110,7 +110,6 @@ impl<'a> Folders<'a> {
         let named = self
             .env
             .get("MEM_MEMORIES")
-            .filter(|named| !named.is_empty()) // Python: `MEM_MEMORIES or ...`
             .map(str::to_owned)
             .or_else(configured);
         if let Some(named) = named {

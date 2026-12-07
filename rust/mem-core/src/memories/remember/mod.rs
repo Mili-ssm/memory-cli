@@ -418,7 +418,7 @@ fn locate_global(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
 }
 
 /// The refusals of `_remember_check_options`: a case needs its session, a day is not in the future, a kind that
-/// needs a source has one. (Only values the parser takes get here: see `decide`.)
+/// needs a source has one. (Only values the parser takes get here: see `settle`.)
 fn check_options(call: &Call) -> Result<(), Outcome> {
     if call.sources.is_empty() && (call.outcome.is_some() || call.seen_on.is_some()) {
         return Err(refused("mem: --outcome and --seen-on need --source.", 2));
@@ -663,10 +663,16 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     ))
 }
 
-/// Runs the command under the write lock. Nothing is written when the answer is [`Outcome::Defer`].
+/// Runs the command: every refusal and every reason to defer that reads no record is settled first, as Python
+/// does before it takes the write lock, so such an answer never creates the lock file or its state folder; the
+/// load, the duplicate check and the write run under the lock. Nothing is written when the answer is
+/// [`Outcome::Defer`].
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
-    run_locked(call.env, || decide(call))
+    match settle(call) {
+        Ok(plan) => run_locked(call.env, || apply(call, &plan)),
+        Err(outcome) => outcome,
+    }
 }
 
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
@@ -696,13 +702,12 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
     Ok(())
 }
 
-fn decide(call: &Call) -> Result<Outcome, Outcome> {
+fn settle(call: &Call) -> Result<Plan, Outcome> {
     parsed(call)?;
     let Ok(folders) = Folders::new(call.env) else {
         return defer("a location Python resolves with side effects");
     };
-    let plan = prepare(call, &folders)?;
-    apply(call, &plan)
+    prepare(call, &folders)
 }
 
 #[cfg(test)]
