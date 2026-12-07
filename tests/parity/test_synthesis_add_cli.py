@@ -1,0 +1,522 @@
+"""Differential test of the native `mem synthesis add` and `mem synthesis append` against the Python launcher (Task 12d2b
+of the Rust port plan).
+
+Same method as `test_synthesis_new_cli.py`: one machine (a project, a store with a topic tree, two notes and two
+syntheses, a data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and
+runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine (syntheses as their
+canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
+no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
+over. The note options of `add`, a text on standard input, a part with a reference in its body and every refusal of
+Python's are Python's.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+TOPICS = "cache: {}\nqueue: {parent: cache}\nshard: {parent: queue}\nvault: {}\nloose: null\n"
+LRU = "../knowledge/cache/lru.md"
+NOTE = "---\nclaim: LRU evicts the oldest.\n---\n\nBody.\n"
+QUEUES = (
+    "---\ntitle: Queues\ntopics: [queue]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n"
+    "## Summary\n\nWhat it says.\n\n"
+    "## Basics\n\nQueues order work.\n\nSources: experience 2026-11-30\n\n"
+    f"## Cited\n\nCaches evict.\n\nSources: [LRU]({LRU})\n\n"
+    "## Last\n\nFinal words.\n\nSources: https://example.org/queues\n"
+)
+SHARDS = (
+    "---\ntitle: Shards\ntopics: [shard]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
+    "## Summary\n\nOnly the summary.\n"
+)
+SOURCES = "Sources: experience 2026-12-01"
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    store = machine.store
+    store.mkdir(parents=True)
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8", newline="\n")
+    for rel, text in {
+        "knowledge/cache/lru.md": NOTE,
+        "literature/cache/paper.md": NOTE,
+        "syntheses/queues.md": QUEUES,
+        "syntheses/shards.md": SHARDS,
+    }.items():
+        (store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (store / rel).write_text(text, encoding="utf-8", newline="\n")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("synthesis-add-cli"))
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+def body(text: str | bytes) -> Callable[[Path], None]:
+    """Setup: the text file the call reads, `body.md` in the project."""
+
+    def setup(work: Path) -> None:
+        data = text if isinstance(text, bytes) else text.encode("utf-8")
+        (work / "home" / "proj" / "body.md").write_bytes(data)
+
+    return setup
+
+
+def store_file(rel: str, text: str | bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = store_of(work) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+    return setup
+
+
+def together(*setups: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for each in setups:
+            each(work)
+
+    return setup
+
+
+def add(target: str = "s:queues", section: str = "Hot path", *more: str) -> list[str]:
+    return ["synthesis", "add", target, "--section", section, "--body-file", "body.md", *more]
+
+
+def append(target: str = "s:queues#basics", *more: str) -> list[str]:
+    return ["synthesis", "append", target, "--body-file", "body.md", *more]
+
+
+def run_one(lone, machine, tmp_path, args, text, **options):
+    setup = together(body(text), options.pop("setup", None) or (lambda _: None))
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+def part(text: str = "Hot paths dominate.", sources: str = SOURCES) -> str:
+    return f"{text}\n\n{sources}\n"
+
+
+# --- what `add` writes ---------------------------------------------------------------------------------------------
+
+
+def test_a_section_is_added_with_a_log_line_a_new_date_and_a_usage_line(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, add(), part())
+    assert (code, out, err) == (0, "s:queues#hot-path\tadded\n", "")
+    work = tmp_path / "m"
+    text = (store_of(work) / "syntheses" / "queues.md").read_text("utf-8")
+    assert "updated: '2026-12-06'" in text and text.endswith(f"## Hot path\n\n{part()}")
+    log = (store_of(work) / "syntheses" / ".curation-log").read_text("utf-8")
+    assert '"action": "add", "handle": "queues", "before": "---\\ntitle: Queues' in log
+    usage = (work / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert '"cmd": "synthesis", "action": "add"' in usage
+
+
+@pytest.mark.parametrize(
+    ("section", "text"),
+    [
+        ("  Hot   Path: v2 ", part()),
+        ("Hot path", part(sources=f"Sources: [LRU]({LRU})")),
+        ("Hot path", part(sources=f"Sources: [LRU]({LRU}), experience 2026-12-01")),
+        ("Hot path", part(sources="Sources: [Paper](../literature/cache/paper.md#top)")),
+        ("Hot path", part(sources="Sources: [Site](https://example.org/a), [x](https://e.org)")),
+        ("Hot path", part(sources="Sources: https://example.org/page.")),
+        ("Hot path", part(sources="Sources: experience 2026-12-01, https://example.org/p")),
+        ("A", part("Líneas con acentos y 日本語.")),
+        ("Hot path", "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n" + SOURCES + "\n"),
+        ("Hot path", "Text\n\n\n" + SOURCES + "\n\n\n"),
+        ("Hot path", "\n\n" + part()),
+        ("Hot path", part().rstrip("\n")),
+        ("Hot path", "x" * 3000 + "\n\n" + SOURCES + "\n"),
+        ("Hot path", part(sources="Sources: [1](https://example.org/x)")),
+        ("Hot path", "A\rB.\r\n\r\n" + SOURCES + "\r\n"),
+        ("Hot path", part(sources="Sources: [x](https://)")),
+        ("Hot path", part(sources="Sources: experience 2026-12-01 [open")),
+        ("Hot path", part(sources="Sources: see https://example.org/, then")),
+        ("1999", part()),
+        ("Summary two", part()),
+    ],
+    ids=str,
+)
+def test_every_text_and_heading_is_written_as_python_does(section, text, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, add(section=section), text)
+    assert code == 0, err
+
+
+STORED = {
+    "no-final-newline": ("queues", QUEUES.rstrip("\n")),
+    "blank-lines-at-the-end": ("queues", QUEUES + "\n\n"),
+    "quoted-date": ("queues", QUEUES.replace("updated: 2026-12-02", 'updated: "2026-12-02"')),
+    "date-with-a-comment": (
+        "queues",
+        QUEUES.replace("updated: 2026-12-02", "updated:    2026-12-02   # c"),
+    ),
+    "another-field": (
+        "queues",
+        QUEUES.replace("updated: 2026-12-02\n", "updated: 2026-12-02\nowner: me\n"),
+    ),
+    "open-fence-at-the-end": ("queues", QUEUES + "\n```\n## code\n"),
+    "only-the-summary": ("shards", SHARDS),
+}
+
+
+@pytest.mark.parametrize("case", list(STORED))
+def test_the_file_is_extended_as_it_was_stored(case, lone, machine, tmp_path):
+    name, stored = STORED[case]
+    setup = store_file(f"syntheses/{name}.md", stored)
+    code, _, err = run_one(lone, machine, tmp_path, add(f"s:{name}"), part(), setup=setup)
+    assert code == 0, err
+
+
+def test_the_reference_may_leave_out_its_prefix(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, add("queues"), part())
+    assert (code, out, err) == (0, "s:queues#hot-path\tadded\n", "")
+
+
+def test_a_long_section_is_warned_about(lone, machine, tmp_path):
+    text = ("word " * 900).strip() + "\n\n" + SOURCES + "\n"
+    code, out, err = run_one(lone, machine, tmp_path, add(), text)
+    assert code == 0 and out == "s:queues#hot-path\tadded\n"
+    assert "has 903 words: consider splitting it" in err
+
+
+def test_the_log_gets_a_line_after_the_earlier_ones(lone, machine, tmp_path):
+    old = '{"t": "2026-01-01T00:00:00Z", "action": "x", "handle": "h", "before": "b"}\n'
+    setup = store_file("syntheses/.curation-log", old)
+    code, _, err = run_one(lone, machine, tmp_path, add(), part(), setup=setup)
+    assert code == 0, err
+    log = (store_of(tmp_path / "m") / "syntheses" / ".curation-log").read_text("utf-8")
+    assert log.startswith(old) and log.count("\n") == 2
+
+
+def test_two_calls_in_a_row_add_two_sections(lone, machine, tmp_path):
+    calls = [Call(add()), Call(add(section="Cold path"))]
+    results = compare(lone, machine, tmp_path, calls, body(part()))
+    assert [code for code, _, _ in results] == [0, 0]
+
+
+def test_approved_soft_term_goes_through(lone, machine, tmp_path):
+    setup = lambda work: _terms(work, "soft: zebra\n")
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        add("s:queues", "Hot path", "--owner-approved"),
+        part("A zebra."),
+        setup=setup,
+    )
+    assert code == 0, err
+
+
+def _terms(work: Path, text: str) -> None:
+    path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_the_forbidden_terms_list_is_made_when_there_is_none(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, add(), part())
+    assert (tmp_path / "m" / "home" / "config" / "agent-memory" / "forbidden-terms").is_file()
+
+
+def test_a_usage_log_that_is_turned_off_stays_empty(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, add(), part(), env={"MEM_USAGE_LOG": "0"})
+    assert not (tmp_path / "m" / "home" / "data" / "usage").exists()
+
+
+def test_the_call_from_another_folder_marks_the_usage_line_outside(lone, machine, tmp_path):
+    args = add()
+    args[args.index("body.md")] = "../proj/body.md"
+    run_one(lone, machine, tmp_path, args, part(), where="elsewhere")
+    usage = (tmp_path / "m" / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert '"outside": true' in usage
+
+
+# --- what `append` writes ------------------------------------------------------------------------------------------
+
+
+def test_text_is_appended_to_a_section_before_its_sources(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, append(), "More about queues.\n")
+    assert (code, out, err) == (0, "s:queues#basics\tappended\n", "")
+    text = (store_of(tmp_path / "m") / "syntheses" / "queues.md").read_text("utf-8")
+    assert "Queues order work.\n\nMore about queues.\n\nSources: experience 2026-11-30\n" in text
+    assert "updated: '2026-12-06'" in text
+    log = (store_of(tmp_path / "m") / "syntheses" / ".curation-log").read_text("utf-8")
+    assert '"action": "append", "handle": "queues"' in log
+
+
+@pytest.mark.parametrize(
+    ("target", "text"),
+    [
+        ("s:queues#basics", "More.\n\nSources: experience 2026-12-01\n"),
+        ("s:queues#basics", "More.\n\nSources: experience 2026-11-30\n"),
+        ("s:queues#basics", f"More.\n\nSources: [LRU]({LRU}), https://example.org/x\n"),
+        ("s:queues#basics", "More.\n\nSources: https://example.org/x,experience 2026-12-02\n"),
+        ("s:queues#basics", "Sources: experience 2026-12-05\n"),
+        (
+            "s:queues#cited",
+            f"More.\n\nSources: [Paper](../literature/cache/paper.md), [LRU]({LRU})\n",
+        ),
+        ("s:queues#cited", "More text here.\n"),
+        ("s:queues#last", "Final again.\n\n\n"),
+        ("s:queues#summary", "More summary [with](a-link.md) in it.\n"),
+        ("s:queues#summary", "Summary again.\n\nSources: experience 2026-12-05\n"),
+        ("s:shards#summary", "More.\n"),
+        ("s:queues#basics", "- item\n- item two\n\nSources: experience 2026-12-01"),
+        ("s:queues#basics", "Línea con acento.\n"),
+    ],
+    ids=str,
+)
+def test_every_appended_text_is_merged_as_python_does(target, text, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, append(target), text)
+    assert code == 0, err
+
+
+def test_a_long_section_after_an_append_is_warned_about(lone, machine, tmp_path):
+    setup = store_file(
+        "syntheses/queues.md", QUEUES.replace("Queues order work.", ("word " * 790).strip())
+    )
+    code, _, err = run_one(lone, machine, tmp_path, append(), ("more " * 20) + "\n", setup=setup)
+    assert code == 0 and "words: consider splitting it" in err
+
+
+def test_the_summary_may_be_appended_to_without_sources(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, append("s:shards#summary"), "A second line.\n")
+    assert code == 0, err
+
+
+# --- what Python answers -------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, text="x\n", *, oracle=True, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = together(body(text), options.pop("setup", None) or (lambda _: None))
+    stdin = options.pop("stdin", None)
+    calls = [Call(args, stdin=stdin, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+def log_is_a_folder(work: Path) -> None:
+    (store_of(work) / "syntheses" / ".curation-log").mkdir()
+
+
+def log_is_a_link(work: Path) -> None:
+    if os.name == "nt":
+        pytest.skip("a symlink needs privileges on Windows")
+    (store_of(work) / "elsewhere.log").write_text("", encoding="utf-8")
+    (store_of(work) / "syntheses" / ".curation-log").symlink_to(store_of(work) / "elsewhere.log")
+
+
+DEFERRED_ADD = {
+    "stdin-body": (
+        ["synthesis", "add", "s:queues", "--section", "H", "--body-file", "-"],
+        part(),
+        {},
+    ),
+    "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
+    "origin-option": (add("s:queues", "H", "--origin", "research"), part(), {}),
+    "reference-in-the-body": (add(), part(f"A claim.[LRU]({LRU})", f"Sources: [LRU]({LRU})"), {}),
+    "bracket-in-the-body": (add(), part("An array a[0] holds it."), {}),
+    "code-in-the-body": (add(), part("Use `queue.put`."), {}),
+    "word-before-experience": (add(), part(sources="Sources: inexperience 2026-12-01"), {}),
+    "word-after-the-date": (add(), part(sources="Sources: experience 2026-12-011"), {}),
+    "two-spaces-in-experience": (add(), part(sources="Sources: experience  2026-12-01"), {}),
+    "an-empty-url": (add(), part(sources="Sources: see https://, x"), {}),
+    "no-sources": (add(), "Just text.\n", {}),
+    "sources-without-a-citation": (add(), part(sources="Sources: nothing here"), {}),
+    "experience-with-a-bad-date": (add(), part(sources="Sources: experience 2026-13-45"), {}),
+    "missing-note": (add(), part(sources="Sources: [x](../knowledge/cache/none.md)"), {}),
+    "note-outside-the-folders": (add(), part(sources="Sources: [x](../topics.yaml)"), {}),
+    "note-outside-the-store": (add(), part(sources="Sources: [x](../../../etc/hosts)"), {}),
+    "escaped-note-link": (add(), part(sources="Sources: [x](../knowledge/cache/l%72u.md)"), {}),
+    "heading-in-the-text": (add(), "## Inner\n\ntext\n\n" + SOURCES + "\n", {}),
+    "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
+    "existing-handle": (add("s:queues", "Basics!"), part(), {}),
+    "summary-handle": (add("s:queues", "summary"), part(), {}),
+    "accent-in-the-heading": (add("s:queues", "Ruta crítica"), part(), {}),
+    "empty-handle": (add("s:queues", "!!!"), part(), {}),
+    "empty-heading": (add("s:queues", ""), part(), {}),
+    "section-in-the-reference": (add("s:queues#basics"), part(), {}),
+    "no-synthesis": (add("s:nowhere"), part(), {}),
+    "bad-handle": (add("s:Bad Handle"), part(), {}),
+    "empty-body": (add(), "  \n\n", {}),
+    "body-with-a-fence": (add(), "---\nx\n---\n" + part(), {}),
+    "secret": (add(), part("password: hunter2hunter2"), {}),
+    "secret-in-the-heading": (add("s:queues", "password: hunter2hunter2"), part(), {}),
+    "missing-section-option": (
+        ["synthesis", "add", "s:queues", "--body-file", "body.md"],
+        part(),
+        {},
+    ),
+    "repeated-option": (add("s:queues", "H", "--section", "again"), part(), {}),
+    "abbreviated": (add("s:queues", "H", "--body", "x"), part(), {}),
+    "equals-form": (
+        ["synthesis", "add", "s:queues", "--section=H", "--body-file", "body.md"],
+        part(),
+        {},
+    ),
+    "dash-heading": (add("s:queues", "- dash"), part(), {}),
+    "missing-body-file": ([*add()[:-1], "nowhere.md"], part(), {}),
+    "help": (["synthesis", "add", "--help"], part(), {}),
+    "sandbox": (add(), part(), {"env": {"MEM_SANDBOX": "1"}}),
+    "protocol": (add(), part(), {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
+    "bad-clock-pin": (add(), part(), {"env": {"MEM_TODAY": "not-a-day"}}),
+    "hard-term": (add(), part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
+    "hard-term-in-the-heading": (
+        add("s:queues", "Zebra"),
+        part(),
+        {"setup": lambda w: _terms(w, "zebra\n")},
+    ),
+    "soft-term-unapproved": (
+        add(),
+        part("A zebra."),
+        {"setup": lambda w: _terms(w, "soft: zebra\n")},
+    ),
+    "carriage-returns-in-the-file": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
+    ),
+    "accent-in-another-heading": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Résumé\n\ntext\n")},
+    ),
+    "broken-synthesis": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", "---\ntitle: [oops\n---\n")},
+    ),
+    "synthesis-without-summary": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", QUEUES.replace("## Summary", "## Intro"))},
+    ),
+    "log-is-a-folder": (add(), part(), {"setup": log_is_a_folder, "oracle": False}),
+    "log-is-a-link": (add(), part(), {"setup": log_is_a_link}),
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED_ADD))
+def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, text, options = DEFERRED_ADD[case]
+    stdin = "x\n" if "-" in args[-1:] else None
+    defers((lone, beside, machine, tmp_path), args, text, stdin=stdin, **options)
+
+
+DEFERRED_APPEND = {
+    "stdin-body": (["synthesis", "append", "s:queues#basics", "--body-file", "-"], "More.\n", {}),
+    "section-option": (append("s:queues#basics", "--section", "H"), "More.\n", {}),
+    "no-section": (append("s:queues"), "More.\n", {}),
+    "empty-section": (append("s:queues#"), "More.\n", {}),
+    "unknown-section": (append("s:queues#nowhere"), "More.\n", {}),
+    "no-synthesis": (append("s:nowhere#basics"), "More.\n", {}),
+    "adds-nothing": (append(), "Sources: experience 2026-11-30\n", {}),
+    "empty-text": (append(), "  \n", {}),
+    "text-with-a-heading": (append(), "## Inner\n\nx\n", {}),
+    "text-with-a-reference": (append(), f"More.[LRU]({LRU})\n\nSources: [LRU]({LRU})\n", {}),
+    "text-with-a-reference-in-an-old-body": (
+        append("s:queues#cited"),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md", QUEUES.replace("Caches evict.", f"Caches evict.[LRU]({LRU})")
+            )
+        },
+    ),
+    "section-without-sources": (
+        append("s:queues#cited"),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md", QUEUES.replace(f"\nSources: [LRU]({LRU})\n", "")
+            )
+        },
+    ),
+    "missing-note": (append(), "More.\n\nSources: [x](../knowledge/cache/none.md)\n", {}),
+    "repeated-handle": (
+        append(),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md",
+                QUEUES + "\n## Basics\n\nAgain.\n\nSources: experience 2026-11-30\n",
+            )
+        },
+    ),
+    "secret": (append(), "password: hunter2hunter2\n", {}),
+    "hard-term": (append(), "A zebra.\n", {"setup": lambda w: _terms(w, "zebra\n")}),
+    "accent-in-the-sources": (
+        append(),
+        "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
+        {},
+    ),
+    "carriage-returns-in-the-file": (
+        append(),
+        "More.\n",
+        {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
+    ),
+    "log-is-a-folder": (append(), "More.\n", {"setup": log_is_a_folder, "oracle": False}),
+    "sandbox": (append(), "More.\n", {"env": {"MEM_SANDBOX": "1"}}),
+    "equals-form": (
+        ["synthesis", "append", "s:queues#basics", "--body-file=body.md"],
+        "More.\n",
+        {},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED_APPEND))
+def test_what_the_binary_leaves_to_python_in_append_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, text, options = DEFERRED_APPEND[case]
+    stdin = "x\n" if args[-1] == "-" else None
+    defers((lone, beside, machine, tmp_path), args, text, stdin=stdin, **options)
+
+
+def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+    def read_only(work: Path) -> None:
+        (store_of(work) / "mem-store.yaml").unlink()
+
+    defers((lone, beside, machine, tmp_path), add(), part(), setup=read_only)
+
+
+def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *add()], part())

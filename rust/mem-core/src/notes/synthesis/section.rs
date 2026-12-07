@@ -1,0 +1,290 @@
+//! The section edits of a synthesis (`syntheses/edit.py` `prepare_add`, `append_text`, `_replace`, `_bump`): from the
+//! file's text and the new text to the file's new text, all in memory.
+//!
+//! Only what Python accepts and this port reproduces exactly gives an answer; every refusal of Python's and every
+//! shape this port does not judge (a carriage return, a heading with an accent, a heading inside the text) is `Err`
+//! with the reason, and the command hands the call over before it writes.
+
+use super::covered::{Unjudged, topics_of};
+use super::headings::{handle_of, headings};
+use crate::frontmatter;
+use crate::py;
+
+pub(super) const SUMMARY: &str = "summary";
+const SOURCES: &str = "Sources:";
+
+pub(super) type Refused = &'static str;
+
+/// One section of the file: its handle, the lines it spans and its text without the surrounding blank lines.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Section {
+    pub handle: String,
+    /// Index of the heading line, and of the line after the section's last one.
+    pub heading: usize,
+    pub end: usize,
+    pub text: String,
+}
+
+/// A synthesis file Python loads without error, cut at `\n` into lines and sections.
+#[derive(Debug)]
+pub(super) struct Doc<'a> {
+    pub lines: Vec<&'a str>,
+    pub sections: Vec<Section>,
+}
+
+/// `load_one` and `_sections_of`: the sections of a file that loads. `Unjudged` for a file Python reads
+/// differently or refuses: one with a carriage return, a byte order mark or a heading with an accent.
+pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
+    if text.contains(['\r', '\u{feff}']) {
+        return Err(Unjudged);
+    }
+    topics_of(text)?;
+    let parts = frontmatter::split(text).ok_or(Unjudged)?;
+    let first = text[..parts.end()].matches('\n').count();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let found = headings(&lines, first);
+    if found.iter().any(|(_, heading)| !heading.is_ascii()) {
+        return Err(Unjudged);
+    }
+    let sections = found
+        .iter()
+        .enumerate()
+        .map(|(n, (at, heading))| {
+            let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
+            Section {
+                handle: handle_of(heading),
+                heading: *at,
+                end,
+                text: lines[at + 1..end].join("\n").trim_matches('\n').to_owned(),
+            }
+        })
+        .collect();
+    Ok(Doc { lines, sections })
+}
+
+/// `_bump`: the file with the first `updated:` line of its frontmatter set to `today`.
+fn bumped(text: &str, today: &str) -> String {
+    let Some(parts) = frontmatter::split(text) else {
+        return text.to_owned();
+    };
+    let (head, rest) = text.split_at(parts.end());
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut done = false;
+    for line in head.split_inclusive('\n') {
+        if !done && line.starts_with("updated:") {
+            out.push_str("updated: '");
+            out.push_str(today);
+            out.push('\'');
+            out.push_str(&line[line.trim_end_matches('\n').len()..]);
+            done = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    out + rest
+}
+
+/// What `prepare_add` and `_replace` give: the file's new text and the handle of the section it writes.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Edited {
+    pub text: String,
+    pub handle: String,
+}
+
+/// `_check_body`: the text holds no `## ` line (Python allows one inside code; this port does not look).
+fn without_headings(text: &str) -> Result<(), Refused> {
+    if text.split('\n').any(|line| line.starts_with("##")) {
+        return Err("a heading in the text");
+    }
+    Ok(())
+}
+
+/// `edit._clean`: the text without its line ends at both ends.
+fn cleaned(text: &str) -> &str {
+    text.trim_matches('\n')
+}
+
+/// `prepare_add`: the file with `## heading` and the text added. `accepts` says whether the text is a part Python
+/// takes (`document.validate_section`).
+pub(super) fn add(
+    file: &str,
+    (heading, body): (&str, &str),
+    today: &str,
+    accepts: &dyn Fn(&str) -> bool,
+) -> Result<Edited, Refused> {
+    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    if !accepts(body) {
+        return Err("a part Python may refuse");
+    }
+    let heading = py::squash(heading);
+    if !heading.is_ascii() {
+        return Err("a heading with an accent");
+    }
+    let handle = handle_of(&heading);
+    if handle.is_empty() {
+        return Err("a heading with no letters or digits");
+    }
+    if doc.sections.iter().any(|section| section.handle == handle) {
+        return Err("a section with that handle");
+    }
+    let text = cleaned(body);
+    if text.is_empty() {
+        return Err("an empty text");
+    }
+    without_headings(text)?;
+    let mut base = file.to_owned();
+    if !base.ends_with('\n') {
+        base.push('\n');
+    }
+    if !base.ends_with("\n\n") {
+        base.push('\n');
+    }
+    for piece in ["## ", &heading, "\n\n", text, "\n"] {
+        base.push_str(piece);
+    }
+    Ok(Edited {
+        text: bumped(&base, today),
+        handle,
+    })
+}
+
+/// `document._sources_line`: the last line that is not blank, when it opens with `Sources:`.
+fn sources_line(text: &str) -> Option<&str> {
+    let last = text
+        .split('\n')
+        .rev()
+        .find(|line| !py::strip(line).is_empty())?;
+    last.starts_with(SOURCES).then_some(last)
+}
+
+/// `_without_sources`: the text without its closing `Sources:` line (`src`), and without the line ends around.
+fn without_sources(text: &str, src: Option<&str>) -> String {
+    if src.is_none() {
+        return text.trim_matches('\n').to_owned();
+    }
+    let mut lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+    while lines.last().is_some_and(|line| py::strip(line).is_empty()) {
+        lines.pop();
+    }
+    lines.pop();
+    lines.join("\n").trim_matches('\n').to_owned()
+}
+
+/// Whether the text at `rest` opens an entry of a `Sources:` line: `[`, `experience` as a word, `http://` or `https://`.
+fn opens_entry(rest: &str) -> bool {
+    let word = |after: &str| !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    rest.starts_with('[')
+        || rest.starts_with("http://")
+        || rest.starts_with("https://")
+        || rest.strip_prefix("experience").is_some_and(word)
+}
+
+/// `re.split(r",\s*(?=\[|experience\b|https?://)", line)` for an ASCII line.
+fn entries(line: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for (at, _) in line.match_indices(',') {
+        let rest = line[at + 1..].trim_start_matches(py::is_space);
+        if opens_entry(rest) {
+            found.push(&line[start..at]);
+            start = line.len() - rest.len();
+        }
+    }
+    found.push(&line[start..]);
+    found
+}
+
+/// `_new_source_items`: the entries of the new `Sources:` line the section's own line does not hold yet.
+fn new_source_items(old_src: Option<&str>, new_src: Option<&str>) -> Vec<String> {
+    let Some(new_src) = new_src.filter(|line| !line.is_empty()) else {
+        return Vec::new();
+    };
+    let have = old_src.unwrap_or("");
+    let listed = py::strip(new_src.strip_prefix(SOURCES).unwrap_or(new_src));
+    entries(listed)
+        .into_iter()
+        .map(py::strip)
+        .filter(|item| !item.is_empty() && !have.contains(item))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `_merged_sources`.
+fn merged_sources(old_src: Option<&str>, items: &[String]) -> Option<String> {
+    match old_src {
+        Some(old) => Some(items.iter().fold(
+            old.trim_end_matches(py::is_space).to_owned(),
+            |all, item| format!("{all}, {item}"),
+        )),
+        None => (!items.is_empty()).then(|| format!("{SOURCES} {}", items.join(", "))),
+    }
+}
+
+/// `append_text`: the section's text with `text` added at its end, before its `Sources:` line.
+fn appended(
+    section: &str,
+    text: &str,
+    summary: bool,
+    accepts: &dyn Fn(&str) -> bool,
+) -> Result<String, Refused> {
+    let text = cleaned(text);
+    if text.is_empty() {
+        return Err("an empty text");
+    }
+    without_headings(text)?;
+    let (old_src, new_src) = (sources_line(section), sources_line(text));
+    if [old_src, new_src]
+        .iter()
+        .flatten()
+        .any(|line| !line.is_ascii())
+    {
+        return Err("a Sources line with an accent");
+    }
+    let main = without_sources(section, old_src);
+    let added = without_sources(text, new_src);
+    let items = new_source_items(old_src, new_src);
+    let src = merged_sources(old_src, &items);
+    if added.is_empty() && items.is_empty() {
+        return Err("a text that adds nothing");
+    }
+    let parts: Vec<String> = [Some(main), Some(added), src]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect();
+    let joined = parts.join("\n\n");
+    if !summary && !accepts(&joined) {
+        return Err("a part Python may refuse");
+    }
+    Ok(joined)
+}
+
+/// `append_section`: the file with `text` added at the end of the section `handle`. `accepts` as in [`add`].
+pub(super) fn append(
+    file: &str,
+    (handle, body): (&str, &str),
+    today: &str,
+    accepts: &dyn Fn(&str) -> bool,
+) -> Result<Edited, Refused> {
+    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let mut named = doc
+        .sections
+        .iter()
+        .filter(|section| section.handle == handle);
+    let (Some(target), None) = (named.next(), named.next()) else {
+        return Err("no section, or a handle that is repeated");
+    };
+    let new = appended(&target.text, body, handle == SUMMARY, accepts)?;
+    let mut lines: Vec<&str> = doc.lines[..=target.heading].to_vec();
+    lines.push("");
+    lines.extend(new.split('\n'));
+    lines.push("");
+    lines.extend(&doc.lines[target.end..]);
+    Ok(Edited {
+        text: bumped(&lines.join("\n"), today),
+        handle: handle.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests;

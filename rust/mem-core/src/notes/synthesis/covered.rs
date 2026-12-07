@@ -3,6 +3,7 @@
 //! or one this reader cannot judge the same way is [`Unjudged`], and the command goes to Python.
 
 use super::super::meta::get;
+use super::headings::{handle_of, headings};
 use crate::files;
 use crate::frontmatter;
 use crate::py;
@@ -51,7 +52,7 @@ fn is_date(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Str(_) | Value::Date(_)))
 }
 
-fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
+pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
     let meta = yaml::load(&parts.head(), Profile::Safe).map_err(|_| Unjudged)?;
     let Some(Value::List(listed)) = get(&meta, "topics") else {
@@ -74,59 +75,16 @@ fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
     }
 }
 
-/// `document._H2` on a line: the heading of a `## ` line.
-fn heading_of(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("##")?;
-    let heading = rest.strip_prefix(' ')?.trim_start_matches(' ');
-    let starts_text = heading.chars().next().is_some_and(|c| !py::is_space(c));
-    starts_text.then(|| py::strip(heading))
-}
-
-/// The marker of a fence line: three or more backticks or tildes after at most three spaces.
-fn fence_marker(line: &str) -> Option<char> {
-    let rest = line.trim_start_matches(' ');
-    let marker = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    (line.len() - rest.len() <= 3 && rest.starts_with(&marker.to_string().repeat(3)))
-        .then_some(marker)
-}
-
-/// `section_handle`, for a heading that is ASCII: lower case, runs of other characters as one hyphen.
-fn handle_of(heading: &str) -> String {
-    let mut handle = String::new();
-    for c in heading.to_ascii_lowercase().chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            handle.push(c);
-        } else if !handle.ends_with('-') {
-            handle.push('-');
-        }
-    }
-    handle.trim_matches('-').to_owned()
-}
-
 /// Whether the first `## ` heading after the frontmatter (outside code) is `Summary`. `Err` when that heading
 /// is not ASCII: Python folds its accents, which this port does not.
 fn starts_with_summary(text: &str, front_end: usize) -> Result<bool, Unjudged> {
     let skipped = text[..front_end].matches('\n').count();
-    let mut fence: Option<char> = None;
-    for line in text.split('\n').skip(skipped) {
-        let line = line.trim_end_matches('\r');
-        if let Some(marker) = fence_marker(line) {
-            fence = if fence == Some(marker) {
-                None
-            } else {
-                fence.or(Some(marker))
-            };
-        } else if fence.is_none()
-            && let Some(heading) = heading_of(line)
-        {
-            return if heading.is_ascii() {
-                Ok(handle_of(heading) == "summary")
-            } else {
-                Err(Unjudged)
-            };
-        }
+    let lines: Vec<&str> = text.split('\n').collect();
+    match headings(&lines, skipped).first() {
+        Some((_, heading)) if heading.is_ascii() => Ok(handle_of(heading) == "summary"),
+        Some(_) => Err(Unjudged),
+        None => Ok(false),
     }
-    Ok(false)
 }
 
 #[cfg(test)]

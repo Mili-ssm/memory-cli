@@ -1,0 +1,249 @@
+//! `mem synthesis add` and `mem synthesis append` (`commands/synthesis.py` `_synthesis_part`, `_synthesis_add`,
+//! `_synthesis_append`): a section added to a synthesis, or text added to the end of one.
+//!
+//! Native for the call that gives the reference and the text file (and the heading, for `add`). The steps: the
+//! decisions (the reference, the text file, the scans of the texts, the plan in `section.rs`, the notes the text
+//! cites in `sources.rs`, the curation log) come first and any of them can hand the call to Python; the writes
+//! follow in Python's order (the forbidden-terms list when there was none, the log line holding the file as it was,
+//! the file), then the usage line. The note options of `add`, a text on standard input and every refusal of
+//! Python's go to Python. Python takes no write lock and touches no index for these commands.
+
+use super::section::{self, Edited};
+use super::{FOLDER, STORE_MARKER};
+use crate::config::Env;
+use crate::files;
+use crate::memories::{Outcome, done, log_text_before, screen};
+use crate::notes::discover::read_text;
+use crate::platform::safe_io;
+use crate::py;
+use crate::usage::{self, Json};
+use std::path::Path;
+
+const CURATION_LOG: &str = ".curation-log";
+const NOTE_FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
+/// `document.LONG_SECTION_WORDS`.
+const LONG_SECTION_WORDS: usize = 800;
+
+/// The two commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verb {
+    Add,
+    Append,
+}
+
+impl Verb {
+    fn name(self) -> &'static str {
+        match self {
+            Verb::Add => "add",
+            Verb::Append => "append",
+        }
+    }
+
+    fn done_word(self) -> &'static str {
+        match self {
+            Verb::Add => "added",
+            Verb::Append => "appended",
+        }
+    }
+}
+
+/// What the call asks: the command, the reference, the heading (`add`), the text file and the day.
+pub struct PartRequest<'a> {
+    pub env: &'a Env,
+    pub store: Option<&'a Path>,
+    /// The working folder, for the usage line; `None` when it cannot be read.
+    pub cwd: Option<&'a Path>,
+    pub verb: Verb,
+    pub target: &'a str,
+    /// `--section`; `None` for `append`.
+    pub heading: Option<&'a str>,
+    pub body_file: &'a str,
+    pub approved: bool,
+    pub today: &'a str,
+}
+
+/// `split_ref`: the synthesis handle and the section handle of `s:<h>` or `s:<h>#<section>`.
+fn split_ref(reference: &str) -> (&str, Option<&str>) {
+    let name = reference.strip_prefix("s:").unwrap_or(reference);
+    match name.split_once('#') {
+        Some((handle, section)) => (handle, Some(section).filter(|s| !s.is_empty())),
+        None => (name, None),
+    }
+}
+
+/// The handle of the synthesis and the section the command works on: the new heading's for `add`, the named one's
+/// for `append`. `Err` for a reference Python refuses.
+fn named<'a>(call: &PartRequest<'a>) -> Result<(&'a str, Option<&'a str>), &'static str> {
+    let (handle, section) = split_ref(call.target);
+    if !super::plan::is_handle(handle) {
+        return Err("a reference that names no synthesis");
+    }
+    match (call.verb, section, call.heading) {
+        (Verb::Add, None, Some(_)) | (Verb::Append, Some(_), None) => Ok((handle, section)),
+        _ => Err("a reference that does not fit the command"),
+    }
+}
+
+/// `common._read_body` of a file: its text with LF ends and one at the end; `None` for what Python refuses.
+fn read_body(source: &str) -> Option<String> {
+    let text = read_text(Path::new(source)).ok()?;
+    let first = text.split('\n').next().unwrap_or("");
+    if py::strip(&text).is_empty() || py::strip(first) == "---" {
+        return None;
+    }
+    Some(if text.ends_with('\n') {
+        text
+    } else {
+        text + "\n"
+    })
+}
+
+/// `_target_problem` finds none for `target`, a link of a `Sources:` line: it names an existing note of the store.
+/// A target this port cannot resolve as Python does counts as one that does not.
+fn names_a_note(root: &Path, target: &str) -> bool {
+    if target.contains(['%', '\\']) {
+        return false;
+    }
+    let file = target.split('#').next().unwrap_or("");
+    let base = files::resolve(&root.join(FOLDER));
+    let resolved = files::resolve(&base.join(file));
+    let Ok(inside) = resolved.strip_prefix(files::resolve(root)) else {
+        return false;
+    };
+    let kind = inside
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str());
+    let name = resolved.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    kind.is_some_and(|k| NOTE_FOLDERS.contains(&k))
+        && name.len() > ".md".len()
+        && name.as_bytes().ends_with(b".md") // exactly: `Path.suffix == ".md"`
+        && files::is_file(&resolved)
+}
+
+fn plan(
+    call: &PartRequest,
+    root: &Path,
+    file: &str,
+    (section, body): (Option<&str>, &str),
+) -> Result<Edited, &'static str> {
+    let accepts = |text: &str| super::sources::accepts(text, &|target| names_a_note(root, target));
+    match (call.verb, section, call.heading) {
+        (Verb::Add, _, Some(heading)) => section::add(file, (heading, body), call.today, &accepts),
+        (_, Some(handle), _) => section::append(file, (handle, body), call.today, &accepts),
+        _ => Err("a reference that does not fit the command"),
+    }
+}
+
+/// The log, which must be absent or a regular file: Python's append fails otherwise and says it its own way.
+fn log_is_usable(log: &Path) -> bool {
+    match std::fs::symlink_metadata(log) {
+        Ok(meta) => meta.is_file(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn failed(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 1)
+}
+
+/// `_long_note`: the warning for a section that grew past the limit, empty otherwise.
+fn long_note(handle: &str, section: &str, file: &str) -> String {
+    let Ok(doc) = section::parse(file) else {
+        return String::new();
+    };
+    let words = doc
+        .sections
+        .iter()
+        .find(|s| s.handle == section)
+        .map(|s| py::word_count(&s.text));
+    match words {
+        Some(n) if n > LONG_SECTION_WORDS => format!(
+            "mem: s:{handle}#{section} has {n} words: consider splitting it into two parts (mem synthesis add).\n"
+        ),
+        _ => String::new(),
+    }
+}
+
+/// The side effects in Python's order: the log line holding the file as it was, then the file.
+fn write(
+    path: &Path,
+    (handle, action): (&str, &str),
+    (before, after): (&str, &str),
+    now: &str,
+) -> Result<(), Outcome> {
+    let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
+    log_text_before(path, (handle, action), before, now)
+        .map_err(|error| failed(&files::io_error(&log, &error).message))?;
+    safe_io::replace_file(path, after.as_bytes(), None)
+        .map_err(|error| failed(&files::io_error(path, &error).message))
+}
+
+/// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
+#[must_use]
+pub fn write_part(call: &PartRequest) -> Outcome {
+    let Some(root) = call
+        .store
+        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
+    else {
+        return Outcome::Defer("no writable store".to_owned());
+    };
+    let (handle, section) = match named(call) {
+        Ok(found) => found,
+        Err(why) => return Outcome::Defer(why.to_owned()),
+    };
+    let path = root.join(FOLDER).join(format!("{handle}.md"));
+    if !files::is_file(&path) {
+        return Outcome::Defer("no such synthesis".to_owned());
+    }
+    let Some(body) = read_body(call.body_file) else {
+        return Outcome::Defer("a text Python reads differently or refuses".to_owned());
+    };
+    let heading = call.heading.unwrap_or("");
+    let screened = match screen(
+        call.env,
+        (&[heading, &body], &[heading, &body]),
+        "synthesis",
+        true,
+        call.approved,
+    ) {
+        Ok(screened) => screened,
+        Err(outcome) => return outcome,
+    };
+    let Some(file) = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+    else {
+        return Outcome::Defer("a synthesis that cannot be read".to_owned());
+    };
+    let edited = match plan(call, root, &file, (section, &body)) {
+        Ok(edited) => edited,
+        Err(why) => return Outcome::Defer(why.to_owned()),
+    };
+    if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
+        return Outcome::Defer("a curation log Python cannot append to".to_owned());
+    }
+    if let Err(outcome) = screened.make_list() {
+        return outcome;
+    }
+    let now = usage::utc_stamp(call.env);
+    let action = call.verb.name();
+    if let Err(outcome) = write(&path, (handle, action), (&file, &edited.text), &now) {
+        return outcome;
+    }
+    usage::log_usage(
+        Some(root),
+        &[
+            ("cmd", Json::Str("synthesis".to_owned())),
+            ("action", Json::Str(action.to_owned())),
+        ],
+        call.env,
+        &now,
+        call.cwd,
+    );
+    done(
+        format!("s:{handle}#{}\t{}\n", edited.handle, call.verb.done_word()),
+        long_note(handle, &edited.handle, &edited.text),
+        0,
+    )
+}

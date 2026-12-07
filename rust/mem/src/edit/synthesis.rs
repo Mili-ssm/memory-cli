@@ -1,67 +1,134 @@
-//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`).
+//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add` and `append`).
 //!
-//! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--owner-approved]`, native with each option given
-//! once, spelled in full, its value in the next word and not starting with a dash. `--summary-file`, a repeated,
-//! missing, unknown or abbreviated option, a `=` form, `--help`, every other `synthesis` subcommand and every
-//! refusal of Python's go to `mem-py` unchanged (`mem_core::notes::new_synthesis`): the decision is made before the
-//! first write and before any input is read.
+//! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--owner-approved]`,
+//! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]` and
+//! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, native with each option given once,
+//! spelled in full, its value in the next word and not starting with a dash (so a text on standard input is not). The
+//! other options (`--summary-file`, the note options of `add`), a repeated, missing, unknown or abbreviated option, a
+//! `=` form, `--help`, every other `synthesis` subcommand and every refusal of Python's go to `mem-py` unchanged
+//! (`mem_core::notes::{new_synthesis, write_part}`): the decision is made before the first write.
 
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::Outcome;
-use mem_core::notes::{NewSynthesisRequest, new_synthesis};
+use mem_core::notes::{NewSynthesisRequest, PartRequest, Verb, new_synthesis, write_part};
 use std::ffi::OsString;
 
-const REQUIRED: [&str; 3] = ["title", "topics", "slug"];
+const NEW_OPTIONS: [&str; 3] = ["title", "topics", "slug"];
 
-/// The three options by name and whether the owner approved.
-struct Words<'a> {
+/// What the words after `synthesis` ask for.
+enum Call<'a> {
+    New(NewWords<'a>),
+    Part(PartWords<'a>),
+}
+
+/// The three options of `new` by name and whether the owner approved.
+struct NewWords<'a> {
     title: &'a str,
     topics: &'a str,
     slug: &'a str,
     approved: bool,
 }
 
-fn parse(rest: &[OsString]) -> Option<Words<'_>> {
-    let (verb, options) = rest.split_first()?;
-    (verb == "new").then_some(())?;
-    let mut given: Vec<(&str, &str)> = Vec::new();
-    let mut approved = false;
-    let mut words = options.iter();
-    while let Some(word) = words.next() {
-        let name = word.to_str()?.strip_prefix("--")?;
-        if name == "owner-approved" {
-            if std::mem::replace(&mut approved, true) {
-                return None;
+/// The reference and the options of `add` and `append`.
+struct PartWords<'a> {
+    verb: Verb,
+    target: &'a str,
+    heading: Option<&'a str>,
+    body_file: &'a str,
+    approved: bool,
+}
+
+/// The options of a call that name a value (each at most once, spelled in full) and the words that are no option.
+struct Options<'a> {
+    given: Vec<(&'a str, &'a str)>,
+    plain: Vec<&'a str>,
+    approved: bool,
+}
+
+impl<'a> Options<'a> {
+    /// `None` for a repeated, unknown, abbreviated or `=` option, a value that starts with a dash or is missing.
+    fn read(words: &'a [OsString], valued: &[&str]) -> Option<Self> {
+        let mut options = Options {
+            given: Vec::new(),
+            plain: Vec::new(),
+            approved: false,
+        };
+        let mut words = words.iter();
+        while let Some(word) = words.next() {
+            let word = word.to_str()?;
+            let Some(name) = word.strip_prefix("--") else {
+                (!word.starts_with('-')).then_some(())?;
+                options.plain.push(word);
+                continue;
+            };
+            if name == "owner-approved" {
+                if std::mem::replace(&mut options.approved, true) {
+                    return None;
+                }
+                continue;
             }
-            continue;
+            let value = words
+                .next()?
+                .to_str()
+                .filter(|text| !text.starts_with('-'))?;
+            let fresh = valued.contains(&name) && options.find(name).is_none();
+            fresh.then_some(())?;
+            options.given.push((name, value));
         }
-        let value = words
-            .next()?
-            .to_str()
-            .filter(|text| !text.starts_with('-'))?;
-        let fresh = REQUIRED.contains(&name) && given.iter().all(|(seen, _)| *seen != name);
-        fresh.then_some(())?;
-        given.push((name, value));
+        Some(options)
     }
-    let find = |name: &str| {
-        given
+
+    fn find(&self, name: &str) -> Option<&'a str> {
+        self.given
             .iter()
             .find(|(seen, _)| *seen == name)
             .map(|(_, v)| *v)
-    };
-    Some(Words {
-        title: find("title")?,
-        topics: find("topics")?,
-        slug: find("slug")?,
-        approved,
-    })
+    }
 }
 
-/// Runs `mem synthesis new` and returns its exit code; `None` when the call is not one this binary answers by itself.
+fn parse(rest: &[OsString]) -> Option<Call<'_>> {
+    let (verb, options) = rest.split_first()?;
+    match verb.to_str()? {
+        "new" => {
+            let read = Options::read(options, &NEW_OPTIONS)?;
+            read.plain.is_empty().then_some(())?;
+            Some(Call::New(NewWords {
+                title: read.find("title")?,
+                topics: read.find("topics")?,
+                slug: read.find("slug")?,
+                approved: read.approved,
+            }))
+        }
+        "add" => part(
+            Verb::Add,
+            &Options::read(options, &["section", "body-file"])?,
+        ),
+        "append" => part(Verb::Append, &Options::read(options, &["body-file"])?),
+        _ => None,
+    }
+}
+
+fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
+    let &[target] = read.plain.as_slice() else {
+        return None;
+    };
+    let heading = read.find("section");
+    (heading.is_some() == (verb == Verb::Add)).then_some(())?;
+    Some(Call::Part(PartWords {
+        verb,
+        target,
+        heading,
+        body_file: read.find("body-file")?,
+        approved: read.approved,
+    }))
+}
+
+/// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
+/// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["synthesis"])?;
-    let words = parse(rest)?;
+    let call = parse(rest)?;
     let env = Env::from_process();
     if cli::defers_for_sandbox_clock_or_protocol(&env) {
         return None;
@@ -69,17 +136,30 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let root = config::resolve_store(root_arg, &env).ok()?;
     let today = config::today(&env);
     let cwd = std::env::current_dir().ok();
-    let request = NewSynthesisRequest {
-        env: &env,
-        store: root.as_deref(),
-        cwd: cwd.as_deref(),
-        title: words.title,
-        topics: words.topics,
-        slug: words.slug,
-        approved: words.approved,
-        today: &today,
+    let outcome = match call {
+        Call::New(words) => new_synthesis(&NewSynthesisRequest {
+            env: &env,
+            store: root.as_deref(),
+            cwd: cwd.as_deref(),
+            title: words.title,
+            topics: words.topics,
+            slug: words.slug,
+            approved: words.approved,
+            today: &today,
+        }),
+        Call::Part(words) => write_part(&PartRequest {
+            env: &env,
+            store: root.as_deref(),
+            cwd: cwd.as_deref(),
+            verb: words.verb,
+            target: words.target,
+            heading: words.heading,
+            body_file: words.body_file,
+            approved: words.approved,
+            today: &today,
+        }),
     };
-    match new_synthesis(&request) {
+    match outcome {
         Outcome::Defer(_) => None,
         Outcome::Done {
             stdout,
@@ -95,7 +175,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{Call, parse};
+    use mem_core::notes::Verb;
     use std::ffi::OsString;
 
     fn words(items: &[&str]) -> Vec<OsString> {
@@ -112,19 +193,52 @@ mod tests {
         "s",
         "--owner-approved",
     ];
+    const ADD: [&str; 6] = ["add", "s:a", "--section", "H", "--body-file", "b.md"];
+    const APPEND: [&str; 4] = ["append", "s:a#h", "--body-file", "b.md"];
 
     #[test]
     fn a_call_with_every_option_once_is_native() {
         let call = words(&CALL);
-        let parsed = parse(&call).expect("native");
+        let Some(Call::New(parsed)) = parse(&call) else {
+            panic!("native");
+        };
         assert_eq!((parsed.title, parsed.topics, parsed.slug), ("T", "a", "s"));
         assert!(parsed.approved);
-        assert!(!parse(&words(&CALL[..7])).expect("native").approved);
+        let call = words(&CALL[..7]);
+        assert!(matches!(parse(&call), Some(Call::New(w)) if !w.approved));
+    }
+
+    #[test]
+    fn a_part_is_native_with_its_words_in_any_order() {
+        let add = words(&[
+            "add",
+            "--section",
+            "H",
+            "s:a",
+            "--owner-approved",
+            "--body-file",
+            "b.md",
+        ]);
+        let Some(Call::Part(parsed)) = parse(&add) else {
+            panic!("native");
+        };
+        assert_eq!(parsed.verb, Verb::Add);
+        assert_eq!((parsed.target, parsed.heading), ("s:a", Some("H")));
+        assert_eq!(parsed.body_file, "b.md");
+        assert!(parsed.approved);
+        let append = words(&APPEND);
+        let Some(Call::Part(parsed)) = parse(&append) else {
+            panic!("native");
+        };
+        assert_eq!(parsed.verb, Verb::Append);
+        assert_eq!((parsed.target, parsed.heading), ("s:a#h", None));
     }
 
     #[test]
     fn any_other_shape_goes_to_python() {
         let with = |more: &[&str]| words(&[&CALL[..7], more].concat());
+        let add_with = |more: &[&str]| words(&[&ADD[..], more].concat());
+        let append_with = |more: &[&str]| words(&[&APPEND[..], more].concat());
         for other in [
             words(&[]),
             words(&["add", "--title", "T"]),
@@ -139,6 +253,20 @@ mod tests {
             with(&["extra"]),
             words(&["new", "--title", "-t", "--topics", "a", "--slug", "s"]),
             words(&["new", "--title", "T", "--topics", "a", "--slug"]),
+            words(&ADD[..5]),
+            words(&["add", "s:a", "--body-file", "b.md"]),
+            words(&["add", "--section", "H", "--body-file", "b.md"]),
+            words(&["add", "--section", "H", "--body-file", "-", "s:a"]),
+            add_with(&["--note-slug", "n"]),
+            add_with(&["--origin", "research"]),
+            add_with(&["--section", "again"]),
+            add_with(&["s:b"]),
+            add_with(&["--sec", "x"]),
+            words(&["append", "s:a#h"]),
+            words(&["append", "--body-file", "-", "s:a#h"]),
+            append_with(&["--section", "H"]),
+            append_with(&["--help"]),
+            append_with(&["--body-file", "c.md"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }
