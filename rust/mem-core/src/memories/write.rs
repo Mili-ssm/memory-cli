@@ -11,8 +11,8 @@
 
 mod journal;
 
-pub use journal::log_before;
 pub(super) use journal::{CURATION_LOG, restore};
+pub use journal::{log_before, log_text_before};
 
 use super::load::{read, stem};
 use super::sightings::version_list;

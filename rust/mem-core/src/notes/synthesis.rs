@@ -5,9 +5,18 @@
 //! any of them can hand the call to Python; the writes follow in Python's order (the forbidden-terms list when
 //! there was none, the folder, the file), then the usage line. `--summary-file` and every refusal of Python's go
 //! to Python. Python takes no write lock and touches no index for this command.
+//!
+//! `add` and `append` (a section added, text added to one) are in `part.rs`, with the edits of the file in
+//! `section.rs`, the part Python accepts in `sources.rs` and the headings of a file in `headings.rs`.
 
 mod covered;
+mod headings;
+mod part;
 mod plan;
+mod section;
+mod sources;
+
+pub use self::part::{PartRequest, Verb, write_part};
 
 use self::covered::covered_by;
 use self::plan::{Options, Plan, plan};
