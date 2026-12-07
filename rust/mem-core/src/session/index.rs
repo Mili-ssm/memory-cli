@@ -13,7 +13,7 @@ use crate::config::{Env, data_dir, today};
 use crate::files::{self, code_points, is_dir, subfolders};
 use crate::frontmatter;
 use crate::memories::locations::register;
-use crate::memories::rules::{self, Start};
+use crate::memories::rules::{self, Start, Stats};
 use crate::memories::search::{Folders, marks_at_start};
 use crate::memories::{
     Attempts, Budget, Due, Folder, Marks, Memory, PAIR_WORK, PROJECT_DIR, Passes, Scan, Scope,
@@ -45,6 +45,18 @@ const STATUS_LINE: &str = "- Resuming earlier work, or asked where things stand:
 // Codex has no auto memory and no memory:* subagents (`session/index_rules.py`): its variants of the two lines above.
 const RULES_CODEX_LAST: &str = "- To remember: what a later session would need (a decision, constraint, pitfall or finding) -> mem remember, in English, with --global if it holds in any project and names no business; the project's current situation -> mem remember too.";
 const STATUS_LINE_CODEX: &str = "- Resuming earlier work, or asked where things stand: read the project's state memories with `mem memories --kind state` before reading plans or the backlog yourself.";
+
+/// The fixed rules text that opens a session when the index gives none (`session/index_rules.py`: `INDEX_RULES` and
+/// its status line, or their Codex variants), without the final newline.
+#[must_use]
+pub fn fixed_rules(codex: bool) -> String {
+    let (last, status) = if codex {
+        (RULES_CODEX_LAST, STATUS_LINE_CODEX)
+    } else {
+        (RULES[1], STATUS_LINE)
+    };
+    [HEAD, RULES[0], last, status].join("\n")
+}
 
 /// What a session start is asked from.
 pub struct Index<'a> {
@@ -343,6 +355,20 @@ fn triage_line(global: &[Memory], day: &str) -> Option<String> {
 /// # Errors
 /// [`Unsupported`] for a case Python must answer: it would write, or print what this port does not reproduce.
 pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
+    session_start(request).map(|started| started.text)
+}
+
+/// A session start's text and the numbers of its rules block (what the hook log records).
+pub struct Started {
+    pub text: String,
+    pub stats: Stats,
+}
+
+/// [`session_index`] with the rules numbers.
+///
+/// # Errors
+/// As [`session_index`].
+pub fn session_start(request: &Index<'_>) -> Result<Started, Unsupported> {
     // the notes are counted while the memories load: the walk and the reads touch other files
     std::thread::scope(|scope| {
         let notes = request
@@ -360,7 +386,7 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
 }
 
 /// `session_index` with the count of the store's notes (asked for only when the store is a folder) given as a call.
-fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String, Unsupported> {
+fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started, Unsupported> {
     let env = request.env;
     let codex = env.get_exact("MEM_HOST") == Some("codex");
     // Python then appends how to run `mem` by its absolute path (`shell_mem`: the interpreter and plugin root)
@@ -402,7 +428,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
     let Start {
         lines: extra,
         worse,
-        ..
+        stats,
     } = rules::start(&project.memories, &global.memories, &day, env)?;
     counts.extend(worse);
 
@@ -426,7 +452,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
     {
         return Err(Unsupported::new("a name Python cannot print"));
     }
-    Ok(text)
+    Ok(Started { text, stats })
 }
 
 #[cfg(test)]

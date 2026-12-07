@@ -1,0 +1,120 @@
+//! `mem hook session-index` (not `status`): the port of `handle` in `hooks/session_index.py`. It prints the CLI status
+//! line the launchers left, then the session start text, and logs the run.
+//!
+//! Order, as Python: read the input (2 s at most), export the options, start the detached `mem-capture sweep` when
+//! `auto_capture` is `true`, forget a failed launcher check, then the text. The text is native when the engine's
+//! reads alone answer it: the store, the notices, the due counts and the registry need no write, and the plugin-root
+//! record is current. Otherwise (the due-note cache or the registry would be written, the digest is a file only
+//! Python reads, the input is JSON only Python reads, ...) `mem-py session-index --hook` runs as a child of the
+//! binary, given the same input and exports, and the hook waits for it as long as is left of `TIME_LIMIT`; on a
+//! time-out, or when the child fails, the fixed rules text is printed, as Python prints it.
+//!
+//! Handed to Python whole, before the input is read (`needs_python`): Windows, the Codex host (its options come from
+//! config files), a sweep wanted where the binary cannot learn the interpreter, a default store Python spells another
+//! way, and a current folder that is gone.
+
+mod check_cache;
+mod child;
+mod log;
+mod options;
+mod payload;
+mod record;
+mod sweep;
+
+use super::{input, status};
+use mem_core::config::{self, Env};
+use mem_core::platform::WINDOWS;
+use mem_core::session::{Index, Started, fixed_rules, session_start};
+use std::time::{Duration, Instant};
+
+/// `TIME_LIMIT` of `hooks/session_index.py`, counted from the start of the hook.
+const TIME_LIMIT: Duration = Duration::from_secs(4);
+
+/// Whether the call goes to Python whole. Reads the file system, writes nothing.
+pub(super) fn needs_python(env: &Env) -> bool {
+    WINDOWS
+        || std::env::current_dir().is_err()
+        || options::store_spelled_by_python(env)
+        || (env.get_exact(options::AUTO_CAPTURE) == Some("true") && sweep::interpreter().is_none())
+}
+
+/// The text the engine's reads answer, with the log line written for it; `None` when Python must give it.
+fn native(env: &Env, input: &str) -> Option<String> {
+    let payload = payload::object(input).ok()?;
+    let cwd = payload::project_folder(payload.as_ref(), &std::env::current_dir().ok()?)?;
+    let store = config::resolve_store(None, env).ok()?;
+    if !record::is_current(env) {
+        return None;
+    }
+    let began = Instant::now();
+    let Started { text, stats } = session_start(&Index {
+        cwd: &cwd,
+        env,
+        store: store.as_deref(),
+        limit: 0,
+    })
+    .ok()?;
+    log::append(
+        env,
+        &log::Entry {
+            host: "claude",
+            source: payload::source(payload.as_ref()),
+            millis: i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX),
+            chars: text.chars().count(),
+            stats,
+        },
+    );
+    Some(text)
+}
+
+/// The session text as bytes: native, else Python's, else nothing.
+fn session_text(env: &Env, input: &str, started: Instant) -> Vec<u8> {
+    native(env, input).map_or_else(
+        || {
+            let left = TIME_LIMIT.saturating_sub(started.elapsed());
+            child::text(env, input, left).unwrap_or_default()
+        },
+        String::into_bytes,
+    )
+}
+
+/// What the hook prints for `started` (the instant it began) and `env`; reads standard input.
+pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
+    let input = payload::decode(&input::read_stdin(input::DEADLINE));
+    let env = options::exported(env);
+    if env.get_exact(options::AUTO_CAPTURE) == Some("true")
+        && let Some(interpreter) = sweep::interpreter()
+    {
+        let runner = env.get_exact(options::RUNNER).unwrap_or_default();
+        sweep::start(&env, &interpreter, &input, runner);
+    }
+    check_cache::forget_failed(&env);
+    let mut text = session_text(&env, &input, started);
+    while text.last() == Some(&b'\n') {
+        text.pop();
+    }
+    if text.is_empty() {
+        text = fixed_rules(false).into_bytes();
+    }
+    let mut out = status::output(&env);
+    out.extend_from_slice(&text);
+    out.push(b'\n');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use mem_core::session::fixed_rules;
+
+    #[test]
+    fn the_fixed_text_is_the_two_heredocs_of_the_bash_hook() {
+        let text = fixed_rules(false);
+        assert!(text.starts_with(
+            "memory: the mem command searches notes and memories (skill: memory).\n- Before you act"
+        ));
+        assert!(text.ends_with("before reading plans or the backlog yourself."));
+        assert_eq!(text.lines().count(), 4);
+        assert!(fixed_rules(true).contains("-> mem remember too."));
+        assert!(!fixed_rules(true).contains("auto memory"));
+    }
+}

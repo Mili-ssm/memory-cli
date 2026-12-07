@@ -56,7 +56,7 @@ fn default_store_unservable(env: &Env) -> bool {
 
 /// Whether `str(Path(text))` of Python spells `path` as it is: no empty or `.` component after the first (`a//b`,
 /// `a/./b`, a trailing slash), no leading `.`, and no Windows separator rules.
-fn prints_as_written(path: &Path) -> bool {
+pub(super) fn prints_as_written(path: &Path) -> bool {
     let Some(text) = path.to_str() else {
         return false;
     };
