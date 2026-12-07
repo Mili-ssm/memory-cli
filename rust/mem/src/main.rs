@@ -1,4 +1,4 @@
-//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` of a memory handle, `mem triage hold` and `accept`, `mem memory edit`, `mem remember` in the project scope, `mem show` of notes, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-index status` are native; every other argv runs the Python engine of the same installation.
+//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` of a memory handle, `mem triage hold` and `accept`, `mem memory edit`, `mem new`, `mem remember` in the project scope, `mem show` of notes, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-index status` are native; every other argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
 //!
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
@@ -10,13 +10,16 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
+use edit::new;
 use hooks::{hook, session_index};
 use mem_core::config::Env;
-use memory::{confirm, edit, mark, remember, triage};
+use memory::edit as memory_edit;
+use memory::{confirm, mark, remember, triage};
 use read::{find, index, search, show};
 use std::ffi::OsString;
 
 mod cli;
+mod edit;
 mod fallback;
 mod hooks;
 mod memory;
@@ -26,13 +29,14 @@ mod read;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 11] = [
+const COMMANDS: [Command; 12] = [
     hook::run,
     confirm::run,
     remember::run,
     mark::run,
     triage::run,
-    edit::run,
+    memory_edit::run,
+    new::run,
     show::run,
     find::run,
     index::run,

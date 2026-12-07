@@ -28,11 +28,11 @@ pub enum Outcome {
     },
 }
 
-pub(super) fn defer<T>(why: &str) -> Result<T, Outcome> {
+pub fn defer<T>(why: &str) -> Result<T, Outcome> {
     Err(Outcome::Defer(why.to_owned()))
 }
 
-pub(super) fn done(stdout: String, stderr: String, code: i32) -> Outcome {
+pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     Outcome::Done {
         stdout,
         stderr,

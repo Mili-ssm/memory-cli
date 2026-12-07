@@ -332,12 +332,8 @@ fn has_stand_in(rel: &str) -> bool {
     files::code_points(rel).any(|c| (0xdc80..=0xdcff).contains(&c))
 }
 
-/// Rewrites every index block and returns the store-relative paths that changed.
-///
-/// # Errors
-/// [`Stop::Message`] with Python's text (a refused README, a failed write); [`Stop::Unsupported`] for a case left to
-/// Python: topics it words itself, a name that is not UTF-8, an integer year beyond 128 bits.
-pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
+/// Every README that must change, rendered; the first refusal stops the whole.
+fn pending(root: &Path) -> Result<Vec<(Target, String)>, Stop> {
     let topics = Topics::load(root)?;
     let notes = discover_notes(root);
     if notes.iter().any(|n| has_stand_in(&n.rel)) {
@@ -349,6 +345,24 @@ pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
             pending.push((target, new));
         }
     }
+    Ok(pending)
+}
+
+/// Renders every index block without writing: what [`apply_index`] would answer before its first write.
+///
+/// # Errors
+/// As [`apply_index`] up to its first write.
+pub fn check_index(root: &Path) -> Result<(), Stop> {
+    pending(root).map(drop)
+}
+
+/// Rewrites every index block and returns the store-relative paths that changed.
+///
+/// # Errors
+/// [`Stop::Message`] with Python's text (a refused README, a failed write); [`Stop::Unsupported`] for a case left to
+/// Python: topics it words itself, a name that is not UTF-8, an integer year beyond 128 bits.
+pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
+    let pending = pending(root)?;
     for (target, new) in &pending {
         let write = |path: &Path, step: std::io::Result<()>| {
             step.map_err(|e| Stop::Message(files::io_error(path, &e).message))
