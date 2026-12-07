@@ -1,4 +1,5 @@
-//! `repr` of the scalars Python prints in error texts: strings and floats.
+//! `repr` of the scalars Python prints in error texts: `repr(str)` (quote choice, escapes, `str.isprintable`) and
+//! `repr(float)` (shortest round-trip digits, `1e+16` exponent style), as `CPython`'s `unicode_repr` and `float_repr` do.
 
 use std::fmt::Write;
 

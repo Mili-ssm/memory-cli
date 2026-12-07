@@ -273,7 +273,7 @@ pub fn write(planned: &Planned) -> std::io::Result<()> {
 ///
 /// # Errors
 /// [`Unsupported`] when Python would create or change the file.
-pub fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
+pub(crate) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
     match plan(env, project, today)? {
         Some(planned) if planned.changes => Err(unsupported(
             "Python would create or change the registry of projects",

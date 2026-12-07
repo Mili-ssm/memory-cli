@@ -1,4 +1,5 @@
-//! `repr`, `str` and truthiness of a loaded [`Value`], as Python prints and tests them (error texts quote them).
+//! `repr`, `str` and truthiness of a loaded [`Value`], as Python prints and tests them (error texts quote them):
+//! `bool(value)`, `repr(value)` and `str(value)` on what PyYAML's `safe_load` returns (dict, list, str, int, float, bool, None).
 
 use super::Value;
 use crate::py::is_zero_int;

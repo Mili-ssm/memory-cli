@@ -6,6 +6,9 @@
 //!
 //! Pure: every function takes the environment as an [`Env`]. Each rule that depends on the platform has a `_for`
 //! form that takes `windows`, so tests prove both rules on any host.
+//!
+//! Also holds the test clock pins: [`now`] (`MEM_TEST_NOW` under `MEM_TEST_CLOCK=1`) and [`is_day`], the check
+//! that `MEM_TODAY` is a real `YYYY-MM-DD` day.
 
 use crate::files;
 use crate::py;
@@ -341,30 +344,9 @@ pub fn now(env: &Env) -> f64 {
 /// Whether `text` is a `YYYY-MM-DD` day that exists (year 1 to 9999), the only form `MEM_TODAY` is meant to take.
 #[must_use]
 pub fn is_day(text: &str) -> bool {
-    let number = |part: &str| {
-        part.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| part.parse::<u32>().ok())
-            .flatten()
-    };
-    let parts: Vec<&str> = text.split('-').collect();
-    let [year, month, day] = parts[..] else {
-        return false;
-    };
-    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
-        return false;
-    }
-    let (Some(year), Some(month), Some(day)) = (number(year), number(month), number(day)) else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => 28 + u32::from(leap),
-        _ => return false,
-    };
-    year >= 1 && (1..=last).contains(&day)
+    let shaped = text.split('-').map(str::len).eq([4, 2, 2])
+        && text.bytes().all(|b| b == b'-' || b.is_ascii_digit());
+    shaped && py::dates::iso_date(text).is_ok()
 }
 
 #[cfg(test)]
