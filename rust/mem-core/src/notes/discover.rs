@@ -16,10 +16,13 @@ fn normalized(text: &str) -> String {
     universal_newlines(text)
 }
 
+/// The error text of a file that is not UTF-8; `Topics` tells it from the other read failures by it.
+pub(super) const NOT_UTF8: &str = "file is not valid UTF-8";
+
 pub(super) fn read_text(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path)
         .map_err(|e| format!("file cannot be read ({})", files::os_message(&e)))?;
-    let text = String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8".to_owned())?;
+    let text = String::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
     Ok(normalized(&text))
 }
 

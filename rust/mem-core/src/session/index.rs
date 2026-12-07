@@ -105,6 +105,7 @@ fn is_superseded(path: &Path) -> bool {
 }
 
 /// `_count_notes`: the notes by file name, those with `superseded_by` in their frontmatter left out.
+/// Not `notes::discover`'s `note_files`: Python's `_count_notes` differs from `discover_notes` on purpose.
 fn count_notes(store: &Path) -> usize {
     let mut found: Vec<PathBuf> = Vec::new();
     for kind in ["literature", "knowledge"] {

@@ -27,6 +27,9 @@ const LATEST_SECONDS: f64 = 253_402_214_400.0;
 
 /// `json.loads` of a text: `None` when Python would also fail. Python reads `NaN`, `Infinity` and numbers past
 /// the float range, which serde does not.
+///
+/// Not `py::json::parse`: that one also defers a lone surrogate escape and nesting past 128, which here read as not
+/// JSON. Merging them would widen what this command defers to Python.
 pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
     match serde_json::from_str::<Value>(text) {
         Ok(value) => Ok(Some(value)),

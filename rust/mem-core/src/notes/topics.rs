@@ -1,7 +1,7 @@
 //! The topic tree of a store (`topics.yaml`): `note_files.load_topics`, `ancestors` and `descendants`, for the
 //! commands that filter notes by topic.
 
-use super::discover::read_text;
+use super::discover::{NOT_UTF8, read_text};
 use super::meta::get;
 use crate::files;
 use crate::yaml::{self, Profile, Value};
@@ -53,7 +53,7 @@ impl Topics {
             return Err(TopicsError::Message("topics.yaml is missing".into()));
         }
         let text = read_text(&path).map_err(|error| {
-            if error == "file is not valid UTF-8" {
+            if error == NOT_UTF8 {
                 TopicsError::Message(error)
             } else {
                 TopicsError::Unsupported
