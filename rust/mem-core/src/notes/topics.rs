@@ -113,7 +113,7 @@ impl Topics {
         self.0.iter().map(|topic| topic.id.as_str())
     }
 
-    fn parent(&self, id: &str) -> Option<&str> {
+    pub(super) fn parent(&self, id: &str) -> Option<&str> {
         self.0
             .iter()
             .find(|topic| topic.id == id)

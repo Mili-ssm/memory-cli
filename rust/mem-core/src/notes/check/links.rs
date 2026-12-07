@@ -1,0 +1,96 @@
+//! Rule 6 of `notes/check.py`: relative links resolve to existing files (`links.rule_links`, `_markdown_files`).
+
+use super::{Context, Problem};
+use crate::files;
+use crate::notes::Stop;
+use crate::notes::discover::read_text;
+use crate::notes::search::links::relative_links;
+use std::path::{Path, PathBuf};
+
+const PROJECTS_DIR: &str = "projects";
+
+/// Whether a folder of the walk is skipped: hidden, an investigation's `code/`, the test fixtures of `tools/` and
+/// the linked projects' memories (which are not notes).
+fn skipped(parts: &[String], name: &str) -> bool {
+    name.starts_with('.')
+        || (parts.len() == 2 && parts[0] == "research" && name == "code")
+        || (parts == ["tools", "tests"] && name == "fixtures")
+        || (parts.is_empty() && name == PROJECTS_DIR)
+}
+
+fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<PathBuf>) -> Result<(), Stop> {
+    let entries = std::fs::read_dir(dir).map_err(|_| Stop::Unsupported)?;
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| Stop::Unsupported)?;
+        let name = files::name_text(&entry.file_name()).ok_or(Stop::Unsupported)?;
+        let path = entry.path();
+        if files::is_dir(&path) {
+            if !skipped(parts, &name) {
+                folders.push((name, path));
+            }
+        } else if name.as_bytes().ends_with(b".md") && !name.starts_with('.') {
+            found.push(path);
+        }
+    }
+    for (name, path) in folders {
+        if files::is_link(&path) {
+            continue;
+        }
+        parts.push(name);
+        walk(&path, parts, found)?;
+        parts.pop();
+    }
+    Ok(())
+}
+
+/// The Markdown files of the store that can hold links, below `root`.
+pub(super) fn markdown_files(root: &Path) -> Result<Vec<PathBuf>, Stop> {
+    let mut found = Vec::new();
+    walk(root, &mut Vec::new(), &mut found)?;
+    Ok(found)
+}
+
+/// A target Python reads differently on Windows (a drive, a backslash).
+fn windows_odd(file_part: &str) -> bool {
+    cfg!(windows) && file_part.contains([':', '\\'])
+}
+
+fn exists(folder: &Path, file_part: &str) -> bool {
+    !file_part.contains('\0') && folder.join(file_part).exists()
+}
+
+pub(super) fn broken(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
+    for path in markdown_files(context.root)? {
+        let Ok(text) = read_text(&path) else {
+            continue;
+        };
+        let rel = path
+            .strip_prefix(context.root)
+            .ok()
+            .and_then(|p| {
+                p.components()
+                    .map(|c| c.as_os_str().to_str())
+                    .collect::<Option<Vec<_>>>()
+            })
+            .map(|parts| parts.join("/"))
+            .ok_or(Stop::Unsupported)?;
+        let folder = path.parent().unwrap_or(context.root);
+        for link in relative_links(&text, false) {
+            if windows_odd(&link.file_part) {
+                return Err(Stop::Unsupported);
+            }
+            if !exists(folder, &link.file_part) {
+                out.push(Problem::new(
+                    &rel,
+                    link.line,
+                    format!(
+                        "broken link {}: fix the path or remove the link",
+                        link.target
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}

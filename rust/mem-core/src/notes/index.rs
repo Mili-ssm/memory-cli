@@ -2,6 +2,7 @@
 //! first, so a refused README leaves the store as it was. Once all were accepted they are written one by one, as in
 //! Python: a write error (permissions, a full disk) can leave the earlier READMEs already written.
 
+use super::check::Problem;
 use super::discover::{discover_notes, read_text};
 use super::meta::get;
 use super::topics::Topics;
@@ -325,6 +326,57 @@ fn new_text(target: &Target) -> Result<Option<String>, Stop> {
     let text = read_text(&target.path).map_err(refused)?;
     let new = with_index(&text, &target.block).map_err(refused)?;
     Ok((new != text).then_some(new))
+}
+
+/// The 1-based line of the start marker, 1 when there is none (`_index_start_line`).
+fn start_line(text: &str) -> usize {
+    text.find(INDEX_START)
+        .map_or(1, |start| text[..start].matches('\n').count() + 1)
+}
+
+/// Rule 9 of `mem check`: the problems of the READMEs whose generated block is missing or stale.
+///
+/// # Errors
+/// [`Stop::Unsupported`] for the cases `apply_index` leaves to Python.
+pub(super) fn stale_indexes(
+    root: &Path,
+    notes: &[Note],
+    topics: &Topics,
+) -> Result<Vec<Problem>, Stop> {
+    let mut problems = Vec::new();
+    for target in targets(root, notes, topics)? {
+        if !files::is_file(&target.path) {
+            if target.default.is_some() {
+                problems.push(Problem::new(
+                    &target.rel,
+                    1,
+                    "missing readme: run mem index",
+                ));
+            }
+            continue;
+        }
+        let text = match read_text(&target.path) {
+            Ok(text) => text,
+            Err(error) => {
+                problems.push(Problem::new(
+                    &target.rel,
+                    1,
+                    format!("unreadable index README ({error}): save it as UTF-8 text"),
+                ));
+                continue;
+            }
+        };
+        match with_index(&text, &target.block) {
+            Err(message) => problems.push(Problem::new(&target.rel, start_line(&text), message)),
+            Ok(new) if new != text => problems.push(Problem::new(
+                &target.rel,
+                start_line(&text),
+                "index stale: run mem index",
+            )),
+            Ok(_) => {}
+        }
+    }
+    Ok(problems)
 }
 
 /// A name Python reads as lone surrogates cannot be written by its `encode("utf-8")`: the caller hands such a store over.

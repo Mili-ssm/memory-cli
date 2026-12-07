@@ -70,6 +70,10 @@ def _fixed(root: Path) -> None:
         "knowledge/cache/old.md",
         _knowledge("Old cache claim", "Old", extra="superseded_by: title-only\n"),
     )
+    # Linked by a reference definition only and matching no query, so only the link graph can bring it in.
+    _write(
+        root, "knowledge/cache/ref-only.md", _knowledge("Reached by reference", "Ref", "[shard]")
+    )
     _write(root, "knowledge/cache/not-list.md", _knowledge("Odd topics", "z", "cache"))
     _write(root, "knowledge/cache/empty-body.md", _knowledge("Cache", ""))
     _write(root, "knowledge/cache/unclosed.md", "---\nclaim: cache\n")  # skipped with a warning
@@ -91,7 +95,7 @@ def _fixed(root: Path) -> None:
         '[a](title-only.md) [b](./body-only.md#top) [c](<accents.md>) [d](../shard/in-shard.md "t")',
         "[e](https://example.org/x.md) [f](mailto:a@b.c) [g](#frag) [h](missing.md) [i](..)",
         "[j](%62ody-only.md) [k](/abs.md) [l](../../outside.md) [m](.) [n](sub%20dir/x.md)",
-        "[o][ref] [p](a(b).md)\n\n[ref]: old.md\n",
+        "[o][ref] [p](a(b).md) [q][ref2]\n\n[ref]: old.md\n[ref2]: ref-only.md\n",
         "`[q](a-copy.md)` and ``[r](b-copy.md)`` and\n```\n[s](c-copy.md)\n```\n",
         "`open span\n\n[t](empty-body.md) close`",
         "[u](../../literature/queue/paper.md) [v](../../literature/queue)",
