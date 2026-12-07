@@ -185,7 +185,7 @@ def raw(work: Path) -> dict[str, bytes]:
     return {
         path.relative_to(work).as_posix(): path.read_bytes()
         for path in sorted(work.rglob("*.md"))
-        if ".git" not in path.relative_to(work).parts
+        if path.is_file() and ".git" not in path.relative_to(work).parts
     }
 
 

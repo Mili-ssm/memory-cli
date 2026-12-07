@@ -384,12 +384,8 @@ fn has_stand_in(rel: &str) -> bool {
     files::code_points(rel).any(|c| (0xdc80..=0xdcff).contains(&c))
 }
 
-/// Rewrites every index block and returns the store-relative paths that changed.
-///
-/// # Errors
-/// [`Stop::Message`] with Python's text (a refused README, a failed write); [`Stop::Unsupported`] for a case left to
-/// Python: topics it words itself, a name that is not UTF-8, an integer year beyond 128 bits.
-pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
+/// Every README that must change, rendered; the first refusal stops the whole.
+fn pending(root: &Path) -> Result<Vec<(Target, String)>, Stop> {
     let topics = Topics::load(root)?;
     let notes = discover_notes(root);
     if notes.iter().any(|n| has_stand_in(&n.rel)) {
@@ -401,19 +397,57 @@ pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
             pending.push((target, new));
         }
     }
-    for (target, new) in &pending {
+    Ok(pending)
+}
+
+/// Renders every index block without writing: what [`apply_index`] would answer before its first write.
+///
+/// # Errors
+/// As [`apply_index`] up to its first write.
+pub fn check_index(root: &Path) -> Result<(), Stop> {
+    pending(root).map(drop)
+}
+
+/// The index blocks, rendered and accepted, not yet written.
+pub struct Rendered(Vec<(Target, String)>);
+
+impl Rendered {
+    /// Writes every README; the first failure is the text of Python's `OSError`.
+    ///
+    /// # Errors
+    /// The message of the failed write.
+    pub fn write(self) -> Result<Vec<String>, String> {
         let write = |path: &Path, step: std::io::Result<()>| {
-            step.map_err(|e| Stop::Message(files::io_error(path, &e).message))
+            step.map_err(|e| files::io_error(path, &e).message)
         };
-        if let Some(parent) = target.path.parent() {
-            write(parent, std::fs::create_dir_all(parent))?;
+        for (target, new) in &self.0 {
+            if let Some(parent) = target.path.parent() {
+                write(parent, std::fs::create_dir_all(parent))?;
+            }
+            write(
+                &target.path,
+                safe_io::replace_file(&target.path, new.as_bytes(), None),
+            )?;
         }
-        write(
-            &target.path,
-            safe_io::replace_file(&target.path, new.as_bytes(), None),
-        )?;
+        Ok(self.0.into_iter().map(|(target, _)| target.rel).collect())
     }
-    Ok(pending.into_iter().map(|(target, _)| target.rel).collect())
+}
+
+/// Renders every index block without writing: the part of Python's `apply_index` that raises `FrontmatterError`.
+///
+/// # Errors
+/// As [`apply_index`] up to its first write.
+pub fn render_pending(root: &Path) -> Result<Rendered, Stop> {
+    pending(root).map(Rendered)
+}
+
+/// Rewrites every index block and returns the store-relative paths that changed.
+///
+/// # Errors
+/// [`Stop::Message`] with Python's text (a refused README, a failed write); [`Stop::Unsupported`] for a case left to
+/// Python: topics it words itself, a name that is not UTF-8, an integer year beyond 128 bits.
+pub fn apply_index(root: &Path) -> Result<Vec<String>, Stop> {
+    render_pending(root)?.write().map_err(Stop::Message)
 }
 
 #[cfg(test)]

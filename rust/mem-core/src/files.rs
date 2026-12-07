@@ -16,22 +16,53 @@ use std::path::{Path, PathBuf};
 /// The largest memory file read (`memories.model.MAX_FILE_BYTES`): a repository's file can be any size.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
+/// The error of a Win32 call that Python makes directly (`os.replace` is `MoveFileExW`): Python words it
+/// `[WinError N] text`, not the `[Errno N]` of the C runtime calls (`open`). The wrapped error keeps its kind.
+#[derive(Debug)]
+pub struct Win32Error(pub std::io::Error);
+
+impl Win32Error {
+    #[must_use]
+    pub fn wrap(error: std::io::Error) -> std::io::Error {
+        std::io::Error::new(error.kind(), Self(error))
+    }
+}
+
+impl std::fmt::Display for Win32Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Win32Error {}
+
 pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
     let name = match error.kind() {
         std::io::ErrorKind::NotFound => "FileNotFoundError",
         std::io::ErrorKind::PermissionDenied => "PermissionError",
         _ => "OSError",
     };
+    let win32 = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Win32Error>());
+    let (tag, error) = match win32 {
+        Some(Win32Error(inner)) => ("WinError", inner),
+        None => ("Errno", error),
+    };
     let errno = error
         .raw_os_error()
         .map_or(String::new(), |n| format!("{n}"));
+    let mut text = os_message(error);
+    if win32.is_some() {
+        // Python trims the trailing dots and spaces of `FormatMessageW`'s text.
+        text.truncate(
+            text.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+                .len(),
+        );
+    }
     PyError::new(
         name,
-        format!(
-            "[Errno {errno}] {}: '{}'",
-            os_message(error),
-            path.display()
-        ),
+        format!("[{tag} {errno}] {text}: '{}'", path.display()),
     )
 }
 
@@ -335,6 +366,19 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
 mod tests {
     use super::{resolve, without_verbatim};
     use std::path::{Path, PathBuf};
+
+    /// A rename refused by Win32 reads as Python's `os.replace`: `[WinError 5]`, `FormatMessage`'s final dot trimmed;
+    /// any other error keeps the C runtime's `[Errno N]`.
+    #[cfg(windows)]
+    #[test]
+    fn a_win32_error_is_worded_as_python_does() {
+        use super::{Win32Error, io_error};
+        let denied = || std::io::Error::from_raw_os_error(5);
+        let path = Path::new("x");
+        let renamed = io_error(path, &Win32Error::wrap(denied()));
+        assert_eq!(renamed.message, "[WinError 5] Access is denied: 'x'");
+        assert!(io_error(path, &denied()).message.starts_with("[Errno 5] "));
+    }
 
     /// Python's walk: links followed (relative, absolute, `..` after a link climbs from its target), other names
     /// kept as given, a loop refused.

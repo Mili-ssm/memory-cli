@@ -19,6 +19,7 @@
 //! antivirus scan, an indexer) makes the rename fail with `PermissionDenied` for a moment.
 
 use super::WINDOWS;
+use crate::files::Win32Error;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -315,6 +316,13 @@ pub fn replace(src: &Path, dst: &Path) -> io::Result<()> {
         src,
         dst,
     )
+    .map_err(|error| {
+        if WINDOWS {
+            Win32Error::wrap(error)
+        } else {
+            error
+        }
+    })
 }
 
 /// `replace` with the system, the pause and the rename given (the Python tests fake all three).

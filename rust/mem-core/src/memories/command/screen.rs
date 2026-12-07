@@ -16,14 +16,17 @@ const TERMS_HEADER: &str = "# Terms that must not reach the global scope, one pe
 # Manage the list with: mem terms list | add | remove.\n";
 
 /// A clean call, and the list to make before the write when the global scope had none.
-pub(in crate::memories) struct Screened {
+pub struct Screened {
     list_to_make: Option<PathBuf>,
 }
 
 impl Screened {
     /// Makes the list with its header, as `ensure_terms_file` does before it reads it. `Err` when it cannot be
     /// made: nothing has been written then, and Python tells the owner why.
-    pub(in crate::memories) fn make_list(&self) -> Result<(), Outcome> {
+    ///
+    /// # Errors
+    /// [`Outcome::Defer`] when the list cannot be made.
+    pub fn make_list(&self) -> Result<(), Outcome> {
         let Some(path) = &self.list_to_make else {
             return Ok(());
         };
@@ -46,7 +49,10 @@ impl Screened {
 
 /// The scans of a call: the secret scan of `secret_texts` for both scopes, the terms of the list over
 /// `term_texts` for a global one. A soft term passes when the owner approved the write.
-pub(in crate::memories) fn screen(
+///
+/// # Errors
+/// [`Outcome::Defer`] for a text the scans refuse or cannot vouch for, or a list that cannot be read.
+pub fn screen(
     env: &Env,
     (secret_texts, term_texts): (&[&str], &[&str]),
     kind: &str,
