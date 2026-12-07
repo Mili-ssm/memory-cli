@@ -134,6 +134,67 @@ fn sighting(source: &str) -> Option<(String, Option<String>)> {
     (text.chars().count() - SESSION_PREFIX.len() <= MAX_SESSION_ID).then_some((text, key))
 }
 
+/// `sighting_entry`: the entry of a sighting as it is stored.
+fn sighting_entry(session: &str, key: Option<&str>) -> String {
+    key.map_or_else(
+        || session.to_owned(),
+        |key| format!("{session} project {key}"),
+    )
+}
+
+/// Whether a source reads as a session entry once its white space is collapsed and its letters lower-cased: the
+/// sources `normalized_sources` and `session_keys` treat apart from a plain text.
+pub(super) fn session_like(source: &str) -> bool {
+    normalized(source).starts_with(SESSION_PREFIX)
+}
+
+/// `normalized_sources`: session entries in their normal form, one per session (the first one with a project when
+/// several occur), other sources unchanged, order kept and repeats dropped.
+pub(super) fn normalized_sources(sources: &[&str]) -> Vec<String> {
+    let parsed: Vec<_> = sources.iter().map(|s| (*s, sighting(s))).collect();
+    let mut first_key: Vec<(&str, &str)> = Vec::new();
+    for (session, key) in parsed.iter().filter_map(|(_, found)| found.as_ref()) {
+        if let Some(key) = key
+            && !first_key.iter().any(|(known, _)| known == session)
+        {
+            first_key.push((session, key));
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (source, found) in &parsed {
+        let entry = match found {
+            None => (*source).to_owned(),
+            Some((session, key)) => {
+                let first = first_key.iter().find(|(known, _)| known == session);
+                if first.is_some_and(|(_, first)| Some(*first) != key.as_deref()) {
+                    continue;
+                }
+                sighting_entry(session, key.as_deref())
+            }
+        };
+        if !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// The distinct `session_key`s of `sources`, in order.
+pub(super) fn session_keys(sources: &[String]) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for (session, _) in sources.iter().filter_map(|s| sighting(s)) {
+        if !keys.contains(&session) {
+            keys.push(session);
+        }
+    }
+    keys
+}
+
+/// `case_entry`: `<YYYY-MM-DD> <session> <outcome>`.
+pub(super) fn case_entry(on: &str, session: &str, outcome: &str) -> String {
+    format!("{on} {session} {outcome}")
+}
+
 /// `edge`: (child key, ancestor key) of a `project <key> under <key>` entry.
 fn edge(source: &str) -> Option<(String, String)> {
     let text = normalized(source);

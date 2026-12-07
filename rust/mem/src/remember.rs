@@ -1,21 +1,25 @@
-//! `mem remember` for the project scope, native for `[--root ROOT] remember --kind KIND --claim CLAIM` with any of
-//! `--context`, `--topic`, `--reach`, `--weight`, `--body-file PATH`, `--force`, `--owner-approved`, each at most
-//! once and written apart from its value (`mem_core::memories::remember`). Everything else goes to `mem-py` unchanged,
-//! decided before the first write and before standard input is read: `--global`, `--source`, `--origin`,
-//! `--outcome`, `--seen-on` (sessions, the transcript pipeline, the global scope), `--short` and `--user-read`
-//! (`short_problems` is a word list over Python's `str.lower`), `--until`, `--valid-until` and `--for` (dates, the
-//! `--for` lifetimes), `--body-file -` (standard input), `--help`, a parse error, an abbreviated or `=` option, a
-//! value that starts with `-`, and a call the engine cannot answer like Python before it writes.
+//! `mem remember`, native for `[--root ROOT] remember --kind KIND --claim CLAIM` with any of `--context`,
+//! `--topic`, `--reach`, `--weight`, `--origin`, `--outcome`, `--short`, `--seen-on`, `--until` (or `--valid-until`),
+//! `--body-file PATH`, `--source` (repeated), `--global`, `--force`, `--owner-approved`, `--user-read`, each other
+//! option at most once and written apart from its value (`mem_core::memories::remember`). Everything else goes to
+//! `mem-py` unchanged, decided before the first write and before standard input is read: `--for` (the lifetimes of
+//! `--for`), `--until` together with `--valid-until`, `--body-file -` (standard input), `--help`, a parse error,
+//! an abbreviated or `=` option, a value that starts with `-`, and a call the engine cannot answer like Python
+//! before it writes (a transcript origin, a session, a scan hit, the settle flag on a global write ...).
 
 use crate::cli::{self, BROKEN_PIPE};
 use mem_core::config::{self, Env};
-use mem_core::memories::{self, Outcome, RememberCall};
+use mem_core::memories::{self, Outcome, RememberCall, Scope};
 use std::ffi::OsString;
 use std::io::Write;
 
 const COMMAND: &str = "remember";
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one switch per option of the command line"
+)]
 struct Options<'a> {
     kind: Option<&'a str>,
     claim: Option<&'a str>,
@@ -24,13 +28,27 @@ struct Options<'a> {
     reach: Option<&'a str>,
     weight: Option<&'a str>,
     body_file: Option<&'a str>,
+    origin: Option<&'a str>,
+    short: Option<&'a str>,
+    outcome: Option<&'a str>,
+    seen_on: Option<&'a str>,
+    /// `--until`; `--valid-until` is the same option for Python, and both together are its error.
+    until: Option<&'a str>,
+    sources: Vec<&'a str>,
     force: bool,
     owner_approved: bool,
+    global: bool,
+    user_read: bool,
 }
 
 fn set<'a>(slot: &mut Option<&'a str>, value: Option<&'a OsString>) -> Option<()> {
     let value = value?.to_str().filter(|text| !text.starts_with('-'))?;
     slot.replace(value).is_none().then_some(())
+}
+
+/// The value of an option that is typed more than once.
+fn value(value: Option<&OsString>) -> Option<&str> {
+    value?.to_str().filter(|text| !text.starts_with('-'))
 }
 
 fn flag(slot: &mut bool) -> Option<()> {
@@ -50,6 +68,14 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             "--reach" => set(&mut options.reach, words.next())?,
             "--weight" => set(&mut options.weight, words.next())?,
             "--body-file" => set(&mut options.body_file, words.next())?,
+            "--origin" => set(&mut options.origin, words.next())?,
+            "--short" => set(&mut options.short, words.next())?,
+            "--outcome" => set(&mut options.outcome, words.next())?,
+            "--seen-on" => set(&mut options.seen_on, words.next())?,
+            "--until" | "--valid-until" => set(&mut options.until, words.next())?,
+            "--source" => options.sources.push(value(words.next())?),
+            "--global" => flag(&mut options.global)?,
+            "--user-read" => flag(&mut options.user_read)?,
             "--force" => flag(&mut options.force)?,
             "--owner-approved" => flag(&mut options.owner_approved)?,
             _ => return None,
@@ -85,6 +111,18 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         body_file: options.body_file,
         force: options.force,
         owner_approved: options.owner_approved,
+        scope: if options.global {
+            Scope::Global
+        } else {
+            Scope::Project
+        },
+        sources: &options.sources,
+        origin: options.origin,
+        short: options.short,
+        user_read: options.user_read,
+        outcome: options.outcome,
+        seen_on: options.seen_on,
+        until: options.until,
     };
     match memories::remember(&call) {
         Outcome::Defer(_) => None,
@@ -117,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_project_options_are_native() {
+    fn only_the_options_the_engine_writes_like_python_are_native() {
         let base = ["--kind", "lesson", "--claim", "A claim"];
         assert!(parse(&words(&base)).is_some());
         let with = |extra: &[&str]| words(&[&base[..], extra].concat());
@@ -131,17 +169,23 @@ mod tests {
                 "b.md",
                 "--owner-approved",
             ],
+            vec!["--global"],
+            vec!["--source", "s", "--source", "t", "--origin", "web"],
+            vec!["--short", "x", "--user-read"],
+            vec!["--outcome", "worked", "--seen-on", "2026-12-01"],
+            vec!["--until", "2027-01-01"],
+            vec!["--valid-until", "2027-01-01"],
         ] {
             assert!(parse(&with(&good)).is_some(), "{good:?}");
         }
         for other in [
-            vec!["--global"],
-            vec!["--source", "s"],
-            vec!["--origin", "web"],
-            vec!["--short", "x"],
-            vec!["--user-read"],
-            vec!["--until", "2027-01-01"],
             vec!["--for", "3d"],
+            vec!["--until", "2027-01-01", "--valid-until", "2027-01-02"],
+            vec!["--until", "2027-01-01", "--until", "2027-01-02"],
+            vec!["--origin", "web", "--origin", "web"],
+            vec!["--global", "--global"],
+            vec!["--source"],
+            vec!["--source", "-x"],
             vec!["--body-file", "-"],
             vec!["--force", "--force"],
             vec!["--topic"],
