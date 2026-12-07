@@ -4,6 +4,7 @@
 use super::discover::{read_text, split};
 use crate::py;
 use crate::yaml::Value;
+use crate::yaml::python;
 
 /// How a note body is rendered: whole, as an outline (with line ranges) or as chosen sections.
 #[derive(Debug, Clone, Default)]
@@ -198,7 +199,7 @@ pub(super) fn key_facts(note_type: &str, meta: &Value) -> Option<String> {
     if !matches!(meta, Value::Map(_)) {
         return None;
     }
-    let flag = if note_type == "knowledge" && get(meta, "disputed").is_some_and(py::truthy) {
+    let flag = if note_type == "knowledge" && get(meta, "disputed").is_some_and(python::truthy) {
         " [disputed]"
     } else {
         ""
@@ -208,7 +209,7 @@ pub(super) fn key_facts(note_type: &str, meta: &Value) -> Option<String> {
         .filter_map(|k| {
             let value = get(meta, k).filter(|v| **v != Value::Null)?;
             let tail = if *k == "confidence" { flag } else { "" };
-            Some(format!("{k}: {}{tail}", py::str_of(value)))
+            Some(format!("{k}: {}{tail}", python::str_of(value)))
         })
         .collect();
     (!facts.is_empty()).then(|| facts.join(" \u{b7} "))

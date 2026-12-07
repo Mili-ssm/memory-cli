@@ -9,8 +9,8 @@ use super::Note;
 use super::find::{Filters, Stop, matching_notes, title};
 use super::show::get;
 use crate::memories::tokenize;
-use crate::py;
 use crate::yaml::Value;
+use crate::yaml::python;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -36,9 +36,13 @@ fn fields(note: &Note) -> [String; FIELDS] {
     let mut parts: Vec<String> = ["topics", "authors"]
         .iter()
         .filter_map(|key| match get(&note.meta, key) {
-            Some(Value::List(items)) => {
-                Some(items.iter().map(py::str_of).collect::<Vec<_>>().join(" "))
-            }
+            Some(Value::List(items)) => Some(
+                items
+                    .iter()
+                    .map(python::str_of)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
             _ => None,
         })
         .collect();

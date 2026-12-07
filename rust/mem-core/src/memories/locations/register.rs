@@ -10,10 +10,10 @@
 //! A registry Python cannot read (`read_registry` raises `ValueError`, which `register_project` swallows) is not
 //! written either, so there is nothing to defer.
 
-use super::Unsupported;
 use crate::config::{Env, data_dir};
-use crate::pyjson;
-use crate::usage::resolve;
+use crate::files::resolve;
+use crate::memories::search::Unsupported;
+use crate::py::json;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::fmt::{self, Write as _};
@@ -206,8 +206,8 @@ pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, U
     };
     let mut registry: Vec<(String, Vec<(String, Scalar)>)> = Vec::new();
     if let Some(file) = &current {
-        match pyjson::parse(file) {
-            Err(pyjson::OnlyPython) => {
+        match json::parse(file) {
+            Err(json::OnlyPython) => {
                 return Err(unsupported("a registry only Python's json reads"));
             }
             Ok(Some(value)) if usable(&value) => {}
@@ -273,7 +273,7 @@ pub fn write(planned: &Planned) -> std::io::Result<()> {
 ///
 /// # Errors
 /// [`Unsupported`] when Python would create or change the file.
-pub(super) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
+pub(crate) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsupported> {
     match plan(env, project, today)? {
         Some(planned) if planned.changes => Err(unsupported(
             "Python would create or change the registry of projects",

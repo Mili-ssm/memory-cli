@@ -9,11 +9,12 @@
 
 mod git;
 mod links;
+pub mod register;
 mod registry;
 mod remote;
 
 use crate::config::{Env, expand_user, resolve_store};
-use crate::usage::resolve;
+use crate::files::resolve;
 use links::{find_by_remote, read_links};
 use registry::read_registry;
 use remote::git_remotes;

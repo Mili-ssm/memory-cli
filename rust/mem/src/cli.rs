@@ -1,7 +1,7 @@
 //! What the native commands share: the top-level command line (`[--root ROOT] COMMAND ...`) and the environments
 //! in which Python's own checks must speak first.
 
-use mem_core::config::Env;
+use mem_core::config::{self, Env};
 use std::ffi::OsString;
 
 /// The exit status of a reader that closed the pipe: 128 + SIGPIPE, as `common.broken_pipe_status`.
@@ -30,41 +30,13 @@ pub(crate) fn split_args<'a>(
         .then_some((root, rest))
 }
 
-/// Whether `text` is a `YYYY-MM-DD` day that exists (year 1 to 9999), the only form `MEM_TODAY` is meant to take.
-pub(crate) fn is_day(text: &str) -> bool {
-    let number = |part: &str| {
-        part.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| part.parse::<u32>().ok())
-            .flatten()
-    };
-    let parts: Vec<&str> = text.split('-').collect();
-    let [year, month, day] = parts[..] else {
-        return false;
-    };
-    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
-        return false;
-    }
-    let (Some(year), Some(month), Some(day)) = (number(year), number(month), number(day)) else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => 28 + u32::from(leap),
-        _ => return false,
-    };
-    year >= 1 && (1..=last).contains(&day)
-}
-
 /// Whether a sandboxed session or a clock pin that is not a day makes Python answer first: a read command prints no
 /// date, so a valid pin changes nothing, but `protocol.require` rejects a bad one in its words.
 pub(crate) fn sandboxed_or_clock_pinned(env: &Env) -> bool {
     let clock_pinned = env.get("MEM_TEST_CLOCK") == Some("1")
         && env
             .get("MEM_TODAY")
-            .is_some_and(|day| !day.is_empty() && !is_day(day));
+            .is_some_and(|day| !day.is_empty() && !config::is_day(day));
     env.get("MEM_SANDBOX") == Some("1") || clock_pinned
 }
 

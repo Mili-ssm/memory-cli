@@ -8,12 +8,12 @@
 
 use super::Unsupported;
 use crate::config::{Env, config_dir};
+use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
 use crate::memories::locations::{Locations, Refusal, main_worktree};
 use crate::platform::modes::owned_by_me;
 use crate::platform::safe_io::{SafeIoError, read_bounded};
 use crate::py::strip;
-use crate::usage::resolve;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

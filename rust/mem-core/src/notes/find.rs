@@ -9,6 +9,7 @@ use super::topics::{Topics, TopicsError, unknown_topic_message};
 use crate::memories::tokenize;
 use crate::py;
 use crate::yaml::Value;
+use crate::yaml::python;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -155,7 +156,7 @@ pub(super) fn title(note: &Note) -> String {
     } else {
         "title"
     };
-    get(&note.meta, key).map_or_else(String::new, py::str_of)
+    get(&note.meta, key).map_or_else(String::new, python::str_of)
 }
 
 /// The body line (not blank, heading, table separator or inside a fenced block, nor the title itself) with the
@@ -259,7 +260,7 @@ pub fn format_hit_with(note: &Note, detail: Detail, options: &HitOptions) -> Vec
     first.push('\t');
     first.push_str(&title(note));
     if detail == Detail::Titles {
-        if note.kind == "knowledge" && get(&note.meta, "disputed").is_some_and(py::truthy) {
+        if note.kind == "knowledge" && get(&note.meta, "disputed").is_some_and(python::truthy) {
             first.push_str("  [disputed]");
         }
         return vec![first];

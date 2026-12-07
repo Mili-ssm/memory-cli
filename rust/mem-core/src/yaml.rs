@@ -27,6 +27,7 @@
 
 mod canonical;
 mod emit;
+pub mod python;
 mod scalar;
 
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
@@ -543,7 +544,7 @@ impl Constructor {
                 .find(|(existing, _)| same_key(existing, &key))
             {
                 Some(_) if self.profile == Profile::Hub => {
-                    let message = format!("found duplicate key {}", crate::py::repr(&key));
+                    let message = format!("found duplicate key {}", python::repr(&key));
                     return Err(
                         key_line.map_or_else(|| Error::new(&message), |l| Error::at(l, &message))
                     );

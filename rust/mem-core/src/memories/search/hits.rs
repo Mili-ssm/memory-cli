@@ -2,7 +2,7 @@
 //! `commands/read.py::_search_scope_hits`, `_forgotten_matches`).
 
 use crate::memories::{Memory, token_set, tokenize, without_stopwords};
-use crate::py::epoch_days;
+use crate::py::dates::epoch_days;
 use std::cmp::Ordering;
 
 /// The stage of a memory today (`stages.stage`), computed from its status, its end date and `forget_after`.

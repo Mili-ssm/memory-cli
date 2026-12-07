@@ -2,6 +2,7 @@
 //! It never fails and never changes what a command prints.
 
 use crate::config::{self, Env};
+use crate::files::resolve;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
@@ -105,49 +106,6 @@ fn outside(root: &Path, cwd: Option<&Path>) -> bool {
     cwd.is_none_or(|cwd| !resolve(cwd).starts_with(resolve(root)))
 }
 
-/// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
-/// `Path.resolve()` gives `C:\x` and `\\server\share`: drop the prefix so paths compare equal as text. Unchanged on Unix.
-fn without_verbatim(path: std::path::PathBuf) -> std::path::PathBuf {
-    let Some(text) = path.to_str() else {
-        return path;
-    };
-    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-        return std::path::PathBuf::from(format!(r"\\{unc}"));
-    }
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
-        _ => path,
-    }
-}
-
-/// `Path.resolve()` of a path that may not exist: made absolute, the deepest existing ancestor resolved, the rest
-/// appended with its `.` and `..` folded away (as `os.path.realpath` does for a tail that is not there).
-pub(crate) fn resolve(path: &Path) -> std::path::PathBuf {
-    use std::path::Component;
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let parts: Vec<Component> = absolute.components().collect();
-    for existing in (1..=parts.len()).rev() {
-        let prefix: std::path::PathBuf = parts[..existing].iter().collect();
-        let Ok(done) = prefix.canonicalize() else {
-            continue;
-        };
-        let mut done = without_verbatim(done);
-        let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
-        for part in &parts[existing..] {
-            match part {
-                Component::Normal(name) => rest.push(name),
-                // `..` cancels the last name kept, else climbs out of the resolved part
-                Component::ParentDir if rest.pop().is_none() => {
-                    done.pop();
-                }
-                _ => {}
-            }
-        }
-        return rest.into_iter().fold(done, |acc, part| acc.join(part));
-    }
-    absolute
-}
-
 /// Appends `entry` (after the time `t`, and `outside` when a store is given) to the usage log. `MEM_USAGE_LOG=0`
 /// turns it off; the log is never written inside the store. `cwd` is `None` when the working folder cannot be read.
 pub fn log_usage(
@@ -206,7 +164,7 @@ pub fn utc_now() -> String {
 pub fn utc_stamp(env: &Env) -> String {
     let pinned = env.get("MEM_TEST_CLOCK") == Some("1") && env.get("MEM_TEST_NOW").is_some();
     pinned
-        .then(|| crate::session::now(env))
+        .then(|| crate::config::now(env))
         .and_then(rounded_timestamp)
         .map_or_else(utc_now, |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
@@ -252,32 +210,6 @@ mod tests {
     fn an_unreadable_working_folder_counts_as_outside() {
         // Python's `_is_outside` answers True when `Path.cwd()` raises.
         assert!(outside(Path::new("/any/store"), None));
-    }
-
-    #[test]
-    fn verbatim_paths_lose_their_prefix_like_python_resolve() {
-        for (raw, want) in [
-            (r"\\?\C:\Users\x", r"C:\Users\x"),
-            (r"\\?\UNC\server\share\x", r"\\server\share\x"),
-            (r"\\?\Volume{1}\x", r"\\?\Volume{1}\x"),
-            ("/home/x", "/home/x"),
-        ] {
-            assert_eq!(
-                super::without_verbatim(raw.into()),
-                std::path::PathBuf::from(want)
-            );
-        }
-    }
-
-    #[test]
-    fn resolve_makes_a_missing_path_absolute_and_folds_its_dots() {
-        let here = super::resolve(Path::new("."));
-        assert_eq!(
-            super::resolve(Path::new("zz-missing")),
-            here.join("zz-missing")
-        );
-        assert_eq!(super::resolve(Path::new("zz-missing/../b")), here.join("b"));
-        assert_eq!(super::resolve(&here.join("a/./b/..")), here.join("a"));
     }
 
     #[test]

@@ -17,7 +17,7 @@ fn registry_of(data: &Path, text: &str) {
 
 /// A file of one registered project at `project`, with the given `seen` and an entry before and after it.
 fn file_for(project: &Path, seen: &str) -> String {
-    let here = crate::usage::resolve(project);
+    let here = crate::files::resolve(project);
     let here = here.to_str().expect("utf-8");
     let text = format!(
         "{{\n  \"a\": {{\n    \"path\": \"/x/a\",\n    \"seen\": \"2026-01-01\"\n  }},\n  \"demo\": {{\n    \"path\": {},\n    \"seen\": \"{seen}\",\n    \"link\": \"slug\"\n  }},\n  \"z\": {{\n    \"path\": \"/x/z\",\n    \"seen\": \"2026-01-02\"\n  }}\n}}\n",
@@ -27,7 +27,7 @@ fn file_for(project: &Path, seen: &str) -> String {
     text
 }
 
-fn run(root: &Path, text: Option<&str>) -> Result<(), super::Unsupported> {
+fn run(root: &Path, text: Option<&str>) -> Result<(), crate::memories::search::Unsupported> {
     let data = root.join("data");
     std::fs::create_dir_all(&data).expect("data");
     if let Some(text) = text {
@@ -133,7 +133,7 @@ fn planned_bytes(root: &Path, text: Option<&str>) -> Option<String> {
 fn a_new_project_is_registered_under_its_folder_name_and_a_free_suffix() {
     let root = tempfile::tempdir().expect("tempdir");
     // As JSON writes it: a Windows path doubles its backslashes.
-    let here = json_text(&crate::usage::resolve(&root.path().join("demo")));
+    let here = json_text(&crate::files::resolve(&root.path().join("demo")));
     assert_eq!(
         planned_bytes(root.path(), None).expect("written"),
         format!(
@@ -150,7 +150,7 @@ fn a_new_project_is_registered_under_its_folder_name_and_a_free_suffix() {
 fn a_held_project_keeps_its_keys_and_gains_seen_last() {
     let root = tempfile::tempdir().expect("tempdir");
     // As JSON writes it: a Windows path doubles its backslashes.
-    let here = json_text(&crate::usage::resolve(&root.path().join("demo")));
+    let here = json_text(&crate::files::resolve(&root.path().join("demo")));
     let text = format!("{{\"x\": {{\"link\": \"s\", \"path\": \"{here}\"}}}}");
     assert_eq!(
         planned_bytes(root.path(), Some(&text)).expect("written"),

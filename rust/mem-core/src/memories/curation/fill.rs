@@ -5,7 +5,7 @@
 use super::super::Memory;
 use super::super::model::valid_short;
 use super::super::rules::{Unsupported, eligible};
-use crate::pyjson;
+use crate::py::json;
 use serde_json::{Map, Value};
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
@@ -31,12 +31,11 @@ impl Attempts {
     /// # Errors
     /// [`Unsupported`] for text Python's `json` reads and Rust does not.
     pub fn read(data: Option<&Path>) -> Result<Self, Unsupported> {
-        let Some(text) =
-            data.and_then(|dir| pyjson::read_text(&dir.join("corroborate").join(FILE)))
+        let Some(text) = data.and_then(|dir| json::read_text(&dir.join("corroborate").join(FILE)))
         else {
             return Ok(Self::default());
         };
-        let Ok(parsed) = pyjson::parse(&text) else {
+        let Ok(parsed) = json::parse(&text) else {
             return Err(Unsupported("a fill attempts file only Python's json reads"));
         };
         let Some(Value::Object(mut root)) = parsed else {

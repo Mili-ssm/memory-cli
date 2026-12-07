@@ -61,7 +61,7 @@ fn float_text(number: f64) -> String {
     } else if number.is_infinite() {
         if number < 0.0 { "-.inf" } else { ".inf" }.into()
     } else {
-        let repr = crate::py::repr_float(number);
+        let repr = crate::py::repr::repr_float(number);
         match repr.split_once('e') {
             // `1e+22` reads as a string in YAML 1.1: the mantissa needs a point.
             Some((mantissa, exponent)) if !mantissa.contains('.') => {

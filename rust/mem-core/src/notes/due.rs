@@ -5,7 +5,7 @@
 use super::Note;
 use super::discover::discover_notes;
 use super::topics::Topics;
-use crate::py::{epoch_days, iso_date};
+use crate::py::dates::{epoch_days, iso_date};
 use crate::yaml::Value;
 use std::collections::HashSet;
 use std::path::Path;

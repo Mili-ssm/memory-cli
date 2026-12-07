@@ -4,7 +4,7 @@
 use crate::memories::MANUAL;
 use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, defer, plus_days, refuse, strict_date};
-use crate::py::iso_date;
+use crate::py::dates::iso_date;
 use crate::yaml::Value;
 
 const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];

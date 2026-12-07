@@ -1,6 +1,6 @@
 use super::{
     Env, StoreSource, account_home, config_dir_for, data_dir_for, default_store_path_for,
-    expanduser, resolve_store_for, state_dir_for, store_source_for,
+    expanduser, is_day, resolve_store_for, state_dir_for, store_source_for,
 };
 use std::path::PathBuf;
 
@@ -254,4 +254,23 @@ fn windows_names_are_upper_cased_as_os_environ_keys_them() {
 fn without_home_the_account_gives_one() {
     let home = account_home(false, &env(&[])).expect("the test account has a home");
     assert!(home.is_absolute(), "{home:?}");
+}
+
+#[test]
+fn a_clock_pin_is_taken_only_as_an_existing_day() {
+    for ok in ["2026-12-05", "2024-02-29", "0001-01-01"] {
+        assert!(is_day(ok), "{ok}");
+    }
+    for bad in [
+        "2026-02-29",
+        "2026-13-01",
+        "20261205",
+        "2026-1-05",
+        "0000-01-01",
+        "x",
+        "+026-12-05",
+        "2026-12-05 ",
+    ] {
+        assert!(!is_day(bad), "{bad}");
+    }
 }

@@ -23,8 +23,8 @@ use super::command::{
 };
 use super::{Memory, Scope, UpdateError, load_memories, log_before, update, writable};
 use crate::config::Env;
+use crate::memories::locations::register;
 use crate::memories::search::Folders;
-use crate::session::register;
 use crate::usage::{self, Json};
 use plan::{Plan, Report, manual_end_note, plan};
 use std::path::{Path, PathBuf};

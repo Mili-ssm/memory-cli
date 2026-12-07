@@ -6,6 +6,9 @@
 //!
 //! Pure: every function takes the environment as an [`Env`]. Each rule that depends on the platform has a `_for`
 //! form that takes `windows`, so tests prove both rules on any host.
+//!
+//! Also holds the test clock pins: [`now`] (`MEM_TEST_NOW` under `MEM_TEST_CLOCK=1`) and [`is_day`], the check
+//! that `MEM_TODAY` is a real `YYYY-MM-DD` day.
 
 use crate::files;
 use crate::py;
@@ -322,6 +325,28 @@ pub fn today(env: &Env) -> String {
         (Some("1"), Some(day)) => day.to_owned(),
         _ => jiff::Zoned::now().date().strftime("%Y-%m-%d").to_string(),
     }
+}
+
+/// `time.time()`, or `MEM_TEST_NOW` seconds when `MEM_TEST_CLOCK=1` pins it (a test-only override, like `MEM_TODAY`).
+#[must_use]
+pub fn now(env: &Env) -> f64 {
+    let pinned = env
+        .get("MEM_TEST_NOW")
+        .filter(|_| env.get("MEM_TEST_CLOCK") == Some("1"))
+        .and_then(py::float);
+    pinned.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64())
+    })
+}
+
+/// Whether `text` is a `YYYY-MM-DD` day that exists (year 1 to 9999), the only form `MEM_TODAY` is meant to take.
+#[must_use]
+pub fn is_day(text: &str) -> bool {
+    let shaped = text.split('-').map(str::len).eq([4, 2, 2])
+        && text.bytes().all(|b| b == b'-' || b.is_ascii_digit());
+    shaped && py::dates::iso_date(text).is_ok()
 }
 
 #[cfg(test)]

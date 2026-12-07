@@ -8,9 +8,10 @@ pub(super) mod screen;
 
 use super::lifetimes::STORE_MARKER;
 use crate::config::Env;
+use crate::files::resolve;
+use crate::memories::locations::register;
 use crate::platform::write_lock::{self, LockError};
-use crate::session::register;
-use crate::usage::{self, Json, resolve};
+use crate::usage::{self, Json};
 use std::path::Path;
 
 /// What a write command printed, or why Python must run it.

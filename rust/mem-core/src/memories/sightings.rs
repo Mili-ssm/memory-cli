@@ -3,7 +3,8 @@
 
 use super::model::valid_short;
 use super::{MANUAL, Memory};
-use crate::py::{is_space, iso_date};
+use crate::py::dates::iso_date;
+use crate::py::is_space;
 use crate::yaml::Value;
 use std::collections::HashSet;
 

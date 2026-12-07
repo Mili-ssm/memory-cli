@@ -15,9 +15,9 @@ use super::super::rules::Unsupported;
 use super::fill::{Attempts, Fill, project_key};
 use super::{LABELS, Options, decisions};
 use crate::config::{Env, data_dir};
-use crate::py::iso_date;
-use crate::pyjson;
-use crate::usage::resolve;
+use crate::files::resolve;
+use crate::py::dates::iso_date;
+use crate::py::json;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -26,11 +26,11 @@ use std::path::Path;
 pub const PAIR_WORK: i64 = 150_000;
 
 fn read_state(data: Option<&Path>, name: &str) -> Result<Option<Value>, Unsupported> {
-    let Some(text) = data.and_then(|dir| pyjson::read_text(&dir.join(name))) else {
+    let Some(text) = data.and_then(|dir| json::read_text(&dir.join(name))) else {
         return Ok(None);
     };
-    pyjson::parse(&text)
-        .map_err(|pyjson::OnlyPython| Unsupported("a curation state file only Python's json reads"))
+    json::parse(&text)
+        .map_err(|json::OnlyPython| Unsupported("a curation state file only Python's json reads"))
 }
 
 /// The date of the last curation pass per resolved memory folder (`read_passes`); anything unreadable reads as none.

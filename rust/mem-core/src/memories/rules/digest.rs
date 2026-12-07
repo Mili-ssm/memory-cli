@@ -4,8 +4,8 @@
 use super::super::Memory;
 use super::choose::{INDEX, OVER, choose};
 use crate::files::{code_points, escape_json};
+use crate::py::json;
 use crate::py::{is_space, line_count, strip};
-use crate::pyjson;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
@@ -182,13 +182,13 @@ fn topic_of(entry: &Value) -> Option<Topic> {
 /// [`Unsupported`] for text Python's `json` reads and `serde_json` does not (`NaN`, `Infinity`, a lone surrogate
 /// escape, a number out of range, nesting deeper than 128).
 pub fn read_digest(data: Option<&Path>) -> Result<Digest, Unsupported> {
-    let Some(text) = data.and_then(|dir| pyjson::read_text(&dir.join(FILE))) else {
+    let Some(text) = data.and_then(|dir| json::read_text(&dir.join(FILE))) else {
         return Ok(Digest::default());
     };
-    let raw = match pyjson::parse(&text) {
+    let raw = match json::parse(&text) {
         Ok(Some(raw)) => raw,
         Ok(None) => return Ok(Digest::default()),
-        Err(pyjson::OnlyPython) => {
+        Err(json::OnlyPython) => {
             return Err(Unsupported("a digest file only Python's json reads"));
         }
     };

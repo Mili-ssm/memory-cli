@@ -7,7 +7,6 @@
 
 mod index;
 mod project;
-pub mod register;
 mod status;
 mod store;
 
@@ -17,7 +16,6 @@ use crate::config::{Env, data_dir};
 use crate::files::is_dir;
 use crate::memories::search::Folders;
 pub use crate::memories::search::Unsupported;
-use crate::py;
 use std::path::Path;
 
 /// What a session start is asked from.
@@ -38,20 +36,6 @@ pub struct Request<'a> {
 pub struct Notices {
     pub notice: Option<String>,
     pub store_due: Vec<String>,
-}
-
-/// `time.time()`, or `MEM_TEST_NOW` seconds when `MEM_TEST_CLOCK=1` pins it (a test-only override, like `MEM_TODAY`).
-#[must_use]
-pub fn now(env: &Env) -> f64 {
-    let pinned = env
-        .get("MEM_TEST_NOW")
-        .filter(|_| env.get("MEM_TEST_CLOCK") == Some("1"))
-        .and_then(py::float);
-    pinned.unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64())
-    })
 }
 
 /// # Errors
