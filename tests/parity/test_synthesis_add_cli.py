@@ -56,8 +56,8 @@ def build(root: Path) -> Machine:
     init_project(machine)
     store = machine.store
     store.mkdir(parents=True)
-    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
-    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8")
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8", newline="\n")
     for rel, text in {
         "knowledge/cache/lru.md": NOTE,
         "literature/cache/paper.md": NOTE,
@@ -65,7 +65,7 @@ def build(root: Path) -> Machine:
         "syntheses/shards.md": SHARDS,
     }.items():
         (store / rel).parent.mkdir(parents=True, exist_ok=True)
-        (store / rel).write_text(text, encoding="utf-8")
+        (store / rel).write_text(text, encoding="utf-8", newline="\n")
     return machine
 
 
@@ -237,7 +237,7 @@ def test_approved_soft_term_goes_through(lone, machine, tmp_path):
 def _terms(work: Path, text: str) -> None:
     path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def test_the_forbidden_terms_list_is_made_when_there_is_none(lone, machine, tmp_path):
