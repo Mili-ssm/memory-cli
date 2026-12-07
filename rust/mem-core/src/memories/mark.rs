@@ -21,8 +21,10 @@ struct Mark {
 const REFUTE: Mark = Mark {
     command: Command {
         name: "refute",
+        action: None,
         refuses_moved: true,
         takes_approval: true,
+        undoes_failure: false,
     },
     status: "refuted",
     heading: "Refuted",
@@ -32,8 +34,10 @@ const REFUTE: Mark = Mark {
 const FORGET: Mark = Mark {
     command: Command {
         name: "forget",
+        action: None,
         refuses_moved: true,
         takes_approval: true,
+        undoes_failure: false,
     },
     status: "forgotten",
     heading: "Forgotten",
@@ -78,6 +82,7 @@ fn plan(mark: &Mark, memory: &Memory, because: Option<&str>, today: &str) -> Pla
             Effect::Update(changes),
         ],
         stderr: String::new(),
+        notice: String::new(),
         lines: vec![format!("m:{}\t{}", memory.handle, mark.status)],
     }
 }

@@ -12,8 +12,11 @@ use super::{
     Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, run_locked,
 };
 use crate::config::Env;
+use crate::files::io_error;
 use crate::memories::locations::register;
+use crate::memories::write::CURATION_LOG;
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
+use crate::platform::safe_io;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
@@ -50,6 +53,8 @@ pub(in crate::memories) struct Plan {
     pub(in crate::memories) effects: Vec<Effect>,
     /// What Python prints on stderr before the writes.
     pub(in crate::memories) stderr: String,
+    /// What Python prints on stderr after the writes.
+    pub(in crate::memories) notice: String,
     pub(in crate::memories) lines: Vec<String>,
 }
 
@@ -57,10 +62,14 @@ pub(in crate::memories) struct Plan {
 pub(in crate::memories) struct Command {
     /// The name the usage line carries.
     pub(in crate::memories) name: &'static str,
+    /// The `action` key the usage line carries after the name (`memory edit`).
+    pub(in crate::memories) action: Option<&'static str>,
     /// A dead source of a move is refused (`restore` undoes the move, so it is not).
     pub(in crate::memories) refuses_moved: bool,
     /// `--owner-approved` is an option of the command: the usage line says so.
     pub(in crate::memories) takes_approval: bool,
+    /// A write that fails puts the record and its curation log back as they were (`_undo_failed_edit`).
+    pub(in crate::memories) undoes_failure: bool,
 }
 
 /// Everything decided, nothing written.
@@ -73,28 +82,34 @@ struct Decision {
     root: Option<PathBuf>,
 }
 
-/// `_reason_allowed`: no secret in the reason and, for a global memory, no forbidden term.
-fn scanned(call: &Call, memory: &Memory) -> Result<Screened, Outcome> {
-    let reason: Vec<&str> = call
-        .because
-        .filter(|text| !text.is_empty())
-        .into_iter()
-        .collect();
+/// `_reason_allowed`: no secret in the texts and, for a global memory, no forbidden term.
+fn scanned(call: &Call, memory: &Memory, texts: &[&str]) -> Result<Screened, Outcome> {
     screen(
         call.env,
-        (&reason, &reason),
+        (texts, texts),
         memory.kind,
-        memory.scope == Scope::Global && !reason.is_empty(),
+        memory.scope == Scope::Global && !texts.is_empty(),
         call.approved,
     )
 }
 
-fn prepare(
+/// What a command checks before the scan of its texts, and plans after it.
+struct Steps<'a, C, P> {
+    texts: &'a [&'a str],
+    checks: C,
+    plan: P,
+}
+
+fn prepare<C, P>(
     call: &Call,
     command: &Command,
     scopes: &Scopes,
-    plan: &impl Fn(&Memory) -> Result<Plan, Outcome>,
-) -> Result<Decision, Outcome> {
+    steps: &Steps<C, P>,
+) -> Result<Decision, Outcome>
+where
+    C: Fn(&Memory) -> Result<(), Outcome>,
+    P: Fn(&Memory) -> Result<Plan, Outcome>,
+{
     let memory = scopes.chosen(call.handle, call.is_global)?;
     if memory.error.is_some() {
         return defer("an unreadable record");
@@ -108,8 +123,9 @@ fn prepare(
     {
         return Err(refused);
     }
-    let screened = scanned(call, memory)?;
-    let plan = match plan(memory) {
+    (steps.checks)(memory)?;
+    let screened = scanned(call, memory, steps.texts)?;
+    let plan = match (steps.plan)(memory) {
         Err(outcome @ Outcome::Defer(_)) => return Err(outcome),
         other => other,
     };
@@ -153,19 +169,32 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
     let failed = |message: &str| refusal(&plan.stderr, message);
     let now = usage::utc_stamp(call.env);
     let mut after = memory.clone();
+    let mut undo = if command.undoes_failure {
+        match Undo::capture(&memory) {
+            Ok(undo) => Some(undo),
+            Err(message) => return failed(&message),
+        }
+    } else {
+        None
+    };
     for effect in &plan.effects {
         let result = match effect {
-            Effect::LogBefore(action) => {
-                log_before(&after, action, &now).map_err(|error| error.message)
-            }
-            Effect::Update(changes) => match update(&after, call.today, changes) {
-                Ok(updated) => {
-                    after = updated;
-                    Ok(())
+            Effect::LogBefore(action) => log_before(&after, action, &now)
+                .map_err(|error| error.message)
+                .and_then(|()| undo.as_ref().map_or(Ok(()), Undo::unchanged)),
+            Effect::Update(changes) => {
+                if let Some(undo) = undo.as_mut() {
+                    undo.updating = true;
                 }
-                Err(UpdateError::Python(error)) => Err(error.message),
-                Err(error) => Err(error.to_string()),
-            },
+                match update(&after, call.today, changes) {
+                    Ok(updated) => {
+                        after = updated;
+                        Ok(())
+                    }
+                    Err(UpdateError::Python(error)) => Err(error.message),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
             Effect::Restore { before, key } => {
                 // Python stamps the undo marker with the real clock, whatever `MEM_TEST_CLOCK` pins
                 crate::memories::write::restore(&after, before, key, &usage::utc_now())
@@ -173,21 +202,91 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
             }
         };
         if let Err(message) = result {
+            let message = match undo {
+                Some(undo) => undo.put_back().err().unwrap_or(message),
+                None => message,
+            };
             return failed(&message);
         }
     }
     if let (Some(root), true) = (&root, registry.is_some()) {
         refresh_registry(call.env, root, call.today);
     }
-    let mut entry = vec![
-        ("cmd", Json::Str(command.name.to_owned())),
-        ("scope", Json::Str(memory.scope.name().to_owned())),
-    ];
+    let mut entry = vec![("cmd", Json::Str(command.name.to_owned()))];
+    if let Some(action) = command.action {
+        entry.push(("action", Json::Str(action.to_owned())));
+    }
+    entry.push(("scope", Json::Str(memory.scope.name().to_owned())));
     if command.takes_approval && call.approved {
         entry.push(("owner_approved", Json::Bool(true)));
     }
     log_usage_line(call.store, &entry, call.env, call.cwd);
-    done(format!("{}\n", plan.lines.join("\n")), plan.stderr, 0)
+    done(
+        format!("{}\n", plan.lines.join("\n")),
+        plan.stderr + &plan.notice,
+        0,
+    )
+}
+
+/// The state `_undo_failed_edit` puts back: the record as it was read and the curation log beside it.
+struct Undo {
+    path: PathBuf,
+    original: Vec<u8>,
+    log: PathBuf,
+    log_before: Option<Vec<u8>>,
+    /// The record is being rewritten: a changed file is put back.
+    updating: bool,
+}
+
+impl Undo {
+    fn capture(memory: &Memory) -> Result<Self, String> {
+        let path = memory.path.clone().unwrap_or_default();
+        let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
+        let read = |file: &Path| std::fs::read(file).map_err(|e| io_error(file, &e).message);
+        Ok(Self {
+            original: read(&path)?,
+            log_before: if log.exists() {
+                Some(read(&log)?)
+            } else {
+                None
+            },
+            path,
+            log,
+            updating: false,
+        })
+    }
+
+    /// `_memory_edit_commit`'s check: the file is the one that was read.
+    fn unchanged(&self) -> Result<(), String> {
+        let now = std::fs::read(&self.path).map_err(|e| io_error(&self.path, &e).message)?;
+        if now == self.original {
+            return Ok(());
+        }
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        Err(format!(
+            "{name} changed since it was read, so nothing was written: run the command again"
+        ))
+    }
+
+    /// `_undo_failed_edit`: the file when it was rewritten, and the log either way. `Err` is why that failed.
+    fn put_back(self) -> Result<(), String> {
+        let fail = |file: &Path, e: std::io::Error| io_error(file, &e).message;
+        if self.updating
+            && std::fs::read(&self.path).map_err(|e| fail(&self.path, e))? != self.original
+        {
+            safe_io::replace_file(&self.path, &self.original, None)
+                .map_err(|e| fail(&self.path, e))?;
+        }
+        match &self.log_before {
+            None => match std::fs::remove_file(&self.log) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(fail(&self.log, e)),
+                _ => Ok(()),
+            },
+            Some(bytes) => {
+                safe_io::replace_file(&self.log, bytes, None).map_err(|e| fail(&self.log, e))
+            }
+        }
+    }
 }
 
 /// The answer of a plan that refuses: what was printed before, then `mem: <message>` and exit 2.
@@ -201,12 +300,34 @@ pub(in crate::memories) fn run(
     command: &Command,
     plan: impl Fn(&Memory) -> Result<Plan, Outcome>,
 ) -> Outcome {
+    let reason: Vec<&str> = call
+        .because
+        .filter(|text| !text.is_empty())
+        .into_iter()
+        .collect();
+    run_with(call, command, &reason, |_| Ok(()), plan)
+}
+
+/// [`run`] for a command that scans `texts` and refuses (or defers) in `checks` before Python scans them: a refusal
+/// there is answered without the list of terms being made.
+pub(in crate::memories) fn run_with(
+    call: &Call,
+    command: &Command,
+    texts: &[&str],
+    checks: impl Fn(&Memory) -> Result<(), Outcome>,
+    plan: impl Fn(&Memory) -> Result<Plan, Outcome>,
+) -> Outcome {
+    let steps = Steps {
+        texts,
+        checks,
+        plan,
+    };
     let decide = || -> Result<Decision, Outcome> {
         prepare(
             call,
             command,
             &scope::load(call.env, call.cwd, call.store)?,
-            &plan,
+            &steps,
         )
     };
     if let Err(Outcome::Defer(why)) = decide() {
@@ -215,4 +336,57 @@ pub(in crate::memories) fn run(
     run_locked(call.env, || {
         decide().map(|decision| apply(call, command, decision))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CURATION_LOG, Undo};
+
+    /// A folder holding a record and a log, and the `Undo` captured from them.
+    fn captured(log: Option<&str>) -> (tempfile::TempDir, Undo) {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let path = folder.path().join("m.md");
+        std::fs::write(&path, "original").expect("record");
+        if let Some(text) = log {
+            std::fs::write(folder.path().join(CURATION_LOG), text).expect("log");
+        }
+        let undo = Undo {
+            original: b"original".to_vec(),
+            log: folder.path().join(CURATION_LOG),
+            log_before: log.map(|text| text.as_bytes().to_vec()),
+            path,
+            updating: false,
+        };
+        (folder, undo)
+    }
+
+    #[test]
+    fn a_rewritten_record_and_the_log_are_put_back() {
+        let (folder, mut undo) = captured(Some("old log\n"));
+        undo.updating = true;
+        std::fs::write(&undo.path, "rewritten").expect("rewrite");
+        std::fs::write(&undo.log, "old log\nnew line\n").expect("append");
+        undo.put_back().expect("put back");
+        assert_eq!(
+            std::fs::read(folder.path().join("m.md")).expect("read"),
+            b"original"
+        );
+        assert_eq!(
+            std::fs::read(folder.path().join(CURATION_LOG)).expect("read"),
+            b"old log\n"
+        );
+    }
+
+    #[test]
+    fn a_record_not_being_updated_is_left_alone_and_a_new_log_is_removed() {
+        let (folder, undo) = captured(None);
+        std::fs::write(&undo.path, "changed by someone else").expect("change");
+        std::fs::write(&undo.log, "new line\n").expect("log");
+        undo.put_back().expect("put back");
+        assert_eq!(
+            std::fs::read(folder.path().join("m.md")).expect("read"),
+            b"changed by someone else"
+        );
+        assert!(!folder.path().join(CURATION_LOG).exists());
+    }
 }

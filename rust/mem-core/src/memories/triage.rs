@@ -32,8 +32,10 @@ impl Verb {
         };
         Command {
             name,
+            action: None,
             refuses_moved: true,
             takes_approval: false,
+            undoes_failure: false,
         }
     }
 }
@@ -83,6 +85,7 @@ fn plan(memory: &Memory, changes: Vec<(String, Option<Value>)>, said: &str) -> P
     Plan {
         effects: vec![Effect::LogBefore("triage"), Effect::Update(changes)],
         stderr: String::new(),
+        notice: String::new(),
         lines: vec![format!("m:{}\t{said}", memory.handle)],
     }
 }

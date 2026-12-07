@@ -6,6 +6,7 @@
 mod command;
 mod confirm;
 mod curation;
+mod edit;
 mod lifetimes;
 mod load;
 pub mod locations;
@@ -30,6 +31,7 @@ pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
 };
+pub use edit::{Load as EditLoad, Options as EditOptions, edit};
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
 pub use matching::{

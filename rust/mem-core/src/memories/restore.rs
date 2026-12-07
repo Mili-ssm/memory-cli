@@ -17,8 +17,10 @@ use std::path::Path;
 
 const COMMAND: Command = Command {
     name: "restore",
+    action: None,
     refuses_moved: false,
     takes_approval: false,
+    undoes_failure: false,
 };
 const LOG_FILE: &str = ".curation-log";
 /// `journal.LOG_TAIL_BYTES`: an append-only log is read from its tail, never whole.
@@ -78,6 +80,7 @@ fn plan(memory: &Memory) -> Result<Plan, Outcome> {
             key: found.key,
         }],
         stderr,
+        notice: String::new(),
         lines: vec![format!(
             "m:{handle}\trestored to before {} of {}",
             found.action, found.day

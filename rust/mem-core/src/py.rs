@@ -48,6 +48,12 @@ pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// `len(text.split())`: the runs of non-space characters.
+#[must_use]
+pub fn word_count(text: &str) -> usize {
+    text.split(is_space).filter(|word| !word.is_empty()).count()
+}
+
 /// `" ".join(text.split())`: runs of whitespace become one space, the ends are trimmed.
 #[must_use]
 pub fn squash(text: &str) -> String {
