@@ -54,8 +54,9 @@ pub struct Request<'a> {
     pub children: bool,
     /// Resolved paths whose records parents and children leave out (a project asked for by name prints once).
     pub exclude: &'a HashSet<PathBuf>,
-    /// When the search began: the parents' time budget counts from here.
-    pub started: Instant,
+    /// The clock of the parents' time budget, read once the project and global memories are loaded and the
+    /// parents found, where Python's `parents.py` starts it.
+    pub clock: fn() -> Instant,
 }
 
 /// The memories of one scope, under the label that names it in output.
@@ -118,7 +119,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         Some(cwd) => folders.parents(cwd)?,
         None => Vec::new(),
     };
-    let started = request.started;
+    let started = (request.clock)();
     let budget = parent_budget(request.env);
     for (folder, label) in parents.iter().zip(parent_labels(&parents)) {
         let loaded = load_memories_within(

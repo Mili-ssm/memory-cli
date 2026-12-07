@@ -519,7 +519,7 @@ fn load_lists(options: &Options, root: &Path, env: &Env) -> Option<Loaded> {
         store: Some(root),
         children: options.children,
         exclude: &HashSet::new(),
-        started: Instant::now(),
+        clock: Instant::now,
     };
     let loaded = load(&request).ok()?;
     (loaded.skipped.is_empty() && loaded.dropped.is_empty()).then_some(loaded)

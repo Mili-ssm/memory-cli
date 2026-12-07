@@ -81,7 +81,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         store,
         children: args.children,
         exclude: &args.exclude,
-        started: Instant::now(),
+        clock: Instant::now,
     };
     let output = match load(&request) {
         Err(why) => json!({"unsupported": why.0}),

@@ -117,8 +117,9 @@ pub struct Options<'a> {
     pub fill: Option<Fill<'a>>,
 }
 
-/// The `since` day and how a memory's file write day is read: the day lookup is the edge (file metadata and the
-/// system zone), so `changed_since` stays a decision over days.
+/// The `since` day and how a memory's file write day is read. The lookup is injected: `Since::of_files` reads file
+/// metadata and the system zone, lazily and only for the memories `changed_since` asks about (as Python does);
+/// tests pass a closure, so the decision over days needs no files.
 #[derive(Clone, Copy)]
 pub struct Since<'a> {
     pub date: &'a str,
