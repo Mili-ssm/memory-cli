@@ -13,7 +13,7 @@ use super::model::short_is_backed;
 use super::scan::secret_in;
 use super::write::CURATION_LOG;
 use super::{Memory, Scope, valid_short, valid_topic};
-use crate::py::{is_space, line_count, squash};
+use crate::py::{is_space, line_count, squash, word_count};
 use crate::yaml::Value;
 
 const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
@@ -57,10 +57,6 @@ struct Cleaned {
     short: Option<String>,
 }
 
-fn words(text: &str) -> usize {
-    text.split(is_space).filter(|word| !word.is_empty()).count()
-}
-
 /// `document._links`: the targets of the `[label](target)` links of a text, as `_LINK` finds them.
 fn links(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
@@ -88,7 +84,7 @@ fn links(text: &str) -> Vec<&str> {
 
 /// `_guard_shrink(old, new, sentences=False)`: the refusal of a claim that drops over 20 % of the words or a link.
 fn shrink_refusal(old: &str, new: &str) -> Option<String> {
-    let dropped = words(old).saturating_sub(words(new));
+    let dropped = word_count(old).saturating_sub(word_count(new));
     let kept = links(new);
     let mut lost: Vec<&str> = Vec::new();
     for link in links(old) {
@@ -98,7 +94,7 @@ fn shrink_refusal(old: &str, new: &str) -> Option<String> {
     }
     // word counts are far below 2^52: the products are exact
     #[expect(clippy::cast_precision_loss, reason = "a word count is far below 2^52")]
-    let shrunk = (words(new) as f64) < SHRINK_RATIO * words(old) as f64;
+    let shrunk = (word_count(new) as f64) < SHRINK_RATIO * word_count(old) as f64;
     if lost.is_empty() && !shrunk {
         return None;
     }
@@ -174,9 +170,10 @@ fn checks(
     let log = memory.path.as_deref().and_then(std::path::Path::parent);
     if log.is_some_and(|folder| {
         let log = folder.join(CURATION_LOG);
-        log.exists() && !log.is_file()
+        log.exists() && (!log.is_file() || std::fs::File::open(&log).is_err())
     }) {
-        return defer("a curation log that is not a file");
+        // Python reads the log before its `try`: a log it cannot read ends in a traceback, not in a refusal
+        return defer("a curation log that is not a readable file");
     }
     if memory.status != "active" {
         return Err(refuse(&format!(

@@ -22,10 +22,6 @@ fn casefold(text: &str) -> String {
     caseless::default_case_fold_str(text)
 }
 
-fn words(text: &str) -> usize {
-    text.split(py::is_space).filter(|w| !w.is_empty()).count()
-}
-
 /// `(0-based index, level)` of each Markdown heading outside fenced code: `#` to `####`, then blank, then a
 /// character that is not whitespace.
 fn headings(lines: &[&str]) -> Vec<(usize, usize)> {
@@ -132,7 +128,7 @@ fn outline_ranges(lines: &[&str], body_line: usize) -> Vec<String> {
                 .iter()
                 .find(|(_, lv)| lv <= level)
                 .map_or(lines.len(), |(j, _)| *j);
-            let count: usize = lines[*i..stop].iter().map(|l| words(l)).sum();
+            let count: usize = lines[*i..stop].iter().map(|l| py::word_count(l)).sum();
             format!(
                 "{}-{}\t{count}w\t{}",
                 body_line + i,

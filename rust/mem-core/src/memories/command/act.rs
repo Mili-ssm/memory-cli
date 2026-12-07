@@ -337,3 +337,56 @@ pub(in crate::memories) fn run_with(
         decide().map(|decision| apply(call, command, decision))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CURATION_LOG, Undo};
+
+    /// A folder holding a record and a log, and the `Undo` captured from them.
+    fn captured(log: Option<&str>) -> (tempfile::TempDir, Undo) {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let path = folder.path().join("m.md");
+        std::fs::write(&path, "original").expect("record");
+        if let Some(text) = log {
+            std::fs::write(folder.path().join(CURATION_LOG), text).expect("log");
+        }
+        let undo = Undo {
+            original: b"original".to_vec(),
+            log: folder.path().join(CURATION_LOG),
+            log_before: log.map(|text| text.as_bytes().to_vec()),
+            path,
+            updating: false,
+        };
+        (folder, undo)
+    }
+
+    #[test]
+    fn a_rewritten_record_and_the_log_are_put_back() {
+        let (folder, mut undo) = captured(Some("old log\n"));
+        undo.updating = true;
+        std::fs::write(&undo.path, "rewritten").expect("rewrite");
+        std::fs::write(&undo.log, "old log\nnew line\n").expect("append");
+        undo.put_back().expect("put back");
+        assert_eq!(
+            std::fs::read(folder.path().join("m.md")).expect("read"),
+            b"original"
+        );
+        assert_eq!(
+            std::fs::read(folder.path().join(CURATION_LOG)).expect("read"),
+            b"old log\n"
+        );
+    }
+
+    #[test]
+    fn a_record_not_being_updated_is_left_alone_and_a_new_log_is_removed() {
+        let (folder, undo) = captured(None);
+        std::fs::write(&undo.path, "changed by someone else").expect("change");
+        std::fs::write(&undo.log, "new line\n").expect("log");
+        undo.put_back().expect("put back");
+        assert_eq!(
+            std::fs::read(folder.path().join("m.md")).expect("read"),
+            b"changed by someone else"
+        );
+        assert!(!folder.path().join(CURATION_LOG).exists());
+    }
+}

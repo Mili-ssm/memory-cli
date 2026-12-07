@@ -165,7 +165,12 @@ def snapshot(work: Path) -> dict[str, Any]:
 
 def _content(path: Path, relative: Path) -> Any:
     """A record as its canonical tagged form, the curation log with restore stamps masked, anything else as bytes."""
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except (
+        PermissionError
+    ):  # a case that closes a file on purpose: its mode is what the snapshot can say
+        return ("unreadable", path.stat().st_mode)
     if path.name == ".curation-log":
         return RESTORE_STAMP.sub(rb"\1MASKED\2", data)
     if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":

@@ -27,6 +27,7 @@ from parity.write_cli_world import (
     reset,
     snapshot,
 )
+from support.privileges import running_as_root
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -348,10 +349,10 @@ def test_a_status_refusal_comes_before_the_scan_of_the_terms(lone, machine, tmp_
     assert "run mem restore" in err
 
 
-def test_a_shrink_refusal_comes_after_the_list_of_terms_is_made(lone, machine, tmp_path):
-    code, _, err = run_one(lone, machine, tmp_path, ["g-long", "--claim", "One two"])
-    assert code == 2
-    assert err.startswith("mem: the new text drops ")
+def test_a_shrink_refusal_comes_after_the_list_of_terms_is_made(lone, beside, machine, tmp_path):
+    # the claim shrinks and hits a term: Python scans first, so the call is the scan's (the binary defers)
+    args = ["memory", "edit", "g-long", "--claim", "One two zebra"]
+    defers((lone, beside, machine, tmp_path), args, setup=terms("zebra\n"))
 
 
 @pytest.mark.parametrize(
@@ -479,6 +480,26 @@ def test_a_text_with_a_term_or_an_unreadable_list_goes_to_python(
 ):
     args = ["memory", "edit", "g-plain", "--claim", "The Zebra claim"]
     defers((lone, beside, machine, tmp_path), args, setup=terms(text))
+
+
+@pytest.mark.skipif(running_as_root(), reason="root reads a file whatever its mode")
+def test_an_unreadable_curation_log_goes_to_python(lone, beside, machine, tmp_path):
+    def unreadable_log(work: Path) -> None:
+        log = work / "home" / "store" / "memories" / ".curation-log"
+        log.write_text('{"t": "x"}\n', encoding="utf-8")
+        log.chmod(0)
+
+    args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
+    # Python reads the log before its `try` and ends in a traceback: nothing to compare
+    defers((lone, beside, machine, tmp_path), args, oracle=False, setup=unreadable_log)
+
+
+def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+    def read_only_store(work: Path) -> None:
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
+    defers((lone, beside, machine, tmp_path), args, setup=read_only_store)
 
 
 def test_a_curation_log_that_is_not_a_file_goes_to_python(lone, beside, machine, tmp_path):
