@@ -28,10 +28,13 @@ pub enum Outcome {
     },
 }
 
+/// # Errors
+/// Always: the [`Outcome::Defer`] that hands the call to Python.
 pub fn defer<T>(why: &str) -> Result<T, Outcome> {
     Err(Outcome::Defer(why.to_owned()))
 }
 
+#[must_use]
 pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     Outcome::Done {
         stdout,

@@ -10,10 +10,8 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
-use edit::new;
 use hooks::{hook, session_index};
 use mem_core::config::Env;
-use memory::edit as memory_edit;
 use memory::{confirm, mark, remember, triage};
 use read::{find, index, search, show};
 use std::ffi::OsString;
@@ -35,8 +33,8 @@ const COMMANDS: [Command; 12] = [
     remember::run,
     mark::run,
     triage::run,
-    memory_edit::run,
-    new::run,
+    memory::edit::run,
+    edit::new::run,
     show::run,
     find::run,
     index::run,

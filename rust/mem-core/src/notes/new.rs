@@ -26,7 +26,15 @@ const STORE_MARKER: &str = "mem-store.yaml";
 const SIMILAR_LIMIT: usize = 3;
 /// The options whose text the secret scan reads (`year` and the slug are not among them).
 const SECRET_FIELDS: [&str; 9] = [
-    "title", "author", "kind", "level", "url", "claim", "confidence", "origin", "question",
+    "title",
+    "author",
+    "kind",
+    "level",
+    "url",
+    "claim",
+    "confidence",
+    "origin",
+    "question",
 ];
 /// The options whose text the forbidden-terms scan reads, before the slug.
 const TERM_FIELDS: [&str; 5] = ["title", "claim", "url", "question", "author"];
@@ -61,12 +69,20 @@ fn similar_hint(root: &Path, query: &str, rel: &str) -> String {
         .into_iter()
         .filter(|hit| hit.note.rel != rel)
         .take(SIMILAR_LIMIT)
-        .map(|hit| format!("similar: {}\t{:.2}\t{}\n", hit.note.rel, hit.score, title(hit.note)))
+        .map(|hit| {
+            format!(
+                "similar: {}\t{:.2}\t{}\n",
+                hit.note.rel,
+                hit.score,
+                title(hit.note)
+            )
+        })
         .collect();
     if found.is_empty() {
         return String::new();
     }
-    let lead = "Similar notes exist: link them, or edit the existing note if it states the same claim.\n";
+    let lead =
+        "Similar notes exist: link them, or edit the existing note if it states the same claim.\n";
     format!("{lead}{}", found.concat())
 }
 
@@ -85,7 +101,10 @@ fn decide(call: &Request, root: &Path, args: &Args) -> Result<plan::Plan, Outcom
     let body = read_text(&template)
         .ok()
         .and_then(|text| split(&text).ok())
-        .map_or_else(|| defer("a template that cannot be read"), |(_, body, _)| Ok(body))?;
+        .map_or_else(
+            || defer("a template that cannot be read"),
+            |(_, body, _)| Ok(body),
+        )?;
     let planned = plan(call.kind, args, &known, &body, call.today).or_else(defer)?;
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
@@ -93,7 +112,8 @@ fn decide(call: &Request, root: &Path, args: &Args) -> Result<plan::Plan, Outcom
         Ok(meta) => meta.is_dir(),
         Err(_) => folder.parent().is_some_and(files::is_dir),
     };
-    let research_folder_taken = call.kind == "research" && std::fs::symlink_metadata(folder).is_ok();
+    let research_folder_taken =
+        call.kind == "research" && std::fs::symlink_metadata(folder).is_ok();
     if !folder_ok || research_folder_taken || std::fs::symlink_metadata(&target).is_ok() {
         return defer("a path Python refuses or cannot make");
     }
@@ -114,11 +134,18 @@ fn decide(call: &Request, root: &Path, args: &Args) -> Result<plan::Plan, Outcom
 /// Runs `mem new`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn new_note(call: &Request) -> Outcome {
-    let Some(root) = call.store.filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file()) else {
+    let Some(root) = call
+        .store
+        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
+    else {
         return Outcome::Defer("no writable store".to_owned());
     };
     let args = Args(call.fields);
-    let secret: Vec<&str> = SECRET_FIELDS.iter().filter_map(|n| args.find(n)).chain([""]).collect();
+    let secret: Vec<&str> = SECRET_FIELDS
+        .iter()
+        .filter_map(|n| args.find(n))
+        .chain([""])
+        .collect();
     let terms: Vec<&str> = TERM_FIELDS
         .iter()
         .filter_map(|n| args.find(n))

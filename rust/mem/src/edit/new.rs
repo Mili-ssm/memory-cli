@@ -138,7 +138,8 @@ mod tests {
 
     #[test]
     fn a_call_with_every_required_option_once_is_native() {
-        let parsed = parse(&words(&RESEARCH)).expect("native");
+        let call = words(&RESEARCH);
+        let parsed = parse(&call).expect("native");
         assert_eq!(parsed.kind, "research");
         assert_eq!(parsed.fields.len(), 4);
     }

@@ -11,9 +11,10 @@ use crate::yaml::{Layout, Value, dump};
 
 /// Imperatives that make a knowledge file name read as an instruction (`notes/fields.py` `_IMPERATIVES`).
 const IMPERATIVES: [&str; 33] = [
-    "add", "always", "apply", "ask", "avoid", "choose", "compare", "consider", "curate", "define", "do", "dont",
-    "ensure", "fix", "give", "include", "isolate", "keep", "make", "never", "prefer", "put", "remove", "replace",
-    "require", "show", "tell", "treat", "try", "use", "validate", "verify", "wrap",
+    "add", "always", "apply", "ask", "avoid", "choose", "compare", "consider", "curate", "define",
+    "do", "dont", "ensure", "fix", "give", "include", "isolate", "keep", "make", "never", "prefer",
+    "put", "remove", "replace", "require", "show", "tell", "treat", "try", "use", "validate",
+    "verify", "wrap",
 ];
 const MAX_KNOWLEDGE_NAME: usize = 80;
 
@@ -57,7 +58,10 @@ fn non_blank(value: &str) -> Result<&str, Refused> {
 
 /// `[a-z0-9]+`
 fn is_word(token: &str) -> bool {
-    !token.is_empty() && token.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 /// `NAME_PATTERNS["knowledge"]` without the extension: `[a-z][a-z0-9]*(-[a-z0-9]+)*`.
@@ -121,7 +125,11 @@ fn topics_and_domain<'a>(
     option: &'a str,
     known: &'a Topics,
 ) -> Result<(&'a str, Vec<&'a str>), Refused> {
-    let listed: Vec<&str> = option.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
+    let listed: Vec<&str> = option
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
     let first = *listed.first().ok_or("no topic")?;
     if listed.iter().any(|topic| !known.contains(topic)) {
         return Err("an unknown topic");
@@ -146,7 +154,12 @@ fn list(items: &[&str]) -> Value {
 }
 
 fn pairs(fields: Vec<(&str, Value)>) -> Value {
-    Value::Map(fields.into_iter().map(|(key, value)| (text(key), value)).collect())
+    Value::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| (text(key), value))
+            .collect(),
+    )
 }
 
 /// The year option: four ASCII digits that start with no zero, so Python's `int` and its name rule agree.
@@ -165,9 +178,17 @@ struct Target {
 }
 
 fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<Target, Refused> {
-    let (title, author, url) = (non_blank(args.get("title")?)?, args.get("author")?, args.get("url")?);
+    let (title, author, url) = (
+        non_blank(args.get("title")?)?,
+        args.get("author")?,
+        args.get("url")?,
+    );
     let (year, slug) = (year(args.get("year")?)?, args.get("slug")?);
-    let names: Vec<&str> = author.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+    let names: Vec<&str> = author
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
     let first = names.first().ok_or("no author")?;
     if !first.is_ascii() {
         return Err("an author that needs Unicode folding");
@@ -190,7 +211,10 @@ fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result
         ("topics", list(topics)),
         ("added", text(today)),
     ]);
-    Ok(Target { rel: format!("literature/{domain}/{name}.md"), meta })
+    Ok(Target {
+        rel: format!("literature/{domain}/{name}.md"),
+        meta,
+    })
 }
 
 fn knowledge(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<Target, Refused> {
@@ -206,11 +230,17 @@ fn knowledge(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<
         ("origin", text(args.get("origin")?)),
         ("updated", text(today)),
     ]);
-    Ok(Target { rel: format!("knowledge/{domain}/{slug}.md"), meta })
+    Ok(Target {
+        rel: format!("knowledge/{domain}/{slug}.md"),
+        meta,
+    })
 }
 
 fn research(args: &Args, today: &str, topics: &[&str]) -> Result<Target, Refused> {
-    let (title, question) = (non_blank(args.get("title")?)?, non_blank(args.get("question")?)?);
+    let (title, question) = (
+        non_blank(args.get("title")?)?,
+        non_blank(args.get("question")?)?,
+    );
     let month = today.get(..7).ok_or("a day that is not a date")?;
     let name = format!("{month}-{}", args.get("slug")?);
     if !is_research_name(&name) {
@@ -223,7 +253,10 @@ fn research(args: &Args, today: &str, topics: &[&str]) -> Result<Target, Refused
         ("started", text(month)),
         ("topics", list(topics)),
     ]);
-    Ok(Target { rel: format!("research/{name}/README.md"), meta })
+    Ok(Target {
+        rel: format!("research/{name}/README.md"),
+        meta,
+    })
 }
 
 /// The plan of a note of `kind` (`literature`, `knowledge` or `research`).
@@ -234,7 +267,11 @@ pub(super) fn plan(
     template_body: &str,
     today: &str,
 ) -> Result<Plan, Refused> {
-    if args.0.iter().any(|(_, value)| value.chars().any(char::is_control)) {
+    if args
+        .0
+        .iter()
+        .any(|(_, value)| value.chars().any(char::is_control))
+    {
         return Err("a control character in a text");
     }
     let (domain, topics) = topics_and_domain(args.get("topics")?, known)?;
@@ -245,7 +282,10 @@ pub(super) fn plan(
         _ => return Err("a note type this port does not know"),
     };
     let head = dump(&target.meta, Layout::LeafFlow).map_err(|_| "a value the emitter refuses")?;
-    Ok(Plan { rel: target.rel, text: frontmatter::join(&head, template_body, None) })
+    Ok(Plan {
+        rel: target.rel,
+        text: frontmatter::join(&head, template_body, None),
+    })
 }
 
 #[cfg(test)]

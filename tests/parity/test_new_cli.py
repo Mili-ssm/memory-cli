@@ -261,8 +261,8 @@ def existing_folder(work: Path) -> None:
 
 
 DEFERRED = {
-    "body-file": (knowledge() + ["--body-file", "body.txt"], {}, None),
-    "part-of": (knowledge() + ["--part-of", "s:a#b"], {}, None),
+    "body-file": ([*knowledge(), "--body-file", "body.txt"], {}, None),
+    "part-of": ([*knowledge(), "--part-of", "s:a#b"], {}, None),
     "secret": (knowledge(claim="password: hunter2hunter2"), {}, None),
     "hard-term": (knowledge(claim="The zebra limit"), {}, terms("zebra\n")),
     "soft-term-unapproved": (knowledge(claim="The zebra limit"), {}, terms("soft: zebra\n")),
@@ -286,7 +286,7 @@ DEFERRED = {
     "skipped-note": (knowledge(), {}, broken_note),
     "refused-index": (knowledge(), {}, bad_markers),
     "missing-option": (knowledge()[:-2], {}, None),
-    "repeated-option": (knowledge() + ["--level", "basic"], {}, None),
+    "repeated-option": ([*knowledge(), "--level", "basic"], {}, None),
     "dash-value": (knowledge(claim="- a dash start"), {}, None),
     "abbreviated": ([w.replace("--claim", "--clai") for w in knowledge()], {}, None),
     "equals-form": (["new", "research", "--slug=a"], {}, None),

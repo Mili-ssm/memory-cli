@@ -23,6 +23,9 @@ pub struct Screened {
 impl Screened {
     /// Makes the list with its header, as `ensure_terms_file` does before it reads it. `Err` when it cannot be
     /// made: nothing has been written then, and Python tells the owner why.
+    ///
+    /// # Errors
+    /// [`Outcome::Defer`] when the list cannot be made.
     pub fn make_list(&self) -> Result<(), Outcome> {
         let Some(path) = &self.list_to_make else {
             return Ok(());
@@ -46,6 +49,9 @@ impl Screened {
 
 /// The scans of a call: the secret scan of `secret_texts` for both scopes, the terms of the list over
 /// `term_texts` for a global one. A soft term passes when the owner approved the write.
+///
+/// # Errors
+/// [`Outcome::Defer`] for a text the scans refuse or cannot vouch for, or a list that cannot be read.
 pub fn screen(
     env: &Env,
     (secret_texts, term_texts): (&[&str], &[&str]),
