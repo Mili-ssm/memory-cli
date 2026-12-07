@@ -177,6 +177,15 @@ pub fn is_named(name: &str, wanted: &str) -> bool {
 
 const ESCAPE_BASE: u32 = 0x10_ff00;
 
+/// The lone surrogate U+DC80..=U+DCFF that Python holds where `c` is the stand-in of an invalid byte, else `None`.
+#[must_use]
+pub fn surrogate_of(c: char) -> Option<u32> {
+    let n = u32::from(c);
+    (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff)
+        .contains(&n)
+        .then(|| 0xdc00 + (n - ESCAPE_BASE))
+}
+
 #[cfg(unix)]
 /// The stand-in character of an invalid byte `byte` (0x80 to 0xFF).
 fn escaped(byte: u8) -> char {
@@ -216,14 +225,8 @@ pub fn name_text(name: &OsStr) -> Option<String> {
 
 /// The code points of a name as Python compares them: a stand-in sorts as its lone surrogate U+DC00+b.
 pub fn code_points(name: &str) -> impl Iterator<Item = u32> + '_ {
-    name.chars().map(|c| {
-        let n = u32::from(c);
-        if (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff).contains(&n) {
-            0xdc00 + (n - ESCAPE_BASE)
-        } else {
-            n
-        }
-    })
+    name.chars()
+        .map(|c| surrogate_of(c).unwrap_or_else(|| u32::from(c)))
 }
 
 /// `json` with every stand-in character written as the `\udcXX` escape of its surrogate.
@@ -231,9 +234,8 @@ pub fn code_points(name: &str) -> impl Iterator<Item = u32> + '_ {
 pub fn escape_json(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
-        let n = u32::from(c);
-        if (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff).contains(&n) {
-            let _ = write!(out, "\\u{:04x}", 0xdc00 + (n - ESCAPE_BASE));
+        if let Some(surrogate) = surrogate_of(c) {
+            let _ = write!(out, "\\u{surrogate:04x}");
         } else {
             out.push(c);
         }

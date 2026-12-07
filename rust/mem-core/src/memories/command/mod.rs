@@ -1,0 +1,103 @@
+//! What the native write commands (`confirm`, `remember`) share: the answer they give, the write lock they run
+//! under, the read-only-store check, the project registry refresh and the usage line. The rule of each is the
+//! same in Python for both commands; what differs (which paths are checked, which entry is logged) stays in the
+//! command.
+
+pub(super) mod lifetimes;
+
+use super::lifetimes::STORE_MARKER;
+use crate::config::Env;
+use crate::platform::write_lock::{self, LockError};
+use crate::session::register;
+use crate::usage::{self, Json, resolve};
+use std::path::Path;
+
+/// What a write command printed, or why Python must run it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing was written: Python answers.
+    Defer(String),
+    Done {
+        stdout: String,
+        stderr: String,
+        code: i32,
+    },
+}
+
+pub(super) fn defer<T>(why: &str) -> Result<T, Outcome> {
+    Err(Outcome::Defer(why.to_owned()))
+}
+
+pub(super) fn done(stdout: String, stderr: String, code: i32) -> Outcome {
+    Outcome::Done {
+        stdout,
+        stderr,
+        code,
+    }
+}
+
+/// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the
+/// answer is [`Outcome::Defer`].
+pub(super) fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) -> Outcome {
+    match write_lock::held_in_state(env, None, || decide().unwrap_or_else(|outcome| outcome)) {
+        Ok(outcome) => outcome,
+        Err(LockError::Busy(busy)) => done(
+            String::new(),
+            format!("mem: {busy}\n"),
+            write_lock::BUSY_EXIT,
+        ),
+        Err(LockError::Io(_) | LockError::NoStateFolder) => {
+            Outcome::Defer("the write lock cannot be taken".to_owned())
+        }
+    }
+}
+
+/// `date + days` as an ISO date; `None` past year 9999 (Python raises there).
+pub(super) fn plus_days(today: &str, days: i64) -> Option<String> {
+    let day: jiff::civil::Date = today.parse().ok()?;
+    let end = day
+        .checked_add(jiff::Span::new().try_days(days).ok()?)
+        .ok()?;
+    (end.year() <= 9999).then(|| end.to_string())
+}
+
+/// `inside(path, store)`: the path, symlinks resolved, is the store or lies in it.
+fn inside(path: &Path, store: &Path) -> bool {
+    resolve(path).starts_with(resolve(store))
+}
+
+/// The store is not writable (it has no marker file) and one of `paths` is in it.
+pub(super) fn in_read_only_store(store: Option<&Path>, paths: &[&Path]) -> bool {
+    store.is_some_and(|store| {
+        !store.join(STORE_MARKER).is_file() && paths.iter().any(|path| inside(path, store))
+    })
+}
+
+/// The registry change a command makes for the project `root`, planned before any write; `Defer` when the
+/// registry cannot be written back.
+pub(super) fn plan_registry(
+    env: &Env,
+    root: &Path,
+    today: &str,
+) -> Result<Option<register::Planned>, Outcome> {
+    register::plan(env, root, today)
+        .or_else(|_| defer("a registry of projects this port cannot write back"))
+}
+
+/// The registry write after the command: planned again, as a fresh read, and written when it changes anything.
+/// A failure never changes what the command prints.
+pub(super) fn refresh_registry(env: &Env, root: &Path, today: &str) {
+    if let Ok(Some(planned)) = register::plan(env, root, today)
+        && planned.changes()
+    {
+        let _ = register::write(&planned);
+    }
+}
+
+/// The usage line of a command that finished; `entry` is what the command adds to the stamp.
+pub(super) fn log_usage_line(store: Option<&Path>, entry: &[(&str, Json)], env: &Env, cwd: &Path) {
+    usage::log_usage(store, entry, env, &usage::utc_stamp(env), Some(cwd));
+}
+
+#[cfg(test)]
+mod tests;

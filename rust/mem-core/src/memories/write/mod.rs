@@ -14,7 +14,7 @@ mod journal;
 pub use journal::log_before;
 
 use super::load::{read, stem};
-use super::sightings::version;
+use super::sightings::version_list;
 use super::{Memory, Scope};
 use crate::files::{self, MAX_FILE_BYTES};
 use crate::frontmatter;
@@ -74,24 +74,6 @@ fn written(value: &Value) -> Value {
     match value {
         Value::Date(day) => Value::Str(day.clone()),
         other => other.clone(),
-    }
-}
-
-/// `version_list(current)` as (date, text): the versions in file order; a lesson written before versions existed
-/// reads as one version dated `released`, or `created`.
-fn version_list(current: &Memory) -> Vec<(String, String)> {
-    let found: Vec<(String, String)> = current
-        .versions
-        .iter()
-        .filter_map(|entry| version(entry).map(|(on, text)| (on, text.to_owned())))
-        .collect();
-    if !found.is_empty() {
-        return found;
-    }
-    let on = current.released.as_ref().or(current.created.as_ref());
-    match (&current.short, on) {
-        (Some(short), Some(on)) => vec![(on.clone(), short.clone())],
-        _ => Vec::new(),
     }
 }
 

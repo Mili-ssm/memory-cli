@@ -231,13 +231,13 @@ impl Tally {
 
 const FAILED_TO_LIST: usize = 2;
 
-/// `version_list`: the versions in file order (the loader sorted them); a lesson written before versions existed
-/// reads as one version dated `released`, or `created`.
-fn version_list(memory: &Memory) -> Vec<String> {
-    let found: Vec<String> = memory
+/// `version_list` as (date, text): the versions in file order (the loader sorted them); a lesson written before
+/// versions existed reads as one version dated `released`, or `created`, when its short form is not empty.
+pub(super) fn version_list(memory: &Memory) -> Vec<(String, String)> {
+    let found: Vec<(String, String)> = memory
         .versions
         .iter()
-        .filter_map(|v| version(v).map(|(on, _)| on))
+        .filter_map(|v| version(v).map(|(on, text)| (on, text.to_owned())))
         .collect();
     if !found.is_empty() {
         return found;
@@ -246,7 +246,7 @@ fn version_list(memory: &Memory) -> Vec<String> {
         &memory.short,
         memory.released.as_ref().or(memory.created.as_ref()),
     ) {
-        (Some(short), Some(on)) if !short.is_empty() => vec![on.clone()],
+        (Some(short), Some(on)) if !short.is_empty() => vec![(on.clone(), short.clone())],
         _ => Vec::new(),
     }
 }
@@ -255,7 +255,7 @@ fn version_list(memory: &Memory) -> Vec<String> {
 fn tallies(memory: &Memory) -> Vec<Tally> {
     let mut found: Vec<Tally> = version_list(memory)
         .into_iter()
-        .map(|since| Tally {
+        .map(|(since, _)| Tally {
             since,
             worked: 0,
             failed: 0,

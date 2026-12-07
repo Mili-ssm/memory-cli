@@ -190,7 +190,8 @@ fn show(root: &Path, env: &Env, paths: &[&String], sections: &[String], mode: &M
             }
         }
         let strings = |items: &[String]| Json::List(items.iter().cloned().map(Json::Str).collect());
-        if let Ok(cwd) = std::env::current_dir() {
+        {
+            let cwd = std::env::current_dir().ok();
             usage::log_usage(
                 Some(root),
                 &[
@@ -202,7 +203,7 @@ fn show(root: &Path, env: &Env, paths: &[&String], sections: &[String], mode: &M
                 ],
                 env,
                 &usage::utc_stamp(env),
-                &cwd,
+                cwd.as_deref(),
             );
         }
     }

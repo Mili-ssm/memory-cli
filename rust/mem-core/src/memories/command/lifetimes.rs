@@ -1,0 +1,93 @@
+//! The lifetimes in force for a write (`memories/lifetimes.py::load`, `commands/common.py::lifetimes_for`): the
+//! built-in table, overridden per key by the store, the user and the project settings.
+//!
+//! Python prints a line on stderr for every problem it finds; this port reads the same files and answers `None`
+//! as soon as one layer would have a problem, so that the command goes to Python before it has written anything.
+
+use crate::config::Env;
+use crate::memories::lifetimes::{FORGET_AFTER_DAYS, layers};
+use crate::memories::{KINDS, Scope};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// The days of each key; `None` is for ever.
+pub(in crate::memories) struct Lifetimes {
+    days: HashMap<&'static str, Option<i64>>,
+}
+
+impl Lifetimes {
+    fn builtin() -> Self {
+        let mut days: HashMap<&'static str, Option<i64>> =
+            KINDS.iter().map(|kind| (*kind, None)).collect();
+        days.insert("finding", Some(90));
+        days.insert("state", Some(30));
+        days.insert("unconfirmed", Some(30));
+        days.insert("lapsed", Some(60));
+        days.insert("forget_after", Some(FORGET_AFTER_DAYS));
+        Self { days }
+    }
+
+    /// `Lifetimes.of(kind)`.
+    pub(in crate::memories) fn of(&self, key: &str) -> Option<i64> {
+        self.days.get(key).copied().flatten()
+    }
+}
+
+/// The effective lifetimes of a memory of `scope`, or `None` when Python would print a problem about them.
+/// `folder` is the memory folder of the current project (read only for a project memory).
+pub(in crate::memories) fn load_for(
+    env: &Env,
+    store: Option<&Path>,
+    folder: Option<&Path>,
+    scope: Scope,
+) -> Option<Lifetimes> {
+    let mut lifetimes = Lifetimes::builtin();
+    for layer in layers(env, store, folder, scope).rev() {
+        if layer.problem {
+            return None;
+        }
+        for (key, days) in layer.entries {
+            lifetimes.days.insert(key, days);
+        }
+    }
+    let (forget, lapsed) = (lifetimes.of("forget_after"), lifetimes.of("lapsed"));
+    match (forget, lapsed) {
+        (Some(forget), Some(lapsed)) if forget < lapsed => None,
+        _ => Some(lifetimes),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_for;
+    use crate::config::Env;
+    use crate::memories::Scope;
+
+    #[test]
+    fn layers_override_the_table_and_a_forget_below_lapsed_is_a_problem() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let store = tempfile::tempdir().expect("tempdir");
+        let env = Env::from_pairs([("XDG_CONFIG_HOME", folder.path().to_str().expect("utf-8"))]);
+        let base = load_for(&env, None, None, Scope::Global).expect("built-in");
+        assert_eq!((base.of("finding"), base.of("lesson")), (Some(90), None));
+        std::fs::write(
+            store.path().join("mem-store.yaml"),
+            "lifetimes:\n  finding: 10\n",
+        )
+        .expect("written");
+        let set = load_for(&env, Some(store.path()), None, Scope::Global).expect("valid");
+        assert_eq!(set.of("finding"), Some(10));
+        std::fs::write(
+            store.path().join("mem-store.yaml"),
+            "lifetimes:\n  forget_after: 5\n",
+        )
+        .expect("written");
+        assert!(load_for(&env, Some(store.path()), None, Scope::Global).is_none());
+        std::fs::write(
+            store.path().join("mem-store.yaml"),
+            "lifetimes:\n  bogus: 1\n",
+        )
+        .expect("written");
+        assert!(load_for(&env, Some(store.path()), None, Scope::Global).is_none());
+    }
+}

@@ -33,8 +33,6 @@ const HEAD_CHARS: usize = 16384;
 /// Bytes read at a time while a note's first [`HEAD_CHARS`] characters are not yet decoded: one more character than
 /// the head, so that a note of plain text is decoded once.
 const CHUNK_BYTES: u64 = HEAD_CHARS as u64 + 1;
-/// The first stand-in character of an undecodable file name byte.
-const STAND_IN_FIRST: u32 = 0x10_ff80;
 
 const HEAD: &str = "memory: the mem command searches notes and memories (skill: memory).";
 const RULES: [&str; 2] = [
@@ -432,7 +430,10 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
     } else {
         [lines, extra].concat().join("\n")
     };
-    if text.chars().any(|c| u32::from(c) >= STAND_IN_FIRST) {
+    if text
+        .chars()
+        .any(|c| crate::files::surrogate_of(c).is_some())
+    {
         return Err(unsupported("a name Python cannot print"));
     }
     Ok(text)
