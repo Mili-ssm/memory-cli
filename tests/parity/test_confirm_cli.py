@@ -338,13 +338,19 @@ def test_a_global_memory_is_confirmed_as_python_does(handle, where, lone, machin
     assert code == 0
 
 
-@pytest.mark.parametrize("command", ["confirm", "observe"])
-@pytest.mark.parametrize("handle", ["g-lesson", "g-finding", "g-quarantined"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        [command, handle]
+        for command in ("confirm", "observe")
+        for handle in ("g-lesson", "g-finding", "g-quarantined")
+    ],
+)
 @pytest.mark.parametrize("where", ["project", "elsewhere"])
 def test_a_handle_found_only_in_global_is_confirmed_without_the_flag(
-    command, handle, where, lone, machine, tmp_path
+    words, where, lone, machine, tmp_path
 ):
-    [(code, _, _)] = compare(lone, machine, tmp_path, [Call([command, handle], where=where)])
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(words, where=where)])
     assert code == 0
 
 

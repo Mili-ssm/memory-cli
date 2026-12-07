@@ -647,7 +647,9 @@ def test_a_global_memory_is_restored(where, lone, machine, tmp_path):
 
 @pytest.mark.parametrize("command", ["refute", "forget", "restore"])
 @pytest.mark.parametrize("where", ["project", "elsewhere"])
-def test_a_handle_found_only_in_global_acts_without_the_flag(command, where, lone, machine, tmp_path):
+def test_a_handle_found_only_in_global_acts_without_the_flag(
+    command, where, lone, machine, tmp_path
+):
     def setup(work: Path) -> None:
         path = work / "home" / "store" / "memories" / ".curation-log"
         path.write_text(
@@ -692,7 +694,9 @@ def nested_project(holds: str | None) -> Callable[[Path], None]:
 
 
 @pytest.mark.parametrize("command", ["refute", "forget"])
-def test_a_global_handle_a_parent_also_holds_goes_to_python(command, lone, beside, machine, tmp_path):
+def test_a_global_handle_a_parent_also_holds_goes_to_python(
+    command, lone, beside, machine, tmp_path
+):
     defers(
         (lone, beside, machine, tmp_path),
         [command, "g-lesson"],
@@ -706,7 +710,12 @@ def test_a_global_handle_no_parent_holds_acts_from_a_nested_project(
     command, lone, machine, tmp_path
 ):
     code, _, _ = run_one(
-        lone, machine, tmp_path, [command, "g-lesson"], setup=nested_project(None), where="proj/inner"
+        lone,
+        machine,
+        tmp_path,
+        [command, "g-lesson"],
+        setup=nested_project(None),
+        where="proj/inner",
     )
     assert code == 0
 
