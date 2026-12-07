@@ -510,6 +510,7 @@ REFERENCED = {
     "after-a-space": part(f"Caches evict. [LRU]({LRU})", CITED),
     "no-closing-punctuation": part(f"Caches evict [LRU]({LRU})", CITED),
     "inside-the-sentence": part(f"The [LRU]({LRU}) policy evicts.", CITED),
+    "only-a-non-note-link": part("A [b](c.md).", "Sources: experience 2026-12-01"),
     "two-in-a-run": part(f"Caches evict.[LRU]({LRU}), [Paper]({PAPER})", BOTH),
     "two-sentences": part(f"One.[LRU]({LRU}) Two.[Paper]({PAPER})", BOTH),
     "on-two-lines": part(f"One.[LRU]({LRU})\nTwo [Paper]({PAPER}) again.", BOTH),
