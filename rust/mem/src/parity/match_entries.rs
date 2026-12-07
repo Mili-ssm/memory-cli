@@ -8,7 +8,7 @@
 //! ```
 
 use mem_core::files::escape_json;
-use mem_core::memories::{self, Budget, Memory, Options, PairSearch, Scope};
+use mem_core::memories::{self, Budget, Memory, Options, PairSearch, Scope, Since};
 use mem_core::notes;
 use mem_core::py::dates::iso_date;
 use serde_json::{Value, json};
@@ -150,7 +150,7 @@ pub(super) fn run_due_counts(args: &[OsString]) -> i32 {
         &loaded,
         &args.today,
         Options {
-            since: args.since.as_deref(),
+            since: args.since.as_deref().map(Since::of_files),
             budget: budget.as_mut(),
             fill: None,
         },

@@ -13,7 +13,7 @@ use super::super::Memory;
 use super::super::Unsupported;
 use super::super::matching::Budget;
 use super::fill::{Attempts, Fill, project_key};
-use super::{LABELS, Options, decisions};
+use super::{LABELS, Options, Since, decisions};
 use crate::config::{Env, data_dir};
 use crate::files::resolve;
 use crate::py::dates::iso_date;
@@ -147,7 +147,10 @@ fn add(
         folder.memories,
         scan.today,
         Options {
-            since: scan.passes.and_then(|passes| passes.get(&key)),
+            since: scan
+                .passes
+                .and_then(|passes| passes.get(&key))
+                .map(Since::of_files),
             budget: Some(budget),
             fill: Some(Fill {
                 attempts: scan.attempts,

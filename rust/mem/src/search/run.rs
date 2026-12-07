@@ -14,6 +14,7 @@ use mem_core::notes::{
 use mem_core::usage::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Memories shown per scope unless `--scope memories --limit N` raises it.
 pub(super) const MEMORY_CAP: usize = 3;
@@ -518,6 +519,7 @@ fn load_lists(options: &Options, root: &Path, env: &Env) -> Option<Loaded> {
         store: Some(root),
         children: options.children,
         exclude: &HashSet::new(),
+        started: Instant::now(),
     };
     let loaded = load(&request).ok()?;
     (loaded.skipped.is_empty() && loaded.dropped.is_empty()).then_some(loaded)

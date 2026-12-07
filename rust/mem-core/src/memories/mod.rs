@@ -23,7 +23,7 @@ mod write;
 pub use command::Outcome;
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curation::{
-    Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan,
+    Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
 };
 pub use load::{load_memories, load_memories_within, to_json};

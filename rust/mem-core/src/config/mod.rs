@@ -4,8 +4,10 @@
 //! under the config folder (stripped), then the default store, which counts only when it holds `mem-store.yaml`.
 //! With neither `HOME` nor `XDG_DATA_HOME` there is no default store.
 //!
-//! Pure: every function takes the environment as an [`Env`]. Each rule that depends on the platform has a `_for`
-//! form that takes `windows`, so tests prove both rules on any host.
+//! Every rule takes the environment as an [`Env`] (only [`Env::from_process`] reads the process's), and each rule
+//! that depends on the platform has a `_for` form that takes `windows`, so tests prove both rules on any host. Not
+//! pure: the store-file rule reads `agent-memory/store`, and the folder rules ask the account home when `Env` lacks
+//! one. `config` sits below `platform` in the module order, so it spells the platform as `cfg!(windows)`.
 //!
 //! Also holds the test clock pins: [`now`] (`MEM_TEST_NOW` under `MEM_TEST_CLOCK=1`) and [`is_day`], the check
 //! that `MEM_TODAY` is a real `YYYY-MM-DD` day.

@@ -74,8 +74,9 @@ fn first_chars(text: &str, count: usize) -> &str {
     }
 }
 
-/// `frontmatter.split(head)` has `superseded_by:` at the start of a line, for the first characters of a note read as
-/// Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
+/// `_is_superseded_file`: whether the frontmatter of the note at `path` has a `superseded_by:` line. Only the first
+/// [`HEAD_CHARS`] characters count, read as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r`
+/// read as `\n`; a file that cannot be opened is not superseded.
 fn is_superseded(path: &Path) -> bool {
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;

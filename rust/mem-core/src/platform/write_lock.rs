@@ -9,6 +9,7 @@
 //! does, and re-entrancy is per thread, where Python's is per process (a locked command that calls another one must not
 //! wait for itself; Python has one thread of commands).
 
+use super::WINDOWS;
 use super::{files, locks};
 use crate::config::{self, Env};
 use std::cell::Cell;
@@ -137,7 +138,7 @@ pub fn held_in_state<T>(
     wait: Option<Duration>,
     block: impl FnOnce() -> T,
 ) -> Result<T, LockError> {
-    held_in_state_for(cfg!(windows), env, wait, block)
+    held_in_state_for(WINDOWS, env, wait, block)
 }
 
 fn held_in_state_for<T>(

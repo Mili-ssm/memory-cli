@@ -151,8 +151,7 @@ fn append(
 }
 
 /// The current time as `%Y-%m-%dT%H:%M:%SZ` in UTC.
-#[must_use]
-pub fn utc_now() -> String {
+fn utc_now() -> String {
     jiff::Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%SZ")
         .to_string()

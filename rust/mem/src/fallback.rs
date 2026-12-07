@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const EXIT_FAILURE: i32 = 1;
-const LAUNCHER: &str = if cfg!(windows) {
+const LAUNCHER: &str = if mem_core::platform::WINDOWS {
     "mem-py.exe"
 } else {
     "mem-py"

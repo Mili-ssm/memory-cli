@@ -16,6 +16,7 @@
 )]
 
 use super::{WINDOWS, processes, safe_io};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -112,23 +113,27 @@ pub fn find_in_for(
 /// argument, so only a launch that goes through `refuse_unsafe_script` (claude, codex) asks for one.
 #[must_use]
 pub fn resolve(name: &str, path: Option<&str>, allow_script: bool) -> Option<String> {
-    resolve_for(WINDOWS, name, path, allow_script)
+    resolve_for(WINDOWS, name, &path_or_process(path), allow_script)
 }
 
+/// `path`, or the process's `PATH` when `None`: the one place `resolve` and `program` read the environment.
+fn path_or_process(path: Option<&str>) -> Cow<'_, str> {
+    path.map_or_else(
+        || {
+            Cow::Owned(
+                std::env::var_os("PATH")
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        },
+        Cow::Borrowed,
+    )
+}
+
+/// [`resolve`] over the `PATH` value `entries`, with the platform's rules chosen by `windows`.
 #[must_use]
-pub fn resolve_for(
-    windows: bool,
-    name: &str,
-    path: Option<&str>,
-    allow_script: bool,
-) -> Option<String> {
-    let variable;
-    let entries = if let Some(entries) = path {
-        entries
-    } else {
-        variable = std::env::var_os("PATH").unwrap_or_default();
-        &variable.to_string_lossy()
-    };
+pub fn resolve_for(windows: bool, name: &str, entries: &str, allow_script: bool) -> Option<String> {
     split_path(windows, entries).find_map(|entry| {
         let found = find_in_for(windows, Path::new(&entry), name, allow_script)?;
         Some(found.to_string_lossy().into_owned())
@@ -139,7 +144,7 @@ pub fn resolve_for(
 /// a faked Windows flag keeps `:` on Unix, as Python's does), without the quotes Windows entries may carry;
 /// empty entries are dropped.
 fn split_path(windows: bool, entries: &str) -> impl Iterator<Item = String> + '_ {
-    let separator = if cfg!(windows) { ';' } else { ':' };
+    let separator = if WINDOWS { ';' } else { ':' };
     entries.split(separator).filter_map(move |raw| {
         let entry = if windows { raw.trim_matches('"') } else { raw };
         (!entry.is_empty()).then(|| entry.to_owned())
@@ -151,7 +156,7 @@ fn split_path(windows: bool, entries: &str) -> impl Iterator<Item = String> + '_
 /// # Errors
 /// `NotFound`.
 pub fn program(name: &str, path: Option<&str>, allow_script: bool) -> io::Result<String> {
-    program_for(WINDOWS, name, path, allow_script)
+    program_for(WINDOWS, name, &path_or_process(path), allow_script)
 }
 
 /// # Errors
@@ -159,10 +164,10 @@ pub fn program(name: &str, path: Option<&str>, allow_script: bool) -> io::Result
 pub fn program_for(
     windows: bool,
     name: &str,
-    path: Option<&str>,
+    entries: &str,
     allow_script: bool,
 ) -> io::Result<String> {
-    resolve_for(windows, name, path, allow_script).ok_or_else(|| {
+    resolve_for(windows, name, entries, allow_script).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             format!("program not found on an absolute PATH entry: {name}"),
@@ -174,15 +179,18 @@ pub fn program_for(
 /// for.
 #[must_use]
 pub fn system_program(name: &str) -> PathBuf {
-    let root = ["SYSTEMROOT", "WINDIR"]
-        .iter()
-        .find_map(|variable| {
-            std::env::var(variable)
-                .ok()
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or_else(|| r"C:\Windows".to_owned());
-    Path::new(&root)
+    let root = ["SYSTEMROOT", "WINDIR"].iter().find_map(|variable| {
+        std::env::var(variable)
+            .ok()
+            .filter(|value| !value.is_empty())
+    });
+    system_program_in(root.as_deref(), name)
+}
+
+/// [`system_program`] under the system folder `root` (`SYSTEMROOT`, else `WINDIR`; `C:\Windows` when neither is set).
+#[must_use]
+pub fn system_program_in(root: Option<&str>, name: &str) -> PathBuf {
+    Path::new(root.unwrap_or(r"C:\Windows"))
         .join("System32")
         .join(format!("{name}.exe"))
 }
@@ -320,7 +328,7 @@ pub fn find_claude_with(
         return parent;
     }
     let path = env.get("PATH").map_or("", String::as_str);
-    resolve_for(windows, "claude", Some(path), true).unwrap_or_default()
+    resolve_for(windows, "claude", path, true).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -328,7 +336,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const SEP: &str = if cfg!(windows) { ";" } else { ":" };
+    const SEP: &str = if WINDOWS { ";" } else { ":" };
 
     fn plant(folder: &Path, file_name: &str) -> PathBuf {
         fs::create_dir_all(folder).unwrap();
@@ -448,14 +456,11 @@ mod tests {
             let scripts = is_script_for(true, Path::new(planted));
             let mixed = format!("{SEP}.{SEP}{}", real.display());
             in_folder(&project, || {
-                assert_eq!(
-                    resolve_for(windows, name, Some(&text(&real)), scripts),
-                    None
-                );
-                assert_eq!(resolve_for(windows, name, Some(&mixed), scripts), None);
+                assert_eq!(resolve_for(windows, name, &text(&real), scripts), None);
+                assert_eq!(resolve_for(windows, name, &mixed, scripts), None);
                 let found = plant(&real, planted);
                 assert_eq!(
-                    resolve_for(windows, name, Some(&mixed), scripts),
+                    resolve_for(windows, name, &mixed, scripts),
                     Some(text(&found))
                 );
             });
@@ -467,9 +472,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tool = plant(&dir.path().join("bin"), "tool");
         in_folder(dir.path(), || {
-            assert_eq!(resolve_for(false, "tool", Some("bin"), false), None);
+            assert_eq!(resolve_for(false, "tool", "bin", false), None);
             assert_eq!(
-                resolve_for(false, "tool", Some(&text(&dir.path().join("bin"))), false),
+                resolve_for(false, "tool", &text(&dir.path().join("bin")), false),
                 Some(text(&tool))
             );
         });
@@ -486,11 +491,8 @@ mod tests {
             dir.path().join("a").display(),
             dir.path().join("b").display()
         );
-        assert_eq!(
-            resolve_for(false, "tool", Some(&path), false),
-            Some(text(&first))
-        );
-        assert_eq!(resolve_for(false, "tool", Some(""), false), None);
+        assert_eq!(resolve_for(false, "tool", &path, false), Some(text(&first)));
+        assert_eq!(resolve_for(false, "tool", "", false), None);
     }
 
     #[test]
@@ -507,14 +509,11 @@ mod tests {
         let script = plant(dir.path(), "codex.cmd");
         let entry = text(dir.path());
         assert_eq!(
-            resolve_for(true, "codex", Some(&entry), true),
+            resolve_for(true, "codex", &entry, true),
             Some(text(&script))
         );
         let exe = plant(dir.path(), "codex.exe");
-        assert_eq!(
-            resolve_for(true, "codex", Some(&entry), true),
-            Some(text(&exe))
-        );
+        assert_eq!(resolve_for(true, "codex", &entry, true), Some(text(&exe)));
     }
 
     #[test]
@@ -526,13 +525,15 @@ mod tests {
 
     #[test]
     fn test_system_program_is_under_system32_whatever_the_path() {
-        // the root comes from the environment, which is process-wide: assert the shape for any root
-        let found = system_program("taskkill");
-        assert!(
-            found.ends_with(Path::new("System32").join("taskkill.exe")),
-            "{}",
-            found.display()
-        );
+        for root in [Some("D:/Win"), None] {
+            let found = system_program_in(root, "taskkill");
+            assert_eq!(
+                found,
+                Path::new(root.unwrap_or(r"C:\Windows"))
+                    .join("System32")
+                    .join("taskkill.exe")
+            );
+        }
     }
 
     #[test]
@@ -541,22 +542,16 @@ mod tests {
         plant(dir.path(), "git.cmd");
         plant(dir.path(), "claude.cmd");
         let entry = text(dir.path());
-        assert_eq!(resolve_for(true, "git", Some(&entry), false), None);
-        assert!(program_for(true, "git", Some(&entry), false).is_err());
+        assert_eq!(resolve_for(true, "git", &entry, false), None);
+        assert!(program_for(true, "git", &entry, false).is_err());
         let claude = text(&dir.path().join("claude.cmd"));
         assert_eq!(
-            resolve_for(true, "claude", Some(&entry), true),
+            resolve_for(true, "claude", &entry, true),
             Some(claude.clone())
         );
-        assert_eq!(
-            program_for(true, "claude", Some(&entry), true).unwrap(),
-            claude
-        );
+        assert_eq!(program_for(true, "claude", &entry, true).unwrap(), claude);
         let exe = plant(dir.path(), "git.exe");
-        assert_eq!(
-            program_for(true, "git", Some(&entry), false).unwrap(),
-            text(&exe)
-        );
+        assert_eq!(program_for(true, "git", &entry, false).unwrap(), text(&exe));
     }
 
     #[test]
