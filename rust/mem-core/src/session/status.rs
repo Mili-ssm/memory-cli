@@ -7,8 +7,8 @@
 
 use super::Unsupported;
 use crate::files::is_file;
+use crate::files::resolve;
 use crate::py::is_space;
-use crate::usage::resolve;
 use serde_json::{Map, Value};
 use sha1::{Digest as _, Sha1};
 use std::collections::HashMap;

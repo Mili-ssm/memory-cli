@@ -11,9 +11,9 @@
 //! written either, so there is nothing to defer.
 
 use crate::config::{Env, data_dir};
+use crate::files::resolve;
 use crate::memories::search::Unsupported;
 use crate::pyjson;
-use crate::usage::resolve;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::fmt::{self, Write as _};

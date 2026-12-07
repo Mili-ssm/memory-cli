@@ -7,9 +7,9 @@
 use super::Unsupported;
 use super::status::{parse, read_text, unsupported};
 use crate::config::{Env, config_dir};
+use crate::files::resolve;
 use crate::notes::due_counts;
 use crate::py::{is_space, splitlines, strip};
-use crate::usage::resolve;
 use serde_json::Value;
 use std::path::Path;
 use std::time::UNIX_EPOCH;

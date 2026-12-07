@@ -243,8 +243,54 @@ pub fn escape_json(json: &str) -> String {
     out
 }
 
+/// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
+/// `Path.resolve()` gives `C:\x` and `\\server\share`: drop the prefix so paths compare equal as text. Unchanged on Unix.
+fn without_verbatim(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// `Path.resolve()` of a path that may not exist: made absolute, the deepest existing ancestor resolved, the rest
+/// appended with its `.` and `..` folded away (as `os.path.realpath` does for a tail that is not there).
+pub(crate) fn resolve(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let parts: Vec<Component> = absolute.components().collect();
+    for existing in (1..=parts.len()).rev() {
+        let prefix: PathBuf = parts[..existing].iter().collect();
+        let Ok(done) = prefix.canonicalize() else {
+            continue;
+        };
+        let mut done = without_verbatim(done);
+        let mut rest: Vec<&OsStr> = Vec::new();
+        for part in &parts[existing..] {
+            match part {
+                Component::Normal(name) => rest.push(name),
+                // `..` cancels the last name kept, else climbs out of the resolved part
+                Component::ParentDir if rest.pop().is_none() => {
+                    done.pop();
+                }
+                _ => {}
+            }
+        }
+        return rest.into_iter().fold(done, |acc, part| acc.join(part));
+    }
+    absolute
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{resolve, without_verbatim};
+    use std::path::{Path, PathBuf};
+
     #[cfg(unix)]
     #[test]
     fn invalid_bytes_read_as_surrogate_escapes() {
@@ -278,5 +324,25 @@ mod tests {
         assert!(made.status.success(), "mklink /J failed");
         assert!(linked, "a junction must read as a link");
         assert!(!plain, "a plain folder is not a link");
+    }
+
+    #[test]
+    fn verbatim_paths_lose_their_prefix_like_python_resolve() {
+        for (raw, want) in [
+            (r"\\?\C:\Users\x", r"C:\Users\x"),
+            (r"\\?\UNC\server\share\x", r"\\server\share\x"),
+            (r"\\?\Volume{1}\x", r"\\?\Volume{1}\x"),
+            ("/home/x", "/home/x"),
+        ] {
+            assert_eq!(without_verbatim(raw.into()), PathBuf::from(want));
+        }
+    }
+
+    #[test]
+    fn resolve_makes_a_missing_path_absolute_and_folds_its_dots() {
+        let here = resolve(Path::new("."));
+        assert_eq!(resolve(Path::new("zz-missing")), here.join("zz-missing"));
+        assert_eq!(resolve(Path::new("zz-missing/../b")), here.join("b"));
+        assert_eq!(resolve(&here.join("a/./b/..")), here.join("a"));
     }
 }
