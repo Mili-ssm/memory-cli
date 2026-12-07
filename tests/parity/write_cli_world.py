@@ -68,7 +68,10 @@ class Call:
     stdin: str | None = None
 
 
-WHERE = {"project": "proj", "elsewhere": "elsewhere"}  # any other `where` is a folder under the home
+WHERE = {
+    "project": "proj",
+    "elsewhere": "elsewhere",
+}  # any other `where` is a folder under the home
 
 Run = tuple[int, str, str]
 
