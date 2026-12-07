@@ -17,6 +17,7 @@ pub mod rules;
 pub mod scan;
 pub mod search;
 mod sightings;
+mod unsupported;
 mod write;
 
 pub use command::Outcome;
@@ -41,4 +42,5 @@ pub use remember::{
 };
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
+pub use unsupported::Unsupported;
 pub use write::{Changes, UpdateError, log_before, update, writable};

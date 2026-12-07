@@ -1,7 +1,7 @@
 //! The digest file of the loaded lessons and its fingerprints (`digest/lessons.py`: `read`, `topics_of`;
 //! `memories/fingerprints.py`).
 
-use super::super::Memory;
+use super::super::{Memory, Unsupported};
 use super::choose::{INDEX, OVER, choose};
 use crate::files::{code_points, escape_json};
 use crate::py::json;
@@ -16,10 +16,6 @@ const FILE: &str = "rules-digest.json";
 const HEADING_LIMIT: usize = 80;
 const SHORT_LIMIT: usize = 120;
 const MIN_LESSONS: usize = 2;
-
-/// An input Rust cannot read the way Python does; the caller defers to Python.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsupported(pub &'static str);
 
 /// A handle or claim holds a stand-in for an undecodable file name byte: Python cannot encode it to hash it, so its
 /// digest path fails and the block prints without the digest.
@@ -189,7 +185,7 @@ pub fn read_digest(data: Option<&Path>) -> Result<Digest, Unsupported> {
         Ok(Some(raw)) => raw,
         Ok(None) => return Ok(Digest::default()),
         Err(json::OnlyPython) => {
-            return Err(Unsupported("a digest file only Python's json reads"));
+            return Err(Unsupported::new("a digest file only Python's json reads"));
         }
     };
     let Some(topics) = raw.get("topics").and_then(Value::as_object) else {

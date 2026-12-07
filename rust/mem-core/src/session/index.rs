@@ -56,10 +56,6 @@ pub struct Index<'a> {
     pub limit: i64,
 }
 
-fn unsupported(reason: &str) -> Unsupported {
-    Unsupported(reason.to_owned())
-}
-
 /// `bytes` as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
 fn decode(bytes: &[u8]) -> Cow<'_, str> {
     let text = String::from_utf8_lossy(bytes);
@@ -316,9 +312,9 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
 
 /// The "Curation due" count of both folders (`_index_due_counts`), one pair budget for both.
 fn due_of(env: &Env, day: &str, project: &Loaded, global: &Loaded) -> Result<Due, Unsupported> {
-    let passes = Passes::read(env).map_err(|why| unsupported(why.0))?;
-    let marks = Marks::read(env).map_err(|why| unsupported(why.0))?;
-    let attempts = Attempts::read(data_dir(env).as_deref()).map_err(|why| unsupported(why.0))?;
+    let passes = Passes::read(env)?;
+    let marks = Marks::read(env)?;
+    let attempts = Attempts::read(data_dir(env).as_deref())?;
     let scan = Scan {
         today: day,
         passes: Some(&passes),
@@ -331,7 +327,6 @@ fn due_of(env: &Env, day: &str, project: &Loaded, global: &Loaded) -> Result<Due
         &scan,
         &mut Budget::new(PAIR_WORK),
     )
-    .map_err(|why| unsupported(why.0))
 }
 
 /// `_index_triage_line`.
@@ -377,7 +372,9 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
     let codex = env.get_exact("MEM_HOST") == Some("codex");
     // Python then appends how to run `mem` by its absolute path (`shell_mem`: the interpreter and plugin root)
     if codex && executables::resolve("mem", None, true).is_none() {
-        return Err(unsupported("the Codex host has no `mem` launcher on PATH"));
+        return Err(Unsupported::new(
+            "the Codex host has no `mem` launcher on PATH",
+        ));
     }
     let day = today(env);
     let found = places(request, &day)?;
@@ -413,8 +410,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
         lines: extra,
         worse,
         ..
-    } = rules::start(&project.memories, &global.memories, &day, env)
-        .map_err(|why| unsupported(why.0))?;
+    } = rules::start(&project.memories, &global.memories, &day, env)?;
     counts.extend(worse);
 
     let lines = Lines {
@@ -435,7 +431,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<String,
         .chars()
         .any(|c| crate::files::surrogate_of(c).is_some())
     {
-        return Err(unsupported("a name Python cannot print"));
+        return Err(Unsupported::new("a name Python cannot print"));
     }
     Ok(text)
 }

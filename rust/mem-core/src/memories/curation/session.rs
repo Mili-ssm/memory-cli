@@ -10,8 +10,8 @@
 //! every failure), and the loader and the pair search are total over what the loader returns.
 
 use super::super::Memory;
+use super::super::Unsupported;
 use super::super::matching::Budget;
-use super::super::rules::Unsupported;
 use super::fill::{Attempts, Fill, project_key};
 use super::{LABELS, Options, decisions};
 use crate::config::{Env, data_dir};
@@ -29,8 +29,9 @@ fn read_state(data: Option<&Path>, name: &str) -> Result<Option<Value>, Unsuppor
     let Some(text) = data.and_then(|dir| json::read_text(&dir.join(name))) else {
         return Ok(None);
     };
-    json::parse(&text)
-        .map_err(|json::OnlyPython| Unsupported("a curation state file only Python's json reads"))
+    json::parse(&text).map_err(|json::OnlyPython| {
+        Unsupported::new("a curation state file only Python's json reads")
+    })
 }
 
 /// The date of the last curation pass per resolved memory folder (`read_passes`); anything unreadable reads as none.
@@ -123,7 +124,7 @@ fn key_of(folder: &Path) -> Result<String, Unsupported> {
     resolve(folder)
         .to_str()
         .map(str::to_owned)
-        .ok_or(Unsupported("a folder path that is not UTF-8"))
+        .ok_or(Unsupported::new("a folder path that is not UTF-8"))
 }
 
 /// `_index_count_due`: adds the items of one folder; `root` is the project's, `None` for the global folder.
@@ -137,7 +138,8 @@ fn add(
     let key = key_of(folder.path)?;
     let project = match root {
         Some(root) => Some(
-            project_key(&resolve(root)).ok_or(Unsupported("a project path that is not UTF-8"))?,
+            project_key(&resolve(root))
+                .ok_or(Unsupported::new("a project path that is not UTF-8"))?,
         ),
         None => None,
     };

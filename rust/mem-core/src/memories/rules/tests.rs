@@ -1,7 +1,8 @@
 use super::choose::without_hedge;
 use super::digest::{fingerprint, read_digest};
-use super::{Unsupported, start};
+use super::start;
 use crate::config::Env;
+use crate::memories::Unsupported;
 
 #[test]
 fn a_trailing_hedge_clause_is_cut_with_its_separator() {
@@ -48,7 +49,7 @@ fn a_digest_json_reads_entry_by_entry_and_defers_what_only_python_reads() {
     write(r#"{"topics": {}, "x": NaN}"#);
     assert_eq!(
         read_digest(Some(dir.path())),
-        Err(Unsupported("a digest file only Python's json reads"))
+        Err(Unsupported::new("a digest file only Python's json reads"))
     );
     assert!(read_digest(None).expect("read").is_empty());
 }

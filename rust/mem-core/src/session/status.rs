@@ -25,10 +25,6 @@ const SETTLE_WORDS: [(&str, &str); 2] = [("merge", "merged"), ("supersede", "sup
 /// Past this many seconds the local day may fall in year 10000, where Python raises.
 const LATEST_SECONDS: f64 = 253_402_214_400.0;
 
-pub(super) fn unsupported(reason: &str) -> Unsupported {
-    Unsupported(reason.to_owned())
-}
-
 /// `json.loads` of a text: `None` when Python would also fail. Python reads `NaN`, `Infinity` and numbers past
 /// the float range, which serde does not.
 pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
@@ -39,7 +35,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Value>, Unsupported> {
                 || text.contains("Infinity")
                 || error.to_string().starts_with("number out of range")
             {
-                Err(unsupported(
+                Err(Unsupported::new(
                     "a JSON number Python reads and this port does not",
                 ))
             } else {
@@ -86,7 +82,7 @@ pub(super) fn int_of(value: Option<&Value>) -> Result<Option<i64>, Unsupported> 
     match value {
         Some(Value::Bool(b)) => Ok(Some(i64::from(*b))),
         Some(Value::Number(n)) if n.is_i64() => Ok(n.as_i64()),
-        Some(Value::Number(n)) if n.is_u64() => Err(unsupported("an integer past 64 bits")),
+        Some(Value::Number(n)) if n.is_u64() => Err(Unsupported::new("an integer past 64 bits")),
         _ => Ok(None),
     }
 }
@@ -98,7 +94,7 @@ fn text_of(value: &Value) -> Result<String, Unsupported> {
         Value::Null => Ok("None".to_owned()),
         Value::Bool(b) => Ok(if *b { "True" } else { "False" }.to_owned()),
         Value::Number(n) if n.is_i64() || n.is_u64() => Ok(n.to_string()),
-        _ => Err(unsupported(
+        _ => Err(Unsupported::new(
             "a value whose Python text this port does not reproduce",
         )),
     }
@@ -158,7 +154,7 @@ fn failure(status: &Map<String, Value>, now: f64) -> Option<Failure> {
 /// The local day of a timestamp, as `datetime.fromtimestamp(seconds).date().isoformat()`; `None` where Python raises.
 fn local_day(seconds: f64) -> Result<Option<String>, Unsupported> {
     if !(0.0..=LATEST_SECONDS).contains(&seconds) {
-        return Err(unsupported(
+        return Err(Unsupported::new(
             "a timestamp whose local day depends on the platform",
         ));
     }
@@ -184,7 +180,7 @@ fn day_of(at: &Value, now: f64) -> Result<Option<String>, Unsupported> {
     match at {
         Value::Number(n) => n.as_f64().map_or(Ok(None), local_day),
         Value::Bool(_) => local_day(1.0),
-        Value::String(_) => Err(unsupported("a text where a timestamp is read")),
+        Value::String(_) => Err(Unsupported::new("a text where a timestamp is read")),
         _ => Ok(None),
     }
 }
@@ -212,7 +208,7 @@ fn store_dir(data: &Path, job: &str, store: &Path) -> Result<PathBuf, Unsupporte
     let resolved = resolve(store);
     let text = resolved
         .to_str()
-        .ok_or_else(|| unsupported("a store path that is not UTF-8"))?;
+        .ok_or_else(|| Unsupported::new("a store path that is not UTF-8"))?;
     // `hashlib.sha1(...).hexdigest()[:12]`: the first six bytes in lowercase hex.
     let name = Sha1::digest(text.as_bytes())
         .iter()

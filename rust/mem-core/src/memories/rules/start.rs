@@ -3,9 +3,10 @@
 
 use super::super::Memory;
 use super::choose::choose;
-use super::digest::{Unsupported, read_digest, topics_of};
+use super::digest::{read_digest, topics_of};
 use super::layout::{Speaking, block, index_lines, more_line, not_fitted_count};
 use crate::config::{Env, data_dir};
+use crate::memories::Unsupported;
 
 /// The numbers `session_index` reports for the block.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

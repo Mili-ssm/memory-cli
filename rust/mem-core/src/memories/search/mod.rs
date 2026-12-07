@@ -18,7 +18,7 @@ mod tracked;
 
 use crate::config::Env;
 use crate::files::resolve;
-use crate::memories::{Memory, Scope, load_memories, load_memories_within, standing};
+use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_within, standing};
 pub(crate) use folders::{Folders, parent_labels};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -41,10 +41,6 @@ fn parent_budget(env: &Env) -> Duration {
         .and_then(|v| v.parse().ok())
         .map_or(PARENT_BUDGET, Duration::from_millis)
 }
-
-/// A case the port leaves to Python, with the reason.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsupported(pub String);
 
 /// What a search is asked from.
 pub struct Request<'a> {

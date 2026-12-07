@@ -13,7 +13,7 @@
 
 use mem_core::config::{Env, data_dir, today};
 use mem_core::files::escape_json;
-use mem_core::memories::rules::Unsupported;
+use mem_core::memories::Unsupported;
 use mem_core::memories::search::marks_at_start;
 use mem_core::memories::{
     Attempts, Budget, Folder, Marks, Memory, PAIR_WORK, Passes, Scan, Scope, due_counts, due_line,

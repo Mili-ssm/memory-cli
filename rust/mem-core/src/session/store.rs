@@ -5,7 +5,7 @@
 //! [`Unsupported`] and the command goes to Python.
 
 use super::Unsupported;
-use super::status::{parse, read_text, unsupported};
+use super::status::{parse, read_text};
 use crate::config::{Env, config_dir};
 use crate::files::resolve;
 use crate::notes::due_counts;
@@ -126,10 +126,10 @@ fn due_total(store: &Path, today: &str, data: Option<&Path>) -> Result<i128, Uns
     let key = resolve(store);
     let key = key
         .to_str()
-        .ok_or_else(|| unsupported("a store path that is not UTF-8"))?;
+        .ok_or_else(|| Unsupported::new("a store path that is not UTF-8"))?;
     match cached(&data.join(DUE_CACHE_NAME), key, today)? {
         Some((retests, rereads)) => Ok(i128::from(retests) + i128::from(rereads)),
-        None => Err(unsupported(
+        None => Err(Unsupported::new(
             "the due-count cache is missing or stale: Python writes it",
         )),
     }

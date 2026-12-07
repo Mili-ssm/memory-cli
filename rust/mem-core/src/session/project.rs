@@ -58,7 +58,7 @@ fn leftovers(local: &Path) -> Result<usize, Unsupported> {
                 stack.push(path);
             } else if is_link(&path) {
                 if is_dir(&path) {
-                    return Err(Unsupported("a symlinked folder in .memory/".to_owned()));
+                    return Err(Unsupported::new("a symlinked folder in .memory/"));
                 }
             } else if kind.is_file()
                 && !entry

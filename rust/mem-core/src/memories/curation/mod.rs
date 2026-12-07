@@ -10,8 +10,8 @@ mod session;
 pub use fill::{Attempts, Fill};
 pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_line};
 
+use super::Unsupported;
 use super::matching::{self, Budget};
-use super::rules::Unsupported;
 use super::{Memory, sightings};
 use crate::py::dates::epoch_days;
 use jiff::Timestamp;
@@ -128,7 +128,8 @@ fn date_or<'a>(date: Option<&'a String>, default: &'a str) -> &'a str {
 /// [`Unsupported`] for a write time outside the years 1 to 9999: Python's `date.fromtimestamp` raises there (or
 /// fails with an `OSError` it catches, at the far end), and the folder's count is dropped.
 fn written_day(memory: &Memory) -> Result<Option<i64>, Unsupported> {
-    const OUT_OF_RANGE: Unsupported = Unsupported("a file write time outside the years 1 to 9999");
+    const OUT_OF_RANGE: Unsupported =
+        Unsupported::fixed("a file write time outside the years 1 to 9999");
     let Some(path) = memory.path.as_ref() else {
         return Ok(None);
     };
@@ -275,7 +276,9 @@ pub fn decisions<'a>(
     options: Options<'_>,
 ) -> Result<Decisions<'a>, Unsupported> {
     if !arithmetic_holds(today) {
-        return Err(Unsupported("a day Python's date arithmetic overflows on"));
+        return Err(Unsupported::new(
+            "a day Python's date arithmetic overflows on",
+        ));
     }
     let Options {
         since,

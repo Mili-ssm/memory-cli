@@ -14,8 +14,8 @@ pub use index::{Index, session_index};
 
 use crate::config::{Env, data_dir};
 use crate::files::is_dir;
+pub use crate::memories::Unsupported;
 use crate::memories::search::Folders;
-pub use crate::memories::search::Unsupported;
 use std::path::Path;
 
 /// What a session start is asked from.
