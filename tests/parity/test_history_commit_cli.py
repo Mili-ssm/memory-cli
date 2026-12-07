@@ -1,0 +1,480 @@
+"""Differential test of the native `mem history commit` against the Python launcher (Task 12e2 of the Rust port plan).
+
+One machine (a project, a store that is a git repository, a data folder) is built once; each case resets a copy,
+runs the command through `mem-py`, resets again and runs the Rust binary. Compared: exit code, stdout, stderr, every
+file and folder of the machine, and the repository (the commits with their trees, the index, the working tree status
+and the files `mem` keeps under `.git`). The native cases run a binary with no `mem-py` beside it, so a deferral
+fails them; the deferral cases show that the binary changes neither the machine nor the repository and hands the call
+over. Not native: `--hook`, `history push` and the other `history` words, a store listed for push, a merge recovery
+marker, a store without `mem-store.yaml`, one `mem check` cannot judge, no git.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    LAUNCHER,
+    Call,
+    Machine,
+    execute,
+    init_project,
+    pinned_env,
+    remove_tree,
+    reset,
+    snapshot,
+)
+from support.paths import FIXTURE, PACKAGE
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = [pytest.mark.slow, pytest.mark.skipif(shutil.which("git") is None, reason="needs git")]
+
+LIT = "literature/computing/2017-vaswani-attention.md"
+KNOW = "knowledge/computing/attention-replaces-recurrence.md"
+MINUTE = re.compile(
+    r"\d{4}-\d\d-\d\d \d\d:\d\d"
+)  # the default message names the real minute, which no pin sets
+ID = re.compile(r"^[0-9a-f]{7,}\n")  # the id of a commit carries the second it was made in
+IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@t"]
+COMMIT = ["history", "commit"]
+
+
+def git(store: Path, *args: str, env: dict[str, str] | None = None, check: bool = True) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(store), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=check,
+        env=env,
+    )
+    return done.stdout if check else f"{done.returncode}:{done.stdout}"
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    store = machine.store
+    shutil.copytree(FIXTURE, store)
+    shutil.copytree(PACKAGE / "templates", store / "templates")
+    (store / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8")
+    (store / ".gitignore").write_text(".curation-log\n.*.tmp\n", encoding="utf-8")
+    git(store, "init", "-q", "-b", "main")
+    git(store, "add", "-A")
+    git(store, *IDENTITY, "commit", "-q", "-m", "first")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("history-commit-cli"))
+
+
+def repository(machine: Machine, work: Path) -> dict[str, object]:
+    """What a run left in the repository: commits and trees, the index, the status, `mem`'s files under `.git`."""
+    store = work / "home" / "store"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"HOME": str(work / "home"), "XDG_CONFIG_HOME": str(work / "home" / "config")}
+    log = git(store, "log", "--format=%s|%T", env=env, check=False)
+    folder = store / ".git"
+    marks = sorted(
+        p.name
+        for p in (folder.iterdir() if folder.is_dir() else [])
+        if p.name.startswith("mem-") or p.name == "index.lock"
+    )
+    return {
+        "log": MINUTE.sub("<minute>", log),
+        "index": git(store, "ls-files", "-s", env=env, check=False),
+        "status": git(store, "status", "--porcelain", "-uall", env=env, check=False),
+        "marks": {
+            name: (store / ".git" / name).read_text(encoding="utf-8")
+            for name in marks
+            if name != "mem-commit.lock"
+        },
+        "lock_exists": (folder / "mem-commit.lock").exists(),
+    }
+
+
+HOOK_LOG = "home/data/hooks/log.jsonl"  # in the snapshotted work folder, like the usage log (which is compared whole)
+HOOK_MS = re.compile(
+    rb'"(ms|t)": ("[^"]*"|\d+)'
+)  # the hook log stamps each call with the real clock; the usage log is pinned by `MEM_TEST_NOW`
+
+
+def masked(files: dict[str, object]) -> dict[str, object]:
+    log = files.get(HOOK_LOG)
+    if isinstance(log, bytes):
+        files = {**files, HOOK_LOG: HOOK_MS.sub(rb'"\1": 0', log)}
+    return files
+
+
+def outcome(command, machine, tmp_path, calls, setup):
+    work = reset(machine, tmp_path / "m")
+    if setup is not None:
+        setup(work)
+    before = (masked(snapshot(work)), repository(machine, work))
+    results = [
+        (code, ID.sub("<id>\n", out), err)
+        for code, out, err in execute(command, machine, work, calls)
+    ]
+    return results, masked(snapshot(work)), repository(machine, work), before
+
+
+def compare(lone, machine, tmp_path, calls, setup=None):
+    py = outcome([str(LAUNCHER)], machine, tmp_path, calls, setup)
+    rs = outcome(lone, machine, tmp_path, calls, setup)
+    assert rs[0] == py[0]
+    assert rs[1] == py[1]
+    assert rs[2] == py[2]
+    return py[0]
+
+
+def write(path: Path, text: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_text(text, encoding="utf-8")
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+def edit(rel: str, old: str, new: str) -> Callable[[Path], None]:
+    def apply(work: Path) -> None:
+        path = store_of(work) / rel
+        text = path.read_text(encoding="utf-8")
+        assert old in text, (rel, old)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    return apply
+
+
+def chain(*steps: Callable[[Path], None]) -> Callable[[Path], None]:
+    def apply(work: Path) -> None:
+        for step in steps:
+            step(work)
+
+    return apply
+
+
+def touch_note(work: Path) -> None:
+    edit(KNOW, "## Claim\n", "## Claim\n\nAlso true.\n")(work)
+
+
+def break_note(work: Path) -> None:
+    write(store_of(work) / "knowledge/computing/broken.md", "no frontmatter here\n")
+
+
+def run_one(lone, machine, tmp_path, args, setup=None, **options):
+    [result] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return result
+
+
+# --- what is committed ---------------------------------------------------------------------------------------------
+
+
+def test_nothing_changed_is_nothing_to_commit(lone, machine, tmp_path):
+    assert run_one(lone, machine, tmp_path, COMMIT) == (0, "nothing to commit\n", "")
+
+
+def test_a_changed_note_is_committed_with_the_message_given(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*COMMIT, "-m", 'it\'s "ü" ok'], touch_note)
+    assert (code, err) == (0, "")
+    assert out == "<id>\n"
+
+
+def test_the_default_message_counts_the_files(lone, machine, tmp_path):
+    setup = chain(touch_note, lambda w: write(store_of(w) / "knowledge/computing/.keep", ""))
+    code, _, _ = run_one(lone, machine, tmp_path, COMMIT, setup)
+    assert code == 0
+
+
+def test_an_empty_message_is_the_default_one(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, [*COMMIT, "-m", ""], touch_note)
+    assert code == 0
+
+
+def test_a_store_given_with_root_and_a_relative_path(lone, machine, tmp_path):
+    code, _, _ = run_one(
+        lone, machine, tmp_path, ["--root", "../store", *COMMIT, "-m", "x"], touch_note
+    )
+    assert code == 0
+
+
+def test_a_deleted_note_is_committed(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], lambda w: (store_of(w) / LIT).unlink())
+
+
+def test_a_note_that_fails_the_check_is_held_back_and_the_rest_committed(lone, machine, tmp_path):
+    setup = chain(touch_note, break_note)
+    code, _, err = run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], setup)
+    assert (code, err) == (0, "held back: knowledge/computing/broken.md\n")
+
+
+def test_only_held_notes_leave_nothing_to_commit(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], break_note)
+    assert (code, out) == (0, "nothing to commit\n")
+    assert "held back: " in err
+
+
+def test_a_held_list_of_an_older_run_is_replaced(lone, machine, tmp_path):
+    def older(work: Path) -> None:
+        write(store_of(work) / ".git" / "mem-held-back", "old.md\nolder.md\n")
+
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], chain(older, break_note))
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], chain(older, touch_note))
+
+
+def test_a_renamed_note_that_fails_the_check_is_held_with_its_old_path(lone, machine, tmp_path):
+    def rename(work: Path) -> None:
+        store = store_of(work)
+        (store / KNOW).rename(store / "knowledge/computing/use-attention-for-text.md")
+
+    code, _, err = run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], rename)
+    assert code == 0
+    assert "held back: knowledge/computing/use-attention-for-text.md" in err
+
+
+def test_a_file_over_the_size_limit_is_never_staged(lone, machine, tmp_path):
+    def big(work: Path) -> None:
+        with (store_of(work) / "big.bin").open("wb") as handle:
+            handle.truncate(5 * 1024 * 1024 + 1)
+
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], chain(touch_note, big))
+
+
+def test_ignored_files_and_a_unicode_name_go_through_git_as_python_does(lone, machine, tmp_path):
+    def files(work: Path) -> None:
+        store = store_of(work)
+        write(store / ".curation-log", "{}\n")
+        write(store / ".hidden.tmp", "x")
+        write(store / "knowledge/computing/notes-ü.txt", "x")
+
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], files)
+
+
+def test_a_configured_identity_is_kept(lone, machine, tmp_path):
+    def configured(work: Path) -> None:
+        git(store_of(work), "config", "user.name", "Someone")
+        git(store_of(work), "config", "user.email", "someone@example.org")
+        touch_note(work)
+
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], configured)
+
+
+def test_a_signing_configuration_cannot_hang_the_commit(lone, machine, tmp_path):
+    def signing(work: Path) -> None:
+        git(store_of(work), "config", "commit.gpgsign", "true")
+        git(store_of(work), "config", "gpg.program", "/nonexistent")
+        touch_note(work)
+
+    run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], signing)
+
+
+# --- failures and what is left behind -------------------------------------------------------------------------------
+
+
+def test_a_stopped_merge_is_reported_and_logged(lone, machine, tmp_path):
+    def stopped(work: Path) -> None:
+        write(store_of(work) / ".git" / "MERGE_HEAD", "0" * 40 + "\n")
+
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, chain(stopped, touch_note))
+    assert (code, out) == (1, "nothing to commit\n")
+    assert (
+        err
+        == "mem: history: a merge or rebase is in progress: finish or abort it, then run mem history commit\n"
+    )
+
+
+def test_a_stopped_merge_drops_the_record_of_an_older_failure(lone, machine, tmp_path):
+    def stopped(work: Path) -> None:
+        write(store_of(work) / ".git" / "MERGE_HEAD", "0" * 40 + "\n")
+        write(store_of(work) / ".git" / "mem-commit-failed", "old failure")
+
+    run_one(lone, machine, tmp_path, COMMIT, stopped)
+
+
+def test_a_fresh_index_lock_is_a_git_failure(lone, machine, tmp_path):
+    def locked(work: Path) -> None:
+        write(store_of(work) / ".git" / "index.lock", "")
+        touch_note(work)
+
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, locked)
+    assert (code, out) == (1, "nothing to commit\n")
+    assert err.startswith("mem: history: git add failed: ")
+
+
+def test_a_stale_index_lock_is_dropped(lone, machine, tmp_path):
+    def stale(work: Path) -> None:
+        lock = store_of(work) / ".git" / "index.lock"
+        write(lock, "")
+        old = time.time() - 700
+        os.utime(lock, (old, old))
+        touch_note(work)
+
+    code, _, err = run_one(lone, machine, tmp_path, COMMIT, stale)
+    assert (code, err) == (0, "")
+
+
+def test_a_good_commit_drops_the_record_of_an_older_failure(lone, machine, tmp_path):
+    def failed(work: Path) -> None:
+        write(store_of(work) / ".git" / "mem-commit-failed", "old failure")
+        touch_note(work)
+
+    run_one(lone, machine, tmp_path, COMMIT, failed)
+
+
+def test_a_broken_repository_is_a_git_failure(lone, machine, tmp_path):
+    def broken(work: Path) -> None:
+        write(store_of(work) / ".git" / "HEAD", "garbage\n")
+
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, broken)
+    assert (code, out) == (1, "nothing to commit\n")
+    assert err.startswith("mem: history: git ")
+
+
+def test_a_failed_commit_is_a_git_failure_with_its_last_line(lone, machine, tmp_path):
+    def rejecting(work: Path) -> None:
+        write(
+            store_of(work) / ".git" / "refs" / "heads" / "main.lock", ""
+        )  # the branch is being updated
+
+    code, _, err = run_one(lone, machine, tmp_path, COMMIT, chain(rejecting, touch_note))
+    assert code == 1
+    assert err.startswith(
+        "mem: history: git "
+    )  # `-c`: the retry with the fallback identity named it
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for git is a shell script")
+def test_a_git_that_hangs_is_killed_after_ten_seconds_and_named_as_python_names_it(
+    lone, machine, tmp_path
+):
+    def hanging(work: Path) -> None:
+        shim = work / "home" / "shim" / "git"
+        write(shim, "#!/bin/sh\nexec sleep 60\n")
+        shim.chmod(0o755)
+        touch_note(work)
+
+    path = f"{machine.root}/home/shim:{os.environ['PATH']}"
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, hanging, env={"PATH": path})
+    assert (code, out) == (1, "nothing to commit\n")
+    assert err.startswith("mem: history: git ls-files: Command '['")
+    assert err.endswith("' timed out after 10 seconds\n")
+
+
+# --- what Python answers --------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, *, setup=None, oracle=True, **options):
+    """Python answers: the binary leaves the machine and the repository as they were and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    calls = [Call(args, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = (snapshot(work), repository(machine, work))
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert (masked(snapshot(work)), repository(machine, work)) == before, (
+        "the binary changed things before it deferred"
+    )
+    assert "mem-py" in err
+    assert code != 0
+
+
+def list_for_push(work: Path) -> None:
+    write(work / "home" / "config" / "agent-memory" / "push", f"{store_of(work)}\n")
+
+
+def other_for_push(work: Path) -> None:
+    write(work / "home" / "config" / "agent-memory" / "push", "/somewhere/else\n")
+
+
+def merge_marker(work: Path) -> None:
+    write(store_of(work) / ".git" / "mem-merging", "garbage\n")
+
+
+def no_marker(work: Path) -> None:
+    (store_of(work) / "mem-store.yaml").unlink()
+
+
+def gitfile(work: Path) -> None:
+    store = store_of(work)
+    elsewhere = (
+        work / "home" / "gitdirs" / ".git"
+    )  # a folder named `.git` stays out of the snapshot
+    elsewhere.parent.mkdir()
+    shutil.move(store / ".git", elsewhere)
+    write(store / ".git", f"gitdir: {elsewhere}\n")
+
+
+def no_repository(work: Path) -> None:
+    remove_tree(store_of(work) / ".git")
+
+
+def odd_name(work: Path) -> None:
+    write(store_of(work).joinpath(os.fsdecode(b"knowledge/odd-\xff.txt")), "x")
+
+
+def lock_link(work: Path) -> None:
+    (store_of(work) / ".git" / "mem-commit.lock").symlink_to(work / "home" / "elsewhere")
+
+
+def unjudged(work: Path) -> None:
+    (store_of(work) / "syntheses").mkdir()
+    write(store_of(work) / "syntheses" / "x.md", "---\nbroken: [\n---\n")
+
+
+DEFERRED = {
+    "hook": ([*COMMIT, "--hook"], {}, touch_note),
+    "hook-point": ([*COMMIT, "--hook", "--point", "start"], {}, touch_note),
+    "detached": ([*COMMIT, "--hook", "--detached"], {}, touch_note),
+    "listing-flag": (["history", "-n", "2", "commit"], {}, touch_note),
+    "log": (["history"], {}, None),
+    "message-glued": ([*COMMIT, "-mtext"], {}, touch_note),
+    "message-long": ([*COMMIT, "--message", "x"], {}, touch_note),
+    "message-dash": ([*COMMIT, "-m", "-x"], {}, touch_note),
+    "message-missing": ([*COMMIT, "-m"], {}, touch_note),
+    "unknown-flag": ([*COMMIT, "--bogus"], {}, touch_note),
+    "help": ([*COMMIT, "--help"], {}, None),
+    "push-listed": (COMMIT, {}, chain(list_for_push, touch_note)),
+    "push-file-of-others": (COMMIT, {}, chain(other_for_push, touch_note)),
+    "merge-marker": (COMMIT, {}, chain(merge_marker, touch_note)),
+    "no-store-marker": (COMMIT, {}, chain(no_marker, touch_note)),
+    "gitfile": (COMMIT, {}, chain(gitfile, touch_note)),
+    "not-a-repository": (COMMIT, {}, no_repository),
+    "lock-is-a-link": (COMMIT, {}, chain(lock_link, touch_note)),
+    "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
+    "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
+    "sandbox": (COMMIT, {"MEM_SANDBOX": "1"}, touch_note),
+    "protocol": (COMMIT, {"MEM_REQUIRE_PROTOCOL": "1"}, touch_note),
+    "bad-clock-pin": (COMMIT, {"MEM_TODAY": "not-a-day"}, touch_note),
+    "store-that-does-not-exist": (["--root", "NOWHERE", *COMMIT], {}, None),
+}
+if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
+    DEFERRED["name-that-is-not-text"] = (COMMIT, {}, odd_name)
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_effect(
+    case, lone, beside, machine, tmp_path
+):
+    args, env, setup = DEFERRED[case]
+    # Python itself fails there, in words of its own: a traceback for a name that is not text, git missing
+    oracle = case not in {"no-git-on-path", "name-that-is-not-text"}
+    defers((lone, beside, machine, tmp_path), args, setup=setup, oracle=oracle, env=env)
