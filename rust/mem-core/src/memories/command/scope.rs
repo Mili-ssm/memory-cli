@@ -2,8 +2,8 @@
 //! `_memory_pick`, `_moved_refused`): the project's and the global scope loaded, the memory of the chosen scope,
 //! the refusal of the dead source of a move and the registry change that follows a project write.
 //!
-//! What Python words differently (a handle in no chosen scope, so parents and children must be read; a location it
-//! resolves with side effects) is the [`Outcome::Defer`] of the call.
+//! What Python words differently (a handle in no scope, so parents and children must be read; a global one a
+//! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
 use super::{Outcome, defer, plan_registry, refuse};
 use crate::config::Env;
@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 /// The two scopes of a call.
 pub(in crate::memories) struct Scopes<'a> {
     pub(in crate::memories) folders: Folders<'a>,
+    cwd: PathBuf,
     /// The project root, when the working folder is in one.
     pub(in crate::memories) root: Option<PathBuf>,
     pub(in crate::memories) project: Vec<Memory>,
@@ -48,6 +49,7 @@ pub(in crate::memories) fn load<'a>(
     };
     Ok(Scopes {
         folders,
+        cwd: cwd.to_path_buf(),
         root,
         project,
         global,
@@ -55,25 +57,58 @@ pub(in crate::memories) fn load<'a>(
 }
 
 impl Scopes<'_> {
-    /// The memory the handle (with or without `m:`) names in the chosen scope; `Defer` for everything Python
-    /// words differently (a handle in no chosen scope: the parents and children are asked; a global one without
-    /// `--global`: the parents are asked).
+    /// The memory the handle (with or without `m:`) names: the chosen scope's, or, without `--global`, the global
+    /// one when the project holds none (`_memory_pick` with the order project, global). `Defer` for everything
+    /// Python words differently: a handle in neither scope (the parents and children are asked), and a global
+    /// one that a parent project holds too (`_parent_refused` names the parent).
     pub(in crate::memories) fn chosen(
         &self,
         handle: &str,
         is_global: bool,
     ) -> Result<&Memory, Outcome> {
         let name = handle.strip_prefix("m:").unwrap_or(handle);
-        let scope = if is_global {
-            &self.global
-        } else {
-            &self.project
-        };
-        match scope.iter().rev().find(|m| m.handle == name) {
-            Some(memory) => Ok(memory),
-            None => defer("the handle is not in the chosen scope"),
+        if let Some(memory) = held(
+            if is_global {
+                &self.global
+            } else {
+                &self.project
+            },
+            name,
+        ) {
+            return Ok(memory);
         }
+        let Some(memory) = held(&self.global, name).filter(|_| !is_global) else {
+            return defer("the handle is not in the chosen scope");
+        };
+        if self.parent_holds(name)? {
+            return defer("a parent project holds the handle: Python names it");
+        }
+        Ok(memory)
     }
+
+    /// `visible.parent_holders`: whether a parent project's memories hold the handle.
+    fn parent_holds(&self, name: &str) -> Result<bool, Outcome> {
+        let Ok(parents) = self.folders.parents(&self.cwd) else {
+            return defer("parents Python resolves with side effects");
+        };
+        for parent in parents {
+            let Ok(folder) = self.folders.memory_folder(&parent) else {
+                return defer("a linked parent folder");
+            };
+            if load_memories(&folder, Scope::Project)
+                .iter()
+                .any(|m| m.handle == name)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The memory of a scope with the handle: the last one, as the loaded dict keeps it.
+fn held<'a>(scope: &'a [Memory], name: &str) -> Option<&'a Memory> {
+    scope.iter().rev().find(|m| m.handle == name)
 }
 
 /// The refusal for a record that is the dead source of a `mem move`: `moved to` the project that holds it now.

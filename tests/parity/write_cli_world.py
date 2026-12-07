@@ -68,6 +68,8 @@ class Call:
     stdin: str | None = None
 
 
+WHERE = {"project": "proj", "elsewhere": "elsewhere"}  # any other `where` is a folder under the home
+
 Run = tuple[int, str, str]
 
 
@@ -130,7 +132,7 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
             text=True,
             encoding="utf-8",
             env=environment(machine, work, call.env),
-            cwd=work / "home" / ("proj" if call.where == "project" else "elsewhere"),
+            cwd=work / "home" / WHERE.get(call.where, call.where),
             check=False,
             timeout=120,
         )
@@ -184,7 +186,7 @@ def restore_markers(work: Path) -> list[str]:
     return [
         line
         for path in sorted(work.rglob(".curation-log"))
-        for line in path.read_text("utf-8").splitlines()
+        for line in path.read_text("utf-8", errors="replace").splitlines()
         if '"action": "restore"' in line
     ]
 

@@ -381,7 +381,6 @@ DEFERRED = {
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
     "unknown-handle": (["refute", "no-such-memory"], {}),
     "empty-handle": (["forget", ""], {}),
-    "global-only-without-flag": (["refute", "g-lesson"], {}),
     "global-missing": (["forget", "--global", "no-such-memory"], {}),
     "project-only-with-flag": (["forget", "--global", "decision"], {}),
     "broken-record": (["refute", "broken"], {}),
@@ -429,7 +428,7 @@ def test_a_soft_term_passes_with_the_approval_of_the_owner(lone, machine, tmp_pa
 
 
 def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["refute", "live-lesson"], where="elsewhere")
+    defers((lone, beside, machine, tmp_path), ["refute", "decision"], where="elsewhere")
 
 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
@@ -642,6 +641,72 @@ def test_a_global_memory_is_restored(where, lone, machine, tmp_path):
 
     code, _, _ = run_one(
         lone, machine, tmp_path, ["restore", "--global", "g-lesson"], setup=setup, where=where
+    )
+    assert code == 0
+
+
+@pytest.mark.parametrize("command", ["refute", "forget", "restore"])
+@pytest.mark.parametrize("where", ["project", "elsewhere"])
+def test_a_handle_found_only_in_global_acts_without_the_flag(command, where, lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        path = work / "home" / "store" / "memories" / ".curation-log"
+        path.write_text(
+            log_line("g-lesson", "forget", RECORDS["live-lesson"]) + "\n", encoding="utf-8"
+        )
+
+    code, out, _ = run_one(lone, machine, tmp_path, [command, "g-lesson"], setup=setup, where=where)
+    assert code == 0 and out.startswith("m:g-lesson\t")
+
+
+@pytest.mark.parametrize("command", ["refute", "forget", "restore"])
+def test_a_handle_found_in_both_scopes_acts_on_the_project_one_without_the_flag(
+    command, lone, machine, tmp_path
+):
+    def setup(work: Path) -> None:
+        path = work / "home" / "proj" / ".memory" / ".curation-log"
+        path.write_text(
+            log_line("both-scopes", "forget", RECORDS["live-lesson"]) + "\n", encoding="utf-8"
+        )
+
+    code, _, _ = run_one(lone, machine, tmp_path, [command, "both-scopes"], setup=setup)
+    assert code == 0
+
+
+@pytest.mark.parametrize("command", ["refute", "forget", "restore"])
+def test_a_handle_found_in_neither_scope_goes_to_python(command, lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), [command, "no-such-memory"])
+
+
+def nested_project(holds: str | None) -> Callable[[Path], None]:
+    """A project inside the machine's own, whose parent (the machine's project) may hold `holds` too."""
+
+    def setup(work: Path) -> None:
+        inner = work / "home" / "proj" / "inner"
+        (inner / ".memory").mkdir(parents=True)
+        subprocess.run(["git", "-C", str(inner), "init", "-q", "-b", "main"], check=True)
+        if holds is not None:
+            parent = work / "home" / "proj" / ".memory"
+            (parent / f"{holds}.md").write_bytes(RECORDS["live-lesson"].encode("utf-8"))
+
+    return setup
+
+
+@pytest.mark.parametrize("command", ["refute", "forget"])
+def test_a_global_handle_a_parent_also_holds_goes_to_python(command, lone, beside, machine, tmp_path):
+    defers(
+        (lone, beside, machine, tmp_path),
+        [command, "g-lesson"],
+        setup=nested_project("g-lesson"),
+        where="proj/inner",
+    )
+
+
+@pytest.mark.parametrize("command", ["refute", "forget"])
+def test_a_global_handle_no_parent_holds_acts_from_a_nested_project(
+    command, lone, machine, tmp_path
+):
+    code, _, _ = run_one(
+        lone, machine, tmp_path, [command, "g-lesson"], setup=nested_project(None), where="proj/inner"
     )
     assert code == 0
 
