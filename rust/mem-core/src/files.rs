@@ -284,6 +284,19 @@ mod tests {
     use super::{resolve, without_verbatim};
     use std::path::{Path, PathBuf};
 
+    /// A rename refused by Win32 reads as Python's `os.replace`: `[WinError 5]`, `FormatMessage`'s final dot trimmed;
+    /// any other error keeps the C runtime's `[Errno N]`.
+    #[cfg(windows)]
+    #[test]
+    fn a_win32_error_is_worded_as_python_does() {
+        use super::{Win32Error, io_error};
+        let denied = || std::io::Error::from_raw_os_error(5);
+        let path = Path::new("x");
+        let renamed = io_error(path, &Win32Error::wrap(denied()));
+        assert_eq!(renamed.message, "[WinError 5] Access is denied: 'x'");
+        assert!(io_error(path, &denied()).message.starts_with("[Errno 5] "));
+    }
+
     #[cfg(unix)]
     #[test]
     fn invalid_bytes_read_as_surrogate_escapes() {
