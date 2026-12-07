@@ -20,7 +20,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The command word of the entry.
-pub(crate) const COMMAND: &str = "__session-rules";
+pub(super) const COMMAND: &str = "__session-rules";
 
 const USAGE: &str = "usage: mem __session-rules [--project ROOT] [--global DIR]";
 
@@ -38,7 +38,7 @@ fn parse(args: &[OsString]) -> Option<(Option<PathBuf>, Option<PathBuf>)> {
 }
 
 /// Runs `__session-rules` with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some((project, global)) = parse(args) else {
         eprintln!("{USAGE}");
         return 2;

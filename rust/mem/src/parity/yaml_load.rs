@@ -1,4 +1,4 @@
-//! `mem __yaml-load --profile safe|hub`: a hidden, test-only entry for the differential tests (`tests/parity`).
+//! `mem __yaml-load --profile safe|hub`: a hidden, test-only entry for the differential tests (`tests/parity/test_yaml_load.py`, `test_roundtrip.py`).
 //! It reads frontmatter YAML on stdin and prints its canonical JSON (`mem_core::yaml::to_json`); a text the loader
 //! refuses prints the reason on stderr and exits 1, a usage error exits 2. Not in `--help`, not a supported command.
 
@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::io::Read;
 
 /// The command word that selects this entry.
-pub(crate) const COMMAND: &str = "__yaml-load";
+pub(super) const COMMAND: &str = "__yaml-load";
 
 fn profile(args: &[OsString]) -> Option<Profile> {
     match args {
@@ -21,7 +21,7 @@ fn profile(args: &[OsString]) -> Option<Profile> {
 }
 
 /// Runs the entry with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some(profile) = profile(args) else {
         eprintln!("usage: mem __yaml-load --profile safe|hub < frontmatter");
         return 2;

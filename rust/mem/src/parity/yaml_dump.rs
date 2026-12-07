@@ -1,4 +1,4 @@
-//! `mem __yaml-dump --style A|B|C`: a hidden, test-only entry for the differential tests (`tests/parity`).
+//! `mem __yaml-dump --style A|B|C`: a hidden, test-only entry for the differential tests (`tests/parity/test_yaml_emit.py`, `test_roundtrip.py`).
 //! It reads the canonical JSON of a value on stdin (the format of `mem __yaml-load`, see `mem_core::yaml::to_json`)
 //! and prints the YAML text `mem_core::yaml::dump` writes. Styles are the engine call sites: `A` block, `B` leaf
 //! collections in flow, `C` flow. A value that cannot be written prints the reason on stderr and exits 1; a usage
@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 /// The command word that selects this entry.
-pub(crate) const COMMAND: &str = "__yaml-dump";
+pub(super) const COMMAND: &str = "__yaml-dump";
 
 fn layout(args: &[OsString]) -> Option<Layout> {
     match args {
@@ -31,7 +31,7 @@ fn items(payload: Option<&Json>) -> Result<&Vec<Json>, String> {
 }
 
 /// The value of one canonical JSON node `[tag, payload...]`.
-pub(crate) fn decode(node: &Json) -> Result<Value, String> {
+pub(super) fn decode(node: &Json) -> Result<Value, String> {
     let parts = node.as_array().ok_or("a node is an array")?;
     let text = |at: usize| -> Result<String, String> {
         parts
@@ -80,7 +80,7 @@ pub(crate) fn decode(node: &Json) -> Result<Value, String> {
 }
 
 /// Runs the entry with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some(layout) = layout(args) else {
         eprintln!("usage: mem __yaml-dump --style A|B|C < canonical-json");
         return 2;

@@ -17,7 +17,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The command word of the entry.
-pub(crate) const COMMAND: &str = "__search-memories";
+pub(super) const COMMAND: &str = "__search-memories";
 
 const USAGE: &str = "usage: mem __search-memories --today D [--cap N] [--all-memories] [--children] \
 [--root DIR] [--exclude PATH]... --query Q...";
@@ -66,7 +66,7 @@ fn parse(args: &[OsString]) -> Option<Args> {
 }
 
 /// Runs `__search-memories` with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some(args) = parse(args) else {
         eprintln!("{USAGE}");
         return 2;

@@ -15,7 +15,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The command word of the entry.
-pub(crate) const COMMAND: &str = "__search-rank";
+pub(super) const COMMAND: &str = "__search-rank";
 
 const DEFAULT_LIMIT: usize = 10;
 /// The shown count of the second link list: a fixed one, so seeds fewer than the cut-off keeps are exercised too.
@@ -118,7 +118,7 @@ fn links(corpus: &Corpus, root: &std::path::Path) -> Value {
 }
 
 /// Runs the entry with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let Some(args) = parse(args) else {
         eprintln!(
             "usage: mem __search-rank --root R [--type T] [--topic T] [--kind K] [--status S] \

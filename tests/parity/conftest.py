@@ -21,12 +21,18 @@ _BINARY_ENV = os.environ.get(
 
 
 @pytest.fixture(scope="session")
-def mem_binary() -> Path:
+def mem_binary(tmp_path_factory) -> Path:
+    if _BINARY_ENV:
+        return Path(_BINARY_ENV)
     try:
-        binary = Path(_BINARY_ENV) if _BINARY_ENV else process_mode._build_rust_binary()
+        built = process_mode._build_rust_binary()
+        # Each xdist worker builds; a build that relinks `target/fast/mem` unlinks it first, so a worker running
+        # the shared path in that moment finds no binary. A private copy per worker cannot vanish.
+        private = tmp_path_factory.mktemp("mem-binary") / built.name
+        shutil.copy2(built, private)
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
         pytest.skip(f"the Rust binary is not available: {exc}")
-    return binary
+    return private
 
 
 @pytest.fixture(scope="module")

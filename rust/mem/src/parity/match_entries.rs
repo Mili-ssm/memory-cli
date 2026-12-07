@@ -17,9 +17,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The command word of the pair search entry.
-pub(crate) const PAIRS_BY: &str = "__pairs-by";
+pub(super) const PAIRS_BY: &str = "__pairs-by";
 /// The command word of the due counts entry.
-pub(crate) const DUE_COUNTS: &str = "__due-counts";
+pub(super) const DUE_COUNTS: &str = "__due-counts";
 
 /// The options and folders of an entry.
 #[derive(Default)]
@@ -108,7 +108,7 @@ const USAGE: &str = "usage: mem __pairs-by --today D [--floor F] [--among H]... 
 [--notes ROOT] [--scope S] [DIR...]";
 
 /// Runs `__pairs-by` with the arguments after the command word and returns the exit code.
-pub(crate) fn run_pairs_by(args: &[OsString]) -> i32 {
+pub(super) fn run_pairs_by(args: &[OsString]) -> i32 {
     let Some(args) = parse(args).filter(|a| !a.folders.is_empty()) else {
         eprintln!("{USAGE}");
         return 2;
@@ -139,7 +139,7 @@ pub(crate) fn run_pairs_by(args: &[OsString]) -> i32 {
 }
 
 /// Runs `__due-counts` with the arguments after the command word and returns the exit code.
-pub(crate) fn run_due_counts(args: &[OsString]) -> i32 {
+pub(super) fn run_due_counts(args: &[OsString]) -> i32 {
     let Some(args) = parse(args) else {
         eprintln!("{USAGE}");
         return 2;

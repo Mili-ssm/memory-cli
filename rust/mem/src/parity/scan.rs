@@ -25,7 +25,7 @@ use std::ffi::OsString;
 use std::io::Read;
 
 /// The command word of the entry.
-pub(crate) const COMMAND: &str = "__scan";
+pub(super) const COMMAND: &str = "__scan";
 
 fn unhex(value: &Value) -> Option<Vec<u8>> {
     let hex = value.as_str()?;
@@ -142,7 +142,7 @@ fn answer(case: &Value) -> Value {
 }
 
 /// Runs `__scan` with the arguments after the command word and returns the exit code.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+pub(super) fn run(args: &[OsString]) -> i32 {
     let mut input = String::new();
     let document = std::io::stdin()
         .read_to_string(&mut input)
