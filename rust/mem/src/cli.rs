@@ -9,8 +9,9 @@
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | every command | both |
 //! | `MEM_REQUIRE_PROTOCOL` (any value) | every command but `mem hook`, which checks the value (`hooks/hook/protocol.rs`) | `defers_for_sandbox_clock_or_protocol` |
 //!
-//! Reading the command line: `show`, `find`, `index` and `search` use clap (`parse`), whose inferred long options,
-//! `=` forms and help match argparse's for their options. `confirm`, `remember` and `session-index` parse by hand
+//! Reading the command line: `show`, `find` and `index` use clap (`parse`), whose inferred long options, `=` forms
+//! and help match argparse's for their options; `search` uses clap too, after a hand pre-scan that hands abbreviated
+//! options and dash-led values to Python. `confirm`, `remember` and `session-index` parse by hand
 //! the exact spellings only (each option written in full, its value in the next word) and hand every other shape to
 //! Python: they take values that start with a dash, negative numbers, repeated or abbreviated options, where
 //! argparse's abbreviation and prefix rules decide and clap would word or read them differently.

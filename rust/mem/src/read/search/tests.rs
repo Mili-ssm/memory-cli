@@ -22,7 +22,7 @@ fn only_search_with_an_exact_root_is_taken() {
 }
 
 #[test]
-fn what_argparse_words_goes_to_python_before_any_store_is_read() {
+fn the_plan_hands_what_argparse_words_to_python_before_the_store_is_resolved() {
     for rest in [
         &["--lim", "3"][..],
         &["--bogus"],
