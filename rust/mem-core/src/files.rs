@@ -207,6 +207,13 @@ pub fn escape_json(json: &str) -> String {
 
 /// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
 /// `Path.resolve()` gives `C:\x` and `\\server\share`: drop the prefix so paths compare equal as text. Unchanged on Unix.
+#[cfg_attr(
+    all(unix, not(test)),
+    expect(
+        dead_code,
+        reason = "Windows paths only; its tests run on every system"
+    )
+)]
 fn without_verbatim(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path;
@@ -234,72 +241,94 @@ pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
     }
     #[cfg(unix)]
     {
-        use std::path::Component;
-        const PARENT: &str = "..";
-        // Components still to walk, the next one last.
-        fn push(pending: &mut Vec<std::ffi::OsString>, path: &Path) {
-            for part in path.components().rev() {
-                match part {
-                    Component::Normal(name) => pending.push(name.to_owned()),
-                    Component::ParentDir => pending.push(PARENT.into()),
-                    _ => {}
-                }
-            }
-        }
-        let mut pending = Vec::new();
-        push(&mut pending, &std::path::absolute(path)?);
-        let mut done = PathBuf::from("/");
-        let mut links = 0;
-        while let Some(part) = pending.pop() {
-            if part == PARENT {
-                done.pop();
-                continue;
-            }
-            let next = done.join(&part);
-            if !fs::symlink_metadata(&next)?.file_type().is_symlink() {
-                done = next;
-                continue;
-            }
-            links += 1;
-            if links > 40 {
-                return Err(std::io::Error::other("too many levels of symbolic links"));
-            }
-            let target = fs::read_link(&next)?;
-            if target.is_absolute() {
-                done = PathBuf::from("/");
-            }
-            push(&mut pending, &target);
-        }
-        Ok(done)
+        walk(path, true)
     }
 }
 
-/// `Path.resolve()` of a path that may not exist: made absolute, the deepest existing ancestor resolved, the rest
-/// appended with its `.` and `..` folded away (as `os.path.realpath` does for a tail that is not there).
-pub(crate) fn resolve(path: &Path) -> PathBuf {
+/// `posixpath.realpath`'s walk. Not `strict`, a component that cannot be read counts as a plain name, as Python
+/// 3.12-3.15 do, so a `..` after a missing folder or a dangling link still resolves what follows.
+#[cfg(unix)]
+fn walk(path: &Path, strict: bool) -> std::io::Result<PathBuf> {
     use std::path::Component;
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let parts: Vec<Component> = absolute.components().collect();
-    for existing in (1..=parts.len()).rev() {
-        let prefix: PathBuf = parts[..existing].iter().collect();
-        let Ok(done) = real_path(&prefix) else {
-            continue;
-        };
-        let mut done = without_verbatim(done);
-        let mut rest: Vec<&OsStr> = Vec::new();
-        for part in &parts[existing..] {
+    const PARENT: &str = "..";
+    // Components still to walk, the next one last.
+    fn push(pending: &mut Vec<std::ffi::OsString>, path: &Path) {
+        for part in path.components().rev() {
             match part {
-                Component::Normal(name) => rest.push(name),
-                // `..` cancels the last name kept, else climbs out of the resolved part
-                Component::ParentDir if rest.pop().is_none() => {
-                    done.pop();
-                }
+                Component::Normal(name) => pending.push(name.to_owned()),
+                Component::ParentDir => pending.push(PARENT.into()),
                 _ => {}
             }
         }
-        return rest.into_iter().fold(done, |acc, part| acc.join(part));
     }
-    absolute
+    let mut pending = Vec::new();
+    push(&mut pending, &std::path::absolute(path)?);
+    let mut done = PathBuf::from("/");
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        if part == PARENT {
+            done.pop();
+            continue;
+        }
+        let next = done.join(&part);
+        let target = match fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() && links < 40 => fs::read_link(&next),
+            Ok(meta) if meta.file_type().is_symlink() && strict => {
+                return Err(std::io::Error::other("too many levels of symbolic links"));
+            }
+            Ok(_) => {
+                done = next;
+                continue;
+            }
+            Err(error) => Err(error),
+        };
+        match target {
+            Ok(target) => {
+                links += 1;
+                if target.is_absolute() {
+                    done = PathBuf::from("/");
+                }
+                push(&mut pending, &target);
+            }
+            Err(error) if strict => return Err(error),
+            Err(_) => done = next,
+        }
+    }
+    Ok(done)
+}
+
+/// `Path.resolve()` of a path that may not exist (`os.path.realpath` not strict).
+pub(crate) fn resolve(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    #[cfg(unix)]
+    {
+        walk(&absolute, false).unwrap_or(absolute)
+    }
+    #[cfg(not(unix))]
+    {
+        // The deepest existing ancestor resolved, the rest appended with its `.` and `..` folded away.
+        use std::path::Component;
+        let parts: Vec<Component> = absolute.components().collect();
+        for existing in (1..=parts.len()).rev() {
+            let prefix: PathBuf = parts[..existing].iter().collect();
+            let Ok(mut done) = real_path(&prefix) else {
+                continue;
+            };
+            let mut rest: Vec<&OsStr> = Vec::new();
+            for part in &parts[existing..] {
+                match part {
+                    Component::Normal(name) => rest.push(name),
+                    // `..` cancels the last name kept, else climbs out of the resolved part
+                    Component::ParentDir if rest.pop().is_none() => {
+                        done.pop();
+                    }
+                    _ => {}
+                }
+            }
+            return rest.into_iter().fold(done, |acc, part| acc.join(part));
+        }
+        absolute
+    }
 }
 
 #[cfg(test)]
@@ -324,6 +353,11 @@ mod tests {
         assert_eq!(real_path(&base.join("abs/b")).unwrap(), base.join("a/b"));
         assert!(real_path(&base.join("a/missing")).is_err());
         assert!(real_path(&base.join("loop")).is_err());
+        // not strict: a missing folder and a dangling link are plain names, what follows them still resolves
+        symlink("gone", base.join("dangling")).unwrap();
+        assert_eq!(resolve(&base.join("missing/../rel")), base.join("a/b"));
+        assert_eq!(resolve(&base.join("dangling")), base.join("gone"));
+        assert_eq!(resolve(&base.join("loop")), base.join("loop"));
     }
 
     #[cfg(unix)]
