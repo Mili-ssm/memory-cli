@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/memory/remember.py` (`cmd_remember`).
+//!
 //! `mem remember`, native for `[--root ROOT] remember --kind KIND --claim CLAIM` with any of `--context`,
 //! `--topic`, `--reach`, `--weight`, `--origin`, `--outcome`, `--short`, `--seen-on`, `--until` (or `--valid-until`),
 //! `--body-file PATH`, `--source` (repeated), `--global`, `--force`, `--owner-approved`, `--user-read`, each other

@@ -1,67 +1,20 @@
+//! Mirrors `memory_cli/commands/read.py` (`cmd_find`).
+//!
 //! `mem find`, native. As `show.rs`: the binary prints only what the Python engine prints, and any other call
 //! (a parse error, a store that does not exist, a sandboxed or protocol-pinned session, a topics file or a note
 //! whose YAML error Python words) returns `None` and goes to `mem-py` unchanged.
 //!
 //! The command line is `mem [--root ROOT] find [options]`. `--help` comes from clap.
 
+use super::args::{count, detail, filter_arguments};
 use crate::cli::{self, BROKEN_PIPE};
-use clap::{Arg, ArgAction, Command, builder::PossibleValuesParser, error::ErrorKind};
+use clap::{Arg, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
-use mem_core::notes::{self, Detail, Filters, Stop};
+use mem_core::notes::{self, Filters, Stop};
 use std::ffi::OsString;
 use std::io::Write;
 
 const DEFAULT_LIMIT: usize = 50;
-
-fn choice(name: &'static str, label: &'static str, values: &'static [&'static str]) -> Arg {
-    Arg::new(name)
-        .long(name)
-        .value_name(label)
-        .value_parser(PossibleValuesParser::new(values))
-}
-
-/// The note filters and the output options `find` and `search` share, in the order argparse lists them.
-pub(crate) fn filter_arguments(command: Command) -> Command {
-    command
-        .arg(choice("type", "TYPE", &["literature", "knowledge", "research"]))
-        .arg(Arg::new("topic").long("topic").value_name("TOPIC"))
-        .arg(choice("kind", "KIND",
-            &["paper", "book", "article", "web", "talk", "repo", "dataset"],
-        ))
-        .arg(choice("status", "STATUS",
-            &["idea", "active", "paused", "done", "abandoned"],
-        ))
-        .arg(choice("confidence", "CONFIDENCE", &["high", "medium", "low"]))
-        .arg(choice("level", "LEVEL",
-            &[
-                "basic",
-                "beginner",
-                "intermediate",
-                "advanced",
-                "expert",
-                "niche",
-            ],
-        ))
-        .arg(
-            Arg::new("superseded")
-                .long("superseded")
-                .action(ArgAction::SetTrue)
-                .help("also list notes that a unified note replaced"),
-        )
-        .arg(
-            Arg::new("handles")
-                .long("handles")
-                .action(ArgAction::SetTrue)
-                .help("print a short handle in place of each path (accepted wherever a note is named)"),
-        )
-        .arg(
-            choice("detail", "DETAIL",
-                &["paths", "titles", "facts", "snippet", "summary"],
-            )
-            .default_value("titles")
-            .help("per result: path only, title, key facts, a matching line, or the lead section"),
-        )
-}
 
 fn command() -> Command {
     filter_arguments(
@@ -83,26 +36,6 @@ fn command() -> Command {
             .value_name("OFFSET")
             .help("skip the first N notes (default: 0)"),
     )
-}
-
-/// A count as argparse's `int()` takes it, in the plain form only (ASCII digits); `None` for anything else, which
-/// Python judges (a sign, spaces, underscores, other scripts' digits, a number past the machine's range).
-pub(crate) fn count(text: Option<&String>, default: usize) -> Option<usize> {
-    match text {
-        None => Some(default),
-        Some(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) => t.parse().ok(),
-        Some(_) => None,
-    }
-}
-
-pub(crate) fn detail(name: &str) -> Detail {
-    match name {
-        "paths" => Detail::Paths,
-        "facts" => Detail::Facts,
-        "snippet" => Detail::Snippet,
-        "summary" => Detail::Summary,
-        _ => Detail::Titles,
-    }
 }
 
 /// Runs `mem find` and returns its exit code; `None` when the call is not one this binary prints by itself.

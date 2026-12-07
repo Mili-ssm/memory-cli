@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/read.py` (`cmd_search`).
+//!
 //! `mem search`, native for what a session uses most: the query and `--also`, paging, `--scope`, `--detail`,
 //! `--all-notes`, `--all-memories`, `--children`, `--links`, `--handles` and the note filters. As `find.rs`: the
 //! binary prints only what the Python engine prints, and any other call returns `None` and goes to `mem-py`
@@ -16,8 +18,8 @@
 
 mod run;
 
+use super::args::{count, detail, filter_arguments};
 use crate::cli::{self, BROKEN_PIPE};
-use crate::find::{count, detail, filter_arguments};
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::memories::tokenize;

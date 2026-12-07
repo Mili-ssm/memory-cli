@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/memory/marks.py` (`cmd_confirm`).
+//!
 //! `mem confirm` and `mem observe`, native for `[--root ROOT] confirm|observe HANDLE [--global] [--by-owner]
 //! [--until DATE] [--for SPAN] [--source TEXT] [--note TEXT] [--outcome WORD] [--seen-on DATE]`, each option given
 //! once and spelled in full with its value in the next word: count one more observation of a memory

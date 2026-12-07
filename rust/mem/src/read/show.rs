@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/read.py` (`cmd_show`).
+//!
 //! `mem show` (alias `read`) for notes, native. The binary handles the call only when it can print exactly what
 //! the Python engine prints; any other call (a handle of a memory, a synthesis or a project, a store that does not
 //! exist, `--project`, a sandboxed or protocol-pinned session) returns `None` and goes to `mem-py` unchanged.

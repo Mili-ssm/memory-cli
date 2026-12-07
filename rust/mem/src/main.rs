@@ -10,19 +10,17 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
+use hooks::{hook, session_index};
+use memory::{confirm, remember};
+use read::{find, index, search, show};
 use std::ffi::OsString;
 
 mod cli;
-mod confirm;
 mod fallback;
-mod find;
-mod hook;
-mod index;
+mod hooks;
+mod memory;
 mod parity;
-mod remember;
-mod search;
-mod session_index;
-mod show;
+mod read;
 
 type Command = fn(&[OsString]) -> Option<i32>;
 

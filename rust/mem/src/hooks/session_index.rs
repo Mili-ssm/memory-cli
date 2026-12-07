@@ -1,3 +1,5 @@
+//! Mirrors `memory_cli/commands/hooks.py` (`cmd_session_index`).
+//!
 //! `mem session-index`, native for the plain call: `[--root ROOT] session-index [--list N]` prints the text that
 //! opens a session (`mem-core/session/index.rs`). As `search.rs`, the binary prints only what the Python engine prints
 //! and any other call returns `None` and goes to `mem-py` unchanged.
