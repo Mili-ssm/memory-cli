@@ -67,7 +67,8 @@ pub(in crate::memories) struct Command {
 struct Decision {
     memory: Memory,
     screened: Screened,
-    plan: Plan,
+    /// `Err` is the refusal the plan gives: answered after the list of terms is made, as Python's scan comes first.
+    plan: Result<Plan, Outcome>,
     registry: Option<register::Planned>,
     root: Option<PathBuf>,
 }
@@ -108,16 +109,22 @@ fn prepare(
         return Err(refused);
     }
     let screened = scanned(call, memory)?;
-    let plan = plan(memory)?;
-    let rewrites_yaml = plan
-        .effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Update(_)));
-    if rewrites_yaml && writable(memory).is_err() {
-        return defer("a record whose YAML this port does not write back");
-    }
+    let plan = match plan(memory) {
+        Err(outcome @ Outcome::Defer(_)) => return Err(outcome),
+        other => other,
+    };
     let root = scopes.root.clone();
-    let registry = scope::registry(call.env, root.as_deref(), memory.scope, call.today)?;
+    let mut registry = None;
+    if let Ok(plan) = &plan {
+        let rewrites_yaml = plan
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Update(_)));
+        if rewrites_yaml && writable(memory).is_err() {
+            return defer("a record whose YAML this port does not write back");
+        }
+        registry = scope::registry(call.env, root.as_deref(), memory.scope, call.today)?;
+    }
     Ok(Decision {
         memory: memory.clone(),
         screened,
@@ -139,6 +146,10 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
         root,
         ..
     } = decision;
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(refusal) => return refusal,
+    };
     let failed = |message: &str| refusal(&plan.stderr, message);
     let now = usage::utc_stamp(call.env);
     let mut after = memory.clone();

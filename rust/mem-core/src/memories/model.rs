@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 
 const SHORT_LIMIT: usize = 120;
-const TRIAGE_REASON_LIMIT: usize = 200;
+pub(super) const TRIAGE_REASON_LIMIT: usize = 200;
 const TOPIC_LIMIT: usize = 24;
 
 pub const KINDS: [&str; 7] = [
