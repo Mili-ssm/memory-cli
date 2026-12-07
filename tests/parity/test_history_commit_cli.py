@@ -104,12 +104,14 @@ def repository(machine: Machine, work: Path) -> dict[str, object]:
     }
 
 
-HOOK_MS = re.compile(rb'"ms": \d+')  # the hook log times each call
+HOOK_MS = re.compile(
+    rb'"(ms|t)": ("[^"]*"|\d+)'
+)  # the hook log stamps each call with the real clock
 
 
 def masked(files: dict[str, object]) -> dict[str, object]:
     return {
-        name: HOOK_MS.sub(b'"ms": 0', value) if isinstance(value, bytes) else value
+        name: HOOK_MS.sub(rb'"\1": 0', value) if isinstance(value, bytes) else value
         for name, value in files.items()
     }
 
