@@ -10,6 +10,7 @@ refusal of Python's and a knowledge note in a store with syntheses are Python's.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -330,4 +331,8 @@ def test_an_index_that_cannot_be_written_is_the_error_of_the_write_not_a_created
         [(code, out, err)] = execute(command, machine, work, [Call(knowledge(topics="cache"))])
         runs.append((code, out, err.split(": '")[0], snapshot(work)))
     assert runs[0] == runs[1]
-    assert runs[0][:3] == (1, "", "mem: [Errno 21] Is a directory")
+    # Windows: `os.replace` is a Win32 call, worded `[WinError N]` without FormatMessage's final dot.
+    refused = (
+        "[WinError 5] Access is denied" if sys.platform == "win32" else "[Errno 21] Is a directory"
+    )
+    assert runs[0][:3] == (1, "", f"mem: {refused}")
