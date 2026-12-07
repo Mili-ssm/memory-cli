@@ -145,6 +145,53 @@ NATIVE_OPTIONS = {
     "empty-body-file": ["--body-file", ""],
     "force": ["--force"],
     "owner-approved": ["--owner-approved"],
+    "source": ["--source", "https://a.b/c"],
+    "sources-repeated": [
+        "--source",
+        "notes/a.md",
+        "--source",
+        "notes/b.md",
+        "--source",
+        "notes/a.md",
+    ],
+    "source-session": ["--source", "Session  ABC  project 0123456789ab", "--source", "session abc"],
+    "source-session-twice": [
+        "--source",
+        "session s1",
+        "--source",
+        "SESSION s1 project 0123456789ab",
+    ],
+    "outcome": ["--source", "session s1", "--outcome", "worked"],
+    "outcome-no-session": ["--source", "a.md", "--outcome", "failed"],
+    "seen-on": ["--source", "session s1", "--seen-on", "2026-12-01"],
+    "seen-on-today": ["--source", "session s1", "--seen-on", "2026-12-06", "--outcome", "seen"],
+    "origin-web": ["--origin", "web"],
+    "origin-pipeline": ["--origin", "pipeline", "--source", "a.md"],
+    "short": ["--short", "A short form"],
+    "short-spaced": ["--short", "  A   short\tform "],
+    "short-user-read": ["--short", "It always works", "--user-read"],
+    "empty-short": ["--short", ""],
+    "until": ["--until", "2027-01-01"],
+    "valid-until": ["--valid-until", "2026-01-01"],
+    "until-with-context": ["--until", "2027-02-28", "--context", "c", "--weight", "strong"],
+    "everything-new": [
+        "--source",
+        "https://a.b/c",
+        "--origin",
+        "web",
+        "--short",
+        "A short",
+        "--until",
+        "2027-01-01",
+        "--topic",
+        "t",
+        "--reach",
+        "general",
+        "--weight",
+        "light",
+        "--context",
+        "c",
+    ],
     "everything": [
         "--context",
         "c",
@@ -160,19 +207,36 @@ NATIVE_OPTIONS = {
 
 
 @pytest.mark.parametrize("name", list(NATIVE_OPTIONS))
-@pytest.mark.parametrize("kind", ["lesson", "decision", "state", "pitfall", "constraint"])
+@pytest.mark.parametrize(
+    "scope_kind",
+    [
+        (scope, kind)
+        for scope in ("project", "global")
+        for kind in ("lesson", "decision", "state", "pitfall", "constraint")
+    ],
+)
 def test_each_native_option_and_kind_is_written_as_python_writes_it(
-    name, kind, lone, machine, tmp_path
+    scope_kind, name, lone, machine, tmp_path
 ):
+    scope, kind = scope_kind
     work = tmp_path / "m"
     args = [a.replace("WORK", str(work)) for a in NATIVE_OPTIONS[name]]
+    args += ["--global"] * (scope == "global")
     [(code, out, _)] = compare(
         lone,
         machine,
         tmp_path,
         [Call(["remember", "--kind", kind, "--claim", "Option claim", *args])],
     )
-    assert code == 0 and out.startswith("m:option-claim\t.memory/option-claim.md")
+    shown = ".memory/option-claim.md" if scope == "project" else "option-claim.md"
+    assert code == 0 and out == f"m:option-claim\t{shown}\n"
+
+
+@pytest.mark.parametrize("scope", [[], ["--global"]], ids=["project", "global"])
+@pytest.mark.parametrize("kind", ["finding", "document"])
+def test_a_kind_that_needs_a_source_is_written_with_one(scope, kind, lone, machine, tmp_path):
+    call = Call(["remember", "--kind", kind, "--claim", f"A {kind}", "--source", "a.b/c", *scope])
+    assert [code for code, _, _ in compare(lone, machine, tmp_path, [call])] == [0]
 
 
 def test_the_first_write_excludes_the_memory_folder_and_a_second_does_not_repeat_it(
@@ -358,6 +422,13 @@ REFUSED = {
     "other-topic": [*LESSON, "x", "--topic", "other"],
     "finding-without-source": ["remember", "--kind", "finding", "--claim", "A finding"],
     "document-without-source": ["remember", "--kind", "document", "--claim", "A document"],
+    "outcome-without-source": [*LESSON, "x", "--outcome", "worked"],
+    "seen-on-without-source": [*LESSON, "x", "--seen-on", "2026-12-01"],
+    "seen-on-later-than-today": [*LESSON, "x", "--source", "a.md", "--seen-on", "2026-12-07"],
+    "short-with-a-line-break": [*LESSON, "x", "--short", "a\nb"],
+    "short-too-long": [*LESSON, "x", "--short", "w" * 121],
+    "user-read-without-short": [*LESSON, "x", "--user-read"],
+    "global-finding-without-source": ["remember", "--kind", "finding", "--claim", "f", "--global"],
 }
 
 
@@ -368,24 +439,51 @@ def test_a_refusal_is_worded_as_python_words_it(case, lone, machine, tmp_path):
 
 
 DEFERRED = {
-    "global": ([*LESSON, "x y", "--global"], {}, "project"),
-    "source": ([*LESSON, "x y", "--source", "session s1"], {}, "project"),
-    "finding-with-source": (
-        ["remember", "--kind", "finding", "--claim", "f", "--source", "https://a.b/c"],
+    "global-settle-flag": ([*LESSON, "x y", "--global"], {"MEM_SETTLE_AUTO": "1"}, "project"),
+    "global-secret": ([*LESSON, "password = hunter2hunter2", "--global"], {}, "project"),
+    "global-secret-in-source": (
+        [*LESSON, "x y", "--source", "ghp_abcdefghijklmnopqrstuvwxyz", "--global"],
         {},
         "project",
     ),
-    "origin": ([*LESSON, "x y", "--origin", "web"], {}, "project"),
-    "outcome": ([*LESSON, "x y", "--source", "session s1", "--outcome", "worked"], {}, "project"),
-    "seen-on": (
-        [*LESSON, "x y", "--source", "session s1", "--seen-on", "2026-12-01"],
+    "global-uncertain-context": (
+        [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
         {},
         "project",
     ),
-    "short": ([*LESSON, "x y", "--short", "A short"], {}, "project"),
-    "user-read": ([*LESSON, "x y", "--short", "A short", "--user-read"], {}, "project"),
-    "until": ([*LESSON, "x y", "--until", "2027-01-01"], {}, "project"),
-    "valid-until": ([*LESSON, "x y", "--valid-until", "2027-01-01"], {}, "project"),
+    "secret-in-source": (
+        [*LESSON, "x y", "--source", "ghp_abcdefghijklmnopqrstuvwxyz"],
+        {},
+        "project",
+    ),
+    "secret-in-short": ([*LESSON, "x y", "--short", "password = hunter2hunter2"], {}, "project"),
+    "origin-transcript": (
+        [*LESSON, "x y", "--origin", "transcript", "--source", "session s1"],
+        {},
+        "project",
+    ),
+    "session-source-with-non-ascii": (
+        [*LESSON, "x y", "--source", "session \u00e91"],
+        {},
+        "project",
+    ),
+    "short-the-claim-does-not-back": (
+        [*LESSON, "x y", "--short", "It always works"],
+        {},
+        "project",
+    ),
+    "short-with-non-ascii": ([*LESSON, "x y", "--short", "Caf\u00e9 short"], {}, "project"),
+    "until-not-a-date": ([*LESSON, "x y", "--until", "2027-02-30"], {}, "project"),
+    "until-short-form": ([*LESSON, "x y", "--until", "2027-1-1"], {}, "project"),
+    "until-fullwidth": ([*LESSON, "x y", "--until", "\uff12027-01-01"], {}, "project"),
+    "until-and-valid-until": (
+        [*LESSON, "x y", "--until", "2027-01-01", "--valid-until", "2027-01-02"],
+        {},
+        "project",
+    ),
+    "until-and-for": ([*LESSON, "x y", "--until", "2027-01-01", "--for", "3d"], {}, "project"),
+    "bad-outcome": ([*LESSON, "x y", "--source", "a", "--outcome", "nope"], {}, "project"),
+    "bad-origin": ([*LESSON, "x y", "--origin", "nope"], {}, "project"),
     "for": ([*LESSON, "x y", "--for", "3d"], {}, "project"),
     "body-stdin": ([*LESSON, "x y", "--body-file", "-"], {}, "project"),
     "body-missing": ([*LESSON, "x y", "--body-file", "nowhere.md"], {}, "project"),
@@ -565,6 +663,197 @@ def test_the_same_claim_raced_by_both_implementations_is_written_once_each_with_
         "raced-2.md",
         "raced.md",
     ]
+
+
+GLOBAL = [*LESSON]
+
+
+def seeded_global(work: Path) -> None:
+    folder = work / "home" / "store" / "memories"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("cache-invalidation-is-hard", "retries-with-backoff"):
+        (folder / f"{name}.md").write_text(EXISTING[name], encoding="utf-8")
+
+
+def terms(text: str | bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
+
+    return setup
+
+
+def test_a_global_write_makes_the_terms_list_once_and_logs_the_global_scope(
+    lone, machine, tmp_path
+):
+    outcomes = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call([*LESSON, "First", "--global"]), Call([*LESSON, "Second", "--global"])],
+    )
+    assert [out for _, out, _ in outcomes] == ["m:first\tfirst.md\n", "m:second\tsecond.md\n"]
+    work = tmp_path / "m" / "home"
+    assert (
+        (work / "config" / "agent-memory" / "forbidden-terms")
+        .read_text("utf-8")
+        .startswith("# Terms")
+    )
+    assert '"scope": "global"' in (work / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert not (work / "data" / "projects.json").exists()
+    assert not (work / "proj" / ".memory").exists()
+
+
+def test_the_global_duplicate_check_and_related_memories_read_the_global_folder(
+    lone, machine, tmp_path
+):
+    outcomes = compare(
+        lone,
+        machine,
+        tmp_path,
+        [
+            Call([*LESSON, "cache invalidation: IS hard", "--global"]),
+            Call([*LESSON, "Retries and jitter beat fixed backoff sleeps", "--global"]),
+            Call([*LESSON, "cache invalidation: IS hard", "--global", "--force"]),
+        ],
+        seeded_global,
+    )
+    assert [code for code, _, _ in outcomes] == [3, 0, 0]
+    assert "m:retries-with-backoff" in outcomes[1][2]
+
+
+TERM_LISTS = {
+    "unrelated-hard": "# header\nnothing-like-this\n",
+    "soft-other-kind": "soft[state]: option\n",
+    "bom-and-crlf": b"\xef\xbb\xbfnope\r\nsoft: zilch\r\n",
+    "blank": "\n\n  \n",
+}
+
+
+@pytest.mark.parametrize("name", list(TERM_LISTS))
+def test_a_global_write_passes_a_list_that_matches_nothing(name, lone, machine, tmp_path):
+    [(code, _, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call([*LESSON, "Option claim", "--global"])],
+        terms(TERM_LISTS[name]),
+    )
+    assert code == 0
+
+
+def test_an_approved_soft_term_lets_a_global_write_through(lone, machine, tmp_path):
+    [(code, _, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call([*LESSON, "Option claim", "--global", "--owner-approved"])],
+        terms("soft: OPTION\n"),
+    )
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["hard", "hard-in-source", "hard-in-slug", "soft-unapproved", "accent-and-case"],
+)
+def test_a_forbidden_term_hands_the_global_write_to_python(case, lone, beside, machine, tmp_path):
+    claim, extra, text = {
+        "hard": ("Option claim", [], "claim\n"),
+        "hard-in-source": ("Plain", ["--source", "see Acme"], "acme\n"),
+        "hard-in-slug": ("Option claim", [], "option-claim\n"),
+        "soft-unapproved": ("Option claim", [], "soft: option\n"),
+        "accent-and-case": ("Caf\u00e9 claim", [], "CAFE\n"),
+    }[case]
+    err = deferred(
+        (lone, beside),
+        machine,
+        tmp_path,
+        [Call([*LESSON, claim, "--global", *extra])],
+        terms(text),
+    )
+    assert "mem-py" in err
+
+
+def test_a_list_that_cannot_be_read_hands_the_global_write_to_python(
+    lone, beside, machine, tmp_path
+):
+    deferred(
+        (lone, beside),
+        machine,
+        tmp_path,
+        [Call([*LESSON, "x y", "--global"])],
+        terms(b"\xff\xfe not utf-8\n"),
+    )
+
+
+def test_a_term_does_not_stop_a_project_write(lone, machine, tmp_path):
+    [(code, _, _)] = compare(
+        lone, machine, tmp_path, [Call([*LESSON, "Option claim"])], terms("option\n")
+    )
+    assert code == 0
+
+
+def test_a_global_write_without_a_memories_folder_is_refused_as_python_refuses(
+    lone, machine, tmp_path
+):
+    def setup(work: Path) -> None:
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call([*LESSON, "x y", "--global"])], setup
+    )
+    assert code == 2 and not out and "no folder for global memories" in err
+
+
+def test_a_global_folder_inside_a_read_only_store_is_refused(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    env = {"MEM_MEMORIES": str(machine.root / "home" / "store" / "m")}
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call([*LESSON, "x y", "--global"], env=env)], setup
+    )
+    assert code == 2 and not out and "read-only" in err
+
+
+@pytest.mark.parametrize("named", ["elsewhere-folder", "empty"])
+def test_the_global_folder_can_be_named(named, lone, machine, tmp_path):
+    value = str(machine.root / "home" / "elsewhere" / "mems") if named != "empty" else ""
+    [(code, out, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call([*LESSON, "x y", "--global"], env={"MEM_MEMORIES": value})],
+    )
+    assert code == 0 and out == "m:x-y\tx-y.md\n"
+
+
+def test_a_session_source_and_an_outcome_make_a_case_of_the_log(lone, machine, tmp_path):
+    compare(
+        lone,
+        machine,
+        tmp_path,
+        [
+            Call([
+                *LESSON,
+                "A claim",
+                "--source",
+                "Session  S1 project 0123456789ab",
+                "--source",
+                "session s1",
+                "--source",
+                "session s2",
+                "--outcome",
+                "failed",
+                "--seen-on",
+                "2026-12-02",
+            ]),
+        ],
+    )
+    text = (tmp_path / "m" / "home" / "proj" / ".memory" / "a-claim.md").read_text("utf-8")
+    assert "2026-12-02 session s1 failed" in text and "2026-12-02 session s2 failed" in text
 
 
 def test_the_byte_rate_of_the_written_records_is_reported(capsys):

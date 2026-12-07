@@ -1,10 +1,10 @@
 use super::{Call, run};
 use crate::config::Env;
-use crate::memories::Outcome;
+use crate::memories::{Outcome, Scope};
 use std::path::Path;
 
 struct World {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     env: Env,
     project: std::path::PathBuf,
 }
@@ -24,7 +24,7 @@ fn world() -> World {
     World {
         env: Env::from_pairs(pairs),
         project,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -43,6 +43,14 @@ fn call<'a>(env: &'a Env, cwd: &'a Path, kind: &'a str, claim: &'a str) -> Call<
         body_file: None,
         force: false,
         owner_approved: false,
+        scope: Scope::Project,
+        sources: &[],
+        origin: None,
+        short: None,
+        user_read: false,
+        outcome: None,
+        seen_on: None,
+        until: None,
     }
 }
 
@@ -129,4 +137,118 @@ fn what_the_port_cannot_answer_is_deferred_before_any_write() {
     body.body_file = Some("missing.md");
     assert!(matches!(run(&body), Outcome::Defer(_)));
     assert!(!world.project.join(".memory").exists());
+}
+
+fn global_world() -> (World, std::path::PathBuf) {
+    let world = world();
+    let folder = world.dir.path().join("memories");
+    (world, folder)
+}
+
+#[test]
+fn a_global_write_goes_to_the_global_folder_and_makes_the_terms_list() {
+    let (world, folder) = global_world();
+    let env = Env::from_pairs([
+        ("MEM_MEMORIES", folder.to_str().expect("utf-8")),
+        (
+            "MEM_DATA",
+            world.dir.path().join("data").to_str().expect("utf-8"),
+        ),
+        (
+            "XDG_CONFIG_HOME",
+            world.dir.path().join("config").to_str().expect("utf-8"),
+        ),
+        ("MEM_USAGE_LOG", "0"),
+    ]);
+    let cwd = world.project.clone();
+    let mut global = call(&env, &cwd, "lesson", "A global lesson");
+    global.scope = Scope::Global;
+    global.until = Some("2027-01-01");
+    let (out, _, code) = done(run(&global));
+    assert_eq!(
+        (out.as_str(), code),
+        ("m:a-global-lesson\ta-global-lesson.md\n", 0)
+    );
+    let text = std::fs::read_to_string(folder.join("a-global-lesson.md")).expect("written");
+    assert!(
+        text.contains("valid_until: '2027-01-01'\nvalid_until_set: manual\n"),
+        "{text}"
+    );
+    let list = world.dir.path().join("config/agent-memory/forbidden-terms");
+    assert!(
+        std::fs::read_to_string(list)
+            .expect("made")
+            .starts_with("# Terms that must not")
+    );
+    assert!(!world.project.join(".memory").exists());
+}
+
+#[test]
+fn a_global_write_that_may_start_a_settle_run_or_holds_a_term_is_deferred_before_any_write() {
+    let (world, folder) = global_world();
+    let config = world.dir.path().join("config");
+    let terms = config.join("agent-memory/forbidden-terms");
+    std::fs::create_dir_all(terms.parent().expect("folder")).expect("folder");
+    std::fs::write(&terms, "acme\n").expect("list");
+    let base = |extra: &'static [(&'static str, &'static str)]| {
+        let mut pairs = vec![
+            ("MEM_MEMORIES", folder.to_str().expect("utf-8")),
+            ("XDG_CONFIG_HOME", config.to_str().expect("utf-8")),
+            ("MEM_USAGE_LOG", "0"),
+        ];
+        pairs.extend_from_slice(extra);
+        Env::from_pairs(pairs)
+    };
+    let cwd = world.project.clone();
+    for (env, claim) in [
+        (base(&[("MEM_SETTLE_AUTO", "1")]), "Fine"),
+        (base(&[]), "About ACME"),
+    ] {
+        let mut global = call(&env, &cwd, "lesson", claim);
+        global.scope = Scope::Global;
+        assert!(matches!(run(&global), Outcome::Defer(_)), "{claim}");
+    }
+    assert!(!folder.exists());
+}
+
+#[test]
+fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the_lock_uncreated() {
+    let (world, folder) = global_world();
+    let config = world.dir.path().join("config");
+    let data = world.dir.path().join("data");
+    let env = |extra: &'static [(&'static str, &'static str)]| {
+        let mut pairs = vec![
+            ("MEM_MEMORIES", folder.to_str().expect("utf-8")),
+            ("MEM_DATA", data.to_str().expect("utf-8")),
+            ("XDG_CONFIG_HOME", config.to_str().expect("utf-8")),
+            ("MEM_USAGE_LOG", "0"),
+        ];
+        pairs.extend_from_slice(extra);
+        Env::from_pairs(pairs)
+    };
+    let cwd = world.project.clone();
+    let settle = env(&[("MEM_SETTLE_AUTO", "1")]);
+    let plain = env(&[]);
+    let mut flagged = call(&settle, &cwd, "lesson", "Fine");
+    flagged.scope = Scope::Global;
+    let mut transcript = call(&plain, &cwd, "lesson", "Fine");
+    transcript.scope = Scope::Global;
+    transcript.origin = Some("transcript");
+    let mut bad_date = call(&plain, &cwd, "lesson", "Fine");
+    bad_date.scope = Scope::Global;
+    bad_date.until = Some("2027-13-45");
+    let mut refused = call(&plain, &cwd, "lesson", " ");
+    refused.scope = Scope::Global;
+    for (case, answer) in [
+        ("settle flag", run(&flagged)),
+        ("transcript", run(&transcript)),
+        ("bad date", run(&bad_date)),
+        ("empty claim", run(&refused)),
+    ] {
+        let deferred = matches!(answer, Outcome::Defer(_));
+        assert_eq!(deferred, case != "empty claim", "{case}");
+    }
+    assert!(!config.join("agent-memory").exists());
+    assert!(!data.exists(), "no state folder or lock file");
+    assert!(!folder.exists());
 }

@@ -1,19 +1,22 @@
-//! `mem remember` for the project scope without sessions (`commands/memory/remember.py::_remember`,
-//! `memories/write.py::write_memory`): write a new memory in the project's folder, say where, and name the memories
-//! that look like it.
+//! `mem remember` for a project or the global scope, without a transcript origin (`commands/memory/remember.py::
+//! _remember`, `memories/write.py::write_memory`): write a new memory in the folder, say where, and name the
+//! memories that look like it.
 //!
 //! The command runs in Python's order under the write lock: the refusals that print, the load, the identical-claim
-//! check, the `.git/info/exclude` line, the one new file, the registry refresh, the usage line. A call this port
-//! cannot answer the way Python does (a session source, a transcript origin, the global scope, a text the secret
-//! scan may refuse, a project the store links by its remote, settings Python reports problems about) is decided
-//! before the first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the
-//! body file is read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because
-//! Python could not read it again.
+//! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
+//! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
+//! transcript origin, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
+//! run, a project the store links by its remote, settings Python reports problems about) is decided before the
+//! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
+//! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
+//! could not read it again.
 //!
-//! Two situations defer more than they look: a non-empty `link-remotes` file defers every call (linking a project
-//! by its remote is not native yet), and one live memory in the folder with text outside the `STABLE` allowlist of
-//! `text.rs` defers every project write in that folder.
+//! Two situations defer more than they look: a non-empty `link-remotes` file defers every project call without an
+//! origin (linking a project by its remote is not native yet), and one live memory in the folder with text outside
+//! the `STABLE` allowlist of `text.rs` defers every write in that folder.
 
+mod fields;
+mod screen;
 mod text;
 
 use super::command::lifetimes::load_for;
@@ -21,16 +24,21 @@ use super::command::{
     Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, plus_days,
     refresh_registry, run_locked,
 };
-use super::{Memory, PROJECT_DIR, REACHES, Scope, WEIGHTS, load_memories, locations, valid_topic};
+use super::{
+    MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, Scope, WEIGHTS, load_memories, locations,
+    valid_short, valid_topic,
+};
 use crate::config::{self, Env};
 use crate::files;
 use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::search::Folders;
-use crate::py::{is_space, strip};
+use crate::py::{is_space, line_count, strip};
 use crate::session::register;
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
+use fields::{short_is_backed, stored_sources, strict_date};
+use screen::{Screened, Texts, screen};
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -39,6 +47,9 @@ use text::{readable, related};
 pub use text::{may_hold_secret, same_claim, slug_of, uncertain, words};
 
 const LINK_REMOTES: &str = "link-remotes";
+const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
+const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
+const SHORT_LIMIT: usize = 120;
 const EXCLUDE_LINES: [&str; 4] = [".memory/", ".memory", "/.memory/", "/.memory"];
 
 /// What the command is asked: the options as typed.
@@ -59,6 +70,18 @@ pub struct Call<'a> {
     pub body_file: Option<&'a str>,
     pub force: bool,
     pub owner_approved: bool,
+    /// The folder the memory goes to: the project's, or with `--global` the global one.
+    pub scope: Scope,
+    /// `--source`, each as typed.
+    pub sources: &'a [&'a str],
+    pub origin: Option<&'a str>,
+    pub short: Option<&'a str>,
+    pub user_read: bool,
+    pub outcome: Option<&'a str>,
+    /// `--seen-on`: a date as typed.
+    pub seen_on: Option<&'a str>,
+    /// `--until` or `--valid-until`: a date as typed.
+    pub until: Option<&'a str>,
 }
 
 fn refused(message: &str, code: i32) -> Outcome {
@@ -103,14 +126,24 @@ fn read_body(path: Option<&str>) -> Result<String, Outcome> {
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-/// The frontmatter of the new file, in `write._RENDER_ORDER`.
-fn record(
-    call: &Call,
-    claim: &str,
-    context: Option<&str>,
-    end: Option<&str>,
-) -> Vec<(Value, Value)> {
+/// What the options settle for the new file besides the claim.
+struct Fields {
+    end: End,
+    sources: Vec<String>,
+    log: Vec<String>,
+    short: Option<String>,
+}
+
+/// The end date of the memory: chosen by hand (`--until`, marked `manual`), or the lifetime of its kind.
+struct End {
+    date: Option<String>,
+    manual: bool,
+}
+
+/// The frontmatter of the new file, in `write._RENDER_ORDER`: a key is written when its value is set.
+fn record(call: &Call, claim: &str, context: Option<&str>, fields: &Fields) -> Vec<(Value, Value)> {
     let text = |value: &str| Value::Str(value.to_owned());
+    let list = |items: &[String]| Value::List(items.iter().map(|item| text(item)).collect());
     let mut meta = vec![
         (text("kind"), text(call.kind)),
         (text("claim"), text(claim)),
@@ -118,18 +151,32 @@ fn record(
         (text("observed"), Value::Int("1".to_owned())),
         (text("status"), text("active")),
     ];
-    let optional = [
-        ("context", context),
-        ("valid_until", end),
-        ("reach", call.reach),
-        ("weight", call.weight),
-        ("topic", call.topic.filter(|topic| !topic.is_empty())),
-    ];
-    for (key, value) in optional {
+    let mut put = |key: &str, value: Option<Value>| {
         if let Some(value) = value {
-            meta.push((text(key), text(value)));
+            meta.push((text(key), value));
         }
-    }
+    };
+    let some = |value: Option<&str>| value.map(text);
+    put("context", some(context));
+    put("valid_until", some(fields.end.date.as_deref()));
+    put("valid_until_set", some(fields.end.manual.then_some(MANUAL)));
+    put(
+        "sources",
+        (!fields.sources.is_empty()).then(|| list(&fields.sources)),
+    );
+    put("origin", some(call.origin));
+    put("reach", some(call.reach));
+    put("weight", some(call.weight));
+    put("short", some(fields.short.as_deref()));
+    let by_model = fields.short.is_some() && !call.user_read;
+    put("short_by", some(by_model.then_some("model")));
+    put("topic", some(call.topic.filter(|topic| !topic.is_empty())));
+    put("log", (!fields.log.is_empty()).then(|| list(&fields.log)));
+    let version = fields
+        .short
+        .as_ref()
+        .map(|short| format!("{} {short}", call.today));
+    put("versions", version.map(|version| list(&[version])));
     meta
 }
 
@@ -209,12 +256,13 @@ fn create(folder: &Path, claim: &str, rendered: &str) -> Result<(String, PathBuf
     }
 }
 
-/// The path as the command prints it: inside the project, or inside the store for a linked folder.
-fn shown(path: &Path, project: &Path, folder: &Path) -> String {
-    let base = if folder.parent() == Some(project) {
-        Some(project)
-    } else {
-        folder.parent().and_then(Path::parent)
+/// The path as the command prints it: inside the folder for the global scope, inside the project, or inside the
+/// store for a linked folder.
+fn shown(path: &Path, project: Option<&Path>, folder: &Path) -> String {
+    let base = match project {
+        None => Some(folder),
+        Some(project) if folder.parent() == Some(project) => Some(project),
+        Some(_) => folder.parent().and_then(Path::parent),
     };
     let relative = base.and_then(|base| path.strip_prefix(base).ok());
     match relative {
@@ -227,12 +275,20 @@ fn shown(path: &Path, project: &Path, folder: &Path) -> String {
     }
 }
 
-struct Plan {
-    project: PathBuf,
+/// Where the memory goes: the project (and its folder), or the global folder.
+struct Target {
+    scope: Scope,
+    /// The project root, for a project memory.
+    project: Option<PathBuf>,
     folder: PathBuf,
+}
+
+struct Plan {
+    target: Target,
     claim: String,
     rendered: String,
     registry: Option<register::Planned>,
+    screened: Screened,
 }
 
 /// `lines` of the related memories on stderr.
@@ -257,8 +313,16 @@ fn related_lines(found: &[&Memory]) -> String {
     out
 }
 
-/// The refusals Python prints for the text of the call, which read nothing; and the claim and context as stored.
-fn refusals(call: &Call) -> Result<(String, Option<String>), Outcome> {
+/// The claim, context and short form as stored.
+struct Stored {
+    claim: String,
+    context: Option<String>,
+    short: Option<String>,
+}
+
+/// The refusals Python prints for the text of the call, which read nothing; and the claim, context and short form
+/// as stored.
+fn refusals(call: &Call) -> Result<Stored, Outcome> {
     let claim = collapsed(call.claim);
     if claim.is_empty() {
         return Err(refused("mem: the claim is empty.", 2));
@@ -267,6 +331,22 @@ fn refusals(call: &Call) -> Result<(String, Option<String>), Outcome> {
         return defer("a claim with characters whose Unicode tables may differ");
     }
     let context = call.context.map(collapsed).filter(|text| !text.is_empty());
+    if call.short.is_some_and(|short| line_count(short) > 1) {
+        return Err(refused(
+            "mem: the short form must be one line: it has a line break.",
+            2,
+        ));
+    }
+    let short = call.short.map(collapsed);
+    if short
+        .as_deref()
+        .is_some_and(|short| !short.is_empty() && !valid_short(short))
+    {
+        return Err(refused(
+            &format!("mem: the short form must be one line of at most {SHORT_LIMIT} characters."),
+            2,
+        ));
+    }
     if let Some(topic) = call.topic.filter(|topic| !topic.is_empty())
         && !valid_topic(topic)
     {
@@ -275,11 +355,28 @@ fn refusals(call: &Call) -> Result<(String, Option<String>), Outcome> {
             2,
         ));
     }
-    Ok((claim, context))
+    if call.user_read && short.is_none() {
+        return Err(refused(
+            "mem: --user-read goes with --short: it says the owner read that text.",
+            2,
+        ));
+    }
+    let short = short.filter(|short| !short.is_empty());
+    if let Some(short) = &short
+        && !call.user_read
+        && !short_is_backed(&claim, short)
+    {
+        return defer("a short form Python refuses or whose words this port cannot read");
+    }
+    Ok(Stored {
+        claim,
+        context,
+        short,
+    })
 }
 
 /// The project and its memory folder, unless Python resolves them with side effects or the store is read-only.
-fn locate(call: &Call, folders: &Folders) -> Result<(PathBuf, PathBuf), Outcome> {
+fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
     let Ok(Some(project)) = folders.project_root(call.cwd, None) else {
         return defer("no project Python resolves without side effects");
     };
@@ -289,14 +386,49 @@ fn locate(call: &Call, folders: &Folders) -> Result<(PathBuf, PathBuf), Outcome>
     if in_read_only_store(call.store, &[&project, &folder]) {
         return defer("a read-only store");
     }
-    Ok((project, folder))
+    Ok(Target {
+        scope: Scope::Project,
+        project: Some(project),
+        folder,
+    })
 }
 
-/// The refusal of a kind that needs a source: the port writes none.
-fn refuse_unsourced(kind: &str) -> Result<(), Outcome> {
-    if matches!(kind, "finding" | "document") {
+/// The global folder, refused as Python refuses when there is none or it lies in a read-only store.
+fn locate_global(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
+    let Ok(root) = folders.memories_root(call.store) else {
+        return defer("a global folder Python resolves differently");
+    };
+    let Some(folder) = root else {
         return Err(refused(
-            &format!("mem: a {kind} needs at least one --source."),
+            "mem: no folder for global memories: set the plugin's \"memories\" option, or MEM_MEMORIES, or use a store made with \"mem init\".",
+            2,
+        ));
+    };
+    if in_read_only_store(call.store, &[&folder]) {
+        return Err(refused(
+            "mem: the memories folder is inside the store, which is read-only: it has no mem-store.yaml.",
+            2,
+        ));
+    }
+    Ok(Target {
+        scope: Scope::Global,
+        project: None,
+        folder,
+    })
+}
+
+/// The refusals of `_remember_check_options`: a case needs its session, a day is not in the future, a kind that
+/// needs a source has one. (Only values the parser takes get here: see `settle`.)
+fn check_options(call: &Call) -> Result<(), Outcome> {
+    if call.sources.is_empty() && (call.outcome.is_some() || call.seen_on.is_some()) {
+        return Err(refused("mem: --outcome and --seen-on need --source.", 2));
+    }
+    if call.seen_on.is_some_and(|on| on > call.today) {
+        return Err(refused("mem: --seen-on cannot be later than today.", 2));
+    }
+    if matches!(call.kind, "finding" | "document") && call.sources.is_empty() {
+        return Err(refused(
+            &format!("mem: a {} needs at least one --source.", call.kind),
             2,
         ));
     }
@@ -306,32 +438,46 @@ fn refuse_unsourced(kind: &str) -> Result<(), Outcome> {
 /// What the checks that read the filesystem and the settings settle.
 struct Checked<'a> {
     body_path: Option<&'a str>,
-    /// The end date of the kind's lifetime; `None` is for ever.
-    end: Option<String>,
+    end: End,
 }
 
 /// The reasons to hand the call over that need a read: the body file, `link-remotes`, the settings, the folder.
-fn check_files<'a>(call: &Call<'a>, folder: &Path) -> Result<Checked<'a>, Outcome> {
+fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outcome> {
     let body_path = body_path_of(call.body_file)?;
+    // `_remember_auto_link` runs for a project call that names no origin (a typed `mem remember`)
     let links = config::config_dir(call.env).map(|base| base.join(LINK_REMOTES));
-    if call.env.get("MEM_PROJECT").is_none()
+    if target.project.is_some()
+        && call.origin.is_none()
+        && call.env.get("MEM_PROJECT").is_none()
         && links
             .and_then(|file| std::fs::metadata(file).ok())
             .is_some_and(|meta| meta.len() > 0)
     {
         return defer("a link-remotes file the project may be linked by");
     }
-    let Some(lifetimes) = load_for(call.env, call.store, Some(folder), Scope::Project) else {
+    let project_folder = target.project.is_some().then_some(target.folder.as_path());
+    let Some(lifetimes) = load_for(call.env, call.store, project_folder, target.scope) else {
         return defer("settings Python reports problems about");
     };
-    let end = match lifetimes.of(call.kind) {
-        Some(days) => match plus_days(call.today, days) {
-            Some(end) => Some(end),
-            None => return defer("an end date past the year 9999"),
-        },
-        None => None,
+    let end = if let Some(date) = call.until {
+        End {
+            date: Some(date.to_owned()),
+            manual: true,
+        }
+    } else {
+        let date = match lifetimes.of(call.kind) {
+            Some(days) => match plus_days(call.today, days) {
+                Some(end) => Some(end),
+                None => return defer("an end date past the year 9999"),
+            },
+            None => None,
+        };
+        End {
+            date,
+            manual: false,
+        }
     };
-    if files::is_link(folder) || (folder.exists() && !folder.is_dir()) {
+    if files::is_link(&target.folder) || (target.folder.exists() && !target.folder.is_dir()) {
         return defer("a memory folder Python refuses or cannot create");
     }
     Ok(Checked { body_path, end })
@@ -342,49 +488,75 @@ fn render_head(
     call: &Call,
     claim: &str,
     context: Option<&str>,
-    end: Option<&str>,
+    fields: &Fields,
 ) -> Result<String, Outcome> {
-    let meta = record(call, claim, context, end);
+    let meta = record(call, claim, context, fields);
     yaml::dump(&Value::Map(meta), Layout::Block)
         .or_else(|_| defer("a record whose YAML this port does not write"))
 }
 
-/// The whole new file. The body is read last: every other reason to hand the call over is settled first.
-fn render(
-    head: &str,
-    claim: &str,
-    context: Option<&str>,
-    body_path: Option<&str>,
-) -> Result<String, Outcome> {
-    let body = read_body(body_path)?;
-    let texts = [claim, context.unwrap_or(""), &body];
-    if may_hold_secret(&texts) {
-        return defer("a text the secret scan may refuse");
-    }
+/// The whole new file, once the scans have cleared its texts.
+fn join(head: &str, body: String) -> String {
     let body = if body.is_empty() || body.ends_with('\n') {
         body
     } else {
         body + "\n"
     };
-    Ok(frontmatter::join(head, &body, None))
+    frontmatter::join(head, &body, None)
 }
 
 /// Everything up to the first write: the refusals Python prints, and every reason to hand the call over, in
-/// Python's order.
+/// Python's order. The body is read last: every other reason to hand the call over is settled first.
 fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
-    let (claim, context) = refusals(call)?;
-    let (project, folder) = locate(call, folders)?;
-    refuse_unsourced(call.kind)?;
-    let checked = check_files(call, &folder)?;
-    let head = render_head(call, &claim, context.as_deref(), checked.end.as_deref())?;
-    let registry = plan_registry(call.env, &project, call.today)?;
-    let rendered = render(&head, &claim, context.as_deref(), checked.body_path)?;
-    Ok(Plan {
-        project,
-        folder,
+    let Stored {
         claim,
-        rendered,
+        context,
+        short,
+    } = refusals(call)?;
+    let target = match call.scope {
+        Scope::Global => locate_global(call, folders)?,
+        Scope::Project => locate_project(call, folders)?,
+    };
+    check_options(call)?;
+    let checked = check_files(call, &target)?;
+    let on = call.seen_on.unwrap_or(call.today);
+    let Some((sources, log)) = stored_sources(call.sources, call.outcome, on) else {
+        return defer("a session source with characters whose lower case may differ");
+    };
+    let fields = Fields {
+        end: checked.end,
+        sources,
+        log,
+        short,
+    };
+    let head = render_head(call, &claim, context.as_deref(), &fields)?;
+    let registry = match &target.project {
+        Some(project) => plan_registry(call.env, project, call.today)?,
+        None => None,
+    };
+    let body = read_body(checked.body_path)?;
+    let slug = slug_of(&claim);
+    let texts = Texts {
+        claim: &claim,
+        context: context.as_deref(),
+        body: &body,
+        sources: call.sources,
+        slug: &slug,
+        short: fields.short.as_deref(),
+    };
+    let screened = screen(
+        call.env,
+        &texts,
+        call.kind,
+        call.scope == Scope::Global,
+        call.owner_approved,
+    )?;
+    Ok(Plan {
+        target,
+        claim,
+        rendered: join(&head, body),
         registry,
+        screened,
     })
 }
 
@@ -409,8 +581,25 @@ fn duplicates(same: &[&Memory]) -> Outcome {
     done(String::new(), stderr, 3)
 }
 
+/// The usage line of a finished call.
+fn log_remembered(call: &Call, scope: &str) {
+    let mut entry = vec![
+        ("cmd", Json::Str("remember".to_owned())),
+        ("scope", Json::Str(scope.to_owned())),
+    ];
+    if call.owner_approved {
+        entry.push(("owner_approved", Json::Bool(true)));
+    }
+    log_usage_line(call.store, &entry, call.env, call.cwd);
+}
+
 fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
-    let existing = load_memories(&plan.folder, Scope::Project);
+    let Target {
+        scope,
+        project,
+        folder,
+    } = &plan.target;
+    let existing = load_memories(folder, *scope);
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
     if live.iter().any(|m| {
         uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
@@ -420,31 +609,37 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     if !call.force {
         let same = same_claims(&live, &plan.claim);
         if !same.is_empty() {
+            plan.screened.make_list()?;
             return Ok(duplicates(&same));
         }
     }
     let Some(found) = related(&readable(&live), &plan.claim) else {
         return defer("a count this port cannot order");
     };
-    let exclude = plan_exclude(&plan.project, &plan.folder)?;
+    // the last reason to hand the call over is behind us: Python makes the list before it reads it
+    plan.screened.make_list()?;
+    let exclude = match project {
+        Some(project) => plan_exclude(project, folder)?,
+        None => Exclude::Nothing,
+    };
     let exclude_failed = match exclude {
         Exclude::Nothing => false,
         Exclude::Failed => true,
         Exclude::Write(path, text) => !write_exclude(&path, &text),
     };
-    let written = std::fs::create_dir_all(&plan.folder)
-        .and_then(|()| create(&plan.folder, &plan.claim, &plan.rendered));
+    let written =
+        std::fs::create_dir_all(folder).and_then(|()| create(folder, &plan.claim, &plan.rendered));
     let (handle, path) = match written {
         Ok(done) => done,
         Err(error) => {
             return Ok(refused(
-                &format!("mem: {}", files::io_error(&plan.folder, &error).text()),
+                &format!("mem: {}", files::io_error(folder, &error).text()),
                 2,
             ));
         }
     };
-    if plan.registry.is_some() {
-        refresh_registry(call.env, &plan.project, call.today);
+    if let (Some(project), Some(_)) = (project, &plan.registry) {
+        refresh_registry(call.env, project, call.today);
     }
     let mut stderr = String::new();
     if exclude_failed {
@@ -453,42 +648,66 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
         );
     }
     stderr.push_str(&related_lines(&found));
-    let mut entry = vec![
-        ("cmd", Json::Str("remember".to_owned())),
-        ("scope", Json::Str("project".to_owned())),
-    ];
-    if call.owner_approved {
-        entry.push(("owner_approved", Json::Bool(true)));
-    }
-    log_usage_line(call.store, &entry, call.env, call.cwd);
+    log_remembered(
+        call,
+        if project.is_some() {
+            "project"
+        } else {
+            "global"
+        },
+    );
     Ok(done(
-        format!(
-            "m:{handle}\t{}\n",
-            shown(&path, &plan.project, &plan.folder)
-        ),
+        format!("m:{handle}\t{}\n", shown(&path, project.as_deref(), folder)),
         stderr,
         0,
     ))
 }
 
-/// Runs the command under the write lock. Nothing is written when the answer is [`Outcome::Defer`].
+/// Runs the command: every refusal and every reason to defer that reads no record is settled first, as Python
+/// does before it takes the write lock, so such an answer never creates the lock file or its state folder; the
+/// load, the duplicate check and the write run under the lock. Nothing is written when the answer is
+/// [`Outcome::Defer`].
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
-    run_locked(call.env, || decide(call))
+    match settle(call) {
+        Ok(plan) => run_locked(call.env, || apply(call, &plan)),
+        Err(outcome) => outcome,
+    }
 }
 
-fn decide(call: &Call) -> Result<Outcome, Outcome> {
+/// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
+/// transcript origin (sessions and their standing), a global write while the settle flag may start a run.
+fn parsed(call: &Call) -> Result<(), Outcome> {
+    let dates = [call.until, call.seen_on];
     if !KINDS.contains(&call.kind)
         || call.reach.is_some_and(|reach| !REACHES.contains(&reach))
         || call.weight.is_some_and(|weight| !WEIGHTS.contains(&weight))
+        || call.origin.is_some_and(|origin| !ORIGINS.contains(&origin))
+        || call
+            .outcome
+            .is_some_and(|outcome| !OUTCOMES.contains(&outcome))
+        || dates
+            .iter()
+            .flatten()
+            .any(|date| strict_date(date).is_none())
     {
         return defer("a value the parser refuses");
     }
+    if call.origin == Some("transcript") {
+        return defer("a record from a transcript");
+    }
+    if call.scope == Scope::Global && call.env.get(SETTLE_FLAG) == Some("1") {
+        return defer("a global write that may start a settle run");
+    }
+    Ok(())
+}
+
+fn settle(call: &Call) -> Result<Plan, Outcome> {
+    parsed(call)?;
     let Ok(folders) = Folders::new(call.env) else {
         return defer("a location Python resolves with side effects");
     };
-    let plan = prepare(call, &folders)?;
-    apply(call, &plan)
+    prepare(call, &folders)
 }
 
 #[cfg(test)]

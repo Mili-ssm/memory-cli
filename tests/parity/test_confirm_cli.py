@@ -271,6 +271,16 @@ def test_a_root_that_is_not_a_folder_changes_nothing_for_a_memory(lone, machine,
     assert code == 0
 
 
+def test_an_empty_memories_variable_falls_through_to_the_store_in_both(lone, machine, tmp_path):
+    [(code, _, _)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "--global", "g-lesson"], env={"MEM_MEMORIES": ""})],
+    )
+    assert code == 0
+
+
 def test_the_global_flag_picks_the_scope_of_a_handle_in_both(lone, machine, tmp_path):
     outcomes = compare(
         lone,
