@@ -164,7 +164,7 @@ pub fn utc_now() -> String {
 pub fn utc_stamp(env: &Env) -> String {
     let pinned = env.get("MEM_TEST_CLOCK") == Some("1") && env.get("MEM_TEST_NOW").is_some();
     pinned
-        .then(|| crate::session::now(env))
+        .then(|| crate::config::now(env))
         .and_then(rounded_timestamp)
         .map_or_else(utc_now, |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }

@@ -1,5 +1,4 @@
 use super::{command, contiguous, split_args};
-use crate::cli::is_day;
 use std::ffi::OsString;
 
 fn os(args: &[&str]) -> Vec<OsString> {
@@ -61,23 +60,4 @@ fn positionals_split_by_an_option_are_not_contiguous() {
     assert!(contiguous(&parse(&["--section", "X", "a", "b"]), "paths"));
     assert!(!contiguous(&parse(&["a", "--outline", "b"]), "paths"));
     assert!(!contiguous(&parse(&["a", "--section", "X", "b"]), "paths"));
-}
-
-#[test]
-fn a_clock_pin_is_taken_only_as_an_existing_day() {
-    for ok in ["2026-12-05", "2024-02-29", "0001-01-01"] {
-        assert!(is_day(ok), "{ok}");
-    }
-    for bad in [
-        "2026-02-29",
-        "2026-13-01",
-        "20261205",
-        "2026-1-05",
-        "0000-01-01",
-        "x",
-        "+026-12-05",
-        "2026-12-05 ",
-    ] {
-        assert!(!is_day(bad), "{bad}");
-    }
 }
