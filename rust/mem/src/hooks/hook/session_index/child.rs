@@ -2,19 +2,22 @@
 //!
 //! `hooks/session_index.py` runs the engine's `session_start` on a thread and stops waiting for it `TIME_LIMIT`
 //! seconds after the hook started. Here the engine is a child of the binary: it gets the hook's input (already
-//! decoded, as Python's handler has it) and the exports, and on a time-out it is killed without waiting for it.
+//! decoded, as Python's handler has it) and the exports, and on a time-out its whole process group is killed
+//! (`kill_tree`) without waiting for it.
 
 use mem_core::config::Env;
+use mem_core::platform::processes::kill_tree;
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What `mem session-index --hook` printed, `None` when it could not start, failed, or did not finish in `limit`.
 pub(super) fn text(env: &Env, input: &str, limit: Duration) -> Option<Vec<u8>> {
     if limit.is_zero() {
         return None;
     }
+    let deadline = Instant::now() + limit;
     let launcher = crate::fallback::launcher()?;
     let mut command = Command::new(launcher);
     command
@@ -24,6 +27,8 @@ pub(super) fn text(env: &Env, input: &str, limit: Duration) -> Option<Vec<u8>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0); // a group to kill whole
     let mut child = command.spawn().ok()?;
     let (stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
     let input = input.as_bytes().to_vec();
@@ -39,12 +44,30 @@ pub(super) fn text(env: &Env, input: &str, limit: Duration) -> Option<Vec<u8>> {
         let _ = done.send(printed);
     });
     let Ok(printed) = finished.recv_timeout(limit) else {
-        let _ = child.kill(); // not waited for: the hook answers now
+        give_up(&mut child);
         return None;
     };
-    child
-        .wait()
-        .ok()
-        .filter(std::process::ExitStatus::success)
-        .map(|_| printed)
+    let Some(status) = wait_until(&mut child, deadline) else {
+        give_up(&mut child);
+        return None;
+    };
+    status.success().then_some(printed)
+}
+
+/// Kills the child's tree; neither the kill nor the exit is waited for: the hook answers now.
+fn give_up(child: &mut Child) {
+    let _ = kill_tree(child, true);
+}
+
+/// The exit status of `child`, polled until `deadline`; `None` when it still runs then.
+fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

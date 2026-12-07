@@ -119,6 +119,7 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
     warm: bool = True,
     env: dict[str, str | None] | None = None,
     data_files: dict[str, bytes] | None = None,
+    fifos: tuple[str, ...] = (),
 ) -> Result:
     """One hook call on a data folder of its own: the machine's, warmed by Python, then `data_files` put in it."""
     shutil.copytree(machine.home / "state" / "agent-memory", where)
@@ -138,6 +139,9 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
         target = where / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+    for name in fifos:  # a file that blocks every reader: no answer, from either implementation
+        (where / name).unlink(missing_ok=True)
+        os.mkfifo(where / name)
     done = subprocess.run(
         [*command, "hook", "session-index", *args],
         env=environment(machine, where, env or {}),
@@ -369,20 +373,33 @@ def test_a_start_python_must_answer_prints_the_rules_when_there_is_no_python(
     assert "hooks/log.jsonl" not in out[3]
 
 
-def fake_python(folder: Path, binary: Path, body: str) -> list[str]:
-    """The binary with a `mem-py` whose interpreter is a script running `body`; the sweep and the child both use it."""
+def fake_python(
+    folder: Path, binary: Path, body: str, *, package: bool = True, shebang: str | None = None
+) -> list[str]:
+    """The binary with a `mem-py` whose interpreter is a script running `body`; the sweep and the child both use it.
+
+    `package` puts a `memory_cli` in the `site-packages` of the interpreter's prefix, as an installation has it
+    (without it the binary cannot know where Python looks for the package). `shebang` replaces the launcher's line."""
     shutil.copy2(binary, folder / "mem")
     interpreter = folder / "fake-python"
     interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
     interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
-    (folder / "mem-py").write_text(f"#!{interpreter}\n", newline="\n")
+    (folder / "mem-py").write_text(f"#!{shebang or interpreter}\n", newline="\n")
     (folder / "mem-py").chmod(0o755)
+    if package:
+        resources = site_of(folder) / "memory_cli" / "core" / "resources.py"
+        resources.parent.mkdir(parents=True)
+        resources.write_text("", newline="\n")
     return [str(folder / "mem")]
 
 
+def site_of(folder: Path) -> Path:
+    return (folder.parent / "lib" / "python3.12" / "site-packages").resolve()
+
+
 def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp_path):
-    folder = tmp_path / "slow-bin"
-    folder.mkdir()
+    folder = tmp_path / "prefix" / "slow-bin"
+    folder.mkdir(parents=True)
     command = fake_python(folder, mem_binary, "exec sleep 30")
     began = time.monotonic()
     out = side(
@@ -394,8 +411,8 @@ def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp
 
 
 def test_a_child_that_fails_gives_the_rules(mem_binary, shared, tmp_path):
-    folder = tmp_path / "failing-bin"
-    folder.mkdir()
+    folder = tmp_path / "prefix" / "failing-bin"
+    folder.mkdir(parents=True)
     command = fake_python(folder, mem_binary, "echo partial; exit 3")
     out = side(command, shared, tmp_path / "run", [], stdin=payload(shared), warm=False)
     assert out[:3] == (0, fallback("claude").encode() + b"\n", "")
@@ -413,14 +430,14 @@ def wait_for(path: Path) -> str:
 
 
 def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
-    folder = tmp_path / "sweep-bin"
-    folder.mkdir()
+    folder = tmp_path / "prefix" / "sweep-bin"
+    folder.mkdir(parents=True)
     seen = tmp_path / "sweep.txt"
     command = fake_python(
         folder,
         mem_binary,
         f'{{ echo "args: $*"; echo "runner: $MEM_RUNNER_OPTION"; echo "store: $MEM_STORE"; '
-        f'echo "sid: $(ps -o sid= -p $$ | tr -d " ") pid: $$"; cat; echo; echo end; }} > "{seen}"',
+        f'echo "pythonpath: $PYTHONPATH"; echo "sid: $(ps -o sid= -p $$ | tr -d " ") pid: $$"; cat; echo; echo end; }} > "{seen}"',
     )
     stdin = b"\xef\xbb\xbf" + payload(shared, source="sweep")
     out = side(
@@ -433,6 +450,7 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
             "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true",
             "CLAUDE_PLUGIN_OPTION_RUNNER": "mine",
             "CLAUDE_CODE_EXECPATH": "/opt/claude",
+            "PYTHONPATH": "/keep::/more",
             "MEM_STORE": None,
             "CLAUDE_PLUGIN_OPTION_STORE": str(shared.store),
         },
@@ -441,6 +459,7 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
     text = wait_for(seen)
     assert "args: -P -m memory_cli --bin mem-capture sweep --claude /opt/claude\n" in text
     assert "runner: mine\n" in text
+    assert f"pythonpath: {site_of(folder)}:/keep:/more\n" in text
     assert f"store: {shared.store}\n" in text
     ids = re.search(r"sid: (\d+) pid: (\d+)", text)
     assert ids is not None
@@ -450,6 +469,54 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
         json.loads(text.split("pid: " + pid + "\n", 1)[1].rsplit("\nend\n", 1)[0].strip())["source"]
         == "sweep"
     )
+
+
+def test_the_sweep_runs_the_interpreter_an_env_launcher_names(mem_binary, shared, tmp_path):
+    folder = tmp_path / "prefix" / "env-bin"
+    folder.mkdir(parents=True)
+    seen = tmp_path / "sweep.txt"
+    command = fake_python(
+        folder,
+        mem_binary,
+        f'{{ echo "args: $*"; echo end; }} > "{seen}"',
+        shebang="/usr/bin/env fake-python",
+    )
+    out = side(
+        command,
+        shared,
+        tmp_path / "run",
+        [],
+        stdin=payload(shared),
+        env={
+            "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true",
+            "PATH": f"{folder}:{os.environ['PATH']}",
+        },
+    )
+    assert out[0] == 0
+    assert out[1].startswith(b"memory: the mem command")
+    assert wait_for(seen).startswith("args: -P -m memory_cli --bin mem-capture sweep")
+
+
+def test_a_sweep_where_python_would_look_elsewhere_for_the_package_is_handed_over(
+    mem_binary, shared, tmp_path
+):
+    """Its `PYTHONPATH` cannot be known (no `memory_cli` in the interpreter's installation): Python answers, and
+    nothing was read or written before."""
+    folder = tmp_path / "prefix" / "bare-bin"
+    folder.mkdir(parents=True)
+    command = fake_python(folder, mem_binary, "exit 7", package=False)
+    before = files_of(shared.home / "state" / "agent-memory")
+    out = side(
+        command,
+        shared,
+        tmp_path / "run",
+        [],
+        stdin=payload(shared),
+        warm=False,
+        env={"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"},
+    )
+    assert out[0] == 7  # `mem-py` ran, with the whole argv
+    assert out[3] == before
 
 
 def test_a_sweep_with_no_interpreter_is_handed_over_before_anything_is_read(
@@ -514,3 +581,74 @@ def test_standard_input_left_open_costs_the_two_second_deadline(commands, shared
     assert 1.8 < time.monotonic() - began < 6
     assert process.returncode == 0
     assert out.startswith(b"memory: the mem command")
+
+
+def test_a_deleted_current_folder_is_handed_over_before_anything_is_read(
+    commands, shared, tmp_path
+):
+    before = files_of(shared.home / "state" / "agent-memory")
+    where = tmp_path / "run"
+    shutil.copytree(shared.home / "state" / "agent-memory", where)
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    done = subprocess.run(
+        [
+            "sh",
+            "-c",
+            'cd "$1" && rmdir "$1" && shift && exec "$@"',
+            "sh",
+            str(gone),
+            *commands["lone"],
+            "hook",
+            "session-index",
+        ],
+        env=environment(shared, where, {}),
+        input=payload(shared),
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode != 0
+    assert "mem-py" in done.stderr.decode()
+    assert files_of(where) == before
+
+
+def test_a_default_store_python_would_spell_differently_is_handed_over(commands, shared, tmp_path):
+    """With no store option the marked default store is the store; `<xdg>//` is a path `Path` prints another way."""
+    data = tmp_path / "xdg" / "x" / "agent-memory"
+    shutil.copytree(shared.store, data / "store")
+    env: dict[str, str | None] = {
+        "MEM_STORE": None,
+        "CLAUDE_PLUGIN_OPTION_STORE": None,
+        "XDG_DATA_HOME": f"{tmp_path}/xdg//x",
+    }
+    before = files_of(data / "store")
+    out = side(
+        commands["lone"], shared, tmp_path / "lone", [], stdin=payload(shared), warm=False, env=env
+    )
+    assert out[0] != 0
+    assert "mem-py" in out[2]
+    assert files_of(data / "store") == before
+    assert out[3] == files_of(shared.home / "state" / "agent-memory")
+
+
+def test_a_text_that_outlasts_the_limit_is_the_rules_as_in_python(commands, shared, tmp_path):
+    """The registry is a file nobody can read (no writer on a FIFO): the engine hangs, in either implementation, and
+    the hook prints the rules `TIME_LIMIT` after it started."""
+    results = []
+    for name in ("python", "lone"):
+        began = time.monotonic()
+        results.append(
+            side(
+                commands[name],
+                shared,
+                tmp_path / name,
+                [],
+                stdin=payload(shared),
+                data_files=STATUS,
+                fifos=("projects.json",),
+            )
+        )
+        assert 3.5 < time.monotonic() - began < 8
+    assert results[0] == results[1]
+    assert results[1][1] == b"memory-cli 0.9.1 ok\n" + fallback("claude").encode() + b"\n"

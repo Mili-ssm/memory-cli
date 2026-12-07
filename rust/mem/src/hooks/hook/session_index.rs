@@ -10,7 +10,7 @@
 //! time-out, or when the child fails, the fixed rules text is printed, as Python prints it.
 //!
 //! Handed to Python whole, before the input is read (`needs_python`): Windows, the Codex host (its options come from
-//! config files), a sweep wanted where the binary cannot learn the interpreter, a default store Python spells another
+//! config files), a sweep wanted where the binary cannot learn the interpreter and its `memory_cli` folder, a default store Python spells another
 //! way, and a current folder that is gone.
 
 mod check_cache;
@@ -25,6 +25,7 @@ use super::{input, status};
 use mem_core::config::{self, Env};
 use mem_core::platform::WINDOWS;
 use mem_core::session::{Index, Started, fixed_rules, session_start};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// `TIME_LIMIT` of `hooks/session_index.py`, counted from the start of the hook.
@@ -35,7 +36,7 @@ pub(super) fn needs_python(env: &Env) -> bool {
     WINDOWS
         || std::env::current_dir().is_err()
         || options::store_spelled_by_python(env)
-        || (env.get_exact(options::AUTO_CAPTURE) == Some("true") && sweep::interpreter().is_none())
+        || (env.get_exact(options::AUTO_CAPTURE) == Some("true") && sweep::install(env).is_none())
 }
 
 /// The text the engine's reads answer, with the log line written for it; `None` when Python must give it.
@@ -67,11 +68,32 @@ fn native(env: &Env, input: &str) -> Option<String> {
     Some(text)
 }
 
-/// The session text as bytes: native, else Python's, else nothing.
+/// The session text as bytes: native, else Python's, else nothing. As Python's worker thread, the native text is
+/// waited for until `TIME_LIMIT` after `started` and then given up on, not waited for: the hook prints the rules and
+/// the process exit ends the thread.
 fn session_text(env: &Env, input: &str, started: Instant) -> Vec<u8> {
-    native(env, input).map_or_else(
+    text_within(started, TIME_LIMIT, env, input, native)
+}
+
+/// [`session_text`] with the native text (`native`) given, so a test can slow it down.
+fn text_within(
+    started: Instant,
+    limit: Duration,
+    env: &Env,
+    input: &str,
+    native: impl FnOnce(&Env, &str) -> Option<String> + Send + 'static,
+) -> Vec<u8> {
+    let (done, finished) = mpsc::channel();
+    let worker = (env.clone(), input.to_owned());
+    std::thread::spawn(move || {
+        let _ = done.send(native(&worker.0, &worker.1));
+    });
+    let Ok(answer) = finished.recv_timeout(limit.saturating_sub(started.elapsed())) else {
+        return Vec::new();
+    };
+    answer.map_or_else(
         || {
-            let left = TIME_LIMIT.saturating_sub(started.elapsed());
+            let left = limit.saturating_sub(started.elapsed());
             child::text(env, input, left).unwrap_or_default()
         },
         String::into_bytes,
@@ -83,10 +105,10 @@ pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
     let input = payload::decode(&input::read_stdin(input::DEADLINE));
     let env = options::exported(env);
     if env.get_exact(options::AUTO_CAPTURE) == Some("true")
-        && let Some(interpreter) = sweep::interpreter()
+        && let Some(install) = sweep::install(&env)
     {
         let runner = env.get_exact(options::RUNNER).unwrap_or_default();
-        sweep::start(&env, &interpreter, &input, runner);
+        sweep::start(&env, &install, &input, runner);
     }
     check_cache::forget_failed(&env);
     let mut text = session_text(&env, &input, started);
@@ -104,7 +126,31 @@ pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::text_within;
+    use mem_core::config::Env;
     use mem_core::session::fixed_rules;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_native_text_that_outlasts_the_limit_is_given_up_on() {
+        let slow = |_: &Env, _: &str| {
+            std::thread::sleep(Duration::from_secs(30));
+            Some("late".to_owned())
+        };
+        let began = Instant::now();
+        let text = text_within(began, Duration::from_millis(200), &Env::default(), "", slow);
+        assert_eq!(text, Vec::<u8>::new());
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let quick = |_: &Env, input: &str| Some(format!("text of {input}"));
+        let text = text_within(
+            Instant::now(),
+            Duration::from_secs(5),
+            &Env::default(),
+            "x",
+            quick,
+        );
+        assert_eq!(text, b"text of x");
+    }
 
     #[test]
     fn the_fixed_text_is_the_two_heredocs_of_the_bash_hook() {
