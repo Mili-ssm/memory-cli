@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sysconfig
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,11 +26,16 @@ if TYPE_CHECKING:
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 TODAY = datetime.date(2026, 12, 6)
 NOW = "1796544000"  # 2026-12-06T08:00:00Z
+PINNED_STAMP = "2026-12-06T08:00:00Z"
 # what each run leaves: the records' canonical forms differ in bytes (not in types) only where `yaml::dump` documents it
 BYTE_RATE: dict[str, int] = {"bytes": 0, "types": 0}
 IGNORED = {"memory-write.lock"}
 # Python stamps the undo marker of `restore` with the real clock, which `MEM_TEST_CLOCK` does not pin
 RESTORE_STAMP = re.compile(rb'("t": ")[^"]*(", "action": "restore")')
+# What a restore writes, in the key order of Python's `journal.undo_marker_line`
+RESTORE_MARKER = re.compile(
+    r'\{"t": "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "action": "restore", "handle": "[^"]*", "undone": "[^"]*"\}'
+)
 
 
 @dataclass
@@ -173,6 +179,23 @@ def raw(work: Path) -> dict[str, bytes]:
     }
 
 
+def restore_markers(work: Path) -> list[str]:
+    """The restore markers in every `.curation-log` under the machine."""
+    return [
+        line
+        for path in sorted(work.rglob(".curation-log"))
+        for line in path.read_text("utf-8").splitlines()
+        if '"action": "restore"' in line
+    ]
+
+
+def assert_real_stamps(before: list[str], after: list[str]) -> None:
+    """Each marker a call wrote has the format of Python's `t`, and the real time: `MEM_TEST_CLOCK` pins none."""
+    for line in (Counter(after) - Counter(before)).elements():
+        assert RESTORE_MARKER.fullmatch(line), line
+        assert f'"t": "{PINNED_STAMP}"' not in line, line
+
+
 def compare(
     native: list[str],
     machine: Machine,
@@ -186,7 +209,9 @@ def compare(
         if setup is not None:
             setup(work)
         before = raw(work)
+        markers = restore_markers(work)
         results = execute(command, machine, work, calls)
+        assert_real_stamps(markers, restore_markers(work))
         outcomes.append((results, snapshot(work), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
     assert rs_results == py_results

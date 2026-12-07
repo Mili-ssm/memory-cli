@@ -156,7 +156,8 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
                 Err(error) => Err(error.to_string()),
             },
             Effect::Restore { before, key } => {
-                crate::memories::write::restore(&after, before, key, &now)
+                // Python stamps the undo marker with the real clock, whatever `MEM_TEST_CLOCK` pins
+                crate::memories::write::restore(&after, before, key, &usage::utc_now())
                     .map_err(|error| error.message)
             }
         };

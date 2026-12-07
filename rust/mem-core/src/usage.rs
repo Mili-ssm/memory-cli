@@ -150,8 +150,9 @@ fn append(
     options.open(path)?.write_all(line.as_bytes())
 }
 
-/// The current time as `%Y-%m-%dT%H:%M:%SZ` in UTC.
-fn utc_now() -> String {
+/// The current time as `%Y-%m-%dT%H:%M:%SZ` in UTC; no test pin changes it (the undo marker of `restore` is stamped so).
+#[must_use]
+pub fn utc_now() -> String {
     jiff::Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%SZ")
         .to_string()
