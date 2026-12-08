@@ -7,7 +7,8 @@
 //! to Python. Python takes no write lock and touches no index for this command.
 //!
 //! `add` and `append` (a section added, text added to one) are in `part.rs`, with the edits of the file in
-//! `section.rs`, the part Python accepts in `sources.rs` and the headings of a file in `headings.rs`.
+//! `section.rs`, the part Python accepts in `sources.rs` and the headings of a file in `headings.rs`. What
+//! `mem check` needs (the syntheses that load, whether a part has a problem) is in `verdict.rs`.
 
 mod covered;
 mod headings;
@@ -16,8 +17,12 @@ mod plan;
 mod references;
 mod section;
 mod sources;
+mod verdict;
 
 pub use self::part::{PartRequest, Verb, write_part};
+pub(in crate::notes) use self::verdict::{
+    Loaded, is_summary, load, part_is_clean, summary_is_clean,
+};
 
 use self::covered::covered_by;
 use self::plan::{Options, Plan, plan};

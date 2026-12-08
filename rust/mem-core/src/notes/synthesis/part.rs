@@ -107,7 +107,7 @@ fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String>
 
 /// The file a link of a part names, when `_target_problem` finds none for it: an existing note of the store. A
 /// target this port cannot resolve as Python does gives `None`, as one that names no note.
-fn note_path(root: &Path, target: &str) -> Option<PathBuf> {
+pub(super) fn note_path(root: &Path, target: &str) -> Option<PathBuf> {
     if target.contains(['%', '\\']) {
         return None;
     }

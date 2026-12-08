@@ -214,6 +214,20 @@ def test_a_store_given_with_root_and_a_relative_path(lone, machine, tmp_path):
     assert code == 0
 
 
+def test_a_store_with_a_clean_synthesis_is_judged_and_committed_natively(lone, machine, tmp_path):
+    link = "[Attention](../knowledge/computing/attention-replaces-recurrence.md)"
+    text = (
+        "---\ntitle: One\ntopics: [computing]\ncreated: 2026-11-07\nupdated: 2026-11-07\n---\n\n"
+        f"## Summary\n\nShort.\n\n## Part A\n\nIt replaces recurrence. {link}\n\nSources: {link}\n"
+    )
+    setup = chain(
+        touch_note, lambda w: write(store_of(w) / "syntheses" / "one.md", text.encode("utf-8"))
+    )
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, setup)
+    assert (code, err) == (0, "")
+    assert out == "<id>\n"
+
+
 def test_a_deleted_note_is_committed(lone, machine, tmp_path):
     run_one(lone, machine, tmp_path, [*COMMIT, "-m", "x"], lambda w: (store_of(w) / LIT).unlink())
 

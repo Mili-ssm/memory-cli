@@ -3,11 +3,11 @@
 //! `mem remember`, native for `[--root ROOT] remember --kind KIND --claim CLAIM` with any of `--context`,
 //! `--topic`, `--reach`, `--weight`, `--origin`, `--outcome`, `--short`, `--seen-on`, `--until` (or `--valid-until`),
 //! `--body-file PATH`, `--source` (repeated), `--global`, `--force`, `--owner-approved`, `--user-read`, each other
-//! option at most once and written apart from its value (`mem_core::memories::remember`). Everything else goes to
+//! option at most once, its value in the next word or after `=` (`mem_core::memories::remember`). Everything else goes to
 //! `mem-py` unchanged, decided before the first write and before standard input is read: `--for` (the lifetimes of
 //! `--for`), `--until` together with `--valid-until`, `--body-file -` (standard input), `--help`, a parse error,
-//! an abbreviated or `=` option, a value that starts with `-`, and a call the engine cannot answer like Python
-//! before it writes (a transcript origin, a session, a scan hit, the settle flag on a global write ...).
+//! an abbreviated option, an empty `=` value, a value that starts with `-`, and a call the engine cannot answer like Python
+//! before it writes (a transcript origin with an end date or a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
 
 use crate::cli;
 use mem_core::config::{self, Env};
@@ -42,18 +42,22 @@ struct Options<'a> {
     user_read: bool,
 }
 
-fn set<'a>(slot: &mut Option<&'a str>, value: Option<&'a OsString>) -> Option<()> {
-    let value = value?.to_str().filter(|text| !text.starts_with('-'))?;
+fn set<'a>(slot: &mut Option<&'a str>, value: Option<&'a str>) -> Option<()> {
+    let value = value.filter(|text| !text.starts_with('-'))?;
     slot.replace(value).is_none().then_some(())
-}
-
-/// The value of an option that is typed more than once.
-fn value(value: Option<&OsString>) -> Option<&str> {
-    value?.to_str().filter(|text| !text.starts_with('-'))
 }
 
 fn flag(slot: &mut bool) -> Option<()> {
     (!std::mem::replace(slot, true)).then_some(())
+}
+
+/// An option word as argparse splits it: `--name=value` is `--name` with its value in the word (an empty one is
+/// left to Python); any other word is the name alone.
+fn split_word(word: &str) -> (&str, Option<&str>) {
+    match word.split_once('=') {
+        Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+        _ => (word, None),
+    }
 }
 
 /// The options of a call this binary answers; `None` for any other shape.
@@ -61,24 +65,32 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
     let mut options = Options::default();
     let mut words = rest.iter();
     while let Some(word) = words.next() {
-        match word.to_str()? {
-            "--kind" => set(&mut options.kind, words.next())?,
-            "--claim" => set(&mut options.claim, words.next())?,
-            "--context" => set(&mut options.context, words.next())?,
-            "--topic" => set(&mut options.topic, words.next())?,
-            "--reach" => set(&mut options.reach, words.next())?,
-            "--weight" => set(&mut options.weight, words.next())?,
-            "--body-file" => set(&mut options.body_file, words.next())?,
-            "--origin" => set(&mut options.origin, words.next())?,
-            "--short" => set(&mut options.short, words.next())?,
-            "--outcome" => set(&mut options.outcome, words.next())?,
-            "--seen-on" => set(&mut options.seen_on, words.next())?,
-            "--until" | "--valid-until" => set(&mut options.until, words.next())?,
-            "--source" => options.sources.push(value(words.next())?),
-            "--global" => flag(&mut options.global)?,
-            "--user-read" => flag(&mut options.user_read)?,
-            "--force" => flag(&mut options.force)?,
-            "--owner-approved" => flag(&mut options.owner_approved)?,
+        let (name, inline) = split_word(word.to_str()?);
+        // the value is in the word after `=`, else the next word; a flag takes none
+        let mut value = || match inline {
+            Some(text) => Some(text).filter(|text| !text.is_empty()),
+            None => words.next()?.to_str(),
+        };
+        match name {
+            "--kind" => set(&mut options.kind, value())?,
+            "--claim" => set(&mut options.claim, value())?,
+            "--context" => set(&mut options.context, value())?,
+            "--topic" => set(&mut options.topic, value())?,
+            "--reach" => set(&mut options.reach, value())?,
+            "--weight" => set(&mut options.weight, value())?,
+            "--body-file" => set(&mut options.body_file, value())?,
+            "--origin" => set(&mut options.origin, value())?,
+            "--short" => set(&mut options.short, value())?,
+            "--outcome" => set(&mut options.outcome, value())?,
+            "--seen-on" => set(&mut options.seen_on, value())?,
+            "--until" | "--valid-until" => set(&mut options.until, value())?,
+            "--source" => options
+                .sources
+                .push(value().filter(|text| !text.starts_with('-'))?),
+            "--global" if inline.is_none() => flag(&mut options.global)?,
+            "--user-read" if inline.is_none() => flag(&mut options.user_read)?,
+            "--force" if inline.is_none() => flag(&mut options.force)?,
+            "--owner-approved" if inline.is_none() => flag(&mut options.owner_approved)?,
             _ => return None,
         }
     }
@@ -169,6 +181,7 @@ mod tests {
             vec!["--outcome", "worked", "--seen-on", "2026-12-01"],
             vec!["--until", "2027-01-01"],
             vec!["--valid-until", "2027-01-01"],
+            vec!["--topic=x", "--source=a", "--weight=light"],
         ] {
             assert!(parse(&with(&good)).is_some(), "{good:?}");
         }
@@ -184,7 +197,10 @@ mod tests {
             vec!["--force", "--force"],
             vec!["--topic"],
             vec!["--topic", "-x"],
-            vec!["--topic=x"],
+            vec!["--topic="],
+            vec!["--topic=-x"],
+            vec!["--global=1"],
+            vec!["--cl=x"],
             vec!["--cl", "x"],
             vec!["-h"],
         ] {

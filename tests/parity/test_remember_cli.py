@@ -11,6 +11,7 @@ Skipped when the Rust binary or the `mem-py` launcher is missing.
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import os
 import subprocess
@@ -457,8 +458,22 @@ DEFERRED = {
         "project",
     ),
     "secret-in-short": ([*LESSON, "x y", "--short", "password = hunter2hunter2"], {}, "project"),
-    "origin-transcript": (
-        [*LESSON, "x y", "--origin", "transcript", "--source", "session s1"],
+    "transcript-with-an-end": (
+        [
+            *LESSON,
+            "x y",
+            "--origin",
+            "transcript",
+            "--source",
+            "session s1",
+            "--until",
+            "2027-01-01",
+        ],
+        {},
+        "project",
+    ),
+    "transcript-source-python-quotes": (
+        [*LESSON, "x y", "--origin", "transcript", "--source", "session it's project zz"],
         {},
         "project",
     ),
@@ -493,7 +508,11 @@ DEFERRED = {
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
     "missing-claim": (["remember", "--kind", "lesson"], {}, "project"),
     "abbreviation": (["remember", "--kind", "lesson", "--cl", "x y"], {}, "project"),
-    "equals-form": (["remember", "--kind=lesson", "--claim", "x y"], {}, "project"),
+    "equals-empty-value": (["remember", "--kind", "lesson", "--claim="], {}, "project"),
+    "equals-dash-value": (["remember", "--kind", "lesson", "--claim=-x y"], {}, "project"),
+    "equals-on-a-flag": ([*LESSON, "x y", "--global=1"], {}, "project"),
+    "equals-abbreviation": (["remember", "--kind", "lesson", "--cl=x y"], {}, "project"),
+    "equals-repeated": ([*LESSON, "x y", "--claim=z"], {}, "project"),
     "dash-value": ([*LESSON, "-5 degrees"], {}, "project"),
     "repeated": ([*LESSON, "x y", "--context", "a", "--context", "b"], {}, "project"),
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
@@ -854,6 +873,182 @@ def test_a_session_source_and_an_outcome_make_a_case_of_the_log(lone, machine, t
     )
     text = (tmp_path / "m" / "home" / "proj" / ".memory" / "a-claim.md").read_text("utf-8")
     assert "2026-12-02 session s1 failed" in text and "2026-12-02 session s2 failed" in text
+
+
+EQUALS = {
+    "kind-and-claim": ["remember", "--kind=lesson", "--claim=x  y: z=1"],
+    "mixed": ["remember", "--kind", "lesson", "--claim=x y", "--context=c=d", "--weight=light"],
+    "sources": [*LESSON, "x y", "--source=a.md", "--source", "b.md", "--source=session s1"],
+    "everything": [
+        *("remember", "--kind=lesson", "--claim=x y", "--origin=transcript", "--reach=general"),
+        *("--weight=light", "--source=session s1", "--short=A short", "--topic=api", "--user-read"),
+        *("--body-file=WORK/home/body.md", "--force", "--global"),
+    ],
+}
+
+
+@pytest.mark.parametrize("name", list(EQUALS))
+def test_an_option_given_as_name_equals_value_is_written_as_python_writes_it(
+    name, lone, machine, tmp_path
+):
+    args = [arg.replace("WORK", str(tmp_path / "m")) for arg in EQUALS[name]]
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0 and out.startswith("m:")
+
+
+KEY_A, KEY_B = "0123456789ab", "ba9876543210"
+FROM_SESSION = [*LESSON, "A session claim", "--origin", "transcript", "--reach", "general"]
+
+
+def sessions(*entries: str) -> list[str]:
+    return [word for entry in entries for word in ("--source", entry)]
+
+
+TRANSCRIPTS = {
+    "one-session": [*FROM_SESSION, *sessions("session s1")],
+    "light-is-established": [*FROM_SESSION, "--weight", "light", *sessions("session s1")],
+    "strong-one-session": [*FROM_SESSION, "--weight", "strong", *sessions("session s1")],
+    "two-sessions": [*FROM_SESSION, *sessions("session s1", "Session  S2")],
+    "three-sessions": [*FROM_SESSION, *sessions("session s1", "session s2", "session s3")],
+    "plain-source-too": [*FROM_SESSION, *sessions("session s1", "notes/a.md")],
+    "outcome": [*FROM_SESSION, *sessions("session s1"), "--outcome", "worked"],
+    "no-session-source": [*FROM_SESSION, *sessions("notes/a.md")],
+    "no-source": [*FROM_SESSION],
+    "two-keys-one-project": [
+        *FROM_SESSION,
+        *sessions(f"session s1 project {KEY_A}", f"session s2 project {KEY_B}"),
+    ],
+    "with-a-short": [
+        *FROM_SESSION,
+        "--short",
+        "A session short",
+        *sessions("session s1"),
+    ],
+}
+
+
+@pytest.mark.parametrize("scope", [[], ["--global"]], ids=["project", "global"])
+@pytest.mark.parametrize("name", list(TRANSCRIPTS))
+def test_a_record_from_a_transcript_is_written_as_python_writes_it(
+    name, scope, lone, machine, tmp_path
+):
+    weights = ["--weight", "medium"] if "--weight" not in TRANSCRIPTS[name] else []
+    args = [*TRANSCRIPTS[name], *weights, *scope]
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0 and out.startswith("m:")
+
+
+@pytest.mark.parametrize("weight", ["light", "medium", "strong"])
+def test_a_global_record_from_two_projects_is_released_with_the_triage_its_weight_gives(
+    weight, lone, machine, tmp_path
+):
+    args = [
+        *FROM_SESSION,
+        "--weight",
+        weight,
+        "--global",
+        *sessions(f"session s1 project {KEY_A}", f"session s2 project {KEY_B}", "session s3"),
+    ]
+    compare(lone, machine, tmp_path, [Call(args)])
+
+
+TRANSCRIPT_REFUSALS = {
+    "a-keyed-entry-gone-wrong": sessions("session s1 project zz"),
+    "an-entry-with-a-word-after-the-key": sessions(f"session s1 project {KEY_A} extra"),
+}
+
+
+@pytest.mark.parametrize("name", list(TRANSCRIPT_REFUSALS))
+def test_a_source_that_starts_like_a_session_but_is_not_one_is_refused(
+    name, lone, machine, tmp_path
+):
+    args = [*FROM_SESSION, *TRANSCRIPT_REFUSALS[name]]
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 2 and not out and "is not a session entry" in err
+
+
+def test_a_source_of_a_plain_origin_that_starts_like_a_session_is_not_refused(
+    lone, machine, tmp_path
+):
+    args = [*LESSON, "x y", "--origin", "web", *sessions("session s1 project zz")]
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0
+
+
+def test_a_transcript_record_takes_a_forced_duplicate_and_a_new_claim_beside_an_old_one(
+    lone, machine, tmp_path
+):
+    calls = [
+        Call([*FROM_SESSION, *sessions("session s1")]),
+        Call([*FROM_SESSION, "--force", *sessions("session s2")]),
+        Call([*LESSON, "Retries use backoff", "--origin", "transcript", *sessions("session s9")]),
+    ]
+    compare(lone, machine, tmp_path, calls, seeded())
+
+
+def _key(path: Path) -> str:
+    return hashlib.sha1(str(path.resolve()).encode()).hexdigest()[:12]
+
+
+def _workspace(work: Path) -> None:
+    """A registered project under a folder with its own memories: the sessions of both make an edge entry."""
+    home = work / "home"
+    (home / "ws" / ".memory").mkdir(parents=True)
+    (home / "ws" / "sub").mkdir()
+    (home / "data").mkdir(exist_ok=True)
+    registry = {"sub": {"path": str(home / "ws" / "sub"), "seen": "2026-12-01"}}
+    (home / "data" / "projects.json").write_text(json.dumps(registry) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("scope", [[], ["--global"]], ids=["project", "global"])
+def test_the_edge_between_two_projects_of_the_sessions_is_written(scope, lone, machine, tmp_path):
+    home = (
+        tmp_path / "m" / "home"
+    )  # `compare` runs both implementations in this copy of the machine
+    sources = sessions(
+        f"session s1 project {_key(home / 'ws' / 'sub')}",
+        f"session s2 project {_key(home / 'ws')}",
+    )
+    args = [*FROM_SESSION, "--weight", "light", *scope, *sources]
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)], _workspace)
+    assert code == 0 and out.startswith("m:")
+    text = next(home.rglob("a-session-claim.md")).read_text("utf-8")
+    assert " under " in text
+
+
+def _holds_a_transcript_claim(work: Path) -> None:
+    folder = work / "home" / "proj" / ".memory"
+    folder.mkdir(exist_ok=True)
+    (folder / "a-session-claim.md").write_text(
+        record(
+            "A session claim",
+            origin="transcript",
+            sources="\n- session s0",
+            valid_until="2099-01-01",
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [sessions("session s1"), [], sessions("notes/a.md")],
+    ids=["from-a-session", "no-source", "plain-source"],
+)
+def test_an_identical_claim_held_from_a_transcript_is_left_to_python_before_any_write(
+    extra, lone, beside, machine, tmp_path
+):
+    args = [*FROM_SESSION, "--weight", "medium", *extra]
+    deferred((lone, beside), machine, tmp_path, [Call(args)], _holds_a_transcript_claim)
+
+
+def test_an_identical_claim_held_from_a_transcript_is_not_a_duplicate_without_a_transcript_call(
+    lone, machine, tmp_path
+):
+    [(code, _, err)] = compare(
+        lone, machine, tmp_path, [Call([*LESSON, "A session claim"])], _holds_a_transcript_claim
+    )
+    assert code == 3 and "a memory with the same claim exists" in err
 
 
 def test_the_byte_rate_of_the_written_records_is_reported(capsys):

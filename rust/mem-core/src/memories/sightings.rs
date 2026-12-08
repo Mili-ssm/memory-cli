@@ -106,7 +106,7 @@ fn project_key(text: &str) -> bool {
 
 /// `sighting`: ("session <id>", project key) of a sighting entry, normalized, else `None`. A text after `project`
 /// that is not a 12-hex key makes the entry no sighting.
-fn sighting(source: &str) -> Option<(String, Option<String>)> {
+pub(super) fn sighting(source: &str) -> Option<(String, Option<String>)> {
     let text = normalized(source);
     if !text.starts_with(SESSION_PREFIX) || text.len() == SESSION_PREFIX.len() {
         return None;
