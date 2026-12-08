@@ -58,8 +58,9 @@ pub struct PartRequest<'a> {
     /// `--section`; `None` for `append`.
     pub heading: Option<&'a str>,
     pub body_file: &'a str,
-    /// The text of standard input as Python reads it, for `body_file` `-`; `None` when the caller cannot vouch for it.
-    pub stdin: Option<&'a str>,
+    /// Reads standard input as Python does, for `body_file` `-`; `None` when the caller cannot vouch for the text.
+    /// Called only once every decision that needs no body is made, and before any write.
+    pub stdin: &'a dyn Fn() -> Option<String>,
     pub approved: bool,
     pub today: &'a str,
 }
@@ -87,9 +88,9 @@ fn named<'a>(call: &PartRequest<'a>) -> Result<(&'a str, Option<&'a str>), &'sta
 }
 
 /// `common._read_body` of a file or of standard input: its text with LF ends and one at the end; `None` for what Python refuses.
-fn read_body(source: &str, stdin: Option<&str>) -> Option<String> {
+fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String> {
     let text = if source == "-" {
-        stdin?.to_owned()
+        stdin()?
     } else {
         read_text(Path::new(source)).ok()?
     };

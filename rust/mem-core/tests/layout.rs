@@ -20,7 +20,7 @@ const RANKS: &[&[&str]] = &[
 ];
 
 /// Crates that bind to the operating system; only `platform` may name them.
-const OS_CRATES: &[&str] = &["rustix", "windows_sys"];
+const OS_CRATES: &[&str] = &["rustix", "libc", "windows_sys"];
 
 fn rank(module: &str) -> Option<usize> {
     RANKS.iter().position(|group| group.contains(&module))

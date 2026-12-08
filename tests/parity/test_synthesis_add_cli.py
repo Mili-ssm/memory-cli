@@ -697,6 +697,7 @@ FORWARDED = {
         part("Línea."),
         {"env": {"LANG": "C", "LC_ALL": "C"}},
     ),
+    "other-input-codec": (DASH_ADD, part(), {"env": {"PYTHONIOENCODING": "utf-16"}}),
     "no-store": (DASH_ADD, part(), {"env": {"MEM_STORE": "/nonexistent-store-12d2b3"}}),
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
     "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
@@ -745,6 +746,29 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     assert out.with_suffix(".stdin").read_bytes() == text.encode("utf-8")
     assert out.with_suffix(".args").read_text("utf-8").splitlines() == DASH_ADD
     assert snapshot(work) == before
+
+
+def test_a_refusal_that_needs_no_text_does_not_wait_for_the_end_of_the_input(
+    lone, machine, tmp_path
+):
+    """`add s:nowhere ... --body-file -` is decided before standard input is read: an input that never ends is no wait."""
+    work = reset(machine, tmp_path / "work")
+    args = ["synthesis", "add", "s:nowhere", "--section", "Hot path", "--body-file", "-"]
+    process = subprocess.Popen(
+        [*lone, *args],
+        stdin=subprocess.PIPE,  # held open: the call must answer without waiting for its end
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=environment(machine, work, {}),
+        cwd=work / "home" / "proj",
+    )
+    try:
+        process.wait(
+            timeout=30
+        )  # a timeout here is the defect: it waited for an end that never comes
+    finally:
+        process.kill()
+        process.communicate()
 
 
 def test_input_that_is_not_utf8_is_left_to_python(beside, machine, tmp_path):

@@ -4,7 +4,7 @@
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]` and
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` is the one value that may,
-//! standard input: read whole, then decided; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
+//! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (`--summary-file`, the note options of `add`), a repeated, missing, unknown or abbreviated option, a
 //! `=` form, `--help`, every other `synthesis` subcommand and every refusal of Python's go to `mem-py` unchanged
 //! (`mem_core::notes::{new_synthesis, write_part}`): the decision is made before the first write.
@@ -136,12 +136,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let today = config::today(&env);
-    let input = match call {
-        Call::Part(PartWords { body_file: "-", .. }) => {
-            Some(stdin::python_text(stdin::read_all()?, &env)?)
-        }
-        _ => None,
-    };
     let cwd = std::env::current_dir().ok();
     let outcome = match call {
         Call::New(words) => new_synthesis(&NewSynthesisRequest {
@@ -162,7 +156,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             target: words.target,
             heading: words.heading,
             body_file: words.body_file,
-            stdin: input.as_deref(),
+            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
             approved: words.approved,
             today: &today,
         }),

@@ -11,7 +11,7 @@
 //!
 //! A command that read standard input before it deferred (`stdin.rs`) cannot be replaced by `exec`: `mem-py` runs as
 //! a child with the bytes on its stdin, the same argv and environment and the same stdout and stderr, and this process
-//! ends with its exit code (a child killed by a signal gives `128 + signal`, as a shell reports it).
+//! ends with its exit code (a child killed by a signal makes this process die by the same signal, `platform::relay`; `128 + signal` only if that fails). A mid-stream read error of standard input forwards nothing that was read so far (`stdin.rs`).
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -65,9 +65,8 @@ fn launch(launcher: &Path, args: &[OsString], input: Option<&[u8]>) -> i32 {
 /// Spawns the child with `input` on its stdin and waits. The write runs in a thread, so a body larger than the pipe
 /// does not stall the child, which may answer before it has read everything (a closed pipe is no error then).
 fn start_with_input(command: &mut Command, input: &[u8]) -> std::io::Result<i32> {
-    #[cfg(windows)]
-    ignore_interrupts();
-    let mut child = command.stdin(Stdio::piped()).spawn()?;
+    command.stdin(Stdio::piped());
+    let (mut child, _relay) = spawn_child(command)?;
     let pipe = child.stdin.take();
     let code = std::thread::scope(|scope| {
         scope.spawn(move || {
@@ -81,12 +80,21 @@ fn start_with_input(command: &mut Command, input: &[u8]) -> std::io::Result<i32>
 }
 
 #[cfg(unix)]
+fn spawn_child(
+    command: &mut Command,
+) -> std::io::Result<(std::process::Child, mem_core::platform::relay::Relay)> {
+    mem_core::platform::relay::spawn_relayed(command)
+}
+
+#[cfg(windows)]
+fn spawn_child(command: &mut Command) -> std::io::Result<(std::process::Child, ())> {
+    ignore_interrupts();
+    Ok((command.spawn()?, ()))
+}
+
+#[cfg(unix)]
 fn exit_code(status: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .or_else(|| status.signal().map(|signal| 128 + signal))
-        .unwrap_or(EXIT_FAILURE)
+    mem_core::platform::relay::end_like(status).unwrap_or(EXIT_FAILURE)
 }
 
 #[cfg(windows)]
@@ -172,14 +180,6 @@ mod tests {
         let child = fake(dir.path(), "cat > \"$1\"");
         assert_eq!(launch(&child, &words(&[&out]), Some(b"")), 0);
         assert_eq!(std::fs::read(&out).unwrap(), b"");
-    }
-
-    #[test]
-    fn a_child_ended_by_a_signal_gives_128_plus_the_signal() {
-        let _one = serial();
-        let dir = tempfile::tempdir().unwrap();
-        let child = fake(dir.path(), "kill -9 $$");
-        assert_eq!(launch(&child, &[], Some(b"x")), 137);
     }
 
     #[test]

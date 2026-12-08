@@ -24,6 +24,7 @@ pub(crate) fn read_all() -> Option<&'static [u8]> {
         return None;
     }
     let mut bytes = Vec::new();
+    // A mid-stream read error forwards nothing read so far: the child then reads whatever is left of the stream.
     stdin.read_to_end(&mut bytes).ok()?;
     Some(KEPT.get_or_init(|| bytes))
 }
@@ -33,11 +34,11 @@ pub(crate) fn kept() -> Option<&'static [u8]> {
     KEPT.get().map(Vec::as_slice)
 }
 
-/// Whether Python's standard input decodes UTF-8: `PYTHONIOENCODING` unset and either UTF-8 mode on, or (outside
+/// Whether Python's standard input decodes UTF-8: `PYTHONIOENCODING` naming UTF-8, or unset and either UTF-8 mode on, or (outside
 /// Windows, where the default is the ANSI code page) a UTF-8 locale. A `C` locale or no locale is not vouched for.
 fn decodes_utf8(env: &Env) -> bool {
-    if env.get("PYTHONIOENCODING").is_some() {
-        return false;
+    if let Some(named) = env.get("PYTHONIOENCODING") {
+        return names_utf8(named);
     }
     if let Some(mode) = env.get("PYTHONUTF8") {
         return mode == "1";
@@ -50,10 +51,23 @@ fn decodes_utf8(env: &Env) -> bool {
     !WINDOWS && (locale.contains("utf-8") || locale.contains("utf8"))
 }
 
+/// Whether a `PYTHONIOENCODING` value (`name[:errors]`) names UTF-8 itself; any other codec (utf-16, cp037, ...) reads
+/// even ASCII bytes differently.
+fn names_utf8(value: &str) -> bool {
+    let name = value.split(':').next().unwrap_or("").to_ascii_lowercase();
+    matches!(name.as_str(), "utf-8" | "utf8" | "utf_8")
+}
+
 /// `sys.stdin.read().removeprefix("﻿").replace("\r\n", "\n")`; `None` when the bytes are not UTF-8, when
 /// Python would decode them another way, or when it would read a lone CR differently (text mode on Windows).
 pub(crate) fn python_text(bytes: &[u8], env: &Env) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?;
+    if env
+        .get("PYTHONIOENCODING")
+        .is_some_and(|named| !names_utf8(named))
+    {
+        return None;
+    }
     if !text.is_ascii() && !decodes_utf8(env) {
         return None;
     }
@@ -104,10 +118,25 @@ mod tests {
                 vec![("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "latin-1")],
                 false,
             ),
+            (vec![("PYTHONIOENCODING", "utf-8")], true),
             (vec![("LANG", "C.UTF-8")], !cfg!(windows)),
             (vec![("LC_ALL", "en_US.utf8")], !cfg!(windows)),
         ] {
             assert_eq!(python_text(bytes, &env(&pairs)).is_some(), ok, "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn another_input_codec_reads_even_ascii_differently() {
+        for (name, ok) in [
+            ("utf-16", false),
+            ("cp037", false),
+            ("ascii", false),
+            ("UTF-8", true),
+            ("utf8:replace", true),
+        ] {
+            let pairs = [("PYTHONIOENCODING", name)];
+            assert_eq!(python_text(b"a\n", &env(&pairs)).is_some(), ok, "{name}");
         }
     }
 }

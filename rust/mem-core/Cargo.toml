@@ -30,3 +30,5 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+# Signal handlers (`platform/relay`): `rustix` offers no `sigaction`.
+libc = "0.2"
