@@ -12,7 +12,8 @@ use crate::config::Env;
 use crate::files::is_dir;
 use crate::memories::search::Folders;
 use crate::memories::{
-    self, Memory, Outcome, Scope, Unsupported, defer, done, in_read_only_store, load_memories,
+    self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer, done, in_read_only_store,
+    load_memories,
 };
 use crate::py::{json::parse, universal_newlines};
 use serde_json::{Map, Value};
@@ -21,8 +22,6 @@ use std::path::Path;
 
 pub(super) const STATE_NAME: &str = ".settle-state.json";
 const LOG_NAME: &str = ".settle-log";
-pub(super) const READ_ONLY: &str =
-    "mem: the memories folder is inside the store, which is read-only: it has no mem-store.yaml.\n";
 const NOT_REPRODUCED: &str = "a settle state or log this port does not read as Python does";
 
 /// The subcommand asked for.
@@ -66,7 +65,7 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
         return Ok(done(String::new(), String::new(), code));
     };
     if in_read_only_store(request.store, &[&folder]) {
-        return Ok(done(String::new(), READ_ONLY.to_owned(), 2));
+        return Ok(done(String::new(), format!("{READ_ONLY_MEMORIES}\n"), 2));
     }
     let out = match request.subcommand {
         Subcommand::Pending { json } => return pending::run(&folder, request, json),

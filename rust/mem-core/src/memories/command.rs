@@ -101,6 +101,10 @@ fn inside(path: &Path, store: &Path) -> bool {
     resolve(path).starts_with(resolve(store))
 }
 
+/// Python's `_READ_ONLY_MEMORIES`: the refusal when the memories folder lies inside a read-only store.
+pub const READ_ONLY_MEMORIES: &str =
+    "mem: the memories folder is inside the store, which is read-only: it has no mem-store.yaml.";
+
 /// The store is not writable (it has no marker file) and one of `paths` is in it.
 #[must_use]
 pub fn in_read_only_store(store: Option<&Path>, paths: &[&Path]) -> bool {
