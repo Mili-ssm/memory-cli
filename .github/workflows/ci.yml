@@ -114,7 +114,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # the full suite (a ci.yml change selects it) took 28-30 min on 2026-12-08 and was cancelled at 30
     steps:
       - name: Selection must have succeeded
         if: needs.select.result != 'success'
@@ -267,7 +267,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45  # Windows took ~25 min on 2026-12-06; headroom while more commands go native
+    timeout-minutes: 60  # Windows took ~25 min on 2026-12-06 and 34-45+ min on 2026-12-08 (steady progress, cancelled at 45 while printing the summary)
     strategy:
       fail-fast: false
       matrix:

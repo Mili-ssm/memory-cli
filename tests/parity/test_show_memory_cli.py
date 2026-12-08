@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -336,6 +337,9 @@ DEFERRED = {
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
+    if case == "parent-over-budget" and sys.platform == "win32":
+        # a zero budget needs a nonzero elapsed time, which Windows' coarse clock can read as zero
+        pytest.skip("the zero parent budget is timing-dependent on Windows")
     args, options = DEFERRED[case]
     setup = options.get("setup")
     call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
