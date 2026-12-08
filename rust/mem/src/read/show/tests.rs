@@ -81,15 +81,15 @@ fn a_call_that_only_python_prints_is_left_to_it_before_any_store_is_read() {
     for rest in [
         &["a", "--project", "p"][..],
         &["a", "--ranges"],
-        &["s:1"],
         &["a", "p:x"],
-        &["m:x"],
         &["a", "--"],
         &["--bogus", "a"],
         &[],
     ] {
         assert!(planned(rest).is_none(), "{rest:?}");
     }
+    assert!(matches!(planned(&["m:x"]), Some(Step::Run(_))));
+    assert!(matches!(planned(&["s:x#y"]), Some(Step::Run(_))));
     assert!(plan(&os(&["a"]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }
 

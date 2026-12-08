@@ -24,6 +24,7 @@ mod restore;
 pub mod rules;
 pub mod scan;
 pub mod search;
+mod show;
 mod sightings;
 mod triage;
 mod unsupported;
@@ -63,6 +64,7 @@ pub use remember::{
     words as claim_words,
 };
 pub use restore::restore;
+pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
 pub use triage::{Verb as TriageVerb, triage};

@@ -1,15 +1,17 @@
 //! Mirrors `memory_cli/commands/read.py` (`cmd_show`).
 //!
-//! `mem show` (alias `read`) for notes, native. The binary handles the call only when it can print exactly what
-//! the Python engine prints; any other call (a handle of a memory, a synthesis or a project, a store that does not
-//! exist, `--project`, a sandboxed or protocol-pinned session) returns `None` and goes to `mem-py` unchanged.
+//! `mem show` (alias `read`) for notes, or for memory handles (`m:...`) alone, native. The binary handles the call
+//! only when it can print exactly what the Python engine prints; any other call (a synthesis or a project handle,
+//! notes mixed with handles, a store that does not exist, `--project`, a sandboxed or protocol-pinned session)
+//! returns `None` and goes to `mem-py` unchanged.
 //!
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
 use crate::cli::{self, Parsed, Step};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
-use mem_core::notes::{self, Mode, Resolved};
+use mem_core::memories::{ShowCall, show_memories};
+use mem_core::notes::{self, Answer, Flags, Mode, Resolved, synthesis_block};
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
 use std::path::Path;
@@ -85,6 +87,7 @@ struct Request {
     paths: Vec<String>,
     sections: Vec<String>,
     mode: Mode,
+    flags: Flags,
 }
 
 /// A path argument that can only be a note: a bare word that is neither may name a memory, which only Python looks up.
@@ -114,11 +117,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
     let flag = |name: &str| matches.get_flag(name);
     if matches.get_one::<String>("project").is_some()
         || (flag("ranges") && !flag("outline"))
-        || paths.iter().any(|p| {
-            ["s:", "p:", "m:"]
-                .iter()
-                .any(|prefix| p.starts_with(prefix))
-        })
+        || paths.iter().any(|p| p.starts_with("p:"))
     {
         return None;
     }
@@ -127,10 +126,15 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
         outline: flag("outline"),
         ranges: flag("ranges"),
     };
+    let flags = Flags {
+        all: flag("all"),
+        stored: flag("stored"),
+    };
     Some(Step::Run(Request {
         paths,
         sections,
         mode,
+        flags,
     }))
 }
 
@@ -146,28 +150,105 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if !root.is_dir() {
         return None;
     }
-    let note_like = |p: &String| {
-        note_shaped(p) || !matches!(notes::resolve_note(&root, p, true), Resolved::None)
-    };
-    if !request.paths.iter().all(note_like) {
-        return None;
-    }
     let Request {
         paths,
         sections,
         mode,
+        flags,
     } = request;
     if mode.outline && !sections.is_empty() {
         eprintln!("mem: --outline and --section cannot be used together");
         return Some(2);
     }
+    let with_prefix = |prefix: &str| paths.iter().filter(|p| p.starts_with(prefix)).count();
+    // notes and handles of several kinds in one call are shown one by one by Python
+    if with_prefix("m:") > 0 {
+        return (with_prefix("m:") == paths.len())
+            .then(|| show_handles(&root, &env, &paths, &sections, &mode))
+            .flatten();
+    }
+    if with_prefix("s:") > 0 {
+        return (with_prefix("s:") == paths.len())
+            .then(|| show_syntheses(&root, &env, &paths, &mode, flags))
+            .flatten();
+    }
+    let note_like = |p: &String| {
+        note_shaped(p) || !matches!(notes::resolve_note(&root, p, true), Resolved::None)
+    };
+    if !paths.iter().all(note_like) {
+        return None;
+    }
     match show(&root, &paths, &mode) {
         Ok(shown) => {
-            log_usage(&root, &env, &shown, &sections, &mode);
+            log_usage(&root, &env, (&shown, &[]), &sections, &mode);
             Some(0)
         }
         Err(code) => Some(code),
     }
+}
+
+/// Prints the memories the `m:` handles name; `None` when Python must answer.
+fn show_handles(
+    root: &Path,
+    env: &Env,
+    handles: &[String],
+    sections: &[String],
+    mode: &Mode,
+) -> Option<i32> {
+    let cwd = std::env::current_dir().ok()?;
+    let today = config::today(env);
+    let call = ShowCall {
+        env,
+        cwd: &cwd,
+        store: root,
+        today: &today,
+        args: handles,
+        sections,
+    };
+    let shown = show_memories(&call).ok()?;
+    if let Err(code) = cli::emit(shown.stdout.as_bytes(), shown.stderr.as_bytes()) {
+        return Some(code);
+    }
+    if shown.code == 0 {
+        let mut opened: Vec<String> = Vec::new();
+        for handle in shown.opened {
+            if !opened.contains(&handle) {
+                opened.push(handle);
+            }
+        }
+        log_usage(root, env, (&[], &opened), sections, mode);
+    }
+    Some(shown.code)
+}
+
+/// Prints the syntheses the `s:` arguments name; `None` when Python must answer.
+fn show_syntheses(
+    root: &Path,
+    env: &Env,
+    references: &[String],
+    mode: &Mode,
+    flags: Flags,
+) -> Option<i32> {
+    let (mut blocks, mut messages) = (Vec::new(), Vec::<String>::new());
+    for reference in references {
+        match synthesis_block(root, reference, mode, flags) {
+            Answer::Block(block) => blocks.push(block),
+            Answer::Missing { message, block } => {
+                messages.push(format!("mem: {message}\n"));
+                blocks.push(block);
+            }
+            Answer::Defer => return None,
+        }
+    }
+    let found = messages.is_empty();
+    let stdout = format!("{}\n", blocks.join("\n\n"));
+    if let Err(code) = cli::emit(stdout.as_bytes(), messages.concat().as_bytes()) {
+        return Some(code);
+    }
+    if found {
+        log_usage(root, env, (&[], &[]), &mode.sections, mode);
+    }
+    Some(i32::from(!found))
 }
 
 /// Prints the notes asked for; the notes shown, once each, when every one was found and readable, else the exit
@@ -216,7 +297,14 @@ fn show(root: &Path, paths: &[String], mode: &Mode) -> Result<Vec<String>, i32> 
     Ok(unique)
 }
 
-fn log_usage(root: &Path, env: &Env, shown: &[String], sections: &[String], mode: &Mode) {
+/// The usage line: the notes shown and the memory handles shown (`paths`, `memories`).
+fn log_usage(
+    root: &Path,
+    env: &Env,
+    (shown, memories): (&[String], &[String]),
+    sections: &[String],
+    mode: &Mode,
+) {
     let strings = |items: &[String]| Json::List(items.iter().cloned().map(Json::Str).collect());
     let cwd = std::env::current_dir().ok();
     usage::log_usage(
@@ -224,7 +312,7 @@ fn log_usage(root: &Path, env: &Env, shown: &[String], sections: &[String], mode
         &[
             ("cmd", Json::Str("show".into())),
             ("paths", strings(shown)),
-            ("memories", Json::List(Vec::new())),
+            ("memories", strings(memories)),
             ("sections", strings(sections)),
             ("outline", Json::Bool(mode.outline)),
         ],
