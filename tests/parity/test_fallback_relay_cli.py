@@ -16,7 +16,9 @@ import time
 import pytest
 from parity.write_cli_world import Machine, environment, init_project, pinned_env, reset
 
-if os.name == "nt":  # before collection: parametrize lists below name POSIX-only signals (SIGKILL, SIGHUP)
+if (
+    os.name == "nt"
+):  # before collection: parametrize lists below name POSIX-only signals (SIGKILL, SIGHUP)
     pytest.skip("POSIX signals and a shell stub launcher", allow_module_level=True)
 
 pytestmark = pytest.mark.slow
