@@ -1,0 +1,614 @@
+"""Differential test of the native `mem project-synthesis add` against the Python launcher (Task 12l of the Rust port plan).
+
+Same method as `test_new_cli.py`: one machine (a git project with committed files, a store, a data folder) is built once;
+each case resets a copy, runs the command through `mem-py`, resets again and runs the Rust binary; exit code, stdout,
+stderr and every file and folder under the machine are compared. The native cases run a binary with no `mem-py` beside
+it, so a deferral fails; the deferral cases show that the binary writes nothing (no file, no folder) and hands the call
+over. Native: every successful `add` (a file or standard input as the text, a new file or a part added or replaced).
+Python's: `list`, `confirm`, every refusal (name, paths, text, secret, a symlink, a file that does not load).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+FILES = {
+    "src/a.py": "print('a')\n",
+    "src/b.py": "print('b')\n",
+    "docs/guide.md": "# Guide\n",
+    "README.md": "readme\n",
+}
+GIT = [
+    "git",
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "gc.auto=0",
+]
+BODY = "The plan in one paragraph.\n"
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    for rel, text in FILES.items():
+        (machine.project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (machine.project / rel).write_text(text, encoding="utf-8", newline="\n")
+    (machine.project / ".gitignore").write_text("ignored/\n", encoding="utf-8", newline="\n")
+    run = [*GIT, "-C", str(machine.project)]
+    subprocess.run([*run, "add", "-A"], check=True, capture_output=True)
+    subprocess.run([*run, "commit", "-q", "-m", "files"], check=True, capture_output=True)
+    (machine.store).mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (machine.root / "home" / "plain").mkdir()
+    (machine.root / "home" / "plain" / "f.txt").write_text("f\n", encoding="utf-8", newline="\n")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("project-synthesis-add-cli"))
+
+
+def add(
+    name="plans", heading="The plan", paths="src/a.py", body="body.txt", **more: str
+) -> list[str]:
+    args = ["project-synthesis", "add", name, heading, "--paths", paths, "--body-file", body]
+    return [*args, *(w for k, v in more.items() for w in (f"--{k}", v))]
+
+
+def body_of(text: str, rel: str = "home/proj/body.txt") -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (work / rel).write_bytes(text.encode("utf-8"))
+
+    return setup
+
+
+def both(*steps: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for step in steps:
+            step(work)
+
+    return setup
+
+
+def run_one(lone, machine, tmp_path, args, **options):
+    setup = options.pop("setup", body_of(BODY))
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+def project_file(tmp_path: Path, rel: str) -> Path:
+    return tmp_path / "m" / "home" / "proj" / rel
+
+
+# --- what is written ------------------------------------------------------------------------------------------------
+
+
+def test_a_part_is_written_into_a_new_file_stamped_with_the_commit(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, add())
+    assert (code, out, err) == (0, "p:plans#the-plan\n", "")
+    text = project_file(tmp_path, ".memory/syntheses/plans.md").read_text("utf-8")
+    assert text.startswith(
+        "---\ntitle: Plans\ncreated: '2026-12-06'\nupdated: '2026-12-06'\n---\n\n## The plan\n"
+    )
+    assert " | updated 2026-12-06 at " in text
+
+
+@pytest.mark.parametrize("name", ["organization", "plans", "pending", "conventions"])
+def test_each_name_has_its_file(name, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, add(name=name))
+    assert (code, out) == (0, f"p:{name}#the-plan\n")
+
+
+def test_parts_are_added_and_one_with_the_same_heading_is_replaced_in_place(
+    lone, machine, tmp_path
+):
+    calls = [
+        Call(add(heading="First", body="body.txt")),
+        Call(add(heading="Second part", paths="docs")),
+        Call(add(heading="First", paths="src/b.py,docs/guide.md")),
+        Call(add(heading="  first  ")),
+        Call(add(name="pending", heading="Elsewhere")),
+    ]
+    results = compare(lone, machine, tmp_path, calls, body_of(BODY))
+    assert [code for code, _, _ in results] == [0] * 5
+    text = project_file(tmp_path, ".memory/syntheses/plans.md").read_text("utf-8")
+    assert (text.count("## first"), text.count("## First")) == (1, 0)
+    assert text.index("## first") < text.index("## Second part")
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        "src",
+        "src/a.py,src/b.py",
+        " src/a.py , docs/guide.md,, src/a.py ",
+        ".",
+        "./src/a.py",
+        "src/",
+        "README.md,docs",
+    ],
+)
+def test_the_covered_paths_are_stamped_as_python_stamps_them(paths, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, add(paths=paths))
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Plan: the \"first\" 'one'", "  many   spaces\there ", "Plan 2 (draft) / v1", "ALL CAPS", "7"],
+)
+def test_the_heading_is_squashed_and_gives_the_handle(heading, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, add(heading=heading))
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "One line.",
+        "\n\n  leading blanks\n\n\n",
+        "Ñandú ✓ 日本語\n",
+        "Line one\r\nline two\r\n",
+        "lone\rcarriage\r",
+        "Text\n\n```\n## inside code\n```\n\nafter\n",
+        "- a list\n- of items\n\n| a | b |\n|---|---|\n",
+        "Covers: not a stamp\n",
+        "﻿bom kept from a file\n",
+    ],
+    ids=repr,
+)
+def test_a_text_from_a_file_is_written_as_python_writes_it(text, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, add(), setup=body_of(text))
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["From stdin\n", "Crlf\r\nlines\r\n", "﻿With a bom\n", "No newline", "\n\nPadded\n\n"],
+    ids=repr,
+)
+def test_a_text_on_standard_input_is_read_as_python_reads_it(text, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, add(body="-"), stdin=text, setup=None)
+    assert code == 0, err
+
+
+def test_the_file_of_an_older_part_keeps_its_frontmatter_and_its_other_bytes(
+    lone, machine, tmp_path
+):
+    existing = (
+        "---\ntitle: Plans\ncreated: '2026-01-01'\nupdated: '2026-01-02'\nowner: me\n---\n\n"
+        "## Old\n\nOld text.\n\nCovers: README.md | updated 2026-01-02 at no-commit\n\n\n"
+    )
+
+    def setup(work: Path) -> None:
+        body_of(BODY)(work)
+        path = work / "home" / "proj" / ".memory" / "syntheses" / "plans.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(existing, encoding="utf-8", newline="\n")
+
+    code, _, err = run_one(lone, machine, tmp_path, add(), setup=setup)
+    assert code == 0, err
+    text = project_file(tmp_path, ".memory/syntheses/plans.md").read_text("utf-8")
+    assert "owner: me\n" in text and "updated: '2026-12-06'" in text and "Old text." in text
+
+
+@pytest.mark.parametrize("text", [" \n\n", "\t", " \r\n\t\n"], ids=repr)
+def test_a_text_of_blanks_that_are_not_line_ends_is_a_text(text, lone, machine, tmp_path):
+    """Python strips only line ends, so a text of spaces is a part (the stamp stands under its blank line)."""
+    code, _, err = run_one(lone, machine, tmp_path, add(), setup=body_of(text))
+    assert code == 0, err
+    code, _, err = run_one(lone, machine, tmp_path, add(body="-"), stdin=text, setup=None)
+    assert code == 0, err
+
+
+def test_a_second_part_leaves_the_folder_in_the_memory_gitignore_state(lone, machine, tmp_path):
+    results = compare(
+        lone, machine, tmp_path, [Call(add()), Call(add(heading="Two"))], body_of(BODY)
+    )
+    assert [code for code, _, _ in results] == [0, 0]
+
+
+# --- the warning after the write ------------------------------------------------------------------------------------
+
+
+def edit(rel: str, text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "proj" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    ("paths", "setup"),
+    [
+        ("src/a.py", edit("src/a.py", "changed\n")),
+        ("src", edit("src/new.py", "untracked\n")),
+        ("src/a.py,docs", edit("docs/guide.md", "changed\n")),
+        (".", edit("untracked.txt", "x\n")),
+    ],
+    ids=["modified", "untracked-in-folder", "second-path", "whole-tree"],
+)
+def test_a_part_over_files_that_changed_warns_after_the_write(
+    paths, setup, lone, machine, tmp_path
+):
+    code, out, err = run_one(
+        lone, machine, tmp_path, add(paths=paths), setup=both(body_of(BODY), setup)
+    )
+    assert (code, out) == (0, "p:plans#the-plan\n")
+    assert err == (
+        "mem: p:plans#the-plan covers files with uncommitted changes; "
+        "it will read possibly stale until you confirm it after committing.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("paths", "setup"),
+    [
+        ("src/a.py", edit("src/b.py", "changed\n")),
+        ("src", edit("ignored/x.py", "ignored\n")),
+        ("src", edit("docs/new.md", "outside the paths\n")),
+    ],
+    ids=["other-file", "ignored-file", "other-folder"],
+)
+def test_a_part_over_files_that_did_not_change_does_not_warn(paths, setup, lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone, machine, tmp_path, add(paths=paths), setup=both(body_of(BODY), setup)
+    )
+    assert (code, err) == (0, "")
+
+
+def test_the_memory_folder_itself_is_not_a_change_of_the_whole_tree(lone, machine, tmp_path):
+    setup = body_of(BODY, "home/elsewhere/body.txt")
+    calls = [
+        Call(add(paths=".", body="../elsewhere/body.txt")),
+        Call(add(paths=".", heading="Again", body="../elsewhere/body.txt")),
+    ]
+    results = compare(lone, machine, tmp_path, calls, setup)
+    assert [(code, err) for code, _, err in results] == [(0, ""), (0, "")]
+
+
+def test_a_project_without_a_commit_is_stamped_no_commit(lone, machine, tmp_path):
+    env = {"MEM_PROJECT": str(machine.root / "home" / "plain")}
+    args = add(paths="f.txt", body="../elsewhere/body.txt")
+    setup = body_of(BODY, "home/elsewhere/body.txt")
+    code, out, err = run_one(lone, machine, tmp_path, args, env=env, where="elsewhere", setup=setup)
+    assert (code, out, err) == (0, "p:plans#the-plan\n", "")
+    written = tmp_path / "m" / "home" / "plain" / ".memory" / "syntheses" / "plans.md"
+    assert written.read_text("utf-8").endswith("at no-commit\n")
+
+
+def test_a_call_from_a_folder_of_the_project_is_the_projects(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, add(paths="src/a.py", body="../body.txt"), where="proj/src"
+    )
+    assert (code, out) == (0, "p:plans#the-plan\n"), err
+
+
+def test_a_linked_worktree_covers_its_own_files(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        body_of(BODY)(work)
+        run = [*GIT, "-C", str(work / "home" / "proj")]
+        subprocess.run(
+            [*run, "worktree", "add", "-q", str(work / "home" / "wt"), "-b", "side"],
+            check=True,
+            capture_output=True,
+        )
+        (work / "home" / "wt" / "src" / "a.py").write_text(
+            "changed in the worktree\n", encoding="utf-8", newline="\n"
+        )
+
+    code, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        add(paths="src/a.py", body="../proj/body.txt"),
+        where="wt",
+        setup=setup,
+    )
+    assert (code, out) == (0, "p:plans#the-plan\n"), err
+    assert "uncommitted" in err
+
+
+# --- what Python answers --------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, *, oracle=True, **options):
+    """Python answers: the binary leaves the machine as it was (no file, no folder) and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = options.pop("setup", body_of(BODY))
+    calls = [Call(args, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+def memory(*parts: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "proj" / ".memory"
+        for part in parts:
+            path /= part
+        path.mkdir(parents=True, exist_ok=True)
+
+    return setup
+
+
+def memory_file(rel: str, data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "proj" / ".memory" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    return setup
+
+
+def link(rel: str, target: str, *, directory: bool) -> Callable[[Path], None]:
+    """A symlink at `.memory/<rel>` to `home/<target>` (the case is skipped where the system makes none)."""
+
+    def setup(work: Path) -> None:
+        path = work / "home" / "proj" / ".memory" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        goal = work / "home" / target
+        if directory:
+            goal.mkdir(parents=True, exist_ok=True)
+        else:
+            goal.parent.mkdir(parents=True, exist_ok=True)
+            goal.write_text("---\ntitle: Elsewhere\n---\n", encoding="utf-8", newline="\n")
+        try:
+            os.symlink(goal, path, target_is_directory=directory)
+        except OSError:
+            pytest.skip("this system makes no symlinks")
+
+    return setup
+
+
+def raw_body(data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / "body.txt").write_bytes(data)
+
+    return setup
+
+
+def dangling(rel: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "proj" / ".memory" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.symlink(work / "home" / "nowhere.md", path)
+        except OSError:
+            pytest.skip("this system makes no symlinks")
+
+    return setup
+
+
+def home_file(rel: str, data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    return setup
+
+
+def memory_is_a_file(work: Path) -> None:
+    (work / "home" / "proj" / ".memory").write_bytes(b"not a folder\n")
+
+
+GOOD_FILE = (
+    b"---\ntitle: Plans\ncreated: '2026-01-01'\nupdated: '2026-01-02'\n---\n\n"
+    b"## Old\n\nOld text.\n\nCovers: README.md | updated 2026-01-02 at no-commit\n"
+)
+
+
+def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], None]:
+    return both(body_of(text), *steps)
+
+
+DEFERRED = {
+    "unknown-name": (add(name="notes"), {}, None),
+    "name-in-capitals": (add(name="Plans"), {}, None),
+    "missing-path": (add(paths="src/nowhere.py"), {}, None),
+    "one-missing-path": (add(paths="src/a.py,nowhere"), {}, None),
+    "parent-path": (add(paths="../elsewhere"), {}, None),
+    "inner-parent": (add(paths="src/../README.md"), {}, None),
+    "absolute-path": (add(paths="/etc"), {}, None),
+    "double-slash": (add(paths="src//a.py"), {}, None),
+    "memory-path": (add(paths=".memory"), {}, memory("syntheses")),
+    "inside-memory": (add(paths="./.memory/syntheses"), {}, memory("syntheses")),
+    "backslash-path": (add(paths="src\\a.py"), {}, None),
+    "no-path": (add(paths=" , "), {}, None),
+    "heading-hash": (add(heading="# Title"), {}, None),
+    "heading-symbols": (add(heading="--- !!"), {}, None),
+    "heading-blank": (add(heading="   "), {}, None),
+    "heading-accent": (add(heading="Año nuevo"), {}, None),
+    "heading-secret": (add(heading="password: hunter2hunter2"), {}, None),
+    "text-secret": (add(), {}, body_of("api_key = 'sk-abcdefghijklmnopqrstuvwxyz0123456789'\n")),
+    "text-password": (add(), {}, body_of("password: hunter2hunter2\n")),
+    "text-empty": (add(), {}, body_of("")),
+    "text-heading": (add(), {}, body_of("Text\n\n## A heading\n\nmore\n")),
+    "text-open-fence": (add(), {}, body_of("Text\n\n```\ncode\n")),
+    "text-stamp": (
+        add(),
+        {},
+        body_of("Text\nCovers: a | updated 2026-12-06 at no-commit\n"),
+    ),
+    "text-missing": (add(body="nowhere.txt"), {}, None),
+    "text-directory": (add(body="src"), {}, None),
+    "text-not-utf8": (add(), {}, raw_body(b"caf\xe9\n")),
+    "memory-is-a-link": (add(), {}, with_body(BODY, link("", "away", directory=True))),
+    "syntheses-is-a-link": (add(), {}, with_body(BODY, link("syntheses", "away", directory=True))),
+    "memory-link-to-a-folder-with-the-file": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/syntheses/plans.md", GOOD_FILE),
+            link("", "away", directory=True),
+        ),
+    ),
+    "memory-link-to-a-folder-with-syntheses": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/syntheses/other.md", GOOD_FILE),
+            link("", "away", directory=True),
+        ),
+    ),
+    "syntheses-link-to-a-folder-with-the-file": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/plans.md", GOOD_FILE),
+            link("syntheses", "away", directory=True),
+        ),
+    ),
+    "syntheses-link-to-a-folder-without-it": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/other.md", GOOD_FILE),
+            link("syntheses", "away", directory=True),
+        ),
+    ),
+    "file-is-a-link": (
+        add(),
+        {},
+        with_body(BODY, link("syntheses/plans.md", "away/p.md", directory=False)),
+    ),
+    "file-is-a-dangling-link": (add(), {}, with_body(BODY, dangling("syntheses/plans.md"))),
+    "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
+    "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
+    "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
+    "file-without-stamp": (
+        add(),
+        {},
+        with_body(
+            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"Covers:", b"Cover:"))
+        ),
+    ),
+    "file-without-title": (
+        add(),
+        {},
+        with_body(
+            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"title: Plans\n", b""))
+        ),
+    ),
+    "file-with-crlf": (
+        add(),
+        {},
+        with_body(BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"\n", b"\r\n"))),
+    ),
+    "file-repeated-handle": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            memory_file(
+                "syntheses/plans.md",
+                GOOD_FILE
+                + b"\n## Old\n\nAgain.\n\nCovers: README.md | updated 2026-01-02 at no-commit\n",
+            ),
+        ),
+    ),
+    "file-with-an-accented-heading": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            memory_file(
+                "syntheses/plans.md",
+                GOOD_FILE
+                + "\n## Año\n\nx\n\nCovers: README.md | updated 2026-01-02 at no-commit\n".encode(),
+            ),
+        ),
+    ),
+    "list": (["project-synthesis", "list"], {}, None),
+    "confirm": (["project-synthesis", "confirm", "p:plans#the-plan"], {}, None),
+    "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
+    "repeated-option": ([*add(), "--paths", "docs"], {}, None),
+    "dash-value": (add(heading="-dash"), {}, None),
+    "abbreviated": ([w.replace("--paths", "--pat") for w in add()], {}, None),
+    "equals-form": (
+        ["project-synthesis", "add", "plans", "H", "--paths=src", "--body-file", "body.txt"],
+        {},
+        None,
+    ),
+    "help": (["project-synthesis", "add", "--help"], {}, None),
+    "extra-word": ([*add(), "more"], {}, None),
+    "sandbox": (add(), {"MEM_SANDBOX": "1"}, None),
+    "protocol": (add(), {"MEM_REQUIRE_PROTOCOL": "1"}, None),
+    "bad-clock-pin": (add(), {"MEM_TODAY": "not-a-day"}, None),
+}
+
+
+# Python ends these with a traceback (an OSError or a decode error it does not catch): its text names the interpreter's
+# frames, so only the binary's side is checked: it writes nothing and leaves the call to Python.
+RAISES = {"file-is-a-folder", "syntheses-is-a-file", "memory-is-a-file"}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, env, setup = DEFERRED[case]
+    steps = [body_of(BODY), *([setup] if setup is not None else [])]
+    defers(
+        (lone, beside, machine, tmp_path),
+        args,
+        env=env,
+        setup=both(*steps),
+        oracle=case not in RAISES,
+    )
+
+
+def test_a_call_outside_a_project_goes_to_python(lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), add(body="../proj/body.txt"), where="elsewhere")
+
+
+@pytest.mark.parametrize(
+    "text", ["", "\n", "Text\n## Heading\n", "password: hunter2hunter2\n"], ids=repr
+)
+def test_a_refused_text_on_standard_input_goes_to_python(text, lone, beside, machine, tmp_path):
+    """The input is given, not inherited: an inherited stdin differs per runner."""
+    defers((lone, beside, machine, tmp_path), add(body="-"), stdin=text, setup=None)
+
+
+def test_a_store_option_the_binary_cannot_resolve_goes_to_python(lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), ["--root", "~nobody-here/x", *add()], oracle=False)

@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Rust port, step 12l: `mem project-synthesis add NAME HEADING --paths A,B --body-file PATH|-` runs natively in the binary, with Python's output, file and git freshness warning. `list`, `confirm`, a symlink on the path of the file, a secret, a path or text Python refuses, a file that does not load and every other option shape run through Python.
 - Rust port, step 12j: `mem synthesis split --status` and `--candidate PART TOPIC` run natively in the binary, with Python's output; they write nothing. A store with split receipts to check, a held lock, a link on a path they read and every refusal of Python's run through Python, as do `--preview`, `--apply`, `--undo`, `--recover` and `--group`.
 - Rust port, step 11c: `mem hook subagent-start` (the fixed memory text the plugin gives every subagent but its own) runs natively in the binary on Linux and macOS, byte-identical to Python; it reads and writes nothing else. The binary decides before it reads standard input: the Codex host, a bad `--host`, Windows and a current folder that was deleted run through Python; an input with 200 or more opening brackets (which Python's JSON reader may refuse as too deep) is read, then handed to `mem-py hook subagent-start` as a child with those bytes.
 - Rust port, step 10f: `mem search --scope memories` runs natively when no store folder exists (none set, missing, or a file), as the Python engine allows.

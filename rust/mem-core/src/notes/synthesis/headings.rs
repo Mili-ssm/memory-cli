@@ -20,7 +20,7 @@ fn fence_marker(line: &str) -> Option<char> {
 }
 
 /// `section_handle`, for a heading that is ASCII: lower case, runs of other characters as one hyphen.
-pub(super) fn handle_of(heading: &str) -> String {
+pub(in crate::notes) fn handle_of(heading: &str) -> String {
     let mut handle = String::new();
     for c in heading.to_ascii_lowercase().chars() {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
@@ -33,7 +33,7 @@ pub(super) fn handle_of(heading: &str) -> String {
 }
 
 /// `_scan`: the index and heading of each `## ` line from line `first` on (`lines` split at `\n`), outside code.
-pub(super) fn headings<'a>(lines: &[&'a str], first: usize) -> Vec<(usize, &'a str)> {
+pub(in crate::notes) fn headings<'a>(lines: &[&'a str], first: usize) -> Vec<(usize, &'a str)> {
     let mut fence: Option<char> = None;
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate().skip(first) {

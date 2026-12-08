@@ -1,0 +1,161 @@
+//! `mem project-synthesis add` (`commands/synthesis.py` `_ps_add`, `syntheses/project.py` `write_part`): a part, with
+//! the stamp of the commit it was written at, written into one of the four syntheses of a project's memory folder.
+//!
+//! Native for a call that Python answers with success. The decisions come first and any of them can hand the call to
+//! Python: the project and its folders, the text, the secret scan, the paths against the working tree, the symlink
+//! guard (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the writes, in Python's
+//! order: the folder (a new file only), the file. Python takes no write lock, writes no usage line and refreshes no
+//! registry for this command. The warning about uncommitted files comes after the write, from what git said before it
+//! (the write touches only the memory folder, which the freshness check leaves out).
+
+mod plan;
+mod tree;
+
+use crate::config::Env;
+use crate::files;
+use crate::memories::locations::Locations;
+use crate::memories::{Outcome, defer, done, screen};
+use crate::platform::safe_io;
+use crate::py;
+use std::path::{Path, PathBuf};
+
+const NAMES: [&str; 4] = ["organization", "plans", "pending", "conventions"];
+const FOLDER: &str = "syntheses";
+
+/// What the call asks.
+pub struct Request<'a> {
+    pub env: &'a Env,
+    /// The working folder; `None` when it cannot be read.
+    pub cwd: Option<&'a Path>,
+    pub name: &'a str,
+    pub heading: &'a str,
+    /// `--paths`, as given.
+    pub paths: &'a str,
+    pub body_file: &'a str,
+    /// Standard input as Python reads it, for a body file `-`; `None` when the caller cannot vouch for the text.
+    pub stdin: &'a dyn Fn() -> Option<String>,
+    pub today: &'a str,
+}
+
+/// `common._memory_body` of a file: UTF-8 text with every line end read as `\n`; `None` for what Python refuses.
+fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String> {
+    if source == "-" {
+        return stdin();
+    }
+    let bytes = std::fs::read(source).ok()?;
+    Some(py::universal_newlines(&String::from_utf8(bytes).ok()?))
+}
+
+/// The project's memory folder and the working tree its paths are in.
+fn locate(call: &Request) -> Result<(PathBuf, PathBuf, Option<String>), Outcome> {
+    let (Some(cwd), Ok(folders)) = (call.cwd, Locations::new(call.env)) else {
+        return defer("a place Python resolves differently");
+    };
+    let Ok(Some(root)) = folders.project_root(cwd, None) else {
+        return defer("no project Python resolves without side effects");
+    };
+    let Ok(folder) = folders.memory_folder(&root) else {
+        return defer("a linked project folder");
+    };
+    let top = tree::worktree(cwd, &root, call.env);
+    let head = tree::head_commit(&top);
+    Ok((folder, top, head))
+}
+
+/// What may stand where the file goes: a regular file (a part is merged in), or nothing (the file and, if need be,
+/// its folder are made). Anything else is Python's to refuse.
+fn target_is_usable(memory: &Path, folder: &Path, path: &Path) -> bool {
+    safe_io::refuse_symlink_chain(memory, path).is_ok()
+        && match std::fs::symlink_metadata(path) {
+            Ok(meta) => meta.is_file(),
+            Err(_) => match std::fs::symlink_metadata(folder) {
+                Ok(meta) => meta.is_dir(),
+                Err(_) => std::fs::symlink_metadata(memory).map_or(true, |meta| meta.is_dir()),
+            },
+        }
+}
+
+/// The new text of the file, from what is on disk now.
+fn new_text(
+    path: &Path,
+    name: &str,
+    part: &plan::Cleaned,
+    block: &[String],
+    today: &str,
+) -> Result<String, Outcome> {
+    if !files::is_file(path) {
+        return plan::fresh(name, block, today).or_else(defer);
+    }
+    let text = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    let Some(text) = text else {
+        return defer("a synthesis that cannot be read");
+    };
+    plan::merged(&text, &part.handle, block, today).or_else(defer)
+}
+
+/// Runs `mem project-synthesis add`: the answer, or `Defer` before anything was written.
+#[must_use]
+pub fn add_part(call: &Request) -> Outcome {
+    match add(call) {
+        Ok(outcome) | Err(outcome) => outcome,
+    }
+}
+
+fn add(call: &Request) -> Result<Outcome, Outcome> {
+    if !NAMES.contains(&call.name) {
+        return defer("a name Python refuses");
+    }
+    let (memory, top, head) = locate(call)?;
+    let Some(body) = read_body(call.body_file, call.stdin) else {
+        return defer("a text Python reads differently or refuses");
+    };
+    let listed = plan::split_paths(call.paths);
+    // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
+    let exists = |p: &str| !(cfg!(windows) && p.contains(':')) && top.join(p).exists();
+    let paths = plan::covered(&listed, &exists).or_else(defer)?;
+    screen(
+        call.env,
+        (&[call.heading, &body], &[]),
+        "synthesis",
+        false,
+        false,
+    )?;
+    let folder = memory.join(FOLDER);
+    let path = folder.join(format!("{}.md", call.name));
+    if !target_is_usable(&memory, &folder, &path) {
+        return defer("a path Python refuses or cannot make");
+    }
+    let part = plan::clean_part(call.heading, &body).or_else(defer)?;
+    let block = plan::block(&part, &paths, call.today, head.as_deref());
+    let text = new_text(&path, call.name, &part, &block, call.today)?;
+    if let Err(error) = write(&folder, &path, &text) {
+        return Ok(done(
+            String::new(),
+            format!("mem: {}\n", files::io_error(&error.0, &error.1).message),
+            1,
+        ));
+    }
+    // after the write, as `covers_uncommitted` in Python: the written file may lie under a covered path
+    let uncommitted = head
+        .as_deref()
+        .is_some_and(|h| tree::changed(&top, h, &paths));
+    let reference = format!("p:{}#{}", call.name, part.handle);
+    let warning = if uncommitted {
+        format!(
+            "mem: {reference} covers files with uncommitted changes; it will read possibly stale until you confirm it after committing.\n"
+        )
+    } else {
+        String::new()
+    };
+    Ok(done(format!("{reference}\n"), warning, 0))
+}
+
+/// The side effects in Python's order: the folder (only for a file that is not there yet), then the file.
+fn write(folder: &Path, path: &Path, text: &str) -> Result<(), (PathBuf, std::io::Error)> {
+    if !files::is_file(path) {
+        std::fs::create_dir_all(folder).map_err(|e| (folder.to_path_buf(), e))?;
+    }
+    safe_io::replace_file(path, text.as_bytes(), None).map_err(|e| (path.to_path_buf(), e))
+}

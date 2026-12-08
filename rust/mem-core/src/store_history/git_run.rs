@@ -111,7 +111,13 @@ pub struct Process {
     store: PathBuf,
     removals: Vec<OsString>,
     timeout: Duration,
+    /// A working tree, not a store: git runs in `store` as its current folder with no flags, the environment of
+    /// the process (plus `GIT_LITERAL_PATHSPECS`) and the locale of the user (`syntheses/project.py` `_git`).
+    tree: bool,
 }
+
+/// `project._git`'s `GIT_TIMEOUT`.
+const TREE_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Process {
     /// `None` when there is no git on an absolute `PATH` entry (Python's `executables.program` raises there).
@@ -124,10 +130,29 @@ impl Process {
             store,
             removals: env_removals(cfg!(windows), &names),
             timeout: TIMEOUT,
+            tree: false,
+        })
+    }
+
+    /// The git of `project._git`: runs in `tree`, keeps every `GIT_*` variable, sets `GIT_LITERAL_PATHSPECS=1`, two
+    /// seconds a call. `None` when there is no git on an absolute `PATH` entry (Python treats that as a failed call).
+    #[must_use]
+    pub fn in_tree(tree: PathBuf) -> Option<Self> {
+        Some(Self {
+            program: executables::resolve("git", None, false)?,
+            store: tree,
+            removals: Vec::new(),
+            timeout: TREE_TIMEOUT,
+            tree: true,
         })
     }
 
     fn argv(&self, args: &[String]) -> Vec<String> {
+        if self.tree {
+            return std::iter::once(self.program.clone())
+                .chain(args.iter().cloned())
+                .collect();
+        }
         [self.program.clone(), "-C".to_owned()]
             .into_iter()
             .chain([self.store.display().to_string()])
@@ -172,9 +197,15 @@ impl Runner for Process {
         let mut command = Command::new(&self.program);
         command
             .args(&full[1..])
-            .env("LC_ALL", "C") // git's text is matched in English, whatever the user's locale
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if self.tree {
+            command
+                .current_dir(&self.store)
+                .env("GIT_LITERAL_PATHSPECS", "1");
+        } else {
+            command.env("LC_ALL", "C"); // git's text is matched in English, whatever the user's locale
+        }
         for name in &self.removals {
             command.env_remove(OsStr::new(name));
         }
