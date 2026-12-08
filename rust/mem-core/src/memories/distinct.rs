@@ -7,14 +7,14 @@
 //! else (a handle in another scope, a parent or child holding it, the same handle twice, a record the port
 //! cannot write back) goes to Python before any write, as for `merge`, which this mirrors.
 //!
-//! [`write_pair`] is the write core, apart from the argv and the lookup, for the commands that decide a pair
-//! (`settle apply`).
+//! [`distinct_pair`] and [`distinct_deferral`] are the write core and its pre-check, apart from the argv and the
+//! lookup, for the commands that decide a pair (`settle apply`).
 
 use super::command::act::{Call, refusal};
 use super::command::scope::{self, held};
-use super::command::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, run_locked,
-};
+use super::command::{Outcome, defer, done, log_usage_line, refresh_registry, run_locked};
+use super::merge::writable_records;
+use super::pair::{PairFailure, of_py, of_update};
 use super::{Memory, log_before, update, writable};
 use crate::memories::locations::register;
 use crate::usage::{self, Json};
@@ -52,21 +52,11 @@ fn decide(call: &Call, other: &str) -> Result<Decision, Outcome> {
         return defer("a handle that is not in the scope the call names");
     };
     let both = [first, second];
-    for memory in both {
-        let path = memory.path.as_deref().unwrap_or(Path::new(""));
-        if memory.error.is_some() {
-            return defer("an unreadable record");
-        }
-        if in_read_only_store(call.store, &[path]) {
-            return defer("a record in a read-only store");
-        }
-    }
+    writable_records(call.store, both)?;
     if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
         return Err(refused);
     }
-    if both.iter().any(|memory| writable(memory).is_err()) {
-        return defer("a record whose YAML this port does not write back");
-    }
+    rewritable(both)?;
     let root = scopes.root.clone();
     let registry = scope::registry(call.env, root.as_deref(), first.scope, call.today)?;
     Ok(Decision {
@@ -89,28 +79,57 @@ fn marked_apart(memory: &Memory, other: &Memory) -> [(String, Option<Value>); 1]
     )]
 }
 
-/// `_distinct_pair`'s writes, in Python's order: the log line of each record, then each record marked. `now` is
-/// the stamp `usage::utc_stamp` gives; `Err` is the message Python prints for the exception.
-pub(in crate::memories) fn write_pair(
+/// Whether both records can be marked, decided before any lock: both are readable and outside a read-only store,
+/// and the YAML of each is written back exactly. `settle apply` decides a row through this.
+///
+/// # Errors
+/// [`Outcome::Defer`] for a record the port cannot write back exactly.
+pub fn distinct_deferral(
+    store: Option<&Path>,
     first: &Memory,
     second: &Memory,
-    today: &str,
-    now: &str,
-) -> Result<(), String> {
-    log_before(first, "distinct", now)
-        .and_then(|()| log_before(second, "distinct", now))
-        .map_err(|error| error.message)?;
-    for (memory, other) in [(first, second), (second, first)] {
-        update(memory, today, &marked_apart(memory, other)).map_err(|error| error.to_string())?;
+) -> Result<(), Outcome> {
+    writable_records(store, [first, second])?;
+    rewritable([first, second])
+}
+
+fn rewritable(both: [&Memory; 2]) -> Result<(), Outcome> {
+    if both.iter().any(|memory| writable(memory).is_err()) {
+        return defer("a record whose YAML this port does not write back");
     }
     Ok(())
 }
 
+/// `_distinct_pair`'s writes, in Python's order: the log line of each record, then each record marked. `now` is
+/// the stamp `usage::utc_stamp` gives. The line it prints.
+///
+/// # Errors
+/// The failure, after the writes that came before it.
+pub fn distinct_pair(
+    first: &Memory,
+    second: &Memory,
+    today: &str,
+    now: &str,
+) -> Result<String, PairFailure> {
+    log_before(first, "distinct", now)
+        .and_then(|()| log_before(second, "distinct", now))
+        .map_err(|error| of_py(&error))?;
+    for (memory, other) in [(first, second), (second, first)] {
+        update(memory, today, &marked_apart(memory, other)).map_err(|error| of_update(&error))?;
+    }
+    Ok(format!(
+        "m:{}\tkept apart from m:{}",
+        first.handle, second.handle
+    ))
+}
+
 fn apply(call: &Call, decision: &Decision) -> Outcome {
     let (first, second) = (&decision.first, &decision.second);
-    if let Err(message) = write_pair(first, second, call.today, &usage::utc_stamp(call.env)) {
-        return refusal("", &message);
-    }
+    let now = usage::utc_stamp(call.env);
+    let line = match distinct_pair(first, second, call.today, &now) {
+        Ok(line) => line,
+        Err(failure) => return refusal("", &failure.message),
+    };
     if let (Some(root), true) = (&decision.root, decision.registry.is_some()) {
         refresh_registry(call.env, root, call.today);
     }
@@ -119,11 +138,7 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
         ("scope", Json::Str(first.scope.name().to_owned())),
     ];
     log_usage_line(call.store, &entry, call.env, call.cwd);
-    done(
-        format!("m:{}\tkept apart from m:{}\n", first.handle, second.handle),
-        String::new(),
-        0,
-    )
+    done(format!("{line}\n"), String::new(), 0)
 }
 
 /// `mem distinct A B`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].

@@ -1,14 +1,14 @@
-//! `mem settle apply --verdicts F` for verdicts that are only `merge` or `nothing` rows
+//! `mem settle apply --verdicts F`
 //! (`commands/memory/settle.py::_settle_apply`, `settle/verdicts.py::apply_verdicts`).
 //!
 //! Python reads the file, takes `.settle-lock`, then the store write lock, loads the state and the memories, judges
-//! each row (the refusals, then `nothing` or the merge, whose writes are the records, the `.curation-log` and one
+//! each row (the refusals, then `nothing` or the action, whose writes are the records, the `.curation-log` and one
 //! `.settle-log` line) and finally logs the pairs left and writes the state. The port does the same in the same
 //! order, a row at a time, so a row sees what the rows before it changed.
 //!
 //! Everything it cannot do as Python does is [`Outcome::Defer`], and it is decided from a read before the first
-//! lock file: a file it reads differently, a row that supersedes or keeps apart, a merge or a reason it does not
-//! clear, a state or log of a shape it does not read. Python reads the memories under the locks, so the same read
+//! lock file: a file it reads differently, a row whose merge, supersede or distinct it does not write exactly, a reason
+//! it does not clear, a state or log of a shape it does not read. Python reads the memories under the locks, so the same read
 //! is made again there, before the first write; what it finds that the port cannot do is a deferral that leaves
 //! only the lock file, which Python takes too. No usage line: Python writes none.
 
