@@ -4,12 +4,13 @@
 use super::{Options, Where};
 use mem_core::config::{self, Env};
 use mem_core::memories::search::{
-    Loaded, Marks, Request, Shown, handle_line, load, marks_of, memory_line,
+    Bases, Loaded, Marks, Request, Shown, handle_line, load, marks_of, memory_line, shown_error,
+    shown_path,
 };
 use mem_core::memories::{Memory, is_stopword, tokenize};
 use mem_core::notes::{
-    Corpus, Detail, Filters, Hit, HitOptions, Note, Stop, format_hit_with, short_handles,
-    split_by_cutoff,
+    Corpus, Detail, Filters, Hit, HitOptions, Library, Note, SectionHit, Stop, format_hit_with,
+    short_handles, split_by_cutoff,
 };
 use mem_core::usage::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -119,6 +120,8 @@ struct Search<'a> {
     today: String,
     corpus: Option<&'a Corpus>,
     loaded: Option<&'a Loaded>,
+    /// The syntheses a `--deep` search lists.
+    library: Option<&'a Library>,
     names: HashMap<String, String>,
     env: &'a Env,
     sink: Sink,
@@ -278,6 +281,20 @@ impl Search<'_> {
         }
     }
 
+    /// `-- syntheses (extended versions) --` and the section lines of one query.
+    fn print_sections(&mut self, sections: &[SectionHit]) {
+        if sections.is_empty() {
+            return;
+        }
+        self.sink.out("-- syntheses (extended versions) --");
+        for hit in sections {
+            self.sink.out(&format!(
+                "s:{}#{}\t{}: {}",
+                hit.handle, hit.section, hit.title, hit.heading
+            ));
+        }
+    }
+
     /// `_deeper_hit`: whether a `--deep` search would print more note lines than the default one did.
     /// `Err` when the notes of every type cannot be read the way the first build could.
     fn deeper_hit(&mut self, query: &str, printed: usize) -> Result<bool, ()> {
@@ -374,6 +391,7 @@ impl Search<'_> {
         query: &str,
         (result, linked): (&[Hit<'_>], &[(&Note, f64)]),
         printed: &[Printed],
+        sections: &[SectionHit],
     ) -> Vec<(&'static str, Json)> {
         let options = self.options;
         let strings = |items: Vec<String>| Json::List(items.into_iter().map(Json::Str).collect());
@@ -418,6 +436,20 @@ impl Search<'_> {
                 strings(printed.iter().map(|(_, k)| (*k).to_owned()).collect()),
             ));
         }
+        if !sections.is_empty() {
+            entry.push((
+                "syntheses",
+                strings(
+                    sections
+                        .iter()
+                        .map(|s| format!("s:{}#{}", s.handle, s.section))
+                        .collect(),
+                ),
+            ));
+        }
+        if options.deep {
+            entry.push(("deep", Json::Bool(true)));
+        }
         if options.children {
             entry.push((
                 "children",
@@ -448,6 +480,9 @@ impl Search<'_> {
         if result.is_empty() && printed.is_empty() && offset == 0 {
             self.sink.err("no matches");
         }
+        let sections = self
+            .library
+            .map_or_else(Vec::new, |library| library.matching(&tokenize(query)));
         let terms = tokenize(query);
         let weights = self
             .corpus
@@ -458,6 +493,7 @@ impl Search<'_> {
             self.sink.out("-- linked to the results above --");
         }
         self.print_notes(&ranked.linked, &terms, &weights);
+        self.print_sections(&sections);
         if !after_notes.is_empty() {
             self.sink.out(&after_notes.join("\n"));
         }
@@ -466,13 +502,18 @@ impl Search<'_> {
             .min(offset.saturating_add(limit))
             .saturating_sub(offset);
         let mut more = more;
-        if options.filter("type").is_none() && with_notes && matched < SPARSE_HITS && !more {
+        if options.filter("type").is_none()
+            && !options.deep
+            && with_notes
+            && matched < SPARSE_HITS
+            && !more
+        {
             more = self.deeper_hit(query, matched)?;
         }
         if !options.also && with_notes {
             self.page_footer(result.len(), ranked.kept.len());
         }
-        let entry = self.log_entry(query, (&result, &ranked.linked), &printed);
+        let entry = self.log_entry(query, (&result, &ranked.linked), &printed, &sections);
         self.log.push(entry);
         Ok(more)
     }
@@ -513,8 +554,8 @@ fn rank_query<'a>(
     }
 }
 
-/// The memory lists a search sees, or `None` when Python must answer: a case `load` leaves to it, a file that cannot
-/// be read, a parent or child dropped for size or time (Python words those lines).
+/// The memory lists a search sees, or `None` when Python must answer: a case `load` leaves to it, a parent or child
+/// dropped for size or time (Python words those lines).
 fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loaded> {
     let cwd = std::env::current_dir().ok();
     let request = Request {
@@ -526,15 +567,52 @@ fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loade
         clock: Instant::now,
     };
     let loaded = load(&request).ok()?;
-    (loaded.skipped.is_empty() && loaded.dropped.is_empty()).then_some(loaded)
+    loaded.dropped.is_empty().then_some(loaded)
+}
+
+/// `mem: skipped <path>: <error>` for each memory file that could not be read. `None` when `shown_path` cannot be
+/// told the folders Python reads from the process, or for a YAML error.
+fn skipped_lines(loaded: &Loaded, env: &Env) -> Option<Vec<String>> {
+    if loaded.skipped.is_empty() {
+        return Some(Vec::new());
+    }
+    // PyYAML's C parser words its own errors, which the YAML loader of `mem-core` does not copy
+    if loaded
+        .skipped
+        .iter()
+        .any(|(_, e)| e.starts_with("YAMLError:"))
+    {
+        return None;
+    }
+    // `shown_path` reads the store as `resolve_store(None, environ)`: `--root` is not seen there
+    let store = config::resolve_store(None, env).ok()?;
+    let home = config::expand_user("~", env).ok()?;
+    let bases = Bases {
+        project: loaded.project.as_deref(),
+        store: store.as_deref(),
+        home: Some(&home),
+    };
+    Some(
+        loaded
+            .skipped
+            .iter()
+            .map(|(path, error)| {
+                format!(
+                    "mem: skipped {}: {}",
+                    shown_path(path, &bases),
+                    shown_error(error)
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Runs the search; `None` when Python must answer it.
 pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Option<Done> {
     let with_notes = options.scope != Where::Memories;
     let mut sink = Sink::default();
-    // `--type` set, or `--deep`: every type counts; else knowledge notes only
-    let default_type = options.filter("type").is_none().then_some("knowledge");
+    // `--type` set, or `--deep`: every type counts (`--type` names one); else knowledge notes only
+    let default_type = (options.filter("type").is_none() && !options.deep).then_some("knowledge");
     let corpus = if with_notes {
         let root = root?;
         let filters = note_filters(options, options.filter("type").or(default_type));
@@ -565,12 +643,34 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Opti
     } else {
         None
     };
+    // like memories, syntheses stay out of any narrowed, paged or path-only listing
+    let library = match (root, options.deep) {
+        (Some(root), true)
+            if options.scope == Where::All
+                && options.offset == 0
+                && !narrowed
+                && options.detail != Detail::Paths =>
+        {
+            match Library::load(root) {
+                Ok(library) => Some(library),
+                Err(_) => return None,
+            }
+        }
+        _ => None,
+    };
+    for line in match loaded.as_ref() {
+        Some(loaded) => skipped_lines(loaded, env)?,
+        None => Vec::new(),
+    } {
+        sink.err(&line);
+    }
     let mut search = Search {
         options,
         root,
         today: config::today(env),
         corpus: corpus.as_ref(),
         loaded: loaded.as_ref(),
+        library: library.as_ref(),
         names: if let (true, Some(root)) = (options.handles && with_notes, root) {
             short_handles(root)
         } else {

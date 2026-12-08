@@ -19,6 +19,8 @@ pub(super) type Refused = &'static str;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Section {
     pub handle: String,
+    /// The heading as written.
+    pub title: String,
     /// Index of the heading line, and of the line after the section's last one.
     pub heading: usize,
     pub end: usize,
@@ -53,6 +55,7 @@ pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
             let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
             Section {
                 handle: handle_of(heading),
+                title: (*heading).to_owned(),
                 heading: *at,
                 end,
                 text: lines[at + 1..end].join("\n").trim_matches('\n').to_owned(),

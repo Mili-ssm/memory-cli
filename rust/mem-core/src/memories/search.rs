@@ -14,6 +14,7 @@ mod folders;
 mod hits;
 mod lifetimes;
 mod line;
+mod shown;
 mod tracked;
 
 use crate::config::Env;
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant};
 
 pub use hits::ScopeHits;
 pub use line::{handle_line, memory_line};
+pub use shown::{Bases, shown_error, shown_path};
 pub use tracked::{Marks, marks_at_start, marks_of};
 
 /// `parents.MAX_PARENT_FILES`: a parent or child with more `*.md` files is dropped whole.
@@ -79,10 +81,12 @@ pub struct Shown {
 #[derive(Debug)]
 pub struct Loaded {
     pub scopes: Vec<Held>,
-    /// The files that could not be read as memories (the command says `skipped <path>` for each).
-    pub skipped: Vec<PathBuf>,
+    /// The files that could not be read as memories, with their `Memory.error` (the command says `skipped <path>` for each).
+    pub skipped: Vec<(PathBuf, String)>,
     /// The parents and children left out for size or time (one stderr line each).
     pub dropped: Vec<String>,
+    /// The project root the lists were read from (`shown_path` names files relative to it).
+    pub project: Option<PathBuf>,
 }
 
 /// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
@@ -146,8 +150,8 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
     lists.push(("global".to_owned(), global));
     let skipped = lists
         .iter()
-        .flat_map(|(_, found)| found.iter().filter(|m| m.error.is_some()))
-        .filter_map(|m| m.path.clone())
+        .flat_map(|(_, found)| found.iter())
+        .filter_map(|m| Some((m.path.clone()?, m.error.clone()?)))
         .collect();
     let scopes = lists
         .into_iter()
@@ -160,6 +164,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         scopes,
         skipped,
         dropped,
+        project: root,
     })
 }
 

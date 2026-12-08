@@ -27,7 +27,10 @@ pub use new::{Request as NewRequest, new_note};
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Mode, note_block};
-pub use synthesis::{PartRequest, Request as NewSynthesisRequest, Verb, new_synthesis, write_part};
+pub use synthesis::{
+    Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb, new_synthesis,
+    write_part,
+};
 pub use topics::{Topics, TopicsError, unknown_topic_message};
 
 use crate::yaml::Value;
