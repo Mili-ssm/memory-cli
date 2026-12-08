@@ -1,9 +1,10 @@
-//! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env` and `session-index status`.
+//! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status` and
+//! `session-index` on the Claude host (`session_index`).
 //!
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
 //! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! a sandboxed or clock-pinned session, a `session-env` that `session_env` hands over, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`protocol`).
+//! a sandboxed or clock-pinned session, a `session-env` or `session-index` that its module hands over, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`protocol`).
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -12,12 +13,14 @@ mod input;
 mod offload_policy;
 mod protocol;
 mod session_env;
+mod session_index;
 mod status;
 
 use crate::cli;
 use mem_core::config::Env;
 use std::ffi::OsString;
 use std::io::Write;
+use std::time::Instant;
 
 const HOSTS: [&str; 2] = ["claude", "codex"];
 
@@ -26,6 +29,7 @@ const HOSTS: [&str; 2] = ["claude", "codex"];
 enum Native {
     OffloadPolicy { codex: bool },
     SessionEnv,
+    SessionIndex,
     SessionIndexStatus,
 }
 
@@ -74,6 +78,10 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
         "session-index" if positional(words).first() == Some(&"status") => {
             Some(Native::SessionIndexStatus)
         }
+        // the Codex host takes its options from config files, which Python reads
+        "session-index" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
+            Some(Native::SessionIndex)
+        }
         _ => None,
     }
 }
@@ -88,6 +96,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None; // an environment that is not text: Python reads it as bytes, this port does not
     }
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
+    let started = Instant::now();
     let env = Env::from_process();
     let native = plan(&words, &env)?;
     let output = match native {
@@ -98,6 +107,12 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             }
             session_env::run(&env);
             return Some(0);
+        }
+        Native::SessionIndex => {
+            if session_index::needs_python(&env) {
+                return None; // before standard input is read or anything is written
+            }
+            session_index::output(&env, started)
         }
         Native::SessionIndexStatus => {
             input::drain_stdin(input::DEADLINE);
@@ -148,6 +163,21 @@ mod tests {
             Some(Native::SessionIndexStatus)
         );
         assert_eq!(plan(&["session-env", "x"], &none), Some(Native::SessionEnv));
+        for words in [&["session-index"][..], &["session-index", "full", "x"]] {
+            assert_eq!(plan(words, &none), Some(Native::SessionIndex), "{words:?}");
+        }
+        assert_eq!(
+            plan(&["session-index"], &env(&[("MEM_HOST", "codex")])),
+            None,
+            "the Codex host reads its options from config files"
+        );
+        assert_eq!(
+            plan(
+                &["session-index", "--host", "claude"],
+                &env(&[("MEM_HOST", "codex")])
+            ),
+            None
+        );
         assert_eq!(
             plan(
                 &["session-env"],
@@ -165,9 +195,9 @@ mod tests {
         for words in [
             &[][..],
             &["--host", "codex"],
-            &["session-index"],
             &["session-index", "--host", "status"],
-            &["session-index", "full"],
+            &["session-index", "--host", "codex"],
+            &["session-index", "--host=codex", "full"],
             &["no-such-event"],
             &["offload-policy", "--host"],
             &["offload-policy", "--host", "Codex"],

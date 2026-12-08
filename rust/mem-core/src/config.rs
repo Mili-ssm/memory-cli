@@ -60,6 +60,11 @@ impl Env {
         )
     }
 
+    /// Sets `name`, as an assignment to `os.environ` does (the hook exports its options this way).
+    pub fn set(&mut self, name: &str, value: &str) {
+        self.0.insert(name.to_owned(), value.to_owned());
+    }
+
     /// Every variable, for the helpers that take a plain map (`find_claude`).
     #[must_use]
     pub fn vars(&self) -> &HashMap<String, String> {

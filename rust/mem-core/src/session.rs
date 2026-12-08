@@ -10,7 +10,7 @@ mod project;
 mod status;
 mod store;
 
-pub use index::{Index, session_index};
+pub use index::{Index, Started, fixed_rules, session_index, session_start};
 
 use crate::config::{Env, data_dir};
 use crate::files::is_dir;
