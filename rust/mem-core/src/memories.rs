@@ -7,6 +7,7 @@ mod command;
 mod confirm;
 mod curate;
 mod curation;
+mod distinct;
 mod edit;
 mod lifetimes;
 mod listing;
@@ -42,6 +43,7 @@ pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
 };
+pub use distinct::distinct;
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
 pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, Which, memories, rules as rules_listing,
