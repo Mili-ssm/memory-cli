@@ -31,7 +31,7 @@ mod stdin;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 16] = [
+const COMMANDS: [Command; 17] = [
     hook::run,
     confirm::run,
     curate::run,
