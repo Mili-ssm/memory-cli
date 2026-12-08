@@ -56,6 +56,13 @@ fn windows_odd(file_part: &str) -> bool {
     cfg!(windows) && file_part.contains([':', '\\'])
 }
 
+/// Whether the rule of broken links judges the links of `text` as Python does (none reads differently).
+pub(super) fn text_is_judged(text: &str) -> bool {
+    !relative_links(text, false)
+        .iter()
+        .any(|link| windows_odd(&link.file_part))
+}
+
 fn exists(folder: &Path, file_part: &str) -> bool {
     !file_part.contains('\0') && folder.join(file_part).exists()
 }

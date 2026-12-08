@@ -119,17 +119,22 @@ fn repeats_author(slug: &str, first: &str) -> bool {
     (1..=tokens.len()).any(|k| tokens[..k].concat() == first)
 }
 
+/// The topics a call lists (`--topics A,B`): trimmed, none blank.
+pub(super) fn listed_topics(option: &str) -> Vec<&str> {
+    option
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
 /// The topics of the option (`--topics A,B`), each with its ancestors after the listed ones, and the domain
 /// (the root topic of the first).
 fn topics_and_domain<'a>(
     option: &'a str,
     known: &'a Topics,
 ) -> Result<(&'a str, Vec<&'a str>), Refused> {
-    let listed: Vec<&str> = option
-        .split(',')
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .collect();
+    let listed = listed_topics(option);
     let first = *listed.first().ok_or("no topic")?;
     if listed.iter().any(|topic| !known.contains(topic)) {
         return Err("an unknown topic");
