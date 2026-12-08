@@ -90,11 +90,22 @@ pub struct Loaded {
     pub project: Option<PathBuf>,
 }
 
-/// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
+/// The lists as `search_lists` returns them, before any filter.
+#[derive(Debug)]
+pub struct Lists {
+    /// Label and records of each list, in the order a search prints them.
+    pub lists: Vec<(String, Vec<Memory>)>,
+    /// The parents and children left out for size or time (one stderr line each).
+    pub dropped: Vec<String>,
+    /// The project root the lists were read from.
+    pub project: Option<PathBuf>,
+}
+
+/// `search_lists`: the project, its parents nearest first, its children when asked, then global.
 ///
 /// # Errors
 /// [`Unsupported`] for a case Python must answer.
-pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
+pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
     let folders = Folders::new(request.env)?;
     let root = match request.cwd {
         Some(cwd) => folders.project_root(cwd, None)?,
@@ -149,6 +160,23 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         }
     }
     lists.push(("global".to_owned(), global));
+    Ok(Lists {
+        lists,
+        dropped,
+        project: root,
+    })
+}
+
+/// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
+///
+/// # Errors
+/// [`Unsupported`] for a case Python must answer.
+pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
+    let Lists {
+        lists,
+        dropped,
+        project,
+    } = load_lists(request)?;
     let skipped = lists
         .iter()
         .flat_map(|(_, found)| found.iter())
@@ -165,7 +193,7 @@ pub fn load(request: &Request) -> Result<Loaded, Unsupported> {
         scopes,
         skipped,
         dropped,
-        project: root,
+        project,
     })
 }
 

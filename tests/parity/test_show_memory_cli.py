@@ -1,0 +1,263 @@
+"""Differential test of the native `mem show m:HANDLE` (Task 10j of the Rust port plan).
+
+One machine is built once: a project with memories of every shape `show` prints (versions and their tallies, the
+optional fields, moved and undone records, dead statuses), a project nested in a git workspace whose parent holds
+tracked and untracked memories, a store with global memories, and a data folder. Each case runs the command through
+`mem-py` and through the lone Rust binary (no `mem-py` beside it, so a deferral fails) on a fresh copy, and compares
+exit code, stdout, stderr and every file (the usage line of a shown memory included). The deferral cases show that
+the binary writes nothing and hands the call over.
+"""
+
+from __future__ import annotations
+
+import datetime
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    TODAY,
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+NESTED = "ws/sub"
+
+
+def day(offset: int) -> str:
+    return (TODAY + datetime.timedelta(days=offset)).isoformat()
+
+
+def record(folder: Path, handle: str, *extra: str, claim: str | None = None, body: str = "Body.\n"):
+    """A memory file: the required keys, then the `extra` raw lines; LF line ends on every platform."""
+    folder.mkdir(parents=True, exist_ok=True)
+    front = [
+        "kind: lesson",
+        f"claim: {claim or 'A claim about ' + handle}",
+        f"created: {day(-20)}",
+        "observed: 2",
+        "status: active",
+        *extra,
+    ]
+    text = "---\n" + "\n".join(front) + "\n---\n" + body
+    with (folder / f"{handle}.md").open("w", encoding="utf-8", newline="\n") as out:
+        out.write(text)
+
+
+def project_records(folder: Path) -> None:
+    record(folder, "plain")
+    record(
+        folder,
+        "full",
+        "context: during the cache rewrite",
+        f"valid_until: {day(40)}",
+        "sources:\n- https://example.org/a\n- session s1",
+        "short: Keep the cache small",
+        f"versions:\n- {day(-18)} First short form\n- {day(-6)} Second short form\n- {day(-1)} Third one",
+        f"log:\n- {day(-10)} session s1 worked\n- {day(-9)} session s2 failed\n"
+        f"- {day(-3)} session s3 worked\n- {day(-2)} session s4 seen",
+        "short_by: model",
+        "topic: caches",
+        "load: index",
+        claim="A   claim\twith  odd   spacing",
+        body="First body line.\n\n## Conclusion\nThe end.\n\n\n",
+    )
+    record(folder, "one-day", "short: Only version", f"released: {day(-1)}")
+    record(folder, "pending", "triage: pending", "triage_reason: waiting for an owner")
+    record(folder, "dead-forgotten", "status: forgotten", f"forgotten: {day(-4)}")
+    record(folder, "refuted", f"refuted: {day(-4)}")
+    record(folder, "superseded", "superseded_by: plain")
+    record(folder, "ended", f"valid_until: {day(-9)}")
+    record(folder, "moved-away", "moved_to: ../other/moved-away", f"moved_on: {day(-2)}")
+    record(folder, "moved-here", "moved_from: ../other/moved-here")
+    record(folder, "undone", "moved_to: ../other/undone", "moved_from: ../other/undone")
+    record(folder, "empty-body", body="")
+    record(folder, "unicode", claim="Café ñandú — 日本語 ✓", body="Línea ✓\n")
+    record(folder, "caching-a")
+    record(folder, "caching-b")
+    record(folder, "uniq-prefix-handle")
+    record(folder, "shared", claim="the project one")
+    record(folder, "web", "origin: web", "sources:\n- https://example.org/w")
+    record(folder, "transcript", "origin: transcript", "sources:\n- session s1")
+    record(folder, "ended-tight", f"valid_until: {day(0)}")
+    (folder / "undated.md").write_text(
+        "---\nkind: lesson\nclaim: Without a creation day\nobserved: 1\nstatus: active\n---\nB.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def global_records(folder: Path) -> None:
+    record(folder, "g-plain", claim="A global lesson")
+    record(folder, "g-ended", f"valid_until: {day(-30)}")
+    record(folder, "shared", claim="the global one")
+    record(folder, "only-parent-and-global", claim="the global twin")
+
+
+def parent_records(folder: Path) -> None:
+    record(folder, "tracked", claim="Tracked by the workspace repository")
+    record(folder, "loose", claim="Not tracked")
+    record(folder, "shared", claim="the parent one")
+    record(folder, "only-parent-and-global", claim="the parent twin")
+
+
+def git(folder: Path, *args: str) -> None:
+    command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false"]
+    subprocess.run([*command, "-C", str(folder), *args], check=True, capture_output=True)
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    (machine.store / "memories").mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    project_records(machine.project / ".memory")
+    global_records(machine.store / "memories")
+    workspace = machine.root / "home" / "ws"
+    nested = workspace / "sub"
+    nested.mkdir(parents=True)
+    git(workspace, "init", "-q", "-b", "main")
+    parent_records(workspace / ".memory")
+    git(workspace, "add", ".memory/tracked.md")
+    git(workspace, "commit", "-q", "-m", "x")
+    git(nested, "init", "-q", "-b", "main")
+    git(nested, "commit", "-q", "--allow-empty", "-m", "x")
+    record(nested / ".memory", "nested-own", claim="Held by the nested project")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("show-memory"))
+
+
+# --- native ------------------------------------------------------------------------------------------------------
+
+SHOW = "show"
+NATIVE = {
+    "plain": ([SHOW, "m:plain"], {}),
+    "full": ([SHOW, "m:full"], {}),
+    "full-read-alias": (["read", "m:full"], {}),
+    "full-conclusion": ([SHOW, "m:full", "--section", "Conclusion"], {}),
+    "full-conclusion-spaced": ([SHOW, "m:full", "--section", " CONCLUSION "], {}),
+    "full-other-section": ([SHOW, "m:full", "--section", "Details"], {}),
+    "full-outline": ([SHOW, "m:full", "--outline"], {}),
+    "full-outline-ranges": ([SHOW, "m:full", "--outline", "--ranges"], {}),
+    "full-all-stored": ([SHOW, "m:full", "--all", "--stored"], {}),
+    "outline-with-section": ([SHOW, "m:full", "--outline", "--section", "x"], {}),
+    "one-day": ([SHOW, "m:one-day"], {}),
+    "pending": ([SHOW, "m:pending"], {}),
+    "forgotten": ([SHOW, "m:dead-forgotten"], {}),
+    "refuted": ([SHOW, "m:refuted"], {}),
+    "superseded": ([SHOW, "m:superseded"], {}),
+    "ended": ([SHOW, "m:ended"], {}),
+    "ended-tight": ([SHOW, "m:ended-tight"], {}),
+    "moved-away": ([SHOW, "m:moved-away"], {}),
+    "moved-here": ([SHOW, "m:moved-here"], {}),
+    "undone": ([SHOW, "m:undone"], {}),
+    "empty-body": ([SHOW, "m:empty-body"], {}),
+    "unicode": ([SHOW, "m:unicode"], {}),
+    "undated": ([SHOW, "m:undated"], {}),
+    "web": ([SHOW, "m:web"], {}),
+    "transcript": ([SHOW, "m:transcript"], {}),
+    "two": ([SHOW, "m:plain", "m:full"], {}),
+    "twice": ([SHOW, "m:plain", "m:plain"], {}),
+    "one-missing": ([SHOW, "m:plain", "m:nope"], {}),
+    "missing": ([SHOW, "m:nope"], {}),
+    "empty-handle": ([SHOW, "m:"], {}),
+    "prefix": ([SHOW, "m:uniq"], {}),
+    "ambiguous-prefix": ([SHOW, "m:caching"], {}),
+    "ambiguous-and-found": ([SHOW, "m:caching", "m:plain"], {}),
+    "global": ([SHOW, "m:g-plain"], {}),
+    "global-ended": ([SHOW, "m:g-ended"], {}),
+    "global-outside-a-project": ([SHOW, "m:g-plain"], {"where": "elsewhere"}),
+    "project-outside-a-project": ([SHOW, "m:plain"], {"where": "elsewhere"}),
+    "project-wins-over-global": ([SHOW, "m:shared"], {}),
+    "root-option": (["--root", "STORE", SHOW, "m:g-plain"], {}),
+    "nested-own": ([SHOW, "m:nested-own"], {"where": NESTED}),
+    "parent-tracked": ([SHOW, "m:tracked"], {"where": NESTED}),
+    "parent-loose": ([SHOW, "m:loose"], {"where": NESTED}),
+    "parent-wins-over-global": ([SHOW, "m:shared"], {"where": NESTED}),
+    "parent-twin": ([SHOW, "m:only-parent-and-global"], {"where": NESTED}),
+    "parent-prefix": ([SHOW, "m:trac"], {"where": NESTED}),
+    "global-from-nested": ([SHOW, "m:g-plain"], {"where": NESTED}),
+    "mixed-scopes": ([SHOW, "m:nested-own", "m:tracked", "m:g-plain", "m:nope"], {"where": NESTED}),
+    "equals-form-and-abbreviation": ([SHOW, "m:full", "--section=Conclusion", "--out"], {}),
+    "no-usage-log": ([SHOW, "m:plain"], {"env": {"MEM_USAGE_LOG": "0"}}),
+}
+
+
+@pytest.mark.parametrize("case", list(NATIVE))
+def test_a_memory_is_shown_as_python_shows_it(case, lone, machine, tmp_path):
+    args, options = NATIVE[case]
+    args = [str(machine.store) if a == "STORE" else a for a in args]
+    call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call])
+    if case == "full":
+        assert code == 0 and "version 3 since" in out and "move" not in out
+    if case == "parent-tracked":
+        assert "from repository" in out
+    if case == "parent-loose":
+        assert "from repository" not in out
+    if case == "outline-with-section":
+        assert code == 2
+    assert code in {0, 1, 2}, err
+
+
+# --- what stays with Python -------------------------------------------------------------------------------------
+
+
+def with_broken_files(work: Path) -> None:
+    folder = work / "home" / "proj" / ".memory"
+    (folder / "bad-yaml.md").write_text(
+        "---\nclaim: [unclosed\n---\nB.\n", encoding="utf-8", newline="\n"
+    )
+    (folder / "no-frontmatter.md").write_text("no frontmatter\n", encoding="utf-8", newline="\n")
+
+
+DEFERRED = {
+    "bare-handle": ([SHOW, "plain"], {}),
+    "handle-and-note-path": ([SHOW, "m:plain", "knowledge/d/n.md"], {}),
+    "project-option": ([SHOW, "m:plain", "--project", "other"], {}),
+    "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
+    "synthesis-handle-too": ([SHOW, "m:plain", "s:x"], {}),
+    "project-synthesis-handle-too": ([SHOW, "m:plain", "p:x"], {}),
+    "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
+    "section-in-unicode": ([SHOW, "m:full", "--section", "conclusıon"], {}),
+    "sandbox": ([SHOW, "m:plain"], {"env": {"MEM_SANDBOX": "1"}}),
+    "protocol": ([SHOW, "m:plain"], {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
+    "bad-clock-pin": ([SHOW, "m:plain"], {"env": {"MEM_TODAY": "not-a-day"}}),
+    "parent-over-budget": (
+        [SHOW, "m:plain"],
+        {"where": NESTED, "env": {"MEM_TEST_PARENT_BUDGET_MS": "0"}},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, options = DEFERRED[case]
+    setup = options.get("setup")
+    call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
+    compare(beside, machine, tmp_path / "beside", [call], setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, [call])
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0

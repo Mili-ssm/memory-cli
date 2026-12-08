@@ -319,10 +319,11 @@ pub(crate) fn quarantined(memory: &Memory) -> bool {
 }
 
 /// The tally of one version: the cases it was current for.
-struct Tally {
-    since: String,
-    worked: usize,
-    failed: usize,
+pub(super) struct Tally {
+    pub(super) since: String,
+    pub(super) text: String,
+    pub(super) worked: usize,
+    pub(super) failed: usize,
 }
 
 impl Tally {
@@ -422,11 +423,12 @@ pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
 }
 
 /// `tallies`: one per version; a case counts for the last version dated earlier than the case.
-fn tallies(memory: &Memory) -> Vec<Tally> {
+pub(super) fn tallies(memory: &Memory) -> Vec<Tally> {
     let mut found: Vec<Tally> = version_list(memory)
         .into_iter()
-        .map(|(since, _)| Tally {
+        .map(|(since, text)| Tally {
             since,
+            text,
             worked: 0,
             failed: 0,
         })
