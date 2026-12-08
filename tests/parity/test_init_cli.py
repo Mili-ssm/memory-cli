@@ -50,15 +50,17 @@ class Install(NamedTuple):
 
 
 def build_install(root: Path, binary: Path, *, package: bool, editable: bool = False) -> Install:
-    """`mem-py` names a `python` that exits 97, so a call the binary hands over shows as that exit code.
+    """`mem-py` exits 97, so a call the binary hands over shows as that exit code.
+
+    `python` is `sh` under another name and `mem-py` holds the body: macOS does not chain a script to an interpreter
+    that is itself a script (the call would silently run as an empty `sh` script and exit 0).
 
     `editable`: no package in `site-packages`; a plain `.pth` there names `root/src`, which holds it (hatchling's form)."""
     (root / "bin").mkdir(parents=True)
     python = root / "bin" / "python"
-    python.write_text("#!/bin/sh\nexit 97\n")
-    python.chmod(0o755)
+    python.symlink_to("/bin/sh")
     launcher = root / "bin" / "mem-py"
-    launcher.write_text(f"#!{python}\n")
+    launcher.write_text(f"#!{python}\nexit 97\n")
     launcher.chmod(0o755)
     shutil.copy2(binary, root / "bin" / "mem")
     site = root / "lib" / "python3.99" / "site-packages"
