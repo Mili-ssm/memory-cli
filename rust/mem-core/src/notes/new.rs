@@ -4,22 +4,27 @@
 //! `plan.rs`, the paths, the hints that need a read of the store) come first and any of them can hand the call to
 //! Python; the writes follow in Python's order (the forbidden-terms list when there was none, the folder, the note,
 //! the index blocks); the hints that depend on the written store come last. `--body-file`, `--part-of` and a
-//! refusal of Python's go to Python; so does a knowledge note in a store that has syntheses (the covering hint).
-//! Python takes no write lock and logs no usage line for this command.
+//! refusal of Python's go to Python. `--body-file` (a file or standard input, read as `synthesis add` reads its text)
+//! replaces the template body; the call then also lists the check problems of the new note, so the store must be one
+//! `check` judges as Python does before the write. A knowledge note in a store with syntheses names those that
+//! cover its topics. Python takes no write lock and logs no usage line for this command.
 
 mod plan;
 
-use self::plan::{Args, plan};
+use self::plan::{Args, listed_topics, plan};
+use super::check::{check, text_is_judged};
 use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
 use super::search::Corpus;
+use super::synthesis::{load, read_body};
 use super::topics::Topics;
 use super::{check_index, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, defer, done, screen, tokenize};
 use crate::platform::safe_io;
+use std::fmt::Write as _;
 use std::path::Path;
 
 const STORE_MARKER: &str = "mem-store.yaml";
@@ -45,6 +50,10 @@ pub struct Request<'a> {
     pub store: Option<&'a Path>,
     pub kind: &'a str,
     pub fields: &'a [(&'a str, &'a str)],
+    /// `--body-file`: a path, or `-` for standard input.
+    pub body_file: Option<&'a str>,
+    /// Reads standard input as Python does, for a body file `-`; `None` when the caller cannot vouch for the text.
+    pub stdin: &'a dyn Fn() -> Option<String>,
     pub approved: bool,
     pub today: &'a str,
 }
@@ -86,6 +95,46 @@ fn similar_hint(root: &Path, query: &str, rel: &str) -> String {
     format!("{lead}{}", found.concat())
 }
 
+/// `_new_covering_hint`: the syntheses that list one of the note's own topics, by handle. `None` when this port
+/// cannot read a synthesis as Python does.
+fn covering_hint(root: &Path, known: &Topics, topics: &str) -> Option<String> {
+    let own = known.leaves(&listed_topics(topics));
+    let loaded = load(root).ok()?;
+    let mut hint = String::new();
+    for syn in loaded
+        .iter()
+        .filter(|syn| own.iter().any(|t| syn.topics.iter().any(|s| s == t)))
+    {
+        let _ = writeln!(
+            hint,
+            "mem: s:{} ({}) covers this topic; a curation pass can attach this note to it (mem curate --notes).",
+            syn.handle, syn.title
+        );
+    }
+    Some(hint)
+}
+
+/// `_new_check_hint`: the check problems of the new note, after the write.
+fn check_hint(root: &Path, rel: &str) -> String {
+    // `decide` saw the store judged; a note made by this port adds nothing `check` reads differently.
+    let Ok(problems) = check(root) else {
+        return String::new();
+    };
+    let found: Vec<String> = problems
+        .iter()
+        .filter(|p| p.path == rel)
+        .map(|p| format!("{p}\n"))
+        .collect();
+    if found.is_empty() {
+        return String::new();
+    }
+    format!(
+        "check: {} problems in {rel}:\n{}",
+        found.len(),
+        found.concat()
+    )
+}
+
 fn research_hint(rel: &str) -> String {
     let folder = rel.split('/').nth(1).unwrap_or_default();
     format!(
@@ -93,19 +142,31 @@ fn research_hint(rel: &str) -> String {
     )
 }
 
-/// The decisions that need the store: the topics, the template, the paths, the index, the hint corpus. `Defer`
-/// when Python must answer; nothing has been written.
-fn decide(call: &Request, root: &Path, args: &Args) -> Result<plan::Plan, Outcome> {
+/// What the decisions give: the plan and the hint that names the syntheses covering the note's topics.
+struct Decided {
+    plan: plan::Plan,
+    covering: String,
+}
+
+/// The decisions that need the store: the topics, the template, the paths, the index, the syntheses, the hint
+/// corpus, the store `check` must judge. `Defer` when Python must answer; nothing has been written.
+fn decide(
+    call: &Request,
+    root: &Path,
+    args: &Args,
+    body: Option<&str>,
+) -> Result<Decided, Outcome> {
     let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
     let template = root.join("templates").join(format!("{}.md", call.kind));
-    let body = read_text(&template)
+    let template_body = read_text(&template)
         .ok()
         .and_then(|text| split(&text).ok())
         .map_or_else(
             || defer("a template that cannot be read"),
             |(_, body, _)| Ok(body),
         )?;
-    let planned = plan(call.kind, args, &known, &body, call.today).or_else(defer)?;
+    let text_body = body.unwrap_or(&template_body);
+    let planned = plan(call.kind, args, &known, text_body, call.today).or_else(defer)?;
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
     let folder_ok = match std::fs::symlink_metadata(folder) {
@@ -117,8 +178,13 @@ fn decide(call: &Request, root: &Path, args: &Args) -> Result<plan::Plan, Outcom
     if !folder_ok || research_folder_taken || std::fs::symlink_metadata(&target).is_ok() {
         return defer("a path Python refuses or cannot make");
     }
-    if call.kind == "knowledge" && std::fs::symlink_metadata(root.join("syntheses")).is_ok() {
-        return defer("a store with syntheses: the covering hint is Python's");
+    let covering = match (call.kind, args.find("topics")) {
+        ("knowledge", Some(topics)) => covering_hint(root, &known, topics)
+            .map_or_else(|| defer("a synthesis Python reads differently"), Ok)?,
+        _ => String::new(),
+    };
+    if body.is_some() && (!text_is_judged(&planned.text) || check(root).is_err()) {
+        return defer("a store whose check Python words itself");
     }
     if check_index(root).is_err() {
         return defer("an index Python words itself");
@@ -128,7 +194,10 @@ fn decide(call: &Request, root: &Path, args: &Args) -> Result<plan::Plan, Outcom
     {
         return defer("notes Python skips with a warning");
     }
-    Ok(planned)
+    Ok(Decided {
+        plan: planned,
+        covering,
+    })
 }
 
 /// Runs `mem new`: the answer, or `Defer` before anything was written.
@@ -141,29 +210,36 @@ pub fn new_note(call: &Request) -> Outcome {
         return Outcome::Defer("no writable store".to_owned());
     };
     let args = Args(call.fields);
+    let body = match call.body_file {
+        None => None,
+        Some(source) => match read_body(source, call.stdin) {
+            Some(text) => Some(text),
+            None => return Outcome::Defer("a body Python reads differently or refuses".to_owned()),
+        },
+    };
     let secret: Vec<&str> = SECRET_FIELDS
         .iter()
         .filter_map(|n| args.find(n))
-        .chain([""])
+        .chain([body.as_deref().unwrap_or("")])
         .collect();
     let terms: Vec<&str> = TERM_FIELDS
         .iter()
         .filter_map(|n| args.find(n))
         .chain(args.find("slug"))
-        .chain([""])
+        .chain([body.as_deref().unwrap_or("")])
         .collect();
     let screened = match screen(call.env, (&secret, &terms), "note", true, call.approved) {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
-    let planned = match decide(call, root, &args) {
-        Ok(planned) => planned,
+    let decided = match decide(call, root, &args, body.as_deref()) {
+        Ok(decided) => decided,
         Err(outcome) => return outcome,
     };
     if let Err(outcome) = screened.make_list() {
         return outcome;
     }
-    write_and_report(call, root, &args, &planned)
+    write_and_report(call, root, &args, &decided, body.is_some())
 }
 
 fn failed(message: &str) -> Outcome {
@@ -171,7 +247,14 @@ fn failed(message: &str) -> Outcome {
 }
 
 /// The side effects in Python's order and what the command then says.
-fn write_and_report(call: &Request, root: &Path, args: &Args, planned: &plan::Plan) -> Outcome {
+fn write_and_report(
+    call: &Request,
+    root: &Path,
+    args: &Args,
+    decided: &Decided,
+    has_body: bool,
+) -> Outcome {
+    let planned = &decided.plan;
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
     if let Err(error) = std::fs::create_dir_all(folder) {
@@ -198,10 +281,19 @@ fn write_and_report(call: &Request, root: &Path, args: &Args, planned: &plan::Pl
             }
         }
     }
+    let checked = if has_body {
+        check_hint(root, &planned.rel)
+    } else {
+        String::new()
+    };
     let hints = match (call.kind, similar_query(call.kind, args)) {
         ("research", _) => research_hint(&planned.rel),
         (_, Some(query)) => similar_hint(root, query, &planned.rel),
         _ => String::new(),
     };
-    done(format!("{}\n", planned.rel), hints, 0)
+    done(
+        format!("{}\n", planned.rel),
+        format!("{}{checked}{hints}", decided.covering),
+        0,
+    )
 }

@@ -4,8 +4,8 @@ Same method as `test_new_cli.py`: one machine (a project, a store with a topic t
 is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the Rust binary;
 exit code, stdout, stderr and every file and folder under the machine (syntheses as their canonical tagged form, the
 usage log as bytes) are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show that the binary writes nothing and hands the call over. `--summary-file` and every refusal of
-Python's are Python's.
+deferral cases show that the binary writes nothing and hands the call over. `--summary-file` (a file or standard
+input) is native for a text Python accepts; every refusal of Python's is Python's (Task 12d3 added the summary).
 """
 
 from __future__ import annotations
@@ -177,6 +177,40 @@ def test_the_call_from_another_folder_marks_the_usage_line_outside(lone, machine
     assert '"outside": true' in usage
 
 
+def test_a_summary_file_fills_the_summary_section(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        [*new(), "--summary-file", "summary.txt"],
+        setup=summary_of("\n\nFirst line.\n\nSecond: {summary} {frontmatter}.\n\n\n"),
+    )
+    assert code == 0, err
+    text = (store_of(tmp_path / "m") / "syntheses" / "cache-design.md").read_text("utf-8")
+    assert text.endswith("## Summary\n\nFirst line.\n\nSecond: {summary} {frontmatter}.\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["A summary", "Crlf\r\nlines\r\n", "\ufeffWith a bom\n", "Ñandú ✓\n", "line\n\n\n"],
+    ids=repr,
+)
+def test_a_summary_on_standard_input_is_read_as_python_reads_it(text, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, [*new(), "--summary-file", "-"], stdin=text)
+    assert code == 0, err
+
+
+def test_a_title_that_holds_the_summary_slot_receives_the_summary(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        [*new(title="{summary} slot"), "--summary-file", "summary.txt"],
+        setup=summary_of("Body\n"),
+    )
+    assert code == 0, err
+
+
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 
@@ -213,8 +247,19 @@ def syntheses_is_a_file(work: Path) -> None:
     folder.write_text("not a folder", encoding="utf-8")
 
 
-def summary_file(work: Path) -> None:
-    (work / "home" / "proj" / "summary.txt").write_text("A summary\n", encoding="utf-8")
+def summary_of(text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / "summary.txt").write_bytes(text.encode("utf-8"))
+
+    return setup
+
+
+def both(first: Callable[[Path], None], second: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        first(work)
+        second(work)
+
+    return setup
 
 
 def no_topics_file(work: Path) -> None:
@@ -222,8 +267,29 @@ def no_topics_file(work: Path) -> None:
 
 
 DEFERRED = {
-    "summary-file": ([*new(), "--summary-file", "summary.txt"], {}, summary_file, None),
-    "summary-stdin": ([*new(), "--summary-file", "-"], {}, None, "A summary\n"),
+    "summary-missing": ([*new(), "--summary-file", "nowhere.txt"], {}, None, None),
+    "summary-blank": ([*new(), "--summary-file", "summary.txt"], {}, summary_of("  \n\n"), None),
+    "summary-fence": ([*new(), "--summary-file", "summary.txt"], {}, summary_of("---\nx\n"), None),
+    "summary-secret": (
+        [*new(), "--summary-file", "summary.txt"],
+        {},
+        summary_of("password: hunter2hunter2\n"),
+        None,
+    ),
+    "summary-hard-term": (
+        [*new(), "--summary-file", "summary.txt"],
+        {},
+        both(summary_of("The zebra\n"), terms("zebra\n")),
+        None,
+    ),
+    "summary-stdin-blank": ([*new(), "--summary-file", "-"], {}, None, " \n"),
+    "summary-stdin-fence": ([*new(), "--summary-file", "-"], {}, None, "---\nx\n"),
+    "summary-and-bad-topic": (
+        [*new(topics="nowhere"), "--summary-file", "-"],
+        {},
+        None,
+        "A summary\n",
+    ),
     "secret": (new(title="password: hunter2hunter2"), {}, None, None),
     "hard-term": (new(title="The zebra design"), {}, terms("zebra\n"), None),
     "hard-term-in-slug": (new(slug="zebra-design"), {}, terms("zebra\n"), None),

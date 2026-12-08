@@ -25,11 +25,12 @@ pub(super) struct Plan {
     pub text: String,
 }
 
-/// The options of `mem synthesis new` (the summary is always empty: `--summary-file` goes to Python).
+/// The options of `mem synthesis new`; the summary is the text read from `--summary-file`, empty without it.
 pub(super) struct Options<'a> {
     pub title: &'a str,
     pub topics: &'a str,
     pub slug: &'a str,
+    pub summary: &'a str,
     pub today: &'a str,
 }
 
@@ -83,6 +84,7 @@ pub(super) fn plan(
         title,
         topics,
         slug,
+        summary,
         today,
     } = *options;
     if [title, topics, slug]
@@ -105,10 +107,10 @@ pub(super) fn plan(
         (text("updated"), text(today)),
     ]);
     let head = dump(&meta, Layout::LeafFlow).map_err(|_| "a value the emitter refuses")?;
-    // The same two replacements in the same order: a title that holds the summary slot loses it, as in Python.
+    // The same two replacements in the same order: a title that holds the summary slot receives it, as in Python.
     let rendered = TEMPLATE
         .replace(FRONTMATTER_SLOT, &head)
-        .replace(SUMMARY_SLOT, "");
+        .replace(SUMMARY_SLOT, summary.trim_matches('\n'));
     Ok(Plan {
         rel: format!("syntheses/{slug}.md"),
         slug: slug.to_owned(),

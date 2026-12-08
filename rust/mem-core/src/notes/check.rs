@@ -141,6 +141,12 @@ pub fn check(root: &Path) -> Result<Vec<Problem>, Stop> {
     Ok(problems)
 }
 
+/// Whether [`check`] judges the links of a note with this text as Python does: a store that `check` can judge stays
+/// judged once a note with such a text is added to it.
+pub(super) fn text_is_judged(text: &str) -> bool {
+    links::text_is_judged(text)
+}
+
 /// [`check`] limited to the problems inside `paths` (hub-relative or absolute notes and folders); no path means
 /// the whole store.
 ///

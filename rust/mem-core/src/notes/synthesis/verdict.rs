@@ -5,7 +5,7 @@
 //! error Python words itself, a name or text that is not UTF-8, a carriage return, a heading with an accent) is
 //! [`Stop::Unsupported`], and the command that asked goes to Python.
 
-use super::covered::{is_markdown, topics_of};
+use super::covered::{front_of, is_markdown};
 use super::part::note_path;
 use super::references;
 use super::section::{self, SUMMARY};
@@ -28,6 +28,7 @@ pub(in crate::notes) struct Loaded {
     pub(in crate::notes) handle: String,
     /// The path from the store, with `/`.
     pub(in crate::notes) rel: String,
+    pub(in crate::notes) title: String,
     pub(in crate::notes) topics: Vec<String>,
     pub(in crate::notes) sections: Vec<Part>,
 }
@@ -35,7 +36,7 @@ pub(in crate::notes) struct Loaded {
 fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
     let bytes = std::fs::read(path).map_err(|_| Stop::Unsupported)?;
     let text = String::from_utf8(bytes).map_err(|_| Stop::Unsupported)?;
-    let topics = topics_of(&text).map_err(|_| Stop::Unsupported)?;
+    let (title, topics) = front_of(&text).map_err(|_| Stop::Unsupported)?;
     let doc = section::parse(&text).map_err(|_| Stop::Unsupported)?;
     let sections = doc
         .sections
@@ -50,6 +51,7 @@ fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
     Ok(Loaded {
         rel: format!("syntheses/{name}"),
         handle,
+        title,
         topics,
         sections,
     })

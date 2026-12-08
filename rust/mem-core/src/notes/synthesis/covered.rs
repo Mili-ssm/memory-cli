@@ -53,6 +53,11 @@ fn is_date(value: Option<&Value>) -> bool {
 }
 
 pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
+    front_of(text).map(|(_, topics)| topics)
+}
+
+/// The title (`_meta_title`: stripped) and the topics of a synthesis that loads cleanly.
+pub(super) fn front_of(text: &str) -> Result<(String, Vec<String>), Unjudged> {
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
     let meta = yaml::load(&parts.head(), Profile::Safe).map_err(|_| Unjudged)?;
     let Some(Value::List(listed)) = get(&meta, "topics") else {
@@ -70,7 +75,12 @@ pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
         && is_date(get(&meta, "created"))
         && is_date(get(&meta, "updated"));
     match topics {
-        Some(topics) if valid && starts_with_summary(text, parts.end())? => Ok(topics),
+        Some(topics) if valid && starts_with_summary(text, parts.end())? => {
+            let Some(Value::Str(title)) = get(&meta, "title") else {
+                return Err(Unjudged);
+            };
+            Ok((py::strip(title).to_owned(), topics))
+        }
         _ => Err(Unjudged),
     }
 }
