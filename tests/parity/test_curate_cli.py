@@ -22,8 +22,9 @@ from parity.write_cli_world import (
 )
 
 if TYPE_CHECKING:
-    from parity.write_cli_world import Machine
     from pathlib import Path
+
+    from parity.write_cli_world import Machine
 
 pytestmark = pytest.mark.slow
 
