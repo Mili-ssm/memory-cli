@@ -17,10 +17,11 @@ use super::command::{
 use super::mark::with_note;
 use super::matching::flagged_words;
 use super::sightings::{merged_log, merged_versions};
-use super::{Memory, Scope, log_before, update, writable};
+use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
+use crate::files::io_error;
 use crate::memories::locations::register;
-use crate::py::strip;
+use crate::py::{PyError, strip};
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
@@ -169,17 +170,80 @@ fn kept_changes(
     changes
 }
 
+/// Why [`merge_pair`] stopped after the writes that came before it.
+pub struct MergeFailure {
+    /// The text Python prints for the exception.
+    pub message: String,
+    /// Python raises an exception that is neither `OSError` nor `ValueError`, which `settle apply` does not turn
+    /// into a failed row: it logs what changed and stops (`verdicts._is_fatal`), or this port writes less than
+    /// Python does ([`UpdateError::OnlyPython`]). Both need a record that changed after it was read, under the
+    /// lock: the reads that decide native or Python ([`pair_deferral`]) parse the same files.
+    pub raised: bool,
+}
+
+/// Whether Python's exception of this class is an `OSError` or a `ValueError` (`UnicodeDecodeError` is one).
+fn is_row_failure(name: &str) -> bool {
+    matches!(
+        name,
+        "ValueError" | "UnicodeDecodeError" | "OSError" | "FileNotFoundError" | "PermissionError"
+    )
+}
+
+fn of_py(error: &PyError) -> MergeFailure {
+    MergeFailure {
+        message: error.message.clone(),
+        raised: !is_row_failure(error.name),
+    }
+}
+
+/// Python's text of the `OSError` a failed replace raises (`[Errno 36] File name too long: '<temporary file>'`),
+/// rebuilt from the error `tempfile` wraps (`<strerror> (os error N) at path "<temporary file>"`); the text as it
+/// is when it has no such shape.
+fn oserror_text(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    let errno = text
+        .split_once("(os error ")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(number, _)| number.parse::<i32>().ok());
+    let path = text
+        .split_once(" at path \"")
+        .and_then(|(_, rest)| rest.strip_suffix('"'));
+    match (errno, path) {
+        (Some(errno), Some(path)) => {
+            io_error(Path::new(path), &std::io::Error::from_raw_os_error(errno)).message
+        }
+        _ => text,
+    }
+}
+
+fn of_update(error: &UpdateError) -> MergeFailure {
+    MergeFailure {
+        message: match error {
+            UpdateError::Io(error) => oserror_text(error),
+            other => other.to_string(),
+        },
+        raised: match error {
+            UpdateError::Python(error) => !is_row_failure(error.name),
+            UpdateError::Io(_) => false,
+            UpdateError::OnlyPython(_) => true,
+        },
+    }
+}
+
 /// `_merge_pair`'s writes, in Python's order: both log lines, the mark on the dropped record, the kept record.
 /// `observed` is the sum [`pair_deferral`] gave; `now` is the stamp `usage::utc_stamp` gives. The line it prints.
 ///
+/// What Python's merge can raise: `OSError` and `ValueError` (reads, writes, a decode error, a frontmatter that
+/// is no mapping), `yaml.YAMLError` (not a `ValueError`) and nothing else this port reaches.
+///
 /// # Errors
-/// The failure's text, after the writes that came before it.
+/// The failure, after the writes that came before it.
 pub fn merge_pair(
     keep: &Memory,
     drop: &Memory,
     observed: u64,
     (today, now): (&str, &str),
-) -> Result<String, String> {
+) -> Result<String, MergeFailure> {
     let changes = kept_changes(keep, drop, observed, today);
     let drop_changes = [
         (
@@ -193,12 +257,10 @@ pub fn merge_pair(
     ];
     log_before(keep, "merge", now)
         .and_then(|()| log_before(drop, "merge", now))
-        .map_err(|error| error.message)
-        .and_then(|()| {
-            update(drop, today, &drop_changes)
-                .and_then(|_| update(keep, today, &changes))
-                .map_err(|error| error.to_string())
-        })?;
+        .map_err(|error| of_py(&error))?;
+    update(drop, today, &drop_changes)
+        .and_then(|_| update(keep, today, &changes))
+        .map_err(|error| of_update(&error))?;
     Ok(format!(
         "m:{}\tobserved {observed}, merged m:{}",
         keep.handle, drop.handle
@@ -211,7 +273,7 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
     let now = usage::utc_stamp(call.env);
     let line = match merge_pair(keep, drop, decision.observed, (call.today, now.as_str())) {
         Ok(line) => line,
-        Err(message) => return refusal("", &message),
+        Err(failure) => return refusal("", &failure.message),
     };
     if let (Some(root), true) = (&decision.root, decision.registry.is_some()) {
         refresh_registry(call.env, root, call.today);
@@ -234,4 +296,30 @@ pub fn merge(call: &Call, drop: &str, force: bool) -> Outcome {
     run_locked(call.env, || {
         decide(call, drop, force).map(|decision| apply(call, &decision))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UpdateError, is_row_failure, of_py, of_update};
+    use crate::py::PyError;
+
+    #[test]
+    fn only_oserror_and_valueerror_make_a_row_failure() {
+        for name in [
+            "ValueError",
+            "UnicodeDecodeError",
+            "OSError",
+            "FileNotFoundError",
+            "PermissionError",
+        ] {
+            assert!(is_row_failure(name), "{name}");
+        }
+        assert!(!is_row_failure("YAMLError"));
+        assert!(of_py(&PyError::new("YAMLError", "x")).raised);
+        assert!(!of_py(&PyError::value("x")).raised);
+        let io = UpdateError::Io(std::io::Error::other("x"));
+        assert!(!of_update(&io).raised);
+        assert!(of_update(&UpdateError::Python(PyError::new("YAMLError", "x"))).raised);
+        assert!(of_update(&UpdateError::OnlyPython("x".to_owned())).raised);
+    }
 }

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -133,11 +134,25 @@ def python_pending(machine: Machine) -> Callable[[Path], None]:
     return setup
 
 
+FLOAT_REPR = re.compile(rb"-?\d+\.\d+(e[+-]\d+)?|-?\d+e[+-]\d+")
+
+
+def _mask_last_apply(found: re.Match[bytes]) -> bytes:
+    """The end of the run is a clock reading: masked only when it has the shape of a Python float's repr, so a
+    side that wrote anything else (null, an integer, a Rust-style `1e9`) keeps its text and differs."""
+    return b'"last_apply": T' if FLOAT_REPR.fullmatch(found[1]) else found[0]
+
+
+def unrandom(text: str) -> str:
+    """The random part of a temporary file's name in an error text."""
+    return re.sub(r"\.[A-Za-z0-9_]+\.tmp'", ".R.tmp'", text)
+
+
 def masked(files: dict[str, Any]) -> dict[str, Any]:
     out = dict(files)
     for name, data in files.items():
         if name.endswith(STATE) and isinstance(data, bytes):
-            out[name] = re.sub(rb'"last_apply": [^,}]+', b'"last_apply": T', data)
+            out[name] = re.sub(rb'"last_apply": ([^,}]+)', _mask_last_apply, data)
         if name.endswith(CURATION) and isinstance(data, bytes):
             out[name] = re.sub(rb'("t": ")[^"]*"', rb'\1T"', data)
     return out
@@ -171,6 +186,7 @@ def run_one(lone, machine, tmp_path, setup=None, args=None, **options):
             setup(work)
         with held(work, busy):
             results = execute(command, machine, work, [Call(args or apply_args(work), **options)])
+        results = [(code, unrandom(out), unrandom(err)) for code, out, err in results]
         outcomes.append((results, masked(snapshot(work))))
     python, rust = outcomes
     assert rust[0] == python[0]
@@ -315,15 +331,18 @@ def test_a_busy_write_lock_changes_nothing(lone, machine, tmp_path):
     for command in ([str(LAUNCHER)], lone):
         work = reset(machine, tmp_path / "m")
         verdicts([MERGE_M])(work)
-        before = masked(snapshot(work))
         with write_lock_held(lone, machine, work):
+            before = masked(snapshot(work))  # with the holder's own state folder
             results = execute(command, machine, work, [Call(apply_args(work))])
-        outcomes.append((results, masked(snapshot(work)) == before))
+        after = masked(snapshot(work))
+        new = set(after) - set(before)
+        assert new <= {FOLDER + LOCK}, new  # only the settle lock file, which Python takes too
+        assert {k: v for k, v in after.items() if k in before} == before
+        outcomes.append((results, after))
     python, rust = outcomes
     assert rust == python
-    [(code, out, err)], unchanged = rust
+    [(code, out, err)] = rust[0]
     assert (code, out) == (6, "") and "another mem command is writing memories" in err
-    assert unchanged is False or FOLDER  # the settle lock file may exist; the records do not change
 
 
 def test_a_read_only_store_is_refused(lone, machine, tmp_path):
@@ -366,16 +385,47 @@ def test_a_merge_that_cannot_log_is_refused_with_its_failure(lone, machine, tmp_
     assert FOLDER + LOG not in files
 
 
+LONG = (
+    "new-m-" + "x" * 244
+)  # the file name fits a folder, the temporary file `replace_file` makes beside it does not
+
+
+def long_named_keep(work: Path) -> None:
+    """The kept record of MERGE_M has a name so long that the temporary file beside it cannot be made: the dropped
+    record is written, then the kept one fails (an `OSError`, which Python turns into a `failed` row with
+    `"partial": true`)."""
+    folder = memories(work)
+    (folder / "new-m.md").rename(folder / f"{LONG}.md")
+    state = (folder / STATE).read_text(encoding="utf-8").replace('"new-m"', f'"{LONG}"')
+    (folder / STATE).write_text(state, encoding="utf-8", newline="\n")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a 250-character file name passes MAX_PATH only with long paths"
+)
+def test_a_merge_that_fails_after_one_write_is_failed_and_partial(lone, machine, tmp_path):
+    rows = [row("judged-m", LONG), NOTHING_N]
+    (code, out, err), files = run_one(
+        lone, machine, tmp_path, together(long_named_keep, verdicts(rows))
+    )
+    assert (code, err) == (0, "")
+    first = out.splitlines()[0]
+    assert first.startswith("failed\trow 1\t[Errno 36] File name too long"), out
+    assert first.endswith("settling 1: mem settle undo 1 puts them back")
+    entry = json.loads(files[FOLDER + LOG].splitlines()[0])
+    assert entry["partial"] is True and list(entry["files"]) == ["judged-m"]
+    assert "superseded" in str(files[FOLDER + "judged-m.md"])
+
+
 @pytest.fixture
 def rig(lone, beside, machine, tmp_path):
     return lone, beside, machine, tmp_path
 
 
-def defers(rig, setup, *, crashes=False):
+def defers(rig, setup):
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machine, tmp_path = rig
-    if not crashes:
-        run_one(beside, machine, tmp_path / "beside", setup)
+    run_one(beside, machine, tmp_path / "beside", setup)
     work = reset(machine, tmp_path / "lone")
     setup(work)
     before = snapshot(work)
@@ -422,4 +472,4 @@ DEFERRED = {
 
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
-    defers(rig, DEFERRED[name], crashes=name == "bad-state")
+    defers(rig, DEFERRED[name])

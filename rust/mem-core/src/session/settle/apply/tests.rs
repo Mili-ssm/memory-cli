@@ -183,3 +183,115 @@ fn a_state_whose_offers_this_port_cannot_read_is_python_s() {
         assert!(check(&state).is_err(), "{odd}");
     }
 }
+
+mod under_the_lock {
+    use super::super::{last_seq, under_lock};
+    use super::{Json, Outcome, TODAY, row};
+    use crate::config::Env;
+    use crate::session::settle::{Request, Subcommand};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    fn write_record(folder: &Path, handle: &str, claim: &str, created: &str) {
+        let text = format!(
+            "---\nkind: lesson\nclaim: {claim}\ncreated: {created}\nobserved: 2\n---\nBody.\n"
+        );
+        std::fs::write(folder.join(format!("{handle}.md")), text).expect("a record");
+    }
+
+    /// A folder with two pairs the listing offers: `old-m`/`new-m` (can merge) and `old-s`/`new-s`.
+    fn folder() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path();
+        write_record(
+            path,
+            "old-m",
+            "Cache the build output between runs",
+            "2026-11-01",
+        );
+        write_record(
+            path,
+            "new-m",
+            "Cache the build output between runs always",
+            "2026-11-02",
+        );
+        write_record(
+            path,
+            "old-s",
+            "Review the release notes before tagging",
+            "2026-11-01",
+        );
+        write_record(
+            path,
+            "new-s",
+            "Review the release notes before tagging again",
+            "2026-11-02",
+        );
+        let state = r#"{"judged": ["old-m", "old-s"], "last_apply": null, "acked": 0, "offered": null, "offered_pairs": [["new-m", "old-m"], ["new-s", "old-s"]]}"#;
+        std::fs::write(path.join(".settle-state.json"), state).expect("a state");
+        dir
+    }
+
+    fn snapshot(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(folder)
+            .expect("a folder")
+            .map(|entry| {
+                let path = entry.expect("an entry").path();
+                (
+                    path.file_name().expect("a name").to_string_lossy().into(),
+                    std::fs::read(&path).expect("a file"),
+                )
+            })
+            .collect()
+    }
+
+    fn request(env: &Env) -> Request<'_> {
+        Request {
+            env,
+            store: None,
+            today: TODAY,
+            now: 1.0,
+            subcommand: Subcommand::Log { all: false },
+        }
+    }
+
+    /// The invariant that keeps a deferral from following a write: every row is judged, with nothing touched,
+    /// before the first row writes. A later row reached with `touched` set is reached without it too, so the
+    /// real pass never judges a row the pre-pass did not clear.
+    #[test]
+    fn a_row_that_defers_after_a_merge_defers_before_the_merge_writes() {
+        let (dir, home) = (folder(), tempfile::tempdir().expect("a home"));
+        let home_path = home.path().to_string_lossy().into_owned();
+        let env = Env::from_pairs([
+            ("HOME", home_path.as_str()),
+            ("XDG_DATA_HOME", home_path.as_str()),
+            ("XDG_CONFIG_HOME", home_path.as_str()),
+            ("XDG_STATE_HOME", home_path.as_str()),
+        ]);
+        let rows = |second: &str| {
+            Json::List(vec![
+                row("old-m", "new-m", "merge", "the same lesson"),
+                row("old-s", "new-s", second, "newer wording"),
+            ])
+        };
+        let before = snapshot(dir.path());
+        let outcome = under_lock(dir.path(), &request(&env), &rows("supersede"));
+        assert!(matches!(outcome, Err(Outcome::Defer(_))));
+        assert_eq!(snapshot(dir.path()), before, "nothing was written");
+        // the control: the same file with a row the port does write runs and writes
+        let outcome = under_lock(dir.path(), &request(&env), &rows("nothing"));
+        assert!(matches!(outcome, Ok(ref done) if !matches!(done, Outcome::Defer(_))));
+        assert!(snapshot(dir.path()).contains_key(".settle-log"));
+    }
+
+    #[test]
+    fn the_last_number_of_a_log_of_negative_numbers_is_the_highest_of_them() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let log = |text: &str| std::fs::write(dir.path().join(".settle-log"), text).expect("log");
+        assert_eq!(last_seq(dir.path()).ok(), Some(0));
+        log("{\"seq\": -5}\n{\"seq\": -2}\n");
+        assert_eq!(last_seq(dir.path()).ok(), Some(-2));
+        log("{\"seq\": -5}\n{\"seq\": 3}\n");
+        assert_eq!(last_seq(dir.path()).ok(), Some(3));
+    }
+}

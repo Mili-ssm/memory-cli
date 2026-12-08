@@ -62,6 +62,13 @@ pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcom
 }
 
 /// What Python does with both locks held: read again, judge and write, print.
+///
+/// Invariant: no deferral follows a write. [`load`] judges every row with nothing touched before the first row
+/// writes, and a deferral comes only from a row that reaches a check past its refusals (a decision, a reason scan,
+/// a merge the port does not write), judged against records that do not change between rows. A row of the real
+/// pass is judged with the handles earlier rows touched, which only adds refusals before those checks, so it
+/// reaches a subset of what the pre-pass reached and cannot defer. The one scan the pre-pass does not run is the
+/// making of the list of terms; it happens at the first row that scans, before any merge has written.
 fn under_lock(folder: &Path, request: &Request, rows: &Json) -> Result<Outcome, Outcome> {
     let loaded = load(folder, request, rows)?;
     let rows = match loaded.work {
@@ -173,20 +180,21 @@ fn scanned(request: &Request, reason: &str) -> Result<(), Outcome> {
     screen(request.env, (&[reason], &[reason]), "lesson", true, false).map(|_| ())
 }
 
-/// The highest `seq` of the log, 0 when there is none.
+/// The highest `seq` of the log, 0 when there is none (`max(..., default=0)`: a log of negative numbers only gives
+/// the highest of them).
 fn last_seq(folder: &Path) -> Result<i64, Outcome> {
-    let mut top = 0;
+    let mut top: Option<i64> = None;
     for (_, entry) in read_log_lines(folder)? {
         if matches!(entry.get("seq"), Some(serde_json::Value::Bool(_))) {
             return defer("a settling numbered by a truth value");
         }
         match super::integer(entry.get("seq")) {
-            Ok(Some(seq)) => top = top.max(seq),
+            Ok(Some(seq)) => top = top.max(Some(seq)),
             Ok(None) => {}
             Err(_) => return defer("a settling number past 64 bits"),
         }
     }
-    Ok(top)
+    Ok(top.unwrap_or(0))
 }
 
 #[cfg(test)]

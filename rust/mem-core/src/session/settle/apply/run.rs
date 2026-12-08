@@ -43,6 +43,13 @@ fn io_failure(path: &Path, error: &std::io::Error) -> Outcome {
     )
 }
 
+/// An exception Python does not turn into a row (`verdicts._is_fatal`): the command stops with its traceback, and
+/// the state is not written. The text of a traceback is not reproduced; only a record changed under the lock by
+/// another writer gets here.
+fn raised(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 1)
+}
+
 fn sha_of(memory: &Memory) -> Result<String, Outcome> {
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     std::fs::read(path)
@@ -71,8 +78,8 @@ impl<'a> Run<'a> {
     /// `_Run._row`.
     ///
     /// # Errors
-    /// The answer of a command that ends here: a write that failed outside the merge, or a deferral the earlier
-    /// check did not foresee.
+    /// The answer of a command that ends here: a write that failed outside the merge, or an exception Python does
+    /// not turn into a row. A deferral cannot come from `judge` here (see `under_lock`).
     pub(super) fn row(&mut self, number: usize, raw: &Json) -> Result<(), Outcome> {
         let request = self.request;
         let verdict = self
@@ -112,11 +119,14 @@ impl<'a> Run<'a> {
             }
         }
         let failure = result.as_ref().err();
-        if let Some(message) = failure
+        if let Some(failure) = failure
             && files.is_empty()
         {
+            if failure.raised {
+                return Err(raised(&failure.message));
+            }
             self.lines
-                .push(format!("refused\trow {}\t{message}", row.number));
+                .push(format!("refused\trow {}\t{}", row.number, failure.message));
             return Ok(());
         }
         self.seq += 1;
@@ -131,12 +141,16 @@ impl<'a> Run<'a> {
             partial: failure.is_some(),
         };
         self.append(&line(&entry))?;
+        if let Some(failure) = failure.filter(|failure| failure.raised) {
+            return Err(raised(&failure.message));
+        }
         self.touched.extend([row.a.clone(), row.b.clone()]);
         self.decided.insert(sorted_pair(&row.a, &row.b));
         self.lines.push(match result {
-            Err(message) => format!(
-                "failed\trow {}\t{message}; the records it changed are logged as settling {seq}: mem settle undo {seq} puts them back",
+            Err(failure) => format!(
+                "failed\trow {}\t{}; the records it changed are logged as settling {seq}: mem settle undo {seq} puts them back",
                 row.number,
+                failure.message,
                 seq = self.seq
             ),
             Ok(text) => format!("applied\trow {}\tsettling {}: {text}", row.number, self.seq),
