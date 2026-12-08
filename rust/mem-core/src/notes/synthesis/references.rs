@@ -1,7 +1,9 @@
 //! The references of a part's body (`syntheses/units.py` `_parse`), for an ASCII part with no code: the targets of
 //! the relative links into the note folders that belong to a sentence or a table row, and whether any link stands
 //! with no sentence before it (an orphan). `sources.rs` needs these two answers to judge a part as
-//! `document._unlisted_problems` and `_orphan_problems` do; the units themselves are not kept.
+//! `document._unlisted_problems` and `_orphan_problems` do. The spans of the units and of every reference with its
+//! place in its sentence are kept too, for the fingerprint and the listing of `mem synthesis integrate --candidates`
+//! (`units.units`, `units.fingerprint`).
 
 use crate::py;
 use std::collections::BTreeMap;
@@ -19,6 +21,23 @@ pub(super) struct Found {
     pub orphan: bool,
     /// A link target with a `%` escape: Python reads it unquoted, which this port does not.
     pub unjudged: bool,
+    /// The units in order: `[start, end)` offsets in the text (`Unit.span`).
+    pub units: Vec<(usize, usize)>,
+    /// Every reference of the body, the orphans too, in the order the parser found them.
+    pub refs: Vec<RefSpan>,
+    /// The end of the body: the start of the closing `Sources:` line, else the end of the text.
+    pub body_end: usize,
+}
+
+/// One reference link in the text (`units._Ref`).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct RefSpan {
+    pub start: usize,
+    pub end: usize,
+    /// End of the label: the label is `text[start + 1..label_end]`.
+    pub label_end: usize,
+    /// Follows the closing punctuation of its sentence: dropped, not reduced to its label.
+    pub trailing: bool,
 }
 
 /// `[label](target)` at `open` (`units._REF_LINK`): where it ends and its target.
@@ -135,6 +154,10 @@ fn bold_label_end(raw: &str, from: usize, ce: usize) -> Option<usize> {
 /// One prose or table line: its links (the references among them) and the scans over them (`units._Line`).
 struct Line<'a> {
     raw: &'a str,
+    /// Offset of the line in the text.
+    base: usize,
+    /// Leading white space.
+    indent: usize,
     /// Every link by start: where it ends.
     starts: BTreeMap<usize, usize>,
     /// The references by start: where each ends and its target.
@@ -146,7 +169,7 @@ struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    fn new(raw: &'a str) -> Self {
+    fn new(raw: &'a str, base: usize) -> Self {
         let mut starts = BTreeMap::new();
         let mut links = BTreeMap::new();
         let mut at = 0;
@@ -167,6 +190,8 @@ impl<'a> Line<'a> {
         let ce = raw.trim_end_matches(py::is_space).len();
         Line {
             raw,
+            base,
+            indent: raw.len() - raw.trim_start_matches(py::is_space).len(),
             starts,
             links,
             ce,
@@ -187,6 +212,47 @@ impl<'a> Line<'a> {
 
     fn targets(&self, from: usize, to: usize) -> impl Iterator<Item = &'a str> + '_ {
         self.links.range(from..to).map(|(_, (_, target))| *target)
+    }
+
+    /// The reference link that starts at `start` (a key of `links`), placed in the text.
+    fn span(&self, start: usize, trailing: bool) -> RefSpan {
+        let (end, target) = self.links[&start];
+        RefSpan {
+            start: self.base + start,
+            end: self.base + end,
+            // `[label](target)`: the label ends before `](`, which the target and its `)` follow.
+            label_end: self.base + end - target.len() - 3,
+            trailing,
+        }
+    }
+
+    /// `_Line.colon_intro_head`: where the references start when the rest of the line is `words:` plus only references.
+    fn colon_intro_head(&self, lo: usize) -> Option<usize> {
+        let (&first, _) = self.links.range(lo..).next()?;
+        let mut p = first;
+        while p > lo && GAP.contains(&self.at(p - 1)) {
+            p -= 1;
+        }
+        (p > lo
+            && self.at(p - 1) == b':'
+            && self.only_refs_follow(first)
+            && has_word(&self.raw[lo..p]))
+        .then_some(first)
+    }
+
+    /// `_Line.table_refs`: every reference of a table row; one that follows closing punctuation is trailing.
+    fn table_refs(&self) -> Vec<RefSpan> {
+        self.links
+            .keys()
+            .map(|&s| {
+                let mut k = s;
+                while k > self.indent && GAP.contains(&self.at(k - 1)) {
+                    k -= 1;
+                }
+                let trailing = k > self.indent && b".!?\"')]".contains(&self.at(k - 1));
+                self.span(s, trailing)
+            })
+            .collect()
     }
 
     /// Whether only references follow `p` on the line (`et al.` ends a unit then).
@@ -230,29 +296,93 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Walks the lines of a body, collecting the references of its units and whether a reference has no owner.
-#[derive(Default)]
-struct Parser {
-    found: Found,
+/// `units._TABLE_SEP` (and a `-` in it): a row of dashes and colons between the cells.
+fn is_table_separator(raw: &str) -> bool {
+    let row = py::strip(raw);
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = row.strip_suffix('|').unwrap_or(row);
+    row.split('|').all(|cell| {
+        let cell = py::strip(cell);
+        let cell = cell.strip_prefix(':').unwrap_or(cell);
+        let cell = cell.strip_suffix(':').unwrap_or(cell);
+        !cell.is_empty() && cell.bytes().all(|b| b == b'-')
+    })
 }
 
-impl Parser {
-    fn prose(&mut self, line: &Line, was_blank: bool) {
+/// `units._INTRO_ITEM` at the start of a line: a list item a colon-final line may introduce.
+fn is_intro_item(line: &str) -> bool {
+    let bytes = line.trim_start_matches([' ', '\t']).as_bytes();
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    let mark = if matches!(bytes.first(), Some(b'-' | b'*' | b'+')) {
+        1
+    } else if digits > 0 && matches!(bytes.get(digits), Some(b'.' | b')')) {
+        digits + 1
+    } else {
+        return false;
+    };
+    matches!(bytes.get(mark), Some(b' ' | b'\t'))
+}
+
+/// Walks the lines of a body, collecting its units, its references and whether one has no owner.
+struct Parser<'a> {
+    found: Found,
+    lines: &'a [&'a str],
+    /// The lines of the body: those before a closing `Sources:` line.
+    count: usize,
+}
+
+impl Parser<'_> {
+    fn table(&mut self, line: &Line) {
+        if is_table_separator(line.raw) {
+            return;
+        }
+        // a table row is one unit holding every reference of the line
+        self.found
+            .targets
+            .extend(line.targets(0, line.raw.len()).map(str::to_owned));
+        self.found.refs.extend(line.table_refs());
+        self.found
+            .units
+            .push((line.base + line.indent, line.base + line.ce));
+    }
+
+    /// The references in `[from, to)` of a unit; those from `split` on are trailing.
+    fn take(&mut self, line: &Line, (from, to): (usize, usize), split: usize) {
+        self.found
+            .targets
+            .extend(line.targets(from, to).map(str::to_owned));
+        self.found.refs.extend(
+            line.links
+                .range(from..to)
+                .map(|(&s, _)| line.span(s, s >= split)),
+        );
+        self.found.units.push((line.base + from, line.base + to));
+    }
+
+    fn orphan(&mut self, line: &Line, start: usize) {
+        self.found.orphan = true;
+        self.found.refs.push(line.span(start, false));
+    }
+
+    fn prose(&mut self, i: usize, line: &Line, was_blank: bool) {
         let mut cs = list_mark_end(line.raw);
         if (was_blank || cs > 0)
             && let Some(end) = bold_label_end(line.raw, cs, line.ce)
         {
             // A reference inside a label supports no sentence: it has no owner.
-            self.found.orphan |= line.targets(cs, end).next().is_some();
+            let inside: Vec<usize> = line.links.range(cs..end).map(|(&s, _)| s).collect();
+            for start in inside {
+                self.orphan(line, start);
+            }
             cs = end;
         }
         let mut pos = line.skip(cs, b" \t");
         while let Some((end, _)) = line.links.get(&pos) {
-            self.found.orphan = true;
+            self.orphan(line, pos);
             pos = line.skip(*end, GAP);
         }
         let ustart = self.sentences(line, pos);
-        self.tail(line, ustart);
+        self.tail(i, line, ustart);
     }
 
     /// Records the units that end before the end of the line; returns where the unfinished one starts.
@@ -281,50 +411,74 @@ impl Parser {
             return (next, next);
         }
         let end = line.unit_end(t);
-        self.found
-            .targets
-            .extend(line.targets(ustart, end).map(str::to_owned));
+        self.take(line, (ustart, end), t);
         let next = line.skip(end, b" \t");
         (next, next)
     }
 
+    /// Whether the next line with text is a table row or a list item (`_Parser.introduces_block`).
+    fn introduces_block(&self, n: usize) -> bool {
+        self.lines[n + 1..self.count]
+            .iter()
+            .find(|line| !py::strip(line).is_empty())
+            .is_some_and(|next| {
+                next.trim_start_matches(py::is_space).starts_with('|') || is_intro_item(next)
+            })
+    }
+
     /// The unit that runs to the end of the line, if it has any word.
-    fn tail(&mut self, line: &Line, ustart: usize) {
-        if ustart < line.ce && has_word(&line.raw[ustart..line.ce]) {
-            self.found
-                .targets
-                .extend(line.targets(ustart, line.ce).map(str::to_owned));
+    fn tail(&mut self, i: usize, line: &Line, ustart: usize) {
+        if ustart >= line.ce || !has_word(&line.raw[ustart..line.ce]) {
+            return;
         }
+        // A unit that ends in `:` before a table or list closes there: a reference added after the colon
+        // must not merge into the unit's own words.
+        let split = line
+            .colon_intro_head(ustart)
+            .filter(|_| self.introduces_block(i))
+            .unwrap_or(usize::MAX);
+        self.take(line, (ustart, line.ce), split);
     }
 }
 
-/// `units._parse` for the references: those of the body of an ASCII `text` with no code, and whether one is an
-/// orphan. The body is everything before a closing `Sources:` line.
+/// `units._parse` for the references: those of the body of an ASCII `text` with no code, whether one is an
+/// orphan, and the spans of the units. The body is everything before a closing `Sources:` line.
 pub(super) fn parse(text: &str) -> Found {
     let lines: Vec<&str> = text.split('\n').collect();
+    let offsets: Vec<usize> = lines
+        .iter()
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len() + 1;
+            Some(start)
+        })
+        .collect();
     let last = lines.iter().rposition(|line| !py::strip(line).is_empty());
-    let count = match last {
-        Some(at) if lines[at].starts_with(SOURCES) => at,
-        _ => lines.len(),
+    let (count, body_end) = match last {
+        Some(at) if lines[at].starts_with(SOURCES) => (at, offsets[at]),
+        _ => (lines.len(), text.len()),
     };
-    let mut parser = Parser::default();
+    let mut parser = Parser {
+        found: Found {
+            body_end,
+            ..Found::default()
+        },
+        lines: &lines,
+        count,
+    };
     let mut previous_blank = true;
-    for raw in &lines[..count] {
+    for (i, raw) in lines[..count].iter().enumerate() {
         if py::strip(raw).is_empty() {
             previous_blank = true;
             continue;
         }
         let was_blank = std::mem::replace(&mut previous_blank, false);
-        let line = Line::new(raw);
+        let line = Line::new(raw, offsets[i]);
         parser.found.unjudged |= line.percent;
         if raw.trim_start_matches(py::is_space).starts_with('|') {
-            // a table row is one unit holding every reference of the line
-            parser
-                .found
-                .targets
-                .extend(line.targets(0, raw.len()).map(str::to_owned));
+            parser.table(&line);
         } else {
-            parser.prose(&line, was_blank);
+            parser.prose(i, &line, was_blank);
         }
     }
     parser.found

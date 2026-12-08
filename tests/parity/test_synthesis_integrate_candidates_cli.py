@@ -1,0 +1,363 @@
+"""Differential test of the native `mem synthesis integrate --candidates` against the Python launcher (Task 14, P4).
+
+Same method as `test_synthesis_split_cli.py`: one machine (a project, a store with a topic tree, two syntheses and
+knowledge notes in every state the listing sorts out) is built once; each case resets a copy, runs the command
+through `mem-py`, resets again and runs the Rust binary; exit code, stdout bytes, stderr and every file and folder
+under the machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
+deferral cases show that the binary writes nothing and hands the call over. A rows file, `--recover`, a part the
+units parser does not read as Python does (non-ASCII, code, an escaped link target), a note or synthesis that does
+not load and every refusal of Python's are Python's.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+from integrate.integrate_store import EXISTING, PART
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+TOPICS = "cache: {}\nqueue: {parent: cache}\nshard: {parent: queue}\nvault: {}\nloose: null\n"
+CANDIDATES = ["synthesis", "integrate", "--candidates"]
+LINK = "../knowledge/queue/n1.md"
+
+
+def synthesis(title: str, topics: str, *parts: tuple[str, str]) -> str:
+    sections = "".join(f"## {heading}\n\n{text}\n\n" for heading, text in parts)
+    return (
+        f"---\ntitle: {title}\ntopics: [{topics}]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
+        f"## Summary\n\nWhat it says.\n\n{sections}"
+    )
+
+
+def note(claim: str, topics: str = "queue", extra: str = "") -> str:
+    return (
+        f"---\nclaim: {claim}\ntopics: [{topics}]\nconfidence: high\nlevel: basic\n{extra}"
+        "origin: research\nupdated: '2026-12-01'\n---\n\n## Claim\n\nA claim.\n"
+    )
+
+
+QUEUES = synthesis(
+    "Queues",
+    "queue",
+    ("Basics", PART),
+    (
+        "Tables",
+        f"| a | b |\n| --- | :-: |\n| x. | y [n]({LINK}) |\n\nSources: experience 2026-11-30",
+    ),
+    ("Empty", "Sources: experience 2026-11-30"),
+)
+CACHES = synthesis("Caches", "cache", ("Evictions", f"Evict the oldest entry first.[n]({LINK})"))
+NOTES = {
+    "knowledge/queue/n1.md": note('"A  claim\\twith \\"quotes\\" and \\\\ back"'),
+    "knowledge/queue/n2.md": note("Second claim", "queue, cache"),
+    "knowledge/queue/n3.md": note("Joined already", extra="part_of: queues#basics\n"),
+    "knowledge/queue/n4.md": note("Superseded", extra="superseded_by: n1\n"),
+    "knowledge/queue/n5.md": note("Disputed", extra="disputed: true\n"),
+    "knowledge/queue/n6.md": note('""'),
+    "knowledge/cache/c1.md": note("Cache claim", "cache"),
+    "knowledge/vault/v1.md": note("No synthesis lists it", "vault"),
+    "knowledge/queue/README.md": note("A readme"),
+    "knowledge/.hidden/h1.md": note("Hidden"),
+    "literature/queue/paper.md": "---\ntitle: A paper\ntopics: [queue]\n---\n\nx\n",
+}
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    store = machine.store
+    store.mkdir(parents=True)
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8", newline="\n")
+    files = {"syntheses/queues.md": QUEUES, "syntheses/caches.md": CACHES, **NOTES}
+    for rel, text in files.items():
+        (store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (store / rel).write_text(text, encoding="utf-8", newline="\n")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("integrate-candidates-cli"))
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+def store_file(rel: str, text: str = "x") -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = store_of(work) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def with_part(text: str, *, topics: str = "queue") -> Callable[[Path], None]:
+    return store_file("syntheses/queues.md", synthesis("Queues", topics, ("Basics", text)))
+
+
+def run_one(lone, machine, tmp_path, args=CANDIDATES, **options):
+    setup = options.pop("setup", None)
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+# --- what is printed -----------------------------------------------------------------------------------------------
+
+
+def test_the_listing_names_each_synthesis_its_loose_notes_and_its_parts(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path)
+    assert (code, err) == (0, "")
+    caches, queues = json.loads(out)
+    assert [n["handle"] for n in caches["notes"]] == ["c1"]
+    assert [n["handle"] for n in queues["notes"]] == ["n1", "n2"]
+    assert queues["notes"][0]["claim"] == 'A claim with "quotes" and \\ back'
+    assert [p["section"] for p in queues["parts"]] == ["basics", "tables", "empty"]
+    assert queues["parts"][0]["units"][0]["n"] == 1
+    assert out.endswith("]\n") and out.count("\n") == 1
+
+
+def test_a_store_with_nothing_to_join_prints_an_empty_list(lone, machine, tmp_path):
+    setup = store_file("syntheses/queues.md", synthesis("Queues", "loose"))
+    code, out, err = run_one(lone, machine, tmp_path, setup=setup)
+    assert (code, out.count("queues"), err) == (0, 0, "")
+
+
+def test_a_store_given_by_the_root_option_answers_too(lone, machine, tmp_path):
+    root = str(machine.store).replace(str(machine.root), str(tmp_path / "m"))
+    code, _, err = run_one(lone, machine, tmp_path, ["--root", root, *CANDIDATES])
+    assert code == 0, err
+
+
+def test_a_store_without_syntheses_or_topics_prints_an_empty_list(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        for rel in ("syntheses/queues.md", "syntheses/caches.md", "topics.yaml"):
+            (store_of(work) / rel).unlink()
+
+    assert run_one(lone, machine, tmp_path, setup=setup) == (0, "[]\n", "")
+
+
+def test_a_topic_file_that_is_no_mapping_leaves_every_topic_as_its_own(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, setup=store_file("topics.yaml", "- a\n- b\n"))
+    assert (code, err) == (0, "")
+    assert [n["handle"] for n in json.loads(out)[-1]["notes"]] == [
+        "n1"
+    ]  # n2 lists cache: `caches` takes it
+
+
+def test_a_note_covered_by_two_syntheses_goes_under_the_first(lone, machine, tmp_path):
+    setup = store_file("syntheses/aaa.md", synthesis("Aaa", "queue", ("Basics", "One fact.")))
+    code, out, _ = run_one(lone, machine, tmp_path, setup=setup)
+    assert code == 0
+    first = json.loads(out)[0]
+    assert first["synthesis"] == "aaa" and [n["handle"] for n in first["notes"]] == ["n1", "n2"]
+
+
+PARTS = [
+    PART,
+    f"Fact one.[a]({LINK}) Fact two [b]({LINK}) goes on.\n\nSources: [x]({EXISTING})",
+    f"Fact.\n\n[a]({LINK}), [b]({LINK})\n\nSources: experience",
+    f"**What it is.** First fact.[a]({LINK})\n\n**Label [x]({LINK}).** Second.",
+    f"- One item.[a]({LINK})\n- Two items, see e.g. other.[b]({LINK})\n1. Third.\n2) Fourth; yes.",
+    f"Introduces a list:[a]({LINK})\n- one\n- two\n\nPlain: [a]({LINK})\n\nSources: x",
+    f"Intro:[a]({LINK})\n\n| a | b |\n| --- | --- |\n| 1 | 2. [n]({LINK}) |",
+    f"Quoted. \"Fact.\"[a]({LINK}) 'Next?'[b]({LINK})!\n> A quote. Next one.",
+    "A.B.C. 3.14 is not a break. Is it? Yes!! Maybe...",
+    "Cf. the other one.\nvs. this one. et al. Smith.\n\n\n  Indented line.  \n\t- tab item.",
+    f"Trailing space [a]({LINK}) , [b]({LINK}) ;\n## not a heading here? no",
+    "# Heading line.\n### Third.\n####### seven\n> > nested. quote.",
+    "Only words",
+    "",
+    f"[a]({LINK})",
+    "[a](http://example.org/knowledge/x.md) and [b](mailto:x@y.z) [c](#frag) [d](/knowledge/a/b.md).",
+    f"[a](../knowledge/queue/n1.md#frag). [b](../research/q/README.md) [c](../knowledge/a.md) [d](../x/knowledge/a/b.md)",
+    "Before.\n\n\n\nSources: a\n\nAfter sources. More.",
+    "Text.\n\nSources:\n",
+    "Text without final newline.[a](../literature/x/y.md)",
+    "Tab\tseparated.\x0bVertical tab. \x0cForm feed. Done \x1c.",
+    "a | not a table. b",
+    "|only pipes|\n| : - |\n|:-:|-|\n|---|---|---|",
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    PARTS,
+    ids=lambda text: f"part-{PARTS.index(text)}",
+)
+def test_the_units_and_fingerprint_of_a_part_match_python(text, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, setup=with_part(text))
+    assert (code, err) == (0, "")
+    assert json.loads(out)[-1]["parts"][0]["section"] == "basics"
+
+
+def test_a_part_that_two_headings_share_is_left_out_and_the_summary_never_listed(
+    lone, machine, tmp_path
+):
+    text = QUEUES + "## Basics\n\nAgain.\n"
+    code, out, _ = run_one(lone, machine, tmp_path, setup=store_file("syntheses/queues.md", text))
+    assert code == 0
+    assert [p["section"] for p in json.loads(out)[-1]["parts"]] == ["tables", "empty"]
+
+
+def test_a_part_the_parser_cannot_read_is_harmless_when_the_synthesis_lists_no_note(
+    lone, machine, tmp_path
+):
+    code, out, _ = run_one(
+        lone, machine, tmp_path, setup=with_part("Ñandú `code`.", topics="loose")
+    )
+    assert (code, out.count("queues")) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    ["Ñandú ñ 日本 \U0001f600", "'tab\\there'", '"line\\u2028sep and \\x7f del"', "plain"],
+    ids=["non-ascii", "single-quoted", "controls", "plain"],
+)
+def test_a_claim_is_printed_as_python_prints_it(claim, lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, setup=store_file("knowledge/queue/n1.md", note(claim))
+    )
+    assert (code, err) == (0, "")
+    assert json.loads(out)
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        store_file("knowledge/queue/n1.md", "﻿" + note("Bom note")),
+        store_file("knowledge/queue/n1.md", note("A claim", "queue, 3, cache")),
+        store_file("knowledge/queue/n1.md", note("A claim", "shard")),
+        store_file("knowledge/queue/n1.md", note("A claim", extra="part_of:\n")),
+        store_file("knowledge/queue/n1.md", note("A claim", extra="disputed: false\n")),
+        store_file("literature/queue/paper.md", "no frontmatter\n"),
+        store_file("knowledge/queue/n1.md", note("[not, text]")),
+        store_file("knowledge/queue/n1.md", note("A claim") + "\nMore text after.\n"),
+        store_file(
+            "syntheses/queues.md", QUEUES.replace("topics: [queue]", "topics: [queue, shard]")
+        ),
+        store_file("syntheses/queues.md", QUEUES.replace("topics: [queue]", "topics: []")),
+        store_file("topics.yaml", "queue: {parent: queue}\nshard: {parent: queue}\n"),
+        store_file("topics.yaml", "queue: {parent: shard}\nshard: {parent: queue}\n"),
+        store_file("knowledge/queue/n1.md", note("A claim", "queue, shard, cache")),
+    ],
+    ids=[
+        "bom-note",
+        "odd-topic-items",
+        "uncovered-topic",
+        "empty-part-of",
+        "false-disputed",
+        "broken-literature",
+        "claim-is-a-list",
+        "trailing-text",
+        "two-topics",
+        "no-topics",
+        "self-parent",
+        "cycle",
+        "three-topics",
+    ],
+)
+def test_the_notes_states_and_topic_trees_match_python(setup, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, setup=setup)
+    assert (code, err) == (0, "")
+    assert json.loads(out) is not None
+
+
+# --- what Python answers -------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, *, oracle=True, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = options.pop("setup", None)
+    calls = [Call(args, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+DEFERRED = {
+    "a-non-ascii-part": (CANDIDATES, with_part("Ñandú is a bird.")),
+    "a-code-span": (CANDIDATES, with_part("Use `code` here.")),
+    "a-code-fence": (CANDIDATES, with_part("Fact.\n\n```\ncode. here.\n```\n\nMore.")),
+    "a-tilde-fence": (CANDIDATES, with_part("Fact.\n\n~~~\ncode. here.\n~~~\n")),
+    "an-escaped-link": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%31.md)")),
+    "a-carriage-return": (CANDIDATES, with_part("Fact one.\r\nFact two.")),
+    "a-non-ascii-heading": (
+        CANDIDATES,
+        store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vacío")),
+    ),
+    "a-broken-synthesis": (CANDIDATES, store_file("syntheses/broken.md", "no frontmatter\n")),
+    "a-broken-knowledge-note": (
+        CANDIDATES,
+        store_file("knowledge/queue/n7.md", "no frontmatter\n"),
+    ),
+    "a-note-with-a-duplicate-key": (
+        CANDIDATES,
+        store_file("knowledge/queue/n1.md", note("A claim", extra="claim: dup\n")),
+    ),
+    "a-note-with-bad-yaml": (
+        CANDIDATES,
+        store_file("knowledge/queue/n7.md", "---\nclaim: [unclosed\n---\nbody\n"),
+    ),
+    "a-note-with-topics-as-text": (
+        CANDIDATES,
+        store_file("knowledge/queue/n1.md", note("A claim").replace("[queue]", "queue")),
+    ),
+    "a-note-with-no-topics-value": (
+        CANDIDATES,
+        store_file("knowledge/queue/n1.md", note("A claim").replace("[queue]", "")),
+    ),
+    "a-topic-file-with-bad-yaml": (CANDIDATES, store_file("topics.yaml", "a: [unclosed\n")),
+    "a-topic-file-with-odd-keys": (CANDIDATES, store_file("topics.yaml", "1: {}\nqueue: {}\n")),
+    "a-rows-file": (["synthesis", "integrate", "rows.txt"], store_file("../proj/rows.txt", "")),
+    "recover": (["synthesis", "integrate", "--recover"], None),
+    "candidates-with-a-group": (["synthesis", "integrate", "--candidates", "--group", "g"], None),
+    "candidates-with-a-file": (["synthesis", "integrate", "--candidates", "rows.txt"], None),
+    "no-choice": (["synthesis", "integrate"], None),
+    "help": (["synthesis", "integrate", "--help"], None),
+    "abbreviated": (["synthesis", "integrate", "--cand"], None),
+    "joined": (["synthesis", "integrate", "--candidates=1"], None),
+    "a-store-that-is-not-there": (["--root", "NOWHERE", *CANDIDATES], None),
+}
+
+
+@pytest.mark.parametrize("case", DEFERRED, ids=str)
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, setup = DEFERRED[case]
+    defers((lone, beside, machine, tmp_path), args, setup=setup)
+
+
+@pytest.mark.parametrize("variable", ["MEM_SANDBOX", "MEM_REQUIRE_PROTOCOL"])
+def test_a_sandboxed_or_protocol_pinned_session_goes_to_python(
+    variable, lone, beside, machine, tmp_path
+):
+    defers((lone, beside, machine, tmp_path), CANDIDATES, env={variable: "1"})
