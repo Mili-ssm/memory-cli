@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import subprocess
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -111,6 +113,10 @@ def first_file(work: Path, seq: int) -> Path:
     return memories(work) / f"{next(iter(settled(work, seq)['files']))}.md"
 
 
+def last_file(work: Path, seq: int) -> Path:
+    return memories(work) / f"{list(settled(work, seq)['files'])[-1]}.md"
+
+
 def append_log(text: str, name: str = LOG) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         with (memories(work) / name).open("a", encoding="utf-8", newline="\n") as out:
@@ -130,6 +136,14 @@ def together(*steps: Callable[[Path], None]) -> Callable[[Path], None]:
 def edit_record(seq: int) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         path = first_file(work, seq)
+        path.write_bytes(path.read_bytes() + b"Edited after the settling.\n")
+
+    return setup
+
+
+def edit_last_record(seq: int) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = last_file(work, seq)
         path.write_bytes(path.read_bytes() + b"Edited after the settling.\n")
 
     return setup
@@ -228,6 +242,27 @@ def test_a_deleted_record_stops_everything(lone, machine, tmp_path):
     assert code == 2 and "was changed again" in err
 
 
+def prepared(machine, tmp_path, setup):
+    """The files of a copy once `setup` ran: what an undo that stops must leave."""
+    work = reset(machine, tmp_path / "m")
+    setup(work)
+    return snapshot(work)
+
+
+@pytest.mark.parametrize("how", ["edited", "deleted"])
+def test_only_the_last_record_of_a_settling_changed_stops_everything(how, lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        assert len(settled(work, 1)["files"]) >= 2
+        if how == "edited":
+            edit_last_record(1)(work)
+        else:
+            last_file(work, 1).unlink()
+
+    [(code, out, err)], files = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
+    assert (code, out) == (2, "") and "was changed again" in err
+    assert files == prepared(machine, tmp_path / "again", setup)
+
+
 def test_a_missing_curation_log_means_the_logged_text_is_not_the_settlings(lone, machine, tmp_path):
     setup = lambda work: (memories(work) / CURATION).unlink()
     [(code, _, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
@@ -263,6 +298,58 @@ def test_a_busy_settle_lock_changes_nothing(lone, machine, tmp_path):
         err == "mem: another mem settle command is running: nothing was changed, try again later\n"
     )
     assert '"undo"' not in files["home/store/memories/" + LOG].decode()
+
+
+@contextlib.contextmanager
+def write_lock_held(lone, machine, work: Path) -> Generator[None, None, None]:
+    """The store write lock of the copy held by a binary process, as the other write-lock parity tests do."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    env |= {k: v.replace(str(machine.root), str(work)) for k, v in machine.env.items()}
+    hold = subprocess.Popen(
+        [*lone, "__hold-write-lock"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    assert hold.stdout is not None and hold.stdin is not None
+    assert hold.stdout.readline().strip() == "held"
+    try:
+        yield
+    finally:
+        hold.stdin.write("\n")
+        hold.stdin.flush()
+        hold.wait(timeout=30)
+
+
+def test_a_busy_write_lock_changes_nothing(lone, machine, tmp_path):
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        before = snapshot(work)
+        with write_lock_held(lone, machine, work):
+            results = execute(command, machine, work, [Call([*UNDO, "1"])])
+        outcomes.append((results, snapshot(work) == before))
+    python, rust = outcomes
+    assert rust == python
+    [(code, out, err)], unchanged = rust
+    assert (code, out) == (6, "") and "another mem command is writing memories" in err
+    assert unchanged
+
+
+@pytest.mark.parametrize("state", ["absent", "garbage"])
+def test_the_settle_state_file_is_neither_read_nor_written(state, lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        path = memories(work) / STATE
+        if state == "absent":
+            path.unlink()
+        else:
+            path.write_bytes(b"\xff{not json")
+
+    [(code, out, err)], files = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
+    assert (code, err) == (0, "") and "restored to before" in out
+    state_file = files.get("home/store/memories/" + STATE)
+    assert state_file == (None if state == "absent" else b"\xff{not json")
 
 
 def test_a_read_only_store_is_refused(lone, machine, tmp_path):

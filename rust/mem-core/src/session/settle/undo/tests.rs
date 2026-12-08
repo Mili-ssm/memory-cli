@@ -72,6 +72,20 @@ fn a_record_edited_since_is_refused_and_nothing_is_touched() {
 }
 
 #[test]
+fn only_the_last_record_changed_still_stops_every_restore() {
+    let folder = tempfile::tempdir().unwrap();
+    settled(folder.path(), &["a", "b", "c"]);
+    std::fs::remove_file(folder.path().join("c.md")).unwrap();
+    let (code, err) = refusal(plan(folder.path(), 1));
+    assert_eq!(code, 2);
+    assert!(err.starts_with("mem: m:c was changed again since settling 1"));
+    for kept in ["a", "b"] {
+        let text = std::fs::read_to_string(folder.path().join(format!("{kept}.md"))).unwrap();
+        assert_eq!(text, AFTER);
+    }
+}
+
+#[test]
 fn an_unknown_or_undone_settling_is_refused() {
     let folder = tempfile::tempdir().unwrap();
     settled(folder.path(), &["a"]);
