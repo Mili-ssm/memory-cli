@@ -12,6 +12,7 @@
 
 mod covered;
 mod headings;
+mod library;
 mod part;
 mod plan;
 mod references;
@@ -19,6 +20,7 @@ mod section;
 mod sources;
 mod verdict;
 
+pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::verdict::{

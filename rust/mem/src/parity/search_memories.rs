@@ -110,7 +110,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
             json!({
                 "unsupported": null,
                 "scopes": loaded.scopes.iter().map(|s| json!([s.label, s.memories.len()])).collect::<Vec<_>>(),
-                "skipped": loaded.skipped.iter().map(name).collect::<Vec<_>>(),
+                "skipped": loaded.skipped.iter().map(|(p, _)| name(p)).collect::<Vec<_>>(),
                 "dropped": loaded.dropped,
                 "queries": queries,
             })

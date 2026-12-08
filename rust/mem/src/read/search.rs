@@ -1,12 +1,11 @@
 //! Mirrors `memory_cli/commands/read.py` (`cmd_search`).
 //!
 //! `mem search`, native for what a session uses most: the query and `--also`, paging, `--scope`, `--detail`,
-//! `--all-notes`, `--all-memories`, `--children`, `--links`, `--handles` and the note filters. As `find.rs`: the
+//! `--deep`, `--all-notes`, `--all-memories`, `--children`, `--links`, `--handles` and the note filters. As `find.rs`: the
 //! binary prints only what the Python engine prints, and any other call returns `None` and goes to `mem-py`
 //! unchanged.
 //!
-//! Left to Python, by design: `--project`, `--all-projects` and `--deep` (other projects' memories, sources and
-//! syntheses); a parse error, an abbreviated option or a `--` that is not `[options] -- QUERY` (a `--` after an option
+//! Left to Python, by design: `--project` and `--all-projects` (other projects' memories); a parse error, an abbreviated option or a `--` that is not `[options] -- QUERY` (a `--` after an option
 //! that wants a value, a second `--`, words after the query, no query: argparse words and reads those its own way); a query
 //! without words, `--links` with `--offset`; a store that is not a folder (a memories-only search runs without one); a sandboxed or protocol-pinned session;
 //! whatever the loaders of `mem-core` return `Unsupported` for (a linked project Python would write, a note with a
@@ -181,6 +180,8 @@ pub(crate) struct Options {
     pub(crate) all_memories: bool,
     pub(crate) all_notes: bool,
     pub(crate) children: bool,
+    /// `--deep`: notes of every type, and the syntheses.
+    pub(crate) deep: bool,
     pub(crate) handles: bool,
     pub(crate) detail_name: String,
     pub(crate) detail: Detail,
@@ -194,7 +195,7 @@ impl Options {
     fn from_matches(matches: &ArgMatches) -> Option<Self> {
         let flag = |id: &str| matches.get_flag(id);
         let text = |id: &str| matches.get_one::<String>(id).cloned();
-        if flag("deep") || flag("all-projects") || matches.contains_id("project") {
+        if flag("all-projects") || matches.contains_id("project") {
             return None;
         }
         let asked_limit = match matches.get_one::<String>("limit") {
@@ -235,6 +236,7 @@ impl Options {
             all_memories: flag("all-memories"),
             all_notes: flag("all-notes"),
             children: flag("children"),
+            deep: flag("deep"),
             handles: flag("handles"),
             detail: detail(&detail_name),
             detail_name,
