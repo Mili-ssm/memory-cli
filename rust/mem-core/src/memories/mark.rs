@@ -45,7 +45,7 @@ const FORGET: Mark = Mark {
 };
 
 /// `_with_note`: the body with a heading line and the text under it added at the end.
-fn with_note(body: &str, heading: &str, text: &str) -> String {
+pub(super) fn with_note(body: &str, heading: &str, text: &str) -> String {
     let head = body.trim_end_matches('\n');
     let text = strip(text);
     if strip(head).is_empty() {

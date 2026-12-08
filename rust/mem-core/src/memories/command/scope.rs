@@ -107,7 +107,7 @@ impl Scopes<'_> {
 }
 
 /// The memory of a scope with the handle: the last one, as the loaded dict keeps it.
-fn held<'a>(scope: &'a [Memory], name: &str) -> Option<&'a Memory> {
+pub(in crate::memories) fn held<'a>(scope: &'a [Memory], name: &str) -> Option<&'a Memory> {
     scope.iter().rev().find(|m| m.handle == name)
 }
 
