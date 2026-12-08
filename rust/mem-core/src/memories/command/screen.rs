@@ -15,6 +15,22 @@ const TERMS_HEADER: &str = "# Terms that must not reach the global scope, one pe
 # A plain line is a hard term: the write is refused. \"soft: <term>\" or \"soft[<kind>]: <term>\" is a soft term: the owner must approve the write.\n\
 # Manage the list with: mem terms list | add | remove.\n";
 
+/// Makes the list at `path` with its header, and its folders (`terms.ensure_terms_file` once it knows the list is not
+/// there); `create_new` keeps a list another process made in between.
+///
+/// # Errors
+/// The I/O error of the folder or the file.
+pub fn make_terms_list(path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, TERMS_HEADER.as_bytes()))
+}
+
 /// A clean call, and the list to make before the write when the global scope had none.
 pub struct Screened {
     list_to_make: Option<PathBuf>,
@@ -30,15 +46,7 @@ impl Screened {
         let Some(path) = &self.list_to_make else {
             return Ok(());
         };
-        let made = path
-            .parent()
-            .is_some_and(|folder| std::fs::create_dir_all(folder).is_ok())
-            && std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-                .and_then(|mut file| std::io::Write::write_all(&mut file, TERMS_HEADER.as_bytes()))
-                .is_ok();
+        let made = make_terms_list(path).is_ok();
         if made {
             Ok(())
         } else {
