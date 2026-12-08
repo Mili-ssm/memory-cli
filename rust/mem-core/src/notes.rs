@@ -3,6 +3,7 @@
 //! a value: field validation belongs to `mem check` and the writers, not to reading.
 
 mod check;
+mod curate;
 mod discover;
 mod due;
 mod find;
@@ -18,6 +19,7 @@ mod synthesis;
 mod topics;
 
 pub use check::{Problem, check, check_scoped};
+pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json};
 pub use due::due_counts;
 pub use find::{

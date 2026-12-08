@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const MIN_NOTES: usize = 5;
 
 /// A synthesis part as the search sees it.
-pub(super) struct Part<'a> {
+pub(in crate::notes) struct Part<'a> {
     /// `<synthesis>#<section>`.
     pub name: String,
     /// The topics the synthesis declares.
@@ -18,7 +18,7 @@ pub(super) struct Part<'a> {
 
 /// A part and a topic with the notes that move.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Candidate {
+pub(in crate::notes) struct Candidate {
     pub part: String,
     pub topic: String,
     pub notes: Vec<String>,
@@ -43,7 +43,7 @@ fn attached<'a>(note: &'a Note, parts: &[Part]) -> Option<(usize, &'a [Value])> 
     Some((at, tags))
 }
 
-pub(super) fn find(notes: &[Note], parts: &[Part], known: &Topics) -> Vec<Candidate> {
+pub(in crate::notes) fn find(notes: &[Note], parts: &[Part], known: &Topics) -> Vec<Candidate> {
     let mut groups: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
     for note in notes {
         let Some((at, tags)) = attached(note, parts) else {
