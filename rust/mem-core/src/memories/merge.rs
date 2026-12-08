@@ -9,6 +9,7 @@
 //! decided as `command::act` decides one memory, but the writes touch two records, so the driver is here.
 
 use super::command::act::{Call, refusal};
+use super::command::lifetimes::load_for;
 use super::command::scope::{self, held};
 use super::command::{
     Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, run_locked,
@@ -16,7 +17,8 @@ use super::command::{
 use super::mark::with_note;
 use super::matching::flagged_words;
 use super::sightings::{merged_log, merged_versions};
-use super::{Memory, log_before, update, writable};
+use super::{Memory, Scope, log_before, update, writable};
+use crate::config::Env;
 use crate::memories::locations::register;
 use crate::py::strip;
 use crate::usage::{self, Json};
@@ -43,6 +45,57 @@ fn count(memory: &Memory) -> Result<u64, Outcome> {
         .or_else(|_| defer("an observed count that is not a number"))
 }
 
+/// Both records are readable and outside a read-only store.
+fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
+    for memory in both {
+        let path = memory.path.as_deref().unwrap_or(Path::new(""));
+        if memory.error.is_some() {
+            return defer("an unreadable record");
+        }
+        if in_read_only_store(store, &[path]) {
+            return defer("a record in a read-only store");
+        }
+    }
+    Ok(())
+}
+
+fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
+    if both
+        .iter()
+        .any(|memory| memory.origin == Some("transcript"))
+    {
+        return defer("a record from a session: the merge renews its standing");
+    }
+    Ok(())
+}
+
+/// The sum of both counts, when this port can write both records back.
+fn rewritable(keep: &Memory, drop: &Memory) -> Result<u64, Outcome> {
+    if [keep, drop].iter().any(|memory| writable(memory).is_err()) {
+        return defer("a record whose YAML this port does not write back");
+    }
+    count(keep)?
+        .checked_add(count(drop)?)
+        .map_or_else(|| defer("an observed count too large"), Ok)
+}
+
+/// Whether `_merge_pair` of these two records is one this port writes, decided before any lock: the observed
+/// count the merge will write, or the deferral. `settle apply` merges through this, with no scope or `--force`.
+///
+/// # Errors
+/// [`Outcome::Defer`] for a record the port cannot write back exactly.
+pub fn pair_deferral(store: Option<&Path>, keep: &Memory, drop: &Memory) -> Result<u64, Outcome> {
+    writable_records(store, [keep, drop])?;
+    no_session([keep, drop])?;
+    rewritable(keep, drop)
+}
+
+/// Whether the global lifetimes (`lifetimes_for(args, "global")`) load without a problem Python would print.
+#[must_use]
+pub fn global_lifetimes_native(env: &Env, store: Option<&Path>) -> bool {
+    load_for(env, store, None, Scope::Global).is_some()
+}
+
 /// Everything `cmd_merge` decides before its first write; `Err` is a deferral, or the refusal Python gives.
 fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
     if name(call.handle) == name(drop) {
@@ -58,24 +111,11 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
         return defer("a handle that is not in the scope the call names");
     };
     let both = [keep, drop];
-    for memory in both {
-        let path = memory.path.as_deref().unwrap_or(Path::new(""));
-        if memory.error.is_some() {
-            return defer("an unreadable record");
-        }
-        if in_read_only_store(call.store, &[path]) {
-            return defer("a record in a read-only store");
-        }
-    }
+    writable_records(call.store, both)?;
     if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
         return Err(refused);
     }
-    if both
-        .iter()
-        .any(|memory| memory.origin == Some("transcript"))
-    {
-        return defer("a record from a session: the merge renews its standing");
-    }
+    no_session(both)?;
     let flagged = flagged_words(&keep.claim, &drop.claim);
     if !flagged.is_empty() && !force {
         return Err(refusal(
@@ -86,12 +126,7 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
             ),
         ));
     }
-    if both.iter().any(|memory| writable(memory).is_err()) {
-        return defer("a record whose YAML this port does not write back");
-    }
-    let observed = count(keep)?
-        .checked_add(count(drop)?)
-        .map_or_else(|| defer("an observed count too large"), Ok)?;
+    let observed = rewritable(keep, drop)?;
     let root = scopes.root.clone();
     let registry = scope::registry(call.env, root.as_deref(), keep.scope, call.today)?;
     Ok(Decision {
@@ -104,11 +139,15 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
 }
 
 /// `_merge_pair`'s changes to the kept record, in Python's key order.
-fn kept_changes(decision: &Decision, today: &str) -> Vec<(String, Option<Value>)> {
-    let (keep, drop) = (&decision.keep, &decision.drop);
+fn kept_changes(
+    keep: &Memory,
+    drop: &Memory,
+    observed: u64,
+    today: &str,
+) -> Vec<(String, Option<Value>)> {
     let mut changes = vec![(
         "observed".to_owned(),
-        Some(Value::Int(decision.observed.to_string())),
+        Some(Value::Int(observed.to_string())),
     )];
     if !strip(&drop.body).is_empty() {
         let heading = format!("Merged from m:{} on {today}:", drop.handle);
@@ -130,11 +169,18 @@ fn kept_changes(decision: &Decision, today: &str) -> Vec<(String, Option<Value>)
     changes
 }
 
-/// The writes, in Python's order: both log lines, the mark on the dropped record, the kept record.
-fn apply(call: &Call, decision: &Decision) -> Outcome {
-    let (keep, drop) = (&decision.keep, &decision.drop);
-    let now = usage::utc_stamp(call.env);
-    let changes = kept_changes(decision, call.today);
+/// `_merge_pair`'s writes, in Python's order: both log lines, the mark on the dropped record, the kept record.
+/// `observed` is the sum [`pair_deferral`] gave; `now` is the stamp `usage::utc_stamp` gives. The line it prints.
+///
+/// # Errors
+/// The failure's text, after the writes that came before it.
+pub fn merge_pair(
+    keep: &Memory,
+    drop: &Memory,
+    observed: u64,
+    (today, now): (&str, &str),
+) -> Result<String, String> {
+    let changes = kept_changes(keep, drop, observed, today);
     let drop_changes = [
         (
             "status".to_owned(),
@@ -145,17 +191,28 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
             Some(Value::Str(keep.handle.clone())),
         ),
     ];
-    let written = log_before(keep, "merge", &now)
-        .and_then(|()| log_before(drop, "merge", &now))
+    log_before(keep, "merge", now)
+        .and_then(|()| log_before(drop, "merge", now))
         .map_err(|error| error.message)
         .and_then(|()| {
-            update(drop, call.today, &drop_changes)
-                .and_then(|_| update(keep, call.today, &changes))
+            update(drop, today, &drop_changes)
+                .and_then(|_| update(keep, today, &changes))
                 .map_err(|error| error.to_string())
-        });
-    if let Err(message) = written {
-        return refusal("", &message);
-    }
+        })?;
+    Ok(format!(
+        "m:{}\tobserved {observed}, merged m:{}",
+        keep.handle, drop.handle
+    ))
+}
+
+/// The writes of `mem merge`, then the registry and the usage line.
+fn apply(call: &Call, decision: &Decision) -> Outcome {
+    let (keep, drop) = (&decision.keep, &decision.drop);
+    let now = usage::utc_stamp(call.env);
+    let line = match merge_pair(keep, drop, decision.observed, (call.today, now.as_str())) {
+        Ok(line) => line,
+        Err(message) => return refusal("", &message),
+    };
     if let (Some(root), true) = (&decision.root, decision.registry.is_some()) {
         refresh_registry(call.env, root, call.today);
     }
@@ -164,14 +221,7 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
         ("scope", Json::Str(keep.scope.name().to_owned())),
     ];
     log_usage_line(call.store, &entry, call.env, call.cwd);
-    done(
-        format!(
-            "m:{}\tobserved {}, merged m:{}\n",
-            keep.handle, decision.observed, drop.handle
-        ),
-        String::new(),
-        0,
-    )
+    done(format!("{line}\n"), String::new(), 0)
 }
 
 /// `mem merge KEEP DROP [--force]`. Nothing is written, and no lock is taken, when the answer is

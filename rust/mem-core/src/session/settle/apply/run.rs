@@ -1,0 +1,158 @@
+//! The rows of a verdicts file one after the other, each written before the next is judged (`_Run.run_rows`,
+//! `_apply`, `_record`): the merge it asks for through `merge_pair`, the sha of both files before and after, and
+//! the line it appends to `.settle-log`.
+//!
+//! A failure of the merge is a `failed` row, with `"partial": true` in the log, when it changed a record, and a
+//! refused row when it changed none. A write that fails outside the merge ends the command, as Python's does.
+
+use super::log::{Settling, line};
+use super::rows::{Judge, Merge, Verdict};
+use crate::files::io_error;
+use crate::memories::{Memory, Outcome, done, merge_pair, screen};
+use crate::platform::safe_io;
+use crate::session::settle::state::Json;
+use crate::session::settle::{LOG_NAME, Request, sha_hex};
+use crate::usage;
+use std::collections::HashSet;
+use std::path::Path;
+
+/// What the rows share while they run.
+pub(super) struct Run<'a> {
+    pub(super) folder: &'a Path,
+    pub(super) request: &'a Request<'a>,
+    pub(super) judge: Judge<'a>,
+    touched: HashSet<String>,
+    /// The pairs a row decided (`applied`), as `(first, second)` in code point order.
+    pub(super) decided: HashSet<(String, String)>,
+    pub(super) lines: Vec<String>,
+    /// The number of the last settling logged.
+    pub(super) seq: i64,
+}
+
+/// `_settle_reason_ok`: no secret and no forbidden term. The list of terms is made when there is none, as Python
+/// does on its first scan.
+pub(super) fn reason_ok(request: &Request, reason: &str) -> Result<(), Outcome> {
+    screen(request.env, (&[reason], &[reason]), "lesson", true, false)?.make_list()
+}
+
+fn io_failure(path: &Path, error: &std::io::Error) -> Outcome {
+    done(
+        String::new(),
+        format!("mem: {}\n", io_error(path, error).message),
+        2,
+    )
+}
+
+fn sha_of(memory: &Memory) -> Result<String, Outcome> {
+    let path = memory.path.as_deref().unwrap_or(Path::new(""));
+    std::fs::read(path)
+        .map(|bytes| sha_hex(&bytes))
+        .map_err(|error| io_failure(path, &error))
+}
+
+impl<'a> Run<'a> {
+    pub(super) fn new(
+        folder: &'a Path,
+        request: &'a Request<'a>,
+        judge: Judge<'a>,
+        seq: i64,
+    ) -> Self {
+        Self {
+            folder,
+            request,
+            judge,
+            touched: HashSet::new(),
+            decided: HashSet::new(),
+            lines: Vec::new(),
+            seq,
+        }
+    }
+
+    /// `_Run._row`.
+    ///
+    /// # Errors
+    /// The answer of a command that ends here: a write that failed outside the merge, or a deferral the earlier
+    /// check did not foresee.
+    pub(super) fn row(&mut self, number: usize, raw: &Json) -> Result<(), Outcome> {
+        let request = self.request;
+        let verdict = self
+            .judge
+            .judge(number, raw, &self.touched, &mut |reason| {
+                reason_ok(request, reason)
+            })?;
+        match verdict {
+            Verdict::Refused(line) => self.lines.push(line),
+            Verdict::Nothing(row, line) => {
+                self.decided.insert(sorted_pair(&row.a, &row.b));
+                self.lines.push(line);
+            }
+            Verdict::Merge(merge) => self.merge(&merge)?,
+        }
+        Ok(())
+    }
+
+    /// `_apply` of a merge.
+    fn merge(&mut self, merge: &Merge) -> Result<(), Outcome> {
+        let Merge {
+            row,
+            keep,
+            drop,
+            observed,
+        } = merge;
+        let before = [sha_of(keep)?, sha_of(drop)?];
+        let now = usage::utc_stamp(self.request.env);
+        let result = merge_pair(keep, drop, *observed, (self.request.today, &now));
+        let mut files = Vec::new();
+        for (memory, before) in [keep, drop].into_iter().zip(before) {
+            // a record that cannot be read again is left out, as `_changed_files` leaves it
+            if let Ok(after) = sha_of(memory)
+                && after != before
+            {
+                files.push((memory.handle.clone(), before, after));
+            }
+        }
+        let failure = result.as_ref().err();
+        if let Some(message) = failure
+            && files.is_empty()
+        {
+            self.lines
+                .push(format!("refused\trow {}\t{message}", row.number));
+            return Ok(());
+        }
+        self.seq += 1;
+        let entry = Settling {
+            seq: self.seq,
+            date: self.request.today,
+            decision: &row.decision,
+            older: drop,
+            newer: keep,
+            reason: &row.reason,
+            files,
+            partial: failure.is_some(),
+        };
+        self.append(&line(&entry))?;
+        self.touched.extend([row.a.clone(), row.b.clone()]);
+        self.decided.insert(sorted_pair(&row.a, &row.b));
+        self.lines.push(match result {
+            Err(message) => format!(
+                "failed\trow {}\t{message}; the records it changed are logged as settling {seq}: mem settle undo {seq} puts them back",
+                row.number,
+                seq = self.seq
+            ),
+            Ok(text) => format!("applied\trow {}\tsettling {}: {text}", row.number, self.seq),
+        });
+        Ok(())
+    }
+
+    /// `_append_log`.
+    pub(super) fn append(&self, text: &str) -> Result<(), Outcome> {
+        let path = self.folder.join(LOG_NAME);
+        safe_io::append_text(&path, text).map_err(|error| io_failure(&path, &error))
+    }
+}
+
+/// The two handles in code point order.
+pub(super) fn sorted_pair(a: &str, b: &str) -> (String, String) {
+    let (first, second) = crate::session::settle::found::sides(a, b);
+    (first.to_owned(), second.to_owned())
+}

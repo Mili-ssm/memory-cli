@@ -1,0 +1,193 @@
+//! `mem settle apply --verdicts F` for verdicts that are only `merge` or `nothing` rows
+//! (`commands/memory/settle.py::_settle_apply`, `settle/verdicts.py::apply_verdicts`).
+//!
+//! Python reads the file, takes `.settle-lock`, then the store write lock, loads the state and the memories, judges
+//! each row (the refusals, then `nothing` or the merge, whose writes are the records, the `.curation-log` and one
+//! `.settle-log` line) and finally logs the pairs left and writes the state. The port does the same in the same
+//! order, a row at a time, so a row sees what the rows before it changed.
+//!
+//! Everything it cannot do as Python does is [`Outcome::Defer`], and it is decided from a read before the first
+//! lock file: a file it reads differently, a row that supersedes or keeps apart, a merge or a reason it does not
+//! clear, a state or log of a shape it does not read. Python reads the memories under the locks, so the same read
+//! is made again there, before the first write; what it finds that the port cannot do is a deferral that leaves
+//! only the lock file, which Python takes too. No usage line: Python writes none.
+
+mod finish;
+mod log;
+mod rows;
+mod run;
+mod verdicts;
+
+use super::found::{Found, pending};
+use super::state::{Json, State, Stored, read_state};
+use super::{Request, lock, read_log_lines};
+use crate::memories::{
+    Memory, Outcome, Scope, defer, done, global_lifetimes_native, load_memories, run_locked, screen,
+};
+use rows::Judge;
+use run::{Run, sorted_pair};
+use std::collections::HashSet;
+use std::path::Path;
+use verdicts::Read;
+
+/// What the file asks of the command.
+enum Work<'r> {
+    /// The file holds no list: one refused line.
+    NotAList,
+    /// No listing is recorded: every row is refused and nothing changes. The number of rows.
+    NoListing(usize),
+    Rows(&'r [Json]),
+}
+
+/// Everything the command reads before its first write.
+struct Loaded<'r> {
+    memories: Vec<Memory>,
+    state: State,
+    seq: i64,
+    work: Work<'r>,
+}
+
+/// Runs the command in the memories `folder` for the verdicts file `path`.
+pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcome, Outcome> {
+    let rows = match verdicts::read(path)? {
+        Read::Unreadable(outcome) => return Ok(outcome),
+        Read::Rows(rows) => rows,
+    };
+    load(folder, request, &rows)?;
+    lock::held(folder, || {
+        Ok(run_locked(request.env, || {
+            under_lock(folder, request, &rows)
+        }))
+    })
+}
+
+/// What Python does with both locks held: read again, judge and write, print.
+fn under_lock(folder: &Path, request: &Request, rows: &Json) -> Result<Outcome, Outcome> {
+    let loaded = load(folder, request, rows)?;
+    let rows = match loaded.work {
+        Work::NotAList => {
+            let text = "refused\tthe file must hold a list of verdicts\n";
+            return Ok(done(text.to_owned(), String::new(), 0));
+        }
+        Work::NoListing(count) => return Ok(no_listing(count)),
+        Work::Rows(rows) => rows,
+    };
+    let judged = loaded
+        .state
+        .judged()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let listing = listing(&loaded.memories, &loaded.state, request);
+    let listed: HashSet<_> = listing
+        .iter()
+        .map(|pair| sorted_pair(&pair.a, &pair.b))
+        .collect();
+    let judge = Judge::new(&loaded.memories, &listing, judged, request.store);
+    let mut run = Run::new(folder, request, judge, loaded.seq);
+    for (at, raw) in rows.iter().enumerate() {
+        if let Err(outcome) = run.row(at + 1, raw) {
+            return Ok(outcome);
+        }
+    }
+    if let Err(outcome) = run.finish(loaded.state, &listed, request.now) {
+        return Ok(outcome);
+    }
+    Ok(done(lines(&run.lines), String::new(), 0))
+}
+
+/// `print("\n".join(lines))`.
+fn lines(lines: &[String]) -> String {
+    lines.join("\n") + "\n"
+}
+
+/// `NoListing`: a refusal per row on stdout, then the message on stderr.
+fn no_listing(count: usize) -> Outcome {
+    let why = "no listing is recorded: run `mem settle pending` first";
+    let refused: Vec<String> = (1..=count)
+        .map(|number| format!("refused\trow {number}\t{why}"))
+        .collect();
+    let stdout = if refused.is_empty() {
+        format!("refused\t{why}\n")
+    } else {
+        lines(&refused)
+    };
+    done(
+        stdout,
+        "mem: run `mem settle pending` first: nothing was changed\n".to_owned(),
+        1,
+    )
+}
+
+/// `_pair_keys`' source: the pairs `pending` lists now.
+fn listing(memories: &[Memory], state: &State, request: &Request) -> Vec<Found> {
+    let judged: HashSet<&str> = state.judged().into_iter().collect();
+    pending(memories, &judged, request.today)
+}
+
+/// The reads, and every decision to defer, made without a write.
+fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'r>, Outcome> {
+    if !global_lifetimes_native(request.env, request.store) {
+        return defer("lifetimes settings Python prints problems of");
+    }
+    let state = match read_state(folder)? {
+        Stored::Existing(state) => state,
+        Stored::FirstUse => return defer("no settle state: Python writes it on first use"),
+    };
+    let memories = load_memories(folder, Scope::Global);
+    let Json::List(rows) = rows else {
+        return Ok(Loaded {
+            memories,
+            state,
+            seq: 0,
+            work: Work::NotAList,
+        });
+    };
+    if !matches!(state.get("offered_pairs"), Some(Json::List(_))) {
+        return Ok(Loaded {
+            memories,
+            state,
+            seq: 0,
+            work: Work::NoListing(rows.len()),
+        });
+    }
+    finish::check(&state)?;
+    let seq = last_seq(folder)?;
+    let judged = state.judged().into_iter().map(str::to_owned).collect();
+    let listing = listing(&memories, &state, request);
+    let judge = Judge::new(&memories, &listing, judged, request.store);
+    let none = HashSet::new();
+    for (at, raw) in rows.iter().enumerate() {
+        judge.judge(at + 1, raw, &none, &mut |reason| scanned(request, reason))?;
+    }
+    Ok(Loaded {
+        memories,
+        state,
+        seq,
+        work: Work::Rows(rows),
+    })
+}
+
+/// The scan of a reason without the list of terms Python makes: a reason the scans do not clear is a deferral.
+fn scanned(request: &Request, reason: &str) -> Result<(), Outcome> {
+    screen(request.env, (&[reason], &[reason]), "lesson", true, false).map(|_| ())
+}
+
+/// The highest `seq` of the log, 0 when there is none.
+fn last_seq(folder: &Path) -> Result<i64, Outcome> {
+    let mut top = 0;
+    for (_, entry) in read_log_lines(folder)? {
+        if matches!(entry.get("seq"), Some(serde_json::Value::Bool(_))) {
+            return defer("a settling numbered by a truth value");
+        }
+        match super::integer(entry.get("seq")) {
+            Ok(Some(seq)) => top = top.max(seq),
+            Ok(None) => {}
+            Err(_) => return defer("a settling number past 64 bits"),
+        }
+    }
+    Ok(top)
+}
+
+#[cfg(test)]
+mod tests;

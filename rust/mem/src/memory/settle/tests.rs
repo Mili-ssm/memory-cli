@@ -28,8 +28,19 @@ fn only_the_spellings_of_python_in_full_are_native() {
         parse(&words(&["pending", "--json"])),
         Some(Subcommand::Pending { json: true })
     );
+    assert_eq!(
+        parse(&words(&["apply", "--verdicts", "v.json"])),
+        Some(Subcommand::Apply { verdicts: "v.json" })
+    );
     for odd in [
         &["log", "--al"][..],
+        &["apply"],
+        &["apply", "--verdicts"],
+        &["apply", "--verdicts", "-v.json"],
+        &["apply", "--verdicts=v.json"],
+        &["apply", "--verdict", "v.json"],
+        &["apply", "v.json"],
+        &["apply", "--verdicts", "v.json", "--json"],
         &["log", "--all=1"],
         &["log", "--help"],
         &["due"],

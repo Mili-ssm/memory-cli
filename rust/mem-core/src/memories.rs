@@ -55,7 +55,7 @@ pub use matching::{
     Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, differing_words, is_stopword,
     pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
-pub use merge::merge;
+pub use merge::{global_lifetimes_native, merge, merge_pair, pair_deferral};
 use model::SHORT_LIMIT;
 pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,

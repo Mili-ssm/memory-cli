@@ -6,8 +6,11 @@
 //! [`Outcome::Defer`], decided before anything is touched. So are the log lines and values whose Python text this
 //! port does not reproduce. Neither takes a lock or writes a usage line. `pending` is in [`pending`], `undo` in [`undo`].
 
+mod apply;
+mod found;
 mod lock;
 mod pending;
+mod state;
 mod undo;
 
 use crate::config::Env;
@@ -19,16 +22,18 @@ use crate::memories::{
 };
 use crate::py::{json::parse, universal_newlines};
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 pub(super) const STATE_NAME: &str = ".settle-state.json";
-const LOG_NAME: &str = ".settle-log";
+pub(super) const LOG_NAME: &str = ".settle-log";
 const NOT_REPRODUCED: &str = "a settle state or log this port does not read as Python does";
 
 /// The subcommand asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Subcommand {
+pub enum Subcommand<'a> {
     /// `settle log [--all]`.
     Log { all: bool },
     /// `settle due --minutes M`.
@@ -37,6 +42,8 @@ pub enum Subcommand {
     Pending { json: bool },
     /// `settle undo N`.
     Undo { number: i64 },
+    /// `settle apply --verdicts F`.
+    Apply { verdicts: &'a str },
 }
 
 /// What a settle subcommand is asked from.
@@ -48,7 +55,7 @@ pub struct Request<'a> {
     pub today: &'a str,
     /// `time.time()`.
     pub now: f64,
-    pub subcommand: Subcommand,
+    pub subcommand: Subcommand<'a>,
 }
 
 /// Runs the subcommand. A deferral leaves no trace (see [`pending`] for the one exception).
@@ -67,7 +74,7 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
         // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due
         return Ok(match request.subcommand {
             Subcommand::Due { .. } => done(String::new(), String::new(), 1),
-            Subcommand::Undo { .. } => done(
+            Subcommand::Undo { .. } | Subcommand::Apply { .. } => done(
                 String::new(),
                 "mem: there is no global memories folder.\n".to_owned(),
                 2,
@@ -81,6 +88,7 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
     let out = match request.subcommand {
         Subcommand::Pending { json } => return pending::run(&folder, request, json),
         Subcommand::Undo { number } => return undo::run(&folder, request, number),
+        Subcommand::Apply { verdicts } => return apply::run(&folder, request, verdicts),
         Subcommand::Log { all } => {
             let state = load_state(&folder)?;
             let log = read_log(&folder)?;
@@ -147,6 +155,16 @@ fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
         }
     }
     Ok(found)
+}
+
+/// The lower-case hex of the SHA-256 of `bytes` (`hashlib.sha256(...).hexdigest()`).
+pub(super) fn sha_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 fn odd() -> Unsupported {

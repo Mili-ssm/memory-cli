@@ -1,0 +1,191 @@
+//! The rules each verdict row must pass (`verdicts.py::_Run._row` and the refusals it asks): a pure judgment of one
+//! row against the memories and the pairs `pending` lists now, and the handles an earlier row already changed.
+//!
+//! A row that Python would hand to `supersede` or `distinct`, or to a merge this port does not write, or a reason
+//! the scans do not clear, is [`Outcome::Defer`]: nothing here knows of a write.
+
+use crate::memories::{Memory, Outcome, defer, flagged_words, pair_deferral};
+use crate::py::{squash, strip};
+use crate::session::settle::found::{Found, newer_of, sides};
+use crate::session::settle::state::Json;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// `verdicts.DECISIONS`.
+const DECISIONS: &str = "merge, supersede, distinct, nothing";
+
+/// A row of the file: the handles, the decision as written and the reason, its spaces squashed.
+pub(super) struct Row {
+    pub(super) number: usize,
+    pub(super) a: String,
+    pub(super) b: String,
+    pub(super) decision: String,
+    pub(super) reason: String,
+}
+
+/// A merge the row asks for: the newer record stays, the older is merged into it.
+pub(super) struct Merge<'m> {
+    pub(super) row: Row,
+    pub(super) keep: &'m Memory,
+    pub(super) drop: &'m Memory,
+    pub(super) observed: u64,
+}
+
+/// What a row comes to.
+pub(super) enum Verdict<'m> {
+    /// The line `refused\trow N\t...`.
+    Refused(String),
+    /// The pair is left as it is: the line, and the row for the bookkeeping.
+    Nothing(Row, String),
+    Merge(Merge<'m>),
+}
+
+/// `_parse_row`: the four texts of an object.
+fn parse_row(number: usize, raw: &Json) -> Option<Row> {
+    let Json::Obj(pairs) = raw else {
+        return None;
+    };
+    let text = |key: &str| {
+        pairs.iter().find_map(|(name, value)| match value {
+            Json::Str(text) if name == key => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    let handle = |key: &str| {
+        let text = strip(text(key)?);
+        Some(text.strip_prefix("m:").unwrap_or(text).to_owned())
+    };
+    Some(Row {
+        number,
+        a: handle("a")?,
+        b: handle("b")?,
+        decision: text("decision")?.to_owned(),
+        reason: squash(text("reason")?),
+    })
+}
+
+/// The memories, the listing and the judged handles a run judges its rows against.
+pub(super) struct Judge<'m> {
+    by_handle: HashMap<&'m str, &'m Memory>,
+    listed: HashSet<(String, String)>,
+    judged: HashSet<String>,
+    store: Option<&'m Path>,
+}
+
+impl<'m> Judge<'m> {
+    pub(super) fn new(
+        memories: &'m [Memory],
+        listing: &[Found],
+        judged: HashSet<String>,
+        store: Option<&'m Path>,
+    ) -> Self {
+        Self {
+            by_handle: memories.iter().map(|m| (m.handle.as_str(), m)).collect(),
+            listed: listing
+                .iter()
+                .map(|pair| {
+                    let (first, second) = sides(&pair.a, &pair.b);
+                    (first.to_owned(), second.to_owned())
+                })
+                .collect(),
+            judged,
+            store,
+        }
+    }
+
+    /// `newer_first`: `(newer, older)`, or `None` when it cannot be told.
+    fn order(&self, a: &str, b: &str) -> Option<(&'m Memory, &'m Memory)> {
+        let (a, b) = (self.by_handle[a], self.by_handle[b]);
+        let judged: HashSet<&str> = self.judged.iter().map(String::as_str).collect();
+        let newer = newer_of(a, b, &judged)?;
+        Some(if std::ptr::eq(newer, a) {
+            (a, b)
+        } else {
+            (b, a)
+        })
+    }
+
+    /// The sides of a pair `left` logs: the newer first, `(b, a)` when it cannot be told.
+    pub(super) fn sides_of(&self, a: &str, b: &str) -> (&'m Memory, &'m Memory) {
+        self.order(a, b)
+            .unwrap_or((self.by_handle[b], self.by_handle[a]))
+    }
+
+    /// The refusals before the reason is scanned: the decision, the pair, a record already touched, the reason, flagged words.
+    fn refusal(&self, row: &Row, touched: &HashSet<String>) -> Option<String> {
+        let (first, second) = sides(&row.a, &row.b);
+        let pair = (first.to_owned(), second.to_owned());
+        if !["merge", "supersede", "distinct", "nothing"].contains(&row.decision.as_str()) {
+            return Some(format!("decision must be one of {DECISIONS}"));
+        }
+        if !self.listed.contains(&pair) || row.a == row.b {
+            return Some(format!(
+                "m:{} and m:{} are not a pair waiting for a decision",
+                row.a, row.b
+            ));
+        }
+        if touched.contains(&row.a) || touched.contains(&row.b) {
+            return Some("one of the memories was already changed by an earlier row".to_owned());
+        }
+        if row.decision != "nothing" && row.reason.is_empty() {
+            return Some("a reason is needed".to_owned());
+        }
+        let flagged = flagged_words(
+            &self.by_handle[row.a.as_str()].claim,
+            &self.by_handle[row.b.as_str()].claim,
+        );
+        if row.decision == "merge" && !flagged.is_empty() {
+            return Some(format!(
+                "the claims differ in {}: they may be opposites or different versions; only supersede, distinct or nothing are allowed",
+                flagged.join(", ")
+            ));
+        }
+        None
+    }
+
+    /// `_Run._row`. `touched` holds the handles earlier rows changed; `reason_ok` is the scan of a reason (an
+    /// `Err` is a reason the scans do not clear).
+    ///
+    /// # Errors
+    /// [`Outcome::Defer`] for what the port does not do exactly as Python.
+    pub(super) fn judge(
+        &self,
+        number: usize,
+        raw: &Json,
+        touched: &HashSet<String>,
+        reason_ok: &mut dyn FnMut(&str) -> Result<(), Outcome>,
+    ) -> Result<Verdict<'m>, Outcome> {
+        let Some(row) = parse_row(number, raw) else {
+            return Ok(Verdict::Refused(format!(
+                "refused\trow {number}\ta row needs a, b, decision and reason as text"
+            )));
+        };
+        if matches!(row.decision.as_str(), "supersede" | "distinct") {
+            return defer("a verdict that supersedes or keeps apart: Python writes it");
+        }
+        let refused = |why: String| Ok(Verdict::Refused(format!("refused\trow {number}\t{why}")));
+        if let Some(why) = self.refusal(&row, touched) {
+            return refused(why);
+        }
+        if row.decision == "nothing" {
+            let line = format!(
+                "applied\trow {number}\tnothing: m:{} and m:{} left as they are",
+                row.a, row.b
+            );
+            return Ok(Verdict::Nothing(row, line));
+        }
+        reason_ok(&row.reason)?;
+        let Some((keep, drop)) = self.order(&row.a, &row.b) else {
+            return refused(
+                "cannot tell which is newer (same creation date, both or neither judged): only distinct or nothing are allowed".to_owned(),
+            );
+        };
+        let observed = pair_deferral(self.store, keep, drop)?;
+        Ok(Verdict::Merge(Merge {
+            row,
+            keep,
+            drop,
+            observed,
+        }))
+    }
+}

@@ -1,7 +1,7 @@
-use super::found::{Found, json, pair_key, pending, text, unjudged};
-use super::state::State;
 use super::{ignore_append, offer};
 use crate::memories::{Memory, Scope, parse_text};
+use crate::session::settle::found::{Found, json, pair_key, pending, text, unjudged};
+use crate::session::settle::state::State;
 use std::collections::HashSet;
 
 fn record(handle: &str, claim: &str, created: &str, extra: &str) -> Memory {
@@ -38,8 +38,8 @@ fn a_state_keeps_its_keys_in_order_and_floats_as_python_prints_them() {
         r#"{"judged": ["a"], "last_apply": 1796544000.25, "acked": 3, "x": {"b": 1, "a": [1.5]}}"#;
     let mut state = State::parse(text).expect("a state");
     assert_eq!(state.dumps(), text);
-    state.set("acked", super::state::Json::Int(4));
-    state.set("new", super::state::Json::Null);
+    state.set("acked", crate::session::settle::state::Json::Int(4));
+    state.set("new", crate::session::settle::state::Json::Null);
     assert!(
         state
             .dumps()

@@ -11,18 +11,16 @@
 //!
 //! No usage line, no store write lock, and `time.time()` is the wall clock: `MEM_TEST_NOW` does not reach it.
 
-mod found;
-mod state;
 #[cfg(test)]
 mod tests;
 
+use super::found::{self, Found, pair_key, pending, sides, unjudged};
+use super::state::{Json, State, Stored, read_state, sorted_unique};
 use super::{Request, STATE_NAME, lock};
 use crate::files::is_link;
 use crate::memories::{Outcome, Scope, defer, done, load_memories};
 use crate::platform::safe_io;
 use crate::py::{splitlines, universal_newlines};
-use found::{Found, pair_key, pending, sides, unjudged};
-use state::{Json, State, Unreadable, sorted_unique};
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -68,34 +66,6 @@ fn write(folder: &Path, plan: &Plan) -> std::io::Result<()> {
         safe_io::replace_file(&folder.join(STATE_NAME), state.as_bytes(), Some(0o600))?;
     }
     Ok(())
-}
-
-/// The state file: the state, or the first use when there is no file.
-enum Stored {
-    Existing(State),
-    FirstUse,
-}
-
-fn read_state(folder: &Path) -> Result<Stored, Outcome> {
-    let path = folder.join(STATE_NAME);
-    if is_link(&path) {
-        return defer("a settle state that is a symlink");
-    }
-    match std::fs::metadata(&path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Stored::FirstUse),
-        Err(_) => return defer(NOT_READ),
-        Ok(_) => {}
-    }
-    let text = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    let Some(text) = text else {
-        return defer(NOT_READ);
-    };
-    match State::parse(&universal_newlines(&text)) {
-        Ok(state) => Ok(Stored::Existing(state)),
-        Err(Unreadable) => defer(NOT_READ),
-    }
 }
 
 /// The `.gitignore` append of `_ensure_ignored`: the store (the memories folder or its parent) that holds a

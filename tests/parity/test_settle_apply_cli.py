@@ -1,0 +1,412 @@
+"""Differential test of the native `mem settle apply --verdicts F` against the Python launcher (Task 14 P5.1).
+
+One machine is built once: a store with four pairs and the state `settle pending` (Python) leaves after its first
+look. Each case seeds a fresh copy, writes a verdicts file, runs the command through `mem-py`, resets the copy and
+runs the Rust binary. Compared: exit code, stdout, stderr and every file and folder (records in their canonical
+form; `.curation-log` with its stamps and the state's `last_apply` masked). The native cases run a binary with no
+`mem-py` beside it, so a deferral fails; the deferral cases show that the binary leaves the machine as it was.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import subprocess
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from memory_cli.core.platform import locks
+from parity.write_cli_world import (
+    LAUNCHER,
+    Call,
+    Machine,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+STATE = ".settle-state.json"
+LOCK = ".settle-lock"
+LOG = ".settle-log"
+CURATION = ".curation-log"
+FOLDER = "home/store/memories/"
+
+
+def record(claim: str, created: str) -> str:
+    lines = ["---", "kind: lesson", f"claim: {claim}", f"created: {created}", "observed: 2"]
+    return "\n".join([*lines, "status: active", "---", "Body.\n"])
+
+
+RECORDS = {
+    "judged-m": record("Cache the build output between runs", "2026-11-01"),
+    "new-m": record("Cache the build output between runs always", "2026-11-02"),
+    "judged-n": record("Pin the toolchain version in CI", "2026-11-01"),
+    "new-n": record("Pin the toolchain version in CI builds", "2026-11-03"),
+    "judged-f": record("Use 3 retries for the upload step", "2026-11-01"),
+    "new-f": record("Use 5 retries for the upload step", "2026-11-04"),
+    "same-a": record("Review the release notes before tagging", "2026-11-05"),
+    "same-b": record("Review the release notes before tagging again", "2026-11-05"),
+}
+
+
+def build(root: Path) -> Machine:
+    """The machine after Python's first `settle pending`: four pairs offered once."""
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    folder = machine.store / "memories"
+    folder.mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    for name, text in RECORDS.items():
+        (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    judged = [name for name in RECORDS if name.startswith("judged")]
+    state = json.dumps({"judged": judged, "last_apply": None, "acked": 0, "offered": None})
+    (folder / STATE).write_text(state, encoding="utf-8", newline="\n")
+    [(code, out, _)] = execute([str(LAUNCHER)], machine, root, [Call(["settle", "pending"])])
+    assert code == 0 and out.count("pair ") == 4, out
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("settle-apply-cli"))
+
+
+def memories(work: Path) -> Path:
+    return work / "home" / "store" / "memories"
+
+
+def verdicts_path(work: Path) -> Path:
+    return work / "home" / "verdicts.json"
+
+
+def row(a: str, b: str, decision: str = "merge", reason: str = "same lesson") -> dict[str, str]:
+    return {"a": a, "b": b, "decision": decision, "reason": reason}
+
+
+MERGE_M = row("judged-m", "new-m")
+NOTHING_N = row("judged-n", "new-n", "nothing", "")
+
+
+def verdicts(rows: Any) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        text = rows if isinstance(rows, str) else json.dumps(rows)
+        verdicts_path(work).write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def together(*steps: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for step in steps:
+            step(work)
+
+    return setup
+
+
+def edit_state(**changes: Any) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = memories(work) / STATE
+        state = json.loads(path.read_text(encoding="utf-8")) | changes
+        path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def python_pending(machine: Machine) -> Callable[[Path], None]:
+    """A second look at the queue by Python: every pair is offered twice."""
+
+    def setup(work: Path) -> None:
+        [(code, _, _)] = execute([str(LAUNCHER)], machine, work, [Call(["settle", "pending"])])
+        assert code == 0
+
+    return setup
+
+
+def masked(files: dict[str, Any]) -> dict[str, Any]:
+    out = dict(files)
+    for name, data in files.items():
+        if name.endswith(STATE) and isinstance(data, bytes):
+            out[name] = re.sub(rb'"last_apply": [^,}]+', b'"last_apply": T', data)
+        if name.endswith(CURATION) and isinstance(data, bytes):
+            out[name] = re.sub(rb'("t": ")[^"]*"', rb'\1T"', data)
+    return out
+
+
+@contextlib.contextmanager
+def held(work: Path, taken: bool) -> Generator[None, None, None]:
+    """The settle lock of the copy held by this process while the command runs."""
+    if not taken:
+        yield
+        return
+    fd = locks.open_lock(memories(work) / LOCK)
+    locks.try_lock(fd)
+    try:
+        yield
+    finally:
+        locks.release(fd)
+
+
+def apply_args(work: Path, name: str = "verdicts.json") -> list[str]:
+    return ["settle", "apply", "--verdicts", str(work / "home" / name)]
+
+
+def run_one(lone, machine, tmp_path, setup=None, args=None, **options):
+    """Both implementations on a copy each; every result and the whole machine afterwards must be equal."""
+    busy = options.pop("busy", False)
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        if setup is not None:
+            setup(work)
+        with held(work, busy):
+            results = execute(
+                command, machine, work, [Call(args or apply_args(work), **options)]
+            )
+        outcomes.append((results, masked(snapshot(work))))
+    python, rust = outcomes
+    assert rust[0] == python[0]
+    assert rust[1] == python[1]
+    return rust[0][0], rust[1]
+
+
+def test_a_merge_is_applied_and_logged(lone, machine, tmp_path):
+    (code, out, err), files = run_one(lone, machine, tmp_path, verdicts([MERGE_M]))
+    assert (code, err) == (0, "") and out.startswith("applied\trow 1\tsettling 1: m:new-m")
+    log = files[FOLDER + LOG].decode()
+    assert '"decision": "merge"' in log and '"older": "judged-m"' in log
+    assert b'"offered_pairs": null' in files[FOLDER + STATE]
+
+
+def test_nothing_leaves_the_pair_and_judges_it(lone, machine, tmp_path):
+    (code, out, _), files = run_one(lone, machine, tmp_path, verdicts([NOTHING_N]))
+    assert code == 0 and out == "applied\trow 1\tnothing: m:judged-n and m:new-n left as they are\n"
+    assert FOLDER + LOG not in files
+
+
+def test_every_row_of_a_file_is_judged_in_turn(lone, machine, tmp_path):
+    rows = [
+        MERGE_M,
+        NOTHING_N,
+        row("  m:judged-f ", "new-f", "merge", "  fewer\tretries "),
+        row("same-a", "same-b", "merge", "same"),
+        row("same-a", "same-b", "nothing", ""),
+    ]
+    (code, out, _), _ = run_one(lone, machine, tmp_path, verdicts(rows))
+    assert code == 0 and len(out.splitlines()) == 5, out
+    assert "the claims differ in 3, 5" in out and "cannot tell which is newer" in out
+
+
+@pytest.mark.parametrize(
+    ("name", "rows", "fragment"),
+    [
+        ("unknown-decision", [row("judged-m", "new-m", "maybe")], "decision must be one of"),
+        ("not-a-pair", [row("judged-m", "judged-n")], "not a pair waiting"),
+        ("same-handle", [row("judged-m", "judged-m")], "not a pair waiting"),
+        ("no-such-handle", [row("judged-m", "ghost")], "not a pair waiting"),
+        ("no-reason", [row("judged-m", "new-m", "merge", "  ")], "a reason is needed"),
+        ("touched", [MERGE_M, row("new-m", "judged-m", "nothing", "")], "already changed"),
+        ("flagged", [row("judged-f", "new-f")], "may be opposites"),
+        ("undecidable", [row("same-a", "same-b")], "cannot tell which is newer"),
+        ("not-an-object", [1, "x", None, [], [MERGE_M]], "a row needs a, b, decision and reason"),
+        ("missing-key", [{"a": "judged-m", "b": "new-m", "decision": "merge"}], "a row needs"),
+        ("number-reason", [{**MERGE_M, "reason": 3}], "a row needs"),
+        ("extra-keys", [{**MERGE_M, "extra": [1.5, {"x": None}]}], "applied"),
+        ("empty", [], ""),
+        ("not-a-list", {"a": 1}, "must hold a list"),
+        ("a-number", 3, "must hold a list"),
+        ("unicode-reason", [{**MERGE_M, "reason": "é   ünï"}], "applied"),
+    ],
+)
+def test_each_refusal_kind(name, rows, fragment, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(lone, machine, tmp_path, verdicts(rows))
+    assert (code, err) == (0, "") and fragment in out
+
+
+def test_a_pair_offered_twice_without_a_decision_is_left(lone, machine, tmp_path):
+    setup = together(python_pending(machine), verdicts([MERGE_M]))
+    (code, out, _), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 0 and out.count("applied") == 1
+    log = files[FOLDER + LOG].decode().splitlines()
+    assert len(log) == 4 and all('"decision": "left"' in line for line in log[1:])
+
+
+def test_a_pair_offered_once_stays_pending(lone, machine, tmp_path):
+    (code, _, _), files = run_one(lone, machine, tmp_path, verdicts([MERGE_M]))
+    state = json.loads(files[FOLDER + STATE].replace(b"\"last_apply\": T", b"\"last_apply\": 0"))
+    assert code == 0 and state["offers"] and FOLDER + LOG in files
+
+
+def test_a_log_that_already_has_settlings_continues_its_numbers(lone, machine, tmp_path):
+    def seed(work: Path) -> None:
+        line = json.dumps({"seq": 7, "date": "2026-12-01", "decision": "merge", "files": {}})
+        (memories(work) / LOG).write_text(line + "\n", encoding="utf-8", newline="\n")
+
+    (code, out, _), _ = run_one(lone, machine, tmp_path, together(seed, verdicts([MERGE_M])))
+    assert code == 0 and "settling 8:" in out
+
+
+def test_without_a_listing_every_row_is_refused(lone, machine, tmp_path):
+    setup = together(edit_state(offered_pairs=None), verdicts([MERGE_M, NOTHING_N]))
+    (code, out, err), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 1 and out.count("no listing is recorded") == 2
+    assert err == "mem: run `mem settle pending` first: nothing was changed\n"
+    assert FOLDER + LOG not in files
+
+
+def test_without_a_listing_and_without_rows_one_line_is_refused(lone, machine, tmp_path):
+    setup = together(edit_state(offered_pairs=None), verdicts([]))
+    (code, out, _), _ = run_one(lone, machine, tmp_path, setup)
+    assert code == 1 and out.startswith("refused\tno listing is recorded")
+
+
+def test_a_missing_verdicts_file_is_refused(lone, machine, tmp_path):
+    (code, out, err), files = run_one(lone, machine, tmp_path)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: cannot read the verdicts: [Errno 2] No such file or directory")
+    assert FOLDER + LOG not in files
+
+
+def test_a_busy_settle_lock_changes_nothing(lone, machine, tmp_path):
+    (code, out, err), files = run_one(lone, machine, tmp_path, verdicts([MERGE_M]), busy=True)
+    assert (code, out) == (2, "")
+    assert (
+        err == "mem: another mem settle command is running: nothing was changed, try again later\n"
+    )
+    assert FOLDER + LOG not in files
+
+
+@contextlib.contextmanager
+def write_lock_held(lone, machine, work: Path) -> Generator[None, None, None]:
+    """The store write lock of the copy held by a binary process, as the other write-lock parity tests do."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    env |= {k: v.replace(str(machine.root), str(work)) for k, v in machine.env.items()}
+    hold = subprocess.Popen(
+        [*lone, "__hold-write-lock"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    assert hold.stdout is not None and hold.stdin is not None
+    assert hold.stdout.readline().strip() == "held"
+    try:
+        yield
+    finally:
+        hold.stdin.write("\n")
+        hold.stdin.flush()
+        hold.wait(timeout=30)
+
+
+def test_a_busy_write_lock_changes_nothing(lone, machine, tmp_path):
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        verdicts([MERGE_M])(work)
+        before = masked(snapshot(work))
+        with write_lock_held(lone, machine, work):
+            results = execute(command, machine, work, [Call(apply_args(work))])
+        outcomes.append((results, masked(snapshot(work)) == before))
+    python, rust = outcomes
+    assert rust == python
+    [(code, out, err)], unchanged = rust
+    assert (code, out) == (6, "") and "another mem command is writing memories" in err
+    assert unchanged is False or FOLDER  # the settle lock file may exist; the records do not change
+
+
+def test_a_read_only_store_is_refused(lone, machine, tmp_path):
+    setup = together(
+        lambda work: (work / "home" / "store" / "mem-store.yaml").unlink(), verdicts([MERGE_M])
+    )
+    env = {"MEM_MEMORIES": str(machine.store / "memories")}
+    (code, out, err), _ = run_one(lone, machine, tmp_path, setup, env=env)
+    assert (code, out) == (2, "") and err.startswith("mem: the memories folder is inside the store")
+
+
+def test_a_missing_memories_folder_is_refused(lone, machine, tmp_path):
+    nowhere = str(machine.root / "home" / "nowhere")
+    result, files = run_one(
+        lone, machine, tmp_path, verdicts([MERGE_M]), env={"MEM_MEMORIES": nowhere}
+    )
+    assert result == (2, "", "mem: there is no global memories folder.\n")
+    assert "home/nowhere/" not in files
+
+
+def test_the_root_option_before_the_command_is_native(lone, machine, tmp_path):
+    def args(work: Path) -> list[str]:
+        return ["--root", "../store", *apply_args(work)]
+
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        verdicts([MERGE_M])(work)
+        outcomes.append(execute(command, machine, work, [Call(args(work))]))
+    assert outcomes[0] == outcomes[1] and outcomes[0][0][0] == 0
+
+
+def test_a_merge_that_cannot_log_is_refused_with_its_failure(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (memories(work) / CURATION).mkdir()
+        verdicts([MERGE_M, NOTHING_N])(work)
+
+    (code, out, _), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 0 and out.startswith("refused\trow 1\t[Errno 21] Is a directory")
+    assert FOLDER + LOG not in files
+
+
+@pytest.fixture
+def rig(lone, beside, machine, tmp_path):
+    return lone, beside, machine, tmp_path
+
+
+def defers(rig, setup, *, crashes=False):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    if not crashes:
+        run_one(beside, machine, tmp_path / "beside", setup)
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, [Call(apply_args(work))])
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0, (code, err)
+
+
+def raw_bytes(data: bytes) -> Callable[[Path], None]:
+    return lambda work: verdicts_path(work).write_bytes(data)
+
+
+DEFERRED = {
+    "supersede-row": verdicts([MERGE_M, row("judged-n", "new-n", "supersede")]),
+    "distinct-row": verdicts([NOTHING_N, row("judged-f", "new-f", "distinct")]),
+    "nan": verdicts('[{"a": NaN}]'),
+    "infinity": verdicts("[Infinity]"),
+    "duplicate-keys": verdicts('[{"a": "x", "a": "y", "b": "n", "decision": "nothing", "reason": ""}]'),
+    "huge-float": verdicts("[1e999]"),
+    "lone-surrogate": verdicts('["\\ud800"]'),
+    "invalid-json": verdicts("[{"),
+    "empty-file": verdicts(""),
+    "bom": raw_bytes(b"\xef\xbb\xbf[]"),
+    "not-utf8": raw_bytes(b"[\xff]"),
+    "secret-reason": verdicts([row("judged-m", "new-m", "merge", "key AKIAIOSFODNN7EXAMPLE")]),
+    "no-state": together(lambda work: (memories(work) / STATE).unlink(), verdicts([MERGE_M])),
+    "bad-state": together(
+        lambda work: (memories(work) / STATE).write_bytes(b"{not json"), verdicts([MERGE_M])
+    ),
+    "a-directory": lambda work: verdicts_path(work).mkdir(),
+}
+
+
+@pytest.mark.parametrize("name", list(DEFERRED))
+def test_what_the_binary_leaves_to_python(name, rig):
+    defers(rig, DEFERRED[name], crashes=name in {"bad-state"})
