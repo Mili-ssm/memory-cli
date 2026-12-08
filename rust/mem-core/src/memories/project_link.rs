@@ -79,10 +79,11 @@ fn can_create_files(store: &Path) -> bool {
 /// The folder of the project and the files it holds, `None` when Python would refuse or this port does not move
 /// them: a symlink or special file, a name over the limit, a file of settings to merge.
 fn local_files(local: &Path) -> Option<Vec<Rel>> {
-    if std::fs::symlink_metadata(local).is_err() {
+    let Ok(meta) = std::fs::symlink_metadata(local) else {
         return Some(Vec::new());
-    }
-    if !local.is_dir() || local.join(".git").exists() {
+    };
+    // `refuse_unsafe`: a folder that is a symlink is never followed.
+    if meta.file_type().is_symlink() || !local.is_dir() || local.join(".git").exists() {
         return None;
     }
     let (found, _) = mover::files(local)?;
@@ -126,9 +127,10 @@ fn fresh_link(
 /// The last decisions, which read what the first write needs: the store folder, the registry, the temporary files
 /// of the store and the write lock.
 fn writable(req: &Request<'_>, store: &Path, project: &Path, folder: &Path) -> Result<(), Outcome> {
-    if std::fs::symlink_metadata(folder).is_ok() {
+    if let Ok(meta) = std::fs::symlink_metadata(folder) {
+        // `refuse_unsafe(link.folder)`: a store folder that is a symlink is never followed.
         match mover::files(folder) {
-            Some((_, false)) if folder.is_dir() => {}
+            Some((_, false)) if !meta.file_type().is_symlink() && folder.is_dir() => {}
             _ => return defer("a store folder this port does not move into"),
         }
     }
@@ -171,7 +173,8 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let Ok(current) = locations.linked(&project) else {
         return defer("a link Python resolves by writing");
     };
-    if current.is_none() && !files.is_empty() {
+    // `_tracked_guard`: whenever `.memory` exists, even empty (the index may still list deleted files).
+    if std::fs::symlink_metadata(&local).is_ok() {
         match crate::memories::locations::tracked_listing(&project) {
             Some(listing) if listing.is_empty() => {}
             _ => return defer("files the repository may track"),

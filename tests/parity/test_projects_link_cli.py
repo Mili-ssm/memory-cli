@@ -308,6 +308,25 @@ def tracked_memory(work: Path) -> None:
     subprocess.run([*git, "commit", "-q", "-m", "t"], check=True, capture_output=True)
 
 
+def symlinked_memory_folder(work: Path) -> None:
+    put(work / "home" / "elsewhere" / "x.md", "x\n")
+    (project_of(work) / ".memory").symlink_to(work / "home" / "elsewhere", target_is_directory=True)
+
+
+def symlinked_store_folder(work: Path) -> None:
+    put(project_of(work) / ".memory" / "a.md", "x\n")
+    put(work / "home" / "elsewhere" / "x.md", "x\n")
+    (store_of(work) / "projects").mkdir(exist_ok=True)
+    (store_of(work) / "projects" / "acme-app").symlink_to(
+        work / "home" / "elsewhere", target_is_directory=True
+    )
+
+
+def deleted_tracked_memory(work: Path) -> None:
+    tracked_memory(work)
+    (project_of(work) / ".memory" / "t.md").unlink()
+
+
 def broken_link(work: Path) -> None:
     put(store_of(work) / "projects" / "bad" / "mem-project.yaml", "link: [1\n")
 
@@ -336,6 +355,9 @@ DEFERRED = {
     "git-store": (LINK, git_store, {}),
     "symlink-in-memory": (LINK, symlinked_file, {}),
     "tracked-memory": (LINK, tracked_memory, {}),
+    "empty-memory-with-deleted-tracked-file": (LINK, deleted_tracked_memory, {}),
+    "memory-folder-is-a-symlink": (LINK, symlinked_memory_folder, {}),
+    "store-folder-is-a-symlink": (LINK, symlinked_store_folder, {}),
     "project-settings": (
         LINK,
         local(**{"mem-project.yaml": "lifetimes: {forget_after: 12}\n"}),
