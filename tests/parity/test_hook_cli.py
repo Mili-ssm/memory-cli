@@ -160,7 +160,9 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
 
 
 def compare(commands, tmp_path: Path, args: list[str], names=("python", "lone"), **kw) -> Result:
-    results = {name: side(commands[name], tmp_path / name, args, **kw) for name in names}
+    """Each side in turn on the same freshly built folder, so paths a hook prints (the Codex plugin launcher when
+    `mem` is not on PATH) are equal on both sides."""
+    results = {name: side(commands[name], tmp_path / "machine", args, **kw) for name in names}
     first = results[names[0]]
     for name in names[1:]:
         assert results[name] == first, name
