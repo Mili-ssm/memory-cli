@@ -101,7 +101,8 @@ fn inside(path: &Path, store: &Path) -> bool {
 }
 
 /// The store is not writable (it has no marker file) and one of `paths` is in it.
-pub(super) fn in_read_only_store(store: Option<&Path>, paths: &[&Path]) -> bool {
+#[must_use]
+pub fn in_read_only_store(store: Option<&Path>, paths: &[&Path]) -> bool {
     store.is_some_and(|store| {
         !store.join(STORE_MARKER).is_file() && paths.iter().any(|path| inside(path, store))
     })
