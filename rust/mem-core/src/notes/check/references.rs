@@ -3,9 +3,9 @@
 
 use super::fields::is_part_of;
 use super::{Context, Problem, key_line};
-use crate::files;
 use crate::notes::meta::get;
 use crate::notes::resolve::handle;
+use crate::notes::synthesis;
 use crate::notes::{Note, Stop};
 use crate::yaml::Value;
 use std::collections::BTreeMap;
@@ -54,26 +54,87 @@ fn readable(note: &Note) -> Option<&Value> {
     (note.error.is_none() && matches!(note.meta, Value::Map(_))).then_some(&note.meta)
 }
 
-/// Rule 15 with no synthesis in the store: a `part_of` names a synthesis that does not exist.
+/// Rule 15 for a synthesis that loads cleanly: `part_of` names an existing section, every topic is known, no
+/// section handle repeats. The `Sources:` rules and the summary rule find nothing here: a part or summary that
+/// would give a problem, or a note that names a successor while a synthesis has parts, is left to Python.
 ///
 /// # Errors
-/// [`Stop::Unsupported`] when `syntheses/` holds a file: its checks are left to Python.
+/// [`Stop::Unsupported`] for a synthesis that does not load cleanly or whose sections hold a problem.
 pub(super) fn syntheses(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
-    let folder = context.root.join("syntheses");
-    if files::is_dir(&folder) && !files::glob_suffix(&folder, ".md").is_empty() {
-        return Err(Stop::Unsupported);
-    }
+    let loaded = synthesis::load(context.root).map_err(|_| Stop::Unsupported)?;
     for note in context.notes {
         if let Some(meta) = readable(note)
             && let Some(Value::Str(part)) = get(meta, "part_of")
             && is_part_of(part)
+            && let Some(message) = part_of_message(part, &loaded)
         {
-            let name = part.split('#').next().unwrap_or_default();
             out.push(Problem::new(
                 &note.rel,
                 key_line(&note.text, "part_of"),
-                format!("part_of names s:{name}, which does not exist: fix or remove part_of"),
+                message,
             ));
+        }
+    }
+    let names_successor = context.notes.iter().any(|note| {
+        readable(note).is_some_and(|meta| matches!(get(meta, "superseded_by"), Some(Value::Str(_))))
+    });
+    for found in &loaded {
+        synthesis_problems(context, found, names_successor, out)?;
+    }
+    Ok(())
+}
+
+/// `_part_of_problem`'s text for a `part_of` that names no synthesis section.
+fn part_of_message(part: &str, loaded: &[synthesis::Loaded]) -> Option<String> {
+    let (name, section) = part.split_once('#').unwrap_or((part, ""));
+    let Some(found) = loaded.iter().find(|found| found.handle == name) else {
+        return Some(format!(
+            "part_of names s:{name}, which does not exist: fix or remove part_of"
+        ));
+    };
+    (!found.sections.iter().any(|part| part.handle == section)).then(|| {
+        format!(
+            "part_of names the section {section} of s:{name}, which does not exist: fix or remove part_of"
+        )
+    })
+}
+
+/// `_synthesis_problems` of a synthesis that loads.
+fn synthesis_problems(
+    context: &Context,
+    found: &synthesis::Loaded,
+    names_successor: bool,
+    out: &mut Vec<Problem>,
+) -> Result<(), Stop> {
+    if let Some(topics) = context.topics {
+        for topic in found.topics.iter().filter(|t| !topics.contains(t)) {
+            out.push(Problem::new(
+                &found.rel,
+                1,
+                format!("unknown topic '{topic}': use an id from topics.yaml or add it there"),
+            ));
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for section in &found.sections {
+        if seen.contains(&section.handle.as_str()) {
+            out.push(Problem::new(
+                &found.rel,
+                section.line,
+                format!(
+                    "repeated section handle \"{}\": rename one heading",
+                    section.handle
+                ),
+            ));
+        }
+        seen.push(&section.handle);
+        let clean = if synthesis::is_summary(&section.handle) {
+            synthesis::summary_is_clean(&section.text)
+        } else {
+            !names_successor && synthesis::part_is_clean(context.root, &section.text)
+        };
+        if !clean {
+            return Err(Stop::Unsupported);
         }
     }
     Ok(())
