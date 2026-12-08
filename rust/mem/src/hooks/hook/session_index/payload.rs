@@ -49,7 +49,10 @@ pub(super) fn project_folder(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, object, project_folder, source};
+    #[cfg(unix)]
+    use super::project_folder;
+    use super::{decode, object, source};
+    #[cfg(unix)]
     use std::path::Path;
 
     #[test]
@@ -79,6 +82,7 @@ mod tests {
         assert_eq!(source(None), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_folder_is_the_payload_one_only_when_it_exists_and_python_spells_it_alike() {
         let here = tempfile::tempdir().expect("temp dir");

@@ -373,18 +373,33 @@ def test_a_start_python_must_answer_prints_the_rules_when_there_is_no_python(
     assert "hooks/log.jsonl" not in out[3]
 
 
-def fake_python(
-    folder: Path, binary: Path, body: str, *, package: bool = True, shebang: str | None = None
+def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the install
+    folder: Path,
+    binary: Path,
+    body: str,
+    *,
+    package: bool = True,
+    shebang: str | None = None,
+    launcher_runs_body: bool = False,
 ) -> list[str]:
     """The binary with a `mem-py` whose interpreter is a script running `body`; the sweep and the child both use it.
+
+    `launcher_runs_body` is for the cases where only the child (`mem-py` itself) runs `body`: macOS does not chain
+    a script to an interpreter that is itself a script (the child would silently run as an empty `sh` script), so the
+    interpreter is `sh` under another name and `mem-py` holds the body.
 
     `package` puts a `memory_cli` in the `site-packages` of the interpreter's prefix, as an installation has it
     (without it the binary cannot know where Python looks for the package). `shebang` replaces the launcher's line."""
     shutil.copy2(binary, folder / "mem")
     interpreter = folder / "fake-python"
-    interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
-    interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
-    (folder / "mem-py").write_text(f"#!{shebang or interpreter}\n", newline="\n")
+    if launcher_runs_body:
+        interpreter.symlink_to("/bin/sh")
+        launcher = f"#!{shebang or interpreter}\n{body}\n"
+    else:
+        interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
+        interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
+        launcher = f"#!{shebang or interpreter}\n"
+    (folder / "mem-py").write_text(launcher, newline="\n")
     (folder / "mem-py").chmod(0o755)
     if package:
         resources = site_of(folder) / "memory_cli" / "core" / "resources.py"
@@ -400,7 +415,7 @@ def site_of(folder: Path) -> Path:
 def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "slow-bin"
     folder.mkdir(parents=True)
-    command = fake_python(folder, mem_binary, "exec sleep 30")
+    command = fake_python(folder, mem_binary, "exec sleep 30", launcher_runs_body=True)
     began = time.monotonic()
     out = side(
         command, shared, tmp_path / "run", [], stdin=payload(shared), warm=False, data_files=STATUS
@@ -413,7 +428,7 @@ def test_a_child_that_outlasts_the_limit_gives_the_rules(mem_binary, shared, tmp
 def test_a_child_that_fails_gives_the_rules(mem_binary, shared, tmp_path):
     folder = tmp_path / "prefix" / "failing-bin"
     folder.mkdir(parents=True)
-    command = fake_python(folder, mem_binary, "echo partial; exit 3")
+    command = fake_python(folder, mem_binary, "echo partial; exit 3", launcher_runs_body=True)
     out = side(command, shared, tmp_path / "run", [], stdin=payload(shared), warm=False)
     assert out[:3] == (0, fallback("claude").encode() + b"\n", "")
 
@@ -437,7 +452,7 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
         folder,
         mem_binary,
         f'{{ echo "args: $*"; echo "runner: $MEM_RUNNER_OPTION"; echo "store: $MEM_STORE"; '
-        f'echo "pythonpath: $PYTHONPATH"; echo "sid: $(ps -o sid= -p $$ | tr -d " ") pid: $$"; cat; echo; echo end; }} > "{seen}"',
+        f'echo "pythonpath: $PYTHONPATH"; echo "sid: $(ps -o pgid= -p $$ | tr -d " ") pid: $$"; cat; echo; echo end; }} > "{seen}"',
     )
     stdin = b"\xef\xbb\xbf" + payload(shared, source="sweep")
     out = side(
@@ -463,7 +478,8 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
     assert f"store: {shared.store}\n" in text
     ids = re.search(r"sid: (\d+) pid: (\d+)", text)
     assert ids is not None
-    sid, pid = ids.groups()  # a session of its own
+    # a group of its own: `ps` on macOS has no session id, and `setsid` makes the group
+    sid, pid = ids.groups()
     assert sid == pid
     assert (
         json.loads(text.split("pid: " + pid + "\n", 1)[1].rsplit("\nend\n", 1)[0].strip())["source"]
@@ -504,7 +520,7 @@ def test_a_sweep_where_python_would_look_elsewhere_for_the_package_is_handed_ove
     nothing was read or written before."""
     folder = tmp_path / "prefix" / "bare-bin"
     folder.mkdir(parents=True)
-    command = fake_python(folder, mem_binary, "exit 7", package=False)
+    command = fake_python(folder, mem_binary, "exit 7", package=False, launcher_runs_body=True)
     before = files_of(shared.home / "state" / "agent-memory")
     out = side(
         command,

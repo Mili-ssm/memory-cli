@@ -38,7 +38,7 @@ pub(super) fn is_current(env: &Env) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::is_current;
     use mem_core::config::Env;
