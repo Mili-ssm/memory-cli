@@ -1,0 +1,276 @@
+//! Moving a project's `.memory/` into its folder in the store (`memories/project_move.py::into_store`): per file,
+//! copy under a temporary name, compare bytes, rename into place, then delete the source. A source is never removed
+//! before its bytes are verified at the target.
+
+use crate::memories::project_link::PROJECT_FILE;
+use crate::platform::files::replace;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const TEMP_SUFFIX: &str = ".mem-move.tmp";
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_NAME_BYTES: usize = 200;
+const DIFFERS: &str = "differs from the store's, which was kept";
+
+/// A file of a folder by its names from the folder down.
+pub(super) type Rel = Vec<String>;
+
+/// What a move did, as folder-relative paths with `/`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Report {
+    pub moved: usize,
+    pub skipped: usize,
+    pub renamed: Vec<(String, String)>,
+    pub left: Vec<(String, &'static str)>,
+    pub ignored: Vec<String>,
+}
+
+/// A move that stopped at one file: its name and the system's reason.
+#[derive(Debug)]
+pub(super) struct Interrupted {
+    pub rel: String,
+    pub error: io::Error,
+}
+
+/// `_files`: the regular files under `root`, sorted, and whether a temporary file of a killed move is among
+/// them. `None` for a symlink or a special file anywhere, or a name that is not text (Python refuses or reads it
+/// differently).
+pub(super) fn files(root: &Path) -> Option<(Vec<Rel>, bool)> {
+    let mut found: Vec<Rel> = Vec::new();
+    let mut temporaries = false;
+    let mut stack: Vec<(PathBuf, Rel)> = vec![(root.to_owned(), Vec::new())];
+    while let Some((folder, rel)) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).ok()? {
+            let entry = entry.ok()?;
+            let kind = entry.file_type().ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            let mut inner = rel.clone();
+            inner.push(name.clone());
+            if kind.is_dir() {
+                stack.push((entry.path(), inner));
+            } else if kind.is_file() {
+                if name.ends_with(TEMP_SUFFIX) {
+                    temporaries = true;
+                } else {
+                    found.push(inner);
+                }
+            } else {
+                return None;
+            }
+        }
+    }
+    found.sort();
+    Some((found, temporaries))
+}
+
+/// `PurePath.suffix`.
+fn suffix(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(at) if at > 0 && at + 1 < name.len() => &name[at..],
+        _ => "",
+    }
+}
+
+fn is_memory(rel: &[String]) -> bool {
+    matches!(rel, [name] if suffix(name) == ".md" && !name.starts_with('.'))
+}
+
+/// `_allowed`: the files a project folder holds.
+fn allowed(rel: &[String]) -> bool {
+    match rel {
+        [name] => {
+            suffix(name) == ".md"
+                || [PROJECT_FILE, "workspace.toml", ".curation-log"].contains(&name.as_str())
+        }
+        [first, .., last] => first == "syntheses" && suffix(last) == ".md",
+        [] => false,
+    }
+}
+
+fn copy_verified(source: &Path, target: &Path) -> io::Result<()> {
+    let parent = target.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let temp = parent.join(format!(".{name}.{}{TEMP_SUFFIX}", std::process::id()));
+    let done = std::fs::copy(source, &temp)
+        .and_then(|_| {
+            if std::fs::read(&temp)? == std::fs::read(source)? {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "{}: the copy differs from {}",
+                    target.display(),
+                    source.display()
+                )))
+            }
+        })
+        .and_then(|()| replace(&temp, target));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    done
+}
+
+/// `_next_names`: `stem-2.suffix`, `stem-3.suffix` ...
+fn next_names(name: &str) -> impl Iterator<Item = String> + '_ {
+    let end = name.len() - suffix(name).len();
+    (2..).map(move |n| format!("{}-{n}{}", &name[..end], &name[end..]))
+}
+
+/// `_clash`: settle a file whose name exists at the target; true when the source may go.
+fn clash(
+    source: &Path,
+    target_root: &Path,
+    rel: &[String],
+    report: &mut Report,
+) -> io::Result<bool> {
+    let key = rel.join("/");
+    let data = std::fs::read(source)?;
+    if std::fs::read(
+        rel.iter()
+            .fold(target_root.to_owned(), |p, part| p.join(part)),
+    )? == data
+    {
+        report.skipped += 1;
+        return Ok(true);
+    }
+    if !is_memory(rel) {
+        report.left.push((key, DIFFERS));
+        return Ok(false);
+    }
+    for name in next_names(&rel[0]) {
+        let candidate = target_root.join(&name);
+        if !candidate.exists() {
+            copy_verified(source, &candidate)?;
+            report.renamed.push((key, name));
+            return Ok(true);
+        }
+        if std::fs::read(&candidate)? == data {
+            report.skipped += 1;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `_place`: put one file at the target; true when the source may go.
+fn place(
+    source_root: &Path,
+    target_root: &Path,
+    rel: &[String],
+    report: &mut Report,
+) -> io::Result<bool> {
+    let key = rel.join("/");
+    let source = rel
+        .iter()
+        .fold(source_root.to_owned(), |p, part| p.join(part));
+    let target = rel
+        .iter()
+        .fold(target_root.to_owned(), |p, part| p.join(part));
+    if !allowed(rel) {
+        report.ignored.push(key);
+        return Ok(false);
+    }
+    if std::fs::metadata(&source)?.len() > MAX_FILE_BYTES {
+        report.left.push((key, "is larger than 1024 KiB"));
+        return Ok(false);
+    }
+    if target.exists() {
+        return clash(source.as_path(), target_root, rel, report);
+    }
+    copy_verified(&source, &target)?;
+    report.moved += 1;
+    Ok(true)
+}
+
+/// `_remove_empty`: the empty folders under `root`, deepest first, then `root` when nothing is left in it.
+fn remove_empty(root: &Path) {
+    let mut folders = Vec::new();
+    let mut stack = vec![root.to_owned()];
+    while let Some(folder) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                stack.push(entry.path());
+                folders.push(entry.path());
+            }
+        }
+    }
+    folders.sort();
+    for folder in folders.iter().rev() {
+        let _ = std::fs::remove_dir(folder);
+    }
+    let _ = std::fs::remove_dir(root);
+}
+
+/// `into_store`: move the files of `local` (given, sorted) into `folder`, which exists. A source folder goes when
+/// nothing is left in it.
+///
+/// # Errors
+/// [`Interrupted`] at the first file that failed; the move can be run again.
+pub(super) fn into_store(
+    local: &Path,
+    folder: &Path,
+    found: &[Rel],
+) -> Result<Report, Interrupted> {
+    let mut report = Report::default();
+    for rel in found {
+        let moved = place(local, folder, rel, &mut report).map_err(|error| Interrupted {
+            rel: rel.join("/"),
+            error,
+        })?;
+        if moved {
+            let source = rel.iter().fold(local.to_owned(), |p, part| p.join(part));
+            std::fs::remove_file(source).map_err(|error| Interrupted {
+                rel: rel.join("/"),
+                error,
+            })?;
+        }
+    }
+    remove_empty(local);
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{allowed, is_memory, next_names, suffix};
+
+    fn rel(path: &str) -> Vec<String> {
+        path.split('/').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_project_folder_holds_memories_settings_and_syntheses() {
+        for ok in [
+            "a.md",
+            ".h.md",
+            "workspace.toml",
+            ".curation-log",
+            "syntheses/s.md",
+            "syntheses/x/y.md",
+        ] {
+            assert!(allowed(&rel(ok)), "{ok}");
+        }
+        for no in [
+            ".gitignore",
+            "a.txt",
+            ".md",
+            "other/a.md",
+            "syntheses/s.txt",
+            "notes/a/b",
+        ] {
+            assert!(!allowed(&rel(no)), "{no}");
+        }
+        assert!(is_memory(&rel("a.md")) && !is_memory(&rel(".h.md")) && !is_memory(&rel("s/a.md")));
+    }
+
+    #[test]
+    fn the_next_names_number_before_the_suffix() {
+        assert_eq!(
+            next_names("a.md").take(2).collect::<Vec<_>>(),
+            ["a-2.md", "a-3.md"]
+        );
+        assert_eq!(suffix("a.tar.md"), ".md");
+        assert_eq!(suffix(".md"), "");
+        assert_eq!(suffix("a."), "");
+    }
+}

@@ -73,7 +73,7 @@ fn is_segment(part: &str) -> bool {
 
 /// `normalize_remote`: `host/path` in lower case without scheme, user, port, `.git` or trailing slash; `None` when
 /// the text is not a plain dotted host with plain path segments.
-pub(super) fn normalize_remote(url: &str) -> Option<String> {
+pub(crate) fn normalize_remote(url: &str) -> Option<String> {
     let url = strip(url);
     let (host, path) = if url.contains("://") {
         url_host_path(url)?
@@ -91,7 +91,7 @@ pub(super) fn normalize_remote(url: &str) -> Option<String> {
 /// `git_remotes`: the normalized remotes of the repository at `project`, `origin` first, then the others by name.
 /// `Ok(None)` when git fails or times out. A URL whose reading depends on Python's version (a control character, a
 /// bracket) is [`Refusal::Python`].
-pub(super) fn git_remotes(project: &Path) -> Result<Option<Vec<String>>, Refusal> {
+pub(crate) fn git_remotes(project: &Path) -> Result<Option<Vec<String>>, Refusal> {
     let lines = if project.is_dir() {
         let Some(lines) = url_lines(project) else {
             return Ok(None);

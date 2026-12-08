@@ -1,0 +1,400 @@
+"""Differential test of the native `mem projects link` against the Python launcher (Task 12k of the Rust port plan).
+
+One machine (a git project with an `origin`, a store, a data folder) is built once; each case resets a copy, runs the
+command through `mem-py`, resets again and runs the Rust binary. Compared: exit code, stdout, stderr and every file and
+folder of the machine (the `mem-project.yaml` files as the canonical form of what they load to, because the YAML
+emitter is not byte-for-byte PyYAML's; `projects.json` as bytes). The native cases run a binary with no `mem-py` beside
+it, so a deferral fails them; the deferral cases show the binary changes nothing and hands the call over. Not native:
+a git store, a `.memory/` the repository may track, a `mem-project.yaml` in the project or with settings in the store,
+a name that is not printable ASCII, a remote that is no URL, a held run lock, `--root`, `=` forms, abbreviations,
+`--help`, and every refusal of Python's.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+from parity import yaml_canon
+from parity.write_cli_world import (
+    LAUNCHER,
+    Call,
+    Machine,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = [pytest.mark.slow, pytest.mark.skipif(shutil.which("git") is None, reason="needs git")]
+
+LINK = ["projects", "link"]
+ORIGIN = "https://github.com/acme/app.git"
+MEMORY = "---\nkind: lesson\nclaim: {}\ncreated: '2026-12-01'\nobserved: 1\nstatus: active\n---\n"
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    subprocess.run(
+        ["git", "-C", str(machine.project), "remote", "add", "origin", ORIGIN],
+        check=True,
+        capture_output=True,
+    )
+    machine.store.mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8", newline="\n")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("projects-link-cli"))
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+def project_of(work: Path) -> Path:
+    return work / "home" / "proj"
+
+
+def put(path: Path, content: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content, encoding="utf-8", newline="\n")
+
+
+def local(**files: str) -> Callable[[Path], None]:
+    """Setup: files of the project's `.memory/` (`__` in a name stands for a folder separator)."""
+
+    def setup(work: Path) -> None:
+        for name, text in files.items():
+            put(project_of(work) / ".memory" / name.replace("__", "/"), text)
+
+    return setup
+
+
+def in_store(rel: str, text: str | bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        put(store_of(work) / rel, text)
+
+    return setup
+
+
+def together(*setups: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for each in setups:
+            each(work)
+
+    return setup
+
+
+def link_file(remotes: list[str], extra: str = "", name: str | None = None) -> str:
+    named = f"  name: {name}\n" if name else ""
+    items = "".join(f"  - {r}\n" for r in remotes)
+    return f"{extra}link:\n  remotes:\n{items}  aliases: []\n{named}"
+
+
+def seen(work: Path) -> dict[str, object]:
+    """The machine as the comparison sees it: settings files as what they load to."""
+    files = snapshot(work)
+    for rel, content in files.items():
+        if rel.endswith("mem-project.yaml") and isinstance(content, bytes):
+            files[rel] = yaml_canon.load(content.decode("utf-8"), "safe")
+    return files
+
+
+def outcome(command, machine, tmp_path, calls, setup):
+    work = reset(machine, tmp_path / "m")
+    if setup is not None:
+        setup(work)
+    results = execute(command, machine, work, calls)
+    return results, seen(work)
+
+
+def run(lone, machine, tmp_path, args, setup=None, **options):
+    calls = (
+        [Call(args, **options)] if args and isinstance(args[0], str) else [Call(a) for a in args]
+    )
+    python = outcome([str(LAUNCHER)], machine, tmp_path / "m", calls, setup)
+    native = outcome(lone, machine, tmp_path / "m", calls, setup)
+    assert native == python
+    return python[0]
+
+
+# --- what the link writes ------------------------------------------------------------------------------------------
+
+
+def test_a_project_without_memories_is_linked_by_its_remote(lone, machine, tmp_path):
+    [(code, out, err)] = run(lone, machine, tmp_path, LINK)
+    assert code == 0, err
+    assert out.replace("\\", "/").startswith(  # Windows prints its own separator
+        "linked acme-app\tWORK/home/store/projects/acme-app\nmoved 0, identical 0"
+    )
+
+
+def test_the_files_of_the_project_move_into_the_store(lone, machine, tmp_path):
+    setup = local(**{
+        "a.md": MEMORY.format("A"),
+        "b.md": MEMORY.format("B"),
+        "syntheses__s.md": "synthesis\n",
+        "workspace.toml": "parents = false\n",
+        ".curation-log": "{}\n",
+    })
+    [(code, out, _)] = run(lone, machine, tmp_path, LINK, setup)
+    assert code == 0 and "moved 5, identical 0, renamed 0, left behind 0" in out
+
+
+def test_files_the_store_holds_are_skipped_renamed_or_left(lone, machine, tmp_path):
+    setup = together(
+        local(**{
+            "same.md": "same\n",
+            "clash.md": "mine\n",
+            "workspace.toml": "mine = 1\n",
+            "notes.txt": "not a store file\n",
+            ".gitignore": "x\n",
+            "syntheses__deep__t.md": "deep\n",
+        }),
+        in_store("projects/acme-app/same.md", "same\n"),
+        in_store("projects/acme-app/clash.md", "theirs\n"),
+        in_store("projects/acme-app/clash-2.md", "theirs 2\n"),
+        in_store("projects/acme-app/workspace.toml", "theirs = 1\n"),
+        in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"])),
+        flagged("acme-app"),
+    )
+    [(code, out, err)] = run(lone, machine, tmp_path, LINK, setup)
+    assert code == 0, err
+    assert out.startswith("updated acme-app") and "renamed\tclash.md\tclash-3.md" in out
+    assert "left behind: workspace.toml differs" in err and "notes.txt is not a file" in err
+
+
+def test_a_large_file_is_left_behind(lone, machine, tmp_path):
+    setup = local(**{"big.md": "x" * (1024 * 1024 + 1), "small.md": "y\n"})
+    [(code, out, err)] = run(lone, machine, tmp_path, LINK, setup)
+    assert code == 0 and "left behind 1" in out and "is larger than 1024 KiB" in err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--name", "Big_App 2"],
+        ["--name", "plain"],
+        ["--alias", "Foo", "--alias", "foo", "--alias", "Bar"],
+        ["--add-remote", "git@github.com:acme/extra.git"],
+        [
+            "--add-remote",
+            "https://user:tok@gitlab.com/o/r.git",
+            "--add-remote",
+            "https://github.com/acme/app",
+        ],
+        ["--name", "n", "--alias", "a b", "--add-remote", "https://example.org/x/y"],
+        ["--alias", "yes", "--alias", "123", "--alias", "a: b", "--name", "null"],
+    ],
+    ids=["name-dashed", "name", "aliases", "remote", "remotes", "all", "quoted-text"],
+)
+def test_every_option_is_written_as_python_does(extra, lone, machine, tmp_path):
+    [(code, _, err)] = run(lone, machine, tmp_path, [*LINK, *extra], local(**{"a.md": "a\n"}))
+    assert code == 0, err
+
+
+def test_a_link_with_the_next_free_slug_when_another_project_holds_the_first(
+    lone, machine, tmp_path
+):
+    taken = in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/other/thing"]))
+    [(code, out, _)] = run(lone, machine, tmp_path, LINK, taken)
+    assert code == 0 and out.startswith("linked acme-app-2\t")
+
+
+def test_a_second_run_updates_the_link(lone, machine, tmp_path):
+    calls = [
+        LINK,
+        [*LINK, "--alias", "x"],
+        [*LINK, "--name", "renamed", "--add-remote", "https://a.io/b/c"],
+    ]
+    results = run(lone, machine, tmp_path, calls, local(**{"a.md": "a\n"}))
+    assert [out.split()[0] for _, out, _ in results] == ["linked", "updated", "updated"]
+
+
+def test_a_link_marked_unlinked_is_taken_up_again(lone, machine, tmp_path):
+    old = link_file(["github.com/acme/app"]) + "  unlinked: 2026-11-01\n"
+    [(code, out, _)] = run(
+        lone, machine, tmp_path, LINK, in_store("projects/old-name/mem-project.yaml", old)
+    )
+    assert code == 0 and out.startswith("linked old-name\t")
+
+
+def test_a_project_without_a_remote_is_named_after_its_folder(lone, machine, tmp_path):
+    def no_remote(work: Path) -> None:
+        subprocess.run(
+            ["git", "-C", str(project_of(work)), "remote", "remove", "origin"],
+            check=True,
+            capture_output=True,
+        )
+
+    [(code, out, _)] = run(lone, machine, tmp_path, LINK, no_remote)
+    assert code == 0 and out.startswith("linked proj\t")
+
+
+def flagged(slug: str) -> Callable[[Path], None]:
+    """Setup: this machine's registry says the project is linked to `slug`."""
+
+    def setup(work: Path) -> None:
+        entry = f'{{\n  "mine": {{\n    "path": {json.dumps(str(project_of(work)))},\n    "seen": "2026-11-01",\n    "link": "{slug}"\n  }}\n}}\n'
+        put(work / "home" / "data" / "projects.json", entry)
+
+    return setup
+
+
+REGISTRIES = {
+    "other-project": '{\n  "elsewhere": {\n    "path": "/nowhere",\n    "seen": "2026-11-01"\n  }\n}\n',
+    "registered": '{\n  "mine": {\n    "path": "WORK/home/proj",\n    "seen": "2026-11-01"\n  }\n}\n',
+    "empty": "{}\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(REGISTRIES))
+def test_the_registry_is_written_as_python_does(case, lone, machine, tmp_path):
+    def registry(work: Path) -> None:
+        put(
+            work / "home" / "data" / "projects.json",
+            REGISTRIES[case].replace("WORK", json.dumps(str(work))[1:-1]),
+        )
+
+    run(lone, machine, tmp_path, LINK, registry)
+
+
+# --- what Python answers -------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, setup=None, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    calls = [Call(args, **options)]
+    python = outcome([str(LAUNCHER)], machine, tmp_path / "m", calls, setup)
+    relayed = outcome(beside, machine, tmp_path / "m", calls, setup)
+    assert relayed == python
+    work = reset(machine, tmp_path / "m")
+    if setup is not None:
+        setup(work)
+    before = seen(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert seen(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+def git_store(work: Path) -> None:
+    subprocess.run(
+        ["git", "-C", str(store_of(work)), "init", "-q"], check=True, capture_output=True
+    )
+
+
+def symlinked_file(work: Path) -> None:
+    put(project_of(work) / ".memory" / "real.md", "x\n")
+    (project_of(work) / ".memory" / "link.md").symlink_to("real.md")
+
+
+def tracked_memory(work: Path) -> None:
+    put(project_of(work) / ".memory" / "t.md", "x\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(project_of(work))]
+    subprocess.run([*git, "add", "-f", ".memory/t.md"], check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-q", "-m", "t"], check=True, capture_output=True)
+
+
+def symlinked_memory_folder(work: Path) -> None:
+    put(work / "home" / "elsewhere" / "x.md", "x\n")
+    (project_of(work) / ".memory").symlink_to(work / "home" / "elsewhere", target_is_directory=True)
+
+
+def symlinked_store_folder(work: Path) -> None:
+    put(project_of(work) / ".memory" / "a.md", "x\n")
+    put(work / "home" / "elsewhere" / "x.md", "x\n")
+    (store_of(work) / "projects").mkdir(exist_ok=True)
+    (store_of(work) / "projects" / "acme-app").symlink_to(
+        work / "home" / "elsewhere", target_is_directory=True
+    )
+
+
+def deleted_tracked_memory(work: Path) -> None:
+    tracked_memory(work)
+    (project_of(work) / ".memory" / "t.md").unlink()
+
+
+def broken_link(work: Path) -> None:
+    put(store_of(work) / "projects" / "bad" / "mem-project.yaml", "link: [1\n")
+
+
+def no_marker(work: Path) -> None:
+    (store_of(work) / "mem-store.yaml").unlink()
+
+
+DEFERRED = {
+    "registry-link-to-a-missing-folder": (LINK, flagged("old"), {}),
+    "live-link-found-by-remote": (
+        LINK,
+        in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"])),
+        {},
+    ),
+    "help": ([*LINK, "--help"], None, {}),
+    "equals-form": ([*LINK, "--name=x"], None, {}),
+    "abbreviation": ([*LINK, "--nam", "x"], None, {}),
+    "repeated-name": ([*LINK, "--name", "a", "--name", "b"], None, {}),
+    "dash-value": ([*LINK, "--name", "-a"], None, {}),
+    "extra-word": ([*LINK, "extra"], None, {}),
+    "root-option": (["--root", "STORE", *LINK], None, {}),
+    "unicode-name": ([*LINK, "--name", "café"], None, {}),
+    "empty-alias": ([*LINK, "--alias", ""], None, {}),
+    "not-a-remote": ([*LINK, "--add-remote", "/local/path"], None, {}),
+    "git-store": (LINK, git_store, {}),
+    "symlink-in-memory": (LINK, symlinked_file, {}),
+    "tracked-memory": (LINK, tracked_memory, {}),
+    "empty-memory-with-deleted-tracked-file": (LINK, deleted_tracked_memory, {}),
+    "memory-folder-is-a-symlink": (LINK, symlinked_memory_folder, {}),
+    "store-folder-is-a-symlink": (LINK, symlinked_store_folder, {}),
+    "project-settings": (
+        LINK,
+        local(**{"mem-project.yaml": "lifetimes: {forget_after: 12}\n"}),
+        {},
+    ),
+    "store-settings": (
+        LINK,
+        in_store(
+            "projects/acme-app/mem-project.yaml",
+            link_file(["github.com/acme/app"], "lifetimes: {forget_after: 12}\n"),
+        ),
+        {},
+    ),
+    "unreadable-store-project": (LINK, broken_link, {}),
+    "read-only-store": (LINK, no_marker, {}),
+    "outside-a-project": (LINK, None, {"where": "elsewhere"}),
+    "sandbox": (LINK, None, {"env": {"MEM_SANDBOX": "1"}}),
+    "no-store": (LINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
+    "temporary-file-of-a-killed-move": (LINK, None, {}),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, setup, options = DEFERRED[case]
+    if case == "root-option":
+        args = ["--root", "STORE", *LINK]
+    if case == "temporary-file-of-a-killed-move":
+        setup = together(
+            in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"])),
+            in_store("projects/acme-app/x.md.mem-move.tmp", "x"),
+            flagged("acme-app"),
+        )
+    defers((lone, beside, machine, tmp_path), args, setup, **options)
