@@ -62,6 +62,8 @@ fn a_missing_claim_prints_as_empty_and_a_value_of_another_type_is_pythons() {
 fn an_acked_that_is_no_integer_is_pythons() {
     let state = object(&json!({"judged": [], "acked": "1"}));
     assert!(listing(&state, &[], false).is_err());
+    // listing everything never compares with it
+    assert!(listing(&state, &[], true).is_ok());
 }
 
 #[test]

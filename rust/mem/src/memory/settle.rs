@@ -24,11 +24,14 @@ fn parse(rest: &[OsString]) -> Option<Read> {
     }
 }
 
-/// `time.time()`: `cmd_settle` reads the wall clock itself, so the `MEM_TEST_NOW` pin does not reach it.
+/// `time.time()` (negative before 1970): `cmd_settle` reads the wall clock itself, so the `MEM_TEST_NOW` pin does not reach it.
 fn wall_clock() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
+        .map_or_else(
+            |before| -before.duration().as_secs_f64(),
+            |d| d.as_secs_f64(),
+        )
 }
 
 /// Runs `mem settle log` or `due` and returns its exit code; `None` when the call is not one this binary answers.

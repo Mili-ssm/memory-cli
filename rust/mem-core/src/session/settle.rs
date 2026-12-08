@@ -165,9 +165,10 @@ fn listing(
     log: &[Map<String, Value>],
     everything: bool,
 ) -> Result<Vec<String>, Unsupported> {
+    // Python compares with `acked` only when not listing everything
     let acked = match state.get("acked") {
-        None => 0,
-        Some(value) => integer(Some(value))?.ok_or_else(odd)?,
+        Some(value) if !everything => integer(Some(value))?.ok_or_else(odd)?,
+        _ => 0,
     };
     let mut undone: HashMap<i64, Value> = HashMap::new();
     for entry in log {

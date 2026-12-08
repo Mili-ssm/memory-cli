@@ -9,12 +9,15 @@ binary leaves the machine as it was (no state file, no `.gitignore`, no lock) an
 
 from __future__ import annotations
 
+import datetime
 import json
 import time
+import zoneinfo
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
@@ -110,7 +113,19 @@ def seeded(state_text: str | None, log_text: str | bytes | None = None) -> Calla
 
 
 def run_one(lone, machine, tmp_path, args, setup, **options):
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    """Both implementations on a copy each; neither may change a file or a folder (the state already exists)."""
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        if setup is not None:
+            setup(work)
+        before = snapshot(work)
+        results = execute(command, machine, work, [Call(args, **options)])
+        assert snapshot(work) == before, f"{command[0]} wrote"
+        outcomes.append(results)
+    python, rust = outcomes
+    assert rust == python
+    [(code, out, err)] = rust
     return code, out, err
 
 
@@ -183,6 +198,14 @@ def test_log_follows_the_acknowledged_number(name, flag, lone, machine, tmp_path
     assert (code, err) == (0, "")
 
 
+@pytest.mark.parametrize("acked", ["1", None, 1.5, 18446744073709551615], ids=repr)
+def test_listing_everything_never_reads_the_acknowledged_number(acked, lone, machine, tmp_path):
+    setup = seeded(state(acked=acked), LOGS["plain"])
+    code, out, err = run_one(lone, machine, tmp_path, ["settle", "log", "--all"], setup)
+    assert (code, err) == (0, "")
+    assert out.count("\n") == 3
+
+
 def test_the_default_listing_hides_what_is_acknowledged_or_undone(lone, machine, tmp_path):
     setup = seeded(state(acked=1), LOGS["undone"])
     _, out, _ = run_one(lone, machine, tmp_path, ["settle", "log"], setup)
@@ -248,6 +271,60 @@ def test_due_counts_the_new_memories_as_python_does(name, minutes, lone, machine
     )
     assert not err
     assert (code, bool(out)) in {(0, True), (1, False)}
+
+
+@pytest.mark.parametrize(
+    ("today", "count"),
+    [
+        ("2026-11-29", "3\n"),
+        ("2026-11-30", "3\n"),  # `valid_until` equal to the day is still live
+        ("2026-12-01", "2\n"),
+        ("2026-12-06", "2\n"),
+    ],
+)
+def test_a_record_expiring_on_the_pinned_day_is_still_counted(
+    today, count, lone, machine, tmp_path
+):
+    env = {"MEM_TODAY": today}
+    args = ["settle", "due", "--minutes", "0"]
+    code, out, _ = run_one(lone, machine, tmp_path, args, seeded(state()), env=env)
+    assert (code, out) == (0, count)
+
+
+def test_a_pinned_now_does_not_reach_the_settle_clock(lone, machine, tmp_path):
+    # `cmd_settle` reads `time.time()`: the apply 10 s before the real clock is recent whatever `MEM_TEST_NOW` says
+    args = ["settle", "due", "--minutes", "5"]
+    env = {"MEM_TEST_NOW": str(CLOCK - 7200 + 5)}
+    old = seeded(state(last_apply=CLOCK - 7200))
+    assert run_one(lone, machine, tmp_path, args, old, env=env)[:2] == (0, "2\n")
+    recent = seeded(state(last_apply=CLOCK - 10))
+    assert run_one(lone, machine, tmp_path, args, recent, env=env)[:2] == (1, "")
+
+
+@pytest.mark.skipif(
+    not hasattr(time, "tzset"), reason="the zone of a process is set by TZ only on POSIX"
+)
+@pytest.mark.parametrize("zone", ["UTC", "Pacific/Kiritimati", "Pacific/Pago_Pago"])
+@pytest.mark.parametrize("offset", [0, 1], ids=["expires-today", "expired-yesterday"])
+def test_the_local_day_without_a_pin_follows_the_zone(zone, offset, lone, machine, tmp_path):
+    try:
+        local = datetime.datetime.now(zoneinfo.ZoneInfo(zone)).date()
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip("no time zone database")
+    limit = (local - datetime.timedelta(days=offset)).isoformat()
+
+    def setup(work: Path) -> None:
+        seeded(state(judged=list(RECORDS)))(work)
+        folder = work / "home" / "store" / "memories"
+        (folder / "new-today.md").write_bytes(record("Today", valid_until=limit).encode("utf-8"))
+
+    env = {
+        "TZ": zone,
+        "MEM_TEST_CLOCK": "",
+    }  # an empty pin value is no pin: the real day of the zone
+    args = ["settle", "due", "--minutes", "0"]
+    code, out, _ = run_one(lone, machine, tmp_path, args, setup, env=env)
+    assert (code, out) == ((0, "1\n") if offset == 0 else (1, ""))
 
 
 def test_the_count_leaves_out_what_a_settle_run_does_not_judge(lone, machine, tmp_path):
