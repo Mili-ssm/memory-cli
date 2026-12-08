@@ -34,24 +34,72 @@ fn shebang(launcher: &Path, path: Option<&str>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The folder that holds `memory_cli` for the interpreter `python`, which `PACKAGE_DIR.parent` is in Python: the one
-/// `<prefix>/lib/python*/site-packages` of its installation that has the package. `None` when there is none or
-/// several (an editable install, a system Python): the binary cannot know where Python would look.
+/// The folder that holds the package `memory_cli` as `PACKAGE_DIR.parent` is in Python, when `root` (a `sys.path`
+/// entry) has it: `None` when it does not.
+fn parent_in(root: &Path) -> Option<PathBuf> {
+    let real = root
+        .join("memory_cli/core/resources.py")
+        .canonicalize()
+        .ok()?;
+    root.join("memory_cli/__init__.py")
+        .is_file()
+        .then_some(())?;
+    real.ancestors().nth(3).map(Path::to_path_buf)
+}
+
+/// The `sys.path` entries the `.pth` files of `site` add, as `site.addpackage` reads them (a blank line, a `#` line
+/// and a missing folder add nothing; a relative path is taken from `site`). `None` when a line is code to run
+/// (only the `import _virtualenv` of virtualenv is known to leave `memory_cli` alone) or a file is unreadable.
+fn pth_entries(site: &Path) -> Option<Vec<PathBuf>> {
+    let mut entries = Vec::new();
+    for file in std::fs::read_dir(site).ok()?.filter_map(Result::ok) {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if !name.ends_with(".pth") || name.starts_with('.') {
+            continue;
+        }
+        let text = std::fs::read_to_string(file.path()).ok()?;
+        for line in text.lines().map(str::trim_end) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with("import ") || line.starts_with("import\t") {
+                if line == "import _virtualenv" {
+                    continue;
+                }
+                return None;
+            }
+            let entry = site.join(line);
+            if entry.is_dir() {
+                entries.push(entry);
+            }
+        }
+    }
+    Some(entries)
+}
+
+/// The folder that holds `memory_cli` for the interpreter `python`, which `PACKAGE_DIR.parent` is in Python: found
+/// in the `site-packages` of its installation (a wheel) or in a folder a plain `.pth` there adds (an editable
+/// install, as hatchling writes it). `None` when there is none or several (a system Python, a finder module, code
+/// in a `.pth`): the binary cannot know where Python would look.
 fn package_parent(python: &Path) -> Option<PathBuf> {
     let lib = python.parent()?.parent()?.join("lib");
-    let mut found = std::fs::read_dir(lib)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("python"))
-        .filter_map(|entry| {
-            let resources = entry
-                .path()
-                .join("site-packages/memory_cli/core/resources.py");
-            let real = resources.canonicalize().ok()?;
-            real.ancestors().nth(3).map(Path::to_path_buf)
-        });
-    let (first, second) = (found.next()?, found.next());
-    second.is_none().then_some(first)
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(lib).ok()?.filter_map(Result::ok) {
+        if !entry.file_name().to_string_lossy().starts_with("python") {
+            continue;
+        }
+        let site = entry.path().join("site-packages");
+        if !site.is_dir() {
+            continue;
+        }
+        let roots = std::iter::once(site.clone()).chain(pth_entries(&site)?);
+        found.extend(roots.filter_map(|root| parent_in(&root)));
+    }
+    found.sort();
+    found.dedup();
+    let first = found.pop()?;
+    found.is_empty().then_some(first)
 }
 
 /// The Python that runs the engine of this installation and the folder that holds its `memory_cli`.
@@ -125,20 +173,73 @@ mod tests {
         assert_eq!(at(format!("#!{path} python\n")), None);
     }
 
+    fn package_at(root: &std::path::Path) {
+        let core = root.join("memory_cli/core");
+        std::fs::create_dir_all(&core).expect("tree");
+        std::fs::write(core.join("resources.py"), "").expect("resources");
+        std::fs::write(root.join("memory_cli/__init__.py"), "").expect("init");
+    }
+
     #[test]
     fn the_package_folder_is_the_one_site_packages_that_has_it() {
         let dir = tempfile::tempdir().expect("temp dir");
         let python = dir.path().join("bin/python");
         let site = |version: &str| dir.path().join(format!("lib/{version}/site-packages"));
         assert_eq!(package_parent(&python), None);
-        let resources = site("python3.12").join("memory_cli/core/resources.py");
-        std::fs::create_dir_all(resources.parent().expect("core")).expect("tree");
-        std::fs::write(&resources, "").expect("resources");
+        package_at(&site("python3.12"));
         let found = package_parent(&python).expect("one folder");
         assert_eq!(found, site("python3.12").canonicalize().expect("real"));
-        let other = site("python3.13").join("memory_cli/core/resources.py");
-        std::fs::create_dir_all(other.parent().expect("core")).expect("tree");
-        std::fs::write(&other, "").expect("resources");
+        package_at(&site("python3.13"));
+        assert_eq!(package_parent(&python), None);
+    }
+
+    /// A venv whose site-packages holds the given `.pth` files, and the source tree `src` they may name.
+    fn editable(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let site = dir.path().join("venv/lib/python3.12/site-packages");
+        std::fs::create_dir_all(&site).expect("site");
+        package_at(&dir.path().join("src"));
+        for (name, text) in files {
+            let text = text.replace("SRC", dir.path().join("src").to_str().expect("utf-8"));
+            std::fs::write(site.join(name), text).expect("pth");
+        }
+        let python = dir.path().join("venv/bin/python");
+        (dir, python)
+    }
+
+    #[test]
+    fn an_editable_install_is_one_plain_pth_with_the_source_folder() {
+        let src_of = |dir: &tempfile::TempDir| dir.path().join("src").canonicalize().expect("real");
+        let (dir, python) = editable(&[
+            ("_virtualenv.pth", "import _virtualenv"),
+            ("_editable_impl_x.pth", "# note\n\nSRC\n/no/such/folder\n"),
+        ]);
+        assert_eq!(package_parent(&python), Some(src_of(&dir)));
+        // a hidden file is not read by Python; a relative line is taken from site-packages
+        let (dir, python) = editable(&[(".hidden.pth", "SRC"), ("a.pth", "../../../../src")]);
+        assert_eq!(package_parent(&python), Some(src_of(&dir)));
+    }
+
+    #[test]
+    fn an_editable_install_that_is_not_plain_is_unknown() {
+        for files in [
+            // code in a .pth (a finder module): where Python looks cannot be read
+            &[("_x.pth", "import _editable_impl_x")][..],
+            &[("_x.pth", "SRC\nimport sys; sys.path.insert(0, '/y')")],
+            // a folder without the package, or nothing
+            &[("_x.pth", "/no/such/folder")],
+            &[],
+        ] {
+            let (_dir, python) = editable(files);
+            assert_eq!(package_parent(&python), None, "{files:?}");
+        }
+    }
+
+    #[test]
+    fn a_wheel_and_an_editable_folder_together_are_unknown() {
+        let (dir, python) = editable(&[("_x.pth", "SRC")]);
+        assert!(package_parent(&python).is_some());
+        package_at(&dir.path().join("venv/lib/python3.12/site-packages"));
         assert_eq!(package_parent(&python), None);
     }
 }

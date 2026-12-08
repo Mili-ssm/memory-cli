@@ -45,8 +45,10 @@ class Install(NamedTuple):
     templates: Path
 
 
-def build_install(root: Path, binary: Path, *, package: bool) -> Install:
-    """`mem-py` names a `python` that exits 97, so a call the binary hands over shows as that exit code."""
+def build_install(root: Path, binary: Path, *, package: bool, editable: bool = False) -> Install:
+    """`mem-py` names a `python` that exits 97, so a call the binary hands over shows as that exit code.
+
+    `editable`: no package in `site-packages`; a plain `.pth` there names `root/src`, which holds it (hatchling's form)."""
     (root / "bin").mkdir(parents=True)
     python = root / "bin" / "python"
     python.write_text("#!/bin/sh\nexit 97\n")
@@ -59,6 +61,13 @@ def build_install(root: Path, binary: Path, *, package: bool) -> Install:
     if package:
         source = os.path.dirname(memory_cli.__file__)
         shutil.copytree(source, site / "memory_cli", ignore=shutil.ignore_patterns("__pycache__"))
+    if editable:
+        src = root / "src"
+        source = os.path.dirname(memory_cli.__file__)
+        shutil.copytree(source, src / "memory_cli", ignore=shutil.ignore_patterns("__pycache__"))
+        site.mkdir(parents=True)
+        (site / "_editable_impl_memory_cli.pth").write_text(f"{src}\n", encoding="utf-8")
+        return Install([str(root / "bin" / "mem")], src, src / "memory_cli" / "templates")
     return Install([str(root / "bin" / "mem")], site, site / "memory_cli" / "templates")
 
 
@@ -349,6 +358,19 @@ def test_templates_that_cannot_be_found_exactly_are_left_to_python_before_any_wr
     [(code, _, _)] = execute(bare.mem, machine, work, [Call(["init", "~/fresh"])])
     assert code == 97
     assert (snapshot(work), modes(work)) == before
+
+
+def test_an_editable_install_gives_its_templates_as_a_wheel_does(mem_binary, machine, tmp_path):
+    """The source folder a plain `.pth` names is where Python imports `memory_cli` from: same result, no deferral."""
+    editable = build_install(tmp_path / "editable", mem_binary, package=False, editable=True)
+    saved = machine.env
+    machine.env = saved | {"PYTHONPATH": str(editable.site)}
+    try:
+        (code, _, _), work = run_both(editable.mem, machine, tmp_path, ["init", "~/fresh"])
+    finally:
+        machine.env = saved
+    assert code == 0  # a deferral would have exited 97
+    assert (home(work) / "fresh" / "templates").is_dir()
 
 
 def test_no_templates_are_needed_where_the_folder_has_them(mem_binary, machine, tmp_path):
