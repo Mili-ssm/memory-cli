@@ -111,7 +111,7 @@ fn has_partner(word: &str, others: &Tokens) -> bool {
 /// token with a digit, a negation, and a word of `OPPOSITES` whose partner is among the other claim's differing
 /// words.
 #[must_use]
-pub(in crate::memories) fn flagged_words(a: &str, b: &str) -> Vec<String> {
+pub(crate) fn flagged_words(a: &str, b: &str) -> Vec<String> {
     let (words_a, words_b) = (claim_words(a), claim_words(b));
     let only_a: Tokens = words_a.difference(&words_b).cloned().collect();
     let only_b: Tokens = words_b.difference(&words_a).cloned().collect();

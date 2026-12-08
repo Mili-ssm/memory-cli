@@ -24,8 +24,8 @@ use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, plus_days,
-    refresh_registry, run_locked, strict_date,
+    Outcome, READ_ONLY_MEMORIES, defer, done, in_read_only_store, log_usage_line, plan_registry,
+    plus_days, refresh_registry, run_locked, strict_date,
 };
 use super::model::short_is_backed;
 use super::{
@@ -352,10 +352,7 @@ fn locate_global(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
         ));
     };
     if in_read_only_store(call.store, &[&folder]) {
-        return Err(refused(
-            "mem: the memories folder is inside the store, which is read-only: it has no mem-store.yaml.",
-            2,
-        ));
+        return Err(refused(READ_ONLY_MEMORIES, 2));
     }
     Ok(Target {
         scope: Scope::Global,

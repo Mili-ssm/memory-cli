@@ -18,7 +18,8 @@ saphyr-parser = "0.4.1"
 libyaml-safer = "0.3.0"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `float_roundtrip`: Python `float()` is correctly rounded; without it a float the port writes back could re-read one step off.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Rule fingerprints must equal the bytes of Python's hashlib.sha256 (a parity contract, not a choice of digest).
 sha2 = "0.10"
 # `project_key` (the fill attempts file names a lesson by the SHA-1 of its project path) is a parity contract too.
