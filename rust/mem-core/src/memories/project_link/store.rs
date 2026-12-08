@@ -22,6 +22,8 @@ pub(super) struct Link {
     pub name: Option<String>,
     /// The file holds no key but `link`, so rewriting it loses nothing.
     pub bare: bool,
+    /// The link carries an `unlinked` date: the project left it and the folder is kept.
+    pub unlinked: bool,
 }
 
 fn get<'a>(map: &'a [(Value, Value)], key: &str) -> Option<&'a Value> {
@@ -74,6 +76,7 @@ fn read_folder(slug: &str, folder: &Path) -> Result<Option<Link>, Unreadable> {
             _ => None,
         },
         bare: doc.len() == 1,
+        unlinked: !matches!(get(mapping, "unlinked"), None | Some(Value::Null)),
     }))
 }
 
@@ -204,8 +207,9 @@ pub(super) fn normalized(urls: &[&str]) -> Option<Vec<String>> {
     urls.iter().map(|url| normalize_remote(url)).collect()
 }
 
-/// `link_text(None, link)`: the `mem-project.yaml` of a link and nothing else.
-pub(super) fn link_text(link: &Link) -> Option<String> {
+/// `link_text(None, link)`: the `mem-project.yaml` of a link and nothing else; `unlinked` is the date of a link
+/// the project leaves.
+pub(super) fn link_text(link: &Link, unlinked: Option<&str>) -> Option<String> {
     let list = |items: &[String]| Value::List(items.iter().cloned().map(Value::Str).collect());
     let mut mapping = vec![
         (Value::Str("remotes".to_owned()), list(&link.remotes)),
@@ -213,6 +217,12 @@ pub(super) fn link_text(link: &Link) -> Option<String> {
     ];
     if let Some(name) = &link.name {
         mapping.push((Value::Str("name".to_owned()), Value::Str(name.clone())));
+    }
+    if let Some(day) = unlinked {
+        mapping.push((
+            Value::Str("unlinked".to_owned()),
+            Value::Date(day.to_owned()),
+        ));
     }
     let doc = Value::Map(vec![(Value::Str("link".to_owned()), Value::Map(mapping))]);
     dump(&doc, Layout::Block).ok()
@@ -231,6 +241,7 @@ mod tests {
             aliases: aliases.iter().map(|s| (*s).to_owned()).collect(),
             name: name.map(str::to_owned),
             bare: true,
+            unlinked: false,
         }
     }
 
@@ -267,10 +278,15 @@ mod tests {
 
     #[test]
     fn the_link_text_lists_remotes_aliases_and_name() {
-        let text = link_text(&link(&["h.io/a/b"], &[], Some("n"))).unwrap();
+        let text = link_text(&link(&["h.io/a/b"], &[], Some("n")), None).unwrap();
         assert_eq!(
             text,
             "link:\n  remotes:\n  - h.io/a/b\n  aliases: []\n  name: n\n"
+        );
+        let left = link_text(&link(&["h.io/a/b"], &[], None), Some("2026-12-06")).unwrap();
+        assert_eq!(
+            left,
+            "link:\n  remotes:\n  - h.io/a/b\n  aliases: []\n  unlinked: 2026-12-06\n"
         );
     }
 }

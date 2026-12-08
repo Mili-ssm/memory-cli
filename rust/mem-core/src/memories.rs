@@ -27,6 +27,8 @@ pub mod scan;
 pub mod search;
 mod show;
 mod sightings;
+mod supersede;
+mod terms;
 mod triage;
 mod unsupported;
 mod write;
@@ -34,7 +36,7 @@ mod write;
 pub use command::Outcome;
 pub use command::act::Call as HandleCall;
 pub use command::screen::{Screened, make_terms_list, screen};
-pub use command::{defer, done};
+pub use command::{defer, done, in_read_only_store};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curate::{Call as CurateCall, Only as CurateOnly, curate, curate_done};
 pub use curation::{
@@ -60,7 +62,9 @@ pub use model::{
 };
 pub use move_memory::move_memory;
 pub use parse::parse_text;
-pub use project_link::{Request as ProjectLinkRequest, link_project};
+pub use project_link::{
+    ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
+};
 pub use remember::{
     Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
     words as claim_words,
@@ -69,6 +73,8 @@ pub use restore::restore;
 pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
+pub use supersede::supersede;
+pub use terms::{Request as TermsRequest, terms_command};
 pub use triage::{Verb as TriageVerb, triage};
 pub use unsupported::Unsupported;
 pub use write::{Changes, UpdateError, log_before, log_text_before, update, writable};

@@ -1,0 +1,256 @@
+//! `mem projects unlink` (`commands/projects.py::_projects_unlink`, `_drop`, `_link_to_leave`): copy the store
+//! folder of the project's link back into its `.memory/`, mark the link unlinked and clear the registry's flag; with
+//! `--drop SLUG`, delete the store folder of a link already marked unlinked.
+//!
+//! Native for the plain shapes, in Python's order of writes: the `.memory/` line of `.git/info/exclude`, the files
+//! one by one under the write lock, the `unlinked` date of the folder's `mem-project.yaml`, then the registry's
+//! `link`. Everything else is [`Outcome::Defer`] before the first write: a project the registry flags but the
+//! repository no longer fits (Python removes the flag and says so), a settings file with more than the link, a
+//! symlink anywhere in either folder, a capture or curation run, and every refusal of Python's except the two
+//! that name the link (`not linked`, `not marked unlinked`).
+
+use super::mover::{self, Report};
+use super::store::{self, Link};
+use super::{PROJECT_FILE, can_create_files, refuse, report_lines, run_is_busy};
+use crate::config::{Env, data_dir, resolve_store};
+use crate::files::os_message;
+use crate::memories::PROJECT_DIR;
+use crate::memories::command::exclude::{self, Exclude};
+use crate::memories::command::{Outcome, defer, done};
+use crate::memories::lifetimes::STORE_MARKER;
+use crate::memories::locations::{Locations, git_remotes, register};
+use crate::platform::safe_io::replace_file;
+use crate::platform::write_lock::{self, LockError};
+use std::path::{Path, PathBuf};
+
+/// `project_file.MAX_BYTES`: a settings file is never written larger.
+const SETTINGS_LIMIT: usize = 4 * 1024;
+
+/// What `mem projects unlink` was asked.
+pub struct Request<'a> {
+    pub env: &'a Env,
+    pub cwd: Option<&'a Path>,
+    /// `--drop SLUG`.
+    pub drop: Option<&'a str>,
+    pub today: &'a str,
+}
+
+/// Everything decided before the first write.
+struct Plan {
+    project: PathBuf,
+    local: PathBuf,
+    link: Link,
+    files: Vec<mover::Rel>,
+    /// The settings file to write: `None` when the link was unlinked already.
+    text: Option<String>,
+    exclude: Exclude,
+}
+
+/// `shares_remote`: one of the repository's remotes is the link's, or neither has a remote.
+fn shares_remote(link: &Link, remotes: &[String]) -> bool {
+    if remotes.is_empty() && link.remotes.is_empty() {
+        return true;
+    }
+    remotes.iter().any(|r| link.remotes.contains(r))
+}
+
+/// `_store_for_projects` and `_runs_idle`: the writable store and its links; `Err` is a deferral.
+fn store_and_links(env: &Env) -> Result<Vec<Link>, Outcome> {
+    let (Some(data), Ok(Some(store))) = (data_dir(env), resolve_store(None, env)) else {
+        return defer("no data folder or store");
+    };
+    if !store.is_dir() || !store.join(STORE_MARKER).is_file() || !can_create_files(&store) {
+        return defer("a store Python refuses");
+    }
+    if run_is_busy(&data, &store) {
+        return defer("a run holds the store");
+    }
+    match store::read_links(&store) {
+        Some(links) => Ok(links),
+        None => defer("store projects Python cannot read"),
+    }
+}
+
+/// `_drop`: delete the folder of a link marked unlinked.
+fn drop_link(env: &Env, slug: &str) -> Outcome {
+    let links = match store_and_links(env) {
+        Ok(links) => links,
+        Err(outcome) => return outcome,
+    };
+    let Some(link) = links.iter().find(|link| link.slug == slug) else {
+        return refuse(&format!("the store holds no linked project {slug}."));
+    };
+    if !link.unlinked {
+        return refuse(&format!(
+            "{} is not marked unlinked; run mem projects unlink in its project first.",
+            link.slug
+        ));
+    }
+    // `shutil.rmtree` refuses a symlink with a message of its own.
+    if std::fs::symlink_metadata(&link.folder).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Outcome::Defer("a store folder that is a symlink".to_owned());
+    }
+    match std::fs::remove_dir_all(&link.folder) {
+        Ok(()) => done(format!("dropped {}\n", link.slug), String::new(), 0),
+        Err(error) => refuse(&os_message(&error)),
+    }
+}
+
+/// `_link_to_leave`: the link of the project; `Ok(None)` is Python's `this project is not linked.`.
+fn link_to_leave(
+    env: &Env,
+    project: &Path,
+    links: &[Link],
+    remotes: &[String],
+) -> Result<Option<Link>, Outcome> {
+    if let Some(slug) = register::flagged_slug(env, project) {
+        let Some(found) = links.iter().find(|link| link.slug == slug) else {
+            return defer("a registry flag the store holds no folder for");
+        };
+        if !shares_remote(found, remotes) {
+            return defer("a flag the repository no longer fits: Python removes it");
+        }
+        return Ok(Some(found.clone()));
+    }
+    let live: Vec<Link> = links.iter().filter(|l| !l.unlinked).cloned().collect();
+    Ok(store::named_by_remotes(&live, remotes)
+        .or_else(|| store::named_by_remotes(links, remotes))
+        .cloned())
+}
+
+/// `refuse_unsafe(folder)`: the files of a folder that is no symlink and holds none; `None` for a folder Python
+/// refuses or this port does not read. A missing folder holds none.
+fn safe_files(folder: &Path) -> Option<Vec<mover::Rel>> {
+    let Ok(meta) = std::fs::symlink_metadata(folder) else {
+        return Some(Vec::new());
+    };
+    if meta.file_type().is_symlink() || !folder.is_dir() {
+        return None;
+    }
+    Some(mover::files(folder)?.0)
+}
+
+fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
+    let env = req.env;
+    let Some(cwd) = req.cwd else {
+        return defer("no working folder");
+    };
+    let links = store_and_links(env)?;
+    let Ok(locations) = Locations::new(env) else {
+        return defer("a store path this port does not resolve");
+    };
+    let Ok(Some(project)) = locations.project_root(cwd, None) else {
+        return defer("no project");
+    };
+    let Ok(Some(remotes)) = git_remotes(&project) else {
+        return defer("remotes git did not report");
+    };
+    let Some(link) = link_to_leave(env, &project, &links, &remotes)? else {
+        return Err(refuse("this project is not linked."));
+    };
+    let local = project.join(PROJECT_DIR);
+    if safe_files(&local).is_none() || local.exists() && !local.is_dir() {
+        return defer("a project folder this port does not copy into");
+    }
+    let Some(files) = safe_files(&link.folder) else {
+        return defer("a store folder this port does not copy from");
+    };
+    if !link.bare {
+        return defer("a settings file with more than the link");
+    }
+    let text = if link.unlinked {
+        None
+    } else {
+        let Some(text) =
+            store::link_text(&link, Some(req.today)).filter(|t| t.len() <= SETTINGS_LIMIT)
+        else {
+            return defer("a link too large for its settings file");
+        };
+        Some(text)
+    };
+    if register::plan(env, &project, req.today).is_err() {
+        return defer("a registry this port cannot write");
+    }
+    let exclude = match exclude::plan(&project)? {
+        Exclude::Failed => return defer("an exclude file that cannot be read"),
+        planned => planned,
+    };
+    if write_lock::held_in_state(env, None, || ()).is_err() {
+        return defer("the write lock cannot be taken");
+    }
+    Ok(Plan {
+        project,
+        local,
+        link,
+        files,
+        text,
+        exclude,
+    })
+}
+
+/// `back`: copy the files of the store folder into `local`, which is made first; the store keeps every file.
+fn copy_back(plan: &Plan) -> std::io::Result<Report> {
+    let mut report = Report::default();
+    std::fs::create_dir_all(&plan.local)?;
+    for rel in &plan.files {
+        if rel.as_slice() != [PROJECT_FILE] {
+            mover::place(&plan.link.folder, &plan.local, rel, &mut report)?;
+        }
+    }
+    Ok(report)
+}
+
+fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
+    let env = req.env;
+    // a store folder that vanished since the plan: Python copies nothing back and words the rest itself
+    if !plan.link.folder.is_dir() {
+        return Outcome::Defer("the store folder of the link is gone".to_owned());
+    }
+    if let Exclude::Write(path, text) = &plan.exclude
+        && !exclude::write(path, text)
+    {
+        return Outcome::Defer("the exclude file cannot be written".to_owned());
+    }
+    let copied = write_lock::held_in_state(env, None, || copy_back(plan));
+    let report = match copied {
+        Ok(Ok(report)) => report,
+        Err(LockError::Busy(busy)) => {
+            return done(
+                String::new(),
+                format!("mem: {busy}\n"),
+                write_lock::BUSY_EXIT,
+            );
+        }
+        Ok(Err(error)) | Err(LockError::Io(error)) => return refuse(&os_message(&error)),
+        Err(LockError::NoStateFolder) => return refuse(write_lock::NO_STATE_FOLDER),
+    };
+    if let Some(text) = &plan.text
+        && let Err(error) =
+            replace_file(&plan.link.folder.join(PROJECT_FILE), text.as_bytes(), None)
+    {
+        return refuse(&os_message(&error));
+    }
+    register::clear_link(env, &plan.project);
+    let (moved, notices) = report_lines(&report, "copied back");
+    done(
+        format!(
+            "unlinked {}\t{}\n{moved}",
+            plan.link.slug,
+            plan.local.display()
+        ),
+        notices,
+        0,
+    )
+}
+
+/// Runs `mem projects unlink`. [`Outcome::Defer`] leaves everything as it was.
+#[must_use]
+pub fn unlink_project(req: &Request<'_>) -> Outcome {
+    if let Some(slug) = req.drop {
+        return drop_link(req.env, slug);
+    }
+    match decide(req) {
+        Ok(plan) => carry_out(req, &plan),
+        Err(outcome) => outcome,
+    }
+}
