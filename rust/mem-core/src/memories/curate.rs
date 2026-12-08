@@ -270,6 +270,19 @@ fn state_file(dir: &Path, name: &str) -> Result<PathBuf, Outcome> {
     Ok(path)
 }
 
+/// Python words a failed write with the random name of its temporary file (`[Errno 13] ...: '.x.json.k3j.tmp'`), which
+/// no port can repeat: a data folder (or the nearest one that exists) that takes no file is Python's, decided before
+/// the first write.
+fn takes_files(dir: &Path) -> Result<(), Outcome> {
+    let nearest = dir
+        .ancestors()
+        .find(|p| std::fs::symlink_metadata(p).is_ok());
+    match nearest {
+        Some(folder) if folder.is_dir() && tempfile::tempfile_in(folder).is_ok() => Ok(()),
+        _ => defer("a data folder that takes no new file"),
+    }
+}
+
 fn write_state(path: &Path, text: &str) -> Result<(), Outcome> {
     let result = path
         .parent()
@@ -315,6 +328,7 @@ fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
     let Some(dir) = data_dir(call.env) else {
         return defer("no data folder");
     };
+    takes_files(&dir)?;
     let marks_path = state_file(&dir, "curated-items.json")?;
     let passes_path = state_file(&dir, "curated.json")?;
     let (Ok(marks), Ok(passes)) = (Marks::read(call.env), Passes::read(call.env)) else {
