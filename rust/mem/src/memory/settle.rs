@@ -24,6 +24,13 @@ fn parse(rest: &[OsString]) -> Option<Read> {
     }
 }
 
+/// `time.time()`: `cmd_settle` reads the wall clock itself, so the `MEM_TEST_NOW` pin does not reach it.
+fn wall_clock() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 /// Runs `mem settle log` or `due` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["settle"])?;
@@ -39,7 +46,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         env: &env,
         store,
         today: &today,
-        now: config::now(&env),
+        now: wall_clock(),
         read,
     };
     match settle_read(&request) {

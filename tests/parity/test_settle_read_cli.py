@@ -1,0 +1,443 @@
+"""Differential test of the native `mem settle log` and `mem settle due` against the Python launcher (Task 14 P1).
+
+One machine (a store with global memories) is built once; each case writes its `.settle-state.json` and
+`.settle-log` into a fresh copy, runs the command through `mem-py`, resets the copy and runs the Rust binary.
+Compared: exit code, stdout, stderr and every file and folder (both commands write nothing when the state exists).
+The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the
+binary leaves the machine as it was (no state file, no `.gitignore`, no lock) and hands the call over.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+# `cmd_settle` reads `time.time()` itself: the clock pin of the machine does not reach it, so the windows are relative
+# to the real clock, with margins of seconds against minutes
+CLOCK = time.time()
+STATE = ".settle-state.json"
+LOG = ".settle-log"
+
+
+def record(claim: str, **extra: str) -> str:
+    lines = ["---", "kind: lesson", f"claim: {claim}", "created: 2026-11-01", "observed: 2"]
+    lines.append(f"status: {extra.pop('status', 'active')}")
+    lines += [f"{key}: {value}" for key, value in extra.items()]
+    return "\n".join([*lines, "---", "Body.\n"])
+
+
+RECORDS = {
+    "judged-one": record("Already judged"),
+    "new-one": record("Not judged yet"),
+    "new-two": record("Also not judged"),
+    "new-web": record("From the web", origin="web"),
+    "new-pipeline": record("From a pipeline", origin="pipeline"),
+    "new-forgotten": record("Forgotten", status="forgotten", forgotten="2026-11-02"),
+    "new-expired": record("Expired", valid_until="2026-11-30"),
+    "new-quarantined": record(
+        "Seen once",
+        origin="transcript",
+        sources="\n- session s1",
+    ),
+    "new-broken": "---\nclaim: [oops\n---\n",
+}
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    folder = machine.store / "memories"
+    folder.mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    for name, text in RECORDS.items():
+        (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("settle-read-cli"))
+
+
+def entry(seq: int, decision: str = "merge", **extra: Any) -> str:
+    claims = {"older": f"older {seq}", "newer": f"newer {seq}"}
+    body = {
+        "seq": seq,
+        "date": "2026-12-0" + str(seq % 9 + 1),
+        "decision": decision,
+        "claims": claims,
+    }
+    return json.dumps({**body, **extra}, ensure_ascii=False)
+
+
+def state(**changes: Any) -> str:
+    return json.dumps(
+        {"judged": ["judged-one"], "last_apply": None, "acked": 0, "offered": None} | changes
+    )
+
+
+def seeded(state_text: str | None, log_text: str | bytes | None = None) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        folder = work / "home" / "store" / "memories"
+        if state_text is not None:
+            (folder / STATE).write_text(state_text, encoding="utf-8", newline="\n")
+        if isinstance(log_text, str):
+            (folder / LOG).write_text(log_text, encoding="utf-8", newline="\n")
+        elif log_text is not None:
+            (folder / LOG).write_bytes(log_text)
+
+    return setup
+
+
+def run_one(lone, machine, tmp_path, args, setup, **options):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+def lines(*entries: str) -> str:
+    return "".join(f"{line}\n" for line in entries)
+
+
+LOGS = {
+    "empty-file": "",
+    "plain": lines(entry(1), entry(2, "supersede"), entry(3, "distinct")),
+    "undone": lines(entry(1), entry(2), json.dumps({"undo": 1, "date": "2026-12-05"})),
+    "undone-everything": lines(entry(1), json.dumps({"undo": 1, "date": "2026-12-05"}), entry(1)),
+    "bad-lines": "not json\n" + lines(entry(1), "[1, 2]", "7", '"text"', "{", "") + entry(2),
+    "no-final-newline": entry(1) + "\n" + entry(2),
+    "crlf": entry(1) + "\r\n" + entry(2) + "\r\n",
+    "no-claims": lines('{"seq": 4, "date": "2026-12-01", "decision": "merge"}'),
+    "claims-partial": lines(
+        '{"seq": 4, "date": "d", "decision": "x", "claims": {"older": "only older"}}'
+    ),
+    "scalars": lines(
+        '{"seq": 4, "date": 20261201, "decision": null, "claims": {"older": 1, "newer": true}}'
+    ),
+    "float-seq": lines('{"seq": 1.0, "date": "d", "decision": "merge"}', entry(2)),
+    "unicode": lines(
+        entry(1, claims={"older": "Café ñandú — 日本語", "newer": "emoji \U0001f600"})
+    ),
+    "escaped": lines(
+        r'{"seq": 5, "date": "d", "decision": "merge", "claims": {"older": "a\tb\nc", "newer": "é"}}'
+    ),
+    "undo-falsy-date": lines(
+        entry(1), json.dumps({"undo": 1, "date": ""}), json.dumps({"undo": 2})
+    ),
+    "undo-not-int": lines(entry(1), json.dumps({"undo": "1", "date": "x"})),
+    "duplicate-seq": lines(entry(1), entry(1, "distinct")),
+    "unordered": lines(entry(3), entry(1), entry(2)),
+    "seq-negative": lines(entry(-1), entry(0)),
+    "big-negative": lines(json.dumps({"seq": -(2**62), "date": "d", "decision": "merge"})),
+    "extra-keys": lines(entry(1, other={"a": [1, 2]}, note="x")),
+}
+STATES = {
+    "fresh": state(),
+    "acked-1": state(acked=1),
+    "acked-all": state(acked=99),
+    "acked-bool": state(acked=True),
+    "acked-negative": state(acked=-3),
+    "no-acked": json.dumps({"judged": []}),
+    "extra-keys": state(extra={"a": 1}, offered_pairs=[["a", "b"]]),
+    "whitespace": " \n" + state() + "\n\n",
+    "crlf": state().replace(", ", ",\r\n "),
+}
+
+
+@pytest.mark.parametrize("name", list(LOGS))
+@pytest.mark.parametrize("flag", [[], ["--all"]], ids=["default", "all"])
+def test_log_lists_the_settlings_as_python_does(name, flag, lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["settle", "log", *flag], seeded(state(), LOGS[name])
+    )
+    assert (code, err) == (0, "")
+    if name in {"plain", "unicode", "escaped"}:
+        assert out
+
+
+@pytest.mark.parametrize("name", list(STATES))
+@pytest.mark.parametrize("flag", [[], ["--all"]], ids=["default", "all"])
+def test_log_follows_the_acknowledged_number(name, flag, lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone, machine, tmp_path, ["settle", "log", *flag], seeded(STATES[name], LOGS["plain"])
+    )
+    assert (code, err) == (0, "")
+
+
+def test_the_default_listing_hides_what_is_acknowledged_or_undone(lone, machine, tmp_path):
+    setup = seeded(state(acked=1), LOGS["undone"])
+    _, out, _ = run_one(lone, machine, tmp_path, ["settle", "log"], setup)
+    assert out == "2\t2026-12-03\tmerge\tolder 2 | newer 2\n"
+    _, out, _ = run_one(lone, machine, tmp_path, ["settle", "log", "--all"], setup)
+    assert out.count("\n") == 2 and "(undone 2026-12-05)" in out
+
+
+def test_an_undone_settling_with_a_date_of_another_type_is_hidden_natively(lone, machine, tmp_path):
+    log = lines(entry(1), entry(2), json.dumps({"undo": 1, "date": 1.5}))
+    _, out, _ = run_one(lone, machine, tmp_path, ["settle", "log"], seeded(state(), log))
+    assert out == "2\t2026-12-03\tmerge\tolder 2 | newer 2\n"
+
+
+def test_a_missing_log_lists_nothing(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["settle", "log"], seeded(state()))
+    assert (code, out, err) == (0, "", "")
+
+
+def test_a_log_that_cannot_be_read_as_a_file_lists_nothing(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        seeded(state())(work)
+        (work / "home" / "store" / "memories" / LOG).mkdir()
+
+    code, out, _ = run_one(lone, machine, tmp_path, ["settle", "log", "--all"], setup)
+    assert (code, out) == (0, "")
+
+
+def test_the_root_option_before_the_command_is_native(lone, machine, tmp_path):
+    # relative to the project folder: an absolute path would name the machine itself, not the copy of a case
+    code, out, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["--root", "../store", "settle", "log"],
+        seeded(state(), LOGS["plain"]),
+    )
+    assert out
+    assert code == 0
+
+
+DUE_STATES = {
+    "never-applied": state(),
+    "all-judged": state(judged=list(RECORDS)),
+    "recent": state(last_apply=CLOCK - 10),
+    "old": state(last_apply=CLOCK - 7200),
+    "integer": state(last_apply=int(CLOCK) - 1200),
+    "future": state(last_apply=CLOCK + 600),
+    "boolean": state(last_apply=True),
+    "text": state(last_apply="yesterday"),
+    "none-judged": state(judged=[]),
+    "extra-names": state(judged=["gone", "judged-one", "new-one"]),
+}
+
+
+@pytest.mark.parametrize("name", list(DUE_STATES))
+@pytest.mark.parametrize(
+    "minutes", ["0", "5", "90", "1e9", "2.5", " 7 ", "1_0", "inf", "nan", "+3"]
+)
+def test_due_counts_the_new_memories_as_python_does(name, minutes, lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["settle", "due", "--minutes", minutes], seeded(DUE_STATES[name])
+    )
+    assert not err
+    assert (code, bool(out)) in {(0, True), (1, False)}
+
+
+def test_the_count_leaves_out_what_a_settle_run_does_not_judge(lone, machine, tmp_path):
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["settle", "due", "--minutes", "0"], seeded(state())
+    )
+    assert (code, out) == (0, "2\n")  # new-one and new-two
+
+
+def test_nothing_due_exits_1_in_silence(lone, machine, tmp_path):
+    setup = seeded(state(judged=list(RECORDS)))
+    code, out, err = run_one(lone, machine, tmp_path, ["settle", "due", "--minutes", "0"], setup)
+    assert (code, out, err) == (1, "", "")
+
+
+@pytest.mark.parametrize("command", [["log"], ["log", "--all"], ["due", "--minutes", "0"]])
+def test_a_missing_memories_folder_answers_without_a_state(command, lone, machine, tmp_path):
+    nowhere = str(machine.root / "home" / "nowhere")
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["settle", *command], None, env={"MEM_MEMORIES": nowhere}
+    )
+    assert (out, err) == ("", "")
+    assert code == (1 if command[0] == "due" else 0)
+
+
+@pytest.mark.parametrize("command", [["log"], ["due", "--minutes", "0"]])
+def test_a_read_only_store_is_refused_in_the_words_of_python(command, lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        seeded(state(), LOGS["plain"])(work)
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    env = {"MEM_MEMORIES": str(machine.store / "memories")}
+    code, out, err = run_one(lone, machine, tmp_path, ["settle", *command], setup, env=env)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: the memories folder is inside the store")
+
+
+def test_a_memories_folder_outside_a_read_only_store_is_read(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        elsewhere = work / "home" / "elsewhere" / "mems"
+        elsewhere.mkdir()
+        (elsewhere / "a.md").write_bytes(RECORDS["new-one"].encode("utf-8"))
+        (elsewhere / STATE).write_text(state(), encoding="utf-8", newline="\n")
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    env = {"MEM_MEMORIES": str(machine.root / "home" / "elsewhere" / "mems")}
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["settle", "due", "--minutes", "0"], setup, env=env
+    )
+    assert (code, out) == (0, "1\n")
+
+
+@pytest.fixture
+def rig(lone, beside, machine, tmp_path):
+    return lone, beside, machine, tmp_path
+
+
+def defers(rig, args, setup=None, *, crashes=False, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    calls = [Call(args, **options)]
+    if not crashes:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0, (code, err)
+
+
+def git_store(work: Path) -> None:
+    (work / "home" / "store" / ".git").mkdir()
+
+
+LOG_ARGS = ["settle", "log"]
+DUE_ARGS = ["settle", "due", "--minutes", "0"]
+DEFERRED = {
+    "first-use-log": (LOG_ARGS, None),
+    "first-use-all": ([*LOG_ARGS, "--all"], None),
+    "first-use-due": (DUE_ARGS, None),
+    "first-use-in-a-repository": (LOG_ARGS, git_store),
+    "state-not-json": (LOG_ARGS, seeded("{")),
+    "state-empty": (DUE_ARGS, seeded("")),
+    "state-list": (LOG_ARGS, seeded("[]")),
+    "state-no-judged": (LOG_ARGS, seeded('{"acked": 0}')),
+    "state-judged-text": (DUE_ARGS, seeded('{"judged": "x"}')),
+    "state-nan": (LOG_ARGS, seeded('{"judged": [], "last_apply": NaN}')),
+    "state-bom": (LOG_ARGS, seeded("﻿" + state())),
+    "state-invalid-utf8": (
+        LOG_ARGS,
+        lambda work: (work / "home" / "store" / "memories" / STATE).write_bytes(b"\xff"),
+    ),
+    "state-is-a-folder": (
+        LOG_ARGS,
+        lambda work: (work / "home" / "store" / "memories" / STATE).mkdir(),
+    ),
+    "acked-float": (LOG_ARGS, seeded(state(acked=1.5), LOGS["plain"])),
+    "acked-huge": (
+        LOG_ARGS,
+        seeded('{"judged": [], "acked": 18446744073709551615}', LOGS["plain"]),
+    ),
+    "log-nan": (LOG_ARGS, seeded(state(), '{"seq": NaN}\n')),
+    "log-infinity": (LOG_ARGS, seeded(state(), lines(entry(1), '{"x": Infinity}'))),
+    "log-huge-number": (LOG_ARGS, seeded(state(), '{"seq": 1e999}\n')),
+    "log-lone-surrogate": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 1, "date": "\\ud800", "decision": "m"}\n'),
+    ),
+    "log-deep": (LOG_ARGS, seeded(state(), "[" * 200 + "]" * 200 + "\n")),
+    "log-invalid-utf8": (LOG_ARGS, seeded(state(), b'{"seq": 1}\n\xff\n')),
+    "log-seq-above-int64": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 18446744073709551615, "date": "d", "decision": "m"}\n'),
+    ),
+    "log-boolean-seq": (LOG_ARGS, seeded(state(), '{"seq": true, "date": "d", "decision": "m"}\n')),
+    "log-float-date": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": 1.5, "decision": "m"}\n')),
+    "log-list-decision": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": "d", "decision": [1]}\n')),
+    "log-list-claim": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 1, "date": "d", "decision": "m", "claims": {"older": [1]}}\n'),
+    ),
+    "log-all-with-an-undone-float-date": (
+        [*LOG_ARGS, "--all"],
+        seeded(state(), lines(entry(1), '{"undo": 1, "date": 1.5}')),
+    ),
+    "help": (["settle", "log", "--help"], seeded(state())),
+    "settle-help": (["settle", "--help"], seeded(state())),
+    "equals-form": (["settle", "due", "--minutes=5"], seeded(state())),
+    "abbreviated-option": (["settle", "log", "--al"], seeded(state())),
+    "abbreviated-minutes": (["settle", "due", "--min", "5"], seeded(state())),
+    "all-twice": (["settle", "log", "--all", "--all"], seeded(state())),
+    "minutes-negative": (["settle", "due", "--minutes", "-1"], seeded(state())),
+    "minutes-text": (["settle", "due", "--minutes", "soon"], seeded(state())),
+    "minutes-missing": (["settle", "due"], seeded(state())),
+    "unknown-option": (["settle", "log", "--since", "1"], seeded(state())),
+    "abbreviated-command": (["settl", "log"], seeded(state())),
+    "abbreviated-subcommand": (["settle", "lo"], seeded(state())),
+    "dashes": (["settle", "--", "log"], seeded(state())),
+    "option-before-subcommand": (["settle", "--all", "log"], seeded(state())),
+}
+CRASHES = {
+    "log-undo-entry-with-a-seq": (
+        LOG_ARGS,
+        seeded(state(), lines(entry(1), '{"undo": 1, "date": "d", "seq": 9}')),
+    ),  # Python ends in a traceback, whose paths differ between two installations: only the deferral is compared
+    "due-judged-not-text": (DUE_ARGS, seeded('{"judged": [1, "a"]}')),
+    "due-judged-nested": (DUE_ARGS, seeded('{"judged": [["a"]]}')),
+    "acked-text": (LOG_ARGS, seeded(state(acked="1"), LOGS["plain"])),
+    "acked-null": (LOG_ARGS, seeded(state(acked=None), LOGS["plain"])),
+    "log-no-date": (LOG_ARGS, seeded(state(), '{"seq": 1, "decision": "m"}\n')),
+    "log-no-decision": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": "d"}\n')),
+    "log-null-claims": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 1, "date": "d", "decision": "m", "claims": null}\n'),
+    ),
+    "log-text-claims": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 1, "date": "d", "decision": "m", "claims": "x"}\n'),
+    ),
+}
+ENVIRONMENTS = {
+    "sandbox": {"MEM_SANDBOX": "1"},
+    "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
+    "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
+    args, setup = DEFERRED[case]
+    defers(rig, args, setup)
+
+
+@pytest.mark.parametrize("case", list(CRASHES))
+def test_what_makes_python_fail_is_left_to_python_before_any_write(case, rig):
+    args, setup = CRASHES[case]
+    defers(rig, args, setup, crashes=True)
+
+
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [(args, env) for args in (LOG_ARGS, DUE_ARGS) for env in ENVIRONMENTS.values()],
+    ids=[f"{name}-{args[1]}" for args in (LOG_ARGS, DUE_ARGS) for name in ENVIRONMENTS],
+)
+def test_an_environment_python_checks_first_is_left_to_python(args, env, rig):
+    defers(rig, args, seeded(state()), env=env)
+
+
+@pytest.mark.parametrize("command", ["pending", "ack", "undo 1", "apply --verdicts v.json"])
+def test_the_other_subcommands_stay_python(command, rig):
+    defers(rig, ["settle", *command.split()], seeded(state()))
