@@ -1,8 +1,8 @@
 //! Mirrors `memory_cli/commands/memory/settle.py` (`cmd_settle`).
 //!
 //! `mem settle log [--all]` and `mem settle due --minutes M` are native when `.settle-state.json` already exists
-//! and is a valid state; `mem settle pending [--json]` is native, the first use included
-//! (`mem_core::session::settle`). Every other `settle` subcommand, an `=` form, an abbreviation,
+//! and is a valid state; `mem settle pending [--json]` is native, the first use included, and so is
+//! `mem settle undo N` (`mem_core::session::settle`). Every other `settle` subcommand, an `=` form, an abbreviation,
 //! `--help`, a value that starts with a dash and a parse error go to `mem-py` unchanged.
 
 use crate::cli;
@@ -23,6 +23,11 @@ fn parse(rest: &[OsString]) -> Option<Subcommand> {
         ["due", "--minutes", minutes] if !minutes.starts_with('-') => Some(Subcommand::Due {
             minutes: py::float(minutes)?,
         }),
+        ["undo", number] if number.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Some(Subcommand::Undo {
+                number: number.parse().ok()?,
+            })
+        }
         _ => None,
     }
 }
@@ -37,7 +42,7 @@ fn wall_clock() -> f64 {
         )
 }
 
-/// Runs `mem settle log`, `due` or `pending` and returns its exit code; `None` when the call is not one this binary answers.
+/// Runs `mem settle log`, `due`, `pending` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["settle"])?;
     let subcommand = parse(rest)?;

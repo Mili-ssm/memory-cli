@@ -52,7 +52,7 @@ pub(super) fn refuse(message: &str) -> Outcome {
 /// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the
 /// answer is [`Outcome::Defer`]. Callers settle every deferral before this; one reached here means another writer
 /// changed the record in between, and the lock file it leaves is the one `mem-py` then takes anyway.
-pub(super) fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) -> Outcome {
+pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) -> Outcome {
     match write_lock::held_in_state(env, None, || decide().unwrap_or_else(|outcome| outcome)) {
         Ok(outcome) => outcome,
         Err(LockError::Busy(busy)) => done(

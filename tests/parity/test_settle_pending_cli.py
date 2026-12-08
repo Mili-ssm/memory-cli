@@ -486,6 +486,6 @@ def test_an_environment_python_checks_first_is_left_to_python(env, rig):
     defers(rig, PENDING, seeded(state_text()), env=ENVIRONMENTS[env])
 
 
-@pytest.mark.parametrize("command", ["ack", "undo 1", "apply --verdicts v.json"])
+@pytest.mark.parametrize("command", ["ack", "apply --verdicts v.json"])
 def test_the_other_subcommands_stay_python(command, rig):
     defers(rig, ["settle", *command.split()], seeded(state_text()))

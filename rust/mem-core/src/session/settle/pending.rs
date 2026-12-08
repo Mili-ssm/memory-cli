@@ -16,10 +16,10 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use super::{Request, STATE_NAME};
+use super::{Request, STATE_NAME, lock};
 use crate::files::is_link;
 use crate::memories::{Outcome, Scope, defer, done, load_memories};
-use crate::platform::{locks, safe_io};
+use crate::platform::safe_io;
 use crate::py::{splitlines, universal_newlines};
 use found::{Found, pair_key, pending, sides, unjudged};
 use state::{Json, State, Unreadable, sorted_unique};
@@ -27,7 +27,6 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-const LOCK_NAME: &str = ".settle-lock";
 /// `commit.SETTLE_FILES` and the merge scratch files: what `ensure_ignored` adds to a store's `.gitignore`.
 const IGNORED: [&str; 4] = [
     ".settle-log",
@@ -35,8 +34,6 @@ const IGNORED: [&str; 4] = [
     ".settle-lock",
     ".merge_file_*",
 ];
-const BUSY: &str =
-    "mem: another mem settle command is running: nothing was changed, try again later\n";
 const NOT_READ: &str = "a settle state or .gitignore this port does not read as Python does";
 
 /// What the look at the queue does: the lines to add to a `.gitignore`, the states to write in order, and what it
@@ -51,23 +48,7 @@ struct Plan {
 /// memories changed under the lock (then the lock file).
 pub(super) fn run(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
     plan(folder, request, json)?;
-    let Ok(lock) = locks::open_lock(&folder.join(LOCK_NAME), 0o600) else {
-        return defer("a settle lock Python words the failure of");
-    };
-    match locks::try_lock(&lock, false) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::WouldBlock => {
-            locks::release(lock);
-            return Ok(done(String::new(), BUSY.to_owned(), 2));
-        }
-        Err(_) => {
-            locks::release(lock);
-            return defer("a settle lock that cannot be taken");
-        }
-    }
-    let outcome = under_lock(folder, request, json);
-    locks::release(lock);
-    outcome
+    lock::held(folder, || under_lock(folder, request, json))
 }
 
 /// What Python does with the lock held: read again, write, print.
