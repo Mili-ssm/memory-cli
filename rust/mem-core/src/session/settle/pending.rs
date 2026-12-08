@@ -16,10 +16,9 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use crate::config::Env;
-use crate::files::{is_dir, is_link};
-use crate::memories::search::Folders;
-use crate::memories::{Outcome, Scope, defer, done, in_read_only_store, load_memories};
+use super::{Request, STATE_NAME};
+use crate::files::is_link;
+use crate::memories::{Outcome, Scope, defer, done, load_memories};
 use crate::platform::{locks, safe_io};
 use crate::py::{splitlines, universal_newlines};
 use found::{Found, pair_key, pending, sides, unjudged};
@@ -28,7 +27,6 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-const STATE_NAME: &str = ".settle-state.json";
 const LOCK_NAME: &str = ".settle-lock";
 /// `commit.SETTLE_FILES` and the merge scratch files: what `ensure_ignored` adds to a store's `.gitignore`.
 const IGNORED: [&str; 4] = [
@@ -37,24 +35,9 @@ const IGNORED: [&str; 4] = [
     ".settle-lock",
     ".merge_file_*",
 ];
-const READ_ONLY: &str =
-    "mem: the memories folder is inside the store, which is read-only: it has no mem-store.yaml.\n";
 const BUSY: &str =
     "mem: another mem settle command is running: nothing was changed, try again later\n";
 const NOT_READ: &str = "a settle state or .gitignore this port does not read as Python does";
-
-/// What `mem settle pending` is asked from.
-pub struct Request<'a> {
-    pub env: &'a Env,
-    /// The store named by `--root` or the environment, when it is a folder.
-    pub store: Option<&'a Path>,
-    /// Today as `YYYY-MM-DD`.
-    pub today: &'a str,
-    /// `time.time()`.
-    pub now: f64,
-    /// `--json`.
-    pub json: bool,
-}
 
 /// What the look at the queue does: the lines to add to a `.gitignore`, the states to write in order, and what it
 /// prints.
@@ -64,26 +47,10 @@ struct Plan {
     stdout: String,
 }
 
-/// Runs the command. A deferral leaves no file or folder behind, except when the memories changed under the lock
-/// (then the lock file).
-#[must_use]
-pub fn settle_pending(request: &Request) -> Outcome {
-    match answer(request) {
-        Ok(outcome) | Err(outcome) => outcome,
-    }
-}
-
-fn answer(request: &Request) -> Result<Outcome, Outcome> {
-    let unsupported = |_| Outcome::Defer("a location Python resolves differently".to_owned());
-    let folders = Folders::new(request.env).map_err(unsupported)?;
-    let folder = folders.memories_root(request.store).map_err(unsupported)?;
-    let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
-        return Ok(done(String::new(), String::new(), 0)); // `_settle_missing_folder`
-    };
-    if in_read_only_store(request.store, &[&folder]) {
-        return Ok(done(String::new(), READ_ONLY.to_owned(), 2));
-    }
-    plan(&folder, request)?;
+/// Runs the command in the memories `folder`. A deferral leaves no file or folder behind, except when the
+/// memories changed under the lock (then the lock file).
+pub(super) fn run(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
+    plan(folder, request, json)?;
     let Ok(lock) = locks::open_lock(&folder.join(LOCK_NAME), 0o600) else {
         return defer("a settle lock Python words the failure of");
     };
@@ -98,14 +65,14 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
             return defer("a settle lock that cannot be taken");
         }
     }
-    let outcome = under_lock(&folder, request);
+    let outcome = under_lock(folder, request, json);
     locks::release(lock);
     outcome
 }
 
 /// What Python does with the lock held: read again, write, print.
-fn under_lock(folder: &Path, request: &Request) -> Result<Outcome, Outcome> {
-    let plan = plan(folder, request)?;
+fn under_lock(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
+    let plan = plan(folder, request, json)?;
     if write(folder, &plan).is_err() {
         return defer("a write Python words the failure of");
     }
@@ -190,7 +157,7 @@ fn ignore_append(folder: &Path) -> Result<Option<(PathBuf, String)>, Outcome> {
 }
 
 /// The decision from what is on disk: the writes in Python's order and the answer.
-fn plan(folder: &Path, request: &Request) -> Result<Plan, Outcome> {
+fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
     let memories = load_memories(folder, Scope::Global);
     let (mut state, ignore, mut states) = match read_state(folder)? {
         Stored::Existing(state) => (state, None, Vec::new()),
@@ -208,7 +175,7 @@ fn plan(folder: &Path, request: &Request) -> Result<Plan, Outcome> {
         state.set(key, value);
     }
     states.push(state.dumps());
-    let stdout = if request.json {
+    let stdout = if json {
         found::json(&found)
     } else {
         found::text(&found)

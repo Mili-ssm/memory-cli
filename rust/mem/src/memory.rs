@@ -10,7 +10,6 @@ pub(crate) mod merge;
 pub(crate) mod moves;
 pub(crate) mod remember;
 pub(crate) mod rules;
-pub(crate) mod settle_pending;
 pub(crate) mod settle;
 pub(crate) mod supersede;
 pub(crate) mod triage;

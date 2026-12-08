@@ -1,7 +1,6 @@
 use super::found::{Found, json, pair_key, pending, text, unjudged};
 use super::state::State;
-use super::{Request, ignore_append, offer};
-use crate::config::Env;
+use super::{ignore_append, offer};
 use crate::memories::{Memory, Scope, parse_text};
 use std::collections::HashSet;
 
@@ -185,17 +184,4 @@ fn the_gitignore_gets_the_settle_lines_python_adds() {
     )
     .expect("write");
     assert_eq!(ignore_append(&folder), Ok(None));
-}
-
-#[test]
-fn the_request_names_what_it_reads() {
-    let env = Env::from_pairs([]);
-    let request = Request {
-        env: &env,
-        store: None,
-        today: "2026-12-06",
-        now: 0.0,
-        json: false,
-    };
-    assert!(!request.json);
 }

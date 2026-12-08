@@ -1,9 +1,12 @@
-//! `mem settle log` and `mem settle due` (`commands/memory/settle.py`, `settle/verdicts.py`): the two reads of the
-//! settle state, when `.settle-state.json` already exists and is a valid state.
+//! `mem settle log`, `due` and `pending` (`commands/memory/settle.py`, `settle/verdicts.py`): the folder, the
+//! read-only refusal and the dispatch they share.
 //!
-//! Python writes the state on first use (and may append to `.gitignore`), and words a state it cannot read itself:
-//! both are [`Outcome::Defer`], decided before anything is touched. So are the log lines and values whose Python
-//! text this port does not reproduce. Neither command takes a lock or writes a usage line.
+//! `log` and `due` read the settle state when `.settle-state.json` already exists and is a valid state: Python
+//! writes the state on first use (and may append to `.gitignore`), and words a state it cannot read itself, both
+//! [`Outcome::Defer`], decided before anything is touched. So are the log lines and values whose Python text this
+//! port does not reproduce. Neither takes a lock or writes a usage line. `pending` is in [`pending`].
+
+mod pending;
 
 use crate::config::Env;
 use crate::files::is_dir;
@@ -16,22 +19,24 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-const STATE_NAME: &str = ".settle-state.json";
+pub(super) const STATE_NAME: &str = ".settle-state.json";
 const LOG_NAME: &str = ".settle-log";
-const READ_ONLY: &str =
+pub(super) const READ_ONLY: &str =
     "mem: the memories folder is inside the store, which is read-only: it has no mem-store.yaml.\n";
 const NOT_REPRODUCED: &str = "a settle state or log this port does not read as Python does";
 
 /// The subcommand asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Read {
+pub enum Subcommand {
     /// `settle log [--all]`.
     Log { all: bool },
     /// `settle due --minutes M`.
     Due { minutes: f64 },
+    /// `settle pending [--json]`.
+    Pending { json: bool },
 }
 
-/// What a settle read is asked from.
+/// What a settle subcommand is asked from.
 pub struct Request<'a> {
     pub env: &'a Env,
     /// The store named by `--root` or the environment, when it is a folder.
@@ -40,12 +45,12 @@ pub struct Request<'a> {
     pub today: &'a str,
     /// `time.time()`.
     pub now: f64,
-    pub read: Read,
+    pub subcommand: Subcommand,
 }
 
-/// Runs the read. Nothing is written, so a deferral leaves no trace.
+/// Runs the subcommand. A deferral leaves no trace (see [`pending`] for the one exception).
 #[must_use]
-pub fn settle_read(request: &Request) -> Outcome {
+pub fn settle(request: &Request) -> Outcome {
     match answer(request) {
         Ok(outcome) | Err(outcome) => outcome,
     }
@@ -56,16 +61,17 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
     let folders = Folders::new(request.env).map_err(unsupported)?;
     let folder = folders.memories_root(request.store).map_err(unsupported)?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
-        // `_settle_missing_folder`: `log` is silent, `due` has nothing due
-        let code = i32::from(matches!(request.read, Read::Due { .. }));
+        // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due
+        let code = i32::from(matches!(request.subcommand, Subcommand::Due { .. }));
         return Ok(done(String::new(), String::new(), code));
     };
     if in_read_only_store(request.store, &[&folder]) {
         return Ok(done(String::new(), READ_ONLY.to_owned(), 2));
     }
-    let state = load_state(&folder)?;
-    let out = match request.read {
-        Read::Log { all } => {
+    let out = match request.subcommand {
+        Subcommand::Pending { json } => return pending::run(&folder, request, json),
+        Subcommand::Log { all } => {
+            let state = load_state(&folder)?;
             let log = read_log(&folder)?;
             let lines = listing(&state, &log, all).map_err(unsupported)?;
             if lines.is_empty() {
@@ -74,7 +80,8 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
                 lines.join("\n") + "\n"
             }
         }
-        Read::Due { minutes } => {
+        Subcommand::Due { minutes } => {
+            let state = load_state(&folder)?;
             match due(&folder, &state, minutes, request).map_err(unsupported)? {
                 Some(count) => format!("{count}\n"),
                 None => return Ok(done(String::new(), String::new(), 1)),

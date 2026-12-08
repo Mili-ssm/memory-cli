@@ -1,23 +1,26 @@
-//! Mirrors `memory_cli/commands/memory/settle.py` (`cmd_settle`), for the two reads.
+//! Mirrors `memory_cli/commands/memory/settle.py` (`cmd_settle`).
 //!
-//! `mem settle log [--all]` and `mem settle due --minutes M`, native when `.settle-state.json` already exists and
-//! is a valid state (`mem_core::session::settle`). Every other `settle` subcommand, an `=` form, an abbreviation,
+//! `mem settle log [--all]` and `mem settle due --minutes M` are native when `.settle-state.json` already exists
+//! and is a valid state; `mem settle pending [--json]` is native, the first use included
+//! (`mem_core::session::settle`). Every other `settle` subcommand, an `=` form, an abbreviation,
 //! `--help`, a value that starts with a dash and a parse error go to `mem-py` unchanged.
 
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::Outcome;
 use mem_core::py;
-use mem_core::session::settle::{Read, Request, settle_read};
+use mem_core::session::settle::{Request, Subcommand, settle};
 use std::ffi::OsString;
 
 /// The subcommand as the words ask for it; `None` for any other shape.
-fn parse(rest: &[OsString]) -> Option<Read> {
+fn parse(rest: &[OsString]) -> Option<Subcommand> {
     let words = cli::plain_words(rest)?;
     match words.as_slice() {
-        ["log"] => Some(Read::Log { all: false }),
-        ["log", "--all"] => Some(Read::Log { all: true }),
-        ["due", "--minutes", minutes] if !minutes.starts_with('-') => Some(Read::Due {
+        ["log"] => Some(Subcommand::Log { all: false }),
+        ["log", "--all"] => Some(Subcommand::Log { all: true }),
+        ["pending"] => Some(Subcommand::Pending { json: false }),
+        ["pending", "--json"] => Some(Subcommand::Pending { json: true }),
+        ["due", "--minutes", minutes] if !minutes.starts_with('-') => Some(Subcommand::Due {
             minutes: py::float(minutes)?,
         }),
         _ => None,
@@ -34,10 +37,10 @@ fn wall_clock() -> f64 {
         )
 }
 
-/// Runs `mem settle log` or `due` and returns its exit code; `None` when the call is not one this binary answers.
+/// Runs `mem settle log`, `due` or `pending` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["settle"])?;
-    let read = parse(rest)?;
+    let subcommand = parse(rest)?;
     let env = Env::from_process();
     if cli::defers_for_sandbox_clock_or_protocol(&env) {
         return None;
@@ -50,9 +53,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         store,
         today: &today,
         now: wall_clock(),
-        read,
+        subcommand,
     };
-    match settle_read(&request) {
+    match settle(&request) {
         Outcome::Defer(_) => None,
         Outcome::Done {
             stdout,
