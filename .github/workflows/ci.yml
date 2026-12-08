@@ -114,7 +114,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # the full suite (a ci.yml change selects it) took 28-30 min on 2026-12-08 and was cancelled at 30
     steps:
       - name: Selection must have succeeded
         if: needs.select.result != 'success'
