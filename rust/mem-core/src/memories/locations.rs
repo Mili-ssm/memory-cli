@@ -17,7 +17,7 @@ use crate::config::{Env, expand_user, resolve_store};
 use crate::files::resolve;
 use links::{find_by_remote, read_links};
 use registry::read_registry;
-use remote::git_remotes;
+pub(crate) use remote::{git_remotes, normalize_remote};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

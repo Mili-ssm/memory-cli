@@ -16,6 +16,7 @@ mod mark;
 mod matching;
 mod model;
 mod parse;
+mod project_link;
 mod remember;
 mod restore;
 pub mod rules;
@@ -52,6 +53,7 @@ pub use model::{
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
 pub use parse::parse_text;
+pub use project_link::{Request as ProjectLinkRequest, link_project};
 pub use remember::{
     Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
     words as claim_words,

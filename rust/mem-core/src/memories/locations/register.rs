@@ -178,20 +178,25 @@ fn free_name(registry: &[(String, Vec<(String, Scalar)>)], path: &str) -> String
     name
 }
 
-/// `register_project(data, project, today)`: the bytes Python writes to `projects.json`, built without writing
-/// (entries and keys in the order the file holds them). `None` when Python writes nothing (no data folder, or a
-/// registry it cannot read, which `register_project` swallows).
-///
-/// # Errors
-/// [`Unsupported`] when the registry holds something this port cannot write back byte for byte.
-pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, Unsupported> {
+/// The registry as the file holds it: where, as which text, and its entries in file order.
+struct Loaded {
+    data: PathBuf,
+    path: String,
+    current: Option<String>,
+    registry: Vec<(String, Vec<(String, Scalar)>)>,
+}
+
+/// Reads the registry. `None` when Python reads nothing it writes back (no data folder, a registry it cannot read,
+/// which `register_project` swallows).
+fn load(env: &Env, project: &Path) -> Result<Option<Loaded>, Unsupported> {
     let Some(data) = data_dir(env) else {
         return Ok(None);
     };
     let path = resolve(project);
     let path = path
         .to_str()
-        .ok_or_else(|| Unsupported::new("a project path that is not UTF-8"))?;
+        .ok_or_else(|| Unsupported::new("a project path that is not UTF-8"))?
+        .to_owned();
     let current = match std::fs::read(data.join(REGISTRY_FILE)) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(file) => Some(file),
@@ -219,31 +224,96 @@ pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, U
             .map(|(name, Ordered(entry))| (name, entry))
             .collect();
     }
-    let held = registry.iter().position(|(_, entry)| {
-        entry
-            .iter()
-            .any(|(key, value)| key == "path" && matches!(value, Scalar::Text(v) if v == path))
+    Ok(Some(Loaded {
+        data,
+        path,
+        current,
+        registry,
+    }))
+}
+
+impl Loaded {
+    fn held(&self) -> Option<usize> {
+        self.registry.iter().position(|(_, entry)| {
+            entry.iter().any(|(key, value)| {
+                key == "path" && matches!(value, Scalar::Text(v) if *v == self.path)
+            })
+        })
+    }
+
+    fn planned(self) -> Planned {
+        let bytes = dump(&self.registry);
+        let changes = self.current.as_deref() != Some(bytes.as_str());
+        Planned {
+            data: self.data,
+            bytes,
+            changes,
+        }
+    }
+}
+
+/// `register_project(data, project, today)`: the bytes Python writes to `projects.json`, built without writing
+/// (entries and keys in the order the file holds them). `None` when Python writes nothing (no data folder, or a
+/// registry it cannot read, which `register_project` swallows).
+///
+/// # Errors
+/// [`Unsupported`] when the registry holds something this port cannot write back byte for byte.
+pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, Unsupported> {
+    let Some(mut loaded) = load(env, project)? else {
+        return Ok(None);
+    };
+    let at = loaded.held().unwrap_or_else(|| {
+        let name = free_name(&loaded.registry, &loaded.path);
+        let entry = vec![("path".to_owned(), Scalar::Text(loaded.path.clone()))];
+        loaded.registry.push((name, entry));
+        loaded.registry.len() - 1
     });
-    let at = held.unwrap_or_else(|| {
-        let name = free_name(&registry, path);
-        registry.push((
-            name,
-            vec![("path".to_owned(), Scalar::Text(path.to_owned()))],
-        ));
-        registry.len() - 1
-    });
-    let entry = &mut registry[at].1;
+    let entry = &mut loaded.registry[at].1;
     match entry.iter_mut().find(|(key, _)| key == "seen") {
         Some((_, value)) => *value = Scalar::Text(today.to_owned()),
         None => entry.push(("seen".to_owned(), Scalar::Text(today.to_owned()))),
     }
-    let bytes = dump(&registry);
-    let changes = current.as_deref() != Some(bytes.as_str());
-    Ok(Some(Planned {
-        data,
-        bytes,
-        changes,
-    }))
+    Ok(Some(loaded.planned()))
+}
+
+/// `set_registry_link(env, project, slug)` for a slug: the project is registered when the registry lacks it
+/// (`register_project`, one write), then its `link` key is set (a second write, only when it changes). Best effort,
+/// as Python: a registry that cannot be read or written leaves everything as it is.
+pub fn set_link(env: &Env, project: &Path, today: &str, slug: &str) {
+    let held = matches!(load(env, project), Ok(Some(loaded)) if loaded.held().is_some());
+    if !held
+        && let Ok(Some(planned)) = plan(env, project, today)
+        && write(&planned).is_err()
+    {
+        return;
+    }
+    let Ok(Some(mut loaded)) = load(env, project) else {
+        return;
+    };
+    let Some(at) = loaded.held() else {
+        return;
+    };
+    let entry = &mut loaded.registry[at].1;
+    match entry.iter_mut().find(|(key, _)| key == "link") {
+        Some((_, Scalar::Text(held))) if held == slug => return,
+        Some((_, value)) => *value = Scalar::Text(slug.to_owned()),
+        None => entry.push(("link".to_owned(), Scalar::Text(slug.to_owned()))),
+    }
+    let _ = write(&loaded.planned());
+}
+
+/// `flagged_slug(project, env)`: the slug the registry records for the project; `None` when it records none or the
+/// registry cannot be read.
+#[must_use]
+pub fn flagged_slug(env: &Env, project: &Path) -> Option<String> {
+    let path = resolve(project);
+    let path = path.to_str()?;
+    super::registry::read_registry(env)
+        .ok()?
+        .iter()
+        .find(|entry| entry.raw_path == path)?
+        .slug()
+        .map(str::to_owned)
 }
 
 /// Writes what [`plan`] built, as `_write_registry` does: a temporary file beside the registry, then a replace.
