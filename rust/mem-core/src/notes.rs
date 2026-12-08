@@ -9,6 +9,7 @@ mod find;
 mod index;
 mod meta;
 mod new;
+mod project_synthesis;
 mod resolve;
 mod search;
 mod show;
@@ -25,6 +26,7 @@ pub use find::{
 };
 pub use index::{Rendered, apply_index, check_index, render_pending};
 pub use new::{Request as NewRequest, new_note};
+pub use project_synthesis::{Request as ProjectPartRequest, add_part as add_project_part};
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Mode, note_block};

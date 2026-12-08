@@ -20,9 +20,11 @@ mod section;
 mod sources;
 mod verdict;
 
+pub(in crate::notes) use self::headings::{handle_of, headings};
 pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
+pub(in crate::notes) use self::section::bumped;
 pub(in crate::notes) use self::verdict::{
     Loaded, is_summary, load, part_is_clean, summary_is_clean,
 };

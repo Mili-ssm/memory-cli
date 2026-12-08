@@ -186,6 +186,7 @@ fn a_child_holding_the_pipe_open_after_git_exits_times_out() {
         store: dir.path().to_path_buf(),
         removals: Vec::new(),
         timeout: std::time::Duration::from_millis(300),
+        tree: false,
     };
     let started = std::time::Instant::now();
     let fault = process.run(&["status".to_owned()]).unwrap_err();
@@ -195,4 +196,36 @@ fn a_child_holding_the_pipe_open_after_git_exits_times_out() {
     };
     assert!(text.starts_with("Command '['"), "{text}");
     assert!(text.ends_with("' timed out after 10 seconds"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tree_git_runs_in_the_tree_with_no_flags_and_literal_pathspecs() {
+    use super::Process;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("git");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho \"$PWD|$GIT_LITERAL_PATHSPECS|$LC_ALL|$*\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tree = dir.path().canonicalize().unwrap();
+    let process = Process {
+        program: program.display().to_string(),
+        store: tree.clone(),
+        removals: Vec::new(),
+        timeout: std::time::Duration::from_secs(5),
+        tree: true,
+    };
+    let out = process
+        .run(&["rev-parse".to_owned(), "HEAD".to_owned()])
+        .unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    let locale = std::env::var("LC_ALL").unwrap_or_default();
+    assert_eq!(
+        said,
+        format!("{}|1|{locale}|rev-parse HEAD\n", tree.display())
+    );
 }

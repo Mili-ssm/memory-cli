@@ -66,7 +66,7 @@ pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
 }
 
 /// `_bump`: the file with the first `updated:` line of its frontmatter set to `today`.
-fn bumped(text: &str, today: &str) -> String {
+pub(in crate::notes) fn bumped(text: &str, today: &str) -> String {
     let Some(parts) = frontmatter::split(text) else {
         return text.to_owned();
     };
