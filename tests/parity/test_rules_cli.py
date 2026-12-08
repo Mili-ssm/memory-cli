@@ -172,6 +172,7 @@ DEFERRED = {
     "abbreviated": ("layouts", ["rules", "--mor"], {}),
     "equals": ("layouts", ["rules", "--more=api"], {}),
     "twice": ("layouts", ["rules", "--more", "--more"], {}),
+    "empty-topic": ("layouts", ["rules", "--more", ""], {}),
     "help": ("layouts", ["rules", "--help"], {}),
     "broken-file": ("layouts", ["rules"], {"setup": with_broken_file}),
     "broken-store": ("raw", ["rules"], {}),
