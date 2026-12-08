@@ -234,6 +234,7 @@ fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the
     let mut transcript = call(&plain, &cwd, "lesson", "Fine");
     transcript.scope = Scope::Global;
     transcript.origin = Some("transcript");
+    transcript.until = Some("2027-01-01");
     let mut bad_date = call(&plain, &cwd, "lesson", "Fine");
     bad_date.scope = Scope::Global;
     bad_date.until = Some("2027-13-45");
@@ -251,4 +252,51 @@ fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the
     assert!(!config.join("agent-memory").exists());
     assert!(!data.exists(), "no state folder or lock file");
     assert!(!folder.exists());
+}
+
+#[test]
+fn a_record_from_a_transcript_gets_the_end_its_standing_gives() {
+    let world = world();
+    let cwd = world.project.clone();
+    let sources = ["session s1"];
+    let mut one = call(&world.env, &cwd, "lesson", "Seen once");
+    (one.origin, one.sources) = (Some("transcript"), &sources);
+    done(run(&one));
+    let mut light = call(&world.env, &cwd, "lesson", "Seen once, light");
+    (light.origin, light.sources, light.weight) = (Some("transcript"), &sources, Some("light"));
+    done(run(&light));
+    let text =
+        |name: &str| std::fs::read_to_string(world.project.join(format!(".memory/{name}.md")));
+    // unconfirmed: the `unconfirmed` lifetime from today; established by one session at light weight: no end
+    assert!(
+        text("seen-once")
+            .expect("written")
+            .contains("valid_until: '2027-01-05'\n")
+    );
+    assert!(
+        !text("seen-once-light")
+            .expect("written")
+            .contains("valid_until")
+    );
+}
+
+#[test]
+fn a_transcript_call_with_an_end_or_a_held_claim_defers_and_a_bad_session_source_is_refused() {
+    let world = world();
+    let cwd = world.project.clone();
+    let sources = ["session s1"];
+    let mut ended = call(&world.env, &cwd, "lesson", "Ended");
+    (ended.origin, ended.sources, ended.until) = (Some("transcript"), &sources, Some("2027-01-01"));
+    assert!(matches!(run(&ended), Outcome::Defer(_)));
+    let mut first = call(&world.env, &cwd, "lesson", "Held");
+    (first.origin, first.sources) = (Some("transcript"), &sources);
+    done(run(&first));
+    assert!(matches!(run(&first), Outcome::Defer(_)));
+    let bad = ["session s1 project zz"];
+    let mut refused = call(&world.env, &cwd, "lesson", "Bad source");
+    (refused.origin, refused.sources) = (Some("transcript"), &bad);
+    let (_, err, code) = done(run(&refused));
+    assert_eq!(code, 2);
+    assert!(err.contains("is not a session entry"));
+    assert!(!world.project.join(".memory/bad-source.md").exists());
 }

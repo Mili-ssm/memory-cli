@@ -197,6 +197,16 @@ impl<'a> Folders<'a> {
         Ok(found)
     }
 
+    /// The paths of the registered projects (none when the registry cannot be read), as the registry holds them.
+    pub(crate) fn registered_paths(&self) -> Vec<PathBuf> {
+        self.locations
+            .registry()
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
     /// `find_children`: the registered projects strictly inside `project` that have a memory folder, by path.
     pub(crate) fn children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
         if self.env.get("MEM_SANDBOX") == Some("1") {
