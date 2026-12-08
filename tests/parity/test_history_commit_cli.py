@@ -75,6 +75,9 @@ def build(root: Path) -> Machine:
     # per-case copy of the machine. `.git` is outside every snapshot, so both sides still see the same store.
     git(store, "config", "maintenance.auto", "false")
     git(store, "config", "gc.auto", "0")
+    # The engine's own `core.autocrlf=false`: under Git for Windows' system `autocrlf` the first commit would store LF
+    # blobs for CRLF files, which the engine then sees as changed whenever git rehashes them (racily).
+    git(store, "config", "core.autocrlf", "false")
     git(store, "add", "-A")
     git(store, *IDENTITY, "commit", "-q", "-m", "first")
     return machine
