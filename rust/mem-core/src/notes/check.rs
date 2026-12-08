@@ -6,7 +6,7 @@
 //! holds a problem (only a store whose syntheses are clean is judged here); and (inside the others) any text
 //! Python words itself (a YAML error of a note, a name that is not UTF-8, a first author that is not ASCII).
 
-mod fields;
+pub(super) mod fields;
 mod layout;
 mod links;
 mod references;

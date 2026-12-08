@@ -6,7 +6,7 @@
 //! `--apply`, `--undo`, `--recover` and `--group` are not here.
 
 mod candidate;
-mod find;
+pub(super) mod find;
 mod status;
 
 pub use self::candidate::candidate;

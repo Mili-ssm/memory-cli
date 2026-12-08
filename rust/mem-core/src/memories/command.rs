@@ -4,6 +4,7 @@
 //! command.
 
 pub(super) mod act;
+pub(super) mod exclude;
 pub(super) mod lifetimes;
 pub(super) mod scope;
 pub(super) mod screen;

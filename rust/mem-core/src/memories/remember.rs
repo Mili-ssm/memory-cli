@@ -20,6 +20,7 @@ mod screen;
 mod text;
 mod transcript;
 
+use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
@@ -28,8 +29,7 @@ use super::command::{
 };
 use super::model::short_is_backed;
 use super::{
-    MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, Scope, WEIGHTS, load_memories, locations,
-    valid_short, valid_topic,
+    MANUAL, Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic,
 };
 use crate::config::{self, Env};
 use crate::files;
@@ -37,7 +37,7 @@ use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
-use crate::py::{line_count, squash, strip, universal_newlines};
+use crate::py::{line_count, squash, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
 use fields::stored_sources;
@@ -53,7 +53,6 @@ const LINK_REMOTES: &str = "link-remotes";
 const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
 const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
 const SHORT_LIMIT: usize = 120;
-const EXCLUDE_LINES: [&str; 4] = [".memory/", ".memory", "/.memory/", "/.memory"];
 
 /// What the command is asked: the options as typed.
 pub struct Call<'a> {
@@ -178,58 +177,6 @@ fn record(call: &Call, claim: &str, context: Option<&str>, fields: &Fields) -> V
         .map(|short| format!("{} {short}", call.today));
     put("versions", version.map(|version| list(&[version])));
     meta
-}
-
-/// What the call does to `.git/info/exclude`.
-enum Exclude {
-    Nothing,
-    /// The read or the write failed: the warning is printed.
-    Failed,
-    Write(PathBuf, String),
-}
-
-/// `ensure_excluded` for a project whose memories are in its own `.memory/`, up to the write.
-fn plan_exclude(project: &Path, folder: &Path) -> Result<Exclude, Outcome> {
-    if folder.parent() != Some(project) || project.join(PROJECT_DIR).exists() {
-        return Ok(Exclude::Nothing);
-    }
-    let Some(common) = locations::common_dir(project) else {
-        return Ok(Exclude::Nothing);
-    };
-    let exclude = common.join("info").join("exclude");
-    let existing = if exclude.exists() {
-        match std::fs::read(&exclude) {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => universal_newlines(&text),
-                Err(_) => return defer("an exclude file that is not UTF-8"),
-            },
-            Err(_) => return Ok(Exclude::Failed),
-        }
-    } else {
-        String::new()
-    };
-    if existing
-        .lines()
-        .any(|line| EXCLUDE_LINES.contains(&strip(line)))
-    {
-        return Ok(Exclude::Nothing);
-    }
-    let separator = if existing.is_empty() || existing.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    Ok(Exclude::Write(
-        exclude,
-        format!("{existing}{separator}{PROJECT_DIR}/\n"),
-    ))
-}
-
-fn write_exclude(path: &Path, text: &str) -> bool {
-    let made = path
-        .parent()
-        .is_some_and(|folder| std::fs::create_dir_all(folder).is_ok());
-    made && std::fs::write(path, text).is_ok()
 }
 
 /// The new file, named after the claim, `-2`, `-3` ... while the name is taken; the handle and its path.
@@ -634,13 +581,13 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     // the last reason to hand the call over is behind us: Python makes the list before it reads it
     plan.screened.make_list()?;
     let exclude = match project {
-        Some(project) => plan_exclude(project, folder)?,
-        None => Exclude::Nothing,
+        Some(project) if folder.parent() == Some(project) => exclude::plan(project)?,
+        _ => Exclude::Nothing,
     };
     let exclude_failed = match exclude {
         Exclude::Nothing => false,
         Exclude::Failed => true,
-        Exclude::Write(path, text) => !write_exclude(&path, &text),
+        Exclude::Write(path, text) => !exclude::write(&path, &text),
     };
     let written =
         std::fs::create_dir_all(folder).and_then(|()| create(folder, &plan.claim, &plan.rendered));

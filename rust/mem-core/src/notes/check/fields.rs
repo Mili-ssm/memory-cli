@@ -173,7 +173,7 @@ pub(super) fn authors_ok(value: &Value) -> bool {
     matches!(value, Value::List(items) if !items.is_empty() && items.iter().all(filled))
 }
 
-fn disputed_ok(value: &Value) -> bool {
+pub(in crate::notes) fn disputed_ok(value: &Value) -> bool {
     const KEYS: [&str; 4] = ["date", "fact", "source", "quote"];
     let Value::List(entries) = value else {
         return false;
