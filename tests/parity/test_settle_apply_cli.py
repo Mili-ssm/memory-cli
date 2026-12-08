@@ -1,4 +1,4 @@
-"""Differential test of the native `mem settle apply --verdicts F` against the Python launcher (Task 14 P5.1).
+"""Differential test of the native `mem settle apply --verdicts F` against the Python launcher (Task 14 P5.1, P5.2).
 
 One machine is built once: a store with four pairs and the state `settle pending` (Python) leaves after its first
 look. Each case seeds a fresh copy, writes a verdicts file, runs the command through `mem-py`, resets the copy and
@@ -417,6 +417,119 @@ def test_a_merge_that_fails_after_one_write_is_failed_and_partial(lone, machine,
     assert "superseded" in str(files[FOLDER + "judged-m.md"])
 
 
+SUPERSEDE_N = row("judged-n", "new-n", "supersede", "pinned builds replace it")
+DISTINCT_F = row("judged-f", "new-f", "distinct", "different counts")
+DISTINCT_SAME = row("same-a", "same-b", "distinct", "  two  topics ")
+
+
+def test_a_supersede_marks_the_older_record_whatever_the_order_of_the_row(lone, machine, tmp_path):
+    for first, second in [("judged-n", "new-n"), ("new-n", "judged-n")]:
+        rows = [row(first, second, "supersede", "pinned builds replace it")]
+        (code, out, err), files = run_one(lone, machine, tmp_path, verdicts(rows))
+        assert (code, err) == (0, "")
+        assert out == "applied\trow 1\tsettling 1: m:judged-n\tsuperseded by m:new-n\n"
+        entry = json.loads(files[FOLDER + LOG].splitlines()[0])
+        assert entry["decision"] == "supersede" and list(entry["files"]) == ["judged-n"]
+        assert "superseded" in str(files[FOLDER + "judged-n.md"])
+
+
+def test_a_distinct_row_marks_both_records_even_when_the_order_is_unknown(lone, machine, tmp_path):
+    (code, out, _), files = run_one(lone, machine, tmp_path, verdicts([DISTINCT_SAME, DISTINCT_F]))
+    assert code == 0 and out.count("applied") == 2, out
+    assert "kept apart from m:same-b" in out and "kept apart from m:new-f" in out
+    entries = [json.loads(line) for line in files[FOLDER + LOG].splitlines()]
+    assert [list(e["files"]) for e in entries] == [["same-b", "same-a"], ["new-f", "judged-f"]]
+    assert "distinct_from" in str(files[FOLDER + "new-f.md"])
+
+
+def test_the_three_actions_in_one_file_are_judged_and_written_in_turn(lone, machine, tmp_path):
+    rows = [MERGE_M, SUPERSEDE_N, DISTINCT_F, row("same-a", "same-b", "nothing", "")]
+    (code, out, _), files = run_one(lone, machine, tmp_path, verdicts(rows))
+    assert code == 0 and out.count("applied") == 4, out
+    assert len(files[FOLDER + LOG].splitlines()) == 3
+
+
+@pytest.mark.parametrize("second", ["merge", "supersede", "distinct", "nothing"])
+def test_a_pair_that_an_earlier_supersede_or_distinct_changed_is_refused(
+    second, lone, machine, tmp_path
+):
+    for first in [SUPERSEDE_N, row("judged-n", "new-n", "distinct", "apart")]:
+        rows = [first, row("new-n", "judged-n", second, "again")]
+        (code, out, _), _ = run_one(lone, machine, tmp_path, verdicts(rows))
+        assert code == 0 and "already changed by an earlier row" in out.splitlines()[1]
+
+
+SPECIFIC_REFUSALS = {
+    "supersede-no-reason": row("judged-n", "new-n", "supersede", " "),
+    "distinct-no-reason": row("judged-n", "new-n", "distinct", ""),
+    "supersede-undecidable": row("same-a", "same-b", "supersede", "r"),
+    "supersede-flagged-is-allowed": row("judged-f", "new-f", "supersede", "newer count"),
+    "distinct-not-a-pair": row("judged-n", "new-f", "distinct", "r"),
+}
+
+
+@pytest.mark.parametrize("name", list(SPECIFIC_REFUSALS))
+def test_the_rules_of_supersede_and_distinct_rows(name, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(lone, machine, tmp_path, verdicts([SPECIFIC_REFUSALS[name]]))
+    assert (code, err) == (0, "") and out.startswith(("refused", "applied")), out
+
+
+def test_a_supersede_that_cannot_log_is_refused_with_its_failure(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (memories(work) / CURATION).mkdir()
+        verdicts([SUPERSEDE_N, DISTINCT_F])(work)
+
+    (code, out, _), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 0 and out.startswith("refused\trow 1\t[Errno 21] Is a directory")
+    assert FOLDER + LOG not in files
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a 250-character file name passes MAX_PATH only with long paths"
+)
+def test_a_supersede_whose_write_fails_changes_no_record_and_is_refused(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        folder = memories(work)
+        (folder / "judged-n.md").rename(folder / f"{LONG}.md")
+        state = (folder / STATE).read_text(encoding="utf-8").replace('"judged-n"', f'"{LONG}"')
+        (folder / STATE).write_text(state, encoding="utf-8", newline="\n")
+        verdicts([row(LONG, "new-n", "supersede", "r"), NOTHING_N])(work)
+
+    (code, out, _), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 0 and out.startswith("refused\trow 1\t[Errno 36] File name too long"), out
+    assert FOLDER + LOG not in files
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a 250-character file name passes MAX_PATH only with long paths"
+)
+def test_a_distinct_that_fails_after_one_write_is_failed_and_partial(lone, machine, tmp_path):
+    rows = [row("judged-m", LONG, "distinct", "r"), NOTHING_N]
+    (code, out, _), files = run_one(
+        lone, machine, tmp_path, together(long_named_keep, verdicts(rows))
+    )
+    first = out.splitlines()[0]
+    assert code == 0 and first.startswith("failed\trow 1\t[Errno 36] File name too long"), out
+    entry = json.loads(files[FOLDER + LOG].splitlines()[0])
+    assert entry["partial"] is True and list(entry["files"]) == ["judged-m"]
+
+
+@pytest.mark.parametrize(
+    "rows", [[SUPERSEDE_N], [DISTINCT_F], [DISTINCT_SAME]], ids=["supersede", "distinct", "tie"]
+)
+def test_undo_of_a_native_settling_agrees_in_python_and_rust(rows, lone, machine, tmp_path):
+    """Applied natively; then `settle undo 1` by Python and by the binary on a copy each."""
+    outcomes = []
+    for undo in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        verdicts(rows)(work)
+        [(code, _, _)] = execute(lone, machine, work, [Call(apply_args(work))])
+        assert code == 0
+        [(code, out, err)] = execute(undo, machine, work, [Call(["settle", "undo", "1"])])
+        outcomes.append(((code, out, err), masked(snapshot(work))))
+    assert outcomes[0] == outcomes[1] and outcomes[0][0][0] == 0
+
+
 @pytest.fixture
 def rig(lone, beside, machine, tmp_path):
     return lone, beside, machine, tmp_path
@@ -441,6 +554,16 @@ def raw_bytes(data: bytes) -> Callable[[Path], None]:
     return setup
 
 
+def with_text(handle: str, old: str, new: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = memories(work) / f"{handle}.md"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8", newline="\n"
+        )
+
+    return setup
+
+
 def bad_state(work: Path) -> None:
     (memories(work) / STATE).write_bytes(b"{not json")
 
@@ -450,8 +573,21 @@ def no_state(work: Path) -> None:
 
 
 DEFERRED = {
-    "supersede-row": verdicts([MERGE_M, row("judged-n", "new-n", "supersede")]),
-    "distinct-row": verdicts([NOTHING_N, row("judged-f", "new-f", "distinct")]),
+    "supersede-secret-reason": verdicts([
+        row("judged-n", "new-n", "supersede", "key AKIAIOSFODNN7EXAMPLE")
+    ]),
+    "distinct-secret-reason": verdicts([
+        MERGE_M,
+        row("same-a", "same-b", "distinct", "key AKIAIOSFODNN7EXAMPLE"),
+    ]),
+    "supersede-old-with-a-datetime": together(
+        with_text("judged-n", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
+        verdicts([MERGE_M, row("judged-n", "new-n", "supersede")]),
+    ),
+    "distinct-with-a-datetime": together(
+        with_text("new-f", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
+        verdicts([MERGE_M, row("judged-f", "new-f", "distinct")]),
+    ),
     "nan": verdicts('[{"a": NaN}]'),
     "infinity": verdicts("[Infinity]"),
     "duplicate-keys": verdicts(
