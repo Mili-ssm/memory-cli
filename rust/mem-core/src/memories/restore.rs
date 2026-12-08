@@ -8,10 +8,11 @@
 
 mod log;
 
-use super::Memory;
 use super::command::Outcome;
 use super::command::act::{Call, Command, Effect, Plan, refusal, run as act};
+use super::{Memory, write};
 use crate::platform::safe_io::{self, SafeIoError};
+use crate::py::PyError;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -26,11 +27,8 @@ const LOG_FILE: &str = ".curation-log";
 /// `journal.LOG_TAIL_BYTES`: an append-only log is read from its tail, never whole.
 const LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
-/// The log text beside the record; `Ok(None)` when there is none (Python reads that as no entry).
-fn read_log(memory: &Memory) -> Result<Option<String>, Outcome> {
-    let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {
-        return Err(Outcome::Defer("a memory with no file".to_owned()));
-    };
+/// The log text in `folder`; `Ok(None)` when there is none (Python reads that as no entry).
+fn read_log(folder: &Path) -> Result<Option<String>, Outcome> {
     match safe_io::read_tail(&folder.join(LOG_FILE), LOG_TAIL_BYTES) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
@@ -40,18 +38,55 @@ fn read_log(memory: &Memory) -> Result<Option<String>, Outcome> {
     }
 }
 
+/// `last_log_entry` for the handle's record in `folder`: the newest logged entry no restore has used.
+fn last_entry(folder: &Path, handle: &str) -> Result<Option<log::Found>, Outcome> {
+    match read_log(folder)? {
+        Some(text) => log::last_entry(&text, handle).map_err(|why| Outcome::Defer(why.to_owned())),
+        None => Ok(None),
+    }
+}
+
+/// A logged entry as the settle undo checks and restores it.
+pub struct Logged {
+    /// The text of the file before the logged action.
+    pub before: String,
+    /// `str(entry["action"])`.
+    pub action: String,
+    key: String,
+}
+
+/// `records.last_log_entry` for the record `handle` in `folder`; `Defer` when the log is not read exactly as
+/// Python reads it.
+///
+/// # Errors
+/// The [`Outcome::Defer`] that hands the call to Python.
+pub fn last_logged(folder: &Path, handle: &str) -> Result<Option<Logged>, Outcome> {
+    Ok(last_entry(folder, handle)?.map(|found| Logged {
+        before: found.before,
+        action: found.action,
+        key: found.key,
+    }))
+}
+
+/// `journal.restore`: the record at `path` gets the logged text back and the log marks the entry as used. `now` is
+/// the stamp of the marker (Python's real clock).
+///
+/// # Errors
+/// The exception Python raises when the file cannot be replaced or the log cannot be appended.
+pub fn put_back(path: &Path, handle: &str, logged: &Logged, now: &str) -> Result<(), PyError> {
+    write::restore(path, handle, (&logged.before, &logged.key), now)
+}
+
 /// `_restore_memory_text`: the plan, or the refusal Python gives.
 fn plan(memory: &Memory) -> Result<Plan, Outcome> {
     if memory.moved_to.is_some() || memory.moved_from.is_some() {
         return Err(Outcome::Defer("the undo of a move".to_owned()));
     }
     let handle = &memory.handle;
-    let found = match read_log(memory)? {
-        Some(text) => {
-            log::last_entry(&text, handle).map_err(|why| Outcome::Defer(why.to_owned()))?
-        }
-        None => None,
+    let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {
+        return Err(Outcome::Defer("a memory with no file".to_owned()));
     };
+    let found = last_entry(folder, handle)?;
     let Some(found) = found else {
         return Err(refusal(
             "",

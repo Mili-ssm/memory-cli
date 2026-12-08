@@ -1,0 +1,386 @@
+"""Differential test of the native `mem settle undo N` against the Python launcher (Task 14 P3).
+
+One machine is built once: a store with three pairs, settled through Python (`settle pending`, then `settle apply`
+with a merge, a supersede and a distinct verdict, settlings 1 to 3). Each case seeds a fresh copy, runs the command
+through `mem-py`, resets the copy and runs the Rust binary. Compared: exit code, stdout, stderr and every file and
+folder (records in their canonical form, `.curation-log` with the restore stamps masked, `.settle-log` as bytes).
+The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the
+binary leaves the machine as it was and hands the call over.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from memory_cli.core.platform import locks
+from parity.write_cli_world import (
+    LAUNCHER,
+    Call,
+    Machine,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+STATE = ".settle-state.json"
+LOCK = ".settle-lock"
+LOG = ".settle-log"
+CURATION = ".curation-log"
+UNDO = ["settle", "undo"]
+
+
+def record(claim: str, created: str) -> str:
+    lines = ["---", "kind: lesson", f"claim: {claim}", f"created: {created}", "observed: 2"]
+    return "\n".join([*lines, "status: active", "---", "Body.\n"])
+
+
+RECORDS = {
+    "judged-m": record("Cache the build output between runs", "2026-11-01"),
+    "new-m": record("Cache the build output between runs always", "2026-11-02"),
+    "judged-s": record("Retries help the upload", "2026-11-01"),
+    "new-s": record("Retries help the upload twice", "2026-11-03"),
+    "judged-d": record("Rotate the signing keys every quarter", "2026-11-01"),
+    "new-d": record("Rotate the signing keys every quarter always", "2026-11-04"),
+}
+VERDICTS = [
+    {"a": "judged-m", "b": "new-m", "decision": "merge", "reason": "same lesson"},
+    {"a": "judged-s", "b": "new-s", "decision": "supersede", "reason": "newer wording"},
+    {"a": "judged-d", "b": "new-d", "decision": "distinct", "reason": "two different keys"},
+]
+
+
+def build(root: Path) -> Machine:
+    """The machine after Python settled the three pairs."""
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    folder = machine.store / "memories"
+    folder.mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    for name, text in RECORDS.items():
+        (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    judged = [name for name in RECORDS if name.startswith("judged")]
+    state = json.dumps({"judged": judged, "last_apply": None, "acked": 0, "offered": None})
+    (folder / STATE).write_text(state, encoding="utf-8", newline="\n")
+    verdicts = root / "home" / "verdicts.json"
+    verdicts.write_text(json.dumps(VERDICTS), encoding="utf-8", newline="\n")
+    pending, apply = execute(
+        [str(LAUNCHER)],
+        machine,
+        root,
+        [
+            Call(["settle", "pending"]),
+            Call(["settle", "apply", "--verdicts", str(verdicts)]),
+        ],
+    )
+    assert pending[0] == 0, pending
+    assert apply[0] == 0 and apply[1].count("applied") == 3, apply
+    verdicts.unlink()
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("settle-undo-cli"))
+
+
+def memories(work: Path) -> Path:
+    return work / "home" / "store" / "memories"
+
+
+def settled(work: Path, seq: int) -> dict[str, Any]:
+    for line in (memories(work) / LOG).read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        if entry.get("seq") == seq:
+            return entry
+    raise AssertionError(seq)
+
+
+def first_file(work: Path, seq: int) -> Path:
+    return memories(work) / f"{next(iter(settled(work, seq)['files']))}.md"
+
+
+def append_log(text: str, name: str = LOG) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        with (memories(work) / name).open("a", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+
+    return setup
+
+
+def together(*steps: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for step in steps:
+            step(work)
+
+    return setup
+
+
+def edit_record(seq: int) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = first_file(work, seq)
+        path.write_bytes(path.read_bytes() + b"Edited after the settling.\n")
+
+    return setup
+
+
+def entry_with(seq: int, **fields: Any) -> str:
+    base = {
+        "seq": seq,
+        "date": "2026-12-01",
+        "decision": "merge",
+        "older": "judged-m",
+        "newer": "new-m",
+        "reason": "r",
+        "files": {},
+        "claims": {"older": "a", "newer": "b"},
+    }
+    return json.dumps(base | fields) + "\n"
+
+
+@contextlib.contextmanager
+def held(work: Path, taken: bool) -> Generator[None, None, None]:
+    """The settle lock of the copy held by this process while the command runs."""
+    if not taken:
+        yield
+        return
+    fd = locks.open_lock(memories(work) / LOCK)
+    locks.try_lock(fd)
+    try:
+        yield
+    finally:
+        locks.release(fd)
+
+
+def run_one(lone, machine, tmp_path, calls, setup=None, **options):
+    """Both implementations on a copy each; every result and the whole machine afterwards must be equal."""
+    busy = options.pop("busy", False)
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        if setup is not None:
+            setup(work)
+        with held(work, busy):
+            results = execute(command, machine, work, [Call(args, **options) for args in calls])
+        outcomes.append((results, snapshot(work)))
+    python, rust = outcomes
+    assert rust[0] == python[0]
+    assert rust[1] == python[1]
+    return rust
+
+
+@pytest.mark.parametrize("number", [1, 2, 3], ids=["merge", "supersede", "distinct"])
+def test_each_kind_of_settling_is_put_back(number, lone, machine, tmp_path):
+    [(code, out, err)], files = run_one(lone, machine, tmp_path, [[*UNDO, str(number)]])
+    assert (code, err) == (0, "")
+    assert out.count("restored to before") == len(out.splitlines()) >= 1
+    assert f"of settling {number}" in out
+    assert f'{{"undo": {number}, "date"' in files["home/store/memories/" + LOG].decode()
+
+
+def test_the_three_undone_in_one_session_and_the_listing_marks_them(lone, machine, tmp_path):
+    calls = [[*UNDO, "3"], [*UNDO, "1"], [*UNDO, "2"], ["settle", "log", "--all"]]
+    results, _ = run_one(lone, machine, tmp_path, calls)
+    assert [code for code, _, _ in results] == [0, 0, 0, 0]
+    assert results[3][1].count("(undone") == 3
+
+
+def test_a_settling_undone_twice_is_refused(lone, machine, tmp_path):
+    results, _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"], [*UNDO, "1"]])
+    assert results[1][0] == 2 and "already undone" in results[1][2]
+
+
+@pytest.mark.parametrize("number", ["0", "9", "007"])
+def test_an_unknown_settling_is_refused(number, lone, machine, tmp_path):
+    [(code, out, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, number]])
+    assert (code, out) == (2, "") and err.startswith("mem: no settling")
+
+
+def test_a_settling_that_changed_no_record_has_nothing_to_undo(lone, machine, tmp_path):
+    setup = append_log(entry_with(4, files={}))
+    [(code, out, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "4"]], setup)
+    assert (code, out) == (1, "") and "nothing to undo" in err
+
+
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_a_record_edited_since_the_settling_stops_everything(number, lone, machine, tmp_path):
+    [(code, out, err)], files = run_one(
+        lone, machine, tmp_path, [[*UNDO, str(number)]], edit_record(number)
+    )
+    assert (code, out) == (2, "") and "was changed again" in err
+    assert '"undo"' not in files["home/store/memories/" + LOG].decode()
+
+
+def test_a_deleted_record_stops_everything(lone, machine, tmp_path):
+    setup = lambda work: first_file(work, 1).unlink()
+    [(code, _, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
+    assert code == 2 and "was changed again" in err
+
+
+def test_a_missing_curation_log_means_the_logged_text_is_not_the_settlings(lone, machine, tmp_path):
+    setup = lambda work: (memories(work) / CURATION).unlink()
+    [(code, _, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
+    assert code == 2 and "is not the one settling 1 wrote" in err
+
+
+def test_a_restore_by_hand_after_the_settling_stops_the_undo(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        handle = first_file(work, 1).stem
+        [(code, _, _)] = execute([str(LAUNCHER)], machine, work, [Call(["restore", f"m:{handle}"])])
+        assert code == 0
+
+    [(code, _, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
+    assert code == 2 and "was changed again" in err
+
+
+def test_the_decision_of_the_log_must_be_the_one_the_entry_logged(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        path = memories(work) / LOG
+        text = path.read_text(encoding="utf-8").replace(
+            '"decision": "merge"', '"decision": "distinct"'
+        )
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    [(code, _, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup)
+    assert code == 2 and "is not the one settling 1 wrote" in err
+
+
+def test_a_busy_settle_lock_changes_nothing(lone, machine, tmp_path):
+    [(code, out, err)], files = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], busy=True)
+    assert (code, out) == (2, "")
+    assert (
+        err == "mem: another mem settle command is running: nothing was changed, try again later\n"
+    )
+    assert '"undo"' not in files["home/store/memories/" + LOG].decode()
+
+
+def test_a_read_only_store_is_refused(lone, machine, tmp_path):
+    setup = lambda work: (work / "home" / "store" / "mem-store.yaml").unlink()
+    env = {"MEM_MEMORIES": str(machine.store / "memories")}
+    [(code, out, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], setup, env=env)
+    assert (code, out) == (2, "") and err.startswith("mem: the memories folder is inside the store")
+
+
+def test_a_missing_memories_folder_is_refused(lone, machine, tmp_path):
+    nowhere = str(machine.root / "home" / "nowhere")
+    results, files = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], env={"MEM_MEMORIES": nowhere})
+    assert results == [(2, "", "mem: there is no global memories folder.\n")]
+    assert "home/nowhere/" not in files
+
+
+def test_the_root_option_before_the_command_is_native(lone, machine, tmp_path):
+    results, _ = run_one(lone, machine, tmp_path, [["--root", "../store", *UNDO, "2"]])
+    assert results[0][0] == 0
+
+
+@pytest.fixture
+def rig(lone, beside, machine, tmp_path):
+    return lone, beside, machine, tmp_path
+
+
+def defers(rig, args, setup=None, *, crashes=False, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    if not crashes:  # a traceback names the path of the launcher, so it cannot be compared
+        run_one(beside, machine, tmp_path / "beside", [args], setup, **options)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, [Call(args, **options)])
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0, (code, err)
+
+
+def replace_in_log(old: str, new: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = memories(work) / LOG
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def curation_line(work: Path) -> str:
+    return json.dumps({"handle": first_file(work, 1).stem, "before": 1}) + "\n"
+
+
+DEFERRED = {
+    "log-line-only-python-reads": (
+        [*UNDO, "1"],
+        append_log('{"seq": 7, "date": NaN}\n'),
+    ),
+    "log-not-utf8": ([*UNDO, "1"], lambda work: (memories(work) / LOG).write_bytes(b"\xff\n")),
+    "seq-is-true": (
+        [*UNDO, "1"],
+        lambda work: (memories(work) / LOG).write_bytes(
+            b'{"seq": true, "decision": "merge"}\n' + (memories(work) / LOG).read_bytes()
+        ),
+    ),
+    "undo-is-a-huge-int": (
+        [*UNDO, "2"],
+        append_log('{"undo": 18446744073709551615, "date": "2026-12-01"}\n'),
+    ),
+    "decision-hold": ([*UNDO, "1"], replace_in_log('"decision": "merge"', '"decision": "hold"')),
+    "decision-not-text": ([*UNDO, "1"], replace_in_log('"decision": "merge"', '"decision": 5')),
+    "files-a-list": ([*UNDO, "4"], append_log(entry_with(4, files=[1]))),
+    "hashes-not-text": ([*UNDO, "4"], append_log(entry_with(4, files={"judged-m": {"after": 1}}))),
+    "handle-outside-the-folder": (
+        [*UNDO, "4"],
+        append_log(
+            entry_with(4, files={"../new-m": {"before": "a", "after": "b"}}),
+        ),
+    ),
+    "undone-date-not-text": (
+        [*UNDO, "1"],
+        append_log(json.dumps({"undo": 1, "date": 1.5}) + "\n"),
+    ),
+    "curation-log-only-python-reads": (
+        [*UNDO, "1"],
+        append_log('{"handle": "x", "before": NaN}\n', CURATION),
+    ),
+    "curation-log-not-utf8": (
+        [*UNDO, "1"],
+        lambda work: (memories(work) / CURATION).write_bytes(b"\xff\n"),
+    ),
+    "lock-is-a-folder": (
+        [*UNDO, "1"],
+        lambda work: ((memories(work) / LOCK).unlink(), (memories(work) / LOCK).mkdir()),
+    ),
+    "help": ([*UNDO, "--help"], None),
+    "negative": ([*UNDO, "-1"], None),
+    "plus-sign": ([*UNDO, "+1"], None),
+    "two-numbers": ([*UNDO, "1", "2"], None),
+    "no-number": (UNDO, None),
+    "not-a-number": ([*UNDO, "x"], None),
+    "number-too-large": ([*UNDO, "99999999999999999999"], None),
+    "abbreviated-subcommand": (["settle", "und", "1"], None),
+}
+
+
+CRASHES = {"files-a-list"}  # Python ends in a traceback
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
+    args, setup = DEFERRED[case]
+    defers(rig, args, setup, crashes=case in CRASHES)
+
+
+@pytest.mark.parametrize(
+    "env", [{"MEM_SANDBOX": "1"}, {"MEM_REQUIRE_PROTOCOL": "1"}, {"MEM_TODAY": "not-a-day"}]
+)
+def test_an_environment_python_checks_first_is_left_to_python(env, rig):
+    defers(rig, [*UNDO, "1"], None, env=env)

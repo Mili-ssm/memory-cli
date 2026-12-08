@@ -1,12 +1,14 @@
-//! `mem settle log`, `due` and `pending` (`commands/memory/settle.py`, `settle/verdicts.py`): the folder, the
+//! `mem settle log`, `due`, `pending` and `undo` (`commands/memory/settle.py`, `settle/verdicts.py`): the folder, the
 //! read-only refusal and the dispatch they share.
 //!
 //! `log` and `due` read the settle state when `.settle-state.json` already exists and is a valid state: Python
 //! writes the state on first use (and may append to `.gitignore`), and words a state it cannot read itself, both
 //! [`Outcome::Defer`], decided before anything is touched. So are the log lines and values whose Python text this
-//! port does not reproduce. Neither takes a lock or writes a usage line. `pending` is in [`pending`].
+//! port does not reproduce. Neither takes a lock or writes a usage line. `pending` is in [`pending`], `undo` in [`undo`].
 
+mod lock;
 mod pending;
+mod undo;
 
 use crate::config::Env;
 use crate::files::is_dir;
@@ -33,6 +35,8 @@ pub enum Subcommand {
     Due { minutes: f64 },
     /// `settle pending [--json]`.
     Pending { json: bool },
+    /// `settle undo N`.
+    Undo { number: i64 },
 }
 
 /// What a settle subcommand is asked from.
@@ -61,14 +65,22 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
     let folder = folders.memories_root(request.store).map_err(unsupported)?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
         // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due
-        let code = i32::from(matches!(request.subcommand, Subcommand::Due { .. }));
-        return Ok(done(String::new(), String::new(), code));
+        return Ok(match request.subcommand {
+            Subcommand::Due { .. } => done(String::new(), String::new(), 1),
+            Subcommand::Undo { .. } => done(
+                String::new(),
+                "mem: there is no global memories folder.\n".to_owned(),
+                2,
+            ),
+            _ => done(String::new(), String::new(), 0),
+        });
     };
     if in_read_only_store(request.store, &[&folder]) {
         return Ok(done(String::new(), format!("{READ_ONLY_MEMORIES}\n"), 2));
     }
     let out = match request.subcommand {
         Subcommand::Pending { json } => return pending::run(&folder, request, json),
+        Subcommand::Undo { number } => return undo::run(&folder, request, number),
         Subcommand::Log { all } => {
             let state = load_state(&folder)?;
             let log = read_log(&folder)?;
@@ -109,6 +121,17 @@ fn load_state(folder: &Path) -> Result<Map<String, Value>, Outcome> {
 /// `settle_verdicts.read_log`: the objects among the lines. A log that is not UTF-8 or holds a line only Python
 /// reads is Python's; one that cannot be read is empty.
 fn read_log(folder: &Path) -> Result<Vec<Map<String, Value>>, Outcome> {
+    Ok(read_log_lines(folder)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
+}
+
+/// A line of the log and the object it holds.
+type LogLine = (String, Map<String, Value>);
+
+/// [`read_log`] with the text of each line, for a reader that needs the order of an object's keys.
+fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
     let Ok(bytes) = std::fs::read(folder.join(LOG_NAME)) else {
         return Ok(Vec::new());
     };
@@ -118,7 +141,7 @@ fn read_log(folder: &Path) -> Result<Vec<Map<String, Value>>, Outcome> {
     let mut found = Vec::new();
     for line in universal_newlines(&text).split('\n') {
         match parse(line) {
-            Ok(Some(Value::Object(entry))) => found.push(entry),
+            Ok(Some(Value::Object(entry))) => found.push((line.to_owned(), entry)),
             Ok(_) => {}
             Err(_) => return defer(NOT_REPRODUCED),
         }

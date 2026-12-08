@@ -35,7 +35,7 @@ mod write;
 pub use command::Outcome;
 pub use command::act::Call as HandleCall;
 pub use command::screen::{Screened, make_terms_list, screen};
-pub use command::{READ_ONLY_MEMORIES, defer, done, in_read_only_store};
+pub use command::{READ_ONLY_MEMORIES, defer, done, in_read_only_store, run_locked};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curate::{Call as CurateCall, Only as CurateOnly, curate, curate_done};
 pub use curation::{
@@ -68,7 +68,7 @@ pub use remember::{
     Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
     words as claim_words,
 };
-pub use restore::restore;
+pub use restore::{Logged, last_logged, put_back, restore};
 pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;

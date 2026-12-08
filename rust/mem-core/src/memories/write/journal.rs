@@ -104,18 +104,14 @@ pub fn log_before(memory: &Memory, action: &str, now: &str) -> Result<(), PyErro
 /// # Errors
 /// The exception Python raises when the file cannot be replaced or the log cannot be appended.
 pub(in crate::memories) fn restore(
-    memory: &Memory,
-    before: &str,
-    key: &str,
+    path: &Path,
+    handle: &str,
+    (before, key): (&str, &str),
     now: &str,
 ) -> Result<(), PyError> {
-    let path = memory
-        .path
-        .as_deref()
-        .ok_or_else(|| PyError::new("ValueError", "the memory has no file"))?;
     safe_io::replace_file(path, before.as_bytes(), None).map_err(|e| io_error(path, &e))?;
     let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
-    safe_io::append_text(&log, &marker(now, &memory.handle, key)).map_err(|e| io_error(&log, &e))
+    safe_io::append_text(&log, &marker(now, handle, key)).map_err(|e| io_error(&log, &e))
 }
 
 #[cfg(test)]
