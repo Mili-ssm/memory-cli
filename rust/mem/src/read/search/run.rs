@@ -114,7 +114,8 @@ struct Ranked<'a> {
 
 struct Search<'a> {
     options: &'a Options,
-    root: &'a Path,
+    /// `None` for a memories-only search with no store folder.
+    root: Option<&'a Path>,
     today: String,
     corpus: Option<&'a Corpus>,
     loaded: Option<&'a Loaded>,
@@ -208,7 +209,7 @@ impl Search<'_> {
                 .unwrap_or(MEMORY_CAP),
             all_memories: options.all_memories,
         };
-        let scopes = loaded.hits(&tokens, &self.today, shown, (self.env, Some(self.root)));
+        let scopes = loaded.hits(&tokens, &self.today, shown, (self.env, self.root));
         let mut printed = Vec::new();
         let mut forgotten = 0;
         for scope in scopes {
@@ -280,8 +281,11 @@ impl Search<'_> {
     /// `_deeper_hit`: whether a `--deep` search would print more note lines than the default one did.
     /// `Err` when the notes of every type cannot be read the way the first build could.
     fn deeper_hit(&mut self, query: &str, printed: usize) -> Result<bool, ()> {
+        let Some(root) = self.root else {
+            return Ok(false);
+        };
         if matches!(self.full, Full::Unbuilt) {
-            self.full = match Corpus::build(self.root, &note_filters(self.options, None)) {
+            self.full = match Corpus::build(root, &note_filters(self.options, None)) {
                 Ok((corpus, warnings)) => {
                     for warning in &warnings {
                         self.sink.err(warning);
@@ -479,10 +483,10 @@ impl Search<'_> {
 fn rank_query<'a>(
     options: &Options,
     corpus: Option<&'a Corpus>,
-    root: &Path,
+    root: Option<&Path>,
     query: &str,
 ) -> Ranked<'a> {
-    let Some(corpus) = corpus else {
+    let (Some(corpus), Some(root)) = (corpus, root) else {
         return Ranked {
             kept: Vec::new(),
             hidden: Vec::new(),
@@ -511,12 +515,12 @@ fn rank_query<'a>(
 
 /// The memory lists a search sees, or `None` when Python must answer: a case `load` leaves to it, a file that cannot
 /// be read, a parent or child dropped for size or time (Python words those lines).
-fn load_lists(options: &Options, root: &Path, env: &Env) -> Option<Loaded> {
+fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loaded> {
     let cwd = std::env::current_dir().ok();
     let request = Request {
         cwd: cwd.as_deref(),
         env,
-        store: Some(root),
+        store: root,
         children: options.children,
         exclude: &HashSet::new(),
         clock: Instant::now,
@@ -526,12 +530,13 @@ fn load_lists(options: &Options, root: &Path, env: &Env) -> Option<Loaded> {
 }
 
 /// Runs the search; `None` when Python must answer it.
-pub(super) fn execute(options: &Options, root: &Path, env: &Env) -> Option<Done> {
+pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Option<Done> {
     let with_notes = options.scope != Where::Memories;
     let mut sink = Sink::default();
     // `--type` set, or `--deep`: every type counts; else knowledge notes only
     let default_type = options.filter("type").is_none().then_some("knowledge");
     let corpus = if with_notes {
+        let root = root?;
         let filters = note_filters(options, options.filter("type").or(default_type));
         match Corpus::build(root, &filters) {
             Ok((corpus, warnings)) => {
@@ -566,7 +571,7 @@ pub(super) fn execute(options: &Options, root: &Path, env: &Env) -> Option<Done>
         today: config::today(env),
         corpus: corpus.as_ref(),
         loaded: loaded.as_ref(),
-        names: if options.handles && with_notes {
+        names: if let (true, Some(root)) = (options.handles && with_notes, root) {
             short_handles(root)
         } else {
             HashMap::new()

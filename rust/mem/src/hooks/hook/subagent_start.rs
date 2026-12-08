@@ -11,8 +11,6 @@
 
 use mem_core::platform::WINDOWS;
 use std::ffi::OsString;
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 const OWN_AGENTS: [&str; 5] = [
     "memory-researcher",
@@ -76,25 +74,7 @@ pub(super) fn output(text: &str) -> Vec<u8> {
 /// Runs `mem-py ARGS` (`hook` and what follows) with `input` on its standard input and the parent's output; its exit code, or 1 without
 /// a launcher.
 pub(super) fn forward(args: &[OsString], input: &[u8]) -> i32 {
-    let Some(launcher) = crate::fallback::launcher() else {
-        eprintln!("mem: the Python launcher `mem-py` is not next to this binary");
-        return 1;
-    };
-    let child = Command::new(launcher)
-        .args(args)
-        .stdin(Stdio::piped())
-        .spawn();
-    let Ok(mut child) = child else {
-        return 1;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input);
-    }
-    child
-        .wait()
-        .ok()
-        .and_then(|status| status.code())
-        .unwrap_or(1)
+    crate::fallback::run(args, Some(input))
 }
 
 #[cfg(test)]

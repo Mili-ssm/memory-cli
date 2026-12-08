@@ -8,7 +8,7 @@
 //! Left to Python, by design: `--project`, `--all-projects` and `--deep` (other projects' memories, sources and
 //! syntheses); a parse error, an abbreviated option or a `--` that is not `[options] -- QUERY` (a `--` after an option
 //! that wants a value, a second `--`, words after the query, no query: argparse words and reads those its own way); a query
-//! without words, `--links` with `--offset`; a store that is not a folder; a sandboxed or protocol-pinned session;
+//! without words, `--links` with `--offset`; a store that is not a folder (a memories-only search runs without one); a sandboxed or protocol-pinned session;
 //! whatever the loaders of `mem-core` return `Unsupported` for (a linked project Python would write, a note with a
 //! YAML error PyYAML words, a memory file that cannot be read, a parent dropped for size, a parent or child record
 //! that git tracks and Python marks `from repository`).
@@ -301,11 +301,14 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(options) => options,
     };
-    let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() {
-        return None;
-    }
-    let done = run::execute(&options, &root, &env)?;
+    let root = config::resolve_store(root_arg, &env).ok()?;
+    // `_memories_need_no_store`: a memories-only search runs without a store folder; any other call needs one
+    let store = match root.as_deref() {
+        Some(folder) if folder.is_dir() => Some(folder),
+        _ if options.scope == Where::Memories => None,
+        _ => return None,
+    };
+    let done = run::execute(&options, store, &env)?;
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
@@ -325,13 +328,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     let cwd = std::env::current_dir().ok();
     for entry in &done.log {
-        usage::log_usage(
-            Some(&root),
-            entry,
-            &env,
-            &usage::utc_stamp(&env),
-            cwd.as_deref(),
-        );
+        usage::log_usage(store, entry, &env, &usage::utc_stamp(&env), cwd.as_deref());
     }
     Some(done.code)
 }

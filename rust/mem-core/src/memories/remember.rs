@@ -1,11 +1,11 @@
-//! `mem remember` for a project or the global scope, without a transcript origin (`commands/memory/remember.py::
-//! _remember`, `memories/write.py::write_memory`): write a new memory in the folder, say where, and name the
+//! `mem remember` for a project or the global scope (`commands/memory/remember.py::_remember`,
+//! `memories/write.py::write_memory`; what a transcript origin adds is in `transcript.rs`): write a new memory in the folder, say where, and name the
 //! memories that look like it.
 //!
 //! The command runs in Python's order under the write lock: the refusals that print, the load, the identical-claim
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
 //! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
-//! transcript origin, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
+//! transcript origin with an end date, or whose claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
 //! run, a project the store links by its remote, settings Python reports problems about) is decided before the
 //! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
@@ -18,8 +18,9 @@
 mod fields;
 mod screen;
 mod text;
+mod transcript;
 
-use super::command::lifetimes::load_for;
+use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
     Outcome, defer, done, in_read_only_store, log_usage_line, plan_registry, plus_days,
@@ -126,6 +127,9 @@ struct Fields {
     sources: Vec<String>,
     log: Vec<String>,
     short: Option<String>,
+    /// The release date and triage a record from a transcript gets from its standing.
+    released: Option<String>,
+    triage: Option<&'static str>,
 }
 
 /// The end date of the memory: chosen by hand (`--until`, marked `manual`), or the lifetime of its kind.
@@ -161,6 +165,8 @@ fn record(call: &Call, claim: &str, context: Option<&str>, fields: &Fields) -> V
     put("origin", some(call.origin));
     put("reach", some(call.reach));
     put("weight", some(call.weight));
+    put("triage", some(fields.triage));
+    put("released", some(fields.released.as_deref()));
     put("short", some(fields.short.as_deref()));
     let by_model = fields.short.is_some() && !call.user_read;
     put("short_by", some(by_model.then_some("model")));
@@ -433,6 +439,7 @@ fn check_options(call: &Call) -> Result<(), Outcome> {
 struct Checked<'a> {
     body_path: Option<&'a str>,
     end: End,
+    lifetimes: Lifetimes,
 }
 
 /// The reasons to hand the call over that need a read: the body file, `link-remotes`, the settings, the folder.
@@ -474,7 +481,11 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
     if files::is_link(&target.folder) || (target.folder.exists() && !target.folder.is_dir()) {
         return defer("a memory folder Python refuses or cannot create");
     }
-    Ok(Checked { body_path, end })
+    Ok(Checked {
+        body_path,
+        end,
+        lifetimes,
+    })
 }
 
 /// The YAML head of the new file.
@@ -517,12 +528,23 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
     let Some((sources, log)) = stored_sources(call.sources, call.outcome, on) else {
         return defer("a session source with characters whose lower case may differ");
     };
-    let fields = Fields {
+    let mut fields = Fields {
         end: checked.end,
         sources,
         log,
         short,
+        released: None,
+        triage: None,
     };
+    if transcript::is_from(call) {
+        let edges = transcript::edge_entries(call, folders, &fields.sources)?;
+        fields.sources.extend(edges);
+        let standing =
+            transcript::standing(call, target.scope, &fields.sources, &checked.lifetimes)?;
+        fields.end = standing.end;
+        fields.released = standing.released;
+        fields.triage = standing.triage;
+    }
     let head = render_head(call, &claim, context.as_deref(), &fields)?;
     let registry = match &target.project {
         Some(project) => plan_registry(call.env, project, call.today)?,
@@ -545,6 +567,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         call.scope == Scope::Global,
         call.owner_approved,
     )?;
+    transcript::check_sessions(call)?;
     Ok(Plan {
         target,
         claim,
@@ -594,10 +617,10 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
         folder,
     } = &plan.target;
     let existing = load_memories(folder, *scope);
-    let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
-    if let Some(outcome) = deferral_by_records(call, plan, &live) {
+    if let Some(outcome) = deferral_by_records(call, plan, &existing) {
         return Ok(outcome);
     }
+    let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
     if !call.force {
         let same = same_claims(&live, &plan.claim);
         if !same.is_empty() {
@@ -672,24 +695,32 @@ pub fn run(call: &Call) -> Outcome {
 /// or state folder behind; `apply` asks again under the lock, where another writer may have changed the folder.
 fn deferral_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
     let existing = load_memories(&plan.target.folder, plan.target.scope);
-    let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
-    deferral_by_records(call, plan, &live)
+    deferral_by_records(call, plan, &existing)
 }
 
 /// A live memory with characters whose Unicode tables may differ, or, when no duplicate answers the call first,
 /// a set of related memories this port cannot order.
-fn deferral_by_records(call: &Call, plan: &Plan, live: &[&Memory]) -> Option<Outcome> {
-    if live.iter().any(|m| {
+fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<Outcome> {
+    let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
+    let candidates = if transcript::from_session(call) {
+        transcript::with_lapsed(existing, &live, call.today)
+    } else {
+        live.clone()
+    };
+    if candidates.iter().any(|m| {
         uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
     }) {
         return Some(Outcome::Defer(
             "a memory with characters whose Unicode tables may differ".to_owned(),
         ));
     }
-    if !call.force && !same_claims(live, &plan.claim).is_empty() {
-        return None;
+    if !call.force && !same_claims(&candidates, &plan.claim).is_empty() {
+        // a claim a session shows again is counted as a sighting by Python
+        return transcript::is_from(call).then(|| {
+            Outcome::Defer("a claim a record from a transcript already holds".to_owned())
+        });
     }
-    related(&readable(live), &plan.claim)
+    related(&readable(&live), &plan.claim)
         .is_none()
         .then(|| Outcome::Defer("a count this port cannot order".to_owned()))
 }
@@ -711,9 +742,6 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
             .any(|date| strict_date(date).is_none())
     {
         return defer("a value the parser refuses");
-    }
-    if call.origin == Some("transcript") {
-        return defer("a record from a transcript");
     }
     if call.scope == Scope::Global && call.env.get(SETTLE_FLAG) == Some("1") {
         return defer("a global write that may start a settle run");
