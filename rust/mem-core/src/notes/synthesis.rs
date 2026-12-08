@@ -28,6 +28,7 @@ pub(in crate::notes) use self::verdict::{
 };
 
 use self::covered::covered_by;
+pub(in crate::notes) use self::plan::is_handle;
 use self::plan::{Options, Plan, plan};
 use super::topics::Topics;
 use crate::config::Env;
