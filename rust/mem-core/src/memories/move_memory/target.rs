@@ -33,6 +33,17 @@ fn plain(path: &Path) -> Option<Vec<Component<'_>>> {
 /// for a path that is not absolute and plain.
 pub(super) fn relative_path(of: &Path, start: &Path) -> Option<String> {
     let (of, start) = (plain(of)?, plain(start)?);
+    // `ntpath.relpath` compares case-insensitively and raises across drives: a pair that is equal only when case is
+    // ignored, or another drive, is left to Python
+    if cfg!(windows)
+        && (of.first() != start.first()
+            || of
+                .iter()
+                .zip(&start)
+                .any(|(a, b)| a != b && a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
+    {
+        return None;
+    }
     let common = of.iter().zip(&start).take_while(|(a, b)| a == b).count();
     let mut parts: Vec<String> = start[common..].iter().map(|_| "..".to_owned()).collect();
     parts.extend(
@@ -99,7 +110,8 @@ pub(super) fn resolve_target(
     Ok(Target { here, root, folder })
 }
 
-#[cfg(test)]
+// POSIX paths: on Windows they are not absolute
+#[cfg(all(test, unix))]
 mod tests {
     use super::relative_path;
     use std::path::Path;
