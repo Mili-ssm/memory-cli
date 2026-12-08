@@ -130,9 +130,6 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     let part = plan::clean_part(call.heading, &body).or_else(defer)?;
     let block = plan::block(&part, &paths, call.today, head.as_deref());
     let text = new_text(&path, call.name, &part, &block, call.today)?;
-    let uncommitted = head
-        .as_deref()
-        .is_some_and(|h| tree::changed(&top, h, &paths));
     if let Err(error) = write(&folder, &path, &text) {
         return Ok(done(
             String::new(),
@@ -140,6 +137,10 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
             1,
         ));
     }
+    // after the write, as `covers_uncommitted` in Python: the written file may lie under a covered path
+    let uncommitted = head
+        .as_deref()
+        .is_some_and(|h| tree::changed(&top, h, &paths));
     let reference = format!("p:{}#{}", call.name, part.handle);
     let warning = if uncommitted {
         format!(
