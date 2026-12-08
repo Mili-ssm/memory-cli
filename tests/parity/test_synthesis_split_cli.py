@@ -185,6 +185,48 @@ def test_the_status_of_a_store_with_no_receipt(setup, lone, machine, tmp_path):
     assert json.loads(out)["groups"] == []
 
 
+def crlf(text: str) -> str:
+    return text.replace("\n", "\r\n")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        store_file("knowledge/queue/n0.md", "\ufeff" + note("queues#basics", "queue, shard")),
+        store_file("knowledge/queue/n1.md", crlf(note("queues#basics", "queue, shard"))),
+        store_file(
+            "knowledge/queue/n2.md",
+            note("queues#basics", "queue, shard").replace(
+                "A claim\ntopics", "Ñandú ñ 日本\ntopics", 1
+            ),
+        ),
+        store_file(
+            "literature/queue/paper.md",
+            "---\ntitle: Ñandú, la 日本 paper\ntopics: [queue]\npart_of: queues#basics\n---\n\nx\n",
+        ),
+        store_file(
+            "knowledge/queue/n3.md",
+            note("queues#basics", "queue, shard").replace(
+                "level: basic", "level: basic\nsuperseded_by: n4"
+            ),
+        ),
+    ],
+    ids=[
+        "bom-note",
+        "crlf-note",
+        "non-ascii-claim",
+        "non-ascii-title",
+        "superseded-member",
+    ],
+)
+def test_a_candidate_matches_python_on_encodings_and_superseded_members(
+    setup, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, candidate(), setup=setup)
+    assert (code, err) == (0, "")
+    assert json.loads(out)["destination"] == "queue"
+
+
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 
@@ -214,7 +256,15 @@ def a_shared_destination(work: Path) -> None:
     store_file("syntheses/also-shard.md", SHARDS)(work)
 
 
+LONE_CR_NOTE = '---\rpart_of: "s:queues#basics"\r---\nbody one'
+
 DEFERRED = {
+    "a-crlf-synthesis": (candidate(), store_file("syntheses/queues.md", crlf(QUEUES))),
+    "a-lone-cr-in-a-member": (candidate(), store_file("literature/x/a.md", LONE_CR_NOTE)),
+    "a-lone-cr-in-a-bystander": (
+        candidate(),
+        store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("\n", "\r")),
+    ),
     "no-such-part": (candidate("s:queues#nothing"), None),
     "no-such-synthesis": (candidate("s:nothing#basics"), None),
     "no-section": (candidate("s:queues"), None),
@@ -256,3 +306,16 @@ def test_a_sandboxed_or_protocol_pinned_session_goes_to_python(
     variable, lone, beside, machine, tmp_path
 ):
     defers((lone, beside, machine, tmp_path), STATUS, env={variable: "1"})
+
+
+def test_a_held_run_lock_sends_the_status_to_python_without_a_write(lone, machine, tmp_path):
+    fcntl = pytest.importorskip("fcntl")
+
+    work = reset(machine, tmp_path / "lone")
+    store_file(".split-recovery/run.lock", "")(work)
+    before = snapshot(work)
+    with (store_of(work) / ".split-recovery" / "run.lock").open("rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        [(code, _, err)] = execute(lone, machine, work, [Call(STATUS)])
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0

@@ -4,6 +4,7 @@ use super::find::{self, Candidate, Part};
 use super::{no_links, reply};
 use crate::files;
 use crate::memories::{Outcome, defer};
+use crate::notes::discover::note_files;
 use crate::notes::meta::get;
 use crate::notes::synthesis::{Loaded, is_handle, is_summary, load};
 use crate::notes::{Note, Topics, discover_notes};
@@ -163,9 +164,27 @@ pub fn candidate(store: &Path, part: &str, topic: &str) -> Outcome {
     }
 }
 
+/// Python reads a note for `_part_of_notes` with CRLF as the only newline it converts, `discover_notes` with
+/// universal newlines: a lone CR makes the two disagree on what a note holds, so such a store is Python's.
+fn lone_cr_free(root: &Path) -> Result<(), Outcome> {
+    let lone = |path: &Path| {
+        std::fs::read(path).is_ok_and(|bytes| {
+            bytes
+                .iter()
+                .enumerate()
+                .any(|(i, &b)| b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
+        })
+    };
+    if note_files(root).iter().any(|(_, path, _)| lone(path)) {
+        return defer("a note with a lone carriage return");
+    }
+    Ok(())
+}
+
 fn answer(root: &Path, part: &str, topic: &str) -> Result<Outcome, Outcome> {
     let library = load(root).or_else(|_| defer("a synthesis Python reads differently"))?;
     let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
+    lone_cr_free(root)?;
     let notes = discover_notes(root);
     let parts: Vec<Part> = library
         .iter()
