@@ -49,17 +49,21 @@ fn parent_in(root: &Path) -> Option<PathBuf> {
 
 /// The `sys.path` entries the `.pth` files of `site` add, as `site.addpackage` reads them (a blank line, a `#` line
 /// and a missing folder add nothing; a relative path is taken from `site`). `None` when a line is code to run
-/// (only the `import _virtualenv` of virtualenv is known to leave `memory_cli` alone) or a file is unreadable.
+/// (only the `import _virtualenv` of virtualenv is known to leave `memory_cli` alone), a file is unreadable, or a
+/// `.start` file exists (Python 3.15 runs its entry points at start-up, and they could change `sys.path`).
 fn pth_entries(site: &Path) -> Option<Vec<PathBuf>> {
     let mut entries = Vec::new();
     for file in std::fs::read_dir(site).ok()?.filter_map(Result::ok) {
         let name = file.file_name();
         let name = name.to_string_lossy();
+        if name.ends_with(".start") {
+            return None;
+        }
         if !name.ends_with(".pth") || name.starts_with('.') {
             continue;
         }
         let text = std::fs::read_to_string(file.path()).ok()?;
-        for line in text.lines().map(str::trim_end) {
+        for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -130,6 +134,16 @@ pub(crate) fn install(env: &Env) -> Option<Install> {
     }
     let interpreter = shebang(&fallback::launcher()?, env.get_exact("PATH"))?;
     let package_parent = package_parent(&interpreter)?;
+    // `PYTHONPATH` comes before site-packages in `sys.path`: its first folder holding `memory_cli` is the one Python
+    // imports, so it must be the folder found here.
+    let first_on_path = env.get("PYTHONPATH").and_then(|value| {
+        std::env::split_paths(value).find(|entry| entry.join("memory_cli/__init__.py").is_file())
+    });
+    if let Some(entry) = first_on_path
+        && entry.canonicalize().ok().as_ref() != Some(&package_parent)
+    {
+        return None;
+    }
     Some(Install {
         interpreter,
         package_parent,
@@ -218,6 +232,9 @@ mod tests {
         // a hidden file is not read by Python; a relative line is taken from site-packages
         let (dir, python) = editable(&[(".hidden.pth", "SRC"), ("a.pth", "../../../../src")]);
         assert_eq!(package_parent(&python), Some(src_of(&dir)));
+        // site.addpackage strips both ends of a line
+        let (dir, python) = editable(&[("_x.pth", "  SRC  \n")]);
+        assert_eq!(package_parent(&python), Some(src_of(&dir)));
     }
 
     #[test]
@@ -229,6 +246,8 @@ mod tests {
             // a folder without the package, or nothing
             &[("_x.pth", "/no/such/folder")],
             &[],
+            // a .start entry point runs at start-up (Python 3.15) and could move sys.path
+            &[("_x.pth", "SRC"), ("x.start", "pkg.mod:hook")],
         ] {
             let (_dir, python) = editable(files);
             assert_eq!(package_parent(&python), None, "{files:?}");
