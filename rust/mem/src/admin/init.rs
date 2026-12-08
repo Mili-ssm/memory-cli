@@ -119,7 +119,7 @@ fn set_folder_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn set_folder_mode(_path: &Path, _mode: u32) -> std::io::Result<()> {
-    Ok(())
+    Err(ErrorKind::Unsupported.into()) // `run` hands every call to Python there
 }
 
 fn copy_templates(folder: &Path) -> std::io::Result<()> {
