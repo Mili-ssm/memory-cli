@@ -3,10 +3,12 @@
 //! a value: field validation belongs to `mem check` and the writers, not to reading.
 
 mod check;
+mod curate;
 mod discover;
 mod due;
 mod find;
 mod index;
+mod integrate;
 mod meta;
 mod new;
 mod project_synthesis;
@@ -18,6 +20,7 @@ mod synthesis;
 mod topics;
 
 pub use check::{Problem, check, check_scoped};
+pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json};
 pub use due::due_counts;
 pub use find::{
@@ -25,6 +28,7 @@ pub use find::{
     short_handles,
 };
 pub use index::{Rendered, apply_index, check_index, render_pending};
+pub use integrate::candidates as integrate_candidates;
 pub use new::{Request as NewRequest, new_note};
 pub use project_synthesis::{Request as ProjectPartRequest, add_part as add_project_part};
 pub use resolve::{Resolved, resolve_note};

@@ -6,15 +6,22 @@
 //! [`Outcome::Defer`] of the call, settled before anything is printed: a memory file that cannot be read (Python
 //! names it on stderr), a location Python resolves with side effects, a project synthesis, a lesson whose balance
 //! got worse. Nothing is written.
+//!
+//! `--done` (`curate_done`) records the pass over the same folders: the decision keys and the day, in the two state
+//! files of the data folder, one after the other as Python writes them. A store that is a git repository would also
+//! be committed (`_curate_commit_pass`); that path is Python's, so such a call is a deferral.
 
+mod done;
 mod queue;
 
-use super::curation::{Options, decisions, project_key};
+use super::curation::{Marks, Options, Passes, decisions, project_key};
 use super::search::{Folders, forget_after_of, marks_at_start};
 use super::{Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer, done, load_memories};
-use crate::config::{Env, data_dir};
-use crate::files::{is_link, resolve};
+use crate::config::{Env, STORE_MARKER, data_dir};
+use crate::files::{self, is_dir, is_link, resolve};
+use crate::platform::safe_io::replace_file;
 use queue::{Scoped, Settings, lines};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const SYNTHESES_DIR: &str = "syntheses";
@@ -209,4 +216,156 @@ fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
         format!("{}\n", out.join("\n"))
     };
     Ok(done(stdout, String::new(), 0))
+}
+
+/// A folder a pass covers: its scope, its resolved path and the decision keys of its queue.
+struct Covered {
+    scope: Scope,
+    path: String,
+    keys: Vec<String>,
+}
+
+fn covered(
+    places: &Places,
+    loaded: &[Loaded],
+    scopes: &[Scoped<'_>],
+) -> Result<Vec<Covered>, Outcome> {
+    let mut out: Vec<Covered> = Vec::new();
+    for (each, scoped) in loaded.iter().zip(scopes) {
+        let folder = match each.scope {
+            Scope::Project => places.project.as_ref().map(|(_, folder)| folder.as_path()),
+            Scope::Global => places.global.as_deref(),
+        };
+        let Some(folder) = folder.filter(|f| is_dir(f)) else {
+            continue;
+        };
+        let Some(path) = resolve(folder).to_str().map(str::to_owned) else {
+            return defer("a folder path that is not UTF-8");
+        };
+        if out.iter().any(|c| c.path == path) {
+            return defer("two scopes in one folder");
+        }
+        let keys = scoped.found.keys().into_keys().collect();
+        out.push(Covered {
+            scope: each.scope,
+            path,
+            keys,
+        });
+    }
+    Ok(out)
+}
+
+/// The state file `name` of the data folder as Python's `_write_*` finds it: its path, and an `Err` for what only
+/// Python words (it exists and cannot be read, or the file or its folder is a link).
+fn state_file(dir: &Path, name: &str) -> Result<PathBuf, Outcome> {
+    let path = dir.join(name);
+    if is_link(&path) || is_link(dir) {
+        return defer("a linked state file");
+    }
+    match std::fs::read(&path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return defer("a state file that cannot be read"),
+    }
+    Ok(path)
+}
+
+/// Python words a failed write with the random name of its temporary file (`[Errno 13] ...: '.x.json.k3j.tmp'`), which
+/// no port can repeat: a data folder (or the nearest one that exists) that takes no file is Python's, decided before
+/// the first write.
+fn takes_files(dir: &Path) -> Result<(), Outcome> {
+    let nearest = dir
+        .ancestors()
+        .find(|p| std::fs::symlink_metadata(p).is_ok());
+    match nearest {
+        Some(folder) if folder.is_dir() && tempfile::tempfile_in(folder).is_ok() => Ok(()),
+        _ => defer("a data folder that takes no new file"),
+    }
+}
+
+fn write_state(path: &Path, text: &str) -> Result<(), Outcome> {
+    let result = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| replace_file(path, text.as_bytes(), None));
+    result.map_err(|error| {
+        done(
+            String::new(),
+            format!("mem: {}\n", files::io_error(path, &error).message),
+            2,
+        )
+    })
+}
+
+/// Runs `mem curate --done` for the scopes asked: records the keys and the day of the folders covered and says how
+/// many items each held.
+#[must_use]
+pub fn curate_done(call: &Call<'_>) -> Outcome {
+    match record(call) {
+        Ok(outcome) | Err(outcome) => outcome,
+    }
+}
+
+fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
+    let places = places(call)?;
+    let loaded = load(call, &places)?;
+    let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
+        return defer("a fill attempts file only Python's json reads");
+    };
+    let scopes = found(&loaded, &attempts, call.today)?;
+    let covered = covered(&places, &loaded, &scopes)?;
+    if let Some(store) = call.store {
+        if std::fs::symlink_metadata(store.join(".git")).is_ok() {
+            return defer("a store that is committed after the pass");
+        }
+        if !covered.is_empty() && !files::is_file(&store.join(STORE_MARKER)) {
+            return defer("a read-only store");
+        }
+    }
+    if covered.is_empty() {
+        return Ok(done(String::new(), String::new(), 0));
+    }
+    let Some(dir) = data_dir(call.env) else {
+        return defer("no data folder");
+    };
+    takes_files(&dir)?;
+    let marks_path = state_file(&dir, "curated-items.json")?;
+    let passes_path = state_file(&dir, "curated.json")?;
+    let (Ok(marks), Ok(passes)) = (Marks::read(call.env), Passes::read(call.env)) else {
+        return defer("a state file only Python's json reads");
+    };
+    let keys: Vec<(&str, Vec<String>)> = covered
+        .iter()
+        .map(|c| (c.path.as_str(), c.keys.clone()))
+        .collect();
+    let paths: Vec<&str> = covered.iter().map(|c| c.path.as_str()).collect();
+    let marks_text = done::marks_text(&marks.after_pass(&keys));
+    let passes_text = done::passes_text(&passes.after_pass(&paths, call.today));
+    write_state(&marks_path, &marks_text)?; // first: a failed write leaves the pass date where it was
+    write_state(&passes_path, &passes_text)?;
+    let mut ordered: Vec<&Covered> = covered.iter().collect();
+    ordered.sort_by_key(|c| c.scope != Scope::Global);
+    let mut stdout = String::new();
+    for c in ordered {
+        let label = if c.scope == Scope::Global {
+            "global"
+        } else {
+            "project"
+        };
+        let _ = writeln!(
+            stdout,
+            "recorded {} ({label})",
+            counted(c.keys.len(), "item")
+        );
+    }
+    Ok(done(stdout, String::new(), 0))
+}
+
+/// `counted`: `1 item`, `2 items`.
+fn counted(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("{n} {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
 }

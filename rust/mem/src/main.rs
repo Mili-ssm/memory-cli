@@ -1,4 +1,4 @@
-//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` / `mem move` / `mem merge` of a memory handle, `mem settle pending`, `mem triage hold` and `accept`, `mem curate` (the queue, `--project` or `--global`), `mem memories` and `mem rules` (the plain listings), `mem memory edit`, `mem new`, `mem synthesis new`, `add` and `append`, `mem synthesis split --status` and `--candidate`, `mem remember` in the project scope, `mem show` of notes, `mem check`, `mem history commit` (no `--hook`, no push), `mem init`, `mem projects link`, `mem project-synthesis add`, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-env` / `session-index` / `subagent-start` are native; every other argv runs the Python engine of the same installation.
+//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` / `mem move` / `mem merge` / `mem supersede` of a memory handle, `mem settle log` and `due` (the state file exists), `mem settle pending`, `mem triage hold` and `accept`, `mem curate` (the queue, `--project` or `--global`), `mem memories` and `mem rules` (the plain listings), `mem memory edit`, `mem new`, `mem synthesis new`, `add` and `append`, `mem synthesis split --status` and `--candidate`, `mem synthesis integrate --candidates`, `mem remember` in the project scope, `mem show` of notes, `mem check`, `mem history commit` (no `--hook`, no push), `mem init`, `mem projects link` and `unlink`, `mem terms list` and `add`, `mem project-synthesis add`, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-env` / `session-index` / `subagent-start` are native; every other argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
 //!
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
@@ -10,11 +10,11 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
-use admin::{history_commit, init, projects_link};
+use admin::{history_commit, init, projects_link, projects_unlink, terms};
 use hooks::{hook, session_index};
 use mem_core::config::Env;
 use memory::{
-    confirm, curate, mark, memories, merge, moves, remember, rules, settle_pending, triage,
+    confirm, curate, mark, memories, merge, moves, remember, rules, settle, settle_pending, supersede, triage,
 };
 use read::{check, find, index, search, show};
 use std::ffi::OsString;
@@ -33,7 +33,7 @@ mod stdin;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 25] = [
+const COMMANDS: [Command; 30] = [
     hook::run,
     confirm::run,
     curate::run,
@@ -43,13 +43,16 @@ const COMMANDS: [Command; 25] = [
     mark::run,
     moves::run,
     merge::run,
+    settle::run,
     settle_pending::run,
+    supersede::run,
     triage::run,
     memory::edit::run,
     edit::new::run,
     edit::synthesis::run,
     edit::project_synthesis::run,
     edit::split::run,
+    edit::integrate::run,
     show::run,
     find::run,
     index::run,
@@ -57,6 +60,8 @@ const COMMANDS: [Command; 25] = [
     history_commit::run,
     init::run,
     projects_link::run,
+    projects_unlink::run,
+    terms::run,
     search::run,
     session_index::run,
 ];

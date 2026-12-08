@@ -70,18 +70,27 @@ fn stdout_of(cwd: &Path, args: &[&str], timeout: Option<Duration>) -> Option<Str
         .flatten()
 }
 
+/// `Path(text)` of a path git printed: on Windows git writes `/` where a `WindowsPath` holds and prints `\`.
+fn git_path(text: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(text.replace('/', "\\"))
+    } else {
+        PathBuf::from(text)
+    }
+}
+
 /// `_toplevel`.
 fn toplevel(cwd: &Path, timeout: Option<Duration>) -> Option<PathBuf> {
     let out = stdout_of(cwd, &["rev-parse", "--show-toplevel"], timeout)?;
     let line = strip(&out);
-    (!line.is_empty()).then(|| PathBuf::from(line))
+    (!line.is_empty()).then(|| git_path(line))
 }
 
 /// `_main_worktree`: the first worktree git lists (its folder, even for a submodule).
 pub(crate) fn main_worktree(cwd: &Path, timeout: Option<Duration>) -> Option<PathBuf> {
     let out = stdout_of(cwd, &["worktree", "list", "--porcelain"], timeout)?;
     let first = out.lines().find_map(|l| l.strip_prefix("worktree "))?;
-    let first = PathBuf::from(first);
+    let first = git_path(first);
     if first.join(".git").exists() {
         Some(first)
     } else {
@@ -98,7 +107,7 @@ pub(crate) fn common_dir(project: &Path) -> Option<PathBuf> {
         None,
     )?;
     let line = strip(&out);
-    (!line.is_empty()).then(|| PathBuf::from(line))
+    (!line.is_empty()).then(|| git_path(line))
 }
 
 /// The git call of `_tracked_names`: the NUL-separated paths git tracks under `.memory/`, within two seconds;
