@@ -202,6 +202,10 @@ fn copy_back(plan: &Plan) -> std::io::Result<Report> {
 
 fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
     let env = req.env;
+    // a store folder that vanished since the plan: Python copies nothing back and words the rest itself
+    if !plan.link.folder.is_dir() {
+        return Outcome::Defer("the store folder of the link is gone".to_owned());
+    }
     if let Exclude::Write(path, text) = &plan.exclude
         && !exclude::write(path, text)
     {
