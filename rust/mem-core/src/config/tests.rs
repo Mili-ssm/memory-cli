@@ -1,6 +1,6 @@
 use super::{
     Env, StoreSource, account_home, config_dir_for, data_dir_for, default_store_path_for,
-    expanduser, is_day, resolve_store_for, state_dir_for, store_source_for,
+    expanduser, is_day, resolve_store_for, state_dir_for, store_source_for, today,
 };
 use std::path::PathBuf;
 
@@ -273,4 +273,12 @@ fn a_clock_pin_is_taken_only_as_an_existing_day() {
     ] {
         assert!(!is_day(bad), "{bad}");
     }
+}
+
+#[test]
+fn an_empty_day_pin_is_no_pin_as_in_python() {
+    let pinned = env(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "2026-01-02")]);
+    assert_eq!(today(&pinned), "2026-01-02");
+    let empty = today(&env(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "")]));
+    assert!(is_day(&empty), "{empty:?}");
 }
