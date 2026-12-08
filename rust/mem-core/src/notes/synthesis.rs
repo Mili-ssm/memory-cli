@@ -13,6 +13,7 @@ mod covered;
 mod headings;
 mod part;
 mod plan;
+mod references;
 mod section;
 mod sources;
 

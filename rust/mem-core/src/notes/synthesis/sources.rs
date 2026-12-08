@@ -1,10 +1,12 @@
 //! Whether a part is one Python accepts (`syntheses/document.py` `validate_section`), for the parts this port can
-//! judge: no reference in the body (no `[` before the closing line), no code, and a closing `Sources:` line of
-//! ASCII whose citations hold. A part that is refused, or that this port cannot judge, gives `false` and the command
+//! judge: no code, a closing `Sources:` line of ASCII whose citations hold and, when the body has `[`, an ASCII
+//! body whose references (`references.rs`) are all on that line. A part that is refused, or that this port cannot judge, gives `false` and the command
 //! hands the call to Python, which says why.
 
+use super::references;
 use crate::py;
 use crate::py::dates::iso_date;
+use std::path::PathBuf;
 
 const SOURCES: &str = "Sources:";
 
@@ -45,7 +47,7 @@ fn is_relative(target: &str) -> bool {
     !scheme
 }
 
-/// `document._number_problems` finds none: no `[3]` that is not the label of a link.
+/// `document._number_problems` finds none in a line: no `[3]` that is not the label of a link.
 fn without_shown_number(line: &str) -> bool {
     !line.match_indices('[').any(|(at, _)| {
         let rest = &line[at + 1..];
@@ -108,9 +110,25 @@ fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: u
         || has_bare_url(&loose)
 }
 
-/// Whether Python finds no problem in the part. `note_exists` says whether a relative link names a note of the
-/// store (`_target_problem`); a link it cannot judge is a note that does not exist.
-pub(super) fn accepts(text: &str, note_exists: &dyn Fn(&str) -> bool) -> bool {
+/// `document._unlisted_problems` and `_orphan_problems` find none: every reference of the body names a note the
+/// `Sources:` line lists, and none stands without a sentence. A target this port cannot judge counts as a problem.
+fn references_hold(
+    body: &str,
+    listed: &[PathBuf],
+    resolve: &dyn Fn(&str) -> Option<PathBuf>,
+) -> bool {
+    let found = references::parse(body);
+    !found.orphan
+        && !found.unjudged
+        && found
+            .targets
+            .iter()
+            .all(|target| resolve(target).is_some_and(|note| listed.contains(&note)))
+}
+
+/// Whether Python finds no problem in the part. `resolve` gives the file a relative link names when it is an
+/// existing note of the store (`_target_problem`), `None` for a link it cannot judge or that names none.
+pub(super) fn accepts(text: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> bool {
     if text.contains(['`', '\r']) || text.contains("~~~") {
         return false;
     }
@@ -119,10 +137,8 @@ pub(super) fn accepts(text: &str, note_exists: &dyn Fn(&str) -> bool) -> bool {
         return false;
     };
     let line = lines[last];
-    if !line.starts_with(SOURCES)
-        || !line.is_ascii()
-        || lines[..last].iter().any(|l| l.contains('['))
-    {
+    let linked = lines[..last].iter().any(|l| l.contains('['));
+    if !line.starts_with(SOURCES) || !line.is_ascii() || (linked && !text.is_ascii()) {
         return false;
     }
     let found = links(line);
@@ -131,9 +147,16 @@ pub(super) fn accepts(text: &str, note_exists: &dyn Fn(&str) -> bool) -> bool {
         .map(|(_, target)| *target)
         .filter(|target| is_relative(target))
         .collect();
-    without_shown_number(line)
+    let Some(listed) = targets
+        .iter()
+        .map(|t| resolve(t))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    lines.iter().all(|l| without_shown_number(l))
         && has_citation(line, &found, targets.len())
-        && targets.iter().all(|target| note_exists(target))
+        && (!linked || references_hold(text, &listed, resolve))
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ use crate::notes::discover::read_text;
 use crate::platform::safe_io;
 use crate::py;
 use crate::usage::{self, Json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const CURATION_LOG: &str = ".curation-log";
 const NOTE_FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
@@ -98,27 +98,26 @@ fn read_body(source: &str) -> Option<String> {
     })
 }
 
-/// `_target_problem` finds none for `target`, a link of a `Sources:` line: it names an existing note of the store.
-/// A target this port cannot resolve as Python does counts as one that does not.
-fn names_a_note(root: &Path, target: &str) -> bool {
+/// The file a link of a part names, when `_target_problem` finds none for it: an existing note of the store. A
+/// target this port cannot resolve as Python does gives `None`, as one that names no note.
+fn note_path(root: &Path, target: &str) -> Option<PathBuf> {
     if target.contains(['%', '\\']) {
-        return false;
+        return None;
     }
     let file = target.split('#').next().unwrap_or("");
     let base = files::resolve(&root.join(FOLDER));
     let resolved = files::resolve(&base.join(file));
-    let Ok(inside) = resolved.strip_prefix(files::resolve(root)) else {
-        return false;
-    };
+    let inside = resolved.strip_prefix(files::resolve(root)).ok()?;
     let kind = inside
         .components()
         .next()
         .and_then(|c| c.as_os_str().to_str());
     let name = resolved.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    kind.is_some_and(|k| NOTE_FOLDERS.contains(&k))
+    (kind.is_some_and(|k| NOTE_FOLDERS.contains(&k))
         && name.len() > ".md".len()
         && name.as_bytes().ends_with(b".md") // exactly: `Path.suffix == ".md"`
-        && files::is_file(&resolved)
+        && files::is_file(&resolved))
+    .then_some(resolved)
 }
 
 fn plan(
@@ -127,7 +126,7 @@ fn plan(
     file: &str,
     (section, body): (Option<&str>, &str),
 ) -> Result<Edited, &'static str> {
-    let accepts = |text: &str| super::sources::accepts(text, &|target| names_a_note(root, target));
+    let accepts = |text: &str| super::sources::accepts(text, &|target| note_path(root, target));
     match (call.verb, section, call.heading) {
         (Verb::Add, _, Some(heading)) => section::add(file, (heading, body), call.today, &accepts),
         (_, Some(handle), _) => section::append(file, (handle, body), call.today, &accepts),
