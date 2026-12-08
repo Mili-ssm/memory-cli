@@ -302,6 +302,25 @@ pub fn set_link(env: &Env, project: &Path, today: &str, slug: &str) {
     let _ = write(&loaded.planned());
 }
 
+/// `set_registry_link(env, project, None)`: the `link` key leaves the project's entry (the first one holding its
+/// path); nothing is written when the registry lacks the project or its link. Best effort, as Python.
+pub fn clear_link(env: &Env, project: &Path) {
+    let Ok(Some(mut loaded)) = load(env, project) else {
+        return;
+    };
+    let Some(at) = loaded.held() else {
+        return;
+    };
+    let entry = &mut loaded.registry[at].1;
+    match entry.iter().position(|(key, _)| key == "link") {
+        Some(place) if !matches!(entry[place].1, Scalar::Null) => {
+            entry.remove(place);
+        }
+        _ => return,
+    }
+    let _ = write(&loaded.planned());
+}
+
 /// `flagged_slug(project, env)`: the slug the registry records for the project; `None` when it records none or the
 /// registry cannot be read.
 #[must_use]

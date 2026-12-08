@@ -59,7 +59,9 @@ pub use model::{
 };
 pub use move_memory::move_memory;
 pub use parse::parse_text;
-pub use project_link::{Request as ProjectLinkRequest, link_project};
+pub use project_link::{
+    ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
+};
 pub use remember::{
     Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
     words as claim_words,

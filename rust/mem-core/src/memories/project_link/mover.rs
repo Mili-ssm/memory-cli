@@ -154,7 +154,7 @@ fn clash(
 }
 
 /// `_place`: put one file at the target; true when the source may go.
-fn place(
+pub(super) fn place(
     source_root: &Path,
     target_root: &Path,
     rel: &[String],

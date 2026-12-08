@@ -9,6 +9,9 @@
 
 mod mover;
 mod store;
+mod unlink;
+
+pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 
 use super::command::{Outcome, defer, done};
 use super::lifetimes::{PROJECT_FILE, STORE_MARKER};
@@ -121,6 +124,7 @@ fn fresh_link(
         aliases: Vec::new(),
         name: None,
         bare: true,
+        unlinked: false,
     })
 }
 
@@ -214,7 +218,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         name: req.name.map(str::to_owned).or(link.name),
         ..link
     };
-    let Some(text) = store::link_text(&link).filter(|t| t.len() <= SETTINGS_LIMIT) else {
+    let Some(text) = store::link_text(&link, None).filter(|t| t.len() <= SETTINGS_LIMIT) else {
         return defer("a link too large for its settings file");
     };
     writable(req, &store, &project, &link.folder)?;
@@ -233,9 +237,9 @@ fn refuse(message: &str) -> Outcome {
 }
 
 /// `_print_move` and `_move_notices` for the shapes this port moves.
-fn report_lines(report: &Report) -> (String, String) {
+fn report_lines(report: &Report, verb: &str) -> (String, String) {
     let mut out = format!(
-        "moved {}, identical {}, renamed {}, left behind {}\n",
+        "{verb} {}, identical {}, renamed {}, left behind {}\n",
         report.moved,
         report.skipped,
         report.renamed.len(),
@@ -302,7 +306,7 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
             "this machine's registry of projects cannot be written, so the link is not kept.",
         );
     }
-    let (moved_lines, notices) = report_lines(&report);
+    let (moved_lines, notices) = report_lines(&report, "moved");
     let verb = if plan.was_linked { "updated" } else { "linked" };
     done(
         format!(
