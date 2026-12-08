@@ -293,11 +293,13 @@ def test_a_record_expiring_on_the_pinned_day_is_still_counted(
 
 def test_a_pinned_now_does_not_reach_the_settle_clock(lone, machine, tmp_path):
     # `cmd_settle` reads `time.time()`: the apply 10 s before the real clock is recent whatever `MEM_TEST_NOW` says
+    # the clock is read when the case runs, not at import: a slow runner reaches this case minutes later
     args = ["settle", "due", "--minutes", "5"]
-    env = {"MEM_TEST_NOW": str(CLOCK - 7200 + 5)}
-    old = seeded(state(last_apply=CLOCK - 7200))
+    now = time.time()
+    env = {"MEM_TEST_NOW": str(now - 7200 + 5)}
+    old = seeded(state(last_apply=now - 7200))
     assert run_one(lone, machine, tmp_path, args, old, env=env)[:2] == (0, "2\n")
-    recent = seeded(state(last_apply=CLOCK - 10))
+    recent = seeded(state(last_apply=time.time() - 10))
     assert run_one(lone, machine, tmp_path, args, recent, env=env)[:2] == (1, "")
 
 
