@@ -5,6 +5,7 @@
 use super::references::{self, RefSpan};
 use super::verdict::judged;
 use sha2::{Digest, Sha256};
+use std::fmt::Write;
 
 /// The characters that separate a trailing reference from its sentence (`units._GAP`).
 const GAP: &[u8] = b" \t,;";
@@ -46,14 +47,21 @@ fn without_references(text: &str, end: usize, mut refs: Vec<RefSpan>) -> String 
     out
 }
 
+/// The first ten hex digits of the SHA-256 of `bytes` (`_hash`, and the digest of a note's file).
+pub(in crate::notes) fn short_digest(bytes: &[u8]) -> String {
+    let mut hex = String::new();
+    for byte in Sha256::digest(bytes).iter().take(DIGEST_LENGTH / 2) {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
 /// `units.fingerprint`: a short hash of the text without its `Sources:` line, its references and surrounding
 /// white space; `None` for a part not judged.
 pub(in crate::notes) fn fingerprint(text: &str) -> Option<String> {
     let found = read(text)?;
     let body = without_references(text, found.body_end, found.refs);
-    let digest = Sha256::digest(crate::py::strip(&body).as_bytes());
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    Some(hex[..DIGEST_LENGTH].to_owned())
+    Some(short_digest(crate::py::strip(&body).as_bytes()))
 }
 
 #[cfg(test)]

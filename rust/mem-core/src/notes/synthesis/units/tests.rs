@@ -1,0 +1,68 @@
+use super::{fingerprint, unit_texts};
+
+const N: &str = "../knowledge/queue/n1.md";
+
+/// Expected values come from `units.fingerprint` and `units.units` of the Python engine.
+#[test]
+fn the_fingerprint_and_units_are_the_ones_python_computes() {
+    let cases = [
+        (
+            format!(
+                "Values have one owner.[a]({N}) Borrowing lends it.[a]({N})\n\nSources: [a]({N})"
+            ),
+            "d124cce79a",
+            vec![
+                format!("Values have one owner.[a]({N})"),
+                format!("Borrowing lends it.[a]({N})"),
+            ],
+        ),
+        (
+            format!(
+                "Fact one. [a]({N}), [b]({N})\n\n| a | b |\n| --- | --- |\n| x. | y [n]({N}) |"
+            ),
+            "7bcfaf5e38",
+            vec![
+                format!("Fact one. [a]({N}), [b]({N})"),
+                "| a | b |".to_owned(),
+                format!("| x. | y [n]({N}) |"),
+            ],
+        ),
+        (
+            format!("**What it is.** A fact [n]({N}) goes on.\nIntro:[a]({N})\n- one\n"),
+            "998dfbe547",
+            vec![
+                format!("A fact [n]({N}) goes on."),
+                format!("Intro:[a]({N})"),
+                "one".to_owned(),
+            ],
+        ),
+        (
+            "Plain text only.".to_owned(),
+            "63ee1666cb",
+            vec!["Plain text only.".to_owned()],
+        ),
+        (String::new(), "e3b0c44298", Vec::new()),
+    ];
+    for (text, print, units) in cases {
+        assert_eq!(fingerprint(&text).as_deref(), Some(print), "{text:?}");
+        assert_eq!(
+            unit_texts(&text),
+            Some(units.iter().map(String::as_str).collect()),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_part_the_parser_does_not_read_as_python_does_is_not_judged() {
+    for text in [
+        "Ñandú.",
+        "Use `code`.",
+        "Fact.\r\nMore.",
+        "~~~\nx\n~~~",
+        "Fact.[a](../knowledge/q/n%31.md)",
+    ] {
+        assert_eq!(fingerprint(text), None, "{text:?}");
+        assert_eq!(unit_texts(text), None, "{text:?}");
+    }
+}

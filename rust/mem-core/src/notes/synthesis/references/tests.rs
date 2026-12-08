@@ -6,6 +6,17 @@ fn targets(text: &str) -> Vec<String> {
     found.targets
 }
 
+/// What the parser says of the references of `text`, without the units it also gives.
+fn references_of(text: &str) -> Found {
+    let found = parse(text);
+    Found {
+        targets: found.targets,
+        orphan: found.orphan,
+        unjudged: found.unjudged,
+        ..Found::default()
+    }
+}
+
 const N: &str = "../knowledge/a/b.md";
 
 #[test]
@@ -43,7 +54,7 @@ fn a_reference_with_no_sentence_before_it_is_an_orphan() {
 #[test]
 fn only_links_into_the_note_folders_are_references() {
     let text = "A [b](c.md) and [d](https://e.org/x.md) and [e](../notes/x.md) and [f](/knowledge/x/y.md).\n";
-    assert_eq!(parse(text), Found::default());
+    assert_eq!(references_of(text), Found::default());
     assert_eq!(targets("A [b](./../knowledge/./a/../a/b.md).\n").len(), 1);
     assert_eq!(targets("A [b](../knowledge/x).\n").len(), 0);
 }
@@ -51,7 +62,7 @@ fn only_links_into_the_note_folders_are_references() {
 #[test]
 fn the_sources_line_is_no_body() {
     let text = format!("A.\n\nSources: [n]({N}), experience 2026-12-01\n");
-    assert_eq!(parse(&text), Found::default());
+    assert_eq!(references_of(&text), Found::default());
 }
 
 #[test]

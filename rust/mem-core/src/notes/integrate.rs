@@ -6,17 +6,14 @@
 //! printed.
 
 use super::meta::get;
-use super::synthesis::{Loaded, fingerprint, is_summary, load, unit_texts};
+use super::synthesis::{Loaded, fingerprint, is_summary, load, short_digest, unit_texts};
 use super::topics::{Topics, TopicsError};
 use super::{Note, discover_notes};
 use crate::memories::{Outcome, defer, done};
 use crate::py;
 use crate::yaml::Value;
-use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::path::Path;
-
-const DIGEST_LENGTH: usize = 10;
 
 /// A knowledge note a part can take: its handle, its claim on one line and its own topics.
 struct Loose<'a> {
@@ -92,7 +89,11 @@ fn loose_notes<'a>(notes: &'a [Note], known: &Topics) -> Result<Vec<Loose<'a>>, 
             note,
             handle: handle_of(&note.rel),
             claim,
-            own: known.leaves(&topics).into_iter().map(str::to_owned).collect(),
+            own: known
+                .leaves(&topics)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         });
     }
     found.sort_by(|a, b| a.handle.cmp(b.handle));
@@ -105,20 +106,21 @@ fn string(text: &str) -> String {
 
 /// The first ten hex digits of the SHA-256 of the note's file.
 fn digest(root: &Path, note: &Note) -> Result<String, Outcome> {
-    let bytes = std::fs::read(root.join(&note.rel))
-        .or_else(|_| defer("a note that cannot be read"))?;
-    let hex: String = Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok(hex[..DIGEST_LENGTH].to_owned())
+    let bytes =
+        std::fs::read(root.join(&note.rel)).or_else(|_| defer("a note that cannot be read"))?;
+    Ok(short_digest(&bytes))
 }
 
 /// `_candidate_parts` as JSON: the parts that are not the summary and whose handle is unique.
 fn parts_json(syn: &Loaded) -> Result<String, Outcome> {
     let mut parts = Vec::new();
     for section in &syn.sections {
-        let unique = syn.sections.iter().filter(|s| s.handle == section.handle).count() == 1;
+        let unique = syn
+            .sections
+            .iter()
+            .filter(|s| s.handle == section.handle)
+            .count()
+            == 1;
         if is_summary(&section.handle) || !unique {
             continue;
         }
@@ -149,14 +151,16 @@ fn candidates_json(root: &Path) -> Result<String, Outcome> {
     };
     let notes = discover_notes(root);
     let loose = loose_notes(&notes, &known)?;
-    let syntheses = load(root).or_else(|_| defer("a synthesis that does not load as Python reads it"))?;
+    let syntheses =
+        load(root).or_else(|_| defer("a synthesis that does not load as Python reads it"))?;
     let mut taken: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for syn in &syntheses {
         let mine: Vec<&Loose> = loose
             .iter()
             .filter(|l| {
-                !taken.contains(&l.note.rel.as_str()) && l.own.iter().any(|t| syn.topics.contains(t))
+                !taken.contains(&l.note.rel.as_str())
+                    && l.own.iter().any(|t| syn.topics.contains(t))
             })
             .collect();
         taken.extend(mine.iter().map(|l| l.note.rel.as_str()));

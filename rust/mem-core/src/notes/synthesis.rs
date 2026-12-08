@@ -26,7 +26,7 @@ pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::section::bumped;
-pub(in crate::notes) use self::units::{fingerprint, unit_texts};
+pub(in crate::notes) use self::units::{fingerprint, short_digest, unit_texts};
 pub(in crate::notes) use self::verdict::{
     Loaded, is_summary, load, load_one, part_is_clean, summary_is_clean,
 };

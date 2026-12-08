@@ -190,7 +190,7 @@ PARTS = [
     "",
     f"[a]({LINK})",
     "[a](http://example.org/knowledge/x.md) and [b](mailto:x@y.z) [c](#frag) [d](/knowledge/a/b.md).",
-    f"[a](../knowledge/queue/n1.md#frag). [b](../research/q/README.md) [c](../knowledge/a.md) [d](../x/knowledge/a/b.md)",
+    "[a](../knowledge/queue/n1.md#frag). [b](../research/q/README.md) [c](../knowledge/a.md) [d](../x/knowledge/a/b.md)",
     "Before.\n\n\n\nSources: a\n\nAfter sources. More.",
     "Text.\n\nSources:\n",
     "Text without final newline.[a](../literature/x/y.md)",
