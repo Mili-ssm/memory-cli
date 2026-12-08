@@ -506,7 +506,10 @@ def test_an_editable_install_puts_its_source_folder_on_the_sweeps_pythonpath(
     folder.mkdir(parents=True)
     seen = tmp_path / "sweep.txt"
     command = fake_python(
-        folder, mem_binary, f'{{ echo "pythonpath: $PYTHONPATH"; echo end; }} > "{seen}"', editable=True
+        folder,
+        mem_binary,
+        f'{{ echo "pythonpath: $PYTHONPATH"; echo end; }} > "{seen}"',
+        editable=True,
     )
     out = side(
         command,
