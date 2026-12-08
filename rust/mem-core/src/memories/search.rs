@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub use hits::ScopeHits;
+pub(crate) use line::{status_label, unconfirmed};
 pub use line::{handle_line, memory_line};
 pub use tracked::{Marks, marks_at_start, marks_of};
 

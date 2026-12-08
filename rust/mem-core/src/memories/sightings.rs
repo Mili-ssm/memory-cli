@@ -374,6 +374,20 @@ fn tallies(memory: &Memory) -> Vec<Tally> {
     found
 }
 
+/// `mark_words`: how the current version fares when it failed at least once, else nothing.
+pub(crate) fn mark_words(memory: &Memory) -> String {
+    let found = tallies(memory);
+    match found.last() {
+        Some(current) if current.failed > 0 => format!(
+            "version {}: worked {}, failed {}",
+            found.len(),
+            current.worked,
+            current.failed
+        ),
+        _ => String::new(),
+    }
+}
+
 /// `got_worse`: the current version failed at least twice since `reviewed`, and failed more than it worked or
 /// stands below the version before it.
 #[must_use]
