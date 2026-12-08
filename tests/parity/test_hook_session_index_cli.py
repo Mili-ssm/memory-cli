@@ -381,6 +381,7 @@ def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a cas
     package: bool = True,
     shebang: str | None = None,
     launcher_runs_body: bool = False,
+    editable: bool = False,
 ) -> list[str]:
     """The binary with a `mem-py` whose interpreter is a script running `body`; the sweep and the child both use it.
 
@@ -389,7 +390,8 @@ def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a cas
     interpreter is `sh` under another name and `mem-py` holds the body.
 
     `package` puts a `memory_cli` in the `site-packages` of the interpreter's prefix, as an installation has it
-    (without it the binary cannot know where Python looks for the package). `shebang` replaces the launcher's line."""
+    (without it the binary cannot know where Python looks for the package). `shebang` replaces the launcher's line.
+    `editable` puts it in `editable_source(folder)` instead, which a plain `.pth` in that `site-packages` names."""
     shutil.copy2(binary, folder / "mem")
     interpreter = folder / "fake-python"
     if launcher_runs_body:
@@ -402,10 +404,19 @@ def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a cas
     (folder / "mem-py").write_text(launcher, newline="\n")
     (folder / "mem-py").chmod(0o755)
     if package:
-        resources = site_of(folder) / "memory_cli" / "core" / "resources.py"
+        root = editable_source(folder) if editable else site_of(folder)
+        resources = root / "memory_cli" / "core" / "resources.py"
         resources.parent.mkdir(parents=True)
         resources.write_text("", newline="\n")
+        (root / "memory_cli" / "__init__.py").write_text("", newline="\n")
+        if editable:
+            site_of(folder).mkdir(parents=True)
+            (site_of(folder) / "_editable_impl_memory_cli.pth").write_text(f"{root}\n")
     return [str(folder / "mem")]
+
+
+def editable_source(folder: Path) -> Path:
+    return (folder.parent / "source-tree").resolve()
 
 
 def site_of(folder: Path) -> Path:
@@ -485,6 +496,31 @@ def test_auto_capture_starts_the_sweep_detached(mem_binary, shared, tmp_path):
         json.loads(text.split("pid: " + pid + "\n", 1)[1].rsplit("\nend\n", 1)[0].strip())["source"]
         == "sweep"
     )
+
+
+def test_an_editable_install_puts_its_source_folder_on_the_sweeps_pythonpath(
+    mem_binary, shared, tmp_path
+):
+    """`PACKAGE_DIR.parent` of an editable install is the source tree a plain `.pth` names, not `site-packages`."""
+    folder = tmp_path / "prefix" / "editable-bin"
+    folder.mkdir(parents=True)
+    seen = tmp_path / "sweep.txt"
+    command = fake_python(
+        folder,
+        mem_binary,
+        f'{{ echo "pythonpath: $PYTHONPATH"; echo end; }} > "{seen}"',
+        editable=True,
+    )
+    out = side(
+        command,
+        shared,
+        tmp_path / "run",
+        [],
+        stdin=payload(shared),
+        env={"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true", "PYTHONPATH": "/keep"},
+    )
+    assert out[0] == 0
+    assert f"pythonpath: {editable_source(folder)}:/keep\n" in wait_for(seen)
 
 
 def test_the_sweep_runs_the_interpreter_an_env_launcher_names(mem_binary, shared, tmp_path):

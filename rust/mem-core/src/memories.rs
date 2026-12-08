@@ -26,7 +26,7 @@ mod write;
 
 pub use command::Outcome;
 pub use command::act::Call as HandleCall;
-pub use command::screen::{Screened, screen};
+pub use command::screen::{Screened, make_terms_list, screen};
 pub use command::{defer, done};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curation::{
