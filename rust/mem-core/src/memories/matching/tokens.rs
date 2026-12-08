@@ -18,6 +18,9 @@ const STOPWORDS: [&str; 82] = [
     "with", "would", "you", "your",
 ];
 
+/// Words that stay in `differing_words` although they are stop words or would be dropped as such.
+const NEGATIONS: [&str; 5] = ["not", "no", "never", "cannot", "without"];
+
 /// The distinct tokens of a claim.
 pub type Tokens = HashSet<String>;
 
@@ -25,6 +28,50 @@ pub type Tokens = HashSet<String>;
 #[must_use]
 pub fn is_stopword(token: &str) -> bool {
     STOPWORDS.binary_search(&token).is_ok()
+}
+
+/// `_claim_words`: `[a-z0-9]+` runs of the case-folded claim, joined by one `.`, `'` or `’` between runs.
+fn claim_words(claim: &str) -> HashSet<String> {
+    let folded: Vec<char> = caseless::default_case_fold_str(claim).chars().collect();
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let mut found = HashSet::new();
+    let mut at = 0;
+    while at < folded.len() {
+        if !plain(folded[at]) {
+            at += 1;
+            continue;
+        }
+        let mut end = at;
+        loop {
+            while end < folded.len() && plain(folded[end]) {
+                end += 1;
+            }
+            let joined = end + 1 < folded.len()
+                && matches!(folded[end], '.' | '\'' | '\u{2019}')
+                && plain(folded[end + 1]);
+            if !joined {
+                break;
+            }
+            end += 1;
+        }
+        found.insert(folded[at..end].iter().collect());
+        at = end;
+    }
+    found
+}
+
+/// `differing_words`: the words that occur in only one of the two claims, sorted; stop words are left out except
+/// negations, digits stay.
+#[must_use]
+pub fn differing_words(a: &str, b: &str) -> Vec<String> {
+    let (words_a, words_b) = (claim_words(a), claim_words(b));
+    let mut found: Vec<String> = words_a
+        .symmetric_difference(&words_b)
+        .filter(|w| NEGATIONS.contains(&w.as_str()) || !is_stopword(w))
+        .cloned()
+        .collect();
+    found.sort();
+    found
 }
 
 /// `tokenize`: lowercase `[a-z0-9]+` runs after NFKD with the combining marks removed (García -> garcia).
@@ -83,7 +130,24 @@ pub fn containment(terms: &Tokens, other: &Tokens) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{STOPWORDS, containment, terms, token_set, tokenize};
+    use super::{STOPWORDS, containment, differing_words, terms, token_set, tokenize};
+
+    #[test]
+    fn differing_words_keep_negations_digits_and_joined_words() {
+        assert_eq!(
+            differing_words(
+                "The cache does not retry, v2.1",
+                "The cache retries 3 times"
+            ),
+            ["3", "not", "retries", "retry", "times", "v2.1"]
+        );
+        assert_eq!(
+            differing_words("It is the same", "the same it is"),
+            Vec::<String>::new()
+        );
+        assert_eq!(differing_words("don't", "don"), ["don", "don't"]);
+        assert_eq!(differing_words("Straße", "strasse"), Vec::<String>::new());
+    }
 
     #[test]
     fn stopwords_are_sorted() {

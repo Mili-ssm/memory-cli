@@ -6,5 +6,6 @@ mod tokens;
 
 pub use pairs::{Budget, Pair, PairSearch, STRONG, pairs, pairs_by, refuted_pairs};
 pub use tokens::{
-    MIN_TERMS, Tokens, containment, is_stopword, terms, token_set, tokenize, without_stopwords,
+    MIN_TERMS, Tokens, containment, differing_words, is_stopword, terms, token_set, tokenize,
+    without_stopwords,
 };

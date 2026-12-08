@@ -155,6 +155,7 @@ fn add(
             fill: Some(Fill {
                 attempts: scan.attempts,
                 project_key: project.as_deref(),
+                tracked: None,
             }),
         },
     )?;

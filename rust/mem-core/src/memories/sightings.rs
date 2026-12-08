@@ -205,7 +205,7 @@ fn edge(source: &str) -> Option<(String, String)> {
 }
 
 /// `sessions`: the distinct sessions of `sources` as normalized keys, in order.
-pub(super) fn sessions(memory: &Memory) -> Vec<String> {
+pub(crate) fn sessions(memory: &Memory) -> Vec<String> {
     let mut seen = HashSet::new();
     memory
         .sources
@@ -218,7 +218,7 @@ pub(super) fn sessions(memory: &Memory) -> Vec<String> {
 
 /// `projects`: the distinct project keys of the sighting entries, one per session (its first keyed entry), a key
 /// that an edge entry names as the ancestor of another key present left out.
-pub(super) fn projects(memory: &Memory) -> Vec<String> {
+pub(crate) fn projects(memory: &Memory) -> Vec<String> {
     let mut first: Vec<(String, String)> = Vec::new();
     for (session, key) in memory.sources.iter().filter_map(|s| sighting(s)) {
         if let Some(key) = key
@@ -377,7 +377,7 @@ fn tallies(memory: &Memory) -> Vec<Tally> {
 /// `got_worse`: the current version failed at least twice since `reviewed`, and failed more than it worked or
 /// stands below the version before it.
 #[must_use]
-pub(super) fn got_worse(memory: &Memory) -> bool {
+pub(crate) fn got_worse(memory: &Memory) -> bool {
     let found = tallies(memory);
     let Some(current) = found.last() else {
         return false;

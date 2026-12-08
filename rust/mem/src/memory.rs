@@ -2,6 +2,7 @@
 //! `memory_cli/commands/memory/` (`marks.py`, `remember.py`).
 
 pub(crate) mod confirm;
+pub(crate) mod curate;
 pub(crate) mod edit;
 pub(crate) mod mark;
 pub(crate) mod remember;

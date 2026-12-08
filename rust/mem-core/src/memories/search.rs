@@ -21,6 +21,8 @@ use crate::files::resolve;
 use crate::memories::sightings::quarantined;
 use crate::memories::{Memory, Scope, Unsupported, load_memories, load_memories_within};
 pub(crate) use folders::{Folders, parent_labels};
+pub(crate) use hits::{Stage, stage};
+pub(crate) use lifetimes::forget_after_of;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

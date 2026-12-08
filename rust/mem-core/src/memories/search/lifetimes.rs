@@ -9,7 +9,7 @@ use std::path::Path;
 const PROJECTS_DIR: &str = "projects";
 
 /// `forget_after` in days; `None` is for ever.
-pub(super) type ForgetAfter = Option<i64>;
+pub(crate) type ForgetAfter = Option<i64>;
 
 /// The effective `forget_after`: the first layer that sets a valid one, from project (project memories only),
 /// user, store. A layer with a problem still counts for what is valid in it.
@@ -26,7 +26,7 @@ fn load_for(env: &Env, store: Option<&Path>, folder: Option<&Path>, scope: Scope
 
 /// `memory_lifetimes(args, m).of("forget_after")`: the user and store settings for a global memory; for a project
 /// memory those of its own folder, and the built-in table when the folder is not a project folder.
-pub(super) fn forget_after_of(env: &Env, store: Option<&Path>, memory: &Memory) -> ForgetAfter {
+pub(crate) fn forget_after_of(env: &Env, store: Option<&Path>, memory: &Memory) -> ForgetAfter {
     if memory.scope == Scope::Global {
         return load_for(env, store, None, Scope::Global);
     }
