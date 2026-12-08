@@ -3,6 +3,7 @@
 
 pub(crate) mod confirm;
 pub(crate) mod curate;
+pub(crate) mod distinct;
 pub(crate) mod edit;
 pub(crate) mod mark;
 pub(crate) mod memories;
