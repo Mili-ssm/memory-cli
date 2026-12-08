@@ -42,6 +42,12 @@ pub(crate) fn read_stdin(deadline: Duration) -> Vec<u8> {
     std::mem::take(&mut *held)
 }
 
+/// `bytes.decode("utf-8-sig", errors="replace")`.
+pub(super) fn decode(raw: &[u8]) -> String {
+    let body = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+    String::from_utf8_lossy(body).into_owned()
+}
+
 /// [`read_stdin`] for a handler that ignores the bytes.
 pub(crate) fn drain_stdin(deadline: Duration) {
     let _ = read_stdin(deadline);

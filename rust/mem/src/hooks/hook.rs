@@ -1,5 +1,5 @@
-//! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status` and
-//! `session-index` on the Claude host (`session_index`).
+//! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status`,
+//! `session-index` and `subagent-start` on the Claude host (`session_index`, `subagent_start`).
 //!
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
@@ -15,6 +15,7 @@ mod protocol;
 mod session_env;
 mod session_index;
 mod status;
+mod subagent_start;
 
 use crate::cli;
 use mem_core::config::Env;
@@ -31,6 +32,7 @@ enum Native {
     SessionEnv,
     SessionIndex,
     SessionIndexStatus,
+    SubagentStart,
 }
 
 /// The `--host` value (`--host V` or `--host=V`), else `MEM_HOST`, else claude; `None` for a bad `--host`.
@@ -82,6 +84,8 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
         "session-index" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
             Some(Native::SessionIndex)
         }
+        // the Codex host may name the plugin launcher as the command, which Python resolves
+        "subagent-start" if !codex => Some(Native::SubagentStart),
         _ => None,
     }
 }
@@ -117,6 +121,16 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Native::SessionIndexStatus => {
             input::drain_stdin(input::DEADLINE);
             status::output(&env)
+        }
+        Native::SubagentStart => {
+            if subagent_start::needs_python_here() {
+                return None; // before standard input is read
+            }
+            let raw = input::read_stdin(input::DEADLINE);
+            if subagent_start::may_recurse(&raw) {
+                return Some(subagent_start::forward(args, &raw)); // the bytes are read: a child, never exec
+            }
+            subagent_start::output(&input::decode(&raw))
         }
     };
     let mut stdout = std::io::stdout().lock();
@@ -163,6 +177,15 @@ mod tests {
             Some(Native::SessionIndexStatus)
         );
         assert_eq!(plan(&["session-env", "x"], &none), Some(Native::SessionEnv));
+        assert_eq!(
+            plan(&["subagent-start", "--host=claude"], &none),
+            Some(Native::SubagentStart)
+        );
+        assert_eq!(plan(&["subagent-start", "--host", "codex"], &none), None);
+        assert_eq!(
+            plan(&["subagent-start"], &env(&[("MEM_HOST", "codex")])),
+            None
+        );
         for words in [&["session-index"][..], &["session-index", "full", "x"]] {
             assert_eq!(plan(words, &none), Some(Native::SessionIndex), "{words:?}");
         }
