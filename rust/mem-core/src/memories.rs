@@ -15,6 +15,7 @@ pub mod locations;
 mod mark;
 mod matching;
 mod model;
+mod move_memory;
 mod parse;
 mod remember;
 mod restore;
@@ -51,6 +52,7 @@ pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
+pub use move_memory::move_memory;
 pub use parse::parse_text;
 pub use remember::{
     Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,

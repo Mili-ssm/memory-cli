@@ -14,7 +14,7 @@ use super::{
 use crate::config::Env;
 use crate::files::io_error;
 use crate::memories::locations::register;
-use crate::memories::write::CURATION_LOG;
+use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::platform::safe_io;
 use crate::usage::{self, Json};
@@ -40,6 +40,9 @@ pub struct Call<'a> {
 
 /// One write, in the order Python makes them.
 pub(in crate::memories) enum Effect {
+    /// `move.publish_copy`: the record copied to `target` (a path that does not exist yet), marked as coming from
+    /// `came_from`.
+    Copy { target: PathBuf, came_from: String },
     /// `log_before` with this action name.
     LogBefore(&'static str),
     /// `update` with these frontmatter keys (`None` removes the key).
@@ -179,6 +182,9 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
     };
     for effect in &plan.effects {
         let result = match effect {
+            Effect::Copy { target, came_from } => {
+                publish_copy(&after, target, came_from, call.today)
+            }
             Effect::LogBefore(action) => log_before(&after, action, &now)
                 .map_err(|error| error.message)
                 .and_then(|()| undo.as_ref().map_or(Ok(()), Undo::unchanged)),
