@@ -26,6 +26,7 @@ mod installation;
 mod memory;
 mod parity;
 mod read;
+mod stdin;
 
 type Command = fn(&[OsString]) -> Option<i32>;
 
@@ -67,7 +68,7 @@ fn main() {
     {
         std::process::exit(code);
     }
-    std::process::exit(fallback::run(&args));
+    std::process::exit(fallback::run(&args, stdin::kept()));
 }
 
 #[cfg(test)]

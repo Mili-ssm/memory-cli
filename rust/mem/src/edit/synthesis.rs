@@ -3,12 +3,13 @@
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--owner-approved]`,
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]` and
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, native with each option given once,
-//! spelled in full, its value in the next word and not starting with a dash (so a text on standard input is not). The
+//! spelled in full, its value in the next word and not starting with a dash (`--body-file -` is the one value that may,
+//! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (`--summary-file`, the note options of `add`), a repeated, missing, unknown or abbreviated option, a
 //! `=` form, `--help`, every other `synthesis` subcommand and every refusal of Python's go to `mem-py` unchanged
 //! (`mem_core::notes::{new_synthesis, write_part}`): the decision is made before the first write.
 
-use crate::cli;
+use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::memories::Outcome;
 use mem_core::notes::{NewSynthesisRequest, PartRequest, Verb, new_synthesis, write_part};
@@ -71,7 +72,7 @@ impl<'a> Options<'a> {
             let value = words
                 .next()?
                 .to_str()
-                .filter(|text| !text.starts_with('-'))?;
+                .filter(|text| !text.starts_with('-') || (name == "body-file" && *text == "-"))?;
             let fresh = valued.contains(&name) && options.find(name).is_none();
             fresh.then_some(())?;
             options.given.push((name, value));
@@ -155,6 +156,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             target: words.target,
             heading: words.heading,
             body_file: words.body_file,
+            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
             approved: words.approved,
             today: &today,
         }),
@@ -235,6 +237,17 @@ mod tests {
     }
 
     #[test]
+    fn standard_input_is_the_one_value_that_starts_with_a_dash() {
+        let add = words(&["add", "--body-file", "-", "s:a", "--section", "H"]);
+        let Some(Call::Part(parsed)) = parse(&add) else {
+            panic!("native");
+        };
+        assert_eq!((parsed.body_file, parsed.target), ("-", "s:a"));
+        let append = words(&["append", "s:a#h", "--body-file", "-"]);
+        assert!(matches!(parse(&append), Some(Call::Part(w)) if w.body_file == "-"));
+    }
+
+    #[test]
     fn any_other_shape_goes_to_python() {
         let with = |more: &[&str]| words(&[&CALL[..7], more].concat());
         let add_with = |more: &[&str]| words(&[&ADD[..], more].concat());
@@ -251,19 +264,21 @@ mod tests {
             with(&["--sl", "x"]),
             with(&["--help"]),
             with(&["extra"]),
+            words(&["add", "s:a", "--section", "-H", "--body-file", "b.md"]),
+            words(&["add", "s:a", "--section", "H", "--body-file", "-x"]),
+            words(&["add", "s:a", "--section", "-", "--body-file", "b.md"]),
+            words(&["append", "s:a#h", "-", "--body-file", "b.md"]),
             words(&["new", "--title", "-t", "--topics", "a", "--slug", "s"]),
             words(&["new", "--title", "T", "--topics", "a", "--slug"]),
             words(&ADD[..5]),
             words(&["add", "s:a", "--body-file", "b.md"]),
             words(&["add", "--section", "H", "--body-file", "b.md"]),
-            words(&["add", "--section", "H", "--body-file", "-", "s:a"]),
             add_with(&["--note-slug", "n"]),
             add_with(&["--origin", "research"]),
             add_with(&["--section", "again"]),
             add_with(&["s:b"]),
             add_with(&["--sec", "x"]),
             words(&["append", "s:a#h"]),
-            words(&["append", "--body-file", "-", "s:a#h"]),
             append_with(&["--section", "H"]),
             append_with(&["--help"]),
             append_with(&["--body-file", "c.md"]),

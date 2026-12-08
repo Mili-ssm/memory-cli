@@ -134,10 +134,10 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
     for call in calls:
         done = subprocess.run(
             [*command, *call.args],
-            input=call.stdin,
+            # Bytes both ways: text mode would write `\r\n` for each `\n` on Windows (and reshape the byte count a
+            # `PYTHONIOENCODING` case decodes) and would crash its reader thread on a stream that is not UTF-8.
+            input=None if call.stdin is None else call.stdin.encode("utf-8"),
             capture_output=True,
-            text=True,
-            encoding="utf-8",
             env=environment(machine, work, call.env),
             cwd=work / "home" / WHERE.get(call.where, call.where),
             check=False,
@@ -145,10 +145,16 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
         )
         results.append((
             done.returncode,
-            done.stdout.replace(str(work), "WORK"),
-            done.stderr.replace(str(work), "WORK"),
+            _text(done.stdout).replace(str(work), "WORK"),
+            _text(done.stderr).replace(str(work), "WORK"),
         ))
     return results
+
+
+def _text(data: bytes) -> str:
+    """What `subprocess.run(text=True, encoding="utf-8")` returned: universal newlines, but never a decode failure.
+    `surrogateescape` keeps each invalid byte distinct, so two different streams never compare equal."""
+    return data.decode("utf-8", errors="surrogateescape").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def snapshot(work: Path) -> dict[str, Any]:
