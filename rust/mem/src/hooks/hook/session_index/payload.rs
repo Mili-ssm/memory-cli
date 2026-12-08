@@ -1,15 +1,10 @@
 //! The hook's input as `hooks/input.py` reads it: the decoded text, the JSON object in it and the folder it names.
 
+pub(super) use super::super::input::decode;
 use super::super::session_env::prints_as_written;
 use mem_core::py::json::{OnlyPython, parse};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-/// `bytes.decode("utf-8-sig", errors="replace")`.
-pub(super) fn decode(raw: &[u8]) -> String {
-    let body = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
-    String::from_utf8_lossy(body).into_owned()
-}
 
 /// `parse_payload`: the JSON object in `text`; `None` when it is blank, not JSON or not an object.
 ///
