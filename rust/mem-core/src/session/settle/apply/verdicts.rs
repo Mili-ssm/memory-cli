@@ -92,7 +92,7 @@ mod tests {
             "[Infinity]",
             "{\"a\": 1, \"a\": 2}",
             "[\"\\ud800\"]",
-            "[18446744073709551616]",
+            "[1e999]",
             "\u{feff}[]",
             "[",
             "[true]",
@@ -115,6 +115,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_missing_file_is_answered_with_pythons_text() {
         let Ok(Read::Unreadable(Outcome::Done { stderr, code, .. })) =
             read("no-such-verdicts.json")

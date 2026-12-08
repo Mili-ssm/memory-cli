@@ -170,9 +170,7 @@ def run_one(lone, machine, tmp_path, setup=None, args=None, **options):
         if setup is not None:
             setup(work)
         with held(work, busy):
-            results = execute(
-                command, machine, work, [Call(args or apply_args(work), **options)]
-            )
+            results = execute(command, machine, work, [Call(args or apply_args(work), **options)])
         outcomes.append((results, masked(snapshot(work))))
     python, rust = outcomes
     assert rust[0] == python[0]
@@ -207,9 +205,9 @@ def test_every_row_of_a_file_is_judged_in_turn(lone, machine, tmp_path):
     assert "the claims differ in 3, 5" in out and "cannot tell which is newer" in out
 
 
-@pytest.mark.parametrize(
-    ("name", "rows", "fragment"),
-    [
+REFUSALS = {
+    name: (rows, fragment)
+    for name, rows, fragment in [
         ("unknown-decision", [row("judged-m", "new-m", "maybe")], "decision must be one of"),
         ("not-a-pair", [row("judged-m", "judged-n")], "not a pair waiting"),
         ("same-handle", [row("judged-m", "judged-m")], "not a pair waiting"),
@@ -225,10 +223,14 @@ def test_every_row_of_a_file_is_judged_in_turn(lone, machine, tmp_path):
         ("empty", [], ""),
         ("not-a-list", {"a": 1}, "must hold a list"),
         ("a-number", 3, "must hold a list"),
-        ("unicode-reason", [{**MERGE_M, "reason": "é   ünï"}], "applied"),
-    ],
-)
-def test_each_refusal_kind(name, rows, fragment, lone, machine, tmp_path):
+        ("unicode-reason", [{**MERGE_M, "reason": "é\x0bünï"}], "applied"),
+    ]
+}
+
+
+@pytest.mark.parametrize("name", list(REFUSALS))
+def test_each_refusal_kind(name, lone, machine, tmp_path):
+    rows, fragment = REFUSALS[name]
     (code, out, err), _ = run_one(lone, machine, tmp_path, verdicts(rows))
     assert (code, err) == (0, "") and fragment in out
 
@@ -243,7 +245,7 @@ def test_a_pair_offered_twice_without_a_decision_is_left(lone, machine, tmp_path
 
 def test_a_pair_offered_once_stays_pending(lone, machine, tmp_path):
     (code, _, _), files = run_one(lone, machine, tmp_path, verdicts([MERGE_M]))
-    state = json.loads(files[FOLDER + STATE].replace(b"\"last_apply\": T", b"\"last_apply\": 0"))
+    state = json.loads(files[FOLDER + STATE].replace(b'"last_apply": T', b'"last_apply": 0'))
     assert code == 0 and state["offers"] and FOLDER + LOG in files
 
 
@@ -383,7 +385,18 @@ def defers(rig, setup, *, crashes=False):
 
 
 def raw_bytes(data: bytes) -> Callable[[Path], None]:
-    return lambda work: verdicts_path(work).write_bytes(data)
+    def setup(work: Path) -> None:
+        verdicts_path(work).write_bytes(data)
+
+    return setup
+
+
+def bad_state(work: Path) -> None:
+    (memories(work) / STATE).write_bytes(b"{not json")
+
+
+def no_state(work: Path) -> None:
+    (memories(work) / STATE).unlink()
 
 
 DEFERRED = {
@@ -391,7 +404,9 @@ DEFERRED = {
     "distinct-row": verdicts([NOTHING_N, row("judged-f", "new-f", "distinct")]),
     "nan": verdicts('[{"a": NaN}]'),
     "infinity": verdicts("[Infinity]"),
-    "duplicate-keys": verdicts('[{"a": "x", "a": "y", "b": "n", "decision": "nothing", "reason": ""}]'),
+    "duplicate-keys": verdicts(
+        '[{"a": "x", "a": "y", "b": "n", "decision": "nothing", "reason": ""}]'
+    ),
     "huge-float": verdicts("[1e999]"),
     "lone-surrogate": verdicts('["\\ud800"]'),
     "invalid-json": verdicts("[{"),
@@ -399,14 +414,12 @@ DEFERRED = {
     "bom": raw_bytes(b"\xef\xbb\xbf[]"),
     "not-utf8": raw_bytes(b"[\xff]"),
     "secret-reason": verdicts([row("judged-m", "new-m", "merge", "key AKIAIOSFODNN7EXAMPLE")]),
-    "no-state": together(lambda work: (memories(work) / STATE).unlink(), verdicts([MERGE_M])),
-    "bad-state": together(
-        lambda work: (memories(work) / STATE).write_bytes(b"{not json"), verdicts([MERGE_M])
-    ),
+    "no-state": together(no_state, verdicts([MERGE_M])),
+    "bad-state": together(bad_state, verdicts([MERGE_M])),
     "a-directory": lambda work: verdicts_path(work).mkdir(),
 }
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
-    defers(rig, DEFERRED[name], crashes=name in {"bad-state"})
+    defers(rig, DEFERRED[name], crashes=name == "bad-state")
