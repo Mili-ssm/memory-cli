@@ -267,7 +267,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45  # Windows took ~25 min on 2026-12-06; headroom while more commands go native
+    timeout-minutes: 60  # Windows took ~25 min on 2026-12-06 and 34-45+ min on 2026-12-08 (steady progress, cancelled at 45 while printing the summary)
     strategy:
       fail-fast: false
       matrix:

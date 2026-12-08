@@ -8,6 +8,7 @@ mod discover;
 mod due;
 mod find;
 mod index;
+mod integrate;
 mod meta;
 mod new;
 mod project_synthesis;
@@ -27,6 +28,7 @@ pub use find::{
     short_handles,
 };
 pub use index::{Rendered, apply_index, check_index, render_pending};
+pub use integrate::candidates as integrate_candidates;
 pub use new::{Request as NewRequest, new_note};
 pub use project_synthesis::{Request as ProjectPartRequest, add_part as add_project_part};
 pub use resolve::{Resolved, resolve_note};
