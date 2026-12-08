@@ -9,7 +9,7 @@ mod short;
 
 pub(super) use short::short_is_backed;
 
-const SHORT_LIMIT: usize = 120;
+pub(in crate::memories) const SHORT_LIMIT: usize = 120;
 pub(super) const TRIAGE_REASON_LIMIT: usize = 200;
 const TOPIC_LIMIT: usize = 24;
 

@@ -71,6 +71,13 @@ def build(root: Path) -> Machine:
     (store / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8")
     (store / ".gitignore").write_text(".curation-log\n.*.tmp\n", encoding="utf-8")
     git(store, "init", "-q", "-b", "main")
+    # No background auto-maintenance after this or a case's commit: its transient `maintenance.lock` races the
+    # per-case copy of the machine. `.git` is outside every snapshot, so both sides still see the same store.
+    git(store, "config", "maintenance.auto", "false")
+    git(store, "config", "gc.auto", "0")
+    # The engine's own `core.autocrlf=false`: under Git for Windows' system `autocrlf` the first commit would store LF
+    # blobs for CRLF files, which the engine then sees as changed whenever git rehashes them (racily).
+    git(store, "config", "core.autocrlf", "false")
     git(store, "add", "-A")
     git(store, *IDENTITY, "commit", "-q", "-m", "first")
     return machine

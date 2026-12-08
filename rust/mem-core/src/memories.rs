@@ -5,6 +5,7 @@
 
 mod command;
 mod confirm;
+mod curate;
 mod curation;
 mod edit;
 mod lifetimes;
@@ -29,6 +30,7 @@ pub use command::act::Call as HandleCall;
 pub use command::screen::{Screened, make_terms_list, screen};
 pub use command::{defer, done};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
+pub use curate::{Call as CurateCall, Only as CurateOnly, curate};
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
@@ -37,9 +39,10 @@ pub use edit::{Load as EditLoad, Options as EditOptions, edit};
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
 pub use matching::{
-    Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, is_stopword, pairs, pairs_by,
-    refuted_pairs, terms, token_set, tokenize, without_stopwords,
+    Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, differing_words, is_stopword,
+    pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
+use model::SHORT_LIMIT;
 pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,

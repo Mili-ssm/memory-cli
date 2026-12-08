@@ -6,6 +6,7 @@ use super::super::Memory;
 use super::super::Unsupported;
 use super::super::model::valid_short;
 use super::super::rules::eligible;
+use super::super::search::Marks;
 use crate::py::json;
 use serde_json::{Map, Value};
 use sha1::Sha1;
@@ -91,7 +92,7 @@ fn claim_digest(claim: &str) -> String {
 /// `project_key`: the first 12 hexadecimal characters of the SHA-1 of the resolved path; `None` for a path Python
 /// cannot encode to UTF-8 (the caller defers).
 #[must_use]
-pub(super) fn project_key(resolved: &Path) -> Option<String> {
+pub(in crate::memories) fn project_key(resolved: &Path) -> Option<String> {
     let text = resolved.to_str()?;
     let mut key = hex(&Sha1::digest(text.as_bytes()));
     key.truncate(PROJECT_KEY_LEN);
@@ -99,11 +100,14 @@ pub(super) fn project_key(resolved: &Path) -> Option<String> {
 }
 
 /// What the "no short form" kind needs from the folder: the attempts, and the project key (`None` for the global
-/// folder).
+/// folder). `tracked` marks the records `from repository` for this kind only (`mark_repository` in
+/// `_decision_nofill`), for a caller whose memories are not marked already (`mem curate`; session start marks
+/// them as it loads them, and passes `None`).
 #[derive(Debug, Clone, Copy)]
 pub struct Fill<'a> {
     pub attempts: &'a Attempts,
     pub project_key: Option<&'a str>,
+    pub tracked: Option<&'a Marks>,
 }
 
 impl Fill<'_> {

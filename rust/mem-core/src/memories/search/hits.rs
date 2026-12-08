@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 /// The stage of a memory today (`stages.stage`), computed from its status, its end date and `forget_after`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stage {
+pub(crate) enum Stage {
     Live,
     Cold,
     Forgotten,
@@ -15,7 +15,7 @@ pub(super) enum Stage {
 
 /// `stage`: `None` for an unreadable, refuted or superseded record. `forget_after` is the lifetime in days, `None`
 /// for ever.
-pub(super) fn stage(memory: &Memory, today: &str, forget_after: Option<i64>) -> Option<Stage> {
+pub(crate) fn stage(memory: &Memory, today: &str, forget_after: Option<i64>) -> Option<Stage> {
     if memory.error.is_some() {
         return None;
     }

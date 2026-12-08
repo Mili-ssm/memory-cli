@@ -1,4 +1,4 @@
-//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` of a memory handle, `mem triage hold` and `accept`, `mem memory edit`, `mem new`, `mem synthesis new`, `add` and `append`, `mem remember` in the project scope, `mem show` of notes, `mem check`, `mem history commit` (no `--hook`, no push), `mem init`, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-env` / `session-index` / `subagent-start` are native; every other argv runs the Python engine of the same installation.
+//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` of a memory handle, `mem triage hold` and `accept`, `mem curate` (the queue, `--project` or `--global`), `mem memory edit`, `mem new`, `mem synthesis new`, `add` and `append`, `mem remember` in the project scope, `mem show` of notes, `mem check`, `mem history commit` (no `--hook`, no push), `mem init`, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-env` / `session-index` / `subagent-start` are native; every other argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
 //!
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
@@ -13,7 +13,7 @@
 use admin::{history_commit, init};
 use hooks::{hook, session_index};
 use mem_core::config::Env;
-use memory::{confirm, mark, remember, triage};
+use memory::{confirm, curate, mark, remember, triage};
 use read::{check, find, index, search, show};
 use std::ffi::OsString;
 
@@ -31,9 +31,10 @@ mod stdin;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 16] = [
+const COMMANDS: [Command; 17] = [
     hook::run,
     confirm::run,
+    curate::run,
     remember::run,
     mark::run,
     triage::run,

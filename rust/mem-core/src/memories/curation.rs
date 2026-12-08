@@ -7,6 +7,7 @@
 mod fill;
 mod session;
 
+pub(in crate::memories) use fill::project_key;
 pub use fill::{Attempts, Fill};
 pub use session::{Due, Folder, Marks, PAIR_WORK, Passes, Scan, due_counts, due_line};
 
@@ -281,7 +282,15 @@ fn nofill<'a>(
     };
     let mut found = Vec::new();
     for memory in kept {
-        if fill.wont_write(memory, today)? {
+        let wont = match fill.tracked.filter(|marks| marks.marks(&memory.handle)) {
+            Some(_) => {
+                let mut marked = (*memory).clone();
+                marked.mark_repository();
+                fill.wont_write(&marked, today)?
+            }
+            None => fill.wont_write(memory, today)?,
+        };
+        if wont {
             found.push(*memory);
         }
     }
