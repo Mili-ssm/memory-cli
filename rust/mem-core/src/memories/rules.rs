@@ -7,6 +7,7 @@
 mod choose;
 mod digest;
 mod layout;
+mod print;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -14,4 +15,5 @@ mod tests;
 pub(crate) use choose::eligible;
 pub use choose::{Choice, choose};
 pub use digest::{Digest, read_digest, topics_of};
+pub use print::{Parts, failed_after_load, more_lines, parts};
 pub use start::{Start, Stats, start};

@@ -89,6 +89,19 @@ impl<'a> Folders<'a> {
         }
     }
 
+    /// The memory folder of the project registered as `name`; `None` when no such project is registered.
+    pub(crate) fn registered_folder(&self, name: &str) -> Result<Option<PathBuf>, Unsupported> {
+        let registry = self
+            .locations
+            .registry()
+            .map_err(|_| Unsupported::new("a registry of projects Python words itself"))?;
+        registry
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| self.memory_folder(&entry.path))
+            .transpose()
+    }
+
     /// `memories_root`: `MEM_MEMORIES`, else the first non-blank line of the `memories` config file, else the
     /// writable store's `memories/`.
     pub(crate) fn memories_root(

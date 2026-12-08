@@ -69,7 +69,9 @@ def write_syntheses(store: Path) -> None:
     folder = store / "syntheses"
     folder.mkdir(exist_ok=True)
     for handle, (title, body) in SYNTHESES.items():
-        (folder / f"{handle}.md").write_text(synthesis_text(title, body), encoding="utf-8")
+        (folder / f"{handle}.md").write_text(
+            synthesis_text(title, body), encoding="utf-8", newline="\n"
+        )
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +99,7 @@ def bad_machine(tmp_path_factory):
     ]
     for folder in folders:
         for handle, text in BAD_MEMORIES.items():
-            (folder / f"zz-{handle}.md").write_text(text, encoding="utf-8")
+            (folder / f"zz-{handle}.md").write_text(text, encoding="utf-8", newline="\n")
     return built
 
 
@@ -109,7 +111,7 @@ def yaml_machine(tmp_path_factory):
     )
     search_store.build(built.store, extra=30)
     (built.project / ".memory" / "zz-yaml.md").write_text(
-        "---\nclaim: [oops\n---\n", encoding="utf-8"
+        "---\nclaim: [oops\n---\n", encoding="utf-8", newline="\n"
     )
     return built
 
@@ -121,7 +123,9 @@ def bad_synthesis_machine(tmp_path_factory):
     )
     search_store.build(built.store, extra=30)
     write_syntheses(built.store)
-    (built.store / "syntheses" / "broken.md").write_text("no frontmatter\n", encoding="utf-8")
+    (built.store / "syntheses" / "broken.md").write_text(
+        "no frontmatter\n", encoding="utf-8", newline="\n"
+    )
     return built
 
 

@@ -11,22 +11,37 @@ use crate::py::squash;
 
 const FROM_REPOSITORY: &str = "from repository";
 
-/// `_memory_status` with `named=True` and lifetimes: the label of a record that is not live, `ended` added to a
-/// forgotten active one (`_memory_line`).
-fn dead_label(memory: &Memory, today: &str, forget_after: Option<i64>) -> Option<String> {
+/// `_memory_status` with `named=True` and lifetimes: the label of a record that is not live (`cold, ended <day>`
+/// for a cold one, `forgotten` for a record past `forget_after`).
+pub(crate) fn status_label(
+    memory: &Memory,
+    today: &str,
+    forget_after: Option<i64>,
+) -> Option<String> {
     if memory.status != "active" {
         return Some(memory.status.to_owned());
     }
     let ended = memory.valid_until.as_deref().filter(|end| *end < today)?;
     Some(match stage(memory, today, forget_after) {
         Some(Stage::Cold) => format!("cold, ended {ended}"),
-        _ => format!("forgotten, ended {ended}"),
+        _ => "forgotten".to_owned(),
     })
+}
+
+/// `status_label` with `ended` added to a forgotten active record (`_memory_line`).
+fn dead_label(memory: &Memory, today: &str, forget_after: Option<i64>) -> Option<String> {
+    let label = status_label(memory, today, forget_after)?;
+    match memory.valid_until.as_deref() {
+        Some(ended) if label == "forgotten" && memory.status == "active" => {
+            Some(format!("forgotten, ended {ended}"))
+        }
+        _ => Some(label),
+    }
 }
 
 /// `_unconfirmed`: a web finding is unchecked until a second source confirms it, a transcript memory until another
 /// session shows it.
-fn unconfirmed(memory: &Memory, repository: bool) -> &'static str {
+pub(crate) fn unconfirmed(memory: &Memory, repository: bool) -> &'static str {
     let unconfirmed_now = if repository {
         let mut unconfirmed = memory.clone();
         unconfirmed.owner_confirmed = None;
