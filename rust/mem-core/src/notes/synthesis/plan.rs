@@ -35,7 +35,7 @@ pub(super) struct Options<'a> {
 }
 
 /// `document._HANDLE`: `[a-z0-9]+(-[a-z0-9]+)*`.
-pub(super) fn is_handle(slug: &str) -> bool {
+pub(in crate::notes) fn is_handle(slug: &str) -> bool {
     slug.split('-').all(|word| {
         !word.is_empty()
             && word

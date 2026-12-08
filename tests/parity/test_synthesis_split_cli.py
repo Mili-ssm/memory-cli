@@ -1,0 +1,321 @@
+"""Differential test of the native `mem synthesis split --status` and `--candidate` against the Python launcher (Task 12j
+of the Rust port plan).
+
+Same method as `test_synthesis_add_cli.py`: one machine (a project, a store with a topic tree, a synthesis whose part
+has seven notes on a descendant topic, a data folder) is built once; each case resets a copy, runs the command through
+`mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under the
+machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral
+cases show that the binary writes nothing and hands the call over. `--preview`, `--apply`, `--undo`, `--recover`,
+`--group`, a split history to check and every refusal of Python's are Python's.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+TOPICS = "cache: {}\nqueue: {parent: cache}\nshard: {parent: queue}\nvault: {}\nloose: null\n"
+QUEUES = (
+    "---\ntitle: Queues\ntopics: [cache]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n"
+    "## Summary\n\nWhat it says.\n\n"
+    '## Basics\n\nQueues order work.\nÑandú "quoted" \\ back\ttab\n\nSources: experience 2026-11-30\n\n'
+    "## Last\n\nFinal words.\n\nSources: https://example.org/queues\n"
+)
+SHARDS = (
+    "---\ntitle: Shards\ntopics: [shard]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
+    "## Summary\n\nOnly the summary.\n"
+)
+RECEIPT = {
+    "version": 1,
+    "group": "0" * 32,
+    "state": "applied",
+    "entries": [{"path": "syntheses/queues.md", "original": None, "after": None, "digest": None}],
+}
+
+
+def note(part: str, topics: str) -> str:
+    return (
+        f"---\nclaim: A claim\ntopics: [{topics}]\npart_of: {part}\nconfidence: high\nlevel: basic\n"
+        "origin: research\nupdated: '2026-12-01'\n---\n\n## Claim\n\nA claim.\n"
+    )
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    store = machine.store
+    store.mkdir(parents=True)
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8", newline="\n")
+    files = {
+        "syntheses/queues.md": QUEUES,
+        "knowledge/z-dir/last.md": note("queues#basics", "queue"),
+        "knowledge/queue-x/m.md": note("queues#basics", "queue"),
+        "knowledge/cache/other.md": note("queues#last", "queue"),
+        "literature/queue/paper.md": "---\ntitle: A paper\ntopics: [queue]\npart_of: queues#basics\n---\n\nx\n",
+        **{f"knowledge/queue/n{n}.md": note("queues#basics", "queue, shard") for n in range(5)},
+    }
+    for rel, text in files.items():
+        (store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (store / rel).write_text(text, encoding="utf-8", newline="\n")
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("synthesis-split-cli"))
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+def candidate(part: str = "s:queues#basics", topic: str = "queue") -> list[str]:
+    return ["synthesis", "split", "--candidate", part, topic]
+
+
+STATUS = ["synthesis", "split", "--status"]
+
+
+def store_file(rel: str, text: str = "x") -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = store_of(work) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def together(*setups: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for each in setups:
+            each(work)
+
+    return setup
+
+
+def run_one(lone, machine, tmp_path, args, **options):
+    setup = options.pop("setup", None)
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+# --- what is printed -----------------------------------------------------------------------------------------------
+
+
+def test_a_candidate_names_its_notes_conflicts_and_the_digest_of_each_file(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, candidate())
+    assert (code, err) == (0, "")
+    data = json.loads(out)
+    assert data["destination"] == "queue"
+    assert data["conflicts"] == ["shard"]
+    assert len(data["moves"]) == 7
+    expected = data["proposal"]["expected"]
+    assert expected["syntheses/queue.md"] is None
+    assert list(expected) == sorted(expected, key=lambda rel: PurePosixPath(rel).parts)
+    assert list(expected).index("knowledge/queue/n4.md") < list(expected).index(
+        "knowledge/queue-x/m.md"
+    )
+
+
+def test_a_destination_that_exists_is_named_by_its_handle(lone, machine, tmp_path):
+    setup = store_file("syntheses/shards.md", SHARDS)
+    code, out, err = run_one(lone, machine, tmp_path, candidate(topic="shard"), setup=setup)
+    assert (code, err) == (0, "")
+    assert json.loads(out)["destination"] == "shards"
+
+
+def test_the_prefix_of_the_reference_may_be_left_out(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, candidate("queues#basics"))
+    assert code == 0, err
+
+
+def test_a_store_given_by_the_root_option_answers_too(lone, machine, tmp_path):
+    root = str(machine.store).replace(str(machine.root), str(tmp_path / "m"))
+    code, _, err = run_one(lone, machine, tmp_path, ["--root", root, *candidate()])
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        None,
+        together(store_file(".split-recovery/run.lock", "")),
+        together(store_file(".split-recovery/run.lock", ""), store_file(".split-history/x.txt")),
+        together(store_file(".split-recovery/run.lock", ""), store_file(".split-history/.keep")),
+        together(
+            store_file(".split-recovery/run.lock", ""), store_file(".split-recovery/journal.json")
+        ),
+        together(store_file(".split-recovery/other", "")),
+        store_file(".split-history/a.json.txt"),
+    ],
+    ids=[
+        "never-used",
+        "lock-and-no-history",
+        "history-without-receipts",
+        "history-with-a-hidden-file",
+        "journal-pending",
+        "folder-without-lock",
+        "history-without-lock",
+    ],
+)
+def test_the_status_of_a_store_with_no_receipt(setup, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, STATUS, setup=setup)
+    assert (code, err) == (0, "")
+    assert json.loads(out)["groups"] == []
+
+
+def crlf(text: str) -> str:
+    return text.replace("\n", "\r\n")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        store_file("knowledge/queue/n0.md", "\ufeff" + note("queues#basics", "queue, shard")),
+        store_file("knowledge/queue/n1.md", crlf(note("queues#basics", "queue, shard"))),
+        store_file(
+            "knowledge/queue/n2.md",
+            note("queues#basics", "queue, shard").replace(
+                "A claim\ntopics", "Ñandú ñ 日本\ntopics", 1
+            ),
+        ),
+        store_file(
+            "literature/queue/paper.md",
+            "---\ntitle: Ñandú, la 日本 paper\ntopics: [queue]\npart_of: queues#basics\n---\n\nx\n",
+        ),
+        store_file(
+            "knowledge/queue/n3.md",
+            note("queues#basics", "queue, shard").replace(
+                "level: basic", "level: basic\nsuperseded_by: n4"
+            ),
+        ),
+    ],
+    ids=[
+        "bom-note",
+        "crlf-note",
+        "non-ascii-claim",
+        "non-ascii-title",
+        "superseded-member",
+    ],
+)
+def test_a_candidate_matches_python_on_encodings_and_superseded_members(
+    setup, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, candidate(), setup=setup)
+    assert (code, err) == (0, "")
+    assert json.loads(out)["destination"] == "queue"
+
+
+# --- what Python answers -------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, *, oracle=True, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = options.pop("setup", None)
+    calls = [Call(args, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+def a_receipt(work: Path) -> None:
+    store_file(".split-recovery/run.lock", "")(work)
+    store_file(".split-history/" + "0" * 32 + ".json", json.dumps(RECEIPT))(work)
+
+
+def a_shared_destination(work: Path) -> None:
+    store_file("syntheses/shards.md", SHARDS)(work)
+    store_file("syntheses/also-shard.md", SHARDS)(work)
+
+
+LONE_CR_NOTE = '---\rpart_of: "s:queues#basics"\r---\nbody one'
+
+DEFERRED = {
+    "a-crlf-synthesis": (candidate(), store_file("syntheses/queues.md", crlf(QUEUES))),
+    "a-lone-cr-in-a-member": (candidate(), store_file("literature/x/a.md", LONE_CR_NOTE)),
+    "a-lone-cr-in-a-bystander": (
+        candidate(),
+        store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("\n", "\r")),
+    ),
+    "no-such-part": (candidate("s:queues#nothing"), None),
+    "no-such-synthesis": (candidate("s:nothing#basics"), None),
+    "no-section": (candidate("s:queues"), None),
+    "empty-section": (candidate("s:queues#"), None),
+    "the-summary": (candidate("s:queues#summary"), None),
+    "no-such-topic": (candidate(topic="vault"), None),
+    "too-few-notes": (candidate("s:queues#last"), None),
+    "an-occupied-destination": (candidate(), store_file("syntheses/queue.md", SHARDS)),
+    "two-destinations": (candidate(topic="shard"), a_shared_destination),
+    "a-broken-synthesis": (candidate(), store_file("syntheses/broken.md", "no frontmatter\n")),
+    "a-receipt": (STATUS, a_receipt),
+    "a-reference-that-is-no-handle": (candidate("s:Queues#basics"), None),
+    "preview": (["synthesis", "split", "--preview", "p.json"], store_file("../proj/p.json", "{}")),
+    "apply": (["synthesis", "split", "--apply", "p.json"], None),
+    "apply-with-a-group": (["synthesis", "split", "--apply", "p.json", "--group", "0" * 32], None),
+    "recover": (["synthesis", "split", "--recover"], None),
+    "undo": (["synthesis", "split", "--undo", "0" * 32], None),
+    "no-choice": (["synthesis", "split"], None),
+    "two-choices": (["synthesis", "split", "--status", "--recover"], None),
+    "help": (["synthesis", "split", "--help"], None),
+    "abbreviated": (["synthesis", "split", "--stat"], None),
+    "joined-value": (["synthesis", "split", "--candidate=s:queues#basics", "queue"], None),
+    "a-value-that-starts-with-a-dash": (candidate(topic="-queue"), None),
+    "a-missing-topic": (["synthesis", "split", "--candidate", "s:queues#basics"], None),
+    "a-store-that-is-not-there": (["--root", "NOWHERE", *STATUS], None),
+}
+
+
+@pytest.mark.parametrize("case", DEFERRED, ids=str)
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, setup = DEFERRED[case]
+    defers((lone, beside, machine, tmp_path), args, setup=setup)
+
+
+@pytest.mark.parametrize("variable", ["MEM_SANDBOX", "MEM_REQUIRE_PROTOCOL"])
+def test_a_sandboxed_or_protocol_pinned_session_goes_to_python(
+    variable, lone, beside, machine, tmp_path
+):
+    defers((lone, beside, machine, tmp_path), STATUS, env={variable: "1"})
+
+
+def test_a_held_run_lock_sends_the_status_to_python_without_a_write(lone, machine, tmp_path):
+    fcntl = pytest.importorskip("fcntl")
+
+    work = reset(machine, tmp_path / "lone")
+    store_file(".split-recovery/run.lock", "")(work)
+    before = snapshot(work)
+    with (store_of(work) / ".split-recovery" / "run.lock").open("rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        [(code, _, err)] = execute(lone, machine, work, [Call(STATUS)])
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
