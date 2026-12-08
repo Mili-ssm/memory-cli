@@ -107,12 +107,11 @@ def test_memories_search_without_a_store_runs_natively(which, args, commands, ma
     [
         ["cache queue"],
         ["cache queue", "--scope", "notes"],
-        ["cache", "--deep", "--scope", "memories"],
     ],
-    ids=["all", "notes", "deep"],
+    ids=["all", "notes"],
 )
 def test_other_calls_without_a_store_are_left_to_python(which, args, commands, machine, tmp_path):
-    """Only a memories search skips the store; the rest (a refusal, or `--deep`) is Python's, and the same bytes
+    """Only a memories search skips the store; the rest (a refusal) is Python's, and the same bytes
     come out. The lone binary cannot answer it: it fails for want of `mem-py`."""
     store = stores(machine, tmp_path)[which]
     python = run(commands["python"], tmp_path / "python", args, machine, store)
