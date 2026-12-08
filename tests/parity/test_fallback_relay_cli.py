@@ -16,10 +16,10 @@ import time
 import pytest
 from parity.write_cli_world import Machine, environment, init_project, pinned_env, reset
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(os.name == "nt", reason="POSIX signals and a shell stub launcher"),
-]
+if os.name == "nt":  # before collection: parametrize lists below name POSIX-only signals (SIGKILL, SIGHUP)
+    pytest.skip("POSIX signals and a shell stub launcher", allow_module_level=True)
+
+pytestmark = pytest.mark.slow
 
 QUEUES = "---\ntitle: Queues\ntopics: [queue]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n## Summary\n\nx\n"
 # A secret in the text: the binary reads standard input, refuses to answer, and forwards the bytes to the child.
