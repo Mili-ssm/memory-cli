@@ -3,8 +3,10 @@
 //! memories, cut to 1,500 characters.
 //!
 //! Reads only. Python also refreshes the project's entry in the registry (`register`) and keeps the day's due-note
-//! count; where either would write, and wherever a piece of the text is [`Unsupported`], the answer is that error and
-//! the command goes to Python before it prints anything.
+//! count. The registry change comes back in [`Started`] for a caller that asked to write it ([`Index::writes_registry`]),
+//! so nothing is written before every decision is made; where the registry change is not asked for or the due-note
+//! count would be written, and wherever a piece of the text is [`Unsupported`], the answer is that error and the
+//! command goes to Python before it prints anything.
 
 use super::project::memories_label;
 use super::{Notices, Request, Unsupported, notices};
@@ -67,6 +69,9 @@ pub struct Index<'a> {
     pub store: Option<&'a Path>,
     /// `--list`: how many of the project's newest memories to list (below zero is none).
     pub limit: i64,
+    /// Whether the caller writes the registry change a start makes (`mem session-index`) instead of handing the call
+    /// to Python when there is one (the hook).
+    pub writes_registry: bool,
 }
 
 /// `bytes` as Python's text mode reads them: invalid bytes replaced, `\r\n` and `\r` read as `\n`.
@@ -256,6 +261,7 @@ struct Places {
     project: Loaded,
     global: Loaded,
     notices: Notices,
+    registry: Option<register::Planned>,
 }
 
 /// The folders of a start, its notices and the registry check (`_session_text` up to `session_index`), then both
@@ -277,9 +283,16 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         Some(project) => folders.reachable_memory_folder(project)?,
         None => None,
     };
-    if let Some(project) = &project {
-        register::refresh(env, project, day)?;
-    }
+    let registry = match &project {
+        Some(project) if request.writes_registry => {
+            register::plan(env, project, day)?.filter(register::Planned::changes)
+        }
+        Some(project) => {
+            register::refresh(env, project, day)?;
+            None
+        }
+        None => None,
+    };
     let global_folder = memories_root.filter(|m| is_dir(m));
     // the global folder loads while this thread loads the project's and asks git which are tracked
     let (global_memories, project_memories) = std::thread::scope(|scope| {
@@ -312,6 +325,7 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         project: Loaded { folder, memories },
         global,
         notices: found,
+        registry,
     })
 }
 
@@ -362,6 +376,9 @@ pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
 pub struct Started {
     pub text: String,
     pub stats: Stats,
+    /// The registry write Python makes at this start, for the caller to perform once the text is settled (only
+    /// when the request asked for it).
+    pub registry: Option<register::Planned>,
 }
 
 /// [`session_index`] with the rules numbers.
@@ -402,6 +419,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
         project,
         global,
         notices,
+        registry,
     } = found;
     let due = due_of(env, &day, &project, &global)?;
 
@@ -452,7 +470,11 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
     {
         return Err(Unsupported::new("a name Python cannot print"));
     }
-    Ok(Started { text, stats })
+    Ok(Started {
+        text,
+        stats,
+        registry,
+    })
 }
 
 #[cfg(test)]

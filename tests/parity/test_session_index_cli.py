@@ -2,12 +2,12 @@
 
 Each case runs the Rust binary and `mem-py` itself on one deterministic machine (`memory_search_store`, its notes, the
 rules stores of 10d1 and the due-count stores of 10d2), each with a data folder of its own, and compares exit code,
-stdout, stderr and the bytes of the project registry before and after. Python rewrites that registry at every start;
-the binary writes nothing, so a case it answers by itself must start from a registry Python would leave as it is, and
-Python warms every data folder first (it writes the day's due-note count and refreshes the project's `seen` date).
+stdout, stderr and the bytes of the project registry before and after. Both rewrite that registry at a start (the
+binary after it has gathered every line); Python warms every data folder first (it writes the day's due-note count and
+refreshes the project's `seen` date), so a case that wants no write starts from a warmed registry.
 
 A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
-cases the binary hands over (a new project, an older `seen` date, `--hook`, the Codex host with no `mem` on PATH, a
+cases the binary hands over (the day's due-note count missing, `--hook`, the Codex host with no `mem` on PATH, a
 sandbox, a parse error)
 run against the binary with `mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
@@ -545,47 +545,49 @@ def test_the_registry_python_leaves_as_it_is_is_not_written(lone_commands, share
     assert results[4].decode("utf-8").startswith('{\n  "')
 
 
-def test_a_new_project_is_registered_by_python(commands, lone_commands, shared, tmp_path):
+def test_a_new_project_is_registered_natively(lone_commands, shared, tmp_path):
     def forget(registry: dict[str, Any], name: str) -> dict[str, Any]:
         return {k: v for k, v in registry.items() if k != name}
 
-    code, out, _, before, after = handed_over(
-        commands, lone_commands, shared, tmp_path, ["--list", "2"], mutate=rewrite(forget, shared)
+    code, out, _, before, after = compare(
+        lone_commands, shared, tmp_path, ["--list", "2"], mutate=rewrite(forget, shared)
     )
     assert code == 0 and "memory: the mem command" in out
-    assert before != after  # Python wrote the entry; the same bytes on both sides
+    assert before != after  # both sides wrote the entry, the same bytes (`compare` checks)
 
 
-def test_an_older_seen_date_is_refreshed_by_python(commands, lone_commands, shared, tmp_path):
+def test_an_older_seen_date_is_refreshed_natively(lone_commands, shared, tmp_path):
     def older(registry: dict[str, Any], name: str) -> dict[str, Any]:
         registry[name]["seen"] = "2026-12-01"
         return registry
 
-    _, _, _, before, after = handed_over(
-        commands, lone_commands, shared, tmp_path, mutate=rewrite(older, shared)
-    )
+    _, _, _, before, after = compare(lone_commands, shared, tmp_path, mutate=rewrite(older, shared))
     assert before is not None
     assert b"2026-12-01" in before
+    assert after is not None
     assert after != before
+    assert TODAY.isoformat().encode() in after
 
 
-def test_a_registry_that_is_not_in_the_form_python_writes_is_rewritten_by_python(
-    commands, lone_commands, shared, tmp_path
+def test_a_registry_that_is_not_in_the_form_python_writes_is_rewritten_natively(
+    lone_commands, shared, tmp_path
 ):
     def compact(registry: dict[str, Any], name: str) -> str:
         return json.dumps(registry)
 
-    _, _, _, before, after = handed_over(
-        commands, lone_commands, shared, tmp_path, mutate=rewrite(compact, shared)
+    _, _, _, before, after = compare(
+        lone_commands, shared, tmp_path, mutate=rewrite(compact, shared)
     )
     assert after != before
+    assert after is not None
+    assert after.startswith(b'{\n  "')
 
 
-def test_a_missing_registry_is_created_by_python(commands, lone_commands, shared, tmp_path):
+def test_a_missing_registry_is_created_natively(lone_commands, shared, tmp_path):
     def remove(data: Path) -> None:
         (data / "projects.json").unlink()
 
-    _, _, _, before, after = handed_over(commands, lone_commands, shared, tmp_path, mutate=remove)
+    _, _, _, before, after = compare(lone_commands, shared, tmp_path, mutate=remove)
     assert before is None
     assert after is not None
 
