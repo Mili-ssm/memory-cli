@@ -18,6 +18,7 @@ mod merge;
 mod model;
 mod move_memory;
 mod parse;
+mod project_link;
 mod remember;
 mod restore;
 pub mod rules;
@@ -57,6 +58,7 @@ pub use model::{
 };
 pub use move_memory::move_memory;
 pub use parse::parse_text;
+pub use project_link::{Request as ProjectLinkRequest, link_project};
 pub use remember::{
     Call as RememberCall, may_hold_secret, run as remember, same_claim, slug_of, uncertain,
     words as claim_words,
