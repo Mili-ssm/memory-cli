@@ -7,7 +7,9 @@
 //! writing. When the child dies by a signal the parent dies by the same one, as the caller would have seen it.
 
 use std::io;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicI32, Ordering};
 

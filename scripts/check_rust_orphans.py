@@ -18,8 +18,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 RUST = REPO / "rust"
-# Repository-relative path -> the `sys.platform` prefix of the only systems that compile it (`#[cfg(...)] mod`).
-ONLY_ON: dict[str, str] = {}
+# Repository-relative path -> the `sys.platform` prefix(es) of the only systems that compile it (`#[cfg(...)] mod`).
+ONLY_ON: dict[str, tuple[str, ...]] = {"rust/mem-core/src/platform/relay.rs": ("linux", "darwin")}
 # One dependency of a Makefile-style line: cargo escapes a space in a path as `\ `.
 DEPENDENCY = re.compile(r"(?:\\ |\S)+")
 
@@ -80,7 +80,7 @@ def tracked_sources() -> set[Path]:
     return {
         (REPO / name).resolve()
         for name in listed.stdout.splitlines()
-        if sys.platform.startswith(ONLY_ON.get(name, sys.platform))
+        if sys.platform.startswith(ONLY_ON.get(name, (sys.platform,)))
     }
 
 

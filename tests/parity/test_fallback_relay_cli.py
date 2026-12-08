@@ -85,10 +85,12 @@ class Run:
 WRITES_LATE = f'sleep {LATE}; : > "$STUB/written"'
 
 
-@pytest.mark.parametrize("sent", [signal.SIGTERM, signal.SIGHUP])
+# Names, because `signal.SIGHUP` does not exist on Windows and a parametrize list is evaluated at import.
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
 def test_a_terminating_signal_to_mem_ends_the_child_before_it_writes(
-    sent, mem_binary, machine, tmp_path
+    name, mem_binary, machine, tmp_path
 ):
+    sent = getattr(signal, name)
     run = Run(mem_binary, machine, tmp_path, WRITES_LATE)
     run.process.send_signal(sent)
     assert (
