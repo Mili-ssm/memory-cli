@@ -8,6 +8,7 @@
 use crate::files::code_points;
 use crate::py::repr::repr_float;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 
 /// A state this port does not read as Python does.
@@ -83,13 +84,13 @@ impl<'de> Deserialize<'de> for Json {
 }
 
 impl Json {
-    /// Every float prints as `text` holds it: the parser of `serde_json` may be one step off the correctly rounded
-    /// value, but a float whose `repr` is a token of the text is that token's value, as Python reads it.
-    fn floats_as_python(&self, text: &str) -> bool {
+    /// Every float prints as `tokens` (the number tokens of the text) spell it: a float whose `repr` is such a token
+    /// is read and written back as Python does.
+    fn floats_as_python(&self, tokens: &HashSet<&str>) -> bool {
         match self {
-            Json::Float(number) => text.contains(&repr_float(*number)),
-            Json::List(items) => items.iter().all(|item| item.floats_as_python(text)),
-            Json::Obj(pairs) => pairs.iter().all(|(_, item)| item.floats_as_python(text)),
+            Json::Float(number) => tokens.contains(repr_float(*number).as_str()),
+            Json::List(items) => items.iter().all(|item| item.floats_as_python(tokens)),
+            Json::Obj(pairs) => pairs.iter().all(|(_, item)| item.floats_as_python(tokens)),
             Json::Null | Json::Int(_) | Json::Str(_) => true,
         }
     }
@@ -101,7 +102,7 @@ impl Json {
                 let _ = write!(out, "{number}");
             }
             Json::Float(number) => out.push_str(&repr_float(*number)),
-            Json::Str(text) => write_string(out, text),
+            Json::Str(text) => write_string(out, text, true),
             Json::List(items) => {
                 out.push('[');
                 for (at, item) in items.iter().enumerate() {
@@ -118,7 +119,7 @@ impl Json {
                     if at > 0 {
                         out.push_str(", ");
                     }
-                    write_string(out, key);
+                    write_string(out, key, true);
                     out.push_str(": ");
                     item.write(out);
                 }
@@ -138,8 +139,36 @@ impl Json {
     }
 }
 
-/// `json.dumps` of a string with `ensure_ascii=True`.
-fn write_string(out: &mut String, text: &str) {
+/// The runs of number characters of JSON text outside its strings.
+fn number_tokens(text: &str) -> HashSet<&str> {
+    let mut tokens = HashSet::new();
+    let (mut in_string, mut escaped, mut start) = (false, false, None);
+    for (at, c) in text.char_indices() {
+        let in_number = !in_string && matches!(c, '0'..='9' | '.' | 'e' | 'E' | '+' | '-');
+        match (in_number, start) {
+            (true, None) => start = Some(at),
+            (false, Some(begin)) => {
+                tokens.insert(&text[begin..at]);
+                start = None;
+            }
+            _ => {}
+        }
+        if in_string {
+            in_string = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+        } else {
+            in_string = c == '"';
+        }
+    }
+    if let Some(begin) = start {
+        tokens.insert(&text[begin..]);
+    }
+    tokens
+}
+
+/// `json.dumps` of a string: `ensure_ascii=True` escapes every other character as UTF-16 units, `False` keeps
+/// those from U+0020 up and escapes the C0 controls only.
+pub(super) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -151,6 +180,7 @@ fn write_string(out: &mut String, text: &str) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(c),
+            c if !ensure_ascii && c >= ' ' => out.push(c),
             _ => {
                 let mut units = [0u16; 2];
                 for unit in c.encode_utf16(&mut units) {
@@ -190,7 +220,11 @@ impl State {
             state.get("judged"),
             Some(Json::List(items)) if items.iter().all(|item| matches!(item, Json::Str(_)))
         );
-        let as_python = state.0.iter().all(|(_, item)| item.floats_as_python(text));
+        let tokens = number_tokens(text);
+        let as_python = state
+            .0
+            .iter()
+            .all(|(_, item)| item.floats_as_python(&tokens));
         if judged_texts && as_python {
             Ok(state)
         } else {

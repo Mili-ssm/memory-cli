@@ -63,6 +63,7 @@ fn a_state_this_port_cannot_write_back_is_unreadable() {
         r#"{"judged": [], "acked": 1e2}"#,
         r#"{"judged": [], "acked": 123456789012345678901234567890}"#,
         r#"{"judged": []} x"#,
+        r#"{"judged": ["1.5"], "x": 1.50}"#, // the spelling `1.5` is in a string, not a number
     ] {
         assert!(State::parse(text).is_err(), "{text:?}");
     }

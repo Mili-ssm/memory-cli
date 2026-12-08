@@ -1,6 +1,6 @@
 //! The look-alike pairs a settle run is asked to judge (`verdicts.pending`) and how `mem settle pending` prints them.
 
-use super::state::sorted_unique;
+use super::state::{sorted_unique, write_string};
 use crate::files::code_points;
 use crate::memories::{Memory, PairSearch, flagged_words, pairs_by, quarantined};
 use crate::py::squash;
@@ -132,27 +132,6 @@ pub(super) fn text(found: &[Found]) -> String {
     out
 }
 
-/// `json.dumps` of a string with `ensure_ascii=False`: only quotes, backslashes and the C0 controls are escaped.
-fn write_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(found, ensure_ascii=False, indent=1)` and the newline `print` adds.
 pub(super) fn json(found: &[Found]) -> String {
     if found.is_empty() {
@@ -160,7 +139,7 @@ pub(super) fn json(found: &[Found]) -> String {
     }
     let string = |value: &str| {
         let mut out = String::new();
-        write_string(&mut out, value);
+        write_string(&mut out, value, false);
         out
     };
     let items: Vec<String> = found

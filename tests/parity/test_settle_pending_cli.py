@@ -285,6 +285,33 @@ def test_the_json_listing_is_python_json_with_one_space_of_indent(lone, machine,
     assert any(p["flagged_words"] == ["not"] for p in found)
 
 
+ODD_CLAIM = '"Cache the build \\u0001 \\x1f \\x7f \\u00e9 \u65e5\u672c\u8a9e \U0001f600 \\"q\\" \\\\ output between runs"'
+ODD_RECORDS = {
+    "odd-\u00e9\u65e5\u672c-a": record(ODD_CLAIM),
+    "odd-\U0001f600-b": record(ODD_CLAIM.replace("runs", "runs always"), "2026-11-02"),
+    "odd-claimless": "---\nkind: lesson\ncreated: 2026-11-01\n---\nBody.\n",
+    "odd-yaml": "---\nclaim: {oops: [\n---\nBody.\n",
+    "odd-no-frontmatter": "just text\n",
+}
+
+
+def odd_records(work: Path) -> None:
+    for name, text in ODD_RECORDS.items():
+        (memories(work) / f"{name}.md").write_bytes(text.encode("utf-8"))
+
+
+@pytest.mark.parametrize("flag", [[], ["--json"]], ids=["text", "json"])
+def test_odd_characters_and_unreadable_records_are_listed_as_python_does(
+    flag, lone, machine, tmp_path
+):
+    [(code, out, err)], files, _ = run_one(
+        lone, machine, tmp_path, [[*PENDING, *flag]], seeded(state_text(judged=[]), odd_records)
+    )
+    assert (code, err) == (0, "")
+    assert "odd-\u00e9\u65e5\u672c-a" in out and "odd-claimless" not in out
+    assert "odd-claimless" in state_bytes(files).decode("ascii")
+
+
 def test_a_second_run_counts_another_offer(lone, machine, tmp_path):
     _, files, _ = run_one(
         lone, machine, tmp_path, [PENDING, PENDING, PENDING], seeded(state_text())
@@ -349,6 +376,19 @@ def test_a_read_only_store_is_refused_in_the_words_of_python(lone, machine, tmp_
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
     env = {"MEM_MEMORIES": str(machine.store / "memories")}
+    [(code, out, err)], _, _ = run_one(lone, machine, tmp_path, [PENDING], setup, env=env)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: the memories folder is inside the store")
+
+
+def test_a_memories_folder_that_is_a_link_into_a_read_only_store_is_refused(
+    lone, machine, tmp_path
+):
+    def setup(work: Path) -> None:
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+        (work / "home" / "aside").symlink_to(memories(work), target_is_directory=True)
+
+    env = {"MEM_MEMORIES": str(machine.root / "home" / "aside")}
     [(code, out, err)], _, _ = run_one(lone, machine, tmp_path, [PENDING], setup, env=env)
     assert (code, out) == (2, "")
     assert err.startswith("mem: the memories folder is inside the store")
