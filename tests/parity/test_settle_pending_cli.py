@@ -1,0 +1,451 @@
+"""Differential test of the native `mem settle pending` against the Python launcher (Task 14 P2).
+
+One machine (a store with global memories) is built once; each case seeds a fresh copy, runs the command through
+`mem-py`, resets the copy and runs the Rust binary. Compared: exit code, stdout, stderr, every file and folder
+(`.settle-state.json` and `.gitignore` as bytes) and the modes of the state and the lock. The native cases run a
+binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary leaves the machine
+as it was (no lock, no state, no `.gitignore`) and hands the call over.
+
+`cmd_settle` reads `time.time()` itself, so `MEM_TEST_NOW` does not reach `last_apply`: the one float a run sets is
+checked to be the clock of the test and masked, every other byte is compared.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import stat
+import time
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from memory_cli.core.platform import locks
+from parity.write_cli_world import (
+    LAUNCHER,
+    Call,
+    Machine,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+STATE = ".settle-state.json"
+LOCK = ".settle-lock"
+IGNORE = ".gitignore"
+SETTLE_LINES = ".settle-log\n.settle-state.json\n.settle-lock\n.merge_file_*\n"
+LAST_APPLY = re.compile(rb'"last_apply": ([0-9][0-9.e+-]*)')
+PENDING = ["settle", "pending"]
+CLOCK_WINDOW = 600.0  # seconds between the clock of the test and the one a run read
+
+
+def record(claim: str, created: str = "2026-11-01", **extra: str) -> str:
+    lines = ["---", "kind: lesson", f"claim: {claim}", f"created: {created}", "observed: 2"]
+    lines.append(f"status: {extra.pop('status', 'active')}")
+    lines += [f"{key}: {value}" for key, value in extra.items()]
+    return "\n".join([*lines, "---", "Body.\n"])
+
+
+RECORDS = {
+    "judged-a": record("Cache the build output between runs"),
+    "new-b": record("Cache the build output between runs always", "2026-11-02"),
+    "new-c": record("Use the staging database for the demo"),
+    "judged-d": record("Retries help the upload"),
+    "new-e": record("Retries do not help the upload", "2026-11-03"),
+    "same-f": record("Rotate the signing keys every quarter"),
+    "same-g": record("Rotate the signing keys every quarter always"),
+    "web-h": record("Cache the build output between runs often", "2026-11-09", origin="web"),
+    "quarantined-i": record(
+        "Cache the build output between runs sometimes",
+        origin="transcript",
+        sources="\n- session s1",
+    ),
+    "forgotten-j": record(
+        "Cache the build output between runs never", status="forgotten", forgotten="2026-11-02"
+    ),
+    "broken-k": "---\nclaim: [oops\n---\n",
+}
+JUDGED = ["judged-a", "judged-d", "same-f"]
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    folder = machine.store / "memories"
+    folder.mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    for name, text in RECORDS.items():
+        (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("settle-pending-cli"))
+
+
+def memories(work: Path) -> Path:
+    return work / "home" / "store" / "memories"
+
+
+def state_text(**changes: Any) -> str:
+    return json.dumps({"judged": JUDGED, "last_apply": None, "acked": 0, "offered": None} | changes)
+
+
+def seeded(state: str | bytes | None, *more: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        if isinstance(state, str):
+            (memories(work) / STATE).write_text(state, encoding="utf-8", newline="\n")
+        elif state is not None:
+            (memories(work) / STATE).write_bytes(state)
+        for step in more:
+            step(work)
+
+    return setup
+
+
+def ignore_file(text: str | bytes, *, in_store: bool = True) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        folder = work / "home" / "store" if in_store else memories(work)
+        (folder / ".git").mkdir(exist_ok=True)
+        data = text if isinstance(text, bytes) else text.encode("utf-8")
+        (folder / IGNORE).write_bytes(data)
+
+    return setup
+
+
+def git_in(where: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        folder = work / "home" / "store" if where == "store" else memories(work)
+        (folder / ".git").mkdir()
+
+    return setup
+
+
+def masked(files: dict[str, Any], clock: float) -> dict[str, Any]:
+    """The snapshot with the `last_apply` a run set replaced by a mark, after checking it is the clock of the test."""
+    out = dict(files)
+    for name, data in files.items():
+        if not name.endswith(STATE) or not isinstance(data, bytes):
+            continue
+        found = LAST_APPLY.search(data)
+        if found and abs(float(found.group(1)) - clock) < CLOCK_WINDOW:
+            out[name] = LAST_APPLY.sub(b'"last_apply": NOW', data)
+    return out
+
+
+def modes(work: Path) -> dict[str, int]:
+    return {
+        name: stat.S_IMODE((memories(work) / name).stat().st_mode)
+        for name in (STATE, LOCK)
+        if (memories(work) / name).exists()
+    }
+
+
+@contextlib.contextmanager
+def held(work: Path, taken: bool) -> Generator[None, None, None]:
+    """The settle lock of the copy held by this process while the command runs."""
+    if not taken:
+        yield
+        return
+    fd = locks.open_lock(memories(work) / LOCK)
+    locks.try_lock(fd)
+    try:
+        yield
+    finally:
+        locks.release(fd)
+
+
+def run_one(lone, machine, tmp_path, calls, setup=None, **options):
+    """Both implementations on a copy each; every result and the whole machine afterwards must be equal."""
+    busy = options.pop("busy", False)
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        if setup is not None:
+            setup(work)
+        started = time.time()
+        with held(work, busy):
+            results = execute(command, machine, work, [Call(args, **options) for args in calls])
+        finished = time.time()
+        files = masked(snapshot(work), (started + finished) / 2)
+        outcomes.append((results, files, modes(work)))
+    python, rust = outcomes
+    assert rust[0] == python[0]
+    assert rust[1] == python[1]
+    assert rust[2] == python[2]
+    return rust[0], rust[1], rust[2]
+
+
+def state_bytes(files: dict[str, Any]) -> bytes:
+    return files["home/store/memories/" + STATE]
+
+
+def test_the_first_use_writes_the_state_and_judges_what_exists(lone, machine, tmp_path):
+    [(code, out, err)], files, found = run_one(lone, machine, tmp_path, [PENDING])
+    assert (code, out, err) == (0, "", "")
+    state = state_bytes(files)
+    assert b'"last_apply": NOW' in state and b'"quarantined-i"' not in state
+    assert b'"judged-a"' in state and b'"broken-k"' in state
+    assert found == {STATE: 0o600, LOCK: 0o600} or os.name == "nt"
+    assert "home/store/.gitignore" not in files
+
+
+@pytest.mark.parametrize(
+    ("name", "setup"),
+    [
+        ("store-repository", git_in("store")),
+        ("memories-repository", git_in("memories")),
+        ("lines-missing", ignore_file("*.pyc\n")),
+        ("no-final-newline", ignore_file("*.pyc")),
+        ("some-lines-present", ignore_file(".settle-lock\n.merge_file_*\n")),
+        ("all-lines-present", ignore_file(SETTLE_LINES)),
+        ("crlf", ignore_file("*.pyc\r\n.settle-log\r\n")),
+        ("lone-cr", ignore_file("*.pyc\r.settle-log")),
+        ("blank-lines", ignore_file("\n\n")),
+        ("memories-gitignore", ignore_file("a\n", in_store=False)),
+        ("empty-file", ignore_file("")),
+    ],
+)
+def test_the_first_use_in_a_repository_adds_the_settle_lines(name, setup, lone, machine, tmp_path):
+    [(code, out, err)], files, _ = run_one(lone, machine, tmp_path, [PENDING], setup)
+    assert (code, out, err) == (0, "", "")
+    written = [key for key in files if key.endswith(IGNORE)]
+    assert written, name
+
+
+def test_a_store_repository_gets_exactly_the_lines(lone, machine, tmp_path):
+    _, files, _ = run_one(lone, machine, tmp_path, [PENDING], git_in("store"))
+    assert files["home/store/.gitignore"] == SETTLE_LINES.encode()
+
+
+def test_an_existing_state_is_not_a_first_use_and_adds_no_lines(lone, machine, tmp_path):
+    setup = seeded(state_text(), git_in("store"))
+    _, files, _ = run_one(lone, machine, tmp_path, [PENDING], setup)
+    assert "home/store/.gitignore" not in files
+
+
+PAIRS_STATE = {
+    "one-judged": state_text(),
+    "all-new": state_text(judged=[]),
+    "offered-before": state_text(
+        offered=["new-b"],
+        offered_pairs=[["judged-a", "new-b"]],
+        offers={"judged-a|new-b": 1, "stale|pair": 5},
+    ),
+    "offers-null": state_text(offers=None),
+    "offers-empty": state_text(offers={}),
+    "recent-apply": state_text(last_apply=1796540800.123456, acked=3),
+    "integer-apply": state_text(last_apply=1796540800),
+    "unknown-names-judged": state_text(judged=["gone", "judged-a", "judged-d"]),
+    "unicode-judged": state_text(judged=["judged-a", "é\U0001f600", "tab\there"]),
+    "extra-keys": state_text(extra={"b": 1, "a": [1.5, None, "x"]}, offered_pairs=[["x", "y"]]),
+}
+
+
+@pytest.mark.parametrize("name", list(PAIRS_STATE))
+@pytest.mark.parametrize("flag", [[], ["--json"]], ids=["text", "json"])
+def test_the_pairs_found_are_listed_and_counted_as_python_does(name, flag, lone, machine, tmp_path):
+    results, files, _ = run_one(
+        lone, machine, tmp_path, [[*PENDING, *flag]], seeded(PAIRS_STATE[name])
+    )
+    [(code, _, err)] = results
+    assert (code, err) == (0, "")
+    assert state_bytes(files)
+
+
+def test_a_listing_names_the_newer_side_and_the_flagged_words(lone, machine, tmp_path):
+    [(_, out, _)], files, _ = run_one(lone, machine, tmp_path, [PENDING], seeded(state_text()))
+    assert "newer: m:new-b" in out
+    assert "newer: m:new-e  flagged: not" in out
+    assert "newer: m:None" in out  # two new records of the same day
+    assert "newer: m:web-h" not in out
+    assert "quarantined-i" not in out and "forgotten-j" not in out
+    assert b'"offers": {' in state_bytes(files)
+
+
+def test_the_json_listing_is_python_json_with_one_space_of_indent(lone, machine, tmp_path):
+    [(_, out, _)], _, _ = run_one(
+        lone, machine, tmp_path, [[*PENDING, "--json"]], seeded(state_text())
+    )
+    found = json.loads(out)
+    assert [p["pair"] for p in found] == list(range(1, len(found) + 1))
+    assert out.startswith('[\n {\n  "pair": 1,')
+    assert any(p["newer"] is None for p in found)
+    assert any(p["flagged_words"] == ["not"] for p in found)
+
+
+def test_a_second_run_counts_another_offer(lone, machine, tmp_path):
+    _, files, _ = run_one(
+        lone, machine, tmp_path, [PENDING, PENDING, PENDING], seeded(state_text())
+    )
+    assert b'"judged-a|new-b": 3' in state_bytes(files)
+
+
+def test_nothing_to_judge_judges_what_was_examined(lone, machine, tmp_path):
+    state = state_text(judged=[n for n in RECORDS if n != "new-c"])
+    results, files, _ = run_one(
+        lone, machine, tmp_path, [PENDING, [*PENDING, "--json"]], seeded(state)
+    )
+    assert results[1][1] == "[]\n"
+    assert b'"last_apply": NOW' in state_bytes(files)
+    assert b'"offers": {}' in state_bytes(files)
+
+
+def test_a_json_listing_of_no_pair_is_an_empty_list(lone, machine, tmp_path):
+    state = state_text(judged=list(RECORDS))
+    results, _, _ = run_one(lone, machine, tmp_path, [[*PENDING, "--json"]], seeded(state))
+    assert results == [(0, "[]\n", "")]
+
+
+def test_a_record_in_quarantine_is_neither_offered_nor_judged(lone, machine, tmp_path):
+    _, files, _ = run_one(lone, machine, tmp_path, [PENDING], seeded(state_text(judged=[])))
+    assert b'"quarantined-i"' not in state_bytes(files)
+
+
+def test_a_held_lock_is_busy_and_changes_nothing(lone, machine, tmp_path):
+    results, files, _ = run_one(lone, machine, tmp_path, [PENDING], seeded(state_text()), busy=True)
+    [(code, out, err)] = results
+    assert (code, out) == (2, "")
+    assert (
+        err == "mem: another mem settle command is running: nothing was changed, try again later\n"
+    )
+    assert state_bytes(files) == state_text().encode()
+
+
+def test_a_held_lock_at_the_first_use_leaves_the_lock_file_only(lone, machine, tmp_path):
+    results, files, _ = run_one(lone, machine, tmp_path, [PENDING], None, busy=True)
+    assert results[0][0] == 2
+    assert "home/store/memories/" + STATE not in files
+
+
+def test_the_lock_of_a_finished_run_is_free(lone, machine, tmp_path):
+    results, _, _ = run_one(lone, machine, tmp_path, [PENDING, PENDING], seeded(state_text()))
+    assert [code for code, _, _ in results] == [0, 0]
+
+
+@pytest.mark.parametrize("flag", [[], ["--json"]])
+def test_a_missing_memories_folder_answers_in_silence(flag, lone, machine, tmp_path):
+    nowhere = str(machine.root / "home" / "nowhere")
+    results, files, _ = run_one(
+        lone, machine, tmp_path, [[*PENDING, *flag]], None, env={"MEM_MEMORIES": nowhere}
+    )
+    assert results == [(0, "", "")]
+    assert "home/nowhere/" not in files
+
+
+def test_a_read_only_store_is_refused_in_the_words_of_python(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (work / "home" / "store" / "mem-store.yaml").unlink()
+
+    env = {"MEM_MEMORIES": str(machine.store / "memories")}
+    [(code, out, err)], _, _ = run_one(lone, machine, tmp_path, [PENDING], setup, env=env)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: the memories folder is inside the store")
+
+
+def test_the_root_option_before_the_command_is_native(lone, machine, tmp_path):
+    results, _, _ = run_one(
+        lone, machine, tmp_path, [["--root", "../store", *PENDING]], seeded(state_text())
+    )
+    assert results[0][0] == 0 and results[0][1]
+
+
+@pytest.fixture
+def rig(lone, beside, machine, tmp_path):
+    return lone, beside, machine, tmp_path
+
+
+def defers(rig, args, setup=None, *, crashes=False, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    calls = [Call(args, **options)]
+    if not crashes:
+        run_one(beside, machine, tmp_path / "beside", [args], setup, **options)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0, (code, err)
+
+
+def link_to(target: str, name: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (memories(work) / name).symlink_to(target)
+
+    return setup
+
+
+DEFERRED = {
+    "state-not-json": (PENDING, seeded("{")),
+    "state-empty": (PENDING, seeded("")),
+    "state-list": (PENDING, seeded("[]")),
+    "state-no-judged": (PENDING, seeded('{"acked": 0}')),
+    "state-judged-text": (PENDING, seeded('{"judged": "x"}')),
+    "state-judged-numbers": (PENDING, seeded('{"judged": [1, 2]}')),
+    "state-nan": (PENDING, seeded('{"judged": [], "last_apply": NaN}')),
+    "state-boolean": (PENDING, seeded('{"judged": [], "acked": true}')),
+    "state-duplicate-key": (PENDING, seeded('{"judged": [], "judged": ["a"]}')),
+    "state-huge-int": (PENDING, seeded('{"judged": [], "acked": 18446744073709551615}')),
+    "state-odd-float": (PENDING, seeded('{"judged": [], "last_apply": 1e2}')),
+    "state-negative-zero": (PENDING, seeded('{"judged": [], "acked": -0}')),
+    "state-bom": (PENDING, seeded("﻿" + state_text())),
+    "state-invalid-utf8": (PENDING, seeded(b"\xff")),
+    "state-is-a-folder": (PENDING, lambda work: (memories(work) / STATE).mkdir()),
+    "state-is-a-symlink": (PENDING, link_to("elsewhere.json", STATE)),
+    "state-is-a-dangling-symlink": (PENDING, link_to("nowhere.json", STATE)),
+    "offers-not-counts": (PENDING, seeded(state_text(offers={"judged-a|new-b": "1"}))),
+    "offers-a-list": (PENDING, seeded(state_text(offers=[1]))),
+    "offers-float-count": (PENDING, seeded(state_text(offers={"judged-a|new-b": 1.5}))),
+    "gitignore-invalid-utf8": (PENDING, ignore_file(b"\xff\n")),
+    "gitignore-is-a-folder": (
+        PENDING,
+        lambda work: (git_in("store")(work), (work / "home" / "store" / IGNORE).mkdir()),
+    ),
+    "gitignore-is-a-symlink": (
+        PENDING,
+        lambda work: (git_in("store")(work), (work / "home" / "store" / IGNORE).symlink_to("x")),
+    ),
+    "lock-is-a-folder": (PENDING, lambda work: (memories(work) / LOCK).mkdir()),
+    "lock-is-a-symlink": (PENDING, link_to("elsewhere", LOCK)),
+    "help": ([*PENDING, "--help"], seeded(state_text())),
+    "json-equals": ([*PENDING, "--json=1"], seeded(state_text())),
+    "abbreviated-option": ([*PENDING, "--js"], seeded(state_text())),
+    "json-twice": ([*PENDING, "--json", "--json"], seeded(state_text())),
+    "unknown-option": ([*PENDING, "--all"], seeded(state_text())),
+    "abbreviated-subcommand": (["settle", "pend"], seeded(state_text())),
+    "dashes": (["settle", "--", "pending"], seeded(state_text())),
+}
+ENVIRONMENTS = {
+    "sandbox": {"MEM_SANDBOX": "1"},
+    "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
+    "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
+    args, setup = DEFERRED[case]
+    defers(rig, args, setup, crashes=case in {"state-judged-numbers", "offers-a-list"})
+
+
+@pytest.mark.parametrize("env", list(ENVIRONMENTS))
+def test_an_environment_python_checks_first_is_left_to_python(env, rig):
+    defers(rig, PENDING, seeded(state_text()), env=ENVIRONMENTS[env])
+
+
+@pytest.mark.parametrize("command", ["ack", "undo 1", "apply --verdicts v.json"])
+def test_the_other_subcommands_stay_python(command, rig):
+    defers(rig, ["settle", *command.split()], seeded(state_text()))

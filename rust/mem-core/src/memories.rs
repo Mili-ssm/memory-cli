@@ -33,7 +33,7 @@ mod write;
 pub use command::Outcome;
 pub use command::act::Call as HandleCall;
 pub use command::screen::{Screened, make_terms_list, screen};
-pub use command::{defer, done};
+pub use command::{defer, done, in_read_only_store};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curate::{Call as CurateCall, Only as CurateOnly, curate};
 pub use curation::{
@@ -46,6 +46,7 @@ pub use listing::{
 };
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
+pub(crate) use matching::flagged_words;
 pub use matching::{
     Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, differing_words, is_stopword,
     pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,

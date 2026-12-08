@@ -7,6 +7,7 @@
 
 mod index;
 mod project;
+pub mod settle_pending;
 mod status;
 mod store;
 
