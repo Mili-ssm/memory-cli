@@ -12,6 +12,7 @@ a name that is not printable ASCII, a remote that is no URL, a held run lock, `-
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -139,7 +140,7 @@ def run(lone, machine, tmp_path, args, setup=None, **options):
 def test_a_project_without_memories_is_linked_by_its_remote(lone, machine, tmp_path):
     [(code, out, err)] = run(lone, machine, tmp_path, LINK)
     assert code == 0, err
-    assert out.startswith(
+    assert out.replace("\\", "/").startswith(  # Windows prints its own separator
         "linked acme-app\tWORK/home/store/projects/acme-app\nmoved 0, identical 0"
     )
 
@@ -250,7 +251,7 @@ def flagged(slug: str) -> Callable[[Path], None]:
     """Setup: this machine's registry says the project is linked to `slug`."""
 
     def setup(work: Path) -> None:
-        entry = f'{{\n  "mine": {{\n    "path": "{project_of(work)}",\n    "seen": "2026-11-01",\n    "link": "{slug}"\n  }}\n}}\n'
+        entry = f'{{\n  "mine": {{\n    "path": {json.dumps(str(project_of(work)))},\n    "seen": "2026-11-01",\n    "link": "{slug}"\n  }}\n}}\n'
         put(work / "home" / "data" / "projects.json", entry)
 
     return setup
@@ -266,7 +267,10 @@ REGISTRIES = {
 @pytest.mark.parametrize("case", sorted(REGISTRIES))
 def test_the_registry_is_written_as_python_does(case, lone, machine, tmp_path):
     def registry(work: Path) -> None:
-        put(work / "home" / "data" / "projects.json", REGISTRIES[case].replace("WORK", str(work)))
+        put(
+            work / "home" / "data" / "projects.json",
+            REGISTRIES[case].replace("WORK", json.dumps(str(work))[1:-1]),
+        )
 
     run(lone, machine, tmp_path, LINK, registry)
 
