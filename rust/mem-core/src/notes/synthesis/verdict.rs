@@ -107,7 +107,7 @@ pub(in crate::notes) fn load(root: &Path) -> Result<Vec<Loaded>, Stop> {
 }
 
 /// Whether text with no code, no carriage return and only ASCII is one this port judges as Python does.
-fn judged(text: &str) -> bool {
+pub(super) fn judged(text: &str) -> bool {
     text.is_ascii() && !text.contains(['`', '\r']) && !text.contains("~~~")
 }
 
