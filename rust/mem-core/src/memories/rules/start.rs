@@ -24,7 +24,7 @@ pub struct Start {
     pub worse: Vec<String>,
 }
 
-fn layout(env: &Env) -> &'static str {
+pub(super) fn layout(env: &Env) -> &'static str {
     match env.get_exact("MEM_RULES_LAYOUT") {
         Some("grouped") => "grouped",
         Some("digest") => "digest",

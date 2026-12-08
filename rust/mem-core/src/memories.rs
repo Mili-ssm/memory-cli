@@ -9,6 +9,7 @@ mod curate;
 mod curation;
 mod edit;
 mod lifetimes;
+mod listing;
 mod load;
 pub mod locations;
 mod mark;
@@ -36,6 +37,9 @@ pub use curation::{
     decisions, due_counts, due_line,
 };
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
+pub use listing::{
+    MemoriesCall, MemoriesOptions, More, RulesCall, Shape, Which, memories, rules as rules_listing,
+};
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
 pub use matching::{

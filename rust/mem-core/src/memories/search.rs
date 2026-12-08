@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 pub use hits::ScopeHits;
 pub use line::{handle_line, memory_line};
+pub(crate) use line::{status_label, unconfirmed};
 pub use tracked::{Marks, marks_at_start, marks_of};
 
 /// `parents.MAX_PARENT_FILES`: a parent or child with more `*.md` files is dropped whole.

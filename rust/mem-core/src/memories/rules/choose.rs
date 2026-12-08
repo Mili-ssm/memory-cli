@@ -22,6 +22,8 @@ pub(super) const INDEX: &str = "index only";
 pub struct Choice<'a> {
     pub loaded: Vec<&'a Memory>,
     pub left: Vec<(&'a Memory, &'static str)>,
+    /// Lessons that would qualify but have no valid short form.
+    pub unready: usize,
 }
 
 impl Choice<'_> {
@@ -199,6 +201,8 @@ pub fn choose<'a>(project: &'a [Memory], global: &'a [Memory], today: &str) -> C
             out.left.push((m, INDEX));
         } else if has_short(m) {
             ready.push(m);
+        } else {
+            out.unready += 1;
         }
     }
     let (mut ordered, others): (Vec<&Memory>, Vec<&Memory>) =
