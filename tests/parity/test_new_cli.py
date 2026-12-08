@@ -398,7 +398,6 @@ DEFERRED = {
         {},
         body_of("Text\n"),
     ),
-    "body-stdin-blank": ([*knowledge(), "--body-file", "-"], {}, None),
     "body-with-a-broken-synthesis": (
         [*knowledge(), "--body-file", "body.txt"],
         {},
@@ -450,6 +449,12 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 ):
     args, env, setup = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, env=env, setup=setup)
+
+
+@pytest.mark.parametrize("blank", ["", "\n", " \r\n\t\n"], ids=["empty", "newline", "whitespace"])
+def test_a_blank_body_on_stdin_goes_to_python(blank, lone, beside, machine, tmp_path):
+    """Python refuses a blank body. The input is given, not inherited: an inherited stdin differs per runner."""
+    defers((lone, beside, machine, tmp_path), [*knowledge(), "--body-file", "-"], stdin=blank)
 
 
 def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
