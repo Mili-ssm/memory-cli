@@ -152,8 +152,9 @@ def execute(command: list[str], machine: Machine, work: Path, calls: list[Call])
 
 
 def _text(data: bytes) -> str:
-    """What `subprocess.run(text=True, encoding="utf-8")` returned: universal newlines, but never a decode failure."""
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    """What `subprocess.run(text=True, encoding="utf-8")` returned: universal newlines, but never a decode failure.
+    `surrogateescape` keeps each invalid byte distinct, so two different streams never compare equal."""
+    return data.decode("utf-8", errors="surrogateescape").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def snapshot(work: Path) -> dict[str, Any]:
