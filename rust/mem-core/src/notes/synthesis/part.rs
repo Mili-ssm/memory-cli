@@ -5,8 +5,8 @@
 //! decisions (the reference, the text file, the scans of the texts, the plan in `section.rs`, the notes the text
 //! cites in `sources.rs`, the curation log) come first and any of them can hand the call to Python; the writes
 //! follow in Python's order (the forbidden-terms list when there was none, the log line holding the file as it was,
-//! the file), then the usage line. The note options of `add`, a text on standard input and every refusal of
-//! Python's go to Python. Python takes no write lock and touches no index for these commands.
+//! the file), then the usage line. The note options of `add` and every refusal of Python's go to Python; a text on
+//! standard input is the caller's, already read and decoded as Python decodes it. Python takes no write lock and touches no index for these commands.
 
 use super::section::{self, Edited};
 use super::{FOLDER, STORE_MARKER};
@@ -58,6 +58,8 @@ pub struct PartRequest<'a> {
     /// `--section`; `None` for `append`.
     pub heading: Option<&'a str>,
     pub body_file: &'a str,
+    /// The text of standard input as Python reads it, for `body_file` `-`; `None` when the caller cannot vouch for it.
+    pub stdin: Option<&'a str>,
     pub approved: bool,
     pub today: &'a str,
 }
@@ -84,9 +86,13 @@ fn named<'a>(call: &PartRequest<'a>) -> Result<(&'a str, Option<&'a str>), &'sta
     }
 }
 
-/// `common._read_body` of a file: its text with LF ends and one at the end; `None` for what Python refuses.
-fn read_body(source: &str) -> Option<String> {
-    let text = read_text(Path::new(source)).ok()?;
+/// `common._read_body` of a file or of standard input: its text with LF ends and one at the end; `None` for what Python refuses.
+fn read_body(source: &str, stdin: Option<&str>) -> Option<String> {
+    let text = if source == "-" {
+        stdin?.to_owned()
+    } else {
+        read_text(Path::new(source)).ok()?
+    };
     let first = text.split('\n').next().unwrap_or("");
     if py::strip(&text).is_empty() || py::strip(first) == "---" {
         return None;
@@ -195,7 +201,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     if !files::is_file(&path) {
         return Outcome::Defer("no such synthesis".to_owned());
     }
-    let Some(body) = read_body(call.body_file) else {
+    let Some(body) = read_body(call.body_file, call.stdin) else {
         return Outcome::Defer("a text Python reads differently or refuses".to_owned());
     };
     let heading = call.heading.unwrap_or("");

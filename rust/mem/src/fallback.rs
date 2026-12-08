@@ -5,13 +5,18 @@
 //! interpreter path, which survives the copy. No interpreter is searched. When it is absent (run from the
 //! environment's own scripts folder through a link), the folder of the resolved executable is tried.
 //!
-//! Unix replaces this process (`exec`), so signals, exit status, PID and stdin are those of `mem-py` itself. Windows
-//! has no `exec`: the binary waits for the child and ends with its exit code, ignoring Ctrl+C and Ctrl+Break so the
-//! child, which shares the console, is the one that decides.
+//! Without input already read, Unix replaces this process (`exec`), so signals, exit status, PID and stdin are those
+//! of `mem-py` itself. Windows has no `exec`: the binary waits for the child and ends with its exit code, ignoring
+//! Ctrl+C and Ctrl+Break so the child, which shares the console, is the one that decides.
+//!
+//! A command that read standard input before it deferred (`stdin.rs`) cannot be replaced by `exec`: `mem-py` runs as
+//! a child with the bytes on its stdin, the same argv and environment and the same stdout and stderr, and this process
+//! ends with its exit code (a child killed by a signal gives `128 + signal`, as a shell reports it).
 
 use std::ffi::OsString;
-use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const EXIT_FAILURE: i32 = 1;
 const LAUNCHER: &str = if mem_core::platform::WINDOWS {
@@ -30,21 +35,63 @@ fn launcher() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Ends the process with the engine's exit code; returns only on failure, with the code to end with.
-pub(crate) fn run(args: &[OsString]) -> i32 {
+/// Runs the engine with `args`, feeding it `input` (what this process already read from standard input) when there
+/// is some. Returns the code to end with: the engine's, or a failure when it cannot be started; on Unix without
+/// `input` it returns only on failure.
+pub(crate) fn run(args: &[OsString], input: Option<&[u8]>) -> i32 {
     let Some(launcher) = launcher() else {
         eprintln!("mem: the Python launcher `{LAUNCHER}` is not next to this binary");
         return EXIT_FAILURE;
     };
-    let mut command = Command::new(&launcher);
+    launch(&launcher, args, input)
+}
+
+fn launch(launcher: &Path, args: &[OsString], input: Option<&[u8]>) -> i32 {
+    let mut command = Command::new(launcher);
     command.args(args);
-    match start(&mut command) {
+    let started = match input {
+        Some(bytes) => start_with_input(&mut command, bytes),
+        None => start(&mut command),
+    };
+    match started {
         Ok(code) => code,
         Err(err) => {
             eprintln!("mem: cannot start {}: {err}", launcher.display());
             EXIT_FAILURE
         }
     }
+}
+
+/// Spawns the child with `input` on its stdin and waits. The write runs in a thread, so a body larger than the pipe
+/// does not stall the child, which may answer before it has read everything (a closed pipe is no error then).
+fn start_with_input(command: &mut Command, input: &[u8]) -> std::io::Result<i32> {
+    #[cfg(windows)]
+    ignore_interrupts();
+    let mut child = command.stdin(Stdio::piped()).spawn()?;
+    let pipe = child.stdin.take();
+    let code = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.write_all(input); // the child may exit without reading it
+            }
+        });
+        child.wait()
+    })?;
+    Ok(exit_code(code))
+}
+
+#[cfg(unix)]
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(EXIT_FAILURE)
+}
+
+#[cfg(windows)]
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    status.code().unwrap_or(EXIT_FAILURE)
 }
 
 #[cfg(unix)]
@@ -55,12 +102,90 @@ fn start(command: &mut Command) -> std::io::Result<i32> {
 
 #[cfg(windows)]
 fn start(command: &mut Command) -> std::io::Result<i32> {
+    ignore_interrupts();
+    // The exit code is a `u32` on Windows; an `i32` keeps the bit pattern `process::exit` passes on.
+    Ok(exit_code(command.status()?))
+}
+
+#[cfg(windows)]
+fn ignore_interrupts() {
     // SAFETY: plain FFI call with a null handler and `TRUE`, which only turns Ctrl+C handling off for this process.
     // The child (Python) installs its own handler.
     #[expect(unsafe_code, reason = "FFI call into the Windows console API")]
     unsafe {
         windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 1)
     };
-    // The exit code is a `u32` on Windows; an `i32` keeps the bit pattern `process::exit` passes on.
-    Ok(command.status()?.code().unwrap_or(EXIT_FAILURE))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::launch;
+    use std::ffi::OsString;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    /// Writing a script while another test forks makes its `exec` fail with "text file busy": one test at a time.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A `mem-py` stand-in: `script` runs with the call's words as its arguments.
+    fn fake(folder: &Path, script: &str) -> std::path::PathBuf {
+        let path = folder.join("mem-py");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn words(items: &[&std::path::Path]) -> Vec<OsString> {
+        items.iter().map(|p| p.as_os_str().to_owned()).collect()
+    }
+
+    #[test]
+    fn the_child_gets_the_argv_and_every_byte_of_the_input() {
+        let _one = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let child = fake(dir.path(), "cat > \"$1\"; exit 7");
+        let input: Vec<u8> = (0..=255u8).cycle().take(3 << 20).collect(); // far beyond a pipe's buffer
+        let code = launch(&child, &words(&[&out]), Some(&input));
+        assert_eq!(code, 7);
+        assert_eq!(std::fs::read(&out).unwrap(), input);
+    }
+
+    #[test]
+    fn a_child_that_ignores_its_input_does_not_stall_the_parent() {
+        let _one = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let child = fake(dir.path(), "exit 3");
+        let input = vec![b'x'; 4 << 20];
+        assert_eq!(launch(&child, &[], Some(&input)), 3);
+    }
+
+    #[test]
+    fn an_empty_input_is_an_empty_stdin_not_the_parents() {
+        let _one = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let child = fake(dir.path(), "cat > \"$1\"");
+        assert_eq!(launch(&child, &words(&[&out]), Some(b"")), 0);
+        assert_eq!(std::fs::read(&out).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_child_ended_by_a_signal_gives_128_plus_the_signal() {
+        let _one = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let child = fake(dir.path(), "kill -9 $$");
+        assert_eq!(launch(&child, &[], Some(b"x")), 137);
+    }
+
+    #[test]
+    fn a_launcher_that_cannot_start_is_a_failure() {
+        let _one = serial();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(launch(&dir.path().join("absent"), &[], Some(b"x")), 1);
+    }
 }

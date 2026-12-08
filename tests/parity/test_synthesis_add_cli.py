@@ -6,20 +6,25 @@ syntheses, a data folder) is built once; each case resets a copy, runs the comma
 runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine (syntheses as their
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
-over. The note options of `add`, a text on standard input, a part whose references Python refuses (an orphan, one the
+over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part whose references Python refuses (an orphan, one the
 `Sources:` line does not list, a `%` escape or a non-ASCII text) and every other refusal of Python's are Python's.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
+    environment,
     execute,
     init_project,
     pinned_env,
@@ -318,8 +323,7 @@ def defers(rig, args, text="x\n", *, oracle=True, **options):
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machine, tmp_path = rig
     setup = together(body(text), options.pop("setup", None) or (lambda _: None))
-    stdin = options.pop("stdin", None)
-    calls = [Call(args, stdin=stdin, **options)]
+    calls = [Call(args, **options)]
     if oracle:
         compare(beside, machine, tmp_path / "beside", calls, setup)
     work = reset(machine, tmp_path / "lone")
@@ -342,11 +346,6 @@ def log_is_a_link(work: Path) -> None:
 
 
 DEFERRED_ADD = {
-    "stdin-body": (
-        ["synthesis", "add", "s:queues", "--section", "H", "--body-file", "-"],
-        part(),
-        {},
-    ),
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
     "origin-option": (add("s:queues", "H", "--origin", "research"), part(), {}),
     "bracket-in-the-body": (add(), part("An array a[0] holds it."), {}),
@@ -435,12 +434,10 @@ def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, text, options = DEFERRED_ADD[case]
-    stdin = "x\n" if "-" in args[-1:] else None
-    defers((lone, beside, machine, tmp_path), args, text, stdin=stdin, **options)
+    defers((lone, beside, machine, tmp_path), args, text, **options)
 
 
 DEFERRED_APPEND = {
-    "stdin-body": (["synthesis", "append", "s:queues#basics", "--body-file", "-"], "More.\n", {}),
     "section-option": (append("s:queues#basics", "--section", "H"), "More.\n", {}),
     "no-section": (append("s:queues"), "More.\n", {}),
     "empty-section": (append("s:queues#"), "More.\n", {}),
@@ -496,8 +493,7 @@ def test_what_the_binary_leaves_to_python_in_append_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, text, options = DEFERRED_APPEND[case]
-    stdin = "x\n" if args[-1] == "-" else None
-    defers((lone, beside, machine, tmp_path), args, text, stdin=stdin, **options)
+    defers((lone, beside, machine, tmp_path), args, text, **options)
 
 
 # --- parts with references in the body ------------------------------------------------------------------------------
@@ -641,3 +637,130 @@ def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
 
 def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *add()], part())
+
+
+# --- a text on standard input (Task 12d2b3) ---------------------------------------------------------------------
+
+DASH_ADD = ["synthesis", "add", "s:queues", "--section", "Hot path", "--body-file", "-"]
+DASH_APPEND = ["synthesis", "append", "s:queues#basics", "--body-file", "-"]
+UTF8 = {
+    "PYTHONUTF8": "1"
+}  # the binary vouches for non-ASCII input only when Python surely decodes UTF-8
+
+
+def from_stdin(rig_or_binary, machine, tmp_path, args, text, **options):
+    [(code, out, err)] = compare(
+        rig_or_binary, machine, tmp_path, [Call(args, stdin=text, **options)]
+    )
+    return code, out, err
+
+
+NATIVE_STDIN = {
+    "add": (DASH_ADD, part(), {}),
+    "append": (DASH_APPEND, "More about queues.\n", {}),
+    "no-final-newline": (DASH_ADD, part().rstrip("\n"), {}),
+    "bom-and-crlf": (DASH_ADD, "\ufeff" + part("Con BOM.").replace("\n", "\r\n"), {"env": UTF8}),
+    "accents": (DASH_ADD, part("Líneas con acentos y 日本語."), {"env": UTF8}),
+    "accents-append": (DASH_APPEND, "Línea con acento.\n", {"env": UTF8}),
+    "add-1mib": (DASH_ADD, part("x" * (1 << 20)), {}),
+    "append-1mib": (DASH_APPEND, "y" * (1 << 20) + "\n", {}),
+}
+
+
+@pytest.mark.parametrize("case", list(NATIVE_STDIN))
+def test_a_text_on_standard_input_is_written_as_python_does(case, lone, machine, tmp_path):
+    args, text, options = NATIVE_STDIN[case]
+    code, out, err = from_stdin(lone, machine, tmp_path, args, text, **options)
+    assert code == 0, err
+    assert out.startswith("s:queues#")
+
+
+FORWARDED = {
+    "lone-cr-kept-by-python-on-unix": (DASH_ADD, part("A\rB lone carriage return."), {}),
+    "secret": (DASH_ADD, part("password: hunter2hunter2"), {}),
+    "secret-append": (DASH_APPEND, "password: hunter2hunter2\n", {}),
+    "hard-term": (DASH_ADD, part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
+    "no-sources": (DASH_ADD, "Just text.\n", {}),
+    "empty": (DASH_ADD, "  \n\n", {}),
+    "fence": (DASH_ADD, "---\nx\n---\n" + part(), {}),
+    "heading-in-the-text": (DASH_APPEND, "## Inner\n\nx\n", {}),
+    "no-synthesis": (["synthesis", "add", "s:nowhere", *DASH_ADD[3:]], part(), {}),
+    "unknown-section": (["synthesis", "append", "s:queues#nowhere", "--body-file", "-"], "x\n", {}),
+    "existing-handle": (
+        ["synthesis", "add", "s:queues", "--section", "Basics", "--body-file", "-"],
+        part(),
+        {},
+    ),
+    "brackets": (DASH_ADD, part("An array a[0] holds it."), {}),
+    "accents-without-utf8-vouched": (
+        DASH_ADD,
+        part("Línea."),
+        {"env": {"LANG": "C", "LC_ALL": "C"}},
+    ),
+    "no-store": (DASH_ADD, part(), {"env": {"MEM_STORE": "/nonexistent-store-12d2b3"}}),
+    "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
+    "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
+    "1mib-refused": (DASH_ADD, "z" * (1 << 20) + "\n", {}),
+    "1mib-secret": (DASH_ADD, part("x" * (1 << 20) + " password: hunter2hunter2"), {}),
+}
+
+
+@pytest.mark.parametrize("case", list(FORWARDED))
+def test_a_text_on_standard_input_that_the_binary_defers_reaches_python(
+    case, beside, machine, tmp_path
+):
+    args, text, options = FORWARDED[case]
+    options = dict(options)
+    setup = options.pop("setup", None)
+    results = compare(beside, machine, tmp_path, [Call(args, stdin=text, **options)], setup)
+    [(code, _, err)] = results
+    assert "mem-py" not in err
+    if case.startswith(("secret", "hard-term", "no-sources", "empty", "fence", "no-synthesis")):
+        assert code != 0
+
+
+def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision(
+    lone, machine, tmp_path
+):
+    """The launcher beside the binary is a stub that keeps its argv and stdin: no write by the binary, same bytes."""
+    if os.name == "nt":
+        pytest.skip("the stub launcher is a shell script")
+    folder = tmp_path / "stubbed"
+    folder.mkdir()
+    shutil.copy2(lone[0], folder / "mem")
+    stub = folder / "mem-py"
+    stub.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_OUT.args"\ncat > "$STUB_OUT.stdin"\necho from-python >&2\nexit 5\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    stub.chmod(0o755)
+    work = reset(machine, tmp_path / "work")
+    before = snapshot(work)
+    text = part("x" * (1 << 20) + " password: hunter2hunter2")
+    out = tmp_path / "out"
+    calls = [Call(DASH_ADD, env={"STUB_OUT": str(out)}, stdin=text)]
+    [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)
+    assert (code, stdout, err) == (5, "", "from-python\n")
+    assert out.with_suffix(".stdin").read_bytes() == text.encode("utf-8")
+    assert out.with_suffix(".args").read_text("utf-8").splitlines() == DASH_ADD
+    assert snapshot(work) == before
+
+
+def test_input_that_is_not_utf8_is_left_to_python(beside, machine, tmp_path):
+    data = b"Texto \xff roto.\n\n" + SOURCES.encode() + b"\n"
+    outcomes = []
+    for command in ([str(LAUNCHER)], beside):
+        work = reset(machine, tmp_path / "m")
+        done = subprocess.run(
+            [*command, *DASH_ADD],
+            input=data,
+            capture_output=True,
+            env=environment(machine, work, {}),
+            cwd=work / "home" / "proj",
+            check=False,
+            timeout=120,
+        )
+        outcomes.append((done.returncode, done.stdout, done.stderr, snapshot(work)))
+    assert outcomes[0] == outcomes[1]
+    assert outcomes[0][0] != 0
