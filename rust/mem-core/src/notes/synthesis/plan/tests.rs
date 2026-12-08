@@ -10,6 +10,7 @@ fn options<'a>(title: &'a str, topics: &'a str, slug: &'a str) -> Options<'a> {
         title,
         topics,
         slug,
+        summary: "",
         today: "2026-12-06",
     }
 }
@@ -65,4 +66,22 @@ fn what_python_refuses_is_refused_here_too() {
         );
     }
     assert!(plan(&options("a\nb", "net", "a"), &known(), &[]).is_err());
+}
+
+#[test]
+fn a_summary_is_cleaned_of_line_ends_at_both_ends_and_placed_in_the_template() {
+    let made = plan(
+        &Options {
+            summary: "\n\nFirst line.\nSecond.\n\n",
+            ..options("Alpha", "net", "alpha")
+        },
+        &known(),
+        &[],
+    )
+    .expect("planned");
+    assert!(
+        made.text.ends_with("## Summary\n\nFirst line.\nSecond.\n"),
+        "{}",
+        made.text
+    );
 }
