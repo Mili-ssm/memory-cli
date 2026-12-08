@@ -12,6 +12,7 @@ must refuse and name the launcher. Skipped when the Rust binary or the `mem-py` 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -159,10 +160,22 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
     return child.returncode, out, err.decode("utf-8", "replace"), snapshot(root)
 
 
+def rooted(result: Result, root: Path) -> Result:
+    """`result` with `root` in standard output, plain or JSON-escaped, real or as given, written `<root>`."""
+    code, out, err, files = result
+    for path in {str(root), os.path.realpath(root)}:
+        for form in (path, json.dumps(path)[1:-1]):
+            out = out.replace(form.encode(), b"<root>")
+    return code, out, err, files
+
+
 def compare(commands, tmp_path: Path, args: list[str], names=("python", "lone"), **kw) -> Result:
-    """Each side in turn on the same freshly built folder, so paths a hook prints (the Codex plugin launcher when
-    `mem` is not on PATH) are equal on both sides."""
-    results = {name: side(commands[name], tmp_path / "machine", args, **kw) for name in names}
+    """Each side on its own folder; the folder a hook prints (the Codex plugin launcher when `mem` is not on PATH)
+    reads `<root>`. One shared folder fails on Windows, where a side's lingering child keeps a file open."""
+    results = {
+        name: rooted(side(commands[name], tmp_path / name, args, **kw), tmp_path / name)
+        for name in names
+    }
     first = results[names[0]]
     for name in names[1:]:
         assert results[name] == first, name
