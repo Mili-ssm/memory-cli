@@ -43,10 +43,7 @@ def edit(root: Path, rel: str, old: str, new: str) -> None:
 def write(root: Path, rel: str, text: str | bytes) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    if isinstance(text, bytes):
-        path.write_bytes(text)
-    else:
-        path.write_text(text, encoding="utf-8")
+    path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
 
 
 def rename(root: Path, old: str, new: str) -> None:
@@ -101,6 +98,27 @@ def knowledge_pair(root: Path) -> None:
 def two_domains(root: Path) -> None:
     write(root, "knowledge/computing/same-name.md", knowledge_note())
     write(root, "knowledge/biology/same-name.md", knowledge_note(topics="[biology]"))
+
+
+SYNTHESIS_HEAD = (
+    "---\ntitle: One\ntopics: [{topics}]\ncreated: 2026-11-07\nupdated: 2026-11-07\n---\n\n"
+)
+SOURCE_LINK = "[Attention](../knowledge/computing/attention-replaces-recurrence.md)"
+
+
+def synthesis(root: Path, summary: str = "Short.", parts: str | None = None, topics="computing"):
+    """A synthesis `one` whose parts default to one that cites the knowledge note."""
+    if parts is None:
+        parts = f"## Part A\n\nIt replaces recurrence. {SOURCE_LINK}\n\nSources: {SOURCE_LINK}\n"
+    write(
+        root,
+        "syntheses/one.md",
+        SYNTHESIS_HEAD.format(topics=topics) + f"## Summary\n\n{summary}\n\n{parts}",
+    )
+
+
+def part_of(root: Path, value: str) -> None:
+    edit(root, KNOW, "origin: literature\n", f"origin: literature\npart_of: {value}\n")
 
 
 # name -> mutation of a fresh copy of the valid hub; every one of these runs natively.
@@ -218,6 +236,21 @@ NATIVE: dict[str, Callable[[Path], object]] = {
         r, KNOW, "origin: literature\n", "origin: literature\ndisputed: [a]\n"
     ),
     "empty-syntheses-folder": lambda r: (r / "syntheses").mkdir(),
+    "clean-synthesis": synthesis,
+    "synthesis-empty-summary": lambda r: synthesis(r, summary=""),
+    "synthesis-no-parts": lambda r: synthesis(r, parts=""),
+    "synthesis-part-of-found": lambda r: (synthesis(r), part_of(r, "one#part-a")),
+    "synthesis-part-of-no-synthesis": lambda r: (synthesis(r), part_of(r, "two#part-a")),
+    "synthesis-part-of-no-section": lambda r: (synthesis(r), part_of(r, "one#nope")),
+    "synthesis-unknown-topic": lambda r: synthesis(r, topics="computing, nonesuch"),
+    "synthesis-repeated-handle": lambda r: synthesis(
+        r,
+        parts=f"## Part A\n\nx. {SOURCE_LINK}\n\nSources: {SOURCE_LINK}\n\n## part a\n\nSources: https://a.b/c\n",
+    ),
+    "synthesis-experience-source": lambda r: synthesis(
+        r, parts="## Part A\n\nA sentence.\n\nSources: experience 2026-11-07\n"
+    ),
+    "synthesis-non-md-file": lambda r: (synthesis(r), write(r, "syntheses/notes.txt", "x\n")),
     "broken-memory": break_memory,
     "good-memory": good_memory,
     "conflicted-memory": conflicted_memory,
@@ -241,6 +274,25 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
     "a-synthesis": lambda r: write(
         r, "syntheses/one.md", "---\ntopics: [computing]\n---\n## Summary\nx\n"
+    ),
+    "synthesis-part-without-sources": lambda r: synthesis(r, parts="## Part A\n\nA sentence.\n"),
+    "synthesis-reference-in-summary": lambda r: synthesis(r, summary=f"It does. {SOURCE_LINK}"),
+    "synthesis-reference-not-listed": lambda r: synthesis(
+        r,
+        parts=f"## Part A\n\nIt does. {SOURCE_LINK}\n\nSources: https://a.b/c\n",
+    ),
+    "synthesis-source-not-a-note": lambda r: synthesis(
+        r, parts="## Part A\n\nA sentence.\n\nSources: [x](../knowledge/nope.md)\n"
+    ),
+    "synthesis-part-with-code": lambda r: synthesis(
+        r, parts="## Part A\n\nA `code` sentence.\n\nSources: https://a.b/c\n"
+    ),
+    "synthesis-accented-heading": lambda r: synthesis(
+        r, parts="## Parte \u00c1\n\nA sentence.\n\nSources: https://a.b/c\n"
+    ),
+    "synthesis-with-successor": lambda r: (
+        synthesis(r),
+        edit(r, KNOW, "origin: literature\n", "origin: literature\nsuperseded_by: nonesuch\n"),
     ),
     "requirements-file": lambda r: write(r, "docs/requirements.md", "| I-1 | x |\n"),
     "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: [\n---\n"),

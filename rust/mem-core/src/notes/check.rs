@@ -1,9 +1,10 @@
 //! `mem check`: the rules a store must keep (`notes/check.py`: `check`, the rule catalog). Read only. Each rule is a
 //! function from the notes and topics to the problems it finds; `check` runs them all and sorts the result.
 //!
-//! Three rules are left to Python by a precondition tested first: the synthesis rule when `syntheses/` holds a
-//! file, the requirements rule when `docs/requirements.md` exists, and (inside the others) any text Python words
-//! itself (a YAML error of a note, a name that is not UTF-8, a first author that is not ASCII).
+//! Two things are left to Python by a precondition tested first: the requirements rule when
+//! `docs/requirements.md` exists, and the synthesis rule when a synthesis does not load cleanly or a section of it
+//! holds a problem (only a store whose syntheses are clean is judged here); and (inside the others) any text
+//! Python words itself (a YAML error of a note, a name that is not UTF-8, a first author that is not ASCII).
 
 mod fields;
 mod layout;

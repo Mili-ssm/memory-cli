@@ -35,7 +35,7 @@ pub(super) fn covered_by(folder: &Path) -> Result<Vec<Vec<String>>, Unjudged> {
 }
 
 /// `glob("*.md")`: the name ends with `.md` (in any case where the platform's file names ignore it).
-fn is_markdown(name: &str) -> bool {
+pub(super) fn is_markdown(name: &str) -> bool {
     name.len()
         .checked_sub(3)
         .and_then(|at| name.get(at..))
