@@ -25,7 +25,8 @@ const LAUNCHER: &str = if mem_core::platform::WINDOWS {
     "mem-py"
 };
 
-fn launcher() -> Option<PathBuf> {
+/// The `mem-py` launcher beside this binary.
+pub(crate) fn launcher() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let resolved = exe.canonicalize().ok();
     [Some(exe), resolved]

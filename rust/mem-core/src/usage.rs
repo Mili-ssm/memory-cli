@@ -10,6 +10,7 @@ use std::path::Path;
 /// A JSON value the usage entries are made of.
 #[derive(Clone)]
 pub enum Json {
+    Null,
     Bool(bool),
     Int(i64),
     Str(String),
@@ -54,6 +55,7 @@ fn write_string(out: &mut String, text: &str) {
 impl Json {
     fn write(&self, out: &mut String) {
         match self {
+            Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Json::Int(n) => {
                 let _ = write!(out, "{n}");
@@ -86,7 +88,8 @@ impl Json {
 }
 
 /// `json.dumps` of an object with the default separators and ASCII escapes.
-fn dumps(entry: &[(&str, Json)]) -> String {
+#[must_use]
+pub fn dumps(entry: &[(&str, Json)]) -> String {
     let mut out = String::from("{");
     for (i, (key, value)) in entry.iter().enumerate() {
         if i > 0 {

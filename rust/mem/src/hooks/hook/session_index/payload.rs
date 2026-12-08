@@ -1,0 +1,102 @@
+//! The hook's input as `hooks/input.py` reads it: the decoded text, the JSON object in it and the folder it names.
+
+use super::super::session_env::prints_as_written;
+use mem_core::py::json::{OnlyPython, parse};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+/// `bytes.decode("utf-8-sig", errors="replace")`.
+pub(super) fn decode(raw: &[u8]) -> String {
+    let body = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+    String::from_utf8_lossy(body).into_owned()
+}
+
+/// `parse_payload`: the JSON object in `text`; `None` when it is blank, not JSON or not an object.
+///
+/// # Errors
+/// [`OnlyPython`] for JSON that only Python reads (`NaN`, a lone surrogate escape, a number out of range).
+pub(super) fn object(text: &str) -> Result<Option<Map<String, Value>>, OnlyPython> {
+    Ok(match parse(text)? {
+        Some(Value::Object(map)) => Some(map),
+        _ => None,
+    })
+}
+
+/// The payload's `source` when it is text.
+pub(super) fn source(payload: Option<&Map<String, Value>>) -> Option<&str> {
+    payload?.get("source")?.as_str()
+}
+
+/// `cwd_of`: the payload's `cwd` when it is an existing folder, else the current folder. `None` when the folder named
+/// would be spelled differently by Python's `Path` (relative, `//`, `.`, a trailing slash): Python answers then.
+pub(super) fn project_folder(
+    payload: Option<&Map<String, Value>>,
+    current: &Path,
+) -> Option<PathBuf> {
+    let named = payload
+        .and_then(|map| map.get("cwd"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(Path::new)
+        .filter(|folder| folder.is_dir());
+    match named {
+        None => Some(current.to_owned()),
+        Some(folder) => {
+            (folder.is_absolute() && prints_as_written(folder)).then(|| folder.to_owned())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::project_folder;
+    use super::{decode, object, source};
+    #[cfg(unix)]
+    use std::path::Path;
+
+    #[test]
+    fn decoding_drops_one_bom_and_replaces_bad_bytes() {
+        assert_eq!(decode(b"\xef\xbb\xbf{}"), "{}");
+        assert_eq!(decode(b"\xef\xbb\xbf\xef\xbb\xbf{}"), "\u{feff}{}");
+        assert_eq!(decode(b"a\xffb"), "a\u{fffd}b");
+    }
+
+    #[test]
+    fn only_an_object_is_a_payload() {
+        assert!(object("").is_ok_and(|o| o.is_none()));
+        assert!(object("[1]").is_ok_and(|o| o.is_none()));
+        assert!(object("{").is_ok_and(|o| o.is_none()));
+        assert!(object("{\"a\": 1}").is_ok_and(|o| o.is_some()));
+        assert!(object("{\"a\": NaN}").is_err());
+    }
+
+    #[test]
+    fn the_source_must_be_text() {
+        let text = |json: &str| object(json).expect("json");
+        assert_eq!(
+            source(text("{\"source\": \"startup\"}").as_ref()),
+            Some("startup")
+        );
+        assert_eq!(source(text("{\"source\": 1}").as_ref()), None);
+        assert_eq!(source(None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_is_the_payload_one_only_when_it_exists_and_python_spells_it_alike() {
+        let here = tempfile::tempdir().expect("temp dir");
+        let current = Path::new("/current");
+        let with = |cwd: &str| {
+            let json = serde_json::json!({ "cwd": cwd }).to_string();
+            project_folder(object(&json).expect("json").as_ref(), current)
+        };
+        let folder = here.path().to_str().expect("utf-8");
+        assert_eq!(with(folder).as_deref(), Some(here.path()));
+        assert_eq!(with("/no/such/folder").as_deref(), Some(current));
+        assert_eq!(with("").as_deref(), Some(current));
+        assert_eq!(with(&format!("{folder}/")), None);
+        assert_eq!(with(&format!("{folder}/.")), None);
+        assert_eq!(project_folder(None, current).as_deref(), Some(current));
+    }
+}

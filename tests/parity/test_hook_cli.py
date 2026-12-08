@@ -394,8 +394,8 @@ def _slow_run(command: list[str], root: Path, files: Files) -> Result:
 
 DEFERRED = {
     "session-env": ["session-env"],
-    "session-index": ["session-index"],
-    "session-index-other-argument": ["session-index", "--hook"],
+    "session-index-codex": ["session-index", "--host", "codex"],
+    "session-index-codex-other-argument": ["session-index", "--host=codex", "x"],
     "session-index-status-with-bad-host": ["session-index", "status", "--host", "x"],
     "session-start-sync": ["session-start-sync"],
     "pre-compact": ["pre-compact"],
