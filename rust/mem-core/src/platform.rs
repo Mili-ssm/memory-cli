@@ -13,6 +13,8 @@
 //!   (`hooks/find_claude.py`).
 //! - `processes`: detached children, tree kill, the parent's executable (`platform/processes.py`).
 //!
+//! - `relay` (Unix): a child that stands in for an `exec`: signals reach it, its signal death is re-raised.
+//!
 //! Not ported: `catchable_signals` (signal handling is chosen with the first command that needs it).
 
 pub mod executables;
@@ -20,6 +22,8 @@ pub mod files;
 pub mod locks;
 pub mod modes;
 pub mod processes;
+#[cfg(unix)]
+pub mod relay;
 pub mod safe_io;
 pub mod write_lock;
 

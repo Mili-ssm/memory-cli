@@ -265,6 +265,7 @@ version = "0.9.1"
 dependencies = [
  "caseless",
  "jiff",
+ "libc",
  "libyaml-safer",
  "regex",
  "rustix",

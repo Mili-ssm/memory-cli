@@ -74,7 +74,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30  # macOS reached 20 min on 2026-12-08 as native parity cases grew (progress steady, no hang)
     strategy:
       fail-fast: false
       matrix:
