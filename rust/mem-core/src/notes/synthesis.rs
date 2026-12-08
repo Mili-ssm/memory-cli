@@ -24,7 +24,7 @@ pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::verdict::{
-    Loaded, is_summary, load, part_is_clean, summary_is_clean,
+    Loaded, is_summary, load, load_one, part_is_clean, summary_is_clean,
 };
 
 use self::covered::covered_by;

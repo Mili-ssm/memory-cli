@@ -242,5 +242,9 @@ pub fn note_block(path: &std::path::Path, rel: &str, mode: &Mode) -> (String, bo
     (out.join("\n").trim_end_matches('\n').to_owned(), true)
 }
 
+mod synthesis;
+
+pub use synthesis::{Answer, Flags, synthesis_block};
+
 #[cfg(test)]
 mod tests;

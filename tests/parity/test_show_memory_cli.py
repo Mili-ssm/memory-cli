@@ -1,4 +1,7 @@
-"""Differential test of the native `mem show m:HANDLE` (Task 10j of the Rust port plan).
+"""Differential test of the native `mem show m:HANDLE` and `mem show s:HANDLE` (Task 10j of the Rust port plan).
+
+The synthesis cases (below the memory ones) use a store with syntheses of several shapes: sections, a fenced
+`## ` line, a link a reader sees as `[n]` (native only with `--stored`), a file that does not load.
 
 One machine is built once: a project with memories of every shape `show` prints (versions and their tallies, the
 optional fields, moved and undone records, dead statuses), a project nested in a git workspace whose parent holds
@@ -117,12 +120,42 @@ def git(folder: Path, *args: str) -> None:
     subprocess.run([*command, "-C", str(folder), *args], check=True, capture_output=True)
 
 
+def synthesis(*sections: str, link: bool = False, summary: bool = True) -> str:
+    """A synthesis file: the frontmatter, `## Summary` (unless `summary` is false), then the sections."""
+    head = "---\ntitle: Attention\ntopics:\n- attention\ncreated: 2026-11-01\nupdated: 2026-11-02\n---\n\n"
+    first = (
+        "## Summary\n\nShort summary of attention.\n\n" if summary else "## Not summary\n\nx\n\n"
+    )
+    cited = (
+        "A claim.[](../knowledge/d/n.md)\n\nSources: [N](../knowledge/d/n.md)\n\n" if link else ""
+    )
+    return head + first + cited + "\n\n".join(sections) + "\n"
+
+
+SYNTHESES = {
+    "attention": synthesis(
+        "## One\n\nText of one.\n\n```\n## not a heading\n```\n\nMore of one.\n\nSources: none",
+        "## Two words\n\nText of two, with several more words to count.\n\n### Sub\n\nDeeper.",
+        "## Three\n\nLast.\n\n\n",
+    ),
+    "linked": synthesis("## One\n\nText of one.", link=True),
+    "no-summary": synthesis("## One\n\nText.", summary=False),
+    "tiny": synthesis(),
+}
+
+
 def build(root: Path) -> Machine:
     machine = Machine(root)
     machine.env = pinned_env(machine)
     init_project(machine)
     (machine.store / "memories").mkdir(parents=True)
     (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (machine.store / "syntheses").mkdir()
+    for handle, text in SYNTHESES.items():
+        with (machine.store / "syntheses" / f"{handle}.md").open(
+            "w", encoding="utf-8", newline="\n"
+        ) as out:
+            out.write(text)
     project_records(machine.project / ".memory")
     global_records(machine.store / "memories")
     workspace = machine.root / "home" / "ws"
@@ -216,6 +249,52 @@ def test_a_memory_is_shown_as_python_shows_it(case, lone, machine, tmp_path):
     assert code in {0, 1, 2}, err
 
 
+SYNTHESIS_NATIVE = {
+    "default-outline-with-ranges": ([SHOW, "s:attention"], {}),
+    "outline": ([SHOW, "s:attention", "--outline"], {}),
+    "outline-ranges": ([SHOW, "s:attention", "--outline", "--ranges"], {}),
+    "all": ([SHOW, "s:attention", "--all"], {}),
+    "all-and-outline": ([SHOW, "s:attention", "--all", "--outline"], {}),
+    "stored": ([SHOW, "s:attention", "--stored"], {}),
+    "section-option": ([SHOW, "s:attention", "--section", "Two words"], {}),
+    "sections-twice-and-a-missing-one": (
+        [SHOW, "s:attention", "--section", "three", "--section", "nope"],
+        {},
+    ),
+    "section-with-all": ([SHOW, "s:attention", "--section", "One", "--all"], {}),
+    "outline-with-section": ([SHOW, "s:attention", "--outline", "--section", "One"], {}),
+    "part": ([SHOW, "s:attention#one"], {}),
+    "part-with-subsection": ([SHOW, "s:attention#two-words"], {}),
+    "last-part": ([SHOW, "s:attention#three"], {}),
+    "summary-part": ([SHOW, "s:attention#summary"], {}),
+    "part-and-option": ([SHOW, "s:attention#one", "--outline"], {}),
+    "empty-part-name": ([SHOW, "s:attention#"], {}),
+    "no-such-part": ([SHOW, "s:attention#nope"], {}),
+    "no-such-synthesis": ([SHOW, "s:nope"], {}),
+    "bad-handle": ([SHOW, "s:Bad_Handle"], {}),
+    "empty-handle": ([SHOW, "s:"], {}),
+    "tiny": ([SHOW, "s:tiny"], {}),
+    "tiny-all": ([SHOW, "s:tiny", "--all"], {}),
+    "two": ([SHOW, "s:attention", "s:tiny#summary"], {}),
+    "one-missing": ([SHOW, "s:nope", "s:attention#one"], {}),
+    "linked-stored": ([SHOW, "s:linked", "--stored"], {}),
+    "linked-stored-all": ([SHOW, "s:linked", "--all", "--stored"], {}),
+    "elsewhere": ([SHOW, "s:attention"], {"where": "elsewhere"}),
+    "read-alias": (["read", "s:attention#one"], {}),
+}
+
+
+@pytest.mark.parametrize("case", list(SYNTHESIS_NATIVE))
+def test_a_synthesis_is_shown_as_python_shows_it(case, lone, machine, tmp_path):
+    args, options = SYNTHESIS_NATIVE[case]
+    call = Call(args, where=options.get("where", "project"))
+    [(code, out, _)] = compare(lone, machine, tmp_path, [call])
+    if case == "part":
+        assert code == 0 and "== s:attention#one" in out and "More of one." in out
+    if case == "no-such-part":
+        assert code == 1 and "(not found)" in out
+
+
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
@@ -235,7 +314,14 @@ DEFERRED = {
     "synthesis-handle-too": ([SHOW, "m:plain", "s:x"], {}),
     "project-synthesis-handle-too": ([SHOW, "m:plain", "p:x"], {}),
     "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
-    "section-in-unicode": ([SHOW, "m:full", "--section", "conclusıon"], {}),
+    "synthesis-with-a-link": ([SHOW, "s:linked"], {}),
+    "synthesis-part-with-a-link": ([SHOW, "s:linked#one"], {}),
+    "synthesis-that-does-not-load": ([SHOW, "s:no-summary"], {}),
+    "synthesis-and-memory": ([SHOW, "s:tiny", "m:plain"], {}),
+    "synthesis-and-note-path": ([SHOW, "s:tiny", "knowledge/d/n.md"], {}),
+    "synthesis-and-project-handle": ([SHOW, "s:tiny", "p:x"], {}),
+    "synthesis-with-project-option": ([SHOW, "s:tiny", "--project", "other"], {}),
+    "section-in-unicode": ([SHOW, "m:full", "--section", "conclusi\u0131n"], {}),
     "sandbox": ([SHOW, "m:plain"], {"env": {"MEM_SANDBOX": "1"}}),
     "protocol": ([SHOW, "m:plain"], {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
     "bad-clock-pin": ([SHOW, "m:plain"], {"env": {"MEM_TODAY": "not-a-day"}}),

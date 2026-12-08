@@ -36,10 +36,17 @@ pub(in crate::notes) struct Loaded {
 }
 
 fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
+    read_text(path).and_then(|text| parse_one(name, &text))
+}
+
+fn read_text(path: &Path) -> Result<String, Stop> {
     let bytes = std::fs::read(path).map_err(|_| Stop::Unsupported)?;
-    let text = String::from_utf8(bytes).map_err(|_| Stop::Unsupported)?;
-    let (title, topics) = front_of(&text).map_err(|_| Stop::Unsupported)?;
-    let doc = section::parse(&text).map_err(|_| Stop::Unsupported)?;
+    String::from_utf8(bytes).map_err(|_| Stop::Unsupported)
+}
+
+fn parse_one(name: &str, text: &str) -> Result<Loaded, Stop> {
+    let (title, topics) = front_of(text).map_err(|_| Stop::Unsupported)?;
+    let doc = section::parse(text).map_err(|_| Stop::Unsupported)?;
     let sections = doc
         .sections
         .into_iter()
@@ -58,6 +65,23 @@ fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
         topics,
         sections,
     })
+}
+
+/// `document.load_one(path_of(root / "syntheses", handle))` and the text it read: `None` for a handle with no file.
+///
+/// # Errors
+/// [`Stop::Unsupported`] for a file that does not load cleanly or that this port reads differently.
+pub(in crate::notes) fn load_one(
+    root: &Path,
+    handle: &str,
+) -> Result<Option<(Loaded, String)>, Stop> {
+    let name = format!("{handle}.md");
+    let path = root.join("syntheses").join(&name);
+    if !files::is_file(&path) {
+        return Ok(None);
+    }
+    let text = read_text(&path)?;
+    Ok(Some((parse_one(&name, &text)?, text)))
 }
 
 /// `document.load(root / "syntheses")`: the syntheses sorted by handle; none for a folder that is not there.

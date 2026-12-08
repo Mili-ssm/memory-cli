@@ -27,7 +27,7 @@ pub use index::{Rendered, apply_index, check_index, render_pending};
 pub use new::{Request as NewRequest, new_note};
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
-pub use show::{Mode, note_block};
+pub use show::{Answer, Flags, Mode, note_block, synthesis_block};
 pub use split::{candidate as split_candidate, status as split_status};
 pub use synthesis::{
     Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb, new_synthesis,
