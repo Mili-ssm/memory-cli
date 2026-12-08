@@ -43,12 +43,8 @@ pub fn parts(
     });
     let unhashable = |_| Unsupported::new("a handle the digest cannot encode");
     Ok(Parts {
-        block: block(
-            choice,
-            layout_arg.unwrap_or_else(|| layout(env)),
-            speaking,
-        )
-        .map_err(unhashable)?,
+        block: block(choice, layout_arg.unwrap_or_else(|| layout(env)), speaking)
+            .map_err(unhashable)?,
         index: index_lines(choice, speaking).map_err(unhashable)?,
     })
 }
@@ -120,9 +116,7 @@ pub fn more_lines(choice: &Choice, topic: Option<&str>) -> Vec<String> {
     let shown: Vec<_> = choice
         .left
         .iter()
-        .filter(|(m, _)| {
-            topic.is_none_or(|t| own_topic(m).unwrap_or("other") == t)
-        })
+        .filter(|(m, _)| topic.is_none_or(|t| own_topic(m).unwrap_or("other") == t))
         .collect();
     let mut lines = Vec::new();
     if shown.is_empty() {

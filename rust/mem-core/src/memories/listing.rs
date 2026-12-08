@@ -8,7 +8,7 @@
 mod memories;
 mod rules;
 
-pub use memories::{Call as MemoriesCall, Options as MemoriesOptions, Which, memories};
+pub use memories::{Call as MemoriesCall, Options as MemoriesOptions, Shape, Which, memories};
 pub use rules::{Call as RulesCall, More, rules};
 
 use super::{Memory, Outcome, defer};

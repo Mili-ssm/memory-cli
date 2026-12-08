@@ -13,7 +13,7 @@ fn the_exact_spellings_are_native() {
     ]))
     .expect("native");
     assert_eq!(all.which, Which::All);
-    assert!(all.dead && all.names && !all.full);
+    assert!(all.dead && all.shape.names && !all.shape.full);
     assert_eq!(
         (all.kind.as_deref(), all.limit, all.offset),
         (Some("state"), Some(5), 2)

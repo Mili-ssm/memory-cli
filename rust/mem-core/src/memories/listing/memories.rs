@@ -1,8 +1,8 @@
 //! `mem memories` (`cmd_memories`, `_print_memories` and what they call).
 
+use super::super::command::scope;
 use super::super::search::{Folders, forget_after_of, status_label, unconfirmed};
 use super::super::{Memory, Outcome, Scope, defer, done, load_memories, quarantined};
-use super::super::command::scope;
 use super::no_read_errors;
 use crate::config::Env;
 use crate::py::squash;
@@ -29,11 +29,17 @@ pub struct Options {
     pub which: Which,
     pub kind: Option<String>,
     pub dead: bool,
+    pub shape: Shape,
+    pub limit: Option<usize>,
+    pub offset: usize,
+}
+
+/// How the memories print.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Shape {
     pub names: bool,
     pub pretty: bool,
     pub full: bool,
-    pub limit: Option<usize>,
-    pub offset: usize,
 }
 
 /// What a call needs: the environment, the working folder, the store when it is a folder, and the day.
@@ -130,16 +136,24 @@ fn body(call: &Call<'_>, items: &[&Memory]) -> String {
     let lines: Vec<String> = items
         .iter()
         .map(|m| {
-            if options.names {
-                format!("{}m:{}", if options.pretty { "- " } else { "" }, m.handle)
-            } else if options.full {
+            if options.shape.names {
+                format!(
+                    "{}m:{}",
+                    if options.shape.pretty { "- " } else { "" },
+                    m.handle
+                )
+            } else if options.shape.full {
                 entry(call, m)
             } else {
                 super::super::search::memory_line(m, call.today, forget_after(call, m), false)
             }
         })
         .collect();
-    lines.join(if options.full && !options.names { "\n\n" } else { "\n" })
+    lines.join(if options.shape.full && !options.shape.names {
+        "\n\n"
+    } else {
+        "\n"
+    })
 }
 
 /// `_memories_groups`: topic groups by count descending then name; the no-topic group last.
@@ -217,11 +231,16 @@ fn continue_command(options: &Options, end: usize) -> String {
         ("--global", options.which == Which::Global),
         ("--all", options.which == Which::All),
         ("--dead", options.dead),
-        ("--names", options.names),
-        ("--pretty", options.pretty),
-        ("--full", options.full),
+        ("--names", options.shape.names),
+        ("--pretty", options.shape.pretty),
+        ("--full", options.shape.full),
     ];
-    words.extend(flags.iter().filter(|(_, on)| *on).map(|(f, _)| (*f).to_owned()));
+    words.extend(
+        flags
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| (*f).to_owned()),
+    );
     if let Some(kind) = &options.kind {
         words.extend(["--kind".to_owned(), quoted(kind)]);
     }
@@ -234,7 +253,7 @@ fn continue_command(options: &Options, end: usize) -> String {
 
 fn more_line(options: &Options, left: usize, end: usize) -> String {
     let noun = if left == 1 { "memory" } else { "memories" };
-    let names = if options.limit.is_none() && !options.names {
+    let names = if options.limit.is_none() && !options.shape.names {
         "--names lists them all by handle; "
     } else {
         ""
@@ -248,7 +267,7 @@ fn more_line(options: &Options, left: usize, end: usize) -> String {
 /// `_page_size`: `None` prints them all.
 fn page_size(options: &Options) -> Option<usize> {
     match options.limit {
-        None if options.names || options.kind.is_some() => None,
+        None if options.shape.names || options.kind.is_some() => None,
         None => Some(DEFAULT_PAGE),
         Some(0) => None,
         Some(n) => Some(n),
@@ -262,16 +281,19 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> String {
     let shown = &matched[options.offset.min(matched.len())..end.min(matched.len())];
     let mut out = String::new();
     if !shown.is_empty() {
-        let listing = if options.pretty {
+        let listing = if options.shape.pretty {
             groups(shown)
                 .iter()
-                .map(|(topic, items)| format!("## {topic} ({})\n\n{}", items.len(), body(call, items)))
+                .map(|(topic, items)| {
+                    format!("## {topic} ({})\n\n{}", items.len(), body(call, items))
+                })
                 .collect::<Vec<_>>()
                 .join("\n\n")
         } else {
             body(call, shown)
         };
-        out.push_str(&format!("{listing}\n\n"));
+        out.push_str(&listing);
+        out.push_str("\n\n");
     }
     if end < matched.len() {
         out.push_str(&more_line(options, matched.len() - end, end));
@@ -294,3 +316,6 @@ pub fn memories(call: &Call<'_>) -> Outcome {
         Err(outcome) => outcome,
     }
 }
+
+#[cfg(test)]
+mod tests;

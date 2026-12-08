@@ -85,7 +85,9 @@ def many_project(folder: Path) -> None:
         write(
             folder,
             f"item-{n:02d}",
-            **fields(f"Numbered lesson {n}", created=day(-(n % 17)), topic=f"t{n % 4}" if n % 5 else None),
+            **fields(
+                f"Numbered lesson {n}", created=day(-(n % 17)), topic=f"t{n % 4}" if n % 5 else None
+            ),
         )
 
 
@@ -144,7 +146,9 @@ NATIVE = [
 @pytest.mark.parametrize("args", NATIVE, ids=[" ".join(a) or "plain" for a in NATIVE])
 def test_the_listing_is_printed_as_python_prints_it(args, lone, world, tmp_path):
     _, machine = world
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(["memories", *args])], register_other)
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(["memories", *args])], register_other
+    )
     assert code == 0
     assert out.strip()
     assert not err
@@ -153,7 +157,10 @@ def test_the_listing_is_printed_as_python_prints_it(args, lone, world, tmp_path)
 def test_the_pages_say_how_to_continue(lone, tmp_path_factory, tmp_path):
     machine = build(tmp_path_factory.mktemp("memories-pages"), many_project, mixed_global)
     [(_, out, _)] = compare(lone, machine, tmp_path, [Call(["memories"])], register_other)
-    assert "-- 12 more memories; --names lists them all by handle; continue with: mem memories --offset 50" in out
+    assert (
+        "-- 12 more memories; --names lists them all by handle; continue with: mem memories --offset 50"
+        in out
+    )
 
 
 def test_a_store_root_and_a_folder_outside_the_project_are_read_as_python_reads_them(
@@ -163,7 +170,10 @@ def test_a_store_root_and_a_folder_outside_the_project_are_read_as_python_reads_
     calls = [
         Call(["memories", "--all"], where="elsewhere"),
         Call(["--root", str(machine.store), "memories", "--global"]),
-        Call(["memories", "--global"], env={"MEM_MEMORIES": str(machine.root / "home" / "other" / ".memory")}),
+        Call(
+            ["memories", "--global"],
+            env={"MEM_MEMORIES": str(machine.root / "home" / "other" / ".memory")},
+        ),
     ]
     compare(lone, machine, tmp_path, calls, register_other)
 
@@ -173,7 +183,9 @@ def test_a_store_root_and_a_folder_outside_the_project_are_read_as_python_reads_
 
 def with_broken_file(work: Path) -> None:
     register_other(work)
-    (work / "home" / "proj" / ".memory" / "broken.md").write_text("no frontmatter\n", encoding="utf-8")
+    (work / "home" / "proj" / ".memory" / "broken.md").write_text(
+        "no frontmatter\n", encoding="utf-8"
+    )
 
 
 DEFERRED = {

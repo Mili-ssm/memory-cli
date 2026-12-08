@@ -76,7 +76,9 @@ pub fn rules(call: &Call<'_>) -> Outcome {
     let choice = choose(&project, &global, call.today);
     let off = call.env.get_exact("MEM_LOADED_RULES") == Some("off");
     if choice.unready > 0 && !off {
-        return Outcome::Defer("lessons without a short form: Python asks the automatic fill".into());
+        return Outcome::Defer(
+            "lessons without a short form: Python asks the automatic fill".into(),
+        );
     }
     let unready = unready_sentence(choice.unready);
     let mut out = String::new();

@@ -7,7 +7,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Outcome, Which, memories};
+use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Outcome, Shape, Which, memories};
 use std::ffi::OsString;
 
 /// A count as argparse reads it for `--limit` and `--offset`: plain ASCII digits, small enough not to overflow.
@@ -23,9 +23,7 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
         which: Which::Project,
         kind: None,
         dead: false,
-        names: false,
-        pretty: false,
-        full: false,
+        shape: Shape::default(),
         limit: None,
         offset: 0,
     };
@@ -35,9 +33,9 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
         let flag = |on: &mut bool| (!std::mem::replace(on, true)).then_some(());
         match word? {
             "--dead" => flag(&mut options.dead)?,
-            "--names" => flag(&mut options.names)?,
-            "--pretty" => flag(&mut options.pretty)?,
-            "--full" => flag(&mut options.full)?,
+            "--names" => flag(&mut options.shape.names)?,
+            "--pretty" => flag(&mut options.shape.pretty)?,
+            "--full" => flag(&mut options.shape.full)?,
             "--global" | "--all" if !scoped => {
                 scoped = true;
                 options.which = if word? == "--all" {
@@ -67,7 +65,7 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
             _ => return None,
         }
     }
-    (!(options.pretty && options.full)).then_some(options)
+    (!(options.shape.pretty && options.shape.full)).then_some(options)
 }
 
 /// Runs `mem memories` and returns its exit code; `None` when the call is not one this binary answers by itself.

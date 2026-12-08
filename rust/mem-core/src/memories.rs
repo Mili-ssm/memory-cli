@@ -38,7 +38,7 @@ pub use curation::{
 };
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
 pub use listing::{
-    MemoriesCall, MemoriesOptions, More, RulesCall, Which, memories, rules as rules_listing,
+    MemoriesCall, MemoriesOptions, More, RulesCall, Shape, Which, memories, rules as rules_listing,
 };
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
