@@ -40,11 +40,12 @@ fn normal_session(text: &str) -> bool {
 /// A case of the log: `<YYYY-MM-DD> session <id> <outcome>` (`sightings.Case`).
 pub(super) struct Case<'a> {
     pub(super) on: String,
+    pub(super) session: &'a str,
     pub(super) outcome: &'a str,
 }
 
 /// `sightings.case`: the case of a log entry, else `None`.
-fn case(entry: &str) -> Option<Case<'static>> {
+fn case(entry: &str) -> Option<Case<'_>> {
     let (Some(date), Some(tail)) = (entry.get(..10), entry.get(11..)) else {
         return None;
     };
@@ -52,14 +53,17 @@ fn case(entry: &str) -> Option<Case<'static>> {
         return None;
     }
     let on = iso_date(date).ok()?;
-    OUTCOMES
-        .iter()
-        .find(|outcome| {
-            tail.strip_suffix(**outcome)
-                .and_then(|head| head.strip_suffix(' '))
-                .is_some_and(normal_session)
+    OUTCOMES.iter().find_map(|outcome| {
+        let session = tail
+            .strip_suffix(*outcome)
+            .and_then(|head| head.strip_suffix(' '))
+            .filter(|head| normal_session(head))?;
+        Some(Case {
+            on: on.clone(),
+            session,
+            outcome,
         })
-        .map(|outcome| Case { on, outcome })
+    })
 }
 
 /// Whether `entry` is a case (`sightings.case` is not None).
@@ -349,6 +353,74 @@ pub(super) fn version_list(memory: &Memory) -> Vec<(String, String)> {
     }
 }
 
+/// `merged_versions`: the versions of a merged lesson: both records' versions (implicit ones included), one per
+/// day with the kept record's text winning, and the kept record's short form last, because that is the text that
+/// loads.
+pub(super) fn merged_versions(keep: &Memory, drop: &Memory, today: &str) -> Vec<String> {
+    let mut by_day: Vec<(String, String)> = Vec::new();
+    for (on, text) in version_list(keep).into_iter().chain(version_list(drop)) {
+        if !by_day.iter().any(|(day, _)| *day == on) {
+            by_day.push((on, text));
+        }
+    }
+    by_day.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Some(short) = keep.short.as_deref().filter(|short| !short.is_empty())
+        && by_day.last().is_none_or(|(_, text)| text != short)
+    {
+        by_day.retain(|(on, _)| on != today);
+        by_day.push((today.to_owned(), short.to_owned()));
+    }
+    by_day
+        .into_iter()
+        .map(|(on, text)| format!("{on} {text}"))
+        .collect()
+}
+
+/// The earliest case of a (session, outcome): its day and its entry.
+type Earliest<'a> = ((&'a str, &'a str), (String, &'a String));
+
+/// `merged_log`: the log of a merged lesson by date: one entry per (session, outcome), the earlier day kept, and
+/// a `seen` entry only for a session with no other entry. An entry that is not a case is kept once, as it is.
+pub(super) fn merged_log(keep: &Memory, drop: &Memory) -> Vec<String> {
+    let mut entries: Vec<&String> = Vec::new();
+    for entry in keep.log.iter().chain(&drop.log) {
+        if !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    // (session, outcome) -> (day, entry) of the earliest case
+    let mut earliest: Vec<Earliest> = Vec::new();
+    for entry in &entries {
+        let Some(found) = case(entry) else { continue };
+        let key = (found.session, found.outcome);
+        match earliest.iter_mut().find(|(held, _)| *held == key) {
+            Some((_, (day, kept))) => {
+                if found.on < *day {
+                    (*day, *kept) = (found.on, entry);
+                }
+            }
+            None => earliest.push((key, (found.on, entry))),
+        }
+    }
+    let cased: HashSet<&str> = earliest
+        .iter()
+        .filter(|((_, outcome), _)| *outcome != "seen")
+        .map(|((session, _), _)| *session)
+        .collect();
+    let chosen: HashSet<&String> = earliest
+        .iter()
+        .filter(|((session, outcome), _)| *outcome != "seen" || !cased.contains(session))
+        .map(|(_, (_, entry))| *entry)
+        .collect();
+    let mut result: Vec<String> = entries
+        .into_iter()
+        .filter(|entry| case(entry).is_none() || chosen.contains(entry))
+        .cloned()
+        .collect();
+    result.sort_by(|a, b| day_key(a).cmp(day_key(b)));
+    result
+}
+
 /// `tallies`: one per version; a case counts for the last version dated earlier than the case.
 fn tallies(memory: &Memory) -> Vec<Tally> {
     let mut found: Vec<Tally> = version_list(memory)
@@ -500,6 +572,61 @@ mod standing_tests {
         assert_eq!(
             standing_changes(&before, &manual, "2026-12-06", None).len(),
             0
+        );
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::{Memory, merged_log, merged_versions};
+    use crate::memories::Scope;
+
+    fn memory() -> Memory {
+        Memory::base(Scope::Project, "m")
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_merged_log_keeps_the_earlier_case_and_drops_a_seen_of_a_cased_session() {
+        let (mut keep, mut drop) = (memory(), memory());
+        keep.log = strings(&[
+            "2026-12-05 session s1 worked",
+            "2026-12-04 session s2 seen",
+            "free text",
+        ]);
+        drop.log = strings(&[
+            "2026-12-01 session s1 worked",
+            "2026-12-02 session s2 worked",
+            "2026-12-03 session s4 seen",
+            "free text",
+        ]);
+        assert_eq!(
+            merged_log(&keep, &drop),
+            [
+                "2026-12-01 session s1 worked",
+                "2026-12-02 session s2 worked",
+                "2026-12-03 session s4 seen",
+                "free text",
+            ]
+        );
+    }
+
+    #[test]
+    fn merged_versions_keep_one_per_day_and_end_with_the_kept_short_form() {
+        let (mut keep, mut drop) = (memory(), memory());
+        keep.short = Some("Small commits".to_owned());
+        keep.versions = strings(&["2026-11-01 Tiny commits"]);
+        drop.versions = strings(&["2026-11-01 Other tiny", "2026-11-05 Short commits"]);
+        assert_eq!(
+            merged_versions(&keep, &drop, "2026-12-06"),
+            [
+                "2026-11-01 Tiny commits",
+                "2026-11-05 Short commits",
+                "2026-12-06 Small commits",
+            ]
         );
     }
 }

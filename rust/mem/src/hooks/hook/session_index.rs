@@ -49,11 +49,12 @@ fn native(env: &Env, input: &str) -> Option<String> {
         return None;
     }
     let began = Instant::now();
-    let Started { text, stats } = session_start(&Index {
+    let Started { text, stats, .. } = session_start(&Index {
         cwd: &cwd,
         env,
         store: store.as_deref(),
         limit: 0,
+        writes_registry: false,
     })
     .ok()?;
     log::append(

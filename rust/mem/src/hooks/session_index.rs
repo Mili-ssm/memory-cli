@@ -4,9 +4,12 @@
 //! opens a session (`mem-core/session/index.rs`). As `search.rs`, the binary prints only what the Python engine prints
 //! and any other call returns `None` and goes to `mem-py` unchanged.
 //!
+//! The project's entry in the registry is written here, after every line is gathered, as Python writes it first and
+//! prints after.
+//!
 //! Left to Python, by design: `--hook` (the hook's input, log and plugin-root record: Task 11), `MEM_HOST=codex` with no
 //! `mem` launcher on PATH (Python then names the absolute command), a sandboxed or protocol-pinned session, a parse
-//! error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for (Python would write the registry or the due-count
+//! error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for (Python would write the due-count
 //! cache, or print what the port does not reproduce). Every line is gathered before any is written, so a call that
 //! turns out to need Python has printed nothing.
 //!
@@ -15,7 +18,8 @@
 use crate::cli;
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
-use mem_core::session::{Index, session_index};
+use mem_core::memories::locations::register;
+use mem_core::session::{Index, Started, session_start};
 use std::ffi::OsString;
 
 fn command() -> Command {
@@ -95,13 +99,18 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     };
     let store = config::resolve_store(root_arg, &env).ok()?;
     let cwd = std::env::current_dir().ok()?;
-    let text = session_index(&Index {
+    let Started { text, registry, .. } = session_start(&Index {
         cwd: &cwd,
         env: &env,
         store: store.as_deref(),
         limit,
+        writes_registry: true,
     })
     .ok()?;
+    if let Some(planned) = registry {
+        // Python's `register_project` swallows a failed write: the text is printed all the same
+        let _ = register::write(&planned);
+    }
     Some(
         cli::emit(format!("{text}\n").as_bytes(), b"")
             .err()
