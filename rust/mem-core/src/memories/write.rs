@@ -9,8 +9,10 @@
 //! semantic (owner, Task 6b): the written YAML loads back to the same types in the same key order; the bytes
 //! match for the shapes the engine writes and differ only where `yaml::dump` documents it.
 
+mod copy;
 mod journal;
 
+pub(super) use copy::publish_copy;
 pub(super) use journal::{CURATION_LOG, restore};
 pub use journal::{log_before, log_text_before};
 

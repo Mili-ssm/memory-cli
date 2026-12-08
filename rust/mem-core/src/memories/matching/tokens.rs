@@ -74,6 +74,65 @@ pub fn differing_words(a: &str, b: &str) -> Vec<String> {
     found
 }
 
+/// `OPPOSITES`: pairs of words that make two claims opposites; either member may be the one in each claim.
+const OPPOSITES: [(&str, &str); 22] = [
+    ("works", "fails"),
+    ("work", "fail"),
+    ("passes", "fails"),
+    ("pass", "fail"),
+    ("enable", "disable"),
+    ("enabled", "disabled"),
+    ("allow", "deny"),
+    ("allowed", "denied"),
+    ("before", "after"),
+    ("always", "never"),
+    ("on", "off"),
+    ("safe", "unsafe"),
+    ("increase", "decrease"),
+    ("with", "without"),
+    ("can", "cannot"),
+    ("must", "may"),
+    ("add", "remove"),
+    ("start", "stop"),
+    ("true", "false"),
+    ("required", "optional"),
+    ("sync", "async"),
+    ("up", "down"),
+];
+
+/// Whether `word` has a partner among `others` in `OPPOSITES`.
+fn has_partner(word: &str, others: &Tokens) -> bool {
+    OPPOSITES
+        .iter()
+        .any(|(x, y)| (*x == word && others.contains(*y)) || (*y == word && others.contains(*x)))
+}
+
+/// `flagged_words`: the words that differ between two claims and may mean opposites or different versions: any
+/// token with a digit, a negation, and a word of `OPPOSITES` whose partner is among the other claim's differing
+/// words.
+#[must_use]
+pub(in crate::memories) fn flagged_words(a: &str, b: &str) -> Vec<String> {
+    let (words_a, words_b) = (claim_words(a), claim_words(b));
+    let only_a: Tokens = words_a.difference(&words_b).cloned().collect();
+    let only_b: Tokens = words_b.difference(&words_a).cloned().collect();
+    let mut flagged: Vec<String> = Vec::new();
+    for (mine, other) in [(&only_a, &only_b), (&only_b, &only_a)] {
+        for word in mine {
+            if (NEGATIONS.contains(&word.as_str())
+                || word.ends_with("n't")
+                || word.ends_with("n\u{2019}t")
+                || word.chars().any(|c| c.is_ascii_digit())
+                || has_partner(word, other))
+                && !flagged.contains(word)
+            {
+                flagged.push(word.clone());
+            }
+        }
+    }
+    flagged.sort();
+    flagged
+}
+
 /// `tokenize`: lowercase `[a-z0-9]+` runs after NFKD with the combining marks removed (García -> garcia).
 #[must_use]
 pub fn tokenize(text: &str) -> Vec<String> {
@@ -130,7 +189,29 @@ pub fn containment(terms: &Tokens, other: &Tokens) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{STOPWORDS, containment, differing_words, terms, token_set, tokenize};
+    use super::{
+        STOPWORDS, containment, differing_words, flagged_words, terms, token_set, tokenize,
+    };
+
+    #[test]
+    fn flagged_words_are_negations_digits_contractions_and_opposite_partners() {
+        assert_eq!(
+            flagged_words("Retries help", "Retries do not help"),
+            ["not"]
+        );
+        assert_eq!(flagged_words("Use v2 now", "Use v3 now"), ["v2", "v3"]);
+        assert_eq!(flagged_words("It works", "It fails"), ["fails", "works"]);
+        assert_eq!(flagged_words("It doesn't", "It does"), ["doesn't"]);
+        assert_eq!(
+            flagged_words("Cache builds", "Builds cache"),
+            Vec::<String>::new()
+        );
+        // a word whose partner is in neither differing set is not flagged
+        assert_eq!(
+            flagged_words("Turn it on", "Turn it up"),
+            Vec::<String>::new()
+        );
+    }
 
     #[test]
     fn differing_words_keep_negations_digits_and_joined_words() {

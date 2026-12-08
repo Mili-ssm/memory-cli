@@ -338,7 +338,8 @@ fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, Unsupporte
 #[must_use]
 pub fn today(env: &Env) -> String {
     match (env.get("MEM_TEST_CLOCK"), env.get("MEM_TODAY")) {
-        (Some("1"), Some(day)) => day.to_owned(),
+        // `core/today._day`: an empty `MEM_TODAY` is no pin
+        (Some("1"), Some(day)) if !day.is_empty() => day.to_owned(),
         _ => jiff::Zoned::now().date().strftime("%Y-%m-%d").to_string(),
     }
 }

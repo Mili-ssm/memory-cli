@@ -14,7 +14,9 @@ mod load;
 pub mod locations;
 mod mark;
 mod matching;
+mod merge;
 mod model;
+mod move_memory;
 mod parse;
 mod project_link;
 mod remember;
@@ -47,11 +49,13 @@ pub use matching::{
     Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, differing_words, is_stopword,
     pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
+pub use merge::merge;
 use model::SHORT_LIMIT;
 pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
     WEIGHTS, valid_short, valid_topic, valid_triage_reason,
 };
+pub use move_memory::move_memory;
 pub use parse::parse_text;
 pub use project_link::{Request as ProjectLinkRequest, link_project};
 pub use remember::{
