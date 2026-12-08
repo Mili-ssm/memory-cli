@@ -12,6 +12,7 @@ not load and every refusal of Python's are Python's.
 from __future__ import annotations
 
 import json
+import random
 from typing import TYPE_CHECKING
 
 import pytest
@@ -281,6 +282,41 @@ def test_the_notes_states_and_topic_trees_match_python(setup, lone, machine, tmp
     code, out, err = run_one(lone, machine, tmp_path, setup=setup)
     assert (code, err) == (0, "")
     assert json.loads(out) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        note("Crlf note").replace("\n", "\r\n"),
+        "\ufeff" + note("Bom note"),
+        "\ufeff" + note("Bom and crlf").replace("\n", "\r\n"),
+    ],
+    ids=["crlf", "bom", "bom-and-crlf"],
+)
+def test_a_note_is_hashed_as_the_bytes_on_disk(text, lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, setup=store_file("knowledge/queue/n1.md", text)
+    )
+    assert (code, err) == (0, "")
+    assert json.loads(out)[-1]["notes"][0]["digest"]
+
+
+def test_random_ascii_parts_give_the_units_and_fingerprints_python_gives(lone, machine, tmp_path):
+    """A fixed-seed fuzz: 300 parts from the pieces a part is made of, in every order and spacing."""
+    rng = random.Random(14)
+    pieces = [
+        "Fact", "word", "e.g.", "et al.", "A.B.", "3.14", ".", "!", "?", "...", ";", ",", ":", " ", "  ",
+        "\n", "\n\n", "\n- ", "\n1. ", "\n> ", "\n| a | b |\n| --- | --- |\n", "| ", "**", "#", "Sources: x",
+        "\nSources: y\n", f"[a]({LINK})", f"[b]({EXISTING})", "[c](http://x.org/y.md)", "\t", '"', "'", "(", ")",
+    ]  # fmt: skip
+    parts = tuple(
+        (f"Part {i}", "".join(rng.choice(pieces) for _ in range(rng.randint(1, 14))))
+        for i in range(300)
+    )
+    text = synthesis("Queues", "queue", *parts)
+    code, out, err = run_one(lone, machine, tmp_path, setup=store_file("syntheses/queues.md", text))
+    assert (code, err) == (0, "")
+    assert len(json.loads(out)[-1]["parts"]) > 100
 
 
 # --- what Python answers -------------------------------------------------------------------------------------------
