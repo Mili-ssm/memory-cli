@@ -415,6 +415,15 @@ def dangling(rel: str) -> Callable[[Path], None]:
     return setup
 
 
+def home_file(rel: str, data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    return setup
+
+
 def memory_is_a_file(work: Path) -> None:
     (work / "home" / "proj" / ".memory").write_bytes(b"not a folder\n")
 
@@ -462,6 +471,42 @@ DEFERRED = {
     "text-not-utf8": (add(), {}, raw_body(b"caf\xe9\n")),
     "memory-is-a-link": (add(), {}, with_body(BODY, link("", "away", directory=True))),
     "syntheses-is-a-link": (add(), {}, with_body(BODY, link("syntheses", "away", directory=True))),
+    "memory-link-to-a-folder-with-the-file": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/syntheses/plans.md", GOOD_FILE),
+            link("", "away", directory=True),
+        ),
+    ),
+    "memory-link-to-a-folder-with-syntheses": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/syntheses/other.md", GOOD_FILE),
+            link("", "away", directory=True),
+        ),
+    ),
+    "syntheses-link-to-a-folder-with-the-file": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/plans.md", GOOD_FILE),
+            link("syntheses", "away", directory=True),
+        ),
+    ),
+    "syntheses-link-to-a-folder-without-it": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/other.md", GOOD_FILE),
+            link("syntheses", "away", directory=True),
+        ),
+    ),
     "file-is-a-link": (
         add(),
         {},
