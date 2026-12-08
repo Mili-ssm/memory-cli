@@ -57,6 +57,20 @@ impl Passes {
     fn get(&self, folder: &str) -> Option<&str> {
         self.0.get(folder).map(String::as_str)
     }
+
+    /// The dates `curated.json` holds after a pass over `covered` (`_write_passes`): theirs replaced by `today`.
+    #[must_use]
+    pub fn after_pass(&self, covered: &[&str], today: &str) -> BTreeMap<String, String> {
+        let mut known: BTreeMap<String, String> = self
+            .0
+            .iter()
+            .map(|(folder, day)| (folder.clone(), day.clone()))
+            .collect();
+        for folder in covered {
+            known.insert((*folder).to_owned(), today.to_owned());
+        }
+        known
+    }
 }
 
 /// The decision keys the last pass recorded per resolved memory folder (`read_marks`).
@@ -93,6 +107,27 @@ impl Marks {
 
     fn known(&self, folder: &str) -> Option<&HashSet<String>> {
         self.0.get(folder)
+    }
+
+    /// The keys `curated-items.json` holds after a pass (`_write_marks`): the covered folders' replaced, each list
+    /// sorted.
+    #[must_use]
+    pub fn after_pass(&self, covered: &[(&str, Vec<String>)]) -> BTreeMap<String, Vec<String>> {
+        let mut known: BTreeMap<String, Vec<String>> = self
+            .0
+            .iter()
+            .map(|(folder, keys)| {
+                let mut keys: Vec<String> = keys.iter().cloned().collect();
+                keys.sort();
+                (folder.clone(), keys)
+            })
+            .collect();
+        for (folder, keys) in covered {
+            let mut keys = keys.clone();
+            keys.sort();
+            known.insert((*folder).to_owned(), keys);
+        }
+        known
     }
 }
 

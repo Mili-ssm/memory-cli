@@ -1,6 +1,6 @@
 //! Mirrors `memory_cli/commands/curate.py` (`cmd_curate`).
 //!
-//! `mem curate`, native for `[--root ROOT] curate [--project | --global | --notes]`: the read-only curation queue
+//! `mem curate`, native for `[--root ROOT] curate [--project | --global | --notes | --done [--project | --global]]`: the read-only curation queue
 //! (`mem_core::memories::curate`) and the notes queue (`mem_core::notes::curate_notes`). Every other form (`--done`, `--new-since`, `apply`, `--safe`,
 //! `--from`, both scopes at once, an `=` form, an abbreviation, `--help`, a parse error) goes to `mem-py`
 //! unchanged, and so does a queue this port does not word like Python.
@@ -8,7 +8,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::{CurateCall, CurateOnly, Outcome, curate};
+use mem_core::memories::{CurateCall, CurateOnly, Outcome, curate, curate_done};
 use mem_core::notes::curate_notes;
 use std::ffi::OsString;
 
@@ -17,6 +17,8 @@ use std::ffi::OsString;
 enum Form {
     Queue(CurateOnly),
     Notes,
+    /// `--done`, for the scopes given.
+    Done(CurateOnly),
 }
 
 /// The form the words ask for; `None` for any other shape.
@@ -27,6 +29,14 @@ fn parse(rest: &[OsString]) -> Option<Form> {
             "--project" => Some(Form::Queue(CurateOnly::Project)),
             "--global" => Some(Form::Queue(CurateOnly::Global)),
             "--notes" => Some(Form::Notes),
+            "--done" => Some(Form::Done(CurateOnly::Both)),
+            _ => None,
+        },
+        [a, b] => match (a.to_str()?, b.to_str()?) {
+            ("--done", "--project") | ("--project", "--done") => {
+                Some(Form::Done(CurateOnly::Project))
+            }
+            ("--done", "--global") | ("--global", "--done") => Some(Form::Done(CurateOnly::Global)),
             _ => None,
         },
         _ => None,
@@ -42,8 +52,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
-    let only = match form {
-        Form::Queue(only) => only,
+    let (only, writes) = match form {
+        Form::Queue(only) => (only, false),
+        Form::Done(only) => (only, true),
         Form::Notes => {
             let root = root.filter(|folder| files::is_dir(folder))?;
             return answer(curate_notes(&root));
@@ -59,7 +70,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         only,
         today: &today,
     };
-    answer(curate(&call))
+    answer(if writes {
+        curate_done(&call)
+    } else {
+        curate(&call)
+    })
 }
 
 /// Prints what the engine answered; `None` for a deferral.
@@ -100,8 +115,22 @@ mod tests {
             Some(Form::Queue(CurateOnly::Global))
         );
         assert_eq!(parse(&words(&["--notes"])), Some(Form::Notes));
+        assert_eq!(
+            parse(&words(&["--done"])),
+            Some(Form::Done(CurateOnly::Both))
+        );
+        assert_eq!(
+            parse(&words(&["--project", "--done"])),
+            Some(Form::Done(CurateOnly::Project))
+        );
+        assert_eq!(
+            parse(&words(&["--done", "--global"])),
+            Some(Form::Done(CurateOnly::Global))
+        );
         for other in [
-            vec!["--done"],
+            vec!["--done", "--notes"],
+            vec!["--done", "--done"],
+            vec!["--project", "--global"],
             vec!["--notes", "--notes"],
             vec!["apply"],
             vec!["--proj"],
