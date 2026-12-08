@@ -459,19 +459,64 @@ def test_a_pair_that_an_earlier_supersede_or_distinct_changed_is_refused(
         assert code == 0 and "already changed by an earlier row" in out.splitlines()[1]
 
 
-SPECIFIC_REFUSALS = {
-    "supersede-no-reason": row("judged-n", "new-n", "supersede", " "),
-    "distinct-no-reason": row("judged-n", "new-n", "distinct", ""),
-    "supersede-undecidable": row("same-a", "same-b", "supersede", "r"),
-    "supersede-flagged-is-allowed": row("judged-f", "new-f", "supersede", "newer count"),
-    "distinct-not-a-pair": row("judged-n", "new-f", "distinct", "r"),
+SPECIFIC_LINES = {
+    "supersede-no-reason": (
+        row("judged-n", "new-n", "supersede", " "),
+        "refused\trow 1\ta reason is needed\n",
+    ),
+    "distinct-no-reason": (
+        row("judged-n", "new-n", "distinct", ""),
+        "refused\trow 1\ta reason is needed\n",
+    ),
+    "supersede-undecidable": (
+        row("same-a", "same-b", "supersede", "r"),
+        (
+            "refused\trow 1\tcannot tell which is newer (same creation date, both or neither judged): "
+            "only distinct or nothing are allowed\n"
+        ),
+    ),
+    "supersede-flagged-is-allowed": (
+        row("judged-f", "new-f", "supersede", "newer count"),
+        "applied\trow 1\tsettling 1: m:judged-f\tsuperseded by m:new-f\n",
+    ),
+    "distinct-not-a-pair": (
+        row("judged-n", "new-f", "distinct", "r"),
+        "refused\trow 1\tm:judged-n and m:new-f are not a pair waiting for a decision\n",
+    ),
 }
 
 
-@pytest.mark.parametrize("name", list(SPECIFIC_REFUSALS))
+@pytest.mark.parametrize("name", list(SPECIFIC_LINES))
 def test_the_rules_of_supersede_and_distinct_rows(name, lone, machine, tmp_path):
-    (code, out, err), _ = run_one(lone, machine, tmp_path, verdicts([SPECIFIC_REFUSALS[name]]))
-    assert (code, err) == (0, "") and out.startswith(("refused", "applied")), out
+    """`run_one` proves Rust's line and files equal Python's; the line is pinned here so a flipped rule fails."""
+    given, line = SPECIFIC_LINES[name]
+    (code, out, err), _ = run_one(lone, machine, tmp_path, verdicts([given]))
+    assert (code, err, out) == (0, "", line)
+
+
+def test_the_settle_log_lines_of_supersede_and_distinct_rows(lone, machine, tmp_path):
+    """The lines of `.settle-log` as Python writes them (`run_one` compares the whole file byte for byte, the
+    pinned date and the hashes of the records included), read directly."""
+    rows = [SUPERSEDE_N, DISTINCT_F]
+    (code, _, _), files = run_one(lone, machine, tmp_path, verdicts(rows))
+    assert code == 0
+    lines = [json.loads(line) for line in files[FOLDER + LOG].decode().splitlines()]
+    assert [(e["decision"], list(e["files"]), e["reason"]) for e in lines] == [
+        ("supersede", ["judged-n"], "pinned builds replace it"),
+        ("distinct", ["new-f", "judged-f"], "different counts"),
+    ]
+    assert [list(e) for e in lines] == [
+        ["seq", "date", "decision", "older", "newer", "reason", "files", "claims"]
+    ] * 2
+    assert [(e["seq"], e["date"], e["older"], e["newer"]) for e in lines] == [
+        (1, "2026-12-06", "judged-n", "new-n"),
+        (2, "2026-12-06", "judged-f", "new-f"),
+    ]
+    assert lines[0]["claims"] == {
+        "older": "Pin the toolchain version in CI",
+        "newer": "Pin the toolchain version in CI builds",
+    }
+    assert all(set(e["files"][name]) == {"before", "after"} for e in lines for name in e["files"])
 
 
 def test_a_supersede_that_cannot_log_is_refused_with_its_failure(lone, machine, tmp_path):
@@ -512,6 +557,22 @@ def test_a_distinct_that_fails_after_one_write_is_failed_and_partial(lone, machi
     assert code == 0 and first.startswith("failed\trow 1\t[Errno 36] File name too long"), out
     entry = json.loads(files[FOLDER + LOG].splitlines()[0])
     assert entry["partial"] is True and list(entry["files"]) == ["judged-m"]
+
+
+@pytest.mark.parametrize("decision", ["supersede", "distinct"])
+def test_a_moved_record_is_not_refused_by_a_settle_row(decision, lone, machine, tmp_path):
+    """Unlike `mem supersede` and `mem distinct`, Python's settle path never looks at `moved_to`."""
+
+    def setup(work: Path) -> None:
+        path = memories(work) / "judged-n.md"
+        text = path.read_text(encoding="utf-8").replace(
+            "status: active", "status: active\nmoved_to: ../x/m:judged-n"
+        )
+        path.write_text(text, encoding="utf-8", newline="\n")
+        verdicts([row("judged-n", "new-n", decision, "r")])(work)
+
+    (code, out, err), _ = run_one(lone, machine, tmp_path, setup)
+    assert (code, err) == (0, "") and out.startswith("applied\trow 1\t"), out
 
 
 @pytest.mark.parametrize(
