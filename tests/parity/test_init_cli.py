@@ -31,7 +31,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-pytestmark = pytest.mark.slow
+pytestmark = [
+    pytest.mark.slow,
+    # native `init` defers every Windows call (`installation::install` answers None there): nothing native to compare
+    pytest.mark.skipif(os.name == "nt", reason="native init is POSIX-only"),
+]
 
 TOPICS = "notes: {description: General notes}\n"
 TEMPLATES = ("knowledge.md", "literature.md", "research.md", "synthesis.md")
@@ -406,7 +410,9 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env = DEFERRED[case]
-    run_both(beside, machine, tmp_path / "beside", args, **env)
+    # Python ends `other-user` in a traceback whose frames depend on how it was launched: no output oracle.
+    if case != "other-user":
+        run_both(beside, machine, tmp_path / "beside", args, **env)
     work = reset(machine, tmp_path / "lone")
     before = (snapshot(work), modes(work))
     [(code, _, err)] = execute(lone, machine, work, [Call(args, env=env)])

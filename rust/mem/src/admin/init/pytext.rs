@@ -70,6 +70,8 @@ mod tests {
         assert_eq!(repr("a\\b\n\t\u{1}\u{7f}é"), "'a\\\\b\\n\\t\\x01\\x7fé'");
     }
 
+    /// POSIX codes: on Windows 13 is another error, and native `init` defers there.
+    #[cfg(unix)]
     #[test]
     fn an_os_error_reads_as_python_words_it() {
         let error = Error::from_raw_os_error(13);
