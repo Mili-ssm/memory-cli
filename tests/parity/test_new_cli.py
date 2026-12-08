@@ -5,7 +5,8 @@ templates, a data folder) is built once; each case resets a copy, runs the comma
 runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine are compared (notes as
 their canonical tagged form). The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
 deferral cases show that the binary writes nothing and hands the call over. `--body-file`, `--part-of`, every
-refusal of Python's and a knowledge note in a store with syntheses are Python's.
+refusal of Python's are Python's. `--body-file` (a file or standard input) and the covering hint of a knowledge note in
+a store with syntheses are native (Task 12d3).
 """
 
 from __future__ import annotations
@@ -225,6 +226,126 @@ def test_a_usage_line_is_not_written(lone, machine, tmp_path):
     assert not (tmp_path / "m" / "home" / "data" / "usage").exists()
 
 
+def body_of(text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / "body.txt").write_bytes(text.encode("utf-8"))
+
+    return setup
+
+
+def both(first: Callable[[Path], None], second: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        first(work)
+        second(work)
+
+    return setup
+
+
+def write_in(rel: str, text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "store" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    return setup
+
+
+def synthesis_of(topics: str, handle: str = "queues") -> Callable[[Path], None]:
+    return write_in(
+        f"syntheses/{handle}.md",
+        f"---\ntitle: Queue design\ntopics: [{topics}]\ncreated: '2026-12-01'\nupdated: '2026-12-01'\n---\n\n"
+        "## Summary\n\nText.\n",
+    )
+
+
+# --- `--body-file` and the hints that need it -----------------------------------------------------------------------
+
+
+def with_body(args: list[str], text: str, **options):
+    return [*args, "--body-file", "body.txt"], {"setup": body_of(text), **options}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "## Claim\n\nA short body.\n",
+        "no trailing newline",
+        "\n\n  leading blank lines\n\n\n",
+        "Ñandú ✓ 日本語\n",
+        "## Claim\n\nSee [the cache note](../cache/retry-with-a-token.md).\n",
+    ],
+    ids=repr,
+)
+def test_a_body_from_a_file_replaces_the_template_body(text, lone, machine, tmp_path):
+    args, options = with_body(knowledge(), text)
+    code, _, err = run_one(lone, machine, tmp_path, args, **options)
+    assert code == 0, err
+    note = tmp_path / "m" / "home" / "store" / "knowledge" / "cache" / "queues-need-limits.md"
+    assert note.read_text("utf-8").endswith("---\n" + text.removesuffix("\n") + "\n")
+
+
+@pytest.mark.parametrize("make", [literature, research], ids=["literature", "research"])
+def test_a_body_goes_with_every_type(make, lone, machine, tmp_path):
+    args, options = with_body(make(), "Body text.\n")
+    code, _, err = run_one(lone, machine, tmp_path, args, **options)
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["From stdin\n", "Crlf\r\nlines\r\n", "\ufeffWith a bom\n", "No newline"],
+    ids=repr,
+)
+def test_a_body_on_standard_input_is_read_as_python_reads_it(text, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, [*knowledge(), "--body-file", "-"], stdin=text)
+    assert code == 0, err
+
+
+def test_the_check_problems_of_the_new_note_are_listed(lone, machine, tmp_path):
+    args, options = with_body(knowledge(), "See [nowhere](missing.md) and [again](gone.md).\n")
+    code, _, err = run_one(lone, machine, tmp_path, args, **options)
+    assert code == 0
+    assert "problems in knowledge/cache/queues-need-limits.md:\n" in err
+    assert "broken link gone.md" in err
+
+
+def test_a_new_note_that_a_synthesis_covers_names_it(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, knowledge(), setup=synthesis_of("queue"))
+    assert code == 0
+    assert "mem: s:queues (Queue design) covers this topic;" in err
+
+
+def test_the_covering_hint_comes_before_the_check_and_similar_hints(lone, machine, tmp_path):
+    args, options = with_body(
+        knowledge(claim="Retry the cache queue with a token again"), "[x](gone.md)\n"
+    )
+    setup = both(options["setup"], synthesis_of("queue"))
+    code, _, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert code == 0
+    assert err.index("covers this topic") < err.index("check:") < err.index("Similar notes")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        synthesis_of("vault"),
+        synthesis_of("cache"),
+        both(synthesis_of("queue", "a"), synthesis_of("queue", "b")),
+        write_in("syntheses/readme.txt", "not a synthesis"),
+    ],
+    ids=["other-topic", "ancestor-topic", "two-cover", "no-markdown"],
+)
+def test_only_the_syntheses_that_list_the_topic_itself_are_named(setup, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, knowledge(), setup=setup)
+    assert code == 0, err
+
+
+def test_a_literature_note_does_not_get_the_covering_hint(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, literature(), setup=synthesis_of("cache"))
+    assert code == 0
+    assert "covers" not in err
+
+
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 
@@ -244,10 +365,6 @@ def defers(rig, args, *, oracle=True, **options):
     assert "mem-py" in err and code != 0
 
 
-def syntheses(work: Path) -> None:
-    (work / "home" / "store" / "syntheses").mkdir()
-
-
 def broken_note(work: Path) -> None:
     path = work / "home" / "store" / "knowledge" / "cache" / "broken.md"
     path.write_text("---\nclaim: [oops\n---\n", encoding="utf-8")
@@ -263,7 +380,29 @@ def existing_folder(work: Path) -> None:
 
 
 DEFERRED = {
-    "body-file": ([*knowledge(), "--body-file", "body.txt"], {}, None),
+    "body-missing": ([*knowledge(), "--body-file", "nowhere.txt"], {}, None),
+    "body-blank": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("  \n\n")),
+    "body-fence": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("---\nx\n")),
+    "body-secret": (
+        [*knowledge(), "--body-file", "body.txt"],
+        {},
+        body_of("password: hunter2hunter2\n"),
+    ),
+    "body-hard-term": (
+        [*knowledge(), "--body-file", "body.txt"],
+        {},
+        both(body_of("The zebra\n"), terms("zebra\n")),
+    ),
+    "body-and-existing-note": (
+        [*knowledge(slug="retry-with-a-token", topics="cache"), "--body-file", "body.txt"],
+        {},
+        body_of("Text\n"),
+    ),
+    "body-with-a-broken-synthesis": (
+        [*knowledge(), "--body-file", "body.txt"],
+        {},
+        both(body_of("Text\n"), write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n")),
+    ),
     "part-of": ([*knowledge(), "--part-of", "s:a#b"], {}, None),
     "secret": (knowledge(claim="password: hunter2hunter2"), {}, None),
     "hard-term": (knowledge(claim="The zebra limit"), {}, terms("zebra\n")),
@@ -284,7 +423,11 @@ DEFERRED = {
     "year-repeated": (literature(slug="2021-cache"), {}, None),
     "bad-url": (literature(url="ftp://x"), {}, None),
     "research-bad-name": (research(slug="Not Ok"), {}, None),
-    "knowledge-with-syntheses": (knowledge(), {}, syntheses),
+    "knowledge-with-a-broken-synthesis": (
+        knowledge(),
+        {},
+        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
+    ),
     "skipped-note": (knowledge(), {}, broken_note),
     "refused-index": (knowledge(), {}, bad_markers),
     "missing-option": (knowledge()[:-2], {}, None),
@@ -306,6 +449,12 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 ):
     args, env, setup = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, env=env, setup=setup)
+
+
+@pytest.mark.parametrize("blank", ["", "\n", " \r\n\t\n"], ids=["empty", "newline", "whitespace"])
+def test_a_blank_body_on_stdin_goes_to_python(blank, lone, beside, machine, tmp_path):
+    """Python refuses a blank body. The input is given, not inherited: an inherited stdin differs per runner."""
+    defers((lone, beside, machine, tmp_path), [*knowledge(), "--body-file", "-"], stdin=blank)
 
 
 def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):

@@ -1,11 +1,11 @@
 //! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add` and `append`).
 //!
-//! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--owner-approved]`,
+//! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]` and
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, native with each option given once,
-//! spelled in full, its value in the next word and not starting with a dash (`--body-file -` is the one value that may,
+//! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
-//! other options (`--summary-file`, the note options of `add`), a repeated, missing, unknown or abbreviated option, a
+//! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
 //! `=` form, `--help`, every other `synthesis` subcommand and every refusal of Python's go to `mem-py` unchanged
 //! (`mem_core::notes::{new_synthesis, write_part}`): the decision is made before the first write.
 
@@ -15,7 +15,7 @@ use mem_core::memories::Outcome;
 use mem_core::notes::{NewSynthesisRequest, PartRequest, Verb, new_synthesis, write_part};
 use std::ffi::OsString;
 
-const NEW_OPTIONS: [&str; 3] = ["title", "topics", "slug"];
+const NEW_OPTIONS: [&str; 4] = ["title", "topics", "slug", "summary-file"];
 
 /// What the words after `synthesis` ask for.
 enum Call<'a> {
@@ -23,11 +23,12 @@ enum Call<'a> {
     Part(PartWords<'a>),
 }
 
-/// The three options of `new` by name and whether the owner approved.
+/// The options of `new` by name and whether the owner approved.
 struct NewWords<'a> {
     title: &'a str,
     topics: &'a str,
     slug: &'a str,
+    summary_file: Option<&'a str>,
     approved: bool,
 }
 
@@ -69,10 +70,10 @@ impl<'a> Options<'a> {
                 }
                 continue;
             }
-            let value = words
-                .next()?
-                .to_str()
-                .filter(|text| !text.starts_with('-') || (name == "body-file" && *text == "-"))?;
+            let value = words.next()?.to_str().filter(|text| {
+                !text.starts_with('-')
+                    || (matches!(name, "body-file" | "summary-file") && *text == "-")
+            })?;
             let fresh = valued.contains(&name) && options.find(name).is_none();
             fresh.then_some(())?;
             options.given.push((name, value));
@@ -98,6 +99,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
                 title: read.find("title")?,
                 topics: read.find("topics")?,
                 slug: read.find("slug")?,
+                summary_file: read.find("summary-file"),
                 approved: read.approved,
             }))
         }
@@ -145,6 +147,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             title: words.title,
             topics: words.topics,
             slug: words.slug,
+            summary_file: words.summary_file,
+            stdin: &|| stdin::python_text(stdin::read_all()?, &env),
             approved: words.approved,
             today: &today,
         }),
@@ -211,6 +215,19 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_file_is_a_path_or_standard_input() {
+        for (given, kept) in [("x.md", "x.md"), ("-", "-")] {
+            let call = words(&[&CALL[..7], &["--summary-file", given]].concat());
+            let Some(Call::New(parsed)) = parse(&call) else {
+                panic!("native");
+            };
+            assert_eq!(parsed.summary_file, Some(kept));
+        }
+        let call = words(&CALL[..7]);
+        assert!(matches!(parse(&call), Some(Call::New(w)) if w.summary_file.is_none()));
+    }
+
+    #[test]
     fn a_part_is_native_with_its_words_in_any_order() {
         let add = words(&[
             "add",
@@ -256,8 +273,9 @@ mod tests {
             words(&[]),
             words(&["add", "--title", "T"]),
             words(&CALL[..5]),
-            with(&["--summary-file", "x"]),
-            with(&["--summary-file", "-"]),
+            with(&["--summary-file", "x", "--summary-file", "y"]),
+            with(&["--summary-file", "-x"]),
+            add_with(&["--summary-file", "x"]),
             with(&["--slug", "again"]),
             with(&["--owner-approved", "--owner-approved"]),
             with(&["--title=x"]),

@@ -88,7 +88,10 @@ fn named<'a>(call: &PartRequest<'a>) -> Result<(&'a str, Option<&'a str>), &'sta
 }
 
 /// `common._read_body` of a file or of standard input: its text with LF ends and one at the end; `None` for what Python refuses.
-fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String> {
+pub(in crate::notes) fn read_body(
+    source: &str,
+    stdin: &dyn Fn() -> Option<String>,
+) -> Option<String> {
     let text = if source == "-" {
         stdin()?
     } else {

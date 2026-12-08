@@ -3,8 +3,8 @@
 //! Native for the call that gives the title, the topics and the slug. The steps: the decisions (the scans of the
 //! texts, the plan in `plan.rs`, the topics the other syntheses cover in `covered.rs`, the path) come first and
 //! any of them can hand the call to Python; the writes follow in Python's order (the forbidden-terms list when
-//! there was none, the folder, the file), then the usage line. `--summary-file` and every refusal of Python's go
-//! to Python. Python takes no write lock and touches no index for this command.
+//! there was none, the folder, the file), then the usage line. The summary comes from `--summary-file` (a file or
+//! standard input, read as `add` reads its text); every refusal of Python's goes to Python. Python takes no write lock and touches no index for this command.
 //!
 //! `add` and `append` (a section added, text added to one) are in `part.rs`, with the edits of the file in
 //! `section.rs`, the part Python accepts in `sources.rs` and the headings of a file in `headings.rs`. What
@@ -19,6 +19,7 @@ mod section;
 mod sources;
 mod verdict;
 
+pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::verdict::{
     Loaded, is_summary, load, part_is_clean, summary_is_clean,
@@ -46,12 +47,16 @@ pub struct Request<'a> {
     pub title: &'a str,
     pub topics: &'a str,
     pub slug: &'a str,
+    /// `--summary-file`; `None` for an empty summary.
+    pub summary_file: Option<&'a str>,
+    /// Reads standard input as `PartRequest::stdin` does, for a summary file `-`.
+    pub stdin: &'a dyn Fn() -> Option<String>,
     pub approved: bool,
     pub today: &'a str,
 }
 
 /// The decisions that need the store; `Defer` when Python must answer. Nothing has been written.
-fn decide(call: &Request, root: &Path) -> Result<Plan, Outcome> {
+fn decide(call: &Request, root: &Path, summary: &str) -> Result<Plan, Outcome> {
     let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
     let folder = root.join(FOLDER);
     let covered = covered_by(&folder).or_else(|_| defer("a synthesis Python reads differently"))?;
@@ -59,6 +64,7 @@ fn decide(call: &Request, root: &Path) -> Result<Plan, Outcome> {
         title: call.title,
         topics: call.topics,
         slug: call.slug,
+        summary,
         today: call.today,
     };
     let planned = plan(&options, &known, &covered).or_else(defer)?;
@@ -107,11 +113,16 @@ pub fn new_synthesis(call: &Request) -> Outcome {
     else {
         return Outcome::Defer("no writable store".to_owned());
     };
-    // The summary is empty: Python scans the title and the summary for a secret, the title, slug and summary
-    // for a forbidden term.
+    let Some(summary) = call
+        .summary_file
+        .map_or(Some(String::new()), |source| read_body(source, call.stdin))
+    else {
+        return Outcome::Defer("a summary Python reads differently or refuses".to_owned());
+    };
+    // Python scans the title and the summary for a secret, the title, slug and summary for a forbidden term.
     let screened = match screen(
         call.env,
-        (&[call.title, ""], &[call.title, call.slug, ""]),
+        (&[call.title, &summary], &[call.title, call.slug, &summary]),
         "synthesis",
         true,
         call.approved,
@@ -119,7 +130,7 @@ pub fn new_synthesis(call: &Request) -> Outcome {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
-    let planned = match decide(call, root) {
+    let planned = match decide(call, root, &summary) {
         Ok(planned) => planned,
         Err(outcome) => return outcome,
     };

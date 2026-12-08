@@ -1,4 +1,4 @@
-use super::{Unjudged, covered_by, topics_of};
+use super::{Unjudged, covered_by, front_of, topics_of};
 
 fn file(head: &str, body: &str) -> String {
     format!("---\n{head}---\n\n{body}")
@@ -20,6 +20,15 @@ fn a_synthesis_that_loads_gives_its_topics() {
             "{body:?}"
         );
     }
+}
+
+#[test]
+fn the_title_is_stripped_as_python_strips_it() {
+    let head = "title: '  Padded title \u{00a0}'\ntopics: [a]\ncreated: x\nupdated: y\n";
+    assert_eq!(
+        front_of(&file(head, "## Summary\n")),
+        Ok(("Padded title".to_owned(), vec!["a".to_owned()]))
+    );
 }
 
 #[test]

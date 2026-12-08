@@ -2,11 +2,12 @@
 //!
 //! `mem [--root ROOT] new TYPE OPTIONS`, native for `literature`, `knowledge` and `research` with every option the
 //! type requires given once, spelled in full, its value in the next word and not starting with a dash, plus
-//! `--owner-approved`. `--body-file`, `--part-of`, a choice outside the parser's list, a repeated, missing, unknown
+//! `--owner-approved`, and optionally `--body-file` (a path, or `-` for standard input: read whole after the decisions
+//! that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). `--part-of`, a choice outside the parser's list, a repeated, missing, unknown
 //! or abbreviated option, a `=` form, `--help` and every refusal of Python's go to `mem-py` unchanged
-//! (`mem_core::notes::new_note`): the decision is made before the first write and before any input is read.
+//! (`mem_core::notes::new_note`): the decision is made before the first write.
 
-use crate::cli;
+use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::memories::Outcome;
 use mem_core::notes::{NewRequest, new_note};
@@ -50,6 +51,7 @@ fn choices(option: &str) -> Option<&'static [&'static str]> {
 struct Words<'a> {
     kind: &'a str,
     fields: Vec<(&'a str, &'a str)>,
+    body_file: Option<&'a str>,
     approved: bool,
 }
 
@@ -60,6 +62,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
     let mut words = Words {
         kind,
         fields: Vec::new(),
+        body_file: None,
         approved: false,
     };
     let mut given = options.iter();
@@ -74,7 +77,12 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
         let value = given
             .next()?
             .to_str()
-            .filter(|text| !text.starts_with('-'))?;
+            .filter(|text| !text.starts_with('-') || (name == "body-file" && *text == "-"))?;
+        if name == "body-file" {
+            words.body_file.is_none().then_some(())?;
+            words.body_file = Some(value);
+            continue;
+        }
         let known = wanted.contains(&name) && words.fields.iter().all(|(seen, _)| *seen != name);
         let allowed = choices(name).is_none_or(|list| list.contains(&value));
         (known && allowed).then_some(())?;
@@ -98,6 +106,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         store: root.as_deref(),
         kind: words.kind,
         fields: &words.fields,
+        body_file: words.body_file,
+        stdin: &|| stdin::python_text(stdin::read_all()?, &env),
         approved: words.approved,
         today: &today,
     };
@@ -145,13 +155,26 @@ mod tests {
     }
 
     #[test]
+    fn a_body_file_is_a_path_or_standard_input() {
+        for given in ["body.md", "-"] {
+            let call = words(&[&RESEARCH[..], &["--body-file", given]].concat());
+            let parsed = parse(&call).expect("native");
+            assert_eq!(parsed.body_file, Some(given));
+            assert_eq!(parsed.fields.len(), 4);
+        }
+        assert_eq!(parse(&words(&RESEARCH)).expect("native").body_file, None);
+    }
+
+    #[test]
     fn any_other_shape_goes_to_python() {
         let with = |more: &[&str]| words(&[&RESEARCH[..], more].concat());
         for other in [
             words(&[]),
             words(&["other"]),
             words(&RESEARCH[..8]),
-            with(&["--body-file", "x"]),
+            with(&["--body-file", "x", "--body-file", "y"]),
+            with(&["--body-file", "-x"]),
+            with(&["--body-file"]),
             with(&["--part-of", "x"]),
             with(&["--slug", "again"]),
             with(&["--owner-approved", "--owner-approved"]),
