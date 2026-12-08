@@ -22,6 +22,7 @@ mod cli;
 mod edit;
 mod fallback;
 mod hooks;
+mod installation;
 mod memory;
 mod parity;
 mod read;
