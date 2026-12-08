@@ -17,6 +17,8 @@ use std::path::Path;
 /// One section of a synthesis.
 pub(in crate::notes) struct Part {
     pub(in crate::notes) handle: String,
+    /// The heading as written.
+    pub(in crate::notes) heading: String,
     /// 1-based line of its heading.
     pub(in crate::notes) line: usize,
     pub(in crate::notes) text: String,
@@ -43,6 +45,7 @@ fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
         .into_iter()
         .map(|found| Part {
             handle: found.handle,
+            heading: found.title,
             line: found.heading + 1,
             text: found.text,
         })

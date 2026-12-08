@@ -53,8 +53,7 @@ fn a_query_help_and_the_environment_are_planned_without_a_store() {
 #[test]
 fn each_deferred_flag_or_condition_returns_none() {
     for words in [
-        &["q", "--deep"][..],
-        &["q", "--all-projects"],
+        &["q", "--all-projects"][..],
         &["q", "--project", "p"],
         &["q", "--limit", "0"],
         &["q", "--limit", "x"],
@@ -84,7 +83,8 @@ fn native_flags_are_read() {
     ])
     .expect("native");
     assert_eq!(o.queries, ["cache", "index"]);
-    assert!(o.also && o.handles);
+    assert!(o.also && o.handles && !o.deep);
+    assert!(options(&["q", "--deep"]).expect("native").deep);
     assert_eq!((o.limit, o.asked_limit, o.offset), (3, Some(3), 1));
     assert_eq!(o.scope, Where::Memories);
     assert_eq!(o.filter("type"), Some("knowledge"));
