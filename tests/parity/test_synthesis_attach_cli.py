@@ -12,6 +12,7 @@ option are Python's.
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 from typing import TYPE_CHECKING
@@ -74,19 +75,30 @@ def build(root: Path) -> Machine:
     return machine
 
 
-LOG_STAMP = re.compile(rb'"t": "[0-9T:Z-]+"')
+OLD_STAMP = "2026-01-01T00:00:00Z"  # the line a case stores before the call
+LOG_STAMP = re.compile(rb'"t": "([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"')
 
 
 @pytest.fixture(autouse=True)
 def _mask_the_attach_log_stamp(monkeypatch):
-    """`_attach` stamps its log line with the real clock (`edit._log_note`), which `MEM_TEST_CLOCK` does not pin."""
+    """`_attach` stamps its log line with the real clock (`edit._log_note`), which `MEM_TEST_CLOCK` does not pin: each
+    stamp must have Python's format and fall in the test's own time window before it is masked."""
     content = world._content
+    opened = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
 
     def masked(path, relative):
         data = content(path, relative)
-        if path.name == ".curation-log" and isinstance(data, bytes):
-            return LOG_STAMP.sub(b'"t": "MASKED"', data)
-        return data
+        if path.name != ".curation-log" or not isinstance(data, bytes):
+            return data
+        closed = datetime.datetime.now(datetime.UTC)
+        for stamp in LOG_STAMP.findall(data):
+            at = datetime.datetime.strptime(stamp.decode(), "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.UTC
+            )
+            if stamp != OLD_STAMP.encode():
+                assert opened <= at <= closed, (stamp, opened, closed)
+        assert b'"t": "' + world.PINNED_STAMP.encode() not in data, "the real clock is stamped"
+        return LOG_STAMP.sub(b'"t": "MASKED"', data)
 
     monkeypatch.setattr(world, "_content", masked)
 
@@ -191,7 +203,7 @@ def test_the_note_is_changed_as_it_was_stored(case, lone, machine, tmp_path):
 
 
 def test_the_log_gets_a_line_after_the_earlier_ones(lone, machine, tmp_path):
-    old = '{"t": "2026-01-01T00:00:00Z", "action": "x", "handle": "h", "before": "b"}\n'
+    old = f'{{"t": "{OLD_STAMP}", "action": "x", "handle": "h", "before": "b"}}\n'
     code, _, err = attached((lone, machine, tmp_path), attach(), stored(".curation-log", old))
     assert code == 0, err
     log = (store_of(tmp_path / "m") / ".curation-log").read_text("utf-8")
@@ -217,35 +229,56 @@ def test_the_call_from_another_folder_marks_the_usage_line_outside(lone, machine
 
 # --- what `attach` refuses in Python's words -----------------------------------------------------------------------
 
+AMBIGUOUS = (
+    "knowledge/cache/lfu.md",
+    "knowledge/cache/lru.md",
+    "knowledge/queue/lru-queue.md",
+    "literature/cache/paper.md",
+)
+SECTION = "s:<handle>#<section handle>"
+NOT_KNOWLEDGE = "only knowledge notes are part of a synthesis"
 REFUSED = {
-    "no-note": (attach("nothing"), 2, "mem: no note nothing\n"),
-    "ambiguous": (attach("l"), 2, "ambiguous: l matches 4 notes:\n"),
-    "literature-note": (attach("paper"), 2, "is not a knowledge note"),
-    "a-synthesis-as-the-note": (attach("queues"), 2, "mem: no note queues\n"),
-    "no-section": (attach("lru", "s:queues"), 2, "must name an existing synthesis section"),
-    "empty-section": (attach("lru", "s:queues#"), 2, "must name an existing synthesis section"),
-    "no-synthesis": (attach("lru", "s:nowhere#a"), 2, "must name an existing synthesis section"),
-    "bad-handle": (attach("lru", "s:Bad Handle#a"), 2, "must name an existing synthesis section"),
-    "unknown-section": (
-        attach("lru", "s:queues#nowhere"),
-        2,
-        "mem: no section nowhere in s:queues\n",
+    "no-note": (attach("nothing"), "mem: no note nothing\n"),
+    "ambiguous": (
+        attach("l"),
+        "ambiguous: l matches 4 notes:\n" + "".join(f"{rel}\n" for rel in AMBIGUOUS),
     ),
-    "empty-name": (attach("lru", "#"), 2, "must name an existing synthesis section"),
+    "literature-note": (
+        attach("paper"),
+        f"mem: literature/cache/paper.md is not a knowledge note: {NOT_KNOWLEDGE}\n",
+    ),
+    "a-synthesis-as-the-note": (attach("queues"), "mem: no note queues\n"),
+    "no-section": (
+        attach("lru", "s:queues"),
+        f"mem: s:queues must name an existing synthesis section: {SECTION}\n",
+    ),
+    "empty-section": (
+        attach("lru", "s:queues#"),
+        f"mem: s:queues# must name an existing synthesis section: {SECTION}\n",
+    ),
+    "no-synthesis": (
+        attach("lru", "s:nowhere#a"),
+        f"mem: s:nowhere#a must name an existing synthesis section: {SECTION}\n",
+    ),
+    "bad-handle": (
+        attach("lru", "s:Bad Handle#a"),
+        f"mem: s:Bad Handle#a must name an existing synthesis section: {SECTION}\n",
+    ),
+    "unknown-section": (attach("lru", "s:queues#nowhere"), "mem: no section nowhere in s:queues\n"),
+    "empty-name": (
+        attach("lru", "#"),
+        f"mem: # must name an existing synthesis section: {SECTION}\n",
+    ),
 }
 
 
 @pytest.mark.parametrize("case", list(REFUSED))
 def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, machine, tmp_path):
-    args, want, text = REFUSED[case]
+    args, want = REFUSED[case]
+    before = snapshot(reset(machine, tmp_path / "m"))
     code, out, err = attached((lone, machine, tmp_path), args)
-    assert (code, out) == (want, "") and text in err
-    assert not (store_of(tmp_path / "m") / ".curation-log").exists()
-
-
-def test_a_refusal_leaves_the_usage_log_alone(lone, machine, tmp_path):
-    attached((lone, machine, tmp_path), attach("nothing"))
-    assert not (tmp_path / "m" / "home" / "data" / "usage" / "log.jsonl").exists()
+    assert (code, out, err) == (2, "", want)
+    assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
 # --- what Python answers -------------------------------------------------------------------------------------------

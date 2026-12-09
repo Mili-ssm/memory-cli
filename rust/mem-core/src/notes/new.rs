@@ -184,6 +184,11 @@ fn link_of(root: &Path, part_of: Option<&str>) -> Result<Option<Link>, Outcome> 
 /// The note once `new_note` has restamped it for the references of the part (`_new_write`): `None` when the stamp
 /// stands.
 fn restamped(link: &Link, planned: &plan::Plan) -> Result<Option<String>, Outcome> {
+    // Python re-reads the note it wrote (BOM dropped, CRLF folded): the text in memory stands for it only when
+    // that changes nothing.
+    if planned.text.contains('\r') || planned.text.starts_with('\u{feff}') {
+        return defer("a note text Python reads differently from what it wrote");
+    }
     let target = format!("../{}", planned.rel);
     let Some(stamp) = note_fingerprint(&link.text, &target) else {
         return defer("a part this port does not judge");
@@ -367,3 +372,6 @@ fn write_and_report(
         0,
     )
 }
+
+#[cfg(test)]
+mod tests;

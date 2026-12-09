@@ -137,8 +137,8 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
     if !log_is_usable(&log) {
         return Outcome::Defer("a curation log Python cannot append to".to_owned());
     }
-    let now = usage::utc_stamp(call.env);
-    if let Err(error) = log_text_before(&log, (&rel, "attach"), &before, &now) {
+    // `edit._log_note` stamps with the real clock, which no test pin changes (the usage line below does honor it).
+    if let Err(error) = log_text_before(&log, (&rel, "attach"), &before, &usage::utc_now()) {
         return refused(&files::io_error(&log, &error).message);
     }
     if let Err(error) = safe_io::replace_file(&path, after.as_bytes(), None) {
@@ -151,7 +151,7 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
             ("action", Json::Str("attach".to_owned())),
         ],
         call.env,
-        &now,
+        &usage::utc_stamp(call.env),
         call.cwd,
     );
     done(

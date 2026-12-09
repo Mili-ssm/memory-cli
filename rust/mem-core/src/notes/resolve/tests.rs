@@ -1,4 +1,4 @@
-use super::{Resolved, resolve_note};
+use super::{Resolved, posix, resolve_note};
 use std::path::Path;
 
 fn store() -> tempfile::TempDir {
@@ -99,4 +99,10 @@ fn an_exact_handle_beats_prefixes_and_md_or_no_prefix_switches_them_off() {
         "none"
     );
     assert_eq!(rel(&resolve_note(dir.path(), ".md", true)), "none");
+}
+
+#[test]
+fn a_relative_path_is_compared_as_python_does_with_slashes_on_every_platform() {
+    let nested = Path::new("knowledge").join("cache").join("lru.md");
+    assert_eq!(posix(&nested), "knowledge/cache/lru.md");
 }

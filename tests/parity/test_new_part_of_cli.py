@@ -245,7 +245,7 @@ DEFERRED = {
     "dash-value": (linked("-s:queues#basics"), {}),
     "abbreviated": ([*linked()[:-2], "--part", "s:queues#basics"], {}),
     "missing-value": ([*linked()[:-1]], {}),
-    "broken-synthesis": ({"setup": synthesis_is("---\ntitle: [oops\n---\n")}, {}),
+    "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
     "synthesis-without-summary": (
         linked(),
         {"setup": synthesis_is(QUEUES.replace("Summary", "Intro"))},
@@ -264,8 +264,6 @@ DEFERRED = {
     "sandbox": (linked(), {"env": {"MEM_SANDBOX": "1"}}),
     "bad-clock-pin": (linked(), {"env": {"MEM_TODAY": "not-a-day"}}),
 }
-# A broken-synthesis case keeps its own shape: the setup rides with the standard call.
-DEFERRED["broken-synthesis"] = (linked(), DEFERRED["broken-synthesis"][0])
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
