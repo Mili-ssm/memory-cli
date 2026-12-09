@@ -381,7 +381,11 @@ def test_a_merge_that_cannot_log_is_refused_with_its_failure(lone, machine, tmp_
         verdicts([MERGE_M, NOTHING_N])(work)
 
     (code, out, _), files = run_one(lone, machine, tmp_path, setup)
-    assert code == 0 and out.startswith("refused\trow 1\t[Errno 21] Is a directory")
+    # Opening a folder to append is EISDIR on POSIX, EACCES on Windows: parity with Python is asserted above.
+    refusal = (
+        "[Errno 13] Permission denied" if sys.platform == "win32" else "[Errno 21] Is a directory"
+    )
+    assert code == 0 and out.startswith(f"refused\trow 1\t{refusal}")
     assert FOLDER + LOG not in files
 
 
@@ -410,7 +414,8 @@ def test_a_merge_that_fails_after_one_write_is_failed_and_partial(lone, machine,
     )
     assert (code, err) == (0, "")
     first = out.splitlines()[0]
-    assert first.startswith("failed\trow 1\t[Errno 36] File name too long"), out
+    # ENAMETOOLONG is 36 on Linux, 63 on macOS: parity with Python is asserted above.
+    assert re.match(r"failed\trow 1\t\[Errno \d+\] File name too long", first), out
     assert first.endswith("settling 1: mem settle undo 1 puts them back")
     entry = json.loads(files[FOLDER + LOG].splitlines()[0])
     assert entry["partial"] is True and list(entry["files"]) == ["judged-m"]

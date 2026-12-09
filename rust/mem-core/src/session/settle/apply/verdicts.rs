@@ -20,13 +20,14 @@ pub(super) enum Read {
     Unreadable(Outcome),
 }
 
-/// A path whose `repr` and normal form Python and this port print alike: plain characters, no `./` start.
+/// A path whose `repr` and normal form Python and this port print alike: plain characters (a `\\` too, which
+/// `repr` doubles in both), no `./` start.
 fn plain(arg: &str) -> bool {
     !arg.starts_with("./")
         && !arg.is_empty()
         && arg
             .chars()
-            .all(|c| (c.is_ascii_graphic() || c == ' ') && !matches!(c, '\'' | '"' | '\\'))
+            .all(|c| (c.is_ascii_graphic() || c == ' ') && !matches!(c, '\'' | '"'))
 }
 
 /// `Path(arg)` as Python prints it: the components joined, `.` and empty parts dropped.
@@ -133,6 +134,7 @@ mod tests {
     #[test]
     fn only_plain_paths_are_worded_here() {
         assert!(plain("a/b c.json"));
+        assert!(plain("C:\\a\\b.json"));
         assert!(!plain("./a.json"));
         assert!(!plain("it's.json"));
         assert!(!plain("é.json"));

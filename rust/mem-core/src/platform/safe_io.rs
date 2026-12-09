@@ -11,7 +11,6 @@
 //!
 //! Python's `closes the fd when fdopen fails` cases have no Rust counterpart: a `File` closes on drop.
 
-use super::WINDOWS;
 use super::files::{self, OpenFlags};
 use super::modes;
 use crate::files::{MAX_FILE_BYTES, decode_utf8, io_error, is_link};
@@ -112,28 +111,8 @@ pub fn read_text_bounded(
             "FileTooLargeError",
             format!("larger than {} KiB, not read", MAX_FILE_BYTES / 1024),
         )),
-        Err(SafeIoError::Io(error)) => Err(open_error(path, &error)),
+        Err(SafeIoError::Io(error)) => Err(io_error(path, &error)),
     }
-}
-
-/// The text of a failed `os.open`. On Windows Python opens through the C runtime, which reports `errno` values
-/// with their C texts (`[Errno 2] No such file or directory`), not the Win32 code and message `std` gives.
-fn open_error(path: &Path, error: &std::io::Error) -> PyError {
-    if WINDOWS {
-        // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND map to ENOENT, ERROR_ACCESS_DENIED to EACCES.
-        let crt = match error.raw_os_error() {
-            Some(2 | 3) => Some(("FileNotFoundError", 2, "No such file or directory")),
-            Some(5) => Some(("PermissionError", 13, "Permission denied")),
-            _ => None,
-        };
-        if let Some((name, errno, text)) = crt {
-            return PyError::new(
-                name,
-                format!("[Errno {errno}] {text}: '{}'", path.display()),
-            );
-        }
-    }
-    io_error(path, error)
 }
 
 /// `safe_io.read_tail`: the last `limit` bytes of a regular file, opened like `read_bounded`, without the first
