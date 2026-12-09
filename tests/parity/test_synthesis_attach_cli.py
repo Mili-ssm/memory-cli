@@ -1,0 +1,331 @@
+"""Differential test of the native `mem synthesis attach` against the Python launcher (Task 12d2c of the Rust port plan).
+
+Same method as `test_synthesis_add_cli.py`: one machine (a project, a store with a topic tree, knowledge notes and
+syntheses, a data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and
+runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine (notes as their canonical
+tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with no `mem-py`
+beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call over.
+Python takes no write lock for this command, so none is tested. A note Python reads other than the binary does (no
+frontmatter, a carriage return, a byte order mark, bytes that are not UTF-8), a synthesis that does not load and every
+option are Python's.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import TYPE_CHECKING
+
+import parity.write_cli_world as world
+import pytest
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+TOPICS = "cache: {}\nqueue: {parent: cache}\nshard: {parent: queue}\nvault: {}\nloose: null\n"
+LRU = "../knowledge/cache/lru.md"
+HEAD = "---\nclaim: LRU evicts the oldest.\ntopics: [cache]\nconfidence: high\nlevel: basic\norigin: research\n"
+NOTE = HEAD + "updated: '2026-12-01'\n---\n\n## Claim\n\nBody.\n"
+QUEUES = (
+    "---\ntitle: Queues\ntopics: [queue]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n"
+    "## Summary\n\nWhat it says.\n\n"
+    "## Basics\n\nQueues order work.\n\nSources: experience 2026-11-30\n\n"
+    f"## Cited\n\nCaches evict.[LRU]({LRU})\n\nSources: [LRU]({LRU})\n\n"
+    "## Last\n\nFinal words.\n\nSources: https://example.org/queues\n"
+)
+SHARDS = (
+    "---\ntitle: Shards\ntopics: [shard]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
+    "## Summary\n\nOnly the summary.\n"
+)
+STORE_FILES = {
+    "knowledge/cache/lru.md": NOTE,
+    "knowledge/cache/lfu.md": NOTE.replace("LRU", "LFU"),
+    "knowledge/queue/lru-queue.md": NOTE,
+    "literature/cache/paper.md": "---\nclaim: x\n---\n\nBody.\n",
+    "syntheses/queues.md": QUEUES,
+    "syntheses/shards.md": SHARDS,
+}
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    store = machine.store
+    store.mkdir(parents=True)
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8", newline="\n")
+    for rel, text in STORE_FILES.items():
+        (store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (store / rel).write_text(text, encoding="utf-8", newline="\n")
+    return machine
+
+
+LOG_STAMP = re.compile(rb'"t": "[0-9T:Z-]+"')
+
+
+@pytest.fixture(autouse=True)
+def _mask_the_attach_log_stamp(monkeypatch):
+    """`_attach` stamps its log line with the real clock (`edit._log_note`), which `MEM_TEST_CLOCK` does not pin."""
+    content = world._content
+
+    def masked(path, relative):
+        data = content(path, relative)
+        if path.name == ".curation-log" and isinstance(data, bytes):
+            return LOG_STAMP.sub(b'"t": "MASKED"', data)
+        return data
+
+    monkeypatch.setattr(world, "_content", masked)
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("synthesis-attach-cli"))
+
+
+def store_of(work: Path) -> Path:
+    return work / "home" / "store"
+
+
+def stored(rel: str, text: str | bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = store_of(work) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+    return setup
+
+
+def attach(note: str = "lru", target: str = "s:queues#basics", *more: str) -> list[str]:
+    return ["synthesis", "attach", note, target, *more]
+
+
+def attached(rig, args, setup=None, **options):
+    lone, machine, tmp_path = rig
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+# --- what `attach` writes ------------------------------------------------------------------------------------------
+
+
+def test_a_note_is_attached_with_a_log_line_and_a_usage_line(lone, machine, tmp_path):
+    code, out, err = attached((lone, machine, tmp_path), attach())
+    assert (code, out, err) == (0, "lru\tpart of s:queues#basics\n", "")
+    work = tmp_path / "m"
+    text = (store_of(work) / "knowledge" / "cache" / "lru.md").read_text("utf-8")
+    assert text.startswith(HEAD + "updated: '2026-12-01'\npart_of: \"queues#basics\"\npart_of_hash: \"")
+    log = (store_of(work) / ".curation-log").read_text("utf-8")
+    assert '"action": "attach", "handle": "knowledge/cache/lru.md", "before": "---\\nclaim' in log
+    usage = (work / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert '"cmd": "synthesis", "action": "attach"' in usage
+
+
+@pytest.mark.parametrize(
+    ("note", "target"),
+    [
+        ("lru", "s:queues#basics"),
+        ("lru.md", "s:queues#last"),
+        ("knowledge/cache/lru.md", "s:queues#summary"),
+        ("knowledge/cache/lru", "s:shards#summary"),
+        ("lru-q", "queues#basics"),
+        ("lfu", "s:queues#cited"),
+        ("lru", "s:queues#cited"),
+    ],
+    ids=str,
+)
+def test_every_way_to_name_the_note_and_the_section_is_written_as_python_does(
+    note, target, lone, machine, tmp_path
+):
+    code, _, err = attached((lone, machine, tmp_path), attach(note, target))
+    assert code == 0, err
+
+
+def test_the_stamp_of_a_cited_note_is_a_note_stamp(lone, machine, tmp_path):
+    attached((lone, machine, tmp_path), attach("lru", "s:queues#cited"))
+    text = (store_of(tmp_path / "m") / "knowledge" / "cache" / "lru.md").read_text("utf-8")
+    assert 'part_of_hash: "u:' in text
+
+
+def test_the_call_by_an_absolute_path_is_written_as_python_does(lone, machine, tmp_path):
+    note = str(store_of(tmp_path / "m") / "knowledge" / "cache" / "lru.md")
+    code, _, err = attached((lone, machine, tmp_path), attach(note))
+    assert code == 0, err
+
+
+STORED = {
+    "already-attached": HEAD + "updated: '2026-12-01'\npart_of: shards#summary\npart_of_hash: abc\n---\n\nB\n",
+    "link-in-the-middle": HEAD + "part_of: shards#summary\nupdated: '2026-12-01'\n---\n\nB\n",
+    "hash-only": HEAD + "updated: '2026-12-01'\npart_of_hash: u:0123456789\n---\n\nB\n",
+    "multi-line-link": HEAD + "updated: '2026-12-01'\npart_of:\n  - x\n---\n\nB\n",
+    "comment-and-blank": HEAD + "# a comment\n\nupdated: '2026-12-01'\n---\n\nB\n",
+    "empty-body": HEAD + "updated: '2026-12-01'\n---\n",
+    "no-final-newline": HEAD + "updated: '2026-12-01'\n---\n\nB",
+    "accents": HEAD.replace("oldest", "más viejo") + "updated: '2026-12-01'\n---\n\nÁrbol\n",
+    "no-origin": "---\nclaim: x\n---\n\nB\n",
+}
+
+
+@pytest.mark.parametrize("case", list(STORED))
+def test_the_note_is_changed_as_it_was_stored(case, lone, machine, tmp_path):
+    code, _, err = attached(
+        (lone, machine, tmp_path), attach(), stored("knowledge/cache/lru.md", STORED[case])
+    )
+    assert code == 0, err
+
+
+def test_the_log_gets_a_line_after_the_earlier_ones(lone, machine, tmp_path):
+    old = '{"t": "2026-01-01T00:00:00Z", "action": "x", "handle": "h", "before": "b"}\n'
+    code, _, err = attached((lone, machine, tmp_path), attach(), stored(".curation-log", old))
+    assert code == 0, err
+    log = (store_of(tmp_path / "m") / ".curation-log").read_text("utf-8")
+    assert log.startswith(old) and log.count("\n") == 2
+
+
+def test_two_calls_in_a_row_attach_two_notes(lone, machine, tmp_path):
+    calls = [Call(attach("lru")), Call(attach("lfu", "s:queues#last"))]
+    results = compare(lone, machine, tmp_path, calls)
+    assert [code for code, _, _ in results] == [0, 0]
+
+
+def test_a_usage_log_that_is_turned_off_stays_empty(lone, machine, tmp_path):
+    attached((lone, machine, tmp_path), attach(), env={"MEM_USAGE_LOG": "0"})
+    assert not (tmp_path / "m" / "home" / "data" / "usage").exists()
+
+
+def test_the_call_from_another_folder_marks_the_usage_line_outside(lone, machine, tmp_path):
+    attached((lone, machine, tmp_path), attach(), where="elsewhere")
+    usage = (tmp_path / "m" / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
+    assert '"outside": true' in usage
+
+
+# --- what `attach` refuses in Python's words -----------------------------------------------------------------------
+
+REFUSED = {
+    "no-note": (attach("nothing"), 2, "mem: no note nothing\n"),
+    "ambiguous": (attach("l"), 2, "ambiguous: l matches 4 notes:\n"),
+    "literature-note": (attach("paper"), 2, "is not a knowledge note"),
+    "a-synthesis-as-the-note": (attach("queues"), 2, "mem: no note queues\n"),
+    "no-section": (attach("lru", "s:queues"), 2, "must name an existing synthesis section"),
+    "empty-section": (attach("lru", "s:queues#"), 2, "must name an existing synthesis section"),
+    "no-synthesis": (attach("lru", "s:nowhere#a"), 2, "must name an existing synthesis section"),
+    "bad-handle": (attach("lru", "s:Bad Handle#a"), 2, "must name an existing synthesis section"),
+    "unknown-section": (attach("lru", "s:queues#nowhere"), 2, "mem: no section nowhere in s:queues\n"),
+    "empty-name": (attach("lru", "#"), 2, "must name an existing synthesis section"),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, machine, tmp_path):
+    args, want, text = REFUSED[case]
+    code, out, err = attached((lone, machine, tmp_path), args)
+    assert (code, out) == (want, "") and text in err
+    assert not (store_of(tmp_path / "m") / ".curation-log").exists()
+
+
+def test_a_refusal_leaves_the_usage_log_alone(lone, machine, tmp_path):
+    attached((lone, machine, tmp_path), attach("nothing"))
+    assert not (tmp_path / "m" / "home" / "data" / "usage" / "log.jsonl").exists()
+
+
+# --- what Python answers -------------------------------------------------------------------------------------------
+
+
+def defers(rig, args, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = options.pop("setup", None)
+    oracle = options.pop("oracle", True)
+    calls = [Call(args, **options)]
+    if oracle:
+        compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
+
+
+def log_is_a_folder(work: Path) -> None:
+    (store_of(work) / ".curation-log").mkdir()
+
+
+def log_is_a_link(work: Path) -> None:
+    if os.name == "nt":
+        pytest.skip("a symlink needs privileges on Windows")
+    (store_of(work) / "elsewhere.log").write_text("", encoding="utf-8")
+    (store_of(work) / ".curation-log").symlink_to(store_of(work) / "elsewhere.log")
+
+
+def synthesis_is(text: str | bytes) -> Callable[[Path], None]:
+    return stored("syntheses/queues.md", text)
+
+
+DEFERRED = {
+    "owner-approved": (attach("lru", "s:queues#basics", "--owner-approved"), {}),
+    "help": (["synthesis", "attach", "--help"], {}),
+    "no-words": (["synthesis", "attach"], {}),
+    "one-word": (["synthesis", "attach", "lru"], {}),
+    "three-words": (attach("lru", "s:queues#basics", "extra"), {}),
+    "dash-note": (attach("-lru"), {}),
+    "empty-note": (attach(""), {}),
+    "sandbox": (attach(), {"env": {"MEM_SANDBOX": "1"}}),
+    "protocol": (attach(), {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
+    "bad-clock-pin": (attach(), {"env": {"MEM_TODAY": "not-a-day"}}),
+    "no-frontmatter": (attach(), {"setup": stored("knowledge/cache/lru.md", "Body only.\n")}),
+    "open-frontmatter": (
+        attach(),
+        {"setup": stored("knowledge/cache/lru.md", "---\nclaim: x\n\nBody\n")},
+    ),
+    "carriage-returns": (
+        attach(),
+        {"setup": stored("knowledge/cache/lru.md", NOTE.replace("\n", "\r\n").encode())},
+    ),
+    "byte-order-mark": (
+        attach(),
+        {"setup": stored("knowledge/cache/lru.md", b"\xef\xbb\xbf" + NOTE.encode())},
+    ),
+    "broken-synthesis": (attach(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
+    "synthesis-without-summary": (
+        attach(),
+        {"setup": synthesis_is(QUEUES.replace("## Summary", "## Intro"))},
+    ),
+    "accent-in-the-synthesis": (
+        attach(),
+        {"setup": synthesis_is(QUEUES + "\n## Résumé\n\ntext\n")},
+    ),
+    "carriage-returns-in-the-synthesis": (
+        attach(),
+        {"setup": synthesis_is(QUEUES.replace("\n", "\r\n").encode())},
+    ),
+    "accent-in-the-section": (
+        attach("lru", "s:queues#ruta"),
+        {"setup": synthesis_is(QUEUES + "\n## Ruta crítica\n\ntext\n\nSources: experience 2026-12-01\n")},
+    ),
+    "log-is-a-folder": (attach(), {"setup": log_is_a_folder, "oracle": False}),
+    "log-is-a-link": (attach(), {"setup": log_is_a_link}),
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_in_attach_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, options = DEFERRED[case]
+    defers((lone, beside, machine, tmp_path), args, **options)
+

@@ -1,8 +1,9 @@
-//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add` and `append`).
+//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add`, `append` and `attach`).
 //!
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
-//! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]` and
-//! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, native with each option given once,
+//! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]`,
+//! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]` and `mem synthesis attach NOTE
+//! s:HANDLE#SECTION` (two words, no option; `mem_core::notes::attach_note`), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
@@ -12,7 +13,9 @@
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::memories::Outcome;
-use mem_core::notes::{NewSynthesisRequest, PartRequest, Verb, new_synthesis, write_part};
+use mem_core::notes::{
+    AttachRequest, NewSynthesisRequest, PartRequest, Verb, attach_note, new_synthesis, write_part,
+};
 use std::ffi::OsString;
 
 const NEW_OPTIONS: [&str; 4] = ["title", "topics", "slug", "summary-file"];
@@ -21,6 +24,8 @@ const NEW_OPTIONS: [&str; 4] = ["title", "topics", "slug", "summary-file"];
 enum Call<'a> {
     New(NewWords<'a>),
     Part(PartWords<'a>),
+    /// `attach NOTE s:HANDLE#SECTION`: the two words.
+    Attach(&'a str, &'a str),
 }
 
 /// The options of `new` by name and whether the owner approved.
@@ -108,6 +113,14 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             &Options::read(options, &["section", "body-file"])?,
         ),
         "append" => part(Verb::Append, &Options::read(options, &["body-file"])?),
+        "attach" => {
+            let words: Vec<&str> = options.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
+            let &[note, target] = words.as_slice() else {
+                return None;
+            };
+            let plain = |w: &str| !w.is_empty() && !w.starts_with('-');
+            (plain(note) && plain(target)).then_some(Call::Attach(note, target))
+        }
         _ => None,
     }
 }
@@ -151,6 +164,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             stdin: &|| stdin::python_text(stdin::read_all()?, &env),
             approved: words.approved,
             today: &today,
+        }),
+        Call::Attach(note, target) => attach_note(&AttachRequest {
+            env: &env,
+            store: root.as_deref(),
+            cwd: cwd.as_deref(),
+            note,
+            target,
         }),
         Call::Part(words) => write_part(&PartRequest {
             env: &env,
@@ -262,6 +282,23 @@ mod tests {
         assert_eq!((parsed.body_file, parsed.target), ("-", "s:a"));
         let append = words(&["append", "s:a#h", "--body-file", "-"]);
         assert!(matches!(parse(&append), Some(Call::Part(w)) if w.body_file == "-"));
+    }
+
+    #[test]
+    fn an_attach_is_native_with_its_two_words_and_no_option() {
+        let call = words(&["attach", "lru", "s:a#h"]);
+        assert!(matches!(parse(&call), Some(Call::Attach("lru", "s:a#h"))));
+        for other in [
+            words(&["attach"]),
+            words(&["attach", "lru"]),
+            words(&["attach", "lru", "s:a#h", "x"]),
+            words(&["attach", "lru", "--owner-approved", "s:a#h"]),
+            words(&["attach", "-lru", "s:a#h"]),
+            words(&["attach", "lru", "--help"]),
+            words(&["attach", "", "s:a#h"]),
+        ] {
+            assert!(parse(&other).is_none(), "{other:?}");
+        }
     }
 
     #[test]

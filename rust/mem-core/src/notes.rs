@@ -37,8 +37,8 @@ pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Answer, Flags, Mode, note_block, synthesis_block};
 pub use split::{candidate as split_candidate, status as split_status};
 pub use synthesis::{
-    Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb, new_synthesis,
-    write_part,
+    AttachRequest, Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb,
+    attach_note, new_synthesis, write_part,
 };
 pub use topics::{Topics, TopicsError, unknown_topic_message};
 
