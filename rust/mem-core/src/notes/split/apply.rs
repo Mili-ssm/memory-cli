@@ -307,3 +307,135 @@ pub fn apply(req: &Request) -> Outcome {
         Step::Written => done(format!("{group}\n"), String::new(), 0),
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{Change, FileJournal, SPLIT_VERSION, Step, is_member, put, receipt_json, write};
+    use crate::notes::split::prepare::Change as Planned;
+    use std::cell::Cell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn setup() -> (tempfile::TempDir, FileJournal, Vec<Change>) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = std::fs::canonicalize(dir.path()).expect("a real path");
+        std::fs::write(root.join("a.md"), "a-old").expect("written");
+        std::fs::write(root.join("b.md"), "b-old").expect("written");
+        let journal = FileJournal::new(&root, ".split-recovery", SPLIT_VERSION).expect("journal");
+        let change = |name: &str, old: Option<&str>, new: &str| Change {
+            path: root.join(name),
+            original: old.map(|o| o.as_bytes().to_vec()),
+            after: Some(new.as_bytes().to_vec()),
+        };
+        let all = vec![
+            change("a.md", Some("a-old"), "a-new"),
+            change("b.md", Some("b-old"), "b-new"),
+            change(".split-history/g.json", None, "receipt"),
+        ];
+        (dir, journal, all)
+    }
+
+    #[test]
+    fn the_files_and_the_receipt_are_written_and_the_journal_cleared() {
+        let (dir, journal, all) = setup();
+        let root = std::fs::canonicalize(dir.path()).expect("a real path");
+        let step = journal
+            .locked(|| write(&root, &journal, &all, &|path, data| put(&root, path, data)))
+            .expect("the lock");
+        assert!(matches!(step, Step::Written));
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).expect("read");
+        assert_eq!(
+            (read("a.md"), read("b.md")),
+            ("a-new".into(), "b-new".into())
+        );
+        assert_eq!(read(".split-history/g.json"), "receipt");
+        let mode = |name: &str| {
+            std::fs::metadata(root.join(name))
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(
+            (mode(".split-history"), mode(".split-history/g.json")),
+            (0o700, 0o600)
+        );
+        assert!(!journal.pending().expect("chain"));
+    }
+
+    #[test]
+    fn a_failed_replace_puts_every_file_back_and_clears_the_journal() {
+        let (dir, journal, all) = setup();
+        let root = std::fs::canonicalize(dir.path()).expect("a real path");
+        let calls = Cell::new(0);
+        let failing = |path: &Path, data: &[u8]| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 3 {
+                return Err(std::io::Error::other("disk full"));
+            }
+            put(&root, path, data)
+        };
+        let step = journal
+            .locked(|| write(&root, &journal, &all, &failing))
+            .expect("the lock");
+        let Step::Stop(stderr) = step else {
+            panic!("the write should stop");
+        };
+        assert!(stderr.starts_with("mem: "), "{stderr}");
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).expect("read");
+        assert_eq!(
+            (read("a.md"), read("b.md")),
+            ("a-old".into(), "b-old".into())
+        );
+        assert!(!root.join(".split-history/g.json").exists());
+        assert!(!journal.pending().expect("chain"));
+    }
+
+    #[test]
+    fn the_receipt_holds_each_file_before_and_after_as_python_writes_it() {
+        let changes = [
+            Planned {
+                rel: "syntheses/x.md".into(),
+                old: None,
+                new: b"new".to_vec(),
+            },
+            Planned {
+                rel: "knowledge/t/n.md".into(),
+                old: Some(b"old".to_vec()),
+                new: b"newer".to_vec(),
+            },
+        ];
+        let text = receipt_json(&"a".repeat(32), &changes);
+        let data: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(data["version"], 1);
+        assert_eq!(data["state"], "applied");
+        assert_eq!(data["entries"][0]["original"], serde_json::Value::Null);
+        assert_eq!(data["entries"][0]["after"], "bmV3");
+        assert_eq!(data["entries"][1]["original"], "b2xk");
+        let digest = super::sha256_hex(b"newer");
+        assert_eq!(data["entries"][1]["digest"], digest.as_str());
+        assert!(text.starts_with("{\"version\": 1, \"group\": \"aaaa"));
+    }
+
+    #[test]
+    fn only_synthesis_and_knowledge_notes_are_members() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path();
+        for ok in ["syntheses/a.md", "knowledge/t/a-b_1.md"] {
+            assert!(is_member(root, ok), "{ok}");
+        }
+        for bad in [
+            "syntheses/.md",
+            "syntheses/a.txt",
+            "syntheses/sub/a.md",
+            "knowledge/a.md",
+            "knowledge/t/README.md",
+            "knowledge/.t/a.md",
+            "literature/t/a.md",
+            "syntheses/a b.md",
+            "topics.yaml",
+        ] {
+            assert!(!is_member(root, bad), "{bad}");
+        }
+    }
+}

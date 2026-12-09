@@ -111,7 +111,10 @@ def together(*setups: Callable[[Path], None] | None) -> Callable[[Path], None]:
 
 
 def proposal_file(
-    machine: Machine, *, after: Callable[[Path], None] | None = None, **fields: Any
+    machine: Machine,
+    fields: dict[str, str] | None = None,
+    *,
+    after: Callable[[Path], None] | None = None,
 ) -> Callable[[Path], None]:
     """Writes `p.json` from what Python's `--candidate` says about the store as it is, with the given fields."""
 
@@ -125,7 +128,7 @@ def proposal_file(
         assert code == 0, err
         data = json.loads(out)["proposal"]
         data |= {"parent_text": PARENT, "child_heading": "Queue internals", "child_text": CHILD}
-        data |= fields
+        data |= fields or {}
         (work / "home" / "proj" / PROPOSAL).write_text(
             json.dumps(data), encoding="utf-8", newline="\n"
         )
@@ -154,12 +157,16 @@ def masked(snap: dict[str, Any], group: str | None) -> dict[str, Any]:
     if group is None:
         return snap
     return {
-        name.replace(group, "G"): data.replace(group.encode(), b"G") if isinstance(data, bytes) else data
+        name.replace(group, "G"): data.replace(group.encode(), b"G")
+        if isinstance(data, bytes)
+        else data
         for name, data in snap.items()
     }
 
 
-def run_both(lone, machine, tmp_path, args, setup, *, random_group=False, journal_left=False):
+def run_both(  # ruff: ignore[too-many-arguments]
+    lone, machine, tmp_path, args, setup, *, random_group=False, journal_left=False
+):
     """Python, then the lone binary, on fresh copies; the two must leave the same machine and say the same."""
     outcomes = []
     for command in ([str(LAUNCHER)], lone):
@@ -182,9 +189,7 @@ def run_both(lone, machine, tmp_path, args, setup, *, random_group=False, journa
 
 
 def test_a_preview_shows_the_two_parts_the_destination_and_the_moved_notes(lone, machine, tmp_path):
-    (code, out, err), _ = run_both(
-        lone, machine, tmp_path, preview(), proposal_file(machine)
-    )
+    (code, out, err), _ = run_both(lone, machine, tmp_path, preview(), proposal_file(machine))
     assert (code, err) == (0, "")
     data = json.loads(out)
     assert data["destination"] == "queue#queue-internals"
@@ -207,7 +212,9 @@ def test_an_apply_writes_the_files_and_a_receipt_under_a_random_group(lone, mach
     assert (code, out, err) == (0, "G\n", "")
     store = store_of(work)
     assert (store / "syntheses" / "queue.md").is_file()
-    assert 'part_of: "queue#queue-internals"' in (store / "knowledge/queue/n0.md").read_text("utf-8")
+    assert 'part_of: "queue#queue-internals"' in (store / "knowledge/queue/n0.md").read_text(
+        "utf-8"
+    )
     [receipt] = (store / ".split-history").glob("*.json")
     assert json.loads(receipt.read_text("utf-8"))["state"] == "applied"
 
@@ -228,9 +235,7 @@ def test_the_group_may_come_before_the_file(lone, machine, tmp_path):
 
 def test_a_destination_that_exists_receives_the_section(lone, machine, tmp_path):
     setup = together(store_file("syntheses/shards.md", SHARDS), proposal_file(machine))
-    (code, out, err), work = run_both(
-        lone, machine, tmp_path, apply("--group", GROUP), setup
-    )
+    (code, out, err), work = run_both(lone, machine, tmp_path, apply("--group", GROUP), setup)
     assert (code, out, err) == (0, GROUP + "\n", "")
     text = (store_of(work) / "syntheses" / "shards.md").read_text("utf-8")
     assert "## Queue internals" in text
@@ -297,7 +302,7 @@ SHAPES = {
 @pytest.mark.parametrize("which", [apply, preview])
 def test_a_child_section_that_cannot_exist_is_refused(case, which, lone, machine, tmp_path):
     _, fields, why = REFUSALS[case]
-    (code, out, err), _ = run_both(lone, machine, tmp_path, which(), proposal_file(machine, **fields))
+    (code, out, err), _ = run_both(lone, machine, tmp_path, which(), proposal_file(machine, fields))
     assert (code, out) == (2, "")
     assert why in err
 
@@ -305,13 +310,15 @@ def test_a_child_section_that_cannot_exist_is_refused(case, which, lone, machine
 @pytest.mark.parametrize("case", ["child-text-blank", "parent-text-blank"])
 def test_a_part_without_text_is_refused(case, lone, machine, tmp_path):
     args, fields, why = REFUSALS[case]
-    (code, out, err), _ = run_both(lone, machine, tmp_path, args, proposal_file(machine, **fields))
+    (code, out, err), _ = run_both(lone, machine, tmp_path, args, proposal_file(machine, fields))
     assert (code, out) == (2, "")
     assert why in err
 
 
 @pytest.mark.parametrize("which", [apply, preview])
-def test_a_proposal_whose_files_changed_since_it_was_made_is_refused(which, lone, machine, tmp_path):
+def test_a_proposal_whose_files_changed_since_it_was_made_is_refused(
+    which, lone, machine, tmp_path
+):
     (code, _, err), work = run_both(
         lone, machine, tmp_path, which(), proposal_file(machine, after=stale)
     )
@@ -351,7 +358,9 @@ def test_an_invalid_group_is_refused_before_the_lock(lone, machine, tmp_path):
 
 
 def test_an_empty_group_is_an_invalid_one(lone, machine, tmp_path):
-    (code, _, err), _ = run_both(lone, machine, tmp_path, apply("--group", ""), proposal_file(machine))
+    (code, _, err), _ = run_both(
+        lone, machine, tmp_path, apply("--group", ""), proposal_file(machine)
+    )
     assert (code, err) == (2, "mem: invalid split group\n")
 
 
@@ -391,7 +400,9 @@ def a_note_with_a_byte_order_mark(work: Path) -> None:
 
 
 def an_accent(work: Path) -> None:
-    store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("A claim", "Ñandú"))(work)
+    store_file(
+        "knowledge/cache/other.md", note("queues#last", "queue").replace("A claim", "Ñandú")
+    )(work)
 
 
 def a_symlinked_history(work: Path) -> None:
@@ -416,7 +427,10 @@ DEFERRED = {
     "no-such-candidate": (preview(), "no-candidate"),
     "an-occupied-destination": (preview(), "occupied"),
     "a-group-with-a-dash": (apply("--group", "-x"), together()),
-    "a-group-without-apply": (["synthesis", "split", "--preview", PROPOSAL, "--group", GROUP], together()),
+    "a-group-without-apply": (
+        ["synthesis", "split", "--preview", PROPOSAL, "--group", GROUP],
+        together(),
+    ),
     "a-joined-value": (["synthesis", "split", f"--apply={PROPOSAL}"], together()),
     "an-abbreviation": (["synthesis", "split", "--prev", PROPOSAL], together()),
 }
@@ -434,9 +448,9 @@ def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
         "accent-in-parent": parent,
     }
     if case in fields:
-        return proposal_file(machine, **fields[case])
+        return proposal_file(machine, fields[case])
     if case == "no-candidate":
-        return proposal_file(machine, topic="vault")
+        return proposal_file(machine, {"topic": "vault"})
     extra = {
         "crlf-synthesis": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n")),
         "bom-note": a_note_with_a_byte_order_mark,
@@ -459,3 +473,75 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, m
 @pytest.mark.parametrize("variable", ["MEM_SANDBOX", "MEM_REQUIRE_PROTOCOL"])
 def test_a_sandboxed_or_protocol_pinned_session_goes_to_python(variable, lone, machine, tmp_path):
     defers((lone, machine, tmp_path), apply(), proposal_file(machine), env={variable: "1"})
+
+
+# --- the checks that decide between the two answers -------------------------------------------------------------
+
+
+def either(lone, machine, tmp_path, args, setup) -> str:
+    """Python's answer, then the binary's: equal when the binary answers, untouched machine when it defers."""
+    work = reset(machine, tmp_path / "py")
+    setup(work)
+    [py_run] = execute([str(LAUNCHER)], machine, work, [Call(args)])
+    py_files = snapshot(work)
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, out, err)] = execute(lone, machine, work, [Call(args)])
+    if "mem-py" in err:
+        assert snapshot(work) == before, "the binary wrote before it deferred"
+        return "deferred"
+    assert (code, out, err) == py_run
+    assert snapshot(work) == py_files
+    return "answered"
+
+
+def child_with(old: str, new: str) -> dict[str, str]:
+    return {"child_text": CHILD.replace(old, new)}
+
+
+def parent_with(parent: str, child: str) -> dict[str, str]:
+    return {"parent_text": parent, "child_text": child}
+
+
+FIGURES = {
+    "kept": ({}, "answered"),
+    "a-figure-twice": (child_with("in turn", "in turn 3"), "answered"),
+    "a-figure-lost": (child_with("across 4 nodes", "across all nodes"), "deferred"),
+    "a-figure-turned-into-a-percentage": (
+        child_with("across 4 nodes", "across 4% nodes"),
+        "deferred",
+    ),
+    "a-figure-moved-to-a-url": (
+        child_with("across 4 nodes", "across https://example.org/4 nodes"),
+        "deferred",
+    ),
+    "a-figure-in-a-label": (
+        child_with(f"nodes {LINKS[2]}", f"nodes [4]({LINKS[2].split('(')[1]}"),
+        "answered",
+    ),
+    "a-figure-moved-to-the-parent": (
+        parent_with(
+            f"Queues order work. Retries use 3 attempts {LINKS[1]}.\n\nSources: {LINKS[1]}",
+            CHILD.replace(f"Retries use 3 attempts {LINKS[1]}. ", ""),
+        ),
+        "answered",
+    ),
+    "a-figure-split-across-the-parts": (
+        parent_with(
+            f"Queues order work. Retries use 3 attempts {LINKS[1]}.\n\nSources: {', '.join(LINKS)}",
+            CHILD,
+        ),
+        "answered",
+    ),
+    "a-reference-lost": (child_with(f" {LINKS[1]}", ""), "deferred"),
+    "a-source-lost": (child_with(f", {LINKS[3]}", ""), "deferred"),
+    "a-signed-figure": (child_with("3 attempts", "3 attempts and -2 errors"), "answered"),
+}
+
+
+@pytest.mark.parametrize("case", FIGURES, ids=str)
+def test_the_conservation_check_agrees_with_python(case, lone, machine, tmp_path):
+    fields, expected = FIGURES[case]
+    answer = either(lone, machine, tmp_path, preview(), proposal_file(machine, fields))
+    assert answer == expected
