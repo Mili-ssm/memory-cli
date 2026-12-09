@@ -71,6 +71,28 @@ pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
     PyError::new(name, message)
 }
 
+/// Python's text of the `OSError` a failed replace raises (`[Errno 36] File name too long: '<temporary file>'`),
+/// rebuilt from the error `tempfile` wraps (`<strerror> (os error N) at path "<temporary file>"`); the text as it
+/// is when it has no such shape.
+pub(crate) fn oserror_text(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    let errno = text
+        .split_once("(os error ")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(number, _)| number.parse::<i32>().ok());
+    let path = text
+        .split_once(" at path \"")
+        .and_then(|(_, rest)| rest.strip_suffix('"'));
+    match (errno, path) {
+        // `tempfile` prints the path with `{:?}`, which escapes `\` and `"` (every `\` of a Windows path).
+        (Some(errno), Some(path)) => {
+            let path = path.replace("\\\\", "\\").replace("\\\"", "\"");
+            io_error(Path::new(&path), &std::io::Error::from_raw_os_error(errno)).message
+        }
+        _ => text,
+    }
+}
+
 /// On Windows, the `errno` and C text of a Win32 code as the C runtime reports it (`_dosmaperr`): Python's `open`
 /// goes through the C runtime, so it prints `[Errno 13] Permission denied`, not the Win32 code and message `std`
 /// gives. `None` elsewhere, and for a code this port has not met.

@@ -1,10 +1,9 @@
 //! How a pair action of `settle apply` fails: the text Python prints for the exception and whether Python would
 //! stop the command instead of turning it into a `failed` row (`verdicts._is_fatal`).
 
-use crate::files::io_error;
+use crate::files::oserror_text;
 use crate::memories::UpdateError;
 use crate::py::PyError;
-use std::path::Path;
 
 /// Why a pair action (`merge_pair`, `supersede_pair`, `distinct_pair`) stopped after the writes that came before it.
 pub struct PairFailure {
@@ -29,28 +28,6 @@ pub(super) fn of_py(error: &PyError) -> PairFailure {
     PairFailure {
         message: error.message.clone(),
         raised: !is_row_failure(error.name),
-    }
-}
-
-/// Python's text of the `OSError` a failed replace raises (`[Errno 36] File name too long: '<temporary file>'`),
-/// rebuilt from the error `tempfile` wraps (`<strerror> (os error N) at path "<temporary file>"`); the text as it
-/// is when it has no such shape.
-fn oserror_text(error: &std::io::Error) -> String {
-    let text = error.to_string();
-    let errno = text
-        .split_once("(os error ")
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .and_then(|(number, _)| number.parse::<i32>().ok());
-    let path = text
-        .split_once(" at path \"")
-        .and_then(|(_, rest)| rest.strip_suffix('"'));
-    match (errno, path) {
-        // `tempfile` prints the path with `{:?}`, which escapes `\` and `"` (every `\` of a Windows path).
-        (Some(errno), Some(path)) => {
-            let path = path.replace("\\\\", "\\").replace("\\\"", "\"");
-            io_error(Path::new(&path), &std::io::Error::from_raw_os_error(errno)).message
-        }
-        _ => text,
     }
 }
 
@@ -79,7 +56,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_tempfile_error_reads_as_python_words_it() {
-        use super::oserror_text;
+        use crate::files::oserror_text;
         let error = std::io::Error::other(r#"File name too long (os error 36) at path "a\\b\"c""#);
         assert_eq!(
             oserror_text(&error),

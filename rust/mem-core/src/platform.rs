@@ -6,6 +6,7 @@
 //!
 //! - `files`: no-follow opens, link checks, `replace` with Windows retries (`platform/files.py`).
 //! - `modes`: umask, mode bits, owner checks (`platform/modes.py`).
+//! - `file_journal`: the private rollback journal of an interrupted file operation (`core/file_journal.py`).
 //! - `locks`: `flock` / `LockFileEx` through `std::fs::File` locks (`platform/locks.py`).
 //! - `safe_io`: bounded reads, atomic replace, appends (`core/safe_io.py`, without the sandbox part).
 //! - `write_lock`: the memory write lock and `run_retrying` (`core/write_lock.py`).
@@ -18,6 +19,7 @@
 //! Not ported: `catchable_signals` (signal handling is chosen with the first command that needs it).
 
 pub mod executables;
+pub mod file_journal;
 pub mod files;
 pub mod locks;
 pub mod modes;
