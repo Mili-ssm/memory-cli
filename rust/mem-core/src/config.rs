@@ -333,6 +333,22 @@ fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, Unsupporte
     })
 }
 
+/// `time.strftime(format, time.localtime(seconds))`; `None` where Python raises or where the year is beyond what
+/// this port formats (a time that is not finite or out of range).
+#[must_use]
+pub fn local_time(seconds: f64, format: &str) -> Option<String> {
+    if !seconds.is_finite() {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a second count; jiff refuses what is out of its range"
+    )]
+    let stamp = jiff::Timestamp::from_second(seconds.floor() as i64).ok()?;
+    let zoned = stamp.to_zoned(jiff::tz::TimeZone::system());
+    Some(zoned.strftime(format).to_string())
+}
+
 /// `datetime.date.today()` as `YYYY-MM-DD`: the local day, or `MEM_TODAY` when `MEM_TEST_CLOCK=1` pins it (the
 /// caller has already sent a pin that is not a day to Python).
 #[must_use]

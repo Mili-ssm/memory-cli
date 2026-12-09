@@ -1,4 +1,4 @@
-"""The modules `rust/mem/src/lib.rs` declares (`driver`, `fallback`, `installation`) are shared by `main.rs` and the
+"""The modules `rust/mem/src/lib.rs` declares (`driver`, `fallback`, `installation`, `protocol`) are shared by `main.rs` and the
 driver binaries in `src/bin/`; they sit below the commands: a lib module names only `mem_core` and other lib modules
 (`crate::fallback`), and a binary in `src/bin/` reaches only lib modules (`mem::driver`). `mem-core`'s own ranks are
 checked by `rust/mem-core/tests/layout.rs`."""
@@ -31,7 +31,7 @@ def _names_after_crate(text):
 
 
 def test_the_lib_modules_are_the_ones_this_guard_knows():
-    assert {"driver", "fallback", "installation"} == LIB_MODULES, (
+    assert {"driver", "fallback", "installation", "protocol"} == LIB_MODULES, (
         "a lib module moved: update this guard"
     )
 

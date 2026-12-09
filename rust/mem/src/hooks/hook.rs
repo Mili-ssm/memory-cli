@@ -11,13 +11,13 @@
 
 mod input;
 mod offload_policy;
-mod protocol;
 mod session_env;
 mod session_index;
 mod status;
 mod subagent_start;
 
 use crate::cli;
+use mem::protocol;
 use mem_core::config::Env;
 use std::ffi::OsString;
 use std::io::Write;

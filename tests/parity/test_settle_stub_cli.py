@@ -50,21 +50,23 @@ SITES = {
         "import subprocess, sys\n"
         "from memory_cli.core import resources\n"
         "from memory_cli.settle import state\n"
-        "done = subprocess.run([*state.BIN, 'status'], env=resources.child_env(None),\n"
+        "done = subprocess.run([*state.BIN, 'status', '--store=nowhere'], env=resources.child_env(None),\n"
         "                      capture_output=True, text=True, check=False)\n"
         "sys.stdout.write(f'{done.returncode}|{done.stdout}|{done.stderr}')\n"
     ),
     "hooks.detached.spawn": (
         CAPTURE + "import os\n"
         "from memory_cli.hooks import detached\n"
-        "show(detached.spawn('mem-settle', ['status'], os.environ))\n"
+        "show(detached.spawn('mem-settle', ['status', '--store=nowhere'], os.environ))\n"
     ),
     "hooks.session_end._start": (
         CAPTURE + "from memory_cli.hooks import session_end\n"
-        "child = session_end._start('mem-settle', ['status'], '')\n"
+        "child = session_end._start('mem-settle', ['status', '--store=nowhere'], '')\n"
         "show(child) if child else sys.stdout.write('not started')\n"
     ),
 }
+# `status` and `ack` run natively (Task 14 R2); an `=` value is read by Python alone, so these argv still cross
+PROBE = ["status", "--store=nowhere"]
 ENTRY = [*driver_install.PREFIX, "--bin", "mem-settle"]
 
 
@@ -153,31 +155,31 @@ def test_a_start_site_reaches_the_binary_and_ends_as_python_alone(tmp_path, stub
     place_stub(install, stub)
     alone = run(install, [install.python, "-c", SITES[site]], MEM_IMPL="python")
     assert install.starts == [
-        ("python", [*ENTRY, "status"])
+        ("python", [*ENTRY, *PROBE])
     ]  # `MEM_IMPL=python`: no binary in the way
     forget(install)
     routed = run(install, [install.python, "-c", SITES[site]])
     assert routed == alone
     # the Python entry ran, not an error of the chain
     assert routed[1].startswith(f"{NO_STORE}|") and "mem-settle: no store" in routed[1], routed
-    assert install.starts == [("", [*ENTRY, "status"]), ("python", [*ENTRY, "status"])]
+    assert install.starts == [("", [*ENTRY, *PROBE]), ("python", [*ENTRY, *PROBE])]
 
 
 @pytest.mark.parametrize(
     ("args", "env"),
     [
-        (["status"], {}),
-        (["ack"], {}),
+        (PROBE, {}),
+        (["ack", "--store=nowhere"], {}),
         (
             ["run", "--minutes=0", "--store", "a b"],
             {},
         ),  # `=` value, a space: the argv crosses unchanged
         (["--self-check"], {}),
         (
-            ["status"],
+            PROBE,
             {"MEM_REQUIRE_PROTOCOL": "999"},
         ),  # Python refuses it: the binary does not decide
-        (["status"], {"MEM_REQUIRE_PROTOCOL": "2"}),
+        (PROBE, {"MEM_REQUIRE_PROTOCOL": "2"}),
     ],
 )
 def test_the_binary_ends_as_the_python_entry_for_any_argv(tmp_path, stub, args, env):
@@ -195,12 +197,12 @@ def test_the_binary_alone_defers_the_way_a_start_does(tmp_path, stub):
     """Started by name, as the plugin's launcher does: the binary finds the interpreter of its installation."""
     install = make_install(tmp_path / "install")
     place_stub(install, stub)
-    alone = run(install, entry(install, "status"), MEM_IMPL="python")
+    alone = run(install, entry(install, *PROBE), MEM_IMPL="python")
     forget(install)
-    started = run(install, [install.bin / stub.name, "status"])
+    started = run(install, [install.bin / stub.name, *PROBE])
     assert started == alone
     assert started[0] == NO_STORE
-    assert install.starts == [("python", [*ENTRY, "status"])]
+    assert install.starts == [("python", [*ENTRY, *PROBE])]
 
 
 def test_the_protocol_refusal_is_pythons(tmp_path, stub):
@@ -216,7 +218,7 @@ def test_the_binary_that_cannot_find_a_python_says_so_by_its_name(tmp_path, stub
     lone = tmp_path / "lone"
     lone.mkdir()
     shutil.copy2(stub, lone / stub.name)
-    code, out, err = run(make_install(tmp_path / "install"), [lone / stub.name, "status"])
+    code, out, err = run(make_install(tmp_path / "install"), [lone / stub.name, *PROBE])
     assert (code, out) == (1, "")
     assert err == "mem-settle: cannot find the Python of this installation\n"
 

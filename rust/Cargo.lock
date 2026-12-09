@@ -261,6 +261,7 @@ dependencies = [
  "clap",
  "getrandom",
  "mem-core",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys",

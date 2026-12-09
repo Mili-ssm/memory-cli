@@ -1,5 +1,5 @@
-//! `MEM_REQUIRE_PROTOCOL` as `core/protocol.py::require` judges it, for the one question the binary asks before it
-//! runs a hook: would Python accept the value? Python reads it with `int()` and serves the revisions in `SERVED`; for
+//! `MEM_REQUIRE_PROTOCOL` as `core/protocol.py::require` judges it, for the one question a binary asks before it
+//! runs a command: would Python accept the value? Python reads it with `int()` and serves the revisions in `SERVED`; for
 //! any other value it prints its refusal (exit 78), so the call goes to it unchanged.
 
 use mem_core::config::Env;
@@ -31,7 +31,8 @@ fn python_int(text: &str) -> Option<u32> {
 
 /// Whether the environment lets the binary run a hook: the variable is unset or empty (Python then checks nothing), or
 /// it names a revision Python serves.
-pub(crate) fn accepted(env: &Env) -> bool {
+#[must_use]
+pub fn accepted(env: &Env) -> bool {
     match env.get_exact(VARIABLE) {
         None | Some("") => true,
         Some(raw) => python_int(raw).is_some_and(|revision| SERVED.contains(&revision)),
