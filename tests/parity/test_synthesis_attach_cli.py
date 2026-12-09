@@ -127,7 +127,9 @@ def test_a_note_is_attached_with_a_log_line_and_a_usage_line(lone, machine, tmp_
     assert (code, out, err) == (0, "lru\tpart of s:queues#basics\n", "")
     work = tmp_path / "m"
     text = (store_of(work) / "knowledge" / "cache" / "lru.md").read_text("utf-8")
-    assert text.startswith(HEAD + "updated: '2026-12-01'\npart_of: \"queues#basics\"\npart_of_hash: \"")
+    assert text.startswith(
+        HEAD + 'updated: \'2026-12-01\'\npart_of: "queues#basics"\npart_of_hash: "'
+    )
     log = (store_of(work) / ".curation-log").read_text("utf-8")
     assert '"action": "attach", "handle": "knowledge/cache/lru.md", "before": "---\\nclaim' in log
     usage = (work / "home" / "data" / "usage" / "log.jsonl").read_text("utf-8")
@@ -167,7 +169,8 @@ def test_the_call_by_an_absolute_path_is_written_as_python_does(lone, machine, t
 
 
 STORED = {
-    "already-attached": HEAD + "updated: '2026-12-01'\npart_of: shards#summary\npart_of_hash: abc\n---\n\nB\n",
+    "already-attached": HEAD
+    + "updated: '2026-12-01'\npart_of: shards#summary\npart_of_hash: abc\n---\n\nB\n",
     "link-in-the-middle": HEAD + "part_of: shards#summary\nupdated: '2026-12-01'\n---\n\nB\n",
     "hash-only": HEAD + "updated: '2026-12-01'\npart_of_hash: u:0123456789\n---\n\nB\n",
     "multi-line-link": HEAD + "updated: '2026-12-01'\npart_of:\n  - x\n---\n\nB\n",
@@ -223,7 +226,11 @@ REFUSED = {
     "empty-section": (attach("lru", "s:queues#"), 2, "must name an existing synthesis section"),
     "no-synthesis": (attach("lru", "s:nowhere#a"), 2, "must name an existing synthesis section"),
     "bad-handle": (attach("lru", "s:Bad Handle#a"), 2, "must name an existing synthesis section"),
-    "unknown-section": (attach("lru", "s:queues#nowhere"), 2, "mem: no section nowhere in s:queues\n"),
+    "unknown-section": (
+        attach("lru", "s:queues#nowhere"),
+        2,
+        "mem: no section nowhere in s:queues\n",
+    ),
     "empty-name": (attach("lru", "#"), 2, "must name an existing synthesis section"),
 }
 
@@ -315,7 +322,11 @@ DEFERRED = {
     ),
     "accent-in-the-section": (
         attach("lru", "s:queues#ruta"),
-        {"setup": synthesis_is(QUEUES + "\n## Ruta crítica\n\ntext\n\nSources: experience 2026-12-01\n")},
+        {
+            "setup": synthesis_is(
+                QUEUES + "\n## Ruta crítica\n\ntext\n\nSources: experience 2026-12-01\n"
+            )
+        },
     ),
     "log-is-a-folder": (attach(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (attach(), {"setup": log_is_a_link}),
@@ -328,4 +339,3 @@ def test_what_the_binary_leaves_to_python_in_attach_is_left_before_any_write(
 ):
     args, options = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, **options)
-

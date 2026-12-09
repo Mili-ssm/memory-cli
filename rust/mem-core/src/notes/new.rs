@@ -3,11 +3,14 @@
 //! Native for the three types written by flags alone. The steps: the decisions (scans of the texts, the plan in
 //! `plan.rs`, the paths, the hints that need a read of the store) come first and any of them can hand the call to
 //! Python; the writes follow in Python's order (the forbidden-terms list when there was none, the folder, the note,
-//! the index blocks); the hints that depend on the written store come last. `--body-file`, `--part-of` and a
+//! the index blocks); the hints that depend on the written store come last. `--body-file` and a
 //! refusal of Python's go to Python. `--body-file` (a file or standard input, read as `synthesis add` reads its text)
 //! replaces the template body; the call then also lists the check problems of the new note, so the store must be one
 //! `check` judges as Python does before the write. A knowledge note in a store with syntheses names those that
-//! cover its topics. Python takes no write lock and logs no usage line for this command.
+//! cover its topics. `--part-of s:HANDLE#SECTION` (knowledge notes) writes the link and the stamp of the section,
+//! then restamps the note for the part's own references as Python does (a second write, after the index); every
+//! refusal of the section reference goes to Python. Python takes no write lock and logs no usage line for this
+//! command.
 
 mod plan;
 
@@ -17,13 +20,15 @@ use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
 use super::search::Corpus;
-use super::synthesis::{load, read_body};
+use super::synthesis::{fingerprint, load, note_fingerprint, read_body, section_ref};
 use super::topics::Topics;
 use super::{check_index, render_pending};
 use crate::config::Env;
 use crate::files;
+use crate::frontmatter::set_field;
 use crate::memories::{Outcome, defer, done, screen, tokenize};
 use crate::platform::safe_io;
+use crate::yaml::Value;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -54,6 +59,8 @@ pub struct Request<'a> {
     pub body_file: Option<&'a str>,
     /// Reads standard input as Python does, for a body file `-`; `None` when the caller cannot vouch for the text.
     pub stdin: &'a dyn Fn() -> Option<String>,
+    /// `--part-of`: the reference of the synthesis section the note summarizes.
+    pub part_of: Option<&'a str>,
     pub approved: bool,
     pub today: &'a str,
 }
@@ -142,10 +149,51 @@ fn research_hint(rel: &str) -> String {
     )
 }
 
-/// What the decisions give: the plan and the hint that names the syntheses covering the note's topics.
+/// What the decisions give: the plan, the hint that names the syntheses covering the note's topics and, for a note
+/// whose stamp the part's references change, its text once restamped.
 struct Decided {
     plan: plan::Plan,
     covering: String,
+    restamped: Option<String>,
+}
+
+/// `--part-of`: the section the note links to and the whole-part stamp `new_note` writes first.
+struct Link {
+    part_of: String,
+    stamp: String,
+    /// The text of the section, which the final stamp is computed from.
+    text: String,
+}
+
+/// The link of `--part-of`; `None` when the call gives none, `Err` when Python must answer.
+fn link_of(root: &Path, part_of: Option<&str>) -> Result<Option<Link>, Outcome> {
+    let Some(reference) = part_of else {
+        return Ok(None);
+    };
+    let linked = section_ref(root, reference)
+        .or_else(|_| defer("a section reference Python answers or this port does not judge"))?;
+    let stamp =
+        fingerprint(&linked.text).map_or_else(|| defer("a part this port does not judge"), Ok)?;
+    Ok(Some(Link {
+        part_of: linked.part_of,
+        stamp,
+        text: linked.text,
+    }))
+}
+
+/// The note once `new_note` has restamped it for the references of the part (`_new_write`): `None` when the stamp
+/// stands.
+fn restamped(link: &Link, planned: &plan::Plan) -> Result<Option<String>, Outcome> {
+    let target = format!("../{}", planned.rel);
+    let Some(stamp) = note_fingerprint(&link.text, &target) else {
+        return defer("a part this port does not judge");
+    };
+    if stamp == link.stamp {
+        return Ok(None);
+    }
+    set_field(&planned.text, "part_of_hash", Some(&Value::Str(stamp)))
+        .map(Some)
+        .or_else(|_| defer("a stamp Python writes in its own way"))
 }
 
 /// The decisions that need the store: the topics, the template, the paths, the index, the syntheses, the hint
@@ -154,7 +202,7 @@ fn decide(
     call: &Request,
     root: &Path,
     args: &Args,
-    body: Option<&str>,
+    (body, link): (Option<&str>, Option<&Link>),
 ) -> Result<Decided, Outcome> {
     let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
     let template = root.join("templates").join(format!("{}.md", call.kind));
@@ -178,8 +226,12 @@ fn decide(
     if !folder_ok || research_folder_taken || std::fs::symlink_metadata(&target).is_ok() {
         return defer("a path Python refuses or cannot make");
     }
+    let restamped = link
+        .map(|link| restamped(link, &planned))
+        .transpose()?
+        .flatten();
     let covering = match (call.kind, args.find("topics")) {
-        ("knowledge", Some(topics)) => covering_hint(root, &known, topics)
+        ("knowledge", Some(topics)) if link.is_none() => covering_hint(root, &known, topics)
             .map_or_else(|| defer("a synthesis Python reads differently"), Ok)?,
         _ => String::new(),
     };
@@ -197,6 +249,7 @@ fn decide(
     Ok(Decided {
         plan: planned,
         covering,
+        restamped,
     })
 }
 
@@ -209,7 +262,7 @@ pub fn new_note(call: &Request) -> Outcome {
     else {
         return Outcome::Defer("no writable store".to_owned());
     };
-    let args = Args(call.fields);
+    let given = Args(call.fields);
     let body = match call.body_file {
         None => None,
         Some(source) => match read_body(source, call.stdin) {
@@ -219,20 +272,32 @@ pub fn new_note(call: &Request) -> Outcome {
     };
     let secret: Vec<&str> = SECRET_FIELDS
         .iter()
-        .filter_map(|n| args.find(n))
+        .filter_map(|n| given.find(n))
         .chain([body.as_deref().unwrap_or("")])
         .collect();
     let terms: Vec<&str> = TERM_FIELDS
         .iter()
-        .filter_map(|n| args.find(n))
-        .chain(args.find("slug"))
+        .filter_map(|n| given.find(n))
+        .chain(given.find("slug"))
         .chain([body.as_deref().unwrap_or("")])
         .collect();
     let screened = match screen(call.env, (&secret, &terms), "note", true, call.approved) {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
-    let decided = match decide(call, root, &args, body.as_deref()) {
+    let link = match link_of(root, call.part_of) {
+        Ok(link) => link,
+        Err(outcome) => return outcome,
+    };
+    let mut fields = call.fields.to_vec();
+    if let Some(link) = &link {
+        fields.extend([
+            ("part_of", link.part_of.as_str()),
+            ("part_of_hash", link.stamp.as_str()),
+        ]);
+    }
+    let args = Args(&fields);
+    let decided = match decide(call, root, &args, (body.as_deref(), link.as_ref())) {
         Ok(decided) => decided,
         Err(outcome) => return outcome,
     };
@@ -280,6 +345,11 @@ fn write_and_report(
                 return failed(&message);
             }
         }
+    }
+    if let Some(text) = &decided.restamped
+        && let Err(error) = safe_io::replace_file(&target, text.as_bytes(), None)
+    {
+        return failed(&files::io_error(&target, &error).message);
     }
     let checked = if has_body {
         check_hint(root, &planned.rel)
