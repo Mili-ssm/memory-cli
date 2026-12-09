@@ -287,7 +287,10 @@ fn apply(job: &Job, out: &mut Outcome, verdicts_file: &Path) -> Step<()> {
 /// `work_steps`: pairs, the session, the apply.
 fn work_steps(job: &Job, out: &mut Outcome) -> Step<()> {
     let work = job.work();
-    #[cfg_attr(not(unix), allow(unused_mut))]
+    #[cfg_attr(
+        not(unix),
+        allow(unused_mut, reason = "only the Unix body sets the mode")
+    )]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, PRIVATE_MODE);
