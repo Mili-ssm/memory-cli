@@ -40,6 +40,7 @@ HOOK = (
 )
 TIMEOUT = 180
 STAMP = re.compile(r"\d{8}-\d{6}-\d+")
+TEMP = re.compile(r"\.[A-Za-z0-9_]{6,8}\.tmp")  # the random name of a temporary file
 CLOCK = re.compile(r"(?m)^\d\d:\d\d:\d\d ")
 TIMES = re.compile(r'"(started|finished|at|last_apply)": [0-9][0-9.e+-]*|"t": "[0-9TZ:-]+"')
 OLD = "Use the build cache for every release build."
@@ -232,7 +233,7 @@ def verdicts(decision: str = "supersede") -> dict:
 
 def norm(world: World, text: str) -> str:
     text = text.replace(str(world.state), "<STATE>").replace(str(world.root), "<ROOT>")
-    return CLOCK.sub("<T> ", STAMP.sub("<RUN>", text))
+    return TEMP.sub(".<rand>.tmp", CLOCK.sub("<T> ", STAMP.sub("<RUN>", text)))
 
 
 def masked(world: World, data: bytes) -> str:
@@ -250,7 +251,7 @@ def tree(world: World, folder: Path) -> dict[str, tuple[str, int | None, str | N
         mode = stat.S_IMODE(info.st_mode)
         name = STAMP.sub("<RUN>", path.relative_to(folder).as_posix())
         if path.is_symlink():
-            out[name] = ("link", None, os.readlink(path))
+            out[name] = ("link", None, norm(world, os.readlink(path)))
         elif path.is_dir():
             out[name] = ("dir", mode, None)
         else:
