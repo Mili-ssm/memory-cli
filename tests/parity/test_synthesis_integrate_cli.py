@@ -355,7 +355,11 @@ def test_a_unit_row_on_an_unlisted_source_lists_it_first(lone, machine, tmp_path
         lone, machine, tmp_path, write_rows(unit_row("n1", 1)), ["--group", GROUP]
     )
     assert (code, err) == (0, "")
-    assert out.splitlines()[0] == "applied\tn1\ts:queues#plain\tunit 1"
+    assert out.splitlines() == [
+        "applied\tn1\ts:queues#plain\tunit 1",
+        "s:queues: appended 0, referenced 1, refused 0",
+        f"group\t{GROUP}",
+    ]
     queues = files["home/store/syntheses/queues.md"]
     assert "Plain fact one. [n1](../knowledge/queue/n1.md)\\n" in repr(queues)
     assert "Sources: experience 2026-11-30, [n1](../knowledge/queue/n1.md)\\n" in repr(queues)
@@ -608,7 +612,7 @@ DEFERRED = {
             QUEUES.replace(PLAIN, "Caf\u00e9 fact.\n\nSources: experience 2026-11-30"),
         ),
     ),
-    "unit-row-on-a-part-validate-section-refuses": together(
+    "unit-row-on-a-part-validate-section-refuses-is-deferred": together(
         write_rows(unit_row("n1", 1, "plain", ORPHAN)),
         store_file("syntheses/queues.md", QUEUES.replace(PLAIN, ORPHAN)),
     ),

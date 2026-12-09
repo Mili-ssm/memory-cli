@@ -74,3 +74,43 @@ fn a_part_or_link_that_is_not_judged_gives_none() {
     let escaped = format!("One.\n\nSources: [n]({N}), [x](../knowledge/q/m%20x.md)");
     assert_eq!(add(&escaped, 1, N), None);
 }
+
+// Expected values of the duplicate check come from `change_references` of `syntheses/edit.py` on the same parts.
+
+#[test]
+fn a_reference_in_another_unit_does_not_stop_the_add() {
+    let part = format!("One.[n]({N}) Two.\n\nSources: [n]({N}), [m]({M})");
+    assert_eq!(
+        text(add(&part, 2, N)),
+        format!("One.[n]({N}) Two. [n]({N})\n\nSources: [n]({N}), [m]({M})")
+    );
+}
+
+#[test]
+fn the_same_target_under_another_label_counts_as_carried() {
+    let part = format!("One.[x]({N}) Two.\n\nSources: [n]({N}), [m]({M})");
+    assert_eq!(
+        refused(add(&part, 1, N)),
+        format!("unit 1 already carries {N}")
+    );
+}
+
+#[test]
+fn a_reference_at_the_end_of_the_unit_counts_and_one_just_after_it_does_not() {
+    let sources = format!("Sources: [n]({N}), [m]({M})");
+    let at_end = format!("One. Two [n]({N})\n\n{sources}");
+    assert_eq!(
+        refused(add(&at_end, 2, N)),
+        format!("unit 2 already carries {N}")
+    );
+    let orphan_after = format!("One.\n\n[n]({N}) Two.\n\n{sources}");
+    assert_eq!(
+        text(add(&orphan_after, 1, N)),
+        format!("One. [n]({N})\n\n[n]({N}) Two.\n\n{sources}")
+    );
+    let next_line = format!("One.\n[n]({N}) Two.\n\n{sources}");
+    assert_eq!(
+        text(add(&next_line, 1, N)),
+        format!("One. [n]({N})\n[n]({N}) Two.\n\n{sources}")
+    );
+}
