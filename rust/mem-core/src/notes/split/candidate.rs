@@ -6,7 +6,7 @@ use crate::files;
 use crate::memories::{Outcome, defer};
 use crate::notes::discover::note_files;
 use crate::notes::meta::get;
-use crate::notes::synthesis::{Loaded, is_handle, is_summary, load};
+use crate::notes::synthesis::{Loaded, Section, is_handle, is_summary, load};
 use crate::notes::{Note, Topics, discover_notes};
 use crate::yaml::Value;
 use sha2::{Digest, Sha256};
@@ -14,22 +14,22 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// What the words of the call resolved to.
-struct Resolved<'a> {
-    syn: &'a Loaded,
-    text: &'a str,
-    candidate: &'a Candidate,
-    conflicts: Vec<&'a str>,
+pub(super) struct Resolved<'a> {
+    pub(super) syn: &'a Loaded,
+    pub(super) section: &'a Section,
+    pub(super) candidate: &'a Candidate,
+    pub(super) conflicts: Vec<&'a str>,
     /// The destination synthesis, when its topic is declared by one.
-    destination: Option<&'a Loaded>,
+    pub(super) destination: Option<&'a Loaded>,
     /// The destination file below the store, `/`-separated.
-    path: String,
+    pub(super) path: String,
 }
 
-fn json(text: &str) -> String {
+pub(super) fn json(text: &str) -> String {
     serde_json::to_string(text).expect("a string serializes")
 }
 
-fn json_list<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+pub(super) fn json_list<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     let items: Vec<String> = items.into_iter().map(json).collect();
     format!("[{}]", items.join(", "))
 }
@@ -38,7 +38,7 @@ fn json_list<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
 fn section_of<'a>(
     library: &'a [Loaded],
     reference: &str,
-) -> Result<(&'a Loaded, &'a str), Outcome> {
+) -> Result<(&'a Loaded, &'a Section), Outcome> {
     let name = reference.strip_prefix("s:").unwrap_or(reference);
     let Some((handle, section)) = name.split_once('#').filter(|(_, s)| !s.is_empty()) else {
         return defer("a reference without a section");
@@ -51,20 +51,20 @@ fn section_of<'a>(
     }
     let mut named = syn.sections.iter().filter(|s| s.handle == section);
     match (named.next(), named.next()) {
-        (Some(found), None) => Ok((syn, &found.text)),
+        (Some(found), None) => Ok((syn, found)),
         _ => defer("a part that is missing or not unique"),
     }
 }
 
 /// `_resolve`: every refusal of Python's is a deferral.
-fn resolve<'a>(
+pub(super) fn resolve<'a>(
     root: &Path,
     library: &'a [Loaded],
     found: &'a [Candidate],
     reference: &str,
     topic: &str,
 ) -> Result<Resolved<'a>, Outcome> {
-    let (syn, text) = section_of(library, reference)?;
+    let (syn, section_part) = section_of(library, reference)?;
     let section = reference.rsplit_once('#').map_or("", |(_, s)| s);
     let name = format!("{}#{section}", syn.handle);
     let Some(candidate) = found.iter().find(|c| c.part == name && c.topic == topic) else {
@@ -105,7 +105,7 @@ fn resolve<'a>(
     }
     Ok(Resolved {
         syn,
-        text,
+        section: section_part,
         candidate,
         conflicts,
         destination,
@@ -122,13 +122,13 @@ fn members<'a>(notes: &'a [Note], name: &'a str) -> impl Iterator<Item = &'a str
         .map(|n| n.rel.as_str())
 }
 
-/// `_snapshot`: the digest of each file the split reads (`null` for one that is not there), in `Path` order.
-fn snapshot(
+/// `_snapshot`: the digest of each file the split reads (`None` for one that is not there), in `Path` order.
+pub(super) fn snapshot_entries(
     root: &Path,
     resolved: &Resolved,
     notes: &[Note],
-    name: &str,
-) -> Result<String, Outcome> {
+) -> Result<Vec<(String, Option<String>)>, Outcome> {
+    let name = &resolved.candidate.part;
     let mut rels: BTreeSet<Vec<&str>> = BTreeSet::new();
     for rel in [
         resolved.syn.rel.as_str(),
@@ -147,12 +147,24 @@ fn snapshot(
         }
         let rel = parts.join("/");
         let digest = match std::fs::read(root.join(&rel)) {
-            Ok(bytes) => json(&format!("{:x}", Sha256::digest(bytes))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "null".to_owned(),
+            Ok(bytes) => Some(format!("{:x}", Sha256::digest(bytes))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return defer("a file Python cannot read"),
         };
-        entries.push(format!("{}: {digest}", json(&rel)));
+        entries.push((rel, digest));
     }
+    Ok(entries)
+}
+
+/// The snapshot as the JSON object `--candidate` prints.
+fn snapshot(root: &Path, resolved: &Resolved, notes: &[Note]) -> Result<String, Outcome> {
+    let entries: Vec<String> = snapshot_entries(root, resolved, notes)?
+        .into_iter()
+        .map(|(rel, digest)| {
+            let digest = digest.map_or("null".to_owned(), |d| json(&d));
+            format!("{}: {digest}", json(&rel))
+        })
+        .collect();
     Ok(format!("{{{}}}", entries.join(", ")))
 }
 
@@ -181,7 +193,15 @@ fn lone_cr_free(root: &Path) -> Result<(), Outcome> {
     Ok(())
 }
 
-fn answer(root: &Path, part: &str, topic: &str) -> Result<Outcome, Outcome> {
+/// What the store holds that a split reads: the syntheses, the notes and the candidates found among them.
+pub(super) struct Context {
+    pub(super) library: Vec<Loaded>,
+    pub(super) notes: Vec<Note>,
+    pub(super) found: Vec<Candidate>,
+}
+
+/// The reads `_resolve` starts from; every store this port reads differently is [`Outcome::Defer`].
+pub(super) fn context(root: &Path) -> Result<Context, Outcome> {
     let library = load(root).or_else(|_| defer("a synthesis Python reads differently"))?;
     let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
     lone_cr_free(root)?;
@@ -199,13 +219,25 @@ fn answer(root: &Path, part: &str, topic: &str) -> Result<Outcome, Outcome> {
         })
         .collect();
     let found = find::find(&notes, &parts, &known);
+    Ok(Context {
+        library,
+        notes,
+        found,
+    })
+}
+
+fn answer(root: &Path, part: &str, topic: &str) -> Result<Outcome, Outcome> {
+    let Context {
+        library,
+        notes,
+        found,
+    } = context(root)?;
     let resolved = resolve(root, &library, &found, part, topic)?;
-    let name = &resolved.candidate.part;
-    let expected = snapshot(root, &resolved, &notes, name)?;
+    let expected = snapshot(root, &resolved, &notes)?;
     let destination = resolved
         .destination
         .map_or(topic, |dest| dest.handle.as_str());
-    let text = json(resolved.text);
+    let text = json(&resolved.section.text);
     Ok(reply(&format!(
         "{{\"proposal\": {{\"part\": {}, \"topic\": {}, \"parent_text\": {text}, \"child_heading\": {}, \
          \"child_text\": \"\", \"expected\": {expected}}}, \"original\": {text}, \"destination\": {}, \

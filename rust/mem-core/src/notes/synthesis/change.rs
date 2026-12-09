@@ -22,7 +22,7 @@ pub(in crate::notes) enum Added {
 
 /// `_resolved(base, target)`: the file a link names. `None` for a target this port cannot resolve as Python does
 /// (a `%` escape Python unquotes, a `\` that is a separator on Windows only).
-fn resolved(base: &Path, target: &str) -> Option<PathBuf> {
+pub(super) fn resolved(base: &Path, target: &str) -> Option<PathBuf> {
     if target.contains(['%', '\\']) {
         return None;
     }

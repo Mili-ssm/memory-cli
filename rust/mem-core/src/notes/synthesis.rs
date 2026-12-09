@@ -11,6 +11,7 @@
 //! `mem check` needs (the syntheses that load, whether a part has a problem) is in `verdict.rs`.
 
 mod change;
+mod conserve;
 mod covered;
 mod headings;
 mod join;
@@ -24,9 +25,10 @@ mod units;
 mod verdict;
 
 pub(in crate::notes) use self::change::Added;
+pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
 pub(in crate::notes) use self::headings::{handle_of, headings};
 pub(in crate::notes) use self::join::{
-    append_claim, apply_part_text, is_accepted, is_listed, with_reference,
+    append_claim, apply_part_text, is_accepted, is_listed, with_reference, with_section,
 };
 pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
@@ -36,12 +38,12 @@ pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
 };
 pub(in crate::notes) use self::verdict::{
-    Loaded, is_summary, load, load_one, part_is_clean, summary_is_clean,
+    Loaded, Part as Section, is_summary, load, load_one, part_is_clean, summary_is_clean,
 };
 
 use self::covered::covered_by;
-pub(in crate::notes) use self::plan::is_handle;
 use self::plan::{Options, Plan, plan};
+pub(in crate::notes) use self::plan::{is_handle, render};
 use super::topics::Topics;
 use crate::config::Env;
 use crate::files;

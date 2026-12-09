@@ -26,11 +26,11 @@ use std::path::Path;
 
 /// A case this port does not judge as Python does.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unjudged;
+pub(in crate::notes) struct Unjudged;
 
 /// One file the integration writes, with its bytes as they were read and as they will be.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct FileChange {
+pub(in crate::notes) struct FileChange {
     /// The path from the store, with `/`.
     pub rel: String,
     pub old: Vec<u8>,
@@ -342,31 +342,7 @@ impl<'a> Build<'a> {
     /// The members of a changed part that were current and get the new `part_of_hash` (`_refs_note_edits`).
     fn member_edits(&self, part: &Part) -> Result<Vec<FileChange>, Unjudged> {
         let name = format!("{}#{}", part.handle, part.section);
-        let mut members: Vec<_> = discover_notes(self.root)
-            .into_iter()
-            .filter(|n| n.error.is_none())
-            .filter(|n| matches!(get(&n.meta, "part_of"), Some(Value::Str(p)) if *p == name))
-            .collect();
-        members.sort_by(|a, b| files::path_order(&a.rel, &b.rel));
-        let mut edits = Vec::new();
-        for note in members {
-            let bytes = std::fs::read(self.root.join(&note.rel)).map_err(|_| Unjudged)?;
-            let text = String::from_utf8(bytes.clone()).map_err(|_| Unjudged)?;
-            let target = format!("../{}", note.rel);
-            let stored = get(&note.meta, "part_of_hash");
-            let stamp = note_fingerprint(&part.text, &target).ok_or(Unjudged)?;
-            let current = is_current(stored, &part.old, &target).ok_or(Unjudged)?;
-            if current && stored != Some(&Value::Str(stamp.clone())) {
-                let new = set_field(&text, "part_of_hash", Some(&Value::Str(stamp)))
-                    .map_err(|_| Unjudged)?;
-                edits.push(FileChange {
-                    rel: note.rel,
-                    old: bytes,
-                    new: new.into_bytes(),
-                });
-            }
-        }
-        Ok(edits)
+        member_edits(self.root, &name, (&part.old, &part.text))
     }
 
     /// `_changes`: the synthesis files, the members of the changed parts and the joined notes, each with its old
@@ -435,8 +411,42 @@ pub(super) fn find_note(root: &Path, name: &str) -> Result<String, &'static str>
     }
 }
 
+/// `_refs_note_edits`: the members of the part `name` (`handle#section`) that were current for `old` and get the
+/// `part_of_hash` of `new`, in path order.
+pub(in crate::notes) fn member_edits(
+    root: &Path,
+    name: &str,
+    (old, new): (&str, &str),
+) -> Result<Vec<FileChange>, Unjudged> {
+    let mut members: Vec<_> = discover_notes(root)
+        .into_iter()
+        .filter(|n| n.error.is_none())
+        .filter(|n| matches!(get(&n.meta, "part_of"), Some(Value::Str(p)) if p == name))
+        .collect();
+    members.sort_by(|a, b| files::path_order(&a.rel, &b.rel));
+    let mut edits = Vec::new();
+    for note in members {
+        let bytes = std::fs::read(root.join(&note.rel)).map_err(|_| Unjudged)?;
+        let text = String::from_utf8(bytes.clone()).map_err(|_| Unjudged)?;
+        let target = format!("../{}", note.rel);
+        let stored = get(&note.meta, "part_of_hash");
+        let stamp = note_fingerprint(new, &target).ok_or(Unjudged)?;
+        let current = is_current(stored, old, &target).ok_or(Unjudged)?;
+        if current && stored != Some(&Value::Str(stamp.clone())) {
+            let new =
+                set_field(&text, "part_of_hash", Some(&Value::Str(stamp))).map_err(|_| Unjudged)?;
+            edits.push(FileChange {
+                rel: note.rel,
+                old: bytes,
+                new: new.into_bytes(),
+            });
+        }
+    }
+    Ok(edits)
+}
+
 /// A dict assignment: the change replaces the one of the same file, keeping its place, else goes last.
-fn upsert(changes: &mut Vec<FileChange>, change: FileChange) {
+pub(in crate::notes) fn upsert(changes: &mut Vec<FileChange>, change: FileChange) {
     match changes.iter_mut().find(|c| c.rel == change.rel) {
         Some(seen) => *seen = change,
         None => changes.push(change),
@@ -445,7 +455,7 @@ fn upsert(changes: &mut Vec<FileChange>, change: FileChange) {
 
 /// Python reads a note for `_part_of_notes` as bytes, `discover_notes` as text with LF ends and no byte order
 /// mark: a store with a note that differs in either is Python's.
-fn plain_notes(root: &Path) -> Result<(), Unjudged> {
+pub(in crate::notes) fn plain_notes(root: &Path) -> Result<(), Unjudged> {
     for (_, path, _) in note_files(root) {
         let bytes = std::fs::read(&path).map_err(|_| Unjudged)?;
         if bytes.contains(&b'\r') || bytes.starts_with(&BOM) {
@@ -456,7 +466,7 @@ fn plain_notes(root: &Path) -> Result<(), Unjudged> {
 }
 
 /// `_set_part_of`: the note with `part_of` and `part_of_hash` set last in its frontmatter; `None` without one.
-fn set_part_of(text: &str, part_of: &str, digest: &str) -> Option<String> {
+pub(in crate::notes) fn set_part_of(text: &str, part_of: &str, digest: &str) -> Option<String> {
     let parts = frontmatter::split(text)?;
     let head = parts.head();
     let mut lines: Vec<&str> = head.split('\n').collect();

@@ -28,7 +28,11 @@ pub(in crate::notes) fn unit_texts(text: &str) -> Option<Vec<&str>> {
 }
 
 /// `units._remove(text, lo, hi, refs)`: the references dropped when trailing, else reduced to their label.
-fn without_references(text: &str, (lo, end): (usize, usize), mut refs: Vec<&RefSpan>) -> String {
+pub(super) fn without_references(
+    text: &str,
+    (lo, end): (usize, usize),
+    mut refs: Vec<&RefSpan>,
+) -> String {
     refs.sort_by_key(|r| r.start);
     let mut out = String::new();
     let mut pos = lo;
