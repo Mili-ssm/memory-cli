@@ -19,6 +19,10 @@ use mem_core::config::Env;
 use plan::Store;
 use std::ffi::OsString;
 
+/// `run` stays with Python until its process-level parity world exists (Task 14 R2 report): the native code is
+/// built and unit-tested, and this switch is the whole difference.
+const RUN_NATIVE: bool = false;
+
 /// `entry/settle.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
 pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
@@ -34,7 +38,8 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     match command {
         Command::Status => status::show(&store, env),
         Command::Ack => status::ack(&store, env),
-        Command::Run => Some(run::start(&plan::run_plan(&store, &given, env)?)),
+        Command::Run if RUN_NATIVE => Some(run::start(&plan::run_plan(&store, &given, env)?)),
+        Command::Run => None,
     }
 }
 
