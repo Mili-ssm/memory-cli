@@ -142,9 +142,14 @@ struct PutError {
 fn put(root: &Path, path: &Path, data: &[u8]) -> Result<(), PutError> {
     let folder = path.parent().unwrap_or(root);
     let private = folder == root.join(HISTORY);
-    let named = |error| PutError {
+    // Python's `mkdir` is `CreateDirectoryW` on Windows: its failures read `[WinError N]`, not the C runtime's `[Errno N]`.
+    let named = |error: std::io::Error| PutError {
         path: folder.to_path_buf(),
-        error,
+        error: if cfg!(windows) {
+            files::Win32Error::wrap(error)
+        } else {
+            error
+        },
     };
     if folder.exists() && !folder.is_dir() {
         // `mkdir(exist_ok=True)` on a file: the real call gives the error, naming the folder
