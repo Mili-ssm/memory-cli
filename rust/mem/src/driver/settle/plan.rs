@@ -189,6 +189,12 @@ fn lock_possible(dir: &Path) -> bool {
     }
 }
 
+/// Whether `runs` can be listed when it exists: Python's pruning raises on one that cannot, after the run folder is
+/// made and the status written, which this port does not reproduce (`prune_runs_older` skips it).
+fn runs_listable(runs: &Path) -> bool {
+    !runs.is_dir() || std::fs::read_dir(runs).is_ok()
+}
+
 /// The decisions of `run`; `None` when Python must answer.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> {
     claude_runner(args, env)?;
@@ -207,7 +213,10 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
     {
         return None;
     }
-    if !status_is_readable(&jobs::read_status(&dir).ok()?) || !lock_possible(&dir) {
+    if !status_is_readable(&jobs::read_status(&dir).ok()?)
+        || !lock_possible(&dir)
+        || !runs_listable(&dir.join("runs"))
+    {
         return None;
     }
     let claude = args.claude.clone().or_else(|| {
@@ -279,7 +288,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         assert!(
             lock_possible(&temp.path().join("a/b/state")),
-            "missing folders are made"
+            "folders that do not exist yet are fine: nothing is made here"
         );
         let file = temp.path().join("plain");
         std::fs::write(&file, "x").unwrap();

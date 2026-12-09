@@ -28,6 +28,7 @@ from typing import NamedTuple
 from memory_cli.core import resources
 from memory_cli.settle import state as settle_state
 from support import process_mode
+from support.executables import WINDOWS, write_fake
 from support.fakes.claude import FakeClaude
 from support.isolation import child_basics
 
@@ -69,7 +70,7 @@ class Install:
 
     @property
     def settle(self) -> Path:
-        return self.bin / "mem-settle"
+        return self.bin / ("mem-settle.exe" if WINDOWS else "mem-settle")
 
 
 def install(folder: Path) -> Install:
@@ -91,20 +92,28 @@ def install(folder: Path) -> Install:
 def deferral_install(folder: Path, log: Path) -> Install:
     """An install whose Python is a script that only records its arguments and exits 97: a call the binary hands over
     ends as 97 and leaves its arguments in `log`, so a test can tell a deferral (and that nothing was written before
-    it) from a run. It holds what a native run reads: `mem`, the launcher naming that Python and the engine's brief."""
+    it) from a run. On POSIX it holds what a native run reads: `mem`, the launcher naming that Python and the engine's
+    brief; on Windows the binary reads none of it and hands every `run` to the `python.exe` beside it."""
     found = process_mode._rust_binaries()
     bin_dir, site = folder / "bin", folder / "lib" / "python3.99" / "site-packages"
     bin_dir.mkdir(parents=True)
-    python = bin_dir / "python"
-    python.write_text(
-        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\nexit 97\n', encoding="utf-8", newline="\n"
-    )
-    python.chmod(0o755)
-    launcher = bin_dir / "mem-py"
-    launcher.write_text(f"#!{python}\n", encoding="utf-8", newline="\n")
-    launcher.chmod(0o755)
+    if WINDOWS:
+        write_fake(
+            bin_dir,
+            "python",
+            f"import sys\nopen({str(log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nsys.exit(97)\n",
+        )
+    else:
+        python = bin_dir / "python"
+        python.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\nexit 97\n', encoding="utf-8", newline="\n"
+        )
+        python.chmod(0o755)
+        launcher = bin_dir / "mem-py"
+        launcher.write_text(f"#!{python}\n", encoding="utf-8", newline="\n")
+        launcher.chmod(0o755)
     for name in ("mem", "mem-settle"):
-        shutil.copy2(found[name], bin_dir / name)
+        shutil.copy2(found[name], bin_dir / found[name].name)
     package = Path(resources.__file__).resolve().parents[1]
     for part in ("__init__.py", "core/resources.py", "synthesize/briefs/settle-brief.md"):
         target = site / "memory_cli" / part

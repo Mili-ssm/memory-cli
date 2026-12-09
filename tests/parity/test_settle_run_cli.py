@@ -198,6 +198,8 @@ def test_a_recent_running_status_is_left_running_by_ack(tmp_path, binary):
 
 
 def test_no_store_matches_python(tmp_path, binary):
+    nowhere = tmp_path / "cwd"  # a working folder no store is in or above
+    nowhere.mkdir()
     for command in ("status", "ack"):
         outcomes = []
         for impl, argv, extra in (
@@ -213,9 +215,11 @@ def test_no_store_matches_python(tmp_path, binary):
                 text=True,
                 check=False,
                 timeout=120,
+                cwd=nowhere,
             )
             outcomes.append((done.returncode, done.stdout, done.stderr))
         assert outcomes[0] == outcomes[1], command
+        assert outcomes[1][0] == 2 and "no store" in outcomes[1][2], command
 
 
 @pytest.mark.parametrize("name", LEFT_TO_PYTHON)
@@ -311,10 +315,6 @@ def defers(tmp_path_factory) -> rw.Install:
     return rw.deferral_install(folder / "install", folder / "python.log")
 
 
-def expected(plan: Sequence[dict], default: dict | None) -> Callable[[rw.World], None]:
-    return lambda each: each.fake.plan(*plan, default=default)
-
-
 def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     tmp_path: Path,
     tools: rw.Install,
@@ -395,7 +395,16 @@ def test_a_run_with_pairs_asks_one_session_and_applies_its_verdicts(tmp_path, to
     assert len(pair.rs.fake.calls) == 1 and status["state"] == "ok" and status["pairs"] == 1
     assert status["cost"] == pytest.approx(0.03) and status["runner"] == "claude"
     assert rw.recent(status["started"]) and status["finished"] >= status["started"]
-    assert (not status["summary"]) == (decision == "nothing") or "applied" in status["summary"]
+    assert status["summary"] == "1 applied"
+    old = (pair.rs.memories / "old-one.md").read_text(encoding="utf-8")
+    new = (pair.rs.memories / "new-one.md").read_text(encoding="utf-8")
+    if decision == "nothing":  # judged, and nothing changed: the records are as they were seeded
+        assert old == rw.record(rw.OLD) and not (pair.rs.memories / ".curation-log").exists()
+    elif decision == "distinct":
+        assert "distinct_from:\n- new-one" in old and "distinct_from:\n- old-one" in new
+    else:  # the older record is the one superseded; a merge also counts one more sighting on the newer
+        assert "status: superseded\nsuperseded_by: new-one" in old
+        assert ("observed: 2" in new) == (decision == "merge")
 
 
 @RUN
@@ -449,10 +458,21 @@ SESSIONS = {
         {"py": "sys.stdout.buffer.write(b'\\xff\\n')", "result": "2"},
         "UnicodeDecodeError",
     ),
+    "binary-answer-multibyte": (
+        {"py": "sys.stdout.buffer.write(b'\\xe2\\x82A\\n')", "result": "2"},
+        "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte",
+    ),
     "answer-not-text": ({**rw.verdicts(), "result": 7}, "AttributeError"),
     "answer-list": ({**rw.verdicts(), "result": ["a"]}, "AttributeError"),
     "event-not-an-object": ({**rw.verdicts(), "events": [[1]]}, "AttributeError"),
     "long-answer": ({**rw.verdicts(), "result": "word " * 200}, None),
+}
+
+
+ENDED_WELL = {  # the sessions that are no failure: what the run recorded
+    "nan-list": "1 refused",  # a row that is no object is refused, not an error
+    "empty-list": "",
+    "long-answer": "1 applied",  # the answer only reaches the log, cut to 200 characters
 }
 
 
@@ -461,7 +481,11 @@ SESSIONS = {
 def test_a_session_that_goes_wrong_is_recorded_exactly_as_python_does(tmp_path, tools, name):
     step, why = SESSIONS[name]
     pair = compare(tmp_path, tools, default=step)
-    if why is not None:
+    assert pair.rs_out.code == 0  # a failed run is a status, not an exit code
+    if why is None:
+        status = rw.status(pair.rs)
+        assert (status["state"], status["summary"]) == ("ok", ENDED_WELL[name])
+    else:
         assert why in failed(pair)
         applied = "status: superseded" in (pair.rs.memories / "old-one.md").read_text(
             encoding="utf-8"
@@ -520,17 +544,34 @@ def test_the_claude_of_the_environment_is_the_default(tmp_path, tools):
     ],
 )
 def test_the_budget_and_the_minutes_reach_the_session_and_the_gate(tmp_path, tools, args):
-    pair = compare(tmp_path, tools, *args, default=rw.verdicts())
+    def settled_two_minutes_ago(each: rw.World) -> None:
+        state = json.loads((each.memories / ".settle-state.json").read_text(encoding="utf-8"))
+        state["last_apply"] = time.time() - 120
+        (each.memories / ".settle-state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    minutes = args[0] == "--minutes"
+    pair = compare(
+        tmp_path,
+        tools,
+        *args,
+        default=rw.verdicts(),
+        setup=settled_two_minutes_ago if minutes else None,
+    )
+    if minutes:  # the last apply ended 2 minutes ago: 5 minutes still wait, 0 do not
+        assert len(pair.rs.fake.calls) == (1 if args[1] == "0" else 0)
+        return
     (call,) = pair.shown["calls"]
     budget = call["argv"][call["argv"].index("--max-budget-usd") + 1]
-    if args[0] == "--budget":
-        assert budget == ("0.6000" if args[1] == "0.6" else "0.2500")
+    assert budget == ("0.6000" if args[1] == "0.6" else "0.2500")
 
 
 @RUN
 def test_a_configured_memories_folder_is_kept_for_the_session(tmp_path, tools):
-    """The children see the folder (no pairs there): the whole outcome is Python's."""
-    compare(tmp_path, tools, default=rw.verdicts(), env={"MEM_MEMORIES": "/some/memories"})
+    """The children read that folder, which holds nothing: the store's own pair is not looked at, so no session starts
+    and no status is written (without the variable the same world asks one session)."""
+    pair = compare(tmp_path, tools, default=rw.verdicts(), env={"MEM_MEMORIES": "/some/memories"})
+    assert pair.rs.fake.calls == [] and not (pair.rs.state / "status.json").exists()
+    assert (pair.rs_out.code, pair.rs_out.out, pair.rs_out.err) == (0, "", "")
 
 
 @RUN
@@ -637,21 +678,30 @@ def test_no_store_ends_a_run_in_silence(tmp_path, tools):
 
 @RUN
 def test_the_state_a_run_leaves_reads_the_same_in_the_other_implementation(tmp_path, tools):
-    """Python's `status` and `ack` on a Rust run, and Rust's on a Python run, print what the writer's own do."""
+    """Python's `status` and `ack` on a Rust run, and Rust's on a Python run, print what the writer's own do. Each
+    reader starts from its own copy of the written world, because the first one's `ack` changes what the second reads."""
     py, rs = rw.seeded(tmp_path, tools)
     for each in (py, rs):
         each.fake.plan(
             default={"result": "2"}
         )  # a failed run: its status holds a failure to acknowledge
         each.start()
-    for written in (py, rs):
-        for command in ("status", "ack", "status"):
-            reads = [
-                rw.norm(written, replace(written, impl=impl).status_of(command).out)
-                for impl in rw.IMPLS
-            ]
-            assert reads[0] == reads[1]
     assert rw.snapshot(py) == rw.snapshot(rs)
+    for written in (py, rs):
+        saved = tmp_path / f"saved-{written.impl}"
+        shutil.copytree(written.root, saved, symlinks=True)
+        results = {}
+        for impl in rw.IMPLS:
+            shutil.rmtree(written.root)
+            shutil.copytree(saved, written.root, symlinks=True)
+            reader = replace(written, impl=impl)
+            trail = [reader.status_of(command) for command in ("status", "ack", "status")]
+            results[impl] = (
+                [(out.code, rw.norm(written, out.out), rw.norm(written, out.err)) for out in trail],
+                rw.snapshot(reader),
+            )
+        assert results["py"] == results["rs"]
+        assert results["py"][0][0][0] == 0 and "failed" in results["py"][0][0][1]
 
 
 def runner_file(name: str) -> Callable[[rw.World], None]:
@@ -715,6 +765,17 @@ RUNNERS = {
 }
 
 
+def test_a_run_handed_to_python_has_made_nothing_first(tmp_path, defers):
+    """On Windows every `run` is Python's (the binary cannot read the installation), elsewhere a runner that is not
+    claude is: either way the binary decides before its first side effect, with no lock, status or run folder made."""
+    handed = rw.seeded(tmp_path, defers)[1]
+    handed.fake.plan(default={"never": True})
+    before = rw.tree(handed, handed.root)
+    out = handed.start("--runner", "codex")
+    assert out.code == DEFERRED and not handed.fake.calls
+    assert rw.tree(handed, handed.root) == before and not handed.state.exists()
+
+
 @RUN
 @pytest.mark.parametrize("name", RUNNERS)
 def test_a_runner_other_than_claude_is_left_to_python_before_anything_is_written(
@@ -743,10 +804,6 @@ def test_an_argv_form_only_python_reads_is_left_to_it(tmp_path, tools, defers, f
     handed_to_python(tmp_path, tools, defers, *flags)
 
 
-def runner_claude(each: rw.World) -> None:
-    runner_file("claude")(each)
-
-
 @RUN
 @pytest.mark.parametrize(
     "name", ["claude-flag", "MEM_RUNNER", "empty", "blank-MEM_RUNNER", "config-file"]
@@ -757,7 +814,7 @@ def test_the_claude_runner_from_any_source_runs_natively(tmp_path, tools, name):
         "MEM_RUNNER": ([], {"MEM_RUNNER": "claude"}, None),
         "empty": ([], {"MEM_RUNNER": "", "MEM_RUNNER_OPTION": "  "}, None),
         "blank-MEM_RUNNER": ([], {"MEM_RUNNER": "   ", "MEM_RUNNER_OPTION": "claude"}, None),
-        "config-file": ([], {}, runner_claude),
+        "config-file": ([], {}, runner_file("claude")),
     }[name]
     pair = compare(tmp_path, tools, *flags, default=rw.verdicts(), env=env, setup=setup)
     assert rw.status(pair.rs)["runner"] == "claude"
@@ -818,3 +875,45 @@ def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
         (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
 
     handed_to_python(tmp_path, tools, defers, setup=written)
+
+
+@RUN
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="a user that obeys no mode lists any folder",
+)
+def test_a_run_folder_that_cannot_be_listed_is_left_to_python_before_anything_is_made(
+    tmp_path, tools, defers
+):
+    """Python's pruning raises on it after the run folder is made and the status written; the binary decides first."""
+
+    def unlistable(each: rw.World) -> None:
+        (each.state / "runs").mkdir(parents=True)
+        (each.state / "runs").chmod(0o300)
+
+    def open_up(*worlds: rw.World) -> None:
+        for each in worlds:
+            (each.state / "runs").chmod(0o700)
+
+    handed = rw.seeded(tmp_path / "defers", defers)[1]
+    unlistable(handed)
+    try:
+        handed.fake.plan(default={"never": True})
+        before = rw.tree(handed, handed.root)
+        out = handed.start()
+        assert out.code == DEFERRED and not handed.fake.calls
+        assert rw.tree(handed, handed.root) == before
+        assert not (handed.state / "status.json").exists()
+    finally:
+        open_up(handed)
+    py, rs = rw.seeded(tmp_path / "real", tools)
+    outs = []
+    try:
+        for each in (py, rs):
+            unlistable(each)
+            each.fake.plan(default=rw.verdicts())
+            outs.append(each.start())
+    finally:
+        open_up(py, rs)
+    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert rs.deferred_to_python and "PermissionError" in rw.status(rs)["failure"]["reason"]
