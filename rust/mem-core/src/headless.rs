@@ -6,7 +6,7 @@
 //! - `parse`: the facts of a stream-json session.
 //! - `run_raw` (here): the runner; the process half is `platform::capture`.
 //!
-//! Not ported: `headless.session_env` (corroborate's env) and `permission_path`; no driver here needs them yet.
+//! Not ported: `headless.session_env` (corroborate's env); no driver here needs it yet.
 
 #![expect(
     clippy::implicit_hasher,
@@ -18,7 +18,8 @@ mod decode;
 mod parse;
 
 pub use command::{
-    Session, command, mem_child_env, mem_child_env_for, prompt_on_stdin, prompt_on_stdin_for,
+    Session, command, mem_child_env, mem_child_env_for, permission_path, permission_path_for,
+    prompt_on_stdin, prompt_on_stdin_for,
 };
 pub use decode::{DecodeError, Errors, decode};
 pub use parse::{NO_COST, ParseError, Parsed, PythonError, parse};

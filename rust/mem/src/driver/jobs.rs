@@ -1,5 +1,6 @@
-//! The pieces `status` and `ack` share (`core/jobs.py`): the state folder's status file and the failure of the
-//! last runs. The status file is an ordered JSON object that a rewrite keeps as Python would: every key where it was, a new one at the end.
+//! The pieces the settle commands share (`core/jobs.py`): the state folder's status file, the failure of the last
+//! runs and the pruning of old run folders. The status file is an ordered JSON object that a rewrite keeps as Python
+//! would: every key where it was, a new one at the end.
 
 pub(crate) mod json;
 
@@ -129,6 +130,27 @@ pub(crate) fn stamp(seconds: f64) -> Option<String> {
         return Some("never".to_owned());
     }
     mem_core::config::local_time(seconds, "%Y-%m-%d %H:%M")
+}
+
+/// `jobs.prune_runs_older`: the entries of `runs` last modified more than `keep_seconds` before `now` are removed;
+/// no folder is made. `shutil.rmtree(ignore_errors=True)` leaves a file or a link where it stands.
+pub(crate) fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
+    let Ok(entries) = fs::read_dir(runs) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(modified) = fs::metadata(&path).and_then(|info| info.modified()) else {
+            continue;
+        };
+        let Ok(since_epoch) = modified.duration_since(UNIX_EPOCH) else {
+            continue;
+        };
+        let linked = fs::symlink_metadata(&path).is_ok_and(|info| info.is_symlink());
+        if now - since_epoch.as_secs_f64() > keep_seconds && path.is_dir() && !linked {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 /// `jobs.ack_state`: the failure line cleared (`failure: null` stays in the file), a stale `running` closed.
