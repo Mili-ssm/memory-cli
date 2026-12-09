@@ -49,10 +49,13 @@ impl Reader {
         let sink = Arc::clone(&bytes);
         let handle = thread::spawn(move || {
             let mut chunk = [0_u8; 8192];
-            while let Ok(read) = source.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
+            loop {
+                let read = match source.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => read,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
                 if keep {
                     sink.lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -74,8 +77,11 @@ impl Reader {
 /// Runs `cmd` in `cwd` with exactly `env`, `stdin` on its standard input (none: closed), and returns what it wrote.
 /// A timeout kills the whole tree, drains for `DRAIN` and reaps; the bytes read so far come back with `timed_out`.
 ///
+/// `clock` is monotonic: one that never advances never times out (the wait ends with the child); the drain after a
+/// kill is bounded by its poll count as well.
+///
 /// # Errors
-/// The spawn error, or a wait error (the tree is killed and reaped first).
+/// The spawn error, a failed kill after a timeout (the child is reaped first, as Python's `finally`), or a wait error (the tree is killed and reaped first).
 ///
 /// # Panics
 /// Never: the pipes it takes were requested piped.
@@ -120,7 +126,7 @@ pub fn run_captured(
             timed_out: false,
             code,
         }),
-        Ok(Wait::TimedOut) => Ok(timed_out(&mut child, [&out, &err], clock)),
+        Ok(Wait::TimedOut) => timed_out(&mut child, [&out, &err], clock),
         Err(error) => {
             kill_and_reap(&mut child);
             Err(error)
@@ -147,18 +153,41 @@ fn wait_all(
     }
 }
 
-/// The timeout path: kill the tree, read what is left for `DRAIN`, reap.
-fn timed_out(child: &mut Child, readers: [&Reader; 2], clock: &dyn Fn() -> Instant) -> Captured {
-    let _ = processes::kill_tree(child, false);
-    let drain_end = clock() + DRAIN;
-    while !readers.iter().all(|reader| reader.handle.is_finished()) && clock() < drain_end {
-        thread::sleep(POLL);
-    }
+/// The timeout path: kill the tree, read what is left for `DRAIN`, reap. As in Python, a kill that fails skips the
+/// drain, the child is reaped, and the error comes out after.
+fn timed_out(
+    child: &mut Child,
+    readers: [&Reader; 2],
+    clock: &dyn Fn() -> Instant,
+) -> io::Result<Captured> {
+    let killed = processes::kill_tree(child, false);
+    let drained = drain_after(killed, || drain(readers, clock));
     let code = child.wait().ok().and_then(|status| status.code());
-    Captured {
+    drained?;
+    Ok(Captured {
         stdout: readers[0].snapshot(),
         timed_out: true,
         code,
+    })
+}
+
+/// Runs `drain` only when the kill worked; the kill's error is returned either way.
+fn drain_after(killed: io::Result<()>, drain: impl FnOnce()) -> io::Result<()> {
+    killed?;
+    drain();
+    Ok(())
+}
+
+/// Waits until both readers end or `DRAIN` passes on `clock`. Bounded by the number of polls too, so a clock that
+/// never advances cannot hold it.
+fn drain(readers: [&Reader; 2], clock: &dyn Fn() -> Instant) {
+    let end = clock() + DRAIN;
+    let polls = DRAIN.as_millis() / POLL.as_millis();
+    for _ in 0..polls {
+        if readers.iter().all(|reader| reader.handle.is_finished()) || clock() >= end {
+            return;
+        }
+        thread::sleep(POLL);
     }
 }
 
@@ -166,4 +195,73 @@ fn timed_out(child: &mut Child, readers: [&Reader; 2], clock: &dyn Fn() -> Insta
 fn kill_and_reap(child: &mut Child) {
     let _ = processes::kill_tree(child, true);
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_failed_kill_skips_the_drain_and_returns_its_error() {
+        let drained = Cell::new(false);
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let error = drain_after(Err(denied), || drained.set(true)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!drained.get());
+        drain_after(Ok(()), || drained.set(true)).unwrap();
+        assert!(drained.get());
+    }
+
+    /// Yields `Interrupted` once, then its data, then the end.
+    struct Flaky(Vec<io::Result<Vec<u8>>>);
+
+    impl Read for Flaky {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            self.0.remove(0).map(|data| {
+                buf[..data.len()].copy_from_slice(&data);
+                data.len()
+            })
+        }
+    }
+
+    #[test]
+    fn an_interrupted_read_is_retried() {
+        let source = Flaky(vec![
+            Err(io::ErrorKind::Interrupted.into()),
+            Ok(b"ab".to_vec()),
+            Err(io::ErrorKind::Interrupted.into()),
+            Ok(b"cd".to_vec()),
+        ]);
+        let reader = Reader::start(source, true);
+        let Reader { handle, bytes } = reader;
+        handle.join().unwrap();
+        assert_eq!(*bytes.lock().unwrap(), b"abcd");
+    }
+
+    /// Blocks until its sender is dropped.
+    struct Blocked(std::sync::mpsc::Receiver<()>);
+
+    impl Read for Blocked {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            let _ = self.0.recv();
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_clock_that_never_advances_cannot_hold_the_drain() {
+        let (hold, receiver) = std::sync::mpsc::channel();
+        let stuck = Reader::start(Blocked(receiver), true);
+        let done = Reader::start(io::empty(), true);
+        let now = Instant::now();
+        let started = Instant::now();
+        drain([&stuck, &done], &move || now);
+        assert!(started.elapsed() < DRAIN * 4);
+        drop(hold);
+        stuck.handle.join().unwrap();
+    }
 }

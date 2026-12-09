@@ -21,7 +21,7 @@ pub use command::{
     Session, command, mem_child_env, mem_child_env_for, prompt_on_stdin, prompt_on_stdin_for,
 };
 pub use decode::{DecodeError, Errors, decode};
-pub use parse::{NO_COST, Parsed, parse};
+pub use parse::{NO_COST, ParseError, Parsed, PythonError, parse};
 
 use crate::platform::capture::run_captured;
 use crate::platform::executables;
