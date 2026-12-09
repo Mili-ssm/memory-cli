@@ -693,16 +693,20 @@ mod tests {
                 .unwrap_err();
             assert_eq!((error.name, error.message), (name, message), "{path:?}");
         }
+        // An absolute path outside the root (`/elsewhere/x` is not absolute on Windows): another temporary folder.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("x");
+        let quoted = super::quoted;
         let outside = journal
-            .publish(&[change(Path::new("/elsewhere/x"), None, Some(b"x"))])
+            .publish(&[change(&away, None, Some(b"x"))])
             .unwrap_err();
         assert_eq!(
             outside.message,
             format!(
-                "'/elsewhere/x' is not in the subpath of {:?}",
-                root.display().to_string()
+                "{} is not in the subpath of {}",
+                quoted(&away),
+                quoted(root)
             )
-            .replace('"', "'")
         );
         let import = FileJournal::new(root, ".import-recovery", 1).unwrap();
         let no_after = import.publish(&[change(&root.join("n"), None, None)]);
@@ -743,7 +747,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let odd = root.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
-        fs::write(&odd, "old").unwrap();
+        // macOS (APFS) refuses a name that is not UTF-8 (`EILSEQ`): nothing to test there.
+        if fs::write(&odd, "old").is_err() {
+            return;
+        }
         let journal = split(root);
         journal.locked(|| ()).unwrap();
         let before = tree(root);
