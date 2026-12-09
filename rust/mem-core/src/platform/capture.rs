@@ -260,7 +260,9 @@ mod tests {
         let now = Instant::now();
         let started = Instant::now();
         drain([&stuck, &done], &move || now);
-        assert!(started.elapsed() < DRAIN * 4);
+        // The poll count ends the wait (about `DRAIN` on an idle machine); a loaded CI runner oversleeps each poll
+        // (8 s seen on macOS), so the bound only proves the wait ends instead of hanging on the frozen clock.
+        assert!(started.elapsed() < DRAIN * 30);
         drop(hold);
         stuck.handle.join().unwrap();
     }
