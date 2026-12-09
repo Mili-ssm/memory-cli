@@ -34,7 +34,10 @@ COMMANDS = [
     "mem-settle",
     "mem-synthesize",
 ]
-BINARIES = ["mem", "mem-settle"]  # `hatch_build.BINARIES`: shipped as native binaries, not console scripts
+BINARIES = [
+    "mem",
+    "mem-settle",
+]  # `hatch_build.BINARIES`: shipped as native binaries, not console scripts
 EXIT_USAGE = 2
 EXIT_UNSUPPORTED = 78
 VERSION = tomllib.loads((ENGINE / "pyproject.toml").read_text(encoding="utf-8"))["project"][

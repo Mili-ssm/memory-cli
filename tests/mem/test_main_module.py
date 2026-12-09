@@ -63,7 +63,9 @@ def test_every_console_script_entry_has_a_bin_name_and_vice_versa():
     assert scripts, "no console scripts found in pyproject.toml"
     hatch = (PACKAGE.parent / "hatch_build.py").read_text(encoding="utf-8")
     [binaries] = re.findall(r"^BINARIES = \((.*?)\)", hatch, re.MULTILINE)
-    driver_binaries = set(re.findall(r'"(mem-[a-z]+)"', binaries))  # a native binary that defers to its entry
+    driver_binaries = set(
+        re.findall(r'"(mem-[a-z]+)"', binaries)
+    )  # a native binary that defers to its entry
     assert driver_binaries, "no driver binaries found in hatch_build.py"
     assert names == scripts | driver_binaries
 
