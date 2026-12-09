@@ -3,13 +3,13 @@
 //! floats as `repr` prints them. `serde_json::Value` sorts its keys, so it cannot carry a file back to disk.
 
 use mem_core::py::json::{self as py_json, OnlyPython};
-use mem_core::py::repr::repr_float;
+use mem_core::py::repr_float;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt::{self, Write as _};
 
 /// A JSON value; an object is a list of pairs in file order, a repeated key keeps its first place and last value.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Int(i64),
@@ -24,7 +24,7 @@ pub enum Json {
 impl Json {
     /// The value of `key` of an object.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&Json> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Obj(pairs) => pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
@@ -33,7 +33,7 @@ impl Json {
 
     /// Python truthiness.
     #[must_use]
-    pub fn truthy(&self) -> bool {
+    pub(crate) fn truthy(&self) -> bool {
         match self {
             Json::Null => false,
             Json::Bool(flag) => *flag,
@@ -48,21 +48,13 @@ impl Json {
 
     /// `json.dumps(value)`.
     #[must_use]
-    pub fn dumps(&self) -> String {
+    pub(crate) fn dumps(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out, true, None, 0);
+        self.write(&mut out);
         out
     }
 
-    /// `json.dumps(value, ensure_ascii=False, indent=1)`.
-    #[must_use]
-    pub fn dumps_indented(&self) -> String {
-        let mut out = String::new();
-        self.write(&mut out, false, Some(1), 0);
-        out
-    }
-
-    fn write(&self, out: &mut String, ascii: bool, indent: Option<usize>, depth: usize) {
+    fn write(&self, out: &mut String) {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
@@ -75,24 +67,13 @@ impl Json {
                 out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
             }
             Json::Float(f) => out.push_str(&repr_float(*f)),
-            Json::Str(text) => write_string(out, text, ascii),
-            Json::List(items) => write_items(
-                out,
-                items.iter().map(|v| (None, v)),
-                '[',
-                ']',
-                ascii,
-                indent,
-                depth,
-            ),
+            Json::Str(text) => write_string(out, text),
+            Json::List(items) => write_items(out, items.iter().map(|v| (None, v)), '[', ']'),
             Json::Obj(pairs) => write_items(
                 out,
                 pairs.iter().map(|(k, v)| (Some(k.as_str()), v)),
                 '{',
                 '}',
-                ascii,
-                indent,
-                depth,
             ),
         }
     }
@@ -101,40 +82,27 @@ impl Json {
 /// The elements of a list or object between `open` and `close`, each as `key: value` when it has a key.
 fn write_items<'a>(
     out: &mut String,
-    items: impl ExactSizeIterator<Item = (Option<&'a str>, &'a Json)>,
+    items: impl Iterator<Item = (Option<&'a str>, &'a Json)>,
     open: char,
     close: char,
-    ascii: bool,
-    indent: Option<usize>,
-    depth: usize,
 ) {
     out.push(open);
-    let empty = items.len() == 0;
     for (i, (key, value)) in items.enumerate() {
-        match indent {
-            Some(width) => {
-                out.push_str(if i == 0 { "\n" } else { ",\n" });
-                out.push_str(&" ".repeat(width * (depth + 1)));
-            }
-            None if i > 0 => out.push_str(", "),
-            None => {}
+        if i > 0 {
+            out.push_str(", ");
         }
         if let Some(key) = key {
-            write_string(out, key, ascii);
+            write_string(out, key);
             out.push_str(": ");
         }
-        value.write(out, ascii, indent, depth + 1);
-    }
-    if let (Some(width), false) = (indent, empty) {
-        out.push('\n');
-        out.push_str(&" ".repeat(width * depth));
+        value.write(out);
     }
     out.push(close);
 }
 
-/// `json.encoder`'s string: `\n`-style escapes and `\u00XX` for control characters; with `ascii`, everything
+/// `json.encoder`'s string: `\n`-style escapes and `\u00XX` for control characters, everything
 /// above `~` as `\uXXXX` (a surrogate pair past the BMP).
-fn write_string(out: &mut String, text: &str, ascii: bool) {
+fn write_string(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -148,7 +116,7 @@ fn write_string(out: &mut String, text: &str, ascii: bool) {
             c if (c as u32) < 0x20 => {
                 let _ = write!(out, "\\u{:04x}", c as u32);
             }
-            c if ascii && (c as u32) > 0x7e => {
+            c if (c as u32) > 0x7e => {
                 let mut units = [0_u16; 2];
                 for unit in c.encode_utf16(&mut units) {
                     let _ = write!(out, "\\u{unit:04x}");
@@ -222,7 +190,7 @@ impl<'de> Deserialize<'de> for Json {
 /// # Errors
 /// [`OnlyPython`] for text Python reads and this reader does not (`NaN`, a number out of range, a lone surrogate
 /// escape, nesting past 128).
-pub fn parse(text: &str) -> Result<Option<Json>, OnlyPython> {
+pub(crate) fn parse(text: &str) -> Result<Option<Json>, OnlyPython> {
     match serde_json::from_str::<Json>(text) {
         Ok(value) => Ok(Some(value)),
         Err(_) => py_json::parse(text).map(|_| None),
@@ -258,15 +226,6 @@ mod tests {
         assert_eq!(
             value.dumps(),
             r#"{"t": "\u00e9\ud83d\ude00\"\n\u0001", "f": 1.5e-05, "g": 0.0, "n": [null, true, -2], "e": []}"#
-        );
-    }
-
-    #[test]
-    fn the_indented_form_is_indent_one_without_ascii_escapes() {
-        let value = read(r#"[{"a": "é", "b": []}, {}]"#);
-        assert_eq!(
-            value.dumps_indented(),
-            "[\n {\n  \"a\": \"é\",\n  \"b\": []\n },\n {}\n]"
         );
     }
 

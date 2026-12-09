@@ -1,26 +1,25 @@
-//! The pieces every background job shares (`core/jobs.py`): the state folder's status file, the run lock, the
-//! failure of the last runs, the pruning of old run folders. The status file is an ordered JSON object that a
-//! rewrite keeps as Python would: every key where it was, a new one at the end.
+//! The pieces `status` and `ack` share (`core/jobs.py`): the state folder's status file and the failure of the
+//! last runs. The status file is an ordered JSON object that a rewrite keeps as Python would: every key where it was, a new one at the end.
 
-pub mod json;
+pub(crate) mod json;
 
 use json::Json;
 use mem_core::files::io_error;
-use mem_core::platform::{files, locks, safe_io};
+use mem_core::platform::{files, safe_io};
 use mem_core::py::PyError;
 use mem_core::py::json::OnlyPython;
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-pub const STATUS_NAME: &str = "status.json";
+pub(crate) const STATUS_NAME: &str = "status.json";
 /// A `running` status older than this (seconds) is a run that was killed.
-pub const STALE_RUNNING_SECONDS: f64 = 3600.0;
+pub(crate) const STALE_RUNNING_SECONDS: f64 = 3600.0;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// `time.time()`.
 #[must_use]
-pub fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
@@ -30,7 +29,7 @@ pub fn now() -> f64 {
 ///
 /// # Errors
 /// [`OnlyPython`] for a text Python reads and this reader does not.
-pub fn read_status(dir: &Path) -> Result<Vec<(String, Json)>, OnlyPython> {
+pub(crate) fn read_status(dir: &Path) -> Result<Vec<(String, Json)>, OnlyPython> {
     let Some(text) = fs::read(dir.join(STATUS_NAME))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -44,7 +43,7 @@ pub fn read_status(dir: &Path) -> Result<Vec<(String, Json)>, OnlyPython> {
 }
 
 /// `{**status, key: value}`: the key keeps its place, a new one goes last.
-pub fn set(status: &mut Vec<(String, Json)>, key: &str, value: Json) {
+pub(crate) fn set(status: &mut Vec<(String, Json)>, key: &str, value: Json) {
     match status.iter_mut().find(|(name, _)| name == key) {
         Some(slot) => slot.1 = value,
         None => status.push((key.to_owned(), value)),
@@ -55,7 +54,10 @@ pub fn set(status: &mut Vec<(String, Json)>, key: &str, value: Json) {
 ///
 /// # Errors
 /// The folder or the file cannot be written.
-pub fn save_status(dir: &Path, changes: Vec<(&str, Json)>) -> Result<Vec<(String, Json)>, PyError> {
+pub(crate) fn save_status(
+    dir: &Path,
+    changes: Vec<(&str, Json)>,
+) -> Result<Vec<(String, Json)>, PyError> {
     files::private_dir(dir).map_err(|error| io_error(dir, &error))?;
     // the same read as the run's first one succeeded; a text that turned unreadable since reads as no status
     let mut data = read_status(dir).unwrap_or_default();
@@ -75,7 +77,7 @@ fn field<'a>(status: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
 
 /// A number the way Python subtracts it: an int, a float or a bool.
 #[must_use]
-pub fn number(value: Option<&Json>) -> Option<f64> {
+pub(crate) fn number(value: Option<&Json>) -> Option<f64> {
     match value? {
         #[expect(
             clippy::cast_precision_loss,
@@ -91,7 +93,7 @@ pub fn number(value: Option<&Json>) -> Option<f64> {
 
 /// `jobs.failure`: the unacknowledged failure of the last runs, an object `{at, reason, log}`.
 #[must_use]
-pub fn failure(status: &[(String, Json)], now: f64) -> Option<Json> {
+pub(crate) fn failure(status: &[(String, Json)], now: f64) -> Option<Json> {
     if let Some(found @ Json::Obj(_)) = field(status, "failure")
         && found.get("reason").is_some_and(Json::truthy)
     {
@@ -119,40 +121,21 @@ pub fn failure(status: &[(String, Json)], now: f64) -> Option<Json> {
 }
 
 /// `jobs.stamp`: the local `YYYY-MM-DD HH:MM` of a time, `never` for none.
+///
+/// `None` for a time Python raises on (out of range) or this port does not format.
 #[must_use]
-pub fn stamp(seconds: f64) -> String {
+pub(crate) fn stamp(seconds: f64) -> Option<String> {
     if seconds == 0.0 {
-        return "never".to_owned();
+        return Some("never".to_owned());
     }
-    mem_core::config::local_time(Some(seconds), "%Y-%m-%d %H:%M")
-}
-
-/// `jobs.prune_runs_older`: the entries of `runs` last modified more than `keep_seconds` before `now` are removed;
-/// no folder is made. `shutil.rmtree(ignore_errors=True)` leaves a file or a link where it stands.
-pub fn prune_runs_older(runs: &Path, now: f64, keep_seconds: f64) {
-    let Ok(entries) = fs::read_dir(runs) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(modified) = fs::metadata(&path).and_then(|info| info.modified()) else {
-            continue;
-        };
-        let Ok(since_epoch) = modified.duration_since(UNIX_EPOCH) else {
-            continue;
-        };
-        let linked = fs::symlink_metadata(&path).is_ok_and(|info| info.is_symlink());
-        if now - since_epoch.as_secs_f64() > keep_seconds && path.is_dir() && !linked {
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
+    mem_core::config::local_time(seconds, "%Y-%m-%d %H:%M")
 }
 
 /// `jobs.ack_state`: the failure line cleared (`failure: null` stays in the file), a stale `running` closed.
 ///
 /// # Errors
 /// The status file cannot be written.
-pub fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
+pub(crate) fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
     let data = read_status(dir).unwrap_or_default();
     if data.is_empty() {
         return Ok(());
@@ -173,8 +156,14 @@ pub fn ack_state(dir: &Path, now: f64) -> Result<(), PyError> {
     save_status(dir, changes).map(|_| ())
 }
 
-/// `jobs.lock_held`: a run holds the lock in `dir`; reads only.
-#[must_use]
-pub fn lock_held(dir: &Path) -> bool {
-    locks::is_held(&dir.join("run.lock"))
+#[cfg(test)]
+mod tests {
+    use super::stamp;
+
+    #[test]
+    fn a_time_python_raises_on_is_not_printed() {
+        assert_eq!(stamp(0.0).as_deref(), Some("never"));
+        assert_eq!(stamp(1e18), None);
+        assert_eq!(stamp(f64::INFINITY), None);
+    }
 }

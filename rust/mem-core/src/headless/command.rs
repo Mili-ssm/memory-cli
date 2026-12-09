@@ -85,31 +85,6 @@ pub fn command(session: &Session) -> Vec<String> {
     out
 }
 
-/// `permission_path`: an absolute `path` as Claude Code matches it in a `Read(...)`, `Write(...)` or `Edit(...)` rule:
-/// `//` and the path in POSIX form, and on Windows `//c/Users/...` (drive letter lowercase). A rule with one `/` is
-/// relative to the project.
-#[must_use]
-pub fn permission_path(path: &Path) -> String {
-    permission_path_for(WINDOWS, path)
-}
-
-#[must_use]
-pub fn permission_path_for(windows: bool, path: &Path) -> String {
-    let text = text(path);
-    if !windows {
-        return format!("/{text}");
-    }
-    let mut chars = text.chars();
-    let (first, second) = (chars.next(), chars.next());
-    let text = match (first, second) {
-        (Some(drive), Some(':')) => {
-            format!("/{}{}", drive.to_lowercase(), &text[drive.len_utf8() + 1..])
-        }
-        _ => text,
-    };
-    format!("/{}", text.replace('\\', "/"))
-}
-
 /// `_prompt_on_stdin`: for a Windows `.cmd`/`.bat` launcher (npm's `claude.cmd`), `cmd` without the `-p` prompt and
 /// that prompt (`cmd.exe` cuts an argument at its first newline). Any other `cmd` comes back unchanged with `None`.
 #[must_use]

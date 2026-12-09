@@ -4,7 +4,8 @@
 use super::plan::state_of;
 use crate::driver::jobs::{self, STALE_RUNNING_SECONDS, json::Json};
 use mem_core::config::Env;
-use mem_core::py::repr::repr_float;
+use mem_core::platform::files;
+use mem_core::py::repr_float;
 use std::path::Path;
 
 /// `str(value)` of a JSON scalar; `None` for a list or an object, whose `repr` this port does not print.
@@ -46,7 +47,7 @@ fn lines(data: &[(String, Json)], now: f64) -> Option<Vec<String>> {
     let pairs = get("pairs").map_or_else(|| Some("0".to_owned()), text_of)?;
     let mut out = vec![format!(
         "last run: {}, state {shown}, cost {cost:.3} USD, pairs {pairs}",
-        jobs::stamp(started)
+        jobs::stamp(started)?
     )];
     if let Some(summary) = get("summary").filter(|v| v.truthy()) {
         out.push(format!("applied: {}", text_of(summary)?));
@@ -83,8 +84,12 @@ pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
 /// `cmd_ack`.
 pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
     let dir = state_of(store, env)?;
-    jobs::read_status(&dir).ok()?;
+    // An unwritable folder is a traceback in Python (`OSError` escapes `cmd_ack`): left to it, before any write.
+    if !jobs::read_status(&dir).ok()?.is_empty() && !files::can_write(&dir) {
+        return None;
+    }
     if let Err(error) = jobs::ack_state(&dir, jobs::now()) {
+        // Only a failure the check above cannot see (a full disk, a race): Python's traceback is not reproduced.
         eprintln!("mem-settle: {}", error.text());
         return Some(1);
     }
