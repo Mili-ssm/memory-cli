@@ -225,9 +225,9 @@ def verdicts(decision: str = "supersede") -> dict:
     """A session step that judges every pair of `pairs.json` as `decision`."""
     py = (
         "pairs = json.load(open('pairs.json'))\n"
-        "json.dump([{'a': p['a'], 'b': p['b'], 'decision': %r, 'reason': 'r'} for p in pairs],"
+        f"json.dump([{{'a': p['a'], 'b': p['b'], 'decision': {decision!r}, 'reason': 'r'}} for p in pairs],"
         " open('verdicts.json', 'w'))"
-    ) % decision
+    )
     return {"py": py, "result": "2"}
 
 

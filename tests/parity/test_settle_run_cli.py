@@ -315,7 +315,7 @@ def expected(plan: Sequence[dict], default: dict | None) -> Callable[[rw.World],
     return lambda each: each.fake.plan(*plan, default=default)
 
 
-def compare(
+def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     tmp_path: Path,
     tools: rw.Install,
     *args: str,
@@ -344,8 +344,8 @@ def compare(
 def differences(python: dict, rust: dict) -> dict:
     """What differs, entry by entry, as `{where: (python's, rust's)}`: the readable form of a failed comparison."""
     found = {}
-    for part in python:
-        a, b = python[part], rust[part]
+    for part, a in python.items():
+        b = rust[part]
         if isinstance(a, dict) and isinstance(b, dict):
             found |= {
                 f"{part}:{name}": (a.get(name), b.get(name))
@@ -395,7 +395,7 @@ def test_a_run_with_pairs_asks_one_session_and_applies_its_verdicts(tmp_path, to
     assert len(pair.rs.fake.calls) == 1 and status["state"] == "ok" and status["pairs"] == 1
     assert status["cost"] == pytest.approx(0.03) and status["runner"] == "claude"
     assert rw.recent(status["started"]) and status["finished"] >= status["started"]
-    assert (status["summary"] == "") == (decision == "nothing") or "applied" in status["summary"]
+    assert (not status["summary"]) == (decision == "nothing") or "applied" in status["summary"]
 
 
 @RUN
@@ -463,8 +463,12 @@ def test_a_session_that_goes_wrong_is_recorded_exactly_as_python_does(tmp_path, 
     pair = compare(tmp_path, tools, default=step)
     if why is not None:
         assert why in failed(pair)
-        applied = "status: superseded" in (pair.rs.memories / "old-one.md").read_text(encoding="utf-8")
-        assert applied == (name == "over-budget")  # only a session that judged and overspent has changed a record
+        applied = "status: superseded" in (pair.rs.memories / "old-one.md").read_text(
+            encoding="utf-8"
+        )
+        assert applied == (
+            name == "over-budget"
+        )  # only a session that judged and overspent has changed a record
 
 
 @RUN
@@ -475,7 +479,7 @@ def test_a_missing_claude_binary_fails_the_run_with_the_os_error(tmp_path, tools
         for each in (py, rs)
     ]
     assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
-    assert "FileNotFoundError" in failed(Pair(py, rs, *outs, {}))
+    assert "FileNotFoundError" in failed(Pair(py, rs, outs[0], outs[1], {}))
 
 
 @RUN
@@ -490,7 +494,7 @@ def test_without_a_usable_claude_the_pairs_are_not_asked(tmp_path, tools, claude
         )
         outs.append(each.run(*args, env={"PATH": str(each.root)}))
     assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
-    assert "no claude binary" in failed(Pair(py, rs, *outs, {}))
+    assert "no claude binary" in failed(Pair(py, rs, outs[0], outs[1], {}))
 
 
 @RUN
@@ -562,10 +566,10 @@ def test_a_failed_run_is_not_retried_within_the_minutes(tmp_path, tools):
         steps = [{"result": "2"}, rw.verdicts()]  # call 1 writes no verdicts, call 2 is good
         each.fake.plan(*steps)
         trail = [each.start("--minutes", "30")]
-        trail.append(each.start("--minutes", "30"))  # inside the wait: no session
-        trail.append(
+        trail += [each.start("--minutes", "30")]  # inside the wait: no session
+        trail += [
             each.start("--minutes", "0")
-        )  # session end asks with 0 minutes: a failure still waits
+        ]  # session end asks with 0 minutes: a failure still waits
         age(each, 3600)
         trail.append(each.start("--minutes", "0"))  # an hour later: runs, and settles
         shown.append([rw.snapshot(each, out) for out in trail])
@@ -659,7 +663,7 @@ def runner_file(name: str) -> Callable[[rw.World], None]:
     return write
 
 
-def handed_to_python(
+def handed_to_python(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the call
     tmp_path: Path,
     tools: rw.Install,
     defers: rw.Install,
@@ -684,9 +688,7 @@ def handed_to_python(
     handed.fake.plan(default={"never": True})
     before = rw.tree(handed, handed.root)
     out = handed.run(*call(handed), env=env)
-    assert (
-        out.code == DEFERRED and rw.tree(handed, handed.root) == before and not handed.fake.calls
-    )
+    assert out.code == DEFERRED and rw.tree(handed, handed.root) == before and not handed.fake.calls
     sent = defers.python_log.read_text(encoding="utf-8").splitlines()
     assert sent == [" ".join(["-P -m memory_cli --bin mem-settle", *call(handed)])]
     py, rs = build(tmp_path / "real", tools)
