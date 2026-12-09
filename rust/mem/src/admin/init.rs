@@ -15,8 +15,8 @@ mod plan;
 mod pytext;
 
 use crate::cli;
-use crate::installation;
 use create::{Source, create};
+use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::memories::make_terms_list;
 use plan::{Kind, Seen, Verdict, decide, normalize};

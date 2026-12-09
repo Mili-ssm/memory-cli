@@ -1,4 +1,4 @@
-"""Build hook: compiles the Rust `mem` binary and ships it as a wheel script next to the Python entry points.
+"""Build hook: compiles the Rust binaries (`BINARIES`) and ships them as wheel scripts next to the Python entry points.
 
 The wheel is platform-specific (it holds a native binary) but not Python-specific. A Linux wheel gets the plain
 `linux_<arch>` tag: PyPI needs manylinux/musllinux tags, which the release workflow adds (Rust port, Task 13) and its
@@ -14,6 +14,9 @@ import tomllib
 from pathlib import Path
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
+
+# the `[[bin]]` targets of the `mem` crate: `mem-settle` replaces the Python console script
+BINARIES = ("mem", "mem-settle")
 
 MACOS_DEPLOYMENT_TARGET = (
     "11.0"  # the oldest macOS on Apple silicon; also the floor for the x86_64 wheel
@@ -41,8 +44,9 @@ class RustBinaryHook(BuildHookInterface):
             env=env,
             check=True,
         )
-        name = "mem.exe" if sys.platform == "win32" else "mem"
-        build_data["shared_scripts"][str(target / "release" / name)] = name
+        for binary in BINARIES:
+            name = f"{binary}.exe" if sys.platform == "win32" else binary
+            build_data["shared_scripts"][str(target / "release" / name)] = name
         build_data["pure_python"] = False
         # `infer_tag` would pin one wheel per Python version (cp315-cp315): the binary does not link Python
         build_data["tag"] = f"py3-none-{_platform_tag(env)}"

@@ -5,8 +5,8 @@ environment (plus the pinned day as `MEM_TODAY`), working folder and standard in
 `sys.stdout` and `sys.stderr`, so `capsys` and `capfd` see it; the exit code is the return value. A test that needs the
 engine in its own process carries `pytest.mark.inprocess_only` and is skipped in this mode.
 
-`MEM_IMPL=rust` runs the Rust `mem` binary instead of `python -m memory_cli` (the `mem-*` entries stay Python, as they
-ship). The binary hands every command it has not ported to a sibling `mem-py`, so `prepare` lays out what an install
+`MEM_IMPL=rust` runs the Rust `mem` binary instead of `python -m memory_cli` (the driver entries that ship as binaries,
+`RUST_BINARIES`, run theirs; the other `mem-*` entries stay Python, as they ship). The binary hands every command it has not ported to a sibling `mem-py`, so `prepare` lays out what an install
 has: a folder holding `mem` (`MEM_RUST_BIN`, an absolute path, else `cargo build --profile fast -p mem` once per session, honouring
 `CARGO_TARGET_DIR`) and a copy of this environment's `mem-py` console script (on Windows a trampoline that embeds its
 interpreter path, so the copy runs; no shim, and no test-only lookup in the binary)."""
@@ -25,11 +25,15 @@ from pathlib import Path
 
 import pytest
 from memory_cli.core import resources
-from support import clock
+from support import clock, driver_install, hatch_binaries
 
 VARIABLE = "MEM_IMPL"
 MODE = "python-process"
 RUST_MODE = "rust"
+RUST_BINARIES = hatch_binaries.read()  # `hatch_build.BINARIES`
+STARTS_LOG = (
+    "starts.log"  # the Python starts of the Windows driver install (`support.driver_install`)
+)
 RUST_DIR_VAR = "TEST_RUST_BIN_DIR"  # the session's folder, handed from the pytest controller to its xdist workers
 MARKER = "inprocess_only"
 TIMEOUT = 300
@@ -49,8 +53,10 @@ def rust() -> bool:
     return _IMPL == RUST_MODE
 
 
-def _build_rust_binary() -> Path:
+def _build_rust_binaries() -> dict[str, Path]:
+    """`cargo build` of every binary in `RUST_BINARIES`, named one by one: never "the last executable `-p mem` built"."""
     rust_root = Path(__file__).resolve().parents[2] / "rust"
+    bins = [part for name in RUST_BINARIES for part in ("--bin", name)]
     built = subprocess.run(
         [
             "cargo",
@@ -60,6 +66,7 @@ def _build_rust_binary() -> Path:
             "--locked",
             "-p",
             "mem",
+            *bins,
             "--message-format=json-render-diagnostics",
         ],
         cwd=rust_root,
@@ -67,35 +74,79 @@ def _build_rust_binary() -> Path:
         text=True,
         check=True,
     )
-    for line in reversed(built.stdout.splitlines()):
+    found: dict[str, Path] = {}
+    for line in built.stdout.splitlines():
         message = json.loads(line) if line.startswith("{") else {}
-        if message.get("reason") == "compiler-artifact" and message.get("executable"):
-            return Path(message["executable"])
-    raise RuntimeError("cargo built no executable for `-p mem`")
+        name = message.get("target", {}).get("name")
+        if message.get("reason") == "compiler-artifact" and message.get("executable") and name:
+            found[name] = Path(message["executable"])
+    if missing := [name for name in RUST_BINARIES if name not in found]:
+        raise RuntimeError(f"cargo built no executable for {missing}")
+    return found
+
+
+def _build_rust_binary() -> Path:
+    """The built `mem`."""
+    return _build_rust_binaries()["mem"]
+
+
+def _exe(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def _rust_binaries() -> dict[str, Path]:
+    """The binaries to lay out: `MEM_RUST_BIN` names `mem`, and the others are beside it; else a build."""
+    given = os.environ.get("MEM_RUST_BIN")
+    if not given:
+        return _build_rust_binaries()
+    beside = Path(given).parent
+    return {name: Path(given) if name == "mem" else beside / _exe(name) for name in RUST_BINARIES}
+
+
+def _binary_path(folder: str, name: str) -> Path:
+    """Where the session's folder keeps `name`. A driver binary defers to the `python` of its own installation, which
+    on Windows is not read off `mem-py` (a trampoline): there it sits in the scripts folder of a venv, as in a real
+    install, and elsewhere beside `mem` (it reads the interpreter off `mem-py`)."""
+    if name == "mem" or os.name != "nt":
+        return Path(folder) / _exe(name)
+    return Path(folder, "venv", "Scripts") / _exe(name)
+
+
+def _lay_out(folder: str, binaries: dict[str, Path], launcher: Path) -> None:
+    if os.name == "nt" and any(name != "mem" for name in binaries):
+        driver_install.create(Path(folder) / "venv", Path(folder) / STARTS_LOG)
+    for name, binary in binaries.items():
+        shutil.copy2(binary, _binary_path(folder, name))
+    shutil.copy2(launcher, folder)
 
 
 def prepare() -> str | None:
     """Controller only, once per session (`MEM_IMPL=rust`): the folder `mem` runs from; the caller removes it."""
     if not rust():
         return None
-    binary = Path(os.environ.get("MEM_RUST_BIN") or _build_rust_binary())
+    binaries = _rust_binaries()
     launcher = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
-    if not binary.is_absolute() or not binary.is_file() or not launcher.is_file():
-        raise RuntimeError(
-            f"MEM_IMPL=rust needs the binary ({binary}) and the launcher ({launcher})"
-        )
+    for binary in [*binaries.values(), launcher]:
+        if not binary.is_absolute() or not binary.is_file():
+            raise RuntimeError(f"MEM_IMPL=rust needs {binary} (the binaries and the launcher)")
     folder = tempfile.mkdtemp(prefix="mem-tests-rust-")
-    shutil.copy2(binary, Path(folder) / ("mem.exe" if os.name == "nt" else "mem"))
-    shutil.copy2(launcher, folder)
+    _lay_out(folder, binaries, launcher)
+    if missing := [n for n in RUST_BINARIES if not _binary_path(folder, n).is_file()]:
+        raise RuntimeError(f"MEM_IMPL=rust laid out no binary for {missing} in {folder}")
     _RUST["dir"] = os.environ[RUST_DIR_VAR] = folder
     return folder
 
 
 def mem_command(entry: str | None) -> list[str]:
-    """What starts `mem` (or the `mem-*` entry): the binary in `MEM_IMPL=rust`, else this installation's Python."""
-    if rust() and entry is None:
+    """What starts `mem` (or the `mem-*` entry): the binary in `MEM_IMPL=rust` (the driver binaries as an install
+    ships them, in place of the Python console script; one that is missing fails the test, never runs Python in its
+    place), else this installation's Python."""
+    name = entry or "mem"
+    if rust() and name in RUST_BINARIES:
         assert _RUST["dir"], "process_mode.prepare() did not run"
-        return [str(Path(_RUST["dir"]) / ("mem.exe" if os.name == "nt" else "mem"))]
+        binary = _binary_path(_RUST["dir"], name)
+        assert binary.is_file(), f"MEM_IMPL=rust: the binary {binary} is missing"
+        return [str(binary)]
     return resources.mem_command(entry)
 
 

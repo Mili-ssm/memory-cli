@@ -32,13 +32,13 @@ classifiers = [
 Repository = "https://github.com/Mili-ssm/memory-cli"
 
 [project.scripts]
+# `mem-settle` is not here: it ships as a binary (hatch_build.py) that defers to `python -m memory_cli --bin mem-settle`
 mem-py = "memory_cli.launcher:main"  # the Rust `mem` binary runs this for every command it has not ported
 mem-auto = "memory_cli.entry.auto:main"
 mem-capture = "memory_cli.entry.capture:main"
 mem-corroborate = "memory_cli.entry.corroborate:main"
 mem-integrate = "memory_cli.entry.integrate:main"
 mem-research = "memory_cli.entry.research:main"
-mem-settle = "memory_cli.entry.settle:main"
 mem-synthesize = "memory_cli.entry.synthesize:main"
 
 [dependency-groups]

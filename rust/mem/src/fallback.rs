@@ -26,7 +26,8 @@ const LAUNCHER: &str = if mem_core::platform::WINDOWS {
 };
 
 /// The `mem-py` launcher beside this binary.
-pub(crate) fn launcher() -> Option<PathBuf> {
+#[must_use]
+pub fn launcher() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let resolved = exe.canonicalize().ok();
     [Some(exe), resolved]
@@ -39,7 +40,8 @@ pub(crate) fn launcher() -> Option<PathBuf> {
 /// Runs the engine with `args`, feeding it `input` (what this process already read from standard input) when there
 /// is some. Returns the code to end with: the engine's, or a failure when it cannot be started; on Unix without
 /// `input` it returns only on failure.
-pub(crate) fn run(args: &[OsString], input: Option<&[u8]>) -> i32 {
+#[must_use]
+pub fn run(args: &[OsString], input: Option<&[u8]>) -> i32 {
     let Some(launcher) = launcher() else {
         eprintln!("mem: the Python launcher `{LAUNCHER}` is not next to this binary");
         return EXIT_FAILURE;
@@ -50,6 +52,14 @@ pub(crate) fn run(args: &[OsString], input: Option<&[u8]>) -> i32 {
 fn launch(launcher: &Path, args: &[OsString], input: Option<&[u8]>) -> i32 {
     let mut command = Command::new(launcher);
     command.args(args);
+    run_command("mem", command, input)
+}
+
+/// Runs `command` the way `run` runs the launcher (`exec` on Unix when no input was read, else a relayed child), for
+/// a caller that sets its own program, arguments and environment (the drivers); `who` is the program named in the
+/// error when the command cannot start.
+#[must_use]
+pub fn run_command(who: &str, mut command: Command, input: Option<&[u8]>) -> i32 {
     let started = match input {
         Some(bytes) => start_with_input(&mut command, bytes),
         None => start(&mut command),
@@ -57,7 +67,10 @@ fn launch(launcher: &Path, args: &[OsString], input: Option<&[u8]>) -> i32 {
     match started {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("mem: cannot start {}: {err}", launcher.display());
+            eprintln!(
+                "{who}: cannot start {}: {err}",
+                Path::new(command.get_program()).display()
+            );
             EXIT_FAILURE
         }
     }

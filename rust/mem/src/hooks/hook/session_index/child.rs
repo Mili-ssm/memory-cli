@@ -18,7 +18,7 @@ pub(super) fn text(env: &Env, input: &str, limit: Duration) -> Option<Vec<u8>> {
         return None;
     }
     let deadline = Instant::now() + limit;
-    let launcher = crate::fallback::launcher()?;
+    let launcher = mem::fallback::launcher()?;
     let mut command = Command::new(launcher);
     command
         .args(["session-index", "--hook"])
