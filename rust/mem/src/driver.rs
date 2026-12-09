@@ -3,13 +3,15 @@
 //! runs that entry itself and does not hand the start back to this binary (no loop). Python checks
 //! `MEM_REQUIRE_PROTOCOL` and everything else, so the binary behaves exactly as the Python entry did.
 //!
-//! The interpreter is the one the sibling `mem-py` names (`installation::interpreter`, Unix), else the `python` that
-//! sits beside this binary (a virtual environment's scripts folder, which is where Windows installs it).
+//! The interpreter is the one the sibling `mem-py` names (`installation::interpreter`, Unix), else the `python` of the
+//! installation this binary sits in (`python_of`), never one searched on `PATH`. The stub takes no decision from where
+//! `memory_cli` is (`installation::install` does, for the native paths of `mem`): `python -m memory_cli` imports
+//! whatever Python itself would, as the console script it replaces did.
 
 use crate::{fallback, installation};
 use mem_core::config::Env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const EXIT_FAILURE: i32 = 1;
@@ -28,12 +30,23 @@ fn python_args(entry: &str, args: &[OsString]) -> Vec<OsString> {
         .collect()
 }
 
-/// The interpreter of this installation: `mem-py`'s, else the `python` beside this binary.
+/// The `python` of the installation whose scripts folder holds `exe`: beside it (a virtual environment's `Scripts`
+/// or `bin`), and on Windows also one folder up (a global install keeps `python.exe` in the prefix, its scripts in
+/// `<prefix>\Scripts`).
+fn python_of(exe: &Path, windows: bool) -> Option<PathBuf> {
+    let scripts = exe.parent()?;
+    let prefix = scripts.parent().filter(|_| windows);
+    [Some(scripts), prefix]
+        .into_iter()
+        .flatten()
+        .map(|folder| folder.join(PYTHON))
+        .find(|python| python.is_file())
+}
+
+/// The interpreter of this installation: `mem-py`'s, else the `python` of the folder this binary sits in.
 fn interpreter(env: &Env) -> Option<PathBuf> {
-    installation::interpreter(env).or_else(|| {
-        let exe = std::env::current_exe().ok()?;
-        Some(exe.parent()?.join(PYTHON)).filter(|python| python.is_file())
-    })
+    installation::interpreter(env)
+        .or_else(|| python_of(&std::env::current_exe().ok()?, mem_core::platform::WINDOWS))
 }
 
 /// Ends the process like the Python entry `entry` would with `args`: the code to exit with (on Unix a start that
@@ -48,12 +61,12 @@ pub fn defer_to_python(entry: &str, args: &[OsString]) -> i32 {
     command
         .args(python_args(entry, args))
         .env("MEM_IMPL", "python");
-    fallback::run_command(command, None)
+    fallback::run_command(entry, command, None)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::python_args;
+    use super::{PYTHON, python_args, python_of};
     use std::ffi::OsString;
 
     #[test]
@@ -73,5 +86,28 @@ mod tests {
             ]
         );
         assert_eq!(python_args("mem-settle", &[]).len(), 5);
+    }
+
+    #[test]
+    fn the_python_is_beside_the_binary_or_on_windows_one_folder_up() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let scripts = dir.path().join("Scripts");
+        std::fs::create_dir(&scripts).expect("scripts");
+        let exe = scripts.join("mem-settle");
+        assert_eq!(python_of(&exe, true), None);
+        std::fs::write(dir.path().join(PYTHON), "").expect("prefix python");
+        assert_eq!(python_of(&exe, true), Some(dir.path().join(PYTHON)));
+        assert_eq!(
+            python_of(&exe, false),
+            None,
+            "only Windows keeps it in the prefix"
+        );
+        std::fs::write(scripts.join(PYTHON), "").expect("venv python");
+        assert_eq!(
+            python_of(&exe, true),
+            Some(scripts.join(PYTHON)),
+            "beside wins"
+        );
+        assert_eq!(python_of(&exe, false), Some(scripts.join(PYTHON)));
     }
 }

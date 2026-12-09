@@ -22,33 +22,41 @@ def _hand_over(name: str, args: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    # One static import per name, so the import graph sees each edge; the other entries stay unloaded.
+    # One static import per name, so the import graph sees each edge; the other entries stay unloaded. A start that
+    # the binary takes over hands over before its entry is imported.
     name = sys.argv[2] if sys.argv[1:2] == ["--bin"] and sys.argv[2:3] else ""
     if name == "mem-auto":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import auto
 
         main = auto.main
     elif name == "mem-capture":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import capture
 
         main = capture.main
     elif name == "mem-corroborate":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import corroborate
 
         main = corroborate.main
     elif name == "mem-integrate":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import integrate
 
         main = integrate.main
     elif name == "mem-research":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import research
 
         main = research.main
     elif name == "mem-settle":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import settle
 
         main = settle.main
     elif name == "mem-synthesize":
+        _hand_over(name, sys.argv[3:])
         from memory_cli.entry import synthesize
 
         main = synthesize.main
@@ -60,6 +68,5 @@ if __name__ == "__main__":
 
         main = launcher.main
     if name:
-        _hand_over(name, sys.argv[3:])
         sys.argv = [name, *sys.argv[3:]]
     sys.exit(main())
