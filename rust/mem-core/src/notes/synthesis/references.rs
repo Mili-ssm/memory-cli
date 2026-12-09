@@ -67,7 +67,7 @@ pub(super) fn normal_parts(path: &str) -> Vec<&str> {
 }
 
 /// `units._is_ref`: a relative link into a note folder (the folders may be reached through leading `..`).
-fn is_ref(target: &str) -> bool {
+pub(super) fn is_ref(target: &str) -> bool {
     if target.starts_with(['#', '/']) || target.starts_with("mailto:") || has_scheme(target) {
         return false;
     }

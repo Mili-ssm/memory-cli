@@ -42,6 +42,20 @@ pub(in crate::notes) fn with_reference(
     change::add_reference(&root.join(FOLDER), text, unit, target)
 }
 
+/// `prepare_add` of `syntheses/edit.py` for a file that loads: the file's text with `## heading` and `body` added and
+/// `updated:` set to `today`. `None` for every refusal of Python's and every shape this port does not judge.
+pub(in crate::notes) fn with_section(
+    root: &Path,
+    file: &str,
+    (heading, body): (&str, &str),
+    today: &str,
+) -> Option<String> {
+    let accepts = |text: &str| sources::accepts(text, &|target| note_path(root, target));
+    section::add(file, (heading, body), today, &accepts)
+        .ok()
+        .map(|edited| edited.text)
+}
+
 /// `apply_part_text`: the file with the body of the section `handle` replaced by `new`; every other byte stays.
 /// `None` for a file this port does not read or a section it does not find.
 pub(in crate::notes) fn apply_part_text(file: &str, handle: &str, new: &str) -> Option<String> {

@@ -35,7 +35,10 @@ pub use project_synthesis::{Request as ProjectPartRequest, add_part as add_proje
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Answer, Flags, Mode, note_block, synthesis_block};
-pub use split::{candidate as split_candidate, status as split_status};
+pub use split::{
+    SplitApplyRequest, candidate as split_candidate, split_apply, split_preview,
+    status as split_status,
+};
 pub use synthesis::{
     AttachRequest, Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb,
     attach_note, new_synthesis, write_part,

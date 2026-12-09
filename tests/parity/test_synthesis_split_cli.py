@@ -5,8 +5,9 @@ Same method as `test_synthesis_add_cli.py`: one machine (a project, a store with
 has seven notes on a descendant topic, a data folder) is built once; each case resets a copy, runs the command through
 `mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under the
 machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral
-cases show that the binary writes nothing and hands the call over. `--preview`, `--apply`, `--undo`, `--recover`,
-`--group`, a split history to check and every refusal of Python's are Python's.
+cases show that the binary writes nothing and hands the call over. `--undo`, `--recover`, a split history to
+check and every refusal of Python's that the port does not word are Python's; `--preview` and `--apply` are in
+`test_synthesis_split_apply_cli.py`.
 """
 
 from __future__ import annotations
@@ -277,7 +278,7 @@ DEFERRED = {
     "a-broken-synthesis": (candidate(), store_file("syntheses/broken.md", "no frontmatter\n")),
     "a-receipt": (STATUS, a_receipt),
     "a-reference-that-is-no-handle": (candidate("s:Queues#basics"), None),
-    "preview": (["synthesis", "split", "--preview", "p.json"], store_file("../proj/p.json", "{}")),
+    "preview-of-a-file-that-is-not-there": (["synthesis", "split", "--preview", "p.json"], None),
     "apply": (["synthesis", "split", "--apply", "p.json"], None),
     "apply-with-a-group": (["synthesis", "split", "--apply", "p.json", "--group", "0" * 32], None),
     "recover": (["synthesis", "split", "--recover"], None),
