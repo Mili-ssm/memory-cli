@@ -503,3 +503,14 @@ def test_other_forms_of_the_command_are_left_to_python(extra, rig):
 
 def test_a_group_without_a_file_is_left_to_python(rig):
     defers(rig, write_rows(row("n1")), args=["synthesis", "integrate", "--group", GROUP])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_a_file_that_cannot_be_written_is_refused_and_nothing_is_written(lone, machine, tmp_path):
+    def read_only(work: Path) -> None:
+        (store_of(work) / "syntheses" / "queues.md").chmod(0o444)
+
+    (code, _, err), _ = run_one(
+        lone, machine, tmp_path, together(write_rows(row("n1")), read_only), ["--group", GROUP]
+    )
+    assert (code, err) == (2, "mem: not writable: queues.md\n")

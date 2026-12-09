@@ -372,7 +372,10 @@ DEFERRED = {
     ),
     "a-topic-file-with-bad-yaml": (CANDIDATES, store_file("topics.yaml", "a: [unclosed\n")),
     "a-topic-file-with-odd-keys": (CANDIDATES, store_file("topics.yaml", "1: {}\nqueue: {}\n")),
-    "a-rows-file": (["synthesis", "integrate", "rows.txt"], store_file("../proj/rows.txt", "")),
+    "a-rows-file-with-a-unit-row": (
+        ["synthesis", "integrate", "rows.txt"],
+        store_file("../proj/rows.txt", "n1 | s:queues#basics | unit 1 | 0123456789\n"),
+    ),
     "recover": (["synthesis", "integrate", "--recover"], None),
     "candidates-with-a-group": (["synthesis", "integrate", "--candidates", "--group", "g"], None),
     "candidates-with-a-file": (["synthesis", "integrate", "--candidates", "rows.txt"], None),
