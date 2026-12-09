@@ -127,7 +127,19 @@ def masked(files: dict[str, object]) -> dict[str, object]:
     return files
 
 
+# Lock descriptors a setup holds while a call runs. Released before the next reset: Windows cannot delete an open file.
+HELD: list[int] = []
+
+
+def release_held() -> None:
+    from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level]
+
+    while HELD:
+        locks.release(HELD.pop())
+
+
 def outcome(command, machine, tmp_path, calls, setup):
+    release_held()
     work = reset(machine, tmp_path / "m")
     if setup is not None:
         setup(work)
@@ -404,7 +416,7 @@ HOOK = [*COMMIT, "--hook"]
 DETACHED = [*HOOK, "--detached", "--point", "start"]
 
 
-def hold_curation_lock(held: list[int]) -> Callable[[Path], None]:
+def hold_curation_lock() -> Callable[[Path], None]:
     """An automatic curation run holds the store's lock while the call runs (the setup runs after each reset)."""
     from memory_cli.core import auto_state, jobs  # ruff: ignore[import-outside-top-level] - only these cases need the engine
     from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level]
@@ -413,7 +425,7 @@ def hold_curation_lock(held: list[int]) -> Callable[[Path], None]:
         folder = auto_state.auto_dir(work / "home" / "data", store_of(work))
         folder.mkdir(parents=True)
         fd = locks.open_lock(folder / jobs.LOCK_NAME, 0o600)
-        held.append(fd)
+        HELD.append(fd)
         locks.try_lock(fd)  # raises when it cannot
         assert locks.is_held(folder / jobs.LOCK_NAME), "the curation lock is not held"
 
@@ -509,16 +521,12 @@ def test_the_hook_runs_natively_under_a_protocol_python_serves(value, lone, mach
 
 
 def test_the_hook_leaves_the_commit_to_a_running_curation(lone, machine, tmp_path):
-    held: list[int] = []
     try:
-        setup = chain(touch_note, hold_curation_lock(held))
+        setup = chain(touch_note, hold_curation_lock())
         assert run_one(lone, machine, tmp_path, DETACHED, setup) == (0, "", "")
         assert run_one(lone, machine, tmp_path, HOOK, setup) == (0, "", "")
     finally:
-        from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level]
-
-        for fd in held:
-            locks.release(fd)
+        release_held()
 
 
 # --- what Python answers --------------------------------------------------------------------------------------------
