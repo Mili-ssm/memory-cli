@@ -35,3 +35,8 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 # Signal handlers (`platform/relay`): `rustix` offers no `sigaction`.
 libc = "0.2"
+
+# Integration test that spawns processes (it re-runs its own binary as the fake child), so it brings its own `main`.
+[[test]]
+name = "headless_run"
+harness = false

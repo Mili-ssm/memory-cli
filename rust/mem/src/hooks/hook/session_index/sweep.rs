@@ -7,7 +7,7 @@
 //! needs the sweep where the interpreter or that folder cannot be learned exactly (`installation`) goes to Python
 //! before standard input is read.
 
-use crate::installation::Install;
+use mem::installation::Install;
 use mem_core::config::Env;
 use mem_core::platform::executables::find_claude;
 use mem_core::platform::processes::spawn_detached;

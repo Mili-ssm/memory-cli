@@ -4,8 +4,8 @@ Same method as `test_memory_edit_cli.py`: one machine (a project, a store of not
 templates, a data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and
 runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine are compared (notes as
 their canonical tagged form). The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show that the binary writes nothing and hands the call over. `--body-file`, `--part-of`, every
-refusal of Python's are Python's. `--body-file` (a file or standard input) and the covering hint of a knowledge note in
+deferral cases show that the binary writes nothing and hands the call over. Every refusal of Python's is
+Python's (`--part-of` that is native is in `test_new_part_of_cli.py`). `--body-file` (a file or standard input) and the covering hint of a knowledge note in
 a store with syntheses are native (Task 12d3).
 """
 

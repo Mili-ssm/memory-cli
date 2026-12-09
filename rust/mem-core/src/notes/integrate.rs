@@ -10,7 +10,7 @@ mod plan;
 mod rows;
 
 pub use self::apply::{Request as IntegrateRowsRequest, integrate_rows};
-pub(in crate::notes) use self::plan::{member_edits, plain_notes, set_part_of};
+pub(in crate::notes) use self::plan::{member_edits, plain_notes};
 use super::meta::get;
 use super::synthesis::{Loaded, fingerprint, is_summary, load, short_digest, unit_texts};
 use super::topics::{Topics, TopicsError};

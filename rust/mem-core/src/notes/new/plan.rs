@@ -227,14 +227,20 @@ fn knowledge(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<
     if !is_knowledge_stem(slug) || reads_as_instruction(slug) || slug.len() > MAX_KNOWLEDGE_NAME {
         return Err("a name that breaks the rules");
     }
-    let meta = pairs(vec![
+    let mut fields = vec![
         ("claim", text(claim)),
         ("topics", list(topics)),
         ("confidence", text(args.get("confidence")?)),
         ("level", text(args.get("level")?)),
         ("origin", text(args.get("origin")?)),
         ("updated", text(today)),
-    ]);
+    ];
+    // `--part-of`: the call adds the link and its stamp as two more options (the schema keeps them last)
+    if let Some(part_of) = args.find("part_of") {
+        fields.push(("part_of", text(part_of)));
+        fields.push(("part_of_hash", text(args.get("part_of_hash")?)));
+    }
+    let meta = pairs(fields);
     Ok(Target {
         rel: format!("knowledge/{domain}/{slug}.md"),
         meta,

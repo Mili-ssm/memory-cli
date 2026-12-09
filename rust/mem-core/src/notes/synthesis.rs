@@ -16,6 +16,7 @@ mod covered;
 mod headings;
 mod join;
 mod library;
+mod link;
 mod part;
 mod plan;
 mod references;
@@ -28,9 +29,12 @@ pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
 pub(in crate::notes) use self::headings::{handle_of, headings};
 pub(in crate::notes) use self::join::{
-    append_claim, apply_part_text, is_accepted, is_listed, with_reference, with_section,
+    append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
+    with_section,
 };
 pub use self::library::{Library, SectionHit};
+pub(in crate::notes) use self::link::section_ref;
+pub use self::link::{AttachRequest, attach_note};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::section::bumped;

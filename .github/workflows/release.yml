@@ -70,7 +70,7 @@ jobs:
     name: test-artifact (${{ matrix.os }}, py${{ matrix.python }})
     needs: build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 50  # the full suite; cancelled at 25 on macOS 3.12/3.14 and Windows 3.12 on 2026-12-09 (ci.yml gives the same suite 45-60 min)
     strategy:
       fail-fast: false
       matrix:

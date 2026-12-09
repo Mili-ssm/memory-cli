@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 from memory_cli.core import resources
+from support import hatch_binaries
 from support.paths import PACKAGE
 
 pytestmark = pytest.mark.slow
@@ -61,7 +62,11 @@ def test_every_console_script_entry_has_a_bin_name_and_vice_versa():
     scripts = set(re.findall(r'^(mem-[a-z]+) = "memory_cli', pyproject, re.MULTILINE))
     scripts.discard("mem-py")  # the launcher behind the Rust `mem`, not an entry with a bin name
     assert scripts, "no console scripts found in pyproject.toml"
-    assert names == scripts
+    driver_binaries = {
+        name for name in hatch_binaries.read() if name != "mem"
+    }  # a native binary that defers to its entry
+    assert driver_binaries, "no driver binaries found in hatch_build.py"
+    assert names == scripts | driver_binaries
 
 
 def test_a_closed_pipe_ends_quietly_with_the_sigpipe_status(tmp_path):

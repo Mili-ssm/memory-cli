@@ -9,7 +9,7 @@ use super::rows::{Action, Row};
 use super::{flat, handle_of, is_knowledge_rel};
 use crate::config::{self, Env};
 use crate::files;
-use crate::frontmatter::{self, set_field};
+use crate::frontmatter::set_field;
 use crate::memories::scan::{Term, read_terms, secret_in, term_hits};
 use crate::notes::discover::{note_files, read_text, split};
 use crate::notes::discover_notes;
@@ -17,7 +17,7 @@ use crate::notes::meta::get;
 use crate::notes::resolve::{Resolved, resolve_note};
 use crate::notes::synthesis::{
     Added, append_claim, apply_part_text, bumped, fingerprint, is_accepted, is_current, is_handle,
-    is_listed, is_summary, load_one, note_fingerprint, unit_texts, with_reference,
+    is_listed, is_summary, load_one, note_fingerprint, set_part_of, unit_texts, with_reference,
 };
 use crate::py;
 use crate::yaml::Value;
@@ -463,22 +463,6 @@ pub(in crate::notes) fn plain_notes(root: &Path) -> Result<(), Unjudged> {
         }
     }
     Ok(())
-}
-
-/// `_set_part_of`: the note with `part_of` and `part_of_hash` set last in its frontmatter; `None` without one.
-pub(in crate::notes) fn set_part_of(text: &str, part_of: &str, digest: &str) -> Option<String> {
-    let parts = frontmatter::split(text)?;
-    let head = parts.head();
-    let mut lines: Vec<&str> = head.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    lines.retain(|line| !line.starts_with("part_of:") && !line.starts_with("part_of_hash:"));
-    let part_of = format!("part_of: \"{part_of}\"");
-    let digest = format!("part_of_hash: \"{digest}\"");
-    lines.extend([part_of.as_str(), digest.as_str()]);
-    let head: String = lines.iter().flat_map(|line| [*line, "\n"]).collect();
-    Some(frontmatter::join(&head, parts.body, Some(&parts)))
 }
 
 /// `integrate_changes`: the plan, or [`Unjudged`].

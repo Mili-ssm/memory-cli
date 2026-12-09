@@ -6,6 +6,7 @@ use super::change::{self, Added};
 use super::part::note_path;
 use super::section::{self, Refused};
 use super::sources;
+use crate::frontmatter;
 use std::path::Path;
 
 /// Whether the part's closing `Sources:` line lists `target` already (listed by target: the same note under another
@@ -68,6 +69,22 @@ pub(in crate::notes) fn apply_part_text(file: &str, handle: &str, new: &str) -> 
     lines.push(&replaced);
     lines.extend(&doc.lines[target.end..]);
     Some(lines.join("\n"))
+}
+
+/// `_set_part_of`: the note with `part_of` and `part_of_hash` set last in its frontmatter; `None` without one.
+pub(in crate::notes) fn set_part_of(text: &str, part_of: &str, digest: &str) -> Option<String> {
+    let parts = frontmatter::split(text)?;
+    let head = parts.head();
+    let mut lines: Vec<&str> = head.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    lines.retain(|line| !line.starts_with("part_of:") && !line.starts_with("part_of_hash:"));
+    let part_of = format!("part_of: \"{part_of}\"");
+    let digest = format!("part_of_hash: \"{digest}\"");
+    lines.extend([part_of.as_str(), digest.as_str()]);
+    let head: String = lines.iter().flat_map(|line| [*line, "\n"]).collect();
+    Some(frontmatter::join(&head, parts.body, Some(&parts)))
 }
 
 #[cfg(test)]

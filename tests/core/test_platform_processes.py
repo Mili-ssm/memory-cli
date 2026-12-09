@@ -170,3 +170,44 @@ def test_parent_executable_is_none_off_linux_without_reading_proc(monkeypatch):
     monkeypatch.setattr(processes, "LINUX", False)
     monkeypatch.setattr(os, "readlink", lambda path: pytest.fail("no /proc here"))
     assert processes.parent_executable() is None
+
+
+def test_hand_over_execs_the_binary_on_posix(monkeypatch):
+    monkeypatch.setattr(processes, "WINDOWS", False)
+    seen: list[tuple[object, list[str]]] = []
+    monkeypatch.setattr(os, "execv", lambda path, argv: seen.append((path, argv)))
+    binary = Path("/b/mem-settle")
+    processes.hand_over(binary, ["status"])
+    assert seen == [(binary, [str(binary), "status"])]
+
+
+def test_hand_over_returns_when_the_binary_cannot_start_on_posix(monkeypatch):
+    monkeypatch.setattr(processes, "WINDOWS", False)
+
+    def refused(path, argv):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(os, "execv", refused)
+    assert processes.hand_over(Path("/b/mem-settle"), []) is None
+
+
+def test_hand_over_returns_when_the_binary_cannot_start_on_windows(monkeypatch):
+    monkeypatch.setattr(processes, "WINDOWS", True)
+    handlers: list[object] = []
+    monkeypatch.setattr(signal, "signal", lambda signum, handler: handlers.append(handler) or "old")
+
+    def refused(cmd):
+        raise FileNotFoundError(2, "gone")
+
+    monkeypatch.setattr(subprocess, "call", refused)
+    assert processes.hand_over(Path("b.exe"), []) is None
+    assert handlers == [signal.SIG_IGN, "old"]  # Ctrl+C is given back to Python
+
+
+def test_hand_over_ends_with_the_exit_code_of_the_binary_on_windows(monkeypatch):
+    monkeypatch.setattr(processes, "WINDOWS", True)
+    monkeypatch.setattr(signal, "signal", lambda signum, handler: None)
+    monkeypatch.setattr(subprocess, "call", lambda cmd: 7)
+    with pytest.raises(SystemExit) as stop:
+        processes.hand_over(Path("b.exe"), ["x"])
+    assert stop.value.code == 7

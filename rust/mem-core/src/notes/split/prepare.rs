@@ -10,7 +10,8 @@ use super::{no_links, refusal};
 use crate::config::{self, Env};
 use crate::memories::scan::{read_terms, secret_in, term_hits};
 use crate::memories::{Outcome, defer};
-use crate::notes::integrate::{member_edits, plain_notes, set_part_of};
+use crate::notes::integrate::{member_edits, plain_notes};
+use crate::notes::synthesis::set_part_of;
 use crate::notes::synthesis::{
     apply_part_text, bumped, conserves, handle_of, is_accepted, is_summary, note_fingerprint,
     render, supports, with_section, with_see_also,

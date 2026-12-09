@@ -43,3 +43,18 @@ def test_a_timeout_kills_the_children_of_the_run(monkeypatch, tmp_path):
             return
         time.sleep(0.1)
     pytest.fail("the grandchild outlived the timeout")
+
+
+def test_a_missing_binary_fails_in_rust_mode_instead_of_running_python(monkeypatch, tmp_path):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
+    monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path))
+    for name in process_mode.RUST_BINARIES:
+        entry = None if name == "mem" else name
+        with pytest.raises(AssertionError, match="is missing"):
+            process_mode.mem_command(entry)
+
+
+def test_an_entry_without_a_binary_runs_python_in_rust_mode(monkeypatch, tmp_path):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
+    monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path))
+    assert process_mode.mem_command("mem-auto")[-2:] == ["--bin", "mem-auto"]
