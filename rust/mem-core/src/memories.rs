@@ -18,6 +18,7 @@ mod matching;
 mod merge;
 mod model;
 mod move_memory;
+mod pair;
 mod parse;
 mod project_link;
 mod remember;
@@ -43,7 +44,7 @@ pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
 };
-pub use distinct::distinct;
+pub use distinct::{distinct, distinct_deferral, distinct_pair};
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
 pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, Which, memories, rules as rules_listing,
@@ -56,6 +57,8 @@ pub use matching::{
     pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
 pub use merge::{global_lifetimes_native, merge, merge_pair, pair_deferral};
+pub use pair::PairFailure;
+
 use model::SHORT_LIMIT;
 pub use model::{
     GLOBAL_DIR, KINDS, MANUAL, Memory, ORIGINS, PROJECT_DIR, REACHES, STATUSES, Scope, TRIAGES,
@@ -74,7 +77,7 @@ pub use restore::{Logged, last_logged, put_back, restore};
 pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
-pub use supersede::supersede;
+pub use supersede::{supersede, supersede_deferral, supersede_pair};
 pub use terms::{Request as TermsRequest, terms_command};
 pub use triage::{Verb as TriageVerb, triage};
 pub use unsupported::Unsupported;

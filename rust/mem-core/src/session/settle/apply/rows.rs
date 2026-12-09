@@ -1,10 +1,12 @@
 //! The rules each verdict row must pass (`verdicts.py::_Run._row` and the refusals it asks): a pure judgment of one
 //! row against the memories and the pairs `pending` lists now, and the handles an earlier row already changed.
 //!
-//! A row that Python would hand to `supersede` or `distinct`, or to a merge this port does not write, or a reason
-//! the scans do not clear, is [`Outcome::Defer`]: nothing here knows of a write.
+//! A row whose action this port does not write exactly as Python does (`merge`, `supersede`, `distinct` through
+//! their `*_deferral`), or a reason the scans do not clear, is [`Outcome::Defer`]: nothing here knows of a write.
 
-use crate::memories::{Memory, Outcome, defer, flagged_words, pair_deferral};
+use crate::memories::{
+    Memory, Outcome, distinct_deferral, flagged_words, pair_deferral, supersede_deferral,
+};
 use crate::py::{squash, strip};
 use crate::session::settle::found::{Found, newer_of, sides};
 use crate::session::settle::state::Json;
@@ -23,12 +25,21 @@ pub(super) struct Row {
     pub(super) reason: String,
 }
 
-/// A merge the row asks for: the newer record stays, the older is merged into it.
-pub(super) struct Merge<'m> {
+/// What a row asks of its pair, with what the port decided beforehand.
+pub(super) enum Action {
+    /// The sum of the observations the merge writes.
+    Merge(u64),
+    Supersede,
+    Distinct,
+}
+
+/// The action a row asks for: the newer record, the older one (`verdicts._act` hands them to the action as it
+/// needs them).
+pub(super) struct Act<'m> {
     pub(super) row: Row,
-    pub(super) keep: &'m Memory,
-    pub(super) drop: &'m Memory,
-    pub(super) observed: u64,
+    pub(super) newer: &'m Memory,
+    pub(super) older: &'m Memory,
+    pub(super) action: Action,
 }
 
 /// What a row comes to.
@@ -37,7 +48,7 @@ pub(super) enum Verdict<'m> {
     Refused(String),
     /// The pair is left as it is: the line, and the row for the bookkeeping.
     Nothing(Row, String),
-    Merge(Merge<'m>),
+    Act(Act<'m>),
 }
 
 /// `_parse_row`: the four texts of an object.
@@ -160,9 +171,6 @@ impl<'m> Judge<'m> {
                 "refused\trow {number}\ta row needs a, b, decision and reason as text"
             )));
         };
-        if matches!(row.decision.as_str(), "supersede" | "distinct") {
-            return defer("a verdict that supersedes or keeps apart: Python writes it");
-        }
         let refused = |why: String| Ok(Verdict::Refused(format!("refused\trow {number}\t{why}")));
         if let Some(why) = self.refusal(&row, touched) {
             return refused(why);
@@ -175,17 +183,30 @@ impl<'m> Judge<'m> {
             return Ok(Verdict::Nothing(row, line));
         }
         reason_ok(&row.reason)?;
-        let Some((keep, drop)) = self.order(&row.a, &row.b) else {
+        // distinct: the order carries no meaning
+        let told = self.order(&row.a, &row.b);
+        if row.decision != "distinct" && told.is_none() {
             return refused(
                 "cannot tell which is newer (same creation date, both or neither judged): only distinct or nothing are allowed".to_owned(),
             );
+        }
+        let (newer, older) = told.unwrap_or_else(|| self.sides_of(&row.a, &row.b));
+        let action = match row.decision.as_str() {
+            "merge" => Action::Merge(pair_deferral(self.store, newer, older)?),
+            "supersede" => {
+                supersede_deferral(self.store, older, newer)?;
+                Action::Supersede
+            }
+            _ => {
+                distinct_deferral(self.store, older, newer)?;
+                Action::Distinct
+            }
         };
-        let observed = pair_deferral(self.store, keep, drop)?;
-        Ok(Verdict::Merge(Merge {
+        Ok(Verdict::Act(Act {
             row,
-            keep,
-            drop,
-            observed,
+            newer,
+            older,
+            action,
         }))
     }
 }

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -281,3 +283,34 @@ def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(
         ["distinct", "m:alpha", "m:beta"],
         setup=seed_registry(registry),
     )
+
+
+LONG = (
+    "x" * 244
+)  # the file name fits a folder, the temporary file `replace_file` makes beside it does not
+TEMPORARY = re.compile(
+    r"\.[A-Za-z0-9_]{6,8}\.tmp"
+)  # the random part of that temporary file's name (6 characters in Rust, 8 in Python)
+
+
+def long_named(work: Path) -> None:
+    folder = work / "home" / "proj" / ".memory"
+    (folder / "alpha.md").rename(folder / f"{LONG}.md")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a 250-character file name passes MAX_PATH only with long paths"
+)
+def test_a_failed_write_is_refused_in_the_words_of_python(lone, machine, tmp_path):
+    [(code, out, err)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["distinct", f"m:{LONG}", "m:beta"])],
+        long_named,
+        mask=TEMPORARY,
+    )
+    assert (code, out) == (2, "")
+    assert re.match(r"mem: \[Errno \d+\] File name too long: ", err), (
+        err
+    )  # 36 on Linux, 63 on macOS

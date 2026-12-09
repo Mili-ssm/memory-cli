@@ -7,9 +7,9 @@
 
 use super::command::act::{Call, refusal};
 use super::command::scope::{self, held};
-use super::command::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, run_locked,
-};
+use super::command::{Outcome, defer, done, log_usage_line, refresh_registry, run_locked};
+use super::merge::writable_records;
+use super::pair::{PairFailure, of_py, of_update};
 use super::{Memory, log_before, update, writable};
 use crate::memories::locations::register;
 use crate::usage::{self, Json};
@@ -43,21 +43,11 @@ fn decide(call: &Call, new: &str) -> Result<Decision, Outcome> {
         return defer("a handle that is not in the scope the call names");
     };
     let both = [old, new];
-    for memory in both {
-        let path = memory.path.as_deref().unwrap_or(Path::new(""));
-        if memory.error.is_some() {
-            return defer("an unreadable record");
-        }
-        if in_read_only_store(call.store, &[path]) {
-            return defer("a record in a read-only store");
-        }
-    }
+    writable_records(call.store, both)?;
     if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
         return Err(refused);
     }
-    if writable(old).is_err() {
-        return defer("a record whose YAML this port does not write back");
-    }
+    rewritable(old)?;
     let root = scopes.root.clone();
     let registry = scope::registry(call.env, root.as_deref(), old.scope, call.today)?;
     Ok(Decision {
@@ -68,9 +58,34 @@ fn decide(call: &Call, new: &str) -> Result<Decision, Outcome> {
     })
 }
 
-/// The writes, in Python's order: the log line, then the mark on the old record.
-fn apply(call: &Call, decision: &Decision) -> Outcome {
-    let (old, new) = (&decision.old, &decision.new);
+/// Whether the old record can be marked, decided before any lock: both are readable and outside a read-only
+/// store, and the YAML of the old one is written back exactly. `settle apply` decides a row through this.
+///
+/// # Errors
+/// [`Outcome::Defer`] for a record the port cannot write back exactly.
+pub fn supersede_deferral(store: Option<&Path>, old: &Memory, new: &Memory) -> Result<(), Outcome> {
+    writable_records(store, [old, new])?;
+    rewritable(old)
+}
+
+fn rewritable(old: &Memory) -> Result<(), Outcome> {
+    if writable(old).is_err() {
+        return defer("a record whose YAML this port does not write back");
+    }
+    Ok(())
+}
+
+/// `_supersede_pair`'s writes, in Python's order: the log line, then the mark on the old record. `now` is the
+/// stamp `usage::utc_stamp` gives. The line it prints.
+///
+/// # Errors
+/// The failure, after the writes that came before it.
+pub fn supersede_pair(
+    old: &Memory,
+    new: &Memory,
+    today: &str,
+    now: &str,
+) -> Result<String, PairFailure> {
     let changes = [
         (
             "status".to_owned(),
@@ -81,17 +96,18 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
             Some(Value::Str(new.handle.clone())),
         ),
     ];
+    log_before(old, "supersede", now).map_err(|error| of_py(&error))?;
+    update(old, today, &changes).map_err(|error| of_update(&error))?;
+    Ok(format!("m:{}\tsuperseded by m:{}", old.handle, new.handle))
+}
+
+fn apply(call: &Call, decision: &Decision) -> Outcome {
+    let (old, new) = (&decision.old, &decision.new);
     let now = usage::utc_stamp(call.env);
-    let written = log_before(old, "supersede", &now)
-        .map_err(|error| error.message)
-        .and_then(|()| {
-            update(old, call.today, &changes)
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        });
-    if let Err(message) = written {
-        return refusal("", &message);
-    }
+    let line = match supersede_pair(old, new, call.today, &now) {
+        Ok(line) => line,
+        Err(failure) => return refusal("", &failure.message),
+    };
     if let (Some(root), true) = (&decision.root, decision.registry.is_some()) {
         refresh_registry(call.env, root, call.today);
     }
@@ -100,11 +116,7 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
         ("scope", Json::Str(old.scope.name().to_owned())),
     ];
     log_usage_line(call.store, &entry, call.env, call.cwd);
-    done(
-        format!("m:{}\tsuperseded by m:{}\n", old.handle, new.handle),
-        String::new(),
-        0,
-    )
+    done(format!("{line}\n"), String::new(), 0)
 }
 
 /// `mem supersede OLD NEW`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].

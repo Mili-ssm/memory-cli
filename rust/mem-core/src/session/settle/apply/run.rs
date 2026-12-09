@@ -1,14 +1,16 @@
 //! The rows of a verdicts file one after the other, each written before the next is judged (`_Run.run_rows`,
-//! `_apply`, `_record`): the merge it asks for through `merge_pair`, the sha of both files before and after, and
+//! `_apply`, `_record`): the action it asks for through `merge_pair`, `supersede_pair` or `distinct_pair`, the sha of both files before and after, and
 //! the line it appends to `.settle-log`.
 //!
-//! A failure of the merge is a `failed` row, with `"partial": true` in the log, when it changed a record, and a
-//! refused row when it changed none. A write that fails outside the merge ends the command, as Python's does.
+//! A failure of the action is a `failed` row, with `"partial": true` in the log, when it changed a record, and a
+//! refused row when it changed none. A write that fails outside the action ends the command, as Python's does.
 
 use super::log::{Settling, line};
-use super::rows::{Judge, Merge, Verdict};
+use super::rows::{Act, Action, Judge, Verdict};
 use crate::files::io_error;
-use crate::memories::{Memory, Outcome, done, merge_pair, screen};
+use crate::memories::{
+    Memory, Outcome, PairFailure, distinct_pair, done, merge_pair, screen, supersede_pair,
+};
 use crate::platform::safe_io;
 use crate::session::settle::state::Json;
 use crate::session::settle::{LOG_NAME, Request, sha_hex};
@@ -93,22 +95,33 @@ impl<'a> Run<'a> {
                 self.decided.insert(sorted_pair(&row.a, &row.b));
                 self.lines.push(line);
             }
-            Verdict::Merge(merge) => self.merge(&merge)?,
+            Verdict::Act(act) => self.act(&act)?,
         }
         Ok(())
     }
 
-    /// `_apply` of a merge.
-    fn merge(&mut self, merge: &Merge) -> Result<(), Outcome> {
-        let Merge {
-            row,
-            keep,
-            drop,
-            observed,
-        } = merge;
-        let before = [sha_of(keep)?, sha_of(drop)?];
+    /// The action of a row, through the code of `mem merge`, `mem supersede` or `mem distinct` (`verdicts._act`).
+    fn attempt(&self, act: &Act) -> Result<String, PairFailure> {
+        let (newer, older) = (act.newer, act.older);
         let now = usage::utc_stamp(self.request.env);
-        let result = merge_pair(keep, drop, *observed, (self.request.today, &now));
+        let (today, now) = (self.request.today, now.as_str());
+        match act.action {
+            Action::Merge(observed) => merge_pair(newer, older, observed, (today, now)),
+            Action::Supersede => supersede_pair(older, newer, today, now),
+            Action::Distinct => distinct_pair(older, newer, today, now),
+        }
+    }
+
+    /// `_apply`.
+    fn act(&mut self, act: &Act) -> Result<(), Outcome> {
+        let Act {
+            row,
+            newer: keep,
+            older: drop,
+            ..
+        } = act;
+        let before = [sha_of(keep)?, sha_of(drop)?];
+        let result = self.attempt(act);
         let mut files = Vec::new();
         for (memory, before) in [keep, drop].into_iter().zip(before) {
             // a record that cannot be read again is left out, as `_changed_files` leaves it

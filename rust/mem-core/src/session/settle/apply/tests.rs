@@ -1,6 +1,6 @@
 use super::finish::check;
 use super::log::{Settling, line};
-use super::rows::{Judge, Verdict};
+use super::rows::{Action, Judge, Verdict};
 use crate::memories::{Memory, Outcome, Scope, parse_text};
 use crate::session::settle::found::pending;
 use crate::session::settle::state::{Json, State};
@@ -57,10 +57,14 @@ fn verdict(raw: &Json, touched: &[&str]) -> Result<String, Outcome> {
     let touched = touched.iter().map(|handle| (*handle).to_owned()).collect();
     match judge.judge(1, raw, &touched, &mut |_| Ok(()))? {
         Verdict::Refused(text) | Verdict::Nothing(_, text) => Ok(text),
-        Verdict::Merge(merge) => Ok(format!(
-            "merge {} into {} ({})",
-            merge.drop.handle, merge.keep.handle, merge.observed
-        )),
+        Verdict::Act(act) => Ok(match act.action {
+            Action::Merge(observed) => format!(
+                "merge {} into {} ({observed})",
+                act.older.handle, act.newer.handle
+            ),
+            Action::Supersede => format!("supersede {} by {}", act.older.handle, act.newer.handle),
+            Action::Distinct => format!("distinct {} {}", act.older.handle, act.newer.handle),
+        }),
     }
 }
 
@@ -115,11 +119,26 @@ fn every_refusal_is_worded_as_python_words_it() {
 }
 
 #[test]
-fn a_supersede_or_a_distinct_row_is_python_s_and_so_is_a_reason_the_scans_refuse() {
+fn a_supersede_marks_the_older_and_a_distinct_row_needs_no_order() {
+    let supersede = verdict(&row("new-m", "m:old-m", "supersede", "r"), &[]);
+    assert_eq!(supersede.expect("judged"), "supersede old-m by new-m");
+    let distinct = verdict(&row("old-m", "new-m", "distinct", "r"), &[]);
+    assert_eq!(distinct.expect("judged"), "distinct old-m new-m");
+    // the same date: the sides are as written, `(b, a)`
+    let tied = verdict(&row("a", "b", "distinct", "r"), &[]);
+    assert_eq!(tied.expect("judged"), "distinct a b");
+    let tied = verdict(&row("a", "b", "supersede", "r"), &[]).expect("judged");
+    assert!(tied.contains("cannot tell which is newer"), "{tied}");
     for decision in ["supersede", "distinct"] {
-        let outcome = verdict(&row("old-m", "new-m", decision, "r"), &[]);
-        assert!(matches!(outcome, Err(Outcome::Defer(_))), "{decision}");
+        let refused = verdict(&row("old-m", "new-m", decision, ""), &[]).expect("judged");
+        assert_eq!(refused, "refused\trow 1\ta reason is needed", "{decision}");
+        let refused = verdict(&row("old-m", "new-m", decision, "r"), &["old-m"]).expect("judged");
+        assert!(refused.contains("already changed"), "{decision}");
     }
+}
+
+#[test]
+fn a_reason_the_scans_refuse_is_python_s() {
     let memories = memories();
     let judged = judged();
     let set: HashSet<&str> = judged.iter().map(String::as_str).collect();
@@ -199,7 +218,8 @@ mod under_the_lock {
         std::fs::write(folder.join(format!("{handle}.md")), text).expect("a record");
     }
 
-    /// A folder with two pairs the listing offers: `old-m`/`new-m` (can merge) and `old-s`/`new-s`.
+    /// A folder with two pairs the listing offers: `old-m`/`new-m` (can merge) and `old-s`/`new-s`, whose old
+    /// record holds a datetime, which this port does not write back (a supersede or a distinct of it is Python's).
     fn folder() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("a folder");
         let path = dir.path();
@@ -221,6 +241,17 @@ mod under_the_lock {
             "Review the release notes before tagging",
             "2026-11-01",
         );
+        let old = path.join("old-s.md");
+        let text = std::fs::read_to_string(&old).expect("a record");
+        std::fs::write(
+            &old,
+            text.replacen(
+                "observed: 2\n",
+                "observed: 2\nseen: 2026-11-01 10:00:00\n",
+                1,
+            ),
+        )
+        .expect("a record");
         write_record(
             path,
             "new-s",
@@ -275,9 +306,15 @@ mod under_the_lock {
             ])
         };
         let before = snapshot(dir.path());
-        let outcome = under_lock(dir.path(), &request(&env), &rows("supersede"));
-        assert!(matches!(outcome, Err(Outcome::Defer(_))));
-        assert_eq!(snapshot(dir.path()), before, "nothing was written");
+        for second in ["supersede", "distinct"] {
+            let outcome = under_lock(dir.path(), &request(&env), &rows(second));
+            assert!(matches!(outcome, Err(Outcome::Defer(_))), "{second}");
+            assert_eq!(
+                snapshot(dir.path()),
+                before,
+                "{second}: nothing was written"
+            );
+        }
         // the control: the same file with a row the port does write runs and writes
         let outcome = under_lock(dir.path(), &request(&env), &rows("nothing"));
         assert!(matches!(outcome, Ok(ref done) if !matches!(done, Outcome::Defer(_))));
