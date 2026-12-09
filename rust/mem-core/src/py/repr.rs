@@ -53,7 +53,12 @@ pub(crate) fn repr_str(out: &mut String, text: &str) {
 }
 
 /// Python's `repr(float)`: shortest round-trip digits, exponent form below 1e-4 and from 1e16 (`1e+22`, `1e-07`).
-pub(crate) fn repr_float(number: f64) -> String {
+#[must_use]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "`{:e}` always has an integer exponent"
+)]
+pub fn repr_float(number: f64) -> String {
     if number.is_nan() {
         return "nan".into();
     }

@@ -8,6 +8,9 @@
 //! `memory_cli` is (`installation::install` does, for the native paths of `mem`): `python -m memory_cli` imports
 //! whatever Python itself would, as the console script it replaces did.
 
+pub mod jobs;
+pub mod settle;
+
 use crate::{fallback, installation};
 use mem_core::config::Env;
 use std::ffi::OsString;

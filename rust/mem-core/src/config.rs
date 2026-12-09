@@ -333,6 +333,20 @@ fn expanduser(windows: bool, raw: &str, env: &Env) -> Result<PathBuf, Unsupporte
     })
 }
 
+/// `time.strftime(format, time.localtime(seconds))`, the local time now when `seconds` is `None`.
+#[must_use]
+pub fn local_time(seconds: Option<f64>, format: &str) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a second count; jiff refuses what is out of its range"
+    )]
+    let stamp = seconds
+        .and_then(|s| jiff::Timestamp::from_second(s.floor() as i64).ok())
+        .unwrap_or_else(jiff::Timestamp::now);
+    stamp.to_zoned(zone).strftime(format).to_string()
+}
+
 /// `datetime.date.today()` as `YYYY-MM-DD`: the local day, or `MEM_TODAY` when `MEM_TEST_CLOCK=1` pins it (the
 /// caller has already sent a pin that is not a day to Python).
 #[must_use]

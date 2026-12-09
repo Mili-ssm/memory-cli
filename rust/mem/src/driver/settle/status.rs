@@ -1,0 +1,148 @@
+//! `mem-settle status` and `ack` (`cmd_status`, `cmd_ack`): what the last run left, and the failure line cleared.
+//! Both read the status file first; a value whose Python text this port does not print leaves the call to Python.
+
+use super::plan::state_of;
+use crate::driver::jobs::{self, STALE_RUNNING_SECONDS, json::Json};
+use mem_core::config::Env;
+use mem_core::py::repr::repr_float;
+use std::path::Path;
+
+/// `str(value)` of a JSON scalar; `None` for a list or an object, whose `repr` this port does not print.
+fn text_of(value: &Json) -> Option<String> {
+    Some(match value {
+        Json::Null => "None".to_owned(),
+        Json::Bool(flag) => if *flag { "True" } else { "False" }.to_owned(),
+        Json::Int(n) => n.to_string(),
+        Json::Big(digits) => digits.clone(),
+        Json::Float(f) => repr_float(*f),
+        Json::Str(text) => text.clone(),
+        Json::List(_) | Json::Obj(_) => return None,
+    })
+}
+
+/// `float(value or 0)` for what the status holds: a number, a bool, or a falsy value; `None` for a text.
+fn seconds_of(value: Option<&Json>) -> Option<f64> {
+    match value {
+        None => Some(0.0),
+        Some(value) if !value.truthy() => Some(0.0),
+        value => jobs::number(value),
+    }
+}
+
+/// The lines `status` prints, or `None` when one of them is a value this port does not read as Python does.
+fn lines(data: &[(String, Json)], now: f64) -> Option<Vec<String>> {
+    if data.is_empty() {
+        return Some(vec!["no settling run yet".to_owned()]);
+    }
+    let get = |key: &str| data.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    let started = seconds_of(get("started"))?;
+    let mut shown = get("state").map_or_else(|| Some("?".to_owned()), text_of)?;
+    if get("state") == Some(&Json::Str("running".to_owned()))
+        && now - started > STALE_RUNNING_SECONDS
+    {
+        "failed (a run that did not finish)".clone_into(&mut shown);
+    }
+    let cost = seconds_of(get("cost"))?;
+    let pairs = get("pairs").map_or_else(|| Some("0".to_owned()), text_of)?;
+    let mut out = vec![format!(
+        "last run: {}, state {shown}, cost {cost:.3} USD, pairs {pairs}",
+        jobs::stamp(started)
+    )];
+    if let Some(summary) = get("summary").filter(|v| v.truthy()) {
+        out.push(format!("applied: {}", text_of(summary)?));
+    }
+    if let Some(reason) = get("reason").filter(|v| v.truthy()) {
+        out.push(format!("reason: {}", text_of(reason)?));
+    }
+    let log = get("log")
+        .filter(|v| v.truthy())
+        .map_or_else(|| Some("(none)".to_owned()), text_of)?;
+    out.push(format!("log: {log}"));
+    let failed = jobs::failure(data, now).is_some();
+    out.push(format!(
+        "unacknowledged failure: {}",
+        if failed {
+            "yes (mem-settle ack clears it)"
+        } else {
+            "no"
+        }
+    ));
+    Some(out)
+}
+
+/// `cmd_status`.
+pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
+    let data = jobs::read_status(&state_of(store, env)?).ok()?;
+    let out = lines(&data, jobs::now())?;
+    for line in out {
+        println!("{line}");
+    }
+    Some(0)
+}
+
+/// `cmd_ack`.
+pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
+    let dir = state_of(store, env)?;
+    jobs::read_status(&dir).ok()?;
+    if let Err(error) = jobs::ack_state(&dir, jobs::now()) {
+        eprintln!("mem-settle: {}", error.text());
+        return Some(1);
+    }
+    println!("acknowledged: the failure line is cleared");
+    Some(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lines;
+    use crate::driver::jobs::json::{Json, parse};
+
+    fn read(text: &str) -> Vec<(String, Json)> {
+        match parse(text).unwrap().unwrap() {
+            Json::Obj(pairs) => pairs,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn no_status_is_no_run() {
+        assert_eq!(lines(&[], 0.0).unwrap(), ["no settling run yet"]);
+    }
+
+    #[test]
+    fn a_failed_run_shows_its_reason_and_the_unacknowledged_failure() {
+        let data = read(
+            r#"{"state": "failed", "started": 0, "cost": 0.0123, "pairs": 2, "reason": "r", "summary": "", "log": "/l", "failure": {"at": 1.5, "reason": "r", "log": "/l"}}"#,
+        );
+        let out = lines(&data, 10.0).unwrap();
+        assert_eq!(
+            out[0],
+            "last run: never, state failed, cost 0.012 USD, pairs 2"
+        );
+        assert_eq!(
+            out[1..],
+            [
+                "reason: r",
+                "log: /l",
+                "unacknowledged failure: yes (mem-settle ack clears it)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_running_status_that_went_stale_shows_as_failed() {
+        let data = read(r#"{"state": "running", "started": 5}"#);
+        let out = lines(&data, 4000.0).unwrap();
+        assert!(out[0].contains("state failed (a run that did not finish)"));
+        assert_eq!(
+            out.last().unwrap(),
+            "unacknowledged failure: yes (mem-settle ack clears it)"
+        );
+    }
+
+    #[test]
+    fn a_list_or_a_text_where_a_number_is_read_is_left_to_python() {
+        assert!(lines(&read(r#"{"state": ["x"]}"#), 0.0).is_none());
+        assert!(lines(&read(r#"{"started": "soon"}"#), 0.0).is_none());
+    }
+}

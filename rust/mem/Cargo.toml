@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 mem-core = { version = "0.9.1", path = "../mem-core" }
+serde = "1"
 serde_json = "1"
 # The group id of an integration without `--group`: 16 bytes of the operating system's randomness (already in the tree through `tempfile`).
 getrandom = "0.4"

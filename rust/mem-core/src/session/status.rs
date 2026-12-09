@@ -206,7 +206,10 @@ fn job_line(
 }
 
 /// The state folder of one store's job: `<data>/<job>/<first 12 of sha1(resolved store)>`.
-fn store_dir(data: &Path, job: &str, store: &Path) -> Result<PathBuf, Unsupported> {
+///
+/// # Errors
+/// [`Unsupported`] for a store path that is not UTF-8.
+pub fn store_dir(data: &Path, job: &str, store: &Path) -> Result<PathBuf, Unsupported> {
     let resolved = resolve(store);
     let text = resolved
         .to_str()

@@ -37,7 +37,7 @@ impl std::fmt::Display for Win32Error {
 
 impl std::error::Error for Win32Error {}
 
-pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
+pub fn io_error(path: &Path, error: &std::io::Error) -> PyError {
     let name = match error.kind() {
         std::io::ErrorKind::NotFound => "FileNotFoundError",
         std::io::ErrorKind::PermissionDenied => "PermissionError",
@@ -389,7 +389,8 @@ fn walk(path: &Path, strict: bool) -> std::io::Result<PathBuf> {
 }
 
 /// `Path.resolve()` of a path that may not exist (`os.path.realpath` not strict).
-pub(crate) fn resolve(path: &Path) -> PathBuf {
+#[must_use]
+pub fn resolve(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     #[cfg(unix)]
     {
