@@ -1,6 +1,6 @@
 //! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status`,
 //! `session-index`, `subagent-start`, `session-start-sync` and `pre-compact` on the Claude host (`session_index`,
-//! `subagent_start`, `session_start_sync`, `pre_compact`).
+//! `subagent_start`, `session_start_sync`, `pre_compact`), and `post-compact` on both (`post_compact`).
 //!
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
@@ -13,6 +13,8 @@
 mod detached;
 mod input;
 mod offload_policy;
+mod payload;
+mod post_compact;
 mod pre_compact;
 mod session_env;
 mod session_index;
@@ -32,6 +34,7 @@ const HOSTS: [&str; 2] = ["claude", "codex"];
 #[derive(Debug, PartialEq, Eq)]
 enum Native {
     OffloadPolicy { codex: bool },
+    PostCompact,
     PreCompact,
     SessionEnv,
     SessionIndex,
@@ -93,6 +96,8 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
         "session-start-sync" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
             Some(Native::SessionStartSync)
         }
+        // the check reads nothing of the host's options
+        "post-compact" => Some(Native::PostCompact),
         "pre-compact" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
             Some(Native::PreCompact)
         }
@@ -137,6 +142,16 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Native::SessionStartSync => {
             // never reads standard input; Python answers where the store or the interpreter is unknown
             return session_start_sync::run(&env).map(|()| 0);
+        }
+        Native::PostCompact => {
+            if post_compact::needs_python_here() {
+                return None; // before standard input is read
+            }
+            let raw = input::read_stdin(input::DEADLINE);
+            match post_compact::output(&env, &raw) {
+                Ok(output) => output,
+                Err(post_compact::Forward) => return Some(subagent_start::forward(args, &raw)),
+            }
         }
         Native::PreCompact => {
             if pre_compact::needs_python(&env) {
@@ -216,9 +231,11 @@ mod tests {
                 "{event}"
             );
         }
-        for event in ["post-compact", "session-end"] {
-            assert_eq!(plan(&[event], &none), None, "{event} is Python's");
-        }
+        assert_eq!(
+            plan(&["session-end"], &none),
+            None,
+            "session-end is Python's"
+        );
         assert_eq!(plan(&["subagent-start", "--host", "codex"], &none), None);
         assert_eq!(
             plan(&["subagent-start"], &env(&[("MEM_HOST", "codex")])),
@@ -268,6 +285,18 @@ mod tests {
         ] {
             assert_eq!(plan(words, &none), None, "{words:?}");
         }
+    }
+
+    #[test]
+    fn post_compact_is_native_on_both_hosts() {
+        let none = Env::default();
+        for words in [&["post-compact"][..], &["post-compact", "--host", "codex"]] {
+            assert_eq!(plan(words, &none), Some(Native::PostCompact), "{words:?}");
+        }
+        assert_eq!(
+            plan(&["post-compact"], &env(&[("MEM_HOST", "codex")])),
+            Some(Native::PostCompact)
+        );
     }
 
     #[test]
