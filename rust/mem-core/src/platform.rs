@@ -13,11 +13,13 @@
 //! - `executables`: PATH rules, `resolve`, launchers (`platform/executables.py`) and `find_claude`
 //!   (`hooks/find_claude.py`).
 //! - `processes`: detached children, tree kill, the parent's executable (`platform/processes.py`).
+//! - `capture`: a detached child run to completion with its output captured, timeout and drain (`core/headless.py` `run_raw`).
 //!
 //! - `relay` (Unix): a child that stands in for an `exec`: signals reach it, its signal death is re-raised.
 //!
 //! Not ported: `catchable_signals` (signal handling is chosen with the first command that needs it).
 
+pub mod capture;
 pub mod executables;
 pub mod file_journal;
 pub mod files;
