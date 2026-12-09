@@ -66,3 +66,18 @@ fn the_name_rules() {
     assert!(!repeats_author("hopper", "gracehopper"));
     assert_eq!(slugify("O'Neil Jr."), "oneiljr");
 }
+
+#[test]
+fn a_linked_note_keeps_its_link_and_stamp_last() {
+    let mut fields = knowledge("limits", "queue");
+    fields.push(("part_of", "queues#basics".to_owned()));
+    fields.push(("part_of_hash", "u:0123456789".to_owned()));
+    let made = planned(&fields).expect("planned");
+    let head = made.text.split("\n---\n").next().expect("head");
+    let tail: Vec<&str> = head.lines().rev().take(3).collect();
+    assert_eq!(
+        tail[..2],
+        ["part_of_hash: u:0123456789", "part_of: queues#basics"]
+    );
+    assert!(tail[2].starts_with("updated:"), "{tail:?}");
+}

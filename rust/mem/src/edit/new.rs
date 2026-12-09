@@ -3,7 +3,8 @@
 //! `mem [--root ROOT] new TYPE OPTIONS`, native for `literature`, `knowledge` and `research` with every option the
 //! type requires given once, spelled in full, its value in the next word and not starting with a dash, plus
 //! `--owner-approved`, and optionally `--body-file` (a path, or `-` for standard input: read whole after the decisions
-//! that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). `--part-of`, a choice outside the parser's list, a repeated, missing, unknown
+//! that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`) and, for `knowledge`, `--part-of`
+//! (a reference, given the same way). A choice outside the parser's list, a repeated, missing, unknown
 //! or abbreviated option, a `=` form, `--help` and every refusal of Python's go to `mem-py` unchanged
 //! (`mem_core::notes::new_note`): the decision is made before the first write.
 
@@ -52,6 +53,7 @@ struct Words<'a> {
     kind: &'a str,
     fields: Vec<(&'a str, &'a str)>,
     body_file: Option<&'a str>,
+    part_of: Option<&'a str>,
     approved: bool,
 }
 
@@ -63,6 +65,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
         kind,
         fields: Vec::new(),
         body_file: None,
+        part_of: None,
         approved: false,
     };
     let mut given = options.iter();
@@ -81,6 +84,11 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
         if name == "body-file" {
             words.body_file.is_none().then_some(())?;
             words.body_file = Some(value);
+            continue;
+        }
+        if name == "part-of" && kind == "knowledge" {
+            words.part_of.is_none().then_some(())?;
+            words.part_of = Some(value);
             continue;
         }
         let known = wanted.contains(&name) && words.fields.iter().all(|(seen, _)| *seen != name);
@@ -107,6 +115,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         kind: words.kind,
         fields: &words.fields,
         body_file: words.body_file,
+        part_of: words.part_of,
         stdin: &|| stdin::python_text(stdin::read_all()?, &env),
         approved: words.approved,
         today: &today,
@@ -146,6 +155,30 @@ mod tests {
         "a",
     ];
 
+    const KNOWLEDGE: [&str; 13] = [
+        "knowledge",
+        "--slug",
+        "s",
+        "--claim",
+        "c",
+        "--topics",
+        "a",
+        "--confidence",
+        "high",
+        "--level",
+        "basic",
+        "--origin",
+        "research",
+    ];
+
+    #[test]
+    fn a_knowledge_note_may_name_the_part_it_belongs_to() {
+        let call = words(&[&KNOWLEDGE[..], &["--part-of", "s:a#b"]].concat());
+        let parsed = parse(&call).expect("native");
+        assert_eq!(parsed.part_of, Some("s:a#b"));
+        assert_eq!(parsed.fields.len(), 6);
+    }
+
     #[test]
     fn a_call_with_every_required_option_once_is_native() {
         let call = words(&RESEARCH);
@@ -176,6 +209,10 @@ mod tests {
             with(&["--body-file", "-x"]),
             with(&["--body-file"]),
             with(&["--part-of", "x"]),
+            words(&[&KNOWLEDGE[..], &["--part-of", "x", "--part-of", "y"]].concat()),
+            words(&[&KNOWLEDGE[..], &["--part-of", "-x"]].concat()),
+            words(&[&KNOWLEDGE[..], &["--part-of"]].concat()),
+            words(&[&KNOWLEDGE[..], &["--part-of=x"]].concat()),
             with(&["--slug", "again"]),
             with(&["--owner-approved", "--owner-approved"]),
             with(&["--year", "2020"]),

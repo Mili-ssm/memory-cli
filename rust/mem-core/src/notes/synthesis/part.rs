@@ -66,7 +66,7 @@ pub struct PartRequest<'a> {
 }
 
 /// `split_ref`: the synthesis handle and the section handle of `s:<h>` or `s:<h>#<section>`.
-fn split_ref(reference: &str) -> (&str, Option<&str>) {
+pub(super) fn split_ref(reference: &str) -> (&str, Option<&str>) {
     let name = reference.strip_prefix("s:").unwrap_or(reference);
     match name.split_once('#') {
         Some((handle, section)) => (handle, Some(section).filter(|s| !s.is_empty())),
@@ -145,7 +145,7 @@ fn plan(
 }
 
 /// The log, which must be absent or a regular file: Python's append fails otherwise and says it its own way.
-fn log_is_usable(log: &Path) -> bool {
+pub(super) fn log_is_usable(log: &Path) -> bool {
     match std::fs::symlink_metadata(log) {
         Ok(meta) => meta.is_file(),
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
