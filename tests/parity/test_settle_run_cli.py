@@ -30,7 +30,7 @@ import pytest
 from memory_cli.core import jobs, resources
 from memory_cli.core.platform import locks
 from memory_cli.settle import state as settle_state
-from parity import settle_run_world as world
+from parity import settle_run_world as rw
 from support import process_mode
 from support.isolation import child_basics
 
@@ -288,17 +288,17 @@ LONG = (
 class Pair(NamedTuple):
     """The two sides of one case: each world, what each call printed, and the common snapshot."""
 
-    py: world.World
-    rs: world.World
-    py_out: world.Outcome
-    rs_out: world.Outcome
+    py: rw.World
+    rs: rw.World
+    py_out: rw.Outcome
+    rs_out: rw.Outcome
     shown: dict
 
 
 @pytest.fixture(scope="module")
-def tools(tmp_path_factory) -> world.Install:
+def tools(tmp_path_factory) -> rw.Install:
     try:
-        return world.install(tmp_path_factory.mktemp("settle-run-tools"))
+        return rw.install(tmp_path_factory.mktemp("settle-run-tools"))
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
         if process_mode.rust() or os.environ.get("CI"):
             raise
@@ -306,23 +306,23 @@ def tools(tmp_path_factory) -> world.Install:
 
 
 @pytest.fixture(scope="module")
-def defers(tmp_path_factory) -> world.Install:
+def defers(tmp_path_factory) -> rw.Install:
     folder = tmp_path_factory.mktemp("settle-run-defers")
-    return world.deferral_install(folder / "install", folder / "python.log")
+    return rw.deferral_install(folder / "install", folder / "python.log")
 
 
-def expected(plan: Sequence[dict], default: dict | None) -> Callable[[world.World], None]:
+def expected(plan: Sequence[dict], default: dict | None) -> Callable[[rw.World], None]:
     return lambda each: each.fake.plan(*plan, default=default)
 
 
 def compare(
     tmp_path: Path,
-    tools: world.Install,
+    tools: rw.Install,
     *args: str,
     steps: Sequence[dict] = (),
     default: dict | None = None,
-    build: Callable[..., tuple[world.World, world.World]] = world.seeded,
-    setup: Callable[[world.World], None] | None = None,
+    build: Callable[..., tuple[rw.World, rw.World]] = rw.seeded,
+    setup: Callable[[rw.World], None] | None = None,
     env: dict[str, str] | None = None,
 ) -> Pair:
     """One `run` on two identical worlds; the whole snapshot of each must be equal, and the Rust side must not have
@@ -334,7 +334,7 @@ def compare(
             setup(each)
         each.fake.plan(*steps, default=default)
         outs.append(each.start(*args, env=env))
-    py_snap, rs_snap = world.snapshot(py, outs[0]), world.snapshot(rs, outs[1])
+    py_snap, rs_snap = rw.snapshot(py, outs[0]), rw.snapshot(rs, outs[1])
     assert rs_snap == py_snap
     assert not rs.deferred_to_python
     return Pair(py, rs, outs[0], outs[1], rs_snap)
@@ -342,15 +342,15 @@ def compare(
 
 def failed(pair: Pair) -> str:
     """The reason the run recorded, after proving the status is a failure with the same text in its failure."""
-    status = world.status(pair.rs)
+    status = rw.status(pair.rs)
     assert status["state"] == "failed" and status["failure"]["reason"] == status["reason"]
     return status["reason"]
 
 
 @RUN
 def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, tools):
-    def settled(tmp: Path, tools: world.Install):
-        both = world.seeded(tmp, tools, pair=False)
+    def settled(tmp: Path, tools: rw.Install):
+        both = rw.seeded(tmp, tools, pair=False)
         for each in both:
             state = json.loads((each.memories / ".settle-state.json").read_text(encoding="utf-8"))
             state["judged"] = ["old-one", "new-one"]
@@ -364,20 +364,20 @@ def test_a_run_with_nothing_new_starts_nothing_and_leaves_no_status(tmp_path, to
 
 @RUN
 def test_a_run_without_pairs_ends_without_a_session(tmp_path, tools):
-    pair = compare(tmp_path, tools, build=lambda t, k: world.seeded(t, k, pair=False))
-    status = world.status(pair.rs)
+    pair = compare(tmp_path, tools, build=lambda t, k: rw.seeded(t, k, pair=False))
+    status = rw.status(pair.rs)
     assert pair.rs.fake.calls == [] and status["state"] == "ok" and status["pairs"] == 0
-    assert world.recent(status["started"]) and world.recent(status["finished"])
+    assert rw.recent(status["started"]) and rw.recent(status["finished"])
 
 
 @RUN
 @pytest.mark.parametrize("decision", ["supersede", "distinct", "nothing", "merge"])
 def test_a_run_with_pairs_asks_one_session_and_applies_its_verdicts(tmp_path, tools, decision):
-    pair = compare(tmp_path, tools, default=world.verdicts(decision))
-    status = world.status(pair.rs)
+    pair = compare(tmp_path, tools, default=rw.verdicts(decision))
+    status = rw.status(pair.rs)
     assert len(pair.rs.fake.calls) == 1 and status["state"] == "ok" and status["pairs"] == 1
     assert status["cost"] == pytest.approx(0.03) and status["runner"] == "claude"
-    assert world.recent(status["started"]) and status["finished"] >= status["started"]
+    assert rw.recent(status["started"]) and status["finished"] >= status["started"]
     expected_summary = "" if decision == "nothing" else "1 applied"
     assert status["summary"] == expected_summary or decision in {"merge", "distinct"}
 
@@ -385,7 +385,7 @@ def test_a_run_with_pairs_asks_one_session_and_applies_its_verdicts(tmp_path, to
 @RUN
 def test_the_session_is_started_as_python_starts_it(tmp_path, tools):
     """The argv, environment, working folder and files the fake saw are part of the snapshot; pin what they show."""
-    pair = compare(tmp_path, tools, default=world.verdicts(), env={"CLAUDE_PLUGIN_ROOT": "/x"})
+    pair = compare(tmp_path, tools, default=rw.verdicts(), env={"CLAUDE_PLUGIN_ROOT": "/x"})
     (call,) = pair.shown["calls"]
     argv = call["argv"]
     assert argv[argv.index("--model") + 1] == "haiku" and "--max-budget-usd" in argv
@@ -395,11 +395,11 @@ def test_the_session_is_started_as_python_starts_it(tmp_path, tools):
 
 @RUN
 def test_a_failed_row_is_a_partly_done_settling(tmp_path, tools):
-    def long_named(tmp: Path, tools: world.Install):
-        records = {"old-one": world.record(world.OLD), LONG: world.record(world.NEW, "2026-11-16")}
-        return world.both(tmp, tools, records, ["old-one"])
+    def long_named(tmp: Path, tools: rw.Install):
+        records = {"old-one": rw.record(rw.OLD), LONG: rw.record(rw.NEW, "2026-11-16")}
+        return rw.both(tmp, tools, records, ["old-one"])
 
-    pair = compare(tmp_path, tools, build=long_named, default=world.verdicts("distinct"))
+    pair = compare(tmp_path, tools, build=long_named, default=rw.verdicts("distinct"))
     assert failed(pair) == "a settling was only partly done: see the log"
     assert "failed\trow 1" in (next((pair.rs.state / "runs").iterdir()) / "log.txt").read_text(
         encoding="utf-8"
@@ -411,7 +411,7 @@ SESSIONS = {
     "exit-without-result": ({"exit": 3}, "the session ended without"),
     "error": ({"error": True, "result": "boom", "cost": 0.02}, "settling session failed"),
     "over-budget": (
-        {**world.verdicts(), "cost": 0.3},
+        {**rw.verdicts(), "cost": 0.3},
         "cost 0.30 USD is over the budget 0.25",
     ),
     "no-verdicts-file": ({"result": "2"}, "the session wrote no verdicts file"),
@@ -433,10 +433,10 @@ SESSIONS = {
         {"py": "sys.stdout.buffer.write(b'\\xff\\n')", "result": "2"},
         "UnicodeDecodeError",
     ),
-    "answer-not-text": ({**world.verdicts(), "result": 7}, "AttributeError"),
-    "answer-list": ({**world.verdicts(), "result": ["a"]}, "AttributeError"),
-    "event-not-an-object": ({**world.verdicts(), "events": [[1]]}, "AttributeError"),
-    "long-answer": ({**world.verdicts(), "result": "word " * 200}, None),
+    "answer-not-text": ({**rw.verdicts(), "result": 7}, "AttributeError"),
+    "answer-list": ({**rw.verdicts(), "result": ["a"]}, "AttributeError"),
+    "event-not-an-object": ({**rw.verdicts(), "events": [[1]]}, "AttributeError"),
+    "long-answer": ({**rw.verdicts(), "result": "word " * 200}, None),
 }
 
 
@@ -454,12 +454,12 @@ def test_a_session_that_goes_wrong_is_recorded_exactly_as_python_does(tmp_path, 
 
 @RUN
 def test_a_missing_claude_binary_fails_the_run_with_the_os_error(tmp_path, tools):
-    py, rs = world.seeded(tmp_path, tools)
+    py, rs = rw.seeded(tmp_path, tools)
     outs = [
         each.run("run", "--store", str(each.store), "--claude", str(each.root / "nope"))
         for each in (py, rs)
     ]
-    assert world.snapshot(rs, outs[1]) == world.snapshot(py, outs[0])
+    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
     assert "FileNotFoundError" in failed(Pair(py, rs, *outs, {}))
 
 
@@ -467,27 +467,27 @@ def test_a_missing_claude_binary_fails_the_run_with_the_os_error(tmp_path, tools
 @pytest.mark.parametrize("claude", ["", None])
 def test_without_a_usable_claude_the_pairs_are_not_asked(tmp_path, tools, claude):
     """`--claude ""`, and no `--claude` with neither `CLAUDE_CODE_EXECPATH` nor a `claude` on `PATH`."""
-    py, rs = world.seeded(tmp_path, tools)
+    py, rs = rw.seeded(tmp_path, tools)
     outs = []
     for each in (py, rs):
         args = ["run", "--store", str(each.store)] + (
             [] if claude is None else ["--claude", claude]
         )
         outs.append(each.run(*args, env={"PATH": str(each.root)}))
-    assert world.snapshot(rs, outs[1]) == world.snapshot(py, outs[0])
+    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
     assert "no claude binary" in failed(Pair(py, rs, *outs, {}))
 
 
 @RUN
 def test_the_claude_of_the_environment_is_the_default(tmp_path, tools):
-    py, rs = world.seeded(tmp_path, tools)
+    py, rs = rw.seeded(tmp_path, tools)
     outs = []
     for each in (py, rs):
-        each.fake.plan(default=world.verdicts())
+        each.fake.plan(default=rw.verdicts())
         env = {"CLAUDE_CODE_EXECPATH": str(each.fake.binary)}
         outs.append(each.run("run", "--store", str(each.store), env=env))
-    assert world.snapshot(rs, outs[1]) == world.snapshot(py, outs[0])
-    assert len(rs.fake.calls) == 1 and world.status(rs)["state"] == "ok"
+    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert len(rs.fake.calls) == 1 and rw.status(rs)["state"] == "ok"
 
 
 @RUN
@@ -502,7 +502,7 @@ def test_the_claude_of_the_environment_is_the_default(tmp_path, tools):
     ],
 )
 def test_the_budget_and_the_minutes_reach_the_session_and_the_gate(tmp_path, tools, args):
-    pair = compare(tmp_path, tools, *args, default=world.verdicts())
+    pair = compare(tmp_path, tools, *args, default=rw.verdicts())
     (call,) = pair.shown["calls"]
     budget = call["argv"][call["argv"].index("--max-budget-usd") + 1]
     if args[0] == "--budget":
@@ -512,7 +512,7 @@ def test_the_budget_and_the_minutes_reach_the_session_and_the_gate(tmp_path, too
 @RUN
 def test_a_configured_memories_folder_is_kept_for_the_session(tmp_path, tools):
     pair = compare(
-        tmp_path, tools, default=world.verdicts(), env={"MEM_MEMORIES": "/some/memories"}
+        tmp_path, tools, default=rw.verdicts(), env={"MEM_MEMORIES": "/some/memories"}
     )
     (call,) = pair.shown["calls"]
     assert call["env"]["MEM_MEMORIES"] == "/some/memories"
@@ -522,7 +522,7 @@ def test_a_configured_memories_folder_is_kept_for_the_session(tmp_path, tools):
 def test_a_busy_settle_lock_ends_the_run_silently(tmp_path, tools):
     held = []
 
-    def hold(each: world.World) -> None:
+    def hold(each: rw.World) -> None:
         fd = jobs.take_run_lock(each.state)
         assert fd is not None
         held.append(fd)
@@ -536,19 +536,19 @@ def test_a_busy_settle_lock_ends_the_run_silently(tmp_path, tools):
             locks.release(fd)
 
 
-def age(each: world.World, seconds: float) -> None:
+def age(each: rw.World, seconds: float) -> None:
     """The last run ended `seconds` earlier than it says."""
-    data = world.status(each)
+    data = rw.status(each)
     data["finished"] -= seconds
     (each.state / "status.json").write_text(json.dumps(data), encoding="utf-8", newline="\n")
 
 
 @RUN
 def test_a_failed_run_is_not_retried_within_the_minutes(tmp_path, tools):
-    py, rs = world.seeded(tmp_path, tools)
+    py, rs = rw.seeded(tmp_path, tools)
     shown = []
     for each in (py, rs):
-        steps = [{"result": "2"}, world.verdicts()]  # call 1 writes no verdicts, call 2 is good
+        steps = [{"result": "2"}, rw.verdicts()]  # call 1 writes no verdicts, call 2 is good
         each.fake.plan(*steps)
         trail = [each.start("--minutes", "30")]
         trail.append(each.start("--minutes", "30"))  # inside the wait: no session
@@ -557,27 +557,27 @@ def test_a_failed_run_is_not_retried_within_the_minutes(tmp_path, tools):
         )  # session end asks with 0 minutes: a failure still waits
         age(each, 3600)
         trail.append(each.start("--minutes", "0"))  # an hour later: runs, and settles
-        shown.append([world.snapshot(each, out) for out in trail])
+        shown.append([rw.snapshot(each, out) for out in trail])
     assert shown[1] == shown[0]
-    assert len(rs.fake.calls) == 2 and world.status(rs)["state"] == "ok"
+    assert len(rs.fake.calls) == 2 and rw.status(rs)["state"] == "ok"
     assert not rs.deferred_to_python
 
 
 @RUN
 def test_a_stale_running_status_becomes_the_failure_of_the_next_run(tmp_path, tools):
-    def killed(each: world.World) -> None:
+    def killed(each: rw.World) -> None:
         each.state.mkdir(parents=True)
         status = {"state": "running", "started": 1_700_000_000.0, "log": "/old/log.txt"}
         (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
 
-    pair = compare(tmp_path, tools, default=world.verdicts(), setup=killed)
-    status = world.status(pair.rs)
+    pair = compare(tmp_path, tools, default=rw.verdicts(), setup=killed)
+    status = rw.status(pair.rs)
     assert status["state"] == "ok" and status["failure"]["reason"] == "the run did not finish"
 
 
 @RUN
 def test_an_unacknowledged_failure_is_kept(tmp_path, tools):
-    def failing(each: world.World) -> None:
+    def failing(each: rw.World) -> None:
         each.state.mkdir(parents=True)
         status = {
             "state": "ok",
@@ -586,13 +586,13 @@ def test_an_unacknowledged_failure_is_kept(tmp_path, tools):
         }
         (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
 
-    pair = compare(tmp_path, tools, default=world.verdicts(), setup=failing)
-    assert world.status(pair.rs)["failure"] == {"at": 2.0, "reason": "old", "log": "l"}
+    pair = compare(tmp_path, tools, default=rw.verdicts(), setup=failing)
+    assert rw.status(pair.rs)["failure"] == {"at": 2.0, "reason": "old", "log": "l"}
 
 
 @RUN
 def test_old_run_folders_are_pruned_and_the_rest_is_left(tmp_path, tools):
-    def runs(each: world.World) -> None:
+    def runs(each: rw.World) -> None:
         folder = each.state / "runs"
         for name, days in (("old-run", 40), ("new-run", 1)):
             (folder / name).mkdir(parents=True, exist_ok=True)
@@ -606,7 +606,7 @@ def test_old_run_folders_are_pruned_and_the_rest_is_left(tmp_path, tools):
             folder / "old-run"
         )  # a link to a folder, whose target is 40 days old
 
-    pair = compare(tmp_path, tools, default=world.verdicts(), setup=runs)
+    pair = compare(tmp_path, tools, default=rw.verdicts(), setup=runs)
     left = sorted(p.name for p in (pair.rs.state / "runs").iterdir() if not p.name[0].isdigit())
     assert left == ["new-run", "old-file", "old-link"]
 
@@ -614,16 +614,16 @@ def test_old_run_folders_are_pruned_and_the_rest_is_left(tmp_path, tools):
 @RUN
 def test_no_store_ends_a_run_in_silence(tmp_path, tools):
     outs = []
-    for each in world.both(tmp_path, tools):
+    for each in rw.both(tmp_path, tools):
         (each.store / "mem-store.yaml").unlink()
         outs.append(each.start())
-    assert outs[0] == outs[1] == world.Outcome(0, "", "")
+    assert outs[0] == outs[1] == rw.Outcome(0, "", "")
 
 
 @RUN
 def test_the_state_a_run_leaves_reads_the_same_in_the_other_implementation(tmp_path, tools):
     """Python's `status` and `ack` on a Rust run, and Rust's on a Python run, print what the writer's own do."""
-    py, rs = world.seeded(tmp_path, tools)
+    py, rs = rw.seeded(tmp_path, tools)
     for each in (py, rs):
         each.fake.plan(
             default={"result": "2"}
@@ -632,15 +632,15 @@ def test_the_state_a_run_leaves_reads_the_same_in_the_other_implementation(tmp_p
     for written in (py, rs):
         for command in ("status", "ack", "status"):
             reads = [
-                world.norm(written, replace(written, impl=impl).status_of(command).out)
-                for impl in world.IMPLS
+                rw.norm(written, replace(written, impl=impl).status_of(command).out)
+                for impl in rw.IMPLS
             ]
             assert reads[0] == reads[1]
-    assert world.snapshot(py) == world.snapshot(rs)
+    assert rw.snapshot(py) == rw.snapshot(rs)
 
 
-def runner_file(name: str) -> Callable[[world.World], None]:
-    def write(each: world.World) -> None:
+def runner_file(name: str) -> Callable[[rw.World], None]:
+    def write(each: rw.World) -> None:
         folder = each.root / "cfg" / "agent-memory"
         folder.mkdir(parents=True)
         (folder / "runner").write_text(f"{name}\n", encoding="utf-8", newline="\n")
@@ -650,19 +650,19 @@ def runner_file(name: str) -> Callable[[world.World], None]:
 
 def handed_to_python(
     tmp_path: Path,
-    tools: world.Install,
-    defers: world.Install,
+    tools: rw.Install,
+    defers: rw.Install,
     *flags: str,
     command: str = "run",
     env: dict[str, str] | None = None,
-    setup: Callable[[world.World], None] | None = None,
-    build: Callable[..., tuple[world.World, world.World]] = world.seeded,
-) -> world.Outcome:
+    setup: Callable[[rw.World], None] | None = None,
+    build: Callable[..., tuple[rw.World, rw.World]] = rw.seeded,
+) -> rw.Outcome:
     """The call is Python's. In the install whose Python only logs, it ends as 97 with the world as it was and its
     argv reaching Python word for word; in the real install its outcome is Python's own, and the driver was started
     in Python."""
 
-    def call(each: world.World) -> list[str]:
+    def call(each: rw.World) -> list[str]:
         return [command, "--store", str(each.store), "--claude", str(each.fake.binary), *flags]
 
     assert defers.python_log is not None
@@ -671,10 +671,10 @@ def handed_to_python(
     if setup is not None:
         setup(handed)
     handed.fake.plan(default={"never": True})
-    before = world.tree(handed, handed.root)
+    before = rw.tree(handed, handed.root)
     out = handed.run(*call(handed), env=env)
     assert (
-        out.code == DEFERRED and world.tree(handed, handed.root) == before and not handed.fake.calls
+        out.code == DEFERRED and rw.tree(handed, handed.root) == before and not handed.fake.calls
     )
     sent = defers.python_log.read_text(encoding="utf-8").splitlines()
     assert sent == [" ".join(["-P -m memory_cli --bin mem-settle", *call(handed)])]
@@ -683,9 +683,9 @@ def handed_to_python(
     for each in (py, rs):
         if setup is not None:
             setup(each)
-        each.fake.plan(default=world.verdicts())
+        each.fake.plan(default=rw.verdicts())
         outs.append(each.run(*call(each), env=env))
-    assert world.snapshot(rs, outs[1]) == world.snapshot(py, outs[0])
+    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
     assert rs.deferred_to_python
     return outs[1]
 
@@ -729,7 +729,7 @@ def test_an_argv_form_only_python_reads_is_left_to_it(tmp_path, tools, defers, f
     handed_to_python(tmp_path, tools, defers, *flags)
 
 
-def runner_claude(each: world.World) -> None:
+def runner_claude(each: rw.World) -> None:
     runner_file("claude")(each)
 
 
@@ -745,8 +745,8 @@ def test_the_claude_runner_from_any_source_runs_natively(tmp_path, tools, name):
         "blank-MEM_RUNNER": ([], {"MEM_RUNNER": "   ", "MEM_RUNNER_OPTION": "claude"}, None),
         "config-file": ([], {}, runner_claude),
     }[name]
-    pair = compare(tmp_path, tools, *flags, default=world.verdicts(), env=env, setup=setup)
-    assert world.status(pair.rs)["runner"] == "claude"
+    pair = compare(tmp_path, tools, *flags, default=rw.verdicts(), env=env, setup=setup)
+    assert rw.status(pair.rs)["runner"] == "claude"
 
 
 PROTOCOLS = ["1", "2", " 2 ", "+2", "02", "1_0", "", "3", "0", "-1", "abc", "2.0"]
@@ -757,8 +757,8 @@ PROTOCOLS = ["1", "2", " 2 ", "+2", "02", "1_0", "", "3", "0", "-1", "abc", "2.0
 def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tools, defers, value):
     env = {"MEM_REQUIRE_PROTOCOL": value}
     if value in {"1", "2", " 2 ", "+2", "02", ""}:
-        pair = compare(tmp_path, tools, default=world.verdicts(), env=env)
-        assert world.status(pair.rs)["state"] == "ok"
+        pair = compare(tmp_path, tools, default=rw.verdicts(), env=env)
+        assert rw.status(pair.rs)["state"] == "ok"
         return
     out = handed_to_python(tmp_path, tools, defers, env=env)
     assert out.code == REFUSED and "the plugin needs" in out.err
@@ -771,7 +771,7 @@ def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, d
         pytest.skip("a user that obeys no mode cannot be refused a folder")
     made: list[Path] = []
 
-    def locked(each: world.World) -> None:
+    def locked(each: rw.World) -> None:
         data = each.root / "data"
         data.mkdir()
         data.chmod(0o500)
@@ -799,7 +799,7 @@ def test_a_state_folder_that_refuses_writes_is_left_to_python(tmp_path, tools, d
 def test_a_status_python_reads_in_a_way_the_binary_does_not_is_left_to_python(
     tmp_path, tools, defers, status
 ):
-    def written(each: world.World) -> None:
+    def written(each: rw.World) -> None:
         each.state.mkdir(parents=True)
         (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
 
