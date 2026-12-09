@@ -11,6 +11,7 @@ show that the binary writes nothing and hands the call over.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import TYPE_CHECKING, Any
@@ -327,11 +328,22 @@ def test_a_proposal_whose_files_changed_since_it_was_made_is_refused(
 
 
 @pytest.mark.parametrize("case", SHAPES, ids=str)
-def test_a_file_that_is_not_a_proposal_is_refused(case, lone, machine, tmp_path):
-    (code, out, err), _ = run_both(lone, machine, tmp_path, apply(), raw_proposal(SHAPES[case]))
+@pytest.mark.parametrize("which", [apply, preview])
+def test_a_file_that_is_not_a_proposal_is_refused(case, which, lone, machine, tmp_path):
+    (code, out, err), work = run_both(lone, machine, tmp_path, which(), raw_proposal(SHAPES[case]))
     assert (code, out) == (2, "")
     assert err.startswith(("mem: proposal ", "mem: expected "))
-    assert not (store_of(reset(machine, tmp_path / "again")) / ".split-recovery").exists()
+    assert not (store_of(work) / ".split-recovery").exists()
+
+
+def test_a_history_that_is_a_file_is_named_by_the_failed_folder_and_rolled_back(
+    lone, machine, tmp_path
+):
+    setup = together(proposal_file(machine), store_file(".split-history", "not a folder"))
+    (code, out, err), work = run_both(lone, machine, tmp_path, apply("--group", GROUP), setup)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".split-history" in err
+    assert not (store_of(work) / "syntheses" / "queue.md").exists()
 
 
 def test_the_conflicts_of_a_preview_are_listed(lone, machine, tmp_path):
@@ -399,15 +411,12 @@ def a_note_with_a_byte_order_mark(work: Path) -> None:
     store_file("knowledge/queue/n1.md", "\ufeff" + note("queues#basics", "queue"))(work)
 
 
-def an_accent(work: Path) -> None:
-    store_file(
-        "knowledge/cache/other.md", note("queues#last", "queue").replace("A claim", "Ñandú")
-    )(work)
-
-
 def a_symlinked_history(work: Path) -> None:
     (store_of(work) / "elsewhere").mkdir()
-    (store_of(work) / ".split-history").symlink_to("elsewhere", target_is_directory=True)
+    try:
+        (store_of(work) / ".split-history").symlink_to("elsewhere", target_is_directory=True)
+    except OSError:
+        pytest.skip("no right to make symbolic links here")
 
 
 DEFERRED = {
@@ -426,14 +435,26 @@ DEFERRED = {
     "a-link-for-the-history": (apply(), "history-link"),
     "no-such-candidate": (preview(), "no-candidate"),
     "an-occupied-destination": (preview(), "occupied"),
-    "a-group-with-a-dash": (apply("--group", "-x"), together()),
+    "a-group-with-a-dash": (apply("--group", "-x"), "proposal"),
     "a-group-without-apply": (
         ["synthesis", "split", "--preview", PROPOSAL, "--group", GROUP],
-        together(),
+        "proposal",
     ),
-    "a-joined-value": (["synthesis", "split", f"--apply={PROPOSAL}"], together()),
-    "an-abbreviation": (["synthesis", "split", "--prev", PROPOSAL], together()),
+    "a-joined-value": (["synthesis", "split", f"--apply={PROPOSAL}"], "proposal"),
+    "an-abbreviation": (["synthesis", "split", "--prev", PROPOSAL], "proposal"),
 }
+
+
+def renewed(work: Path) -> None:
+    """The `expected` digests of `p.json` made again from the files as they are."""
+    path = work / "home" / "proj" / PROPOSAL
+    data = json.loads(path.read_text("utf-8"))
+    for rel in data["expected"]:
+        file = store_of(work) / rel
+        data["expected"][rel] = (
+            hashlib.sha256(file.read_bytes()).hexdigest() if file.exists() else None
+        )
+    path.write_text(json.dumps(data), encoding="utf-8", newline="\n")
 
 
 def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
@@ -449,6 +470,8 @@ def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
     }
     if case in fields:
         return proposal_file(machine, fields[case])
+    if case == "proposal":
+        return proposal_file(machine)
     if case == "no-candidate":
         return proposal_file(machine, {"topic": "vault"})
     extra = {
@@ -457,9 +480,11 @@ def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
         "history-link": a_symlinked_history,
         "occupied": store_file("syntheses/queue.md", SHARDS.replace("[queue]", "[vault]")),
     }[case]
-    first = extra if case == "bom-note" else None  # the proposal must see the store as it is
-    last = None if first else extra
-    return together(first, proposal_file(machine), last)
+    if case == "bom-note":  # the proposal must see the store as it is
+        return together(extra, proposal_file(machine))
+    # made first (Python's `--candidate` refuses some of these stores), then the digests are renewed, so the
+    # snapshot matches and the named trigger is what sends the call to Python
+    return together(proposal_file(machine), extra, renewed)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

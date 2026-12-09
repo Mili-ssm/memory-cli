@@ -5,8 +5,9 @@ Same method as `test_synthesis_add_cli.py`: one machine (a project, a store with
 has seven notes on a descendant topic, a data folder) is built once; each case resets a copy, runs the command through
 `mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under the
 machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral
-cases show that the binary writes nothing and hands the call over. `--undo`, `--recover`, a split history to check and every refusal of Python's that the port does not word are
-Python's; `--preview` and `--apply` are in `test_synthesis_split_apply_cli.py`.
+cases show that the binary writes nothing and hands the call over. `--undo`, `--recover`, a split history to
+check and every refusal of Python's that the port does not word are Python's; `--preview` and `--apply` are in
+`test_synthesis_split_apply_cli.py`.
 """
 
 from __future__ import annotations

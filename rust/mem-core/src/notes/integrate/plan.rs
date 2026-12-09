@@ -433,12 +433,12 @@ pub(in crate::notes) fn member_edits(
         let stamp = note_fingerprint(new, &target).ok_or(Unjudged)?;
         let current = is_current(stored, old, &target).ok_or(Unjudged)?;
         if current && stored != Some(&Value::Str(stamp.clone())) {
-            let new =
+            let edited =
                 set_field(&text, "part_of_hash", Some(&Value::Str(stamp))).map_err(|_| Unjudged)?;
             edits.push(FileChange {
                 rel: note.rel,
                 old: bytes,
-                new: new.into_bytes(),
+                new: edited.into_bytes(),
             });
         }
     }

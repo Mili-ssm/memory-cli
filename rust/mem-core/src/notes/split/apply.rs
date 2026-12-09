@@ -129,43 +129,59 @@ fn journal_changes(root: &Path, plan: &Plan, receipt: &Path, group: &str) -> Vec
     all
 }
 
+/// How a file is put on disk; the tests inject failures.
+type Replace<'a> = dyn Fn(&Path, &[u8]) -> Result<(), PutError> + 'a;
+
+/// What a failed put names: the path Python's call that failed names (a folder from its `mkdir`, else the file).
+struct PutError {
+    path: PathBuf,
+    error: std::io::Error,
+}
+
 /// The folder of a file, then the file: private (0700 and 0600) for the receipt, as `_write` makes them.
-fn put(root: &Path, path: &Path, data: &[u8]) -> std::io::Result<()> {
+fn put(root: &Path, path: &Path, data: &[u8]) -> Result<(), PutError> {
     let folder = path.parent().unwrap_or(root);
     let private = folder == root.join(HISTORY);
+    let named = |error| PutError {
+        path: folder.to_path_buf(),
+        error,
+    };
+    if folder.exists() && !folder.is_dir() {
+        // `mkdir(exist_ok=True)` on a file: the real call gives the error, naming the folder
+        std::fs::create_dir(folder).map_err(named)?;
+    }
     if private {
-        platform_files::private_dir(folder)?;
+        platform_files::private_dir(folder).map_err(named)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+                .map_err(named)?;
         }
     } else {
-        std::fs::create_dir_all(folder)?;
+        std::fs::create_dir_all(folder).map_err(named)?;
     }
-    safe_io::replace_file(path, data, private.then_some(0o600))
+    safe_io::replace_file(path, data, private.then_some(0o600)).map_err(|error| PutError {
+        path: path.to_path_buf(),
+        error,
+    })
 }
 
 /// `_write`: publish the journal, replace each file with `replace`, roll back and clear on a failure, clear when
 /// done.
-fn write(
-    root: &Path,
-    journal: &FileJournal,
-    all: &[Change],
-    replace: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
-) -> Step {
+fn write(root: &Path, journal: &FileJournal, all: &[Change], replace: &Replace) -> Step {
     if let Err(error) = journal.publish(all) {
         return stop(&error.message);
     }
-    // a race fallback: the decisions refused a symlink chain already; this one rolls back and clears first, so
-    // Python re-runs on the original state
+    // a race fallback: `apply` decided every chain before the lock; a link made since rolls back and clears
+    // first, so Python re-runs on the original state
     let failure = all.iter().find_map(|change| {
         let after = change.after.as_deref().unwrap_or_default();
         safe_io::refuse_symlink_chain(root, &change.path)
             .map_err(|_| None)
             .and_then(|()| {
                 replace(&change.path, after)
-                    .map_err(|e| Some(files::io_error(&change.path, &e).message))
+                    .map_err(|e| Some(files::io_error(&e.path, &e.error).message))
             })
             .err()
     });
@@ -216,6 +232,16 @@ fn locked(
     }
     let all = journal_changes(root, &plan, &receipt, group);
     write(root, journal, &all, &|path, data| put(root, path, data))
+}
+
+/// No component of any file the apply writes (each change, the receipt) is a link: Python raises there at write
+/// time, so it answers the call.
+fn write_targets_are_clear(root: &Path, plan: &Plan, group: &str) -> bool {
+    plan.changes
+        .iter()
+        .map(|c| root.join(&c.rel))
+        .chain(receipt_path(root, group))
+        .all(|path| safe_io::refuse_symlink_chain(root, &path).is_ok())
 }
 
 /// The answer of `--preview FILE` for the store at `store`.
@@ -287,6 +313,9 @@ pub fn apply(req: &Request) -> Outcome {
         Ok(plan) if !plan.changes.iter().all(|c| is_member(&root, &c.rel)) => {
             return Outcome::Defer("a member path Python refuses with its own text".to_owned());
         }
+        Ok(plan) if !write_targets_are_clear(&root, &plan, &group) => {
+            return Outcome::Defer("a link on a path Python refuses at write time".to_owned());
+        }
         _ => {}
     }
     let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
@@ -310,7 +339,9 @@ pub fn apply(req: &Request) -> Outcome {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Change, FileJournal, SPLIT_VERSION, Step, is_member, put, receipt_json, write};
+    use super::{
+        Change, FileJournal, PutError, SPLIT_VERSION, Step, is_member, put, receipt_json, write,
+    };
     use crate::notes::split::prepare::Change as Planned;
     use std::cell::Cell;
     use std::os::unix::fs::PermissionsExt;
@@ -371,7 +402,10 @@ mod tests {
         let failing = |path: &Path, data: &[u8]| {
             calls.set(calls.get() + 1);
             if calls.get() == 3 {
-                return Err(std::io::Error::other("disk full"));
+                return Err(PutError {
+                    path: path.to_path_buf(),
+                    error: std::io::Error::other("disk full"),
+                });
             }
             put(&root, path, data)
         };
