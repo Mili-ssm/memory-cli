@@ -1,5 +1,6 @@
 //! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status`,
-//! `session-index` and `subagent-start` on the Claude host (`session_index`, `subagent_start`).
+//! `session-index`, `subagent-start`, `session-start-sync` and `pre-compact` on the Claude host (`session_index`,
+//! `subagent_start`, `session_start_sync`, `pre_compact`).
 //!
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
@@ -9,10 +10,13 @@
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
 
+mod detached;
 mod input;
 mod offload_policy;
+mod pre_compact;
 mod session_env;
 mod session_index;
+mod session_start_sync;
 mod status;
 mod subagent_start;
 
@@ -29,9 +33,11 @@ const HOSTS: [&str; 2] = ["claude", "codex"];
 #[derive(Debug, PartialEq, Eq)]
 enum Native {
     OffloadPolicy { codex: bool },
+    PreCompact,
     SessionEnv,
     SessionIndex,
     SessionIndexStatus,
+    SessionStartSync,
     SubagentStart,
 }
 
@@ -84,6 +90,13 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
         "session-index" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
             Some(Native::SessionIndex)
         }
+        // the Codex host takes its options (the store included) from config files, which Python reads
+        "session-start-sync" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
+            Some(Native::SessionStartSync)
+        }
+        "pre-compact" if !codex && env.get_exact("MEM_HOST") != Some("codex") => {
+            Some(Native::PreCompact)
+        }
         // the Codex host may name the plugin launcher as the command, which Python resolves
         "subagent-start" if !codex => Some(Native::SubagentStart),
         _ => None,
@@ -121,6 +134,16 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Native::SessionIndexStatus => {
             input::drain_stdin(input::DEADLINE);
             status::output(&env)
+        }
+        Native::SessionStartSync => {
+            // never reads standard input; Python answers where the store or the interpreter is unknown
+            return session_start_sync::run(&env).map(|()| 0);
+        }
+        Native::PreCompact => {
+            if pre_compact::needs_python(&env) {
+                return None; // before standard input is read
+            }
+            pre_compact::output(&env)
         }
         Native::SubagentStart => {
             if subagent_start::needs_python_here() {
@@ -181,6 +204,22 @@ mod tests {
             plan(&["subagent-start", "--host=claude"], &none),
             Some(Native::SubagentStart)
         );
+        assert_eq!(
+            plan(&["session-start-sync", "--host=claude", "x"], &none),
+            Some(Native::SessionStartSync)
+        );
+        assert_eq!(plan(&["pre-compact"], &none), Some(Native::PreCompact));
+        for event in ["session-start-sync", "pre-compact"] {
+            assert_eq!(plan(&[event, "--host", "codex"], &none), None, "{event}");
+            assert_eq!(
+                plan(&[event], &env(&[("MEM_HOST", "codex")])),
+                None,
+                "{event}"
+            );
+        }
+        for event in ["post-compact", "session-end"] {
+            assert_eq!(plan(&[event], &none), None, "{event} is Python's");
+        }
         assert_eq!(plan(&["subagent-start", "--host", "codex"], &none), None);
         assert_eq!(
             plan(&["subagent-start"], &env(&[("MEM_HOST", "codex")])),
