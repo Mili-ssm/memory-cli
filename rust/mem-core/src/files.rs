@@ -8,6 +8,7 @@
 //! and `code_points` gives the ordering Python sorts by.
 
 use crate::py::PyError;
+use crate::py::repr::repr_str;
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
@@ -49,10 +50,15 @@ pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
         Some(Win32Error(inner)) => ("WinError", inner),
         None => ("Errno", error),
     };
-    let errno = error
-        .raw_os_error()
-        .map_or(String::new(), |n| format!("{n}"));
-    let mut text = os_message(error);
+    let (errno, mut text) = match (win32, error.raw_os_error().and_then(crt_errno)) {
+        (None, Some((errno, text))) => (format!("{errno}"), text.to_owned()),
+        _ => (
+            error
+                .raw_os_error()
+                .map_or(String::new(), |n| format!("{n}")),
+            os_message(error),
+        ),
+    };
     if win32.is_some() {
         // Python trims the trailing dots and spaces of `FormatMessageW`'s text.
         text.truncate(
@@ -60,10 +66,24 @@ pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
                 .len(),
         );
     }
-    PyError::new(
-        name,
-        format!("[{tag} {errno}] {text}: '{}'", path.display()),
-    )
+    let mut message = format!("[{tag} {errno}] {text}: ");
+    repr_str(&mut message, &path.to_string_lossy());
+    PyError::new(name, message)
+}
+
+/// On Windows, the `errno` and C text of a Win32 code as the C runtime reports it (`_dosmaperr`): Python's `open`
+/// goes through the C runtime, so it prints `[Errno 13] Permission denied`, not the Win32 code and message `std`
+/// gives. `None` elsewhere, and for a code this port has not met.
+fn crt_errno(code: i32) -> Option<(i32, &'static str)> {
+    if !cfg!(windows) {
+        return None;
+    }
+    // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND map to ENOENT, ERROR_ACCESS_DENIED to EACCES.
+    match code {
+        2 | 3 => Some((2, "No such file or directory")),
+        5 => Some((13, "Permission denied")),
+        _ => None,
+    }
 }
 
 /// The operating system's text of an I/O error (`strerror`), without Rust's ` (os error N)` suffix.
@@ -368,7 +388,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     /// A rename refused by Win32 reads as Python's `os.replace`: `[WinError 5]`, `FormatMessage`'s final dot trimmed;
-    /// any other error keeps the C runtime's `[Errno N]`.
+    /// any other error reads as the C runtime words it (`[Errno 13] Permission denied`), the path as `repr` prints it.
     #[cfg(windows)]
     #[test]
     fn a_win32_error_is_worded_as_python_does() {
@@ -377,7 +397,10 @@ mod tests {
         let path = Path::new("x");
         let renamed = io_error(path, &Win32Error::wrap(denied()));
         assert_eq!(renamed.message, "[WinError 5] Access is denied: 'x'");
-        assert!(io_error(path, &denied()).message.starts_with("[Errno 5] "));
+        assert_eq!(
+            io_error(path, &denied()).message,
+            "[Errno 13] Permission denied: 'x'"
+        );
     }
 
     /// Python's walk: links followed (relative, absolute, `..` after a link climbs from its target), other names

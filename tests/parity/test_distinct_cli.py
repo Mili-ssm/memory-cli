@@ -311,4 +311,6 @@ def test_a_failed_write_is_refused_in_the_words_of_python(lone, machine, tmp_pat
         mask=TEMPORARY,
     )
     assert (code, out) == (2, "")
-    assert err.startswith("mem: [Errno 36] File name too long: "), err
+    assert re.match(r"mem: \[Errno \d+\] File name too long: ", err), (
+        err
+    )  # 36 on Linux, 63 on macOS

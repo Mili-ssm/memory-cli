@@ -381,9 +381,14 @@ def test_a_merge_that_cannot_log_is_refused_with_its_failure(lone, machine, tmp_
         verdicts([MERGE_M, NOTHING_N])(work)
 
     (code, out, _), files = run_one(lone, machine, tmp_path, setup)
-    assert code == 0 and out.startswith("refused\trow 1\t[Errno 21] Is a directory")
+    assert code == 0 and out.startswith(f"refused\trow 1\t{FOLDER_REFUSAL}")
     assert FOLDER + LOG not in files
 
+
+# Opening a folder to append is EISDIR on POSIX, EACCES on Windows; each case asserts parity with Python first.
+FOLDER_REFUSAL = (
+    "[Errno 13] Permission denied" if sys.platform == "win32" else "[Errno 21] Is a directory"
+)
 
 LONG = (
     "new-m-" + "x" * 244
@@ -410,7 +415,8 @@ def test_a_merge_that_fails_after_one_write_is_failed_and_partial(lone, machine,
     )
     assert (code, err) == (0, "")
     first = out.splitlines()[0]
-    assert first.startswith("failed\trow 1\t[Errno 36] File name too long"), out
+    # ENAMETOOLONG is 36 on Linux, 63 on macOS: parity with Python is asserted above.
+    assert re.match(r"failed\trow 1\t\[Errno \d+\] File name too long", first), out
     assert first.endswith("settling 1: mem settle undo 1 puts them back")
     entry = json.loads(files[FOLDER + LOG].splitlines()[0])
     assert entry["partial"] is True and list(entry["files"]) == ["judged-m"]
@@ -525,7 +531,7 @@ def test_a_supersede_that_cannot_log_is_refused_with_its_failure(lone, machine, 
         verdicts([SUPERSEDE_N, DISTINCT_F])(work)
 
     (code, out, _), files = run_one(lone, machine, tmp_path, setup)
-    assert code == 0 and out.startswith("refused\trow 1\t[Errno 21] Is a directory")
+    assert code == 0 and out.startswith(f"refused\trow 1\t{FOLDER_REFUSAL}")
     assert FOLDER + LOG not in files
 
 
@@ -541,7 +547,7 @@ def test_a_supersede_whose_write_fails_changes_no_record_and_is_refused(lone, ma
         verdicts([row(LONG, "new-n", "supersede", "r"), NOTHING_N])(work)
 
     (code, out, _), files = run_one(lone, machine, tmp_path, setup)
-    assert code == 0 and out.startswith("refused\trow 1\t[Errno 36] File name too long"), out
+    assert code == 0 and re.match(r"refused\trow 1\t\[Errno \d+\] File name too long", out), out
     assert FOLDER + LOG not in files
 
 
@@ -554,7 +560,7 @@ def test_a_distinct_that_fails_after_one_write_is_failed_and_partial(lone, machi
         lone, machine, tmp_path, together(long_named_keep, verdicts(rows))
     )
     first = out.splitlines()[0]
-    assert code == 0 and first.startswith("failed\trow 1\t[Errno 36] File name too long"), out
+    assert code == 0 and re.match(r"failed\trow 1\t\[Errno \d+\] File name too long", first), out
     entry = json.loads(files[FOLDER + LOG].splitlines()[0])
     assert entry["partial"] is True and list(entry["files"]) == ["judged-m"]
 

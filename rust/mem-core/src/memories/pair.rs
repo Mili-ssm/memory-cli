@@ -45,8 +45,10 @@ fn oserror_text(error: &std::io::Error) -> String {
         .split_once(" at path \"")
         .and_then(|(_, rest)| rest.strip_suffix('"'));
     match (errno, path) {
+        // `tempfile` prints the path with `{:?}`, which escapes `\` and `"` (every `\` of a Windows path).
         (Some(errno), Some(path)) => {
-            io_error(Path::new(path), &std::io::Error::from_raw_os_error(errno)).message
+            let path = path.replace("\\\\", "\\").replace("\\\"", "\"");
+            io_error(Path::new(&path), &std::io::Error::from_raw_os_error(errno)).message
         }
         _ => text,
     }
@@ -71,6 +73,19 @@ mod tests {
     use super::{is_row_failure, of_py, of_update};
     use crate::memories::UpdateError;
     use crate::py::PyError;
+
+    /// `tempfile`'s `{:?}` escapes are undone before `repr` quotes the path once, as Python does (errno 36 is
+    /// ENAMETOOLONG on Linux only).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tempfile_error_reads_as_python_words_it() {
+        use super::oserror_text;
+        let error = std::io::Error::other(r#"File name too long (os error 36) at path "a\\b\"c""#);
+        assert_eq!(
+            oserror_text(&error),
+            r#"[Errno 36] File name too long: 'a\\b"c'"#
+        );
+    }
 
     #[test]
     fn only_oserror_and_valueerror_make_a_row_failure() {
