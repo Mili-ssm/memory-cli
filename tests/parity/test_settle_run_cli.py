@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -915,5 +916,9 @@ def test_a_run_folder_that_cannot_be_listed_is_left_to_python_before_anything_is
             outs.append(each.start())
     finally:
         open_up(py, rs)
-    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    # the reason is cut at 150 characters, in a long path inside the hash that names each world's state folder
+    cut = re.compile(r"settle/[0-9a-f]+")
+    assert cut.sub("settle/<H>", repr(rw.snapshot(rs, outs[1]))) == cut.sub(
+        "settle/<H>", repr(rw.snapshot(py, outs[0]))
+    )
     assert rs.deferred_to_python and "PermissionError" in rw.status(rs)["failure"]["reason"]
