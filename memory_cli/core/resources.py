@@ -66,13 +66,19 @@ def mem_command(entry: str | None = None) -> list[str]:
     return [sys.executable, "-P", "-m", "memory_cli", *(["--bin", entry] if entry else [])]
 
 
+# The entries the wheel ships as native binaries (`hatch_build.BINARIES` without `mem`). Any other entry's file beside
+# the interpreter is its console-script launcher (on Windows an `.exe` trampoline into this Python), never a binary
+# to hand over to: Windows cannot exec, so the hand-over would leave a waiting parent whose kill misses the real run.
+NATIVE_ENTRIES = frozenset({"mem-settle"})
+
+
 def sibling_binary(name: str, executable: str, env: Mapping[str, str]) -> Path | None:
     """The native binary `name` of this installation, which `python -m memory_cli --bin NAME` hands over to, else None.
 
     It is the file `name` in the folder of the running interpreter, where the installer puts the console scripts and
     the wheel's binaries (never a `PATH` search: a child must run the installation that started it, as `mem_command`
     does). `MEM_IMPL=python` forces the Python entry: the binary sets it when it defers back, so the two never loop."""
-    if env.get("MEM_IMPL") == "python":
+    if name not in NATIVE_ENTRIES or env.get("MEM_IMPL") == "python":
         return None
     return executables.find_in(Path(executable).parent, name, allow_script=False)
 

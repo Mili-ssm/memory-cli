@@ -5,6 +5,7 @@ import sys
 
 import pytest
 from memory_cli.core import resources
+from support import hatch_binaries
 
 BINARY = "mem-settle.exe" if sys.platform == "win32" else "mem-settle"
 
@@ -57,3 +58,16 @@ def test_a_file_that_cannot_run_is_not_a_binary(tmp_path):
     _, python = _installation(tmp_path, mode=0o644)
     assert resources.sibling_binary("mem-settle", python, {}) is None
     assert not os.access(tmp_path / "scripts" / BINARY, os.X_OK)
+
+
+def test_an_entry_without_a_native_binary_is_never_handed_over(tmp_path):
+    """`mem-auto` has a console-script launcher beside the interpreter (an `.exe` trampoline on Windows), not a binary."""
+    scripts, python = _installation(tmp_path)
+    launcher = scripts / ("mem-auto.exe" if sys.platform == "win32" else "mem-auto")
+    launcher.write_text("", encoding="utf-8")
+    launcher.chmod(0o755)
+    assert resources.sibling_binary("mem-auto", python, {}) is None
+
+
+def test_the_native_entries_are_the_binaries_the_wheel_ships():
+    assert set(hatch_binaries.read()) - {"mem"} == resources.NATIVE_ENTRIES
