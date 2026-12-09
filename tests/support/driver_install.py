@@ -28,9 +28,12 @@ def create(root: Path, log: Path) -> Path:
     (site / "_driver_outer.pth").write_text(
         "\n".join([*sorted(outer), str(engine)]) + "\n", encoding="utf-8"
     )
+    # `site` runs a venv's `.pth` files twice on some Pythons (3.12: `venv()`, then `addsitepackages()`), so a flag
+    # on `sys` keeps it to one line per start; a `.pth` line that runs code must be a single line
     record = (
-        "import os, sys, json; open(" + json.dumps(str(log)) + ", 'a', encoding='utf-8')"
-        ".write(json.dumps([os.environ.get('MEM_IMPL', ''), sys.orig_argv[1:]]) + '\\n')"
+        "import os, sys, json; not hasattr(sys, '_driver_logged') and (setattr(sys, '_driver_logged', 1)"
+        " or open(" + json.dumps(str(log)) + ", 'a', encoding='utf-8')"
+        ".write(json.dumps([os.environ.get('MEM_IMPL', ''), sys.orig_argv[1:]]) + '\\n'))"
     )
     (site / "_driver_log.pth").write_text(record + "\n", encoding="utf-8")
     return root / ("Scripts" if os.name == "nt" else "bin")
