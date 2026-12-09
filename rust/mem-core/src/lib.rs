@@ -3,6 +3,7 @@
 pub mod config;
 pub mod files;
 pub mod frontmatter;
+pub mod headless;
 pub mod memories;
 pub mod notes;
 pub mod platform;
