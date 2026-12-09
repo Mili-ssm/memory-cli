@@ -296,10 +296,15 @@ impl FileJournal {
                 quoted(&self.root)
             )));
         };
-        let names: Vec<String> = parts(below)
+        let Some(names) = parts(below)
             .iter()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned())
-            .collect();
+            .map(|part| part.as_os_str().to_str().map(str::to_owned))
+            .collect::<Option<Vec<String>>>()
+        else {
+            return Err(PyError::value(
+                "file path must be UTF-8 (the journal cannot word it as Python does)",
+            ));
+        };
         if names.is_empty()
             || parts(below).contains(&Component::ParentDir)
             || names[0] == self.directory
@@ -326,9 +331,14 @@ impl FileJournal {
 
     /// `publish`: write the journal of `changes`, after checking that every file still holds its original.
     ///
+    /// Python takes a mapping, so a path is unique here too. Python journals a name that is not UTF-8 with
+    /// `\udcXX` escapes, which this port cannot match: callers decide native vs Python before taking the lock and
+    /// must defer such paths themselves.
+    ///
     /// # Errors
-    /// `FileExistsError` while a journal is pending, `ValueError` for a path outside the root, an import entry
-    /// without a replacement, or `file changed before journal publication: REL`; any refusal or `OSError`.
+    /// `FileExistsError` while a journal is pending, `ValueError` for a path outside the root, a path named twice
+    /// or with a name that is not UTF-8, an import entry without a replacement, or
+    /// `file changed before journal publication: REL`; any refusal or `OSError`.
     ///
     /// # Panics
     /// Never: the journal document always serializes.
@@ -339,9 +349,14 @@ impl FileJournal {
                 format!("an {} journal already exists", self.label),
             ));
         }
-        let mut entries = Vec::with_capacity(changes.len());
+        let mut entries: Vec<Entry> = Vec::with_capacity(changes.len());
         for change in changes {
             let (_, relative) = self.target(&change.path)?;
+            if entries.iter().any(|entry| entry.path == relative) {
+                return Err(PyError::value(format!(
+                    "file named twice in one journal: {relative}"
+                )));
+            }
             if self.version == 1 && change.after.is_none() {
                 return Err(PyError::value("invalid import recovery digest"));
             }
@@ -490,7 +505,8 @@ impl FileJournal {
         }
     }
 
-    /// `clear`: delete the journal once the operation is done or rolled back.
+    /// `clear`: delete the journal once the operation is done or rolled back. Like Python it does not sync the
+    /// folder afterwards, so a power loss can bring the journal back (a rollback then finds nothing to restore).
     ///
     /// # Errors
     /// The symlink refusal, `FileNotFoundError` without a journal.
@@ -698,6 +714,96 @@ mod tests {
             .unwrap()
             .publish(&[change(&root.join(".import-recovery/x"), None, Some(b""))]);
         assert_eq!(inside, Err(PyError::value("invalid import path")));
+    }
+
+    #[test]
+    fn publish_refuses_a_path_named_twice_before_any_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = root.join("a");
+        fs::write(&a, "old").unwrap();
+        let journal = split(root);
+        journal.locked(|| ()).unwrap();
+        let before = tree(root);
+        let error = journal
+            .publish(&[
+                change(&a, Some(b"old"), Some(b"x")),
+                change(&root.join(".").join("a"), Some(b"old"), Some(b"y")),
+            ])
+            .unwrap_err();
+        assert_eq!(error.name, "ValueError");
+        assert!(error.message.contains("twice"), "{}", error.message);
+        assert_eq!(tree(root), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_refuses_a_name_that_is_not_utf8_before_any_write() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let odd = root.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        fs::write(&odd, "old").unwrap();
+        let journal = split(root);
+        journal.locked(|| ()).unwrap();
+        let before = tree(root);
+        let error = journal
+            .publish(&[change(&odd, Some(b"old"), Some(b"x"))])
+            .unwrap_err();
+        assert_eq!(error.name, "ValueError");
+        assert!(error.message.contains("UTF-8"), "{}", error.message);
+        assert_eq!(tree(root), before);
+    }
+
+    /// Python injects an `OSError` into the second `replace_file` of a rollback: the journal stays, the files
+    /// before the failure are restored, and a rerun finishes.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_fails_midway_keeps_the_journal_and_a_rerun_finishes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (first, locked, last) = (
+            root.join("first"),
+            root.join("ro/locked"),
+            root.join("last"),
+        );
+        fs::create_dir(root.join("ro")).unwrap();
+        for path in [&first, &locked, &last] {
+            fs::write(path, "old").unwrap();
+        }
+        let journal = split(root);
+        journal
+            .locked(|| {
+                journal
+                    .publish(&[
+                        change(&first, Some(b"old"), Some(b"new")),
+                        change(&locked, Some(b"old"), Some(b"new")),
+                        change(&last, Some(b"old"), Some(b"new")),
+                    ])
+                    .unwrap();
+                for path in [&first, &locked, &last] {
+                    fs::write(path, "new").unwrap();
+                }
+                let readonly = |mode| {
+                    fs::set_permissions(root.join("ro"), fs::Permissions::from_mode(mode)).unwrap();
+                };
+                readonly(0o500);
+                let error = journal.rollback();
+                readonly(0o700);
+                let (name, message) = py(error.unwrap_err());
+                assert_eq!(name, "PermissionError");
+                assert!(message.contains("Permission denied"), "{message}");
+                assert!(journal.pending().unwrap());
+                assert_eq!(fs::read(&first).unwrap(), b"old");
+                assert_eq!(fs::read(&locked).unwrap(), b"new");
+                assert_eq!(fs::read(&last).unwrap(), b"new");
+                journal.rollback().unwrap();
+                assert_eq!(fs::read(&locked).unwrap(), b"old");
+                assert_eq!(fs::read(&last).unwrap(), b"old");
+                journal.clear().unwrap();
+            })
+            .unwrap();
     }
 
     #[cfg(unix)]

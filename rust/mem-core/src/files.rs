@@ -406,8 +406,22 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::oserror_text;
     use super::{resolve, without_verbatim};
     use std::path::{Path, PathBuf};
+
+    /// `tempfile`'s `{:?}` escapes are undone before `repr` quotes the path once, as Python does (errno 36 is
+    /// ENAMETOOLONG on Linux only).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tempfile_error_reads_as_python_words_it() {
+        let error = std::io::Error::other(r#"File name too long (os error 36) at path "a\\b\"c""#);
+        assert_eq!(
+            oserror_text(&error),
+            r#"[Errno 36] File name too long: 'a\\b"c'"#
+        );
+    }
 
     /// A rename refused by Win32 reads as Python's `os.replace`: `[WinError 5]`, `FormatMessage`'s final dot trimmed;
     /// any other error reads as the C runtime words it (`[Errno 13] Permission denied`), the path as `repr` prints it.

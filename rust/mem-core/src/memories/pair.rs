@@ -51,19 +51,6 @@ mod tests {
     use crate::memories::UpdateError;
     use crate::py::PyError;
 
-    /// `tempfile`'s `{:?}` escapes are undone before `repr` quotes the path once, as Python does (errno 36 is
-    /// ENAMETOOLONG on Linux only).
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_tempfile_error_reads_as_python_words_it() {
-        use crate::files::oserror_text;
-        let error = std::io::Error::other(r#"File name too long (os error 36) at path "a\\b\"c""#);
-        assert_eq!(
-            oserror_text(&error),
-            r#"[Errno 36] File name too long: 'a\\b"c'"#
-        );
-    }
-
     #[test]
     fn only_oserror_and_valueerror_make_a_row_failure() {
         for name in [
