@@ -6,7 +6,7 @@ through `mem-py`, resets again and runs the Rust binary; exit code, stdout bytes
 under the machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
 deferral cases show that the binary writes nothing and hands the call over. `--recover`, a part the
 units parser does not read as Python does (non-ASCII, code, an escaped link target), a note or synthesis that does
-not load and every refusal of Python's are Python's. A rows file is a different call: native for `append` rows
+not load and every refusal of Python's are Python's. A rows file is a different call: native for `append` and `unit N` rows
 (`test_synthesis_integrate_cli.py`).
 """
 
@@ -373,10 +373,7 @@ DEFERRED = {
     ),
     "a-topic-file-with-bad-yaml": (CANDIDATES, store_file("topics.yaml", "a: [unclosed\n")),
     "a-topic-file-with-odd-keys": (CANDIDATES, store_file("topics.yaml", "1: {}\nqueue: {}\n")),
-    "a-rows-file-with-a-unit-row": (
-        ["synthesis", "integrate", "rows.txt"],
-        store_file("../proj/rows.txt", "n1 | s:queues#basics | unit 1 | 0123456789\n"),
-    ),
+    "a-rows-file-that-is-not-there": (["synthesis", "integrate", "rows.txt"], None),
     "recover": (["synthesis", "integrate", "--recover"], None),
     "candidates-with-a-group": (["synthesis", "integrate", "--candidates", "--group", "g"], None),
     "candidates-with-a-file": (["synthesis", "integrate", "--candidates", "rows.txt"], None),

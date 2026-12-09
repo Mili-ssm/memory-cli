@@ -1,4 +1,4 @@
-//! What `mem synthesis integrate` will do for a file of `append` rows (`commands/integrate.py` `integrate_changes`):
+//! What `mem synthesis integrate` will do for a file of `append` and `unit N` rows (`commands/integrate.py` `integrate_changes`):
 //! per row the reason it is refused or the change it makes, then every file with its old and new bytes, as Python
 //! builds them. Nothing is written here.
 //!
@@ -16,8 +16,8 @@ use crate::notes::discover_notes;
 use crate::notes::meta::get;
 use crate::notes::resolve::{Resolved, resolve_note};
 use crate::notes::synthesis::{
-    append_claim, apply_part_text, bumped, fingerprint, is_current, is_handle, is_listed,
-    is_summary, load_one, note_fingerprint, unit_texts,
+    Added, append_claim, apply_part_text, bumped, fingerprint, is_accepted, is_current, is_handle,
+    is_listed, is_summary, load_one, note_fingerprint, unit_texts, with_reference,
 };
 use crate::py;
 use crate::yaml::Value;
@@ -79,6 +79,7 @@ enum Read {
 #[derive(Default)]
 struct Counts {
     appended: usize,
+    referenced: usize,
     refused: usize,
 }
 
@@ -235,7 +236,48 @@ impl<'a> Build<'a> {
         })
     }
 
-    /// `_apply_row` for an `append` row: the reason it is refused, or `None` when it was applied.
+    /// `_new_text`: the part's text after the row, or why the row cannot be applied.
+    fn new_text(
+        &mut self,
+        row: &Row,
+        index: usize,
+        (claim, rel): (&str, &str),
+    ) -> Result<Result<String, String>, Unjudged> {
+        let (stem, target) = (handle_of(rel), format!("../{rel}"));
+        let part = &self.parts[index];
+        let sources = if is_listed(&part.text, &target) {
+            String::new()
+        } else {
+            format!("\n\nSources: [{stem}]({target})")
+        };
+        let Action::Unit(number) = &row.action else {
+            if let Some(why) = self.claim_refusal(claim)? {
+                return Ok(Err(why.to_owned()));
+            }
+            let added = format!("{claim} [{stem}]({target}){sources}");
+            let new = append_claim(self.root, &self.parts[index].text, &added);
+            return new.map(Ok).map_err(|_| Unjudged);
+        };
+        let count = unit_texts(&part.old).ok_or(Unjudged)?.len();
+        let unit = match number.parse::<usize>() {
+            Ok(unit) if unit <= count => unit,
+            _ => return Ok(Err(format!("no such unit {number}"))),
+        };
+        // A reference can only name a note that the part's `Sources:` line lists: list it first.
+        let listed = if sources.is_empty() {
+            part.text.clone()
+        } else {
+            append_claim(self.root, &part.text, &sources).map_err(|_| Unjudged)?
+        };
+        match with_reference(self.root, &listed, unit, &target).ok_or(Unjudged)? {
+            Added::Refused(why) => Ok(Err(why)),
+            // A problem `validate_section` words is Python's to word.
+            Added::Text(new) if is_accepted(self.root, &new) => Ok(Ok(new)),
+            Added::Text(_) => Err(Unjudged),
+        }
+    }
+
+    /// `_apply_row`: the reason a row is refused, or `None` when it was applied.
     fn apply_row(&mut self, row: &Row) -> Result<Option<String>, Unjudged> {
         let (rel, meta) = match self.note_of_row(row)? {
             Ok(found) => found,
@@ -253,19 +295,10 @@ impl<'a> Build<'a> {
         if claim.is_empty() {
             return Ok(Some("claim is empty".to_owned()));
         }
-        if let Some(why) = self.claim_refusal(&claim)? {
-            return Ok(Some(why.to_owned()));
+        match self.new_text(row, index, (&claim, &rel))? {
+            Ok(new) => self.parts[index].text = new,
+            Err(why) => return Ok(Some(why)),
         }
-        let (stem, target) = (handle_of(&rel), format!("../{rel}"));
-        let part = &self.parts[index];
-        let sources = if is_listed(&part.text, &target) {
-            String::new()
-        } else {
-            format!("\n\nSources: [{stem}]({target})")
-        };
-        let added = format!("{claim} [{stem}]({target}){sources}");
-        let new = append_claim(self.root, &part.text, &added).map_err(|_| Unjudged)?;
-        self.parts[index].text = new;
         let original = std::fs::read(self.root.join(&rel)).map_err(|_| Unjudged)?;
         self.joined.push(Joined {
             rel,
@@ -291,9 +324,18 @@ impl<'a> Build<'a> {
             counts.refused += 1;
             self.lines.push(format!("refused\t{}\t{why}", row.note));
         } else {
-            counts.appended += 1;
+            let label = match &row.action {
+                Action::Append => {
+                    counts.appended += 1;
+                    "append".to_owned()
+                }
+                Action::Unit(number) => {
+                    counts.referenced += 1;
+                    format!("unit {number}")
+                }
+            };
             self.lines
-                .push(format!("applied\t{}\t{}\tappend", row.note, row.target));
+                .push(format!("applied\t{}\t{}\t{label}", row.note, row.target));
         }
     }
 
@@ -429,13 +471,10 @@ fn set_part_of(text: &str, part_of: &str, digest: &str) -> Option<String> {
     Some(frontmatter::join(&head, parts.body, Some(&parts)))
 }
 
-/// `integrate_changes` for rows that are all `append`: the plan, or [`Unjudged`].
+/// `integrate_changes`: the plan, or [`Unjudged`].
 pub(super) fn plan(root: &Path, rows: &[Row], env: &Env, today: &str) -> Result<Plan, Unjudged> {
     let mut build = Build::new(root, env);
     for row in rows {
-        if row.action != Action::Append {
-            return Err(Unjudged);
-        }
         let reason = build.apply_row(row)?;
         build.count(row, reason);
     }
@@ -444,8 +483,8 @@ pub(super) fn plan(root: &Path, rows: &[Row], env: &Env, today: &str) -> Result<
         .iter()
         .map(|(handle, c)| {
             format!(
-                "{handle}: appended {}, referenced 0, refused {}",
-                c.appended, c.refused
+                "{handle}: appended {}, referenced {}, refused {}",
+                c.appended, c.referenced, c.refused
             )
         })
         .collect();

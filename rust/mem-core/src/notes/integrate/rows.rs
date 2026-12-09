@@ -4,11 +4,11 @@
 use crate::py;
 
 /// What a row does to the part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Action {
     Append,
-    /// `unit N`: left to Python.
-    Unit,
+    /// `unit N`: the number as written (no leading zero, any length).
+    Unit(String),
 }
 
 /// One well-formed row.
@@ -47,7 +47,7 @@ fn action_of(text: &str) -> Option<Action> {
     }
     let number = text.strip_prefix("unit ")?;
     let valid = number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0');
-    (valid && !number.is_empty()).then_some(Action::Unit)
+    (valid && !number.is_empty()).then(|| Action::Unit(number.to_owned()))
 }
 
 fn is_fingerprint(text: &str) -> bool {
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].action, Action::Append);
         assert_eq!(rows[0].target, "s:syn#part");
-        assert_eq!(rows[1].action, Action::Unit);
+        assert_eq!(rows[1].action, Action::Unit("12".to_owned()));
     }
 
     #[test]
