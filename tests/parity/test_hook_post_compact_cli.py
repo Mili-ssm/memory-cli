@@ -5,8 +5,8 @@ input on standard input, and compares exit code, stdout bytes, stderr and every 
 and duration blanked). Python runs the case; the lone binary (no `mem-py` beside it) must give the same answer by
 itself, so an unexpected hand-over fails. The cases the binary cannot match (a character class only Python knows, JSON
 only Python reads, a plan name with a NUL) are forwarded after standard input is read: with `mem-py` beside the
-binary they equal Python; alone they fail on the missing launcher and write nothing. Skipped on Windows, where
-every hook call goes to Python.
+binary they equal Python; alone they fail on the missing launcher and write nothing. On Windows only the test that
+names it runs: there every hook call goes to Python before standard input is read.
 """
 
 from __future__ import annotations
@@ -22,14 +22,14 @@ from typing import Any
 
 import pytest
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        os.name == "nt", reason="the binary hands every Windows hook call to Python"
-    ),
-]
+pytestmark = pytest.mark.slow
+POSIX = pytest.mark.skipif(
+    os.name == "nt", reason="the binary hands every Windows hook call to Python"
+)
+WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of every call is Windows-only")
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+HELD_LIMIT = 1.5  # under the hook's own 2 s standard-input deadline: a call that reads first cannot end in time
 Result = tuple[int, bytes, str, dict[str, bytes]]
 BLOCK = "HANDOFF\ntask: t\nstate: s\nnext: n\nverified: v\nunverified: u\nplan: {plan}\n"
 
@@ -52,14 +52,21 @@ def post_commands(mem_binary, tmp_path_factory):
 
 
 def project(root: Path) -> Path:
-    """`root/proj` with a `.git` folder, `exists.md`, `docs/plan.md` and an empty `sub/`; `root/home` is the cwd."""
+    """`root/proj` with a `.git` folder, `exists.md`, `docs/plan.md`, an empty `sub/` and a folder named `docs.md`;
+    `root/home` is the cwd."""
     if root.exists():
         shutil.rmtree(root)
-    for folder in ("home", "proj/.git", "proj/docs", "proj/sub", "data"):
+    for folder in ("home", "proj/.git", "proj/docs", "proj/docs.md", "proj/sub", "data"):
         (root / folder).mkdir(parents=True)
     for name in ("exists.md", "docs/plan.md"):
         (root / "proj" / name).write_text("plan\n", newline="\n")
     return root / "proj"
+
+
+def untouched(root: Path) -> dict[str, bytes]:
+    """The snapshot of a project nothing has run in."""
+    project(root)
+    return snapshot(root)
 
 
 def environment(root: Path, extra: dict[str, str | None]) -> dict[str, str]:
@@ -75,12 +82,17 @@ def environment(root: Path, extra: dict[str, str | None]) -> dict[str, str]:
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
+    """Every file (its bytes) and folder (`b"<folder>"`) under `root`; only the hook log's clock and duration, which
+    no run repeats, are blanked."""
     return {
         p.relative_to(root).as_posix(): re.sub(
             rb'"(t|ms)": ("[^"]*"|\d+)', rb'"\1": 0', p.read_bytes()
         )
-        for p in sorted(root.rglob("*"))
+        if p.is_file() and p.name == "log.jsonl" and p.parent.name == "hooks"
+        else p.read_bytes()
         if p.is_file()
+        else b"<folder>"
+        for p in sorted(root.rglob("*"))
     }
 
 
@@ -93,16 +105,46 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
     raw: bytes | None = None,
     env: dict[str, str | None] | None = None,
     args: tuple[str, ...] = ("post-compact",),
+    gone_cwd: bool = False,
+    hold: bool = False,
 ) -> Result:
-    """One run on a fresh project; `data` is the hook JSON (its `cwd` `<proj>` names the project), `raw` the bytes."""
+    """One run on a fresh project; `data` is the hook JSON (its `cwd` `<proj>` names the project), `raw` the bytes.
+    `gone_cwd` runs in a current folder that has been removed; `hold` leaves standard input open with nothing written
+    (the run must end within `HELD_LIMIT`: a call that reads it first waits out the hook's deadline and fails)."""
     proj = project(root)
     if raw is None:
         shaped = (
             {**data, "cwd": cwd.replace("<proj>", str(proj))} if isinstance(data, dict) else data
         )
         raw = json.dumps(shaped).encode()
+    full = [*command, "hook", *args]
+    if gone_cwd:
+        script = '/bin/mkdir "$0/home/gone" && cd "$0/home/gone" && /bin/rmdir ../gone && exec "$@"'
+        full = ["/bin/sh", "-c", script, str(root), *full]
+    if hold:
+        child = subprocess.Popen(
+            full,
+            env=environment(root, env or {}),
+            cwd=root / "home",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            child.wait(timeout=HELD_LIMIT)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            pytest.fail("the call waited for standard input")
+        finally:
+            assert child.stdin and child.stdout and child.stderr
+            child.stdin.close()
+        out, err = child.stdout.read(), child.stderr.read()
+        for pipe in (child.stdout, child.stderr):
+            pipe.close()
+        return child.returncode, out, err.decode("utf-8", "replace"), snapshot(root)
     done = subprocess.run(
-        [*command, "hook", *args],
+        full,
         input=raw,
         env=environment(root, env or {}),
         cwd=root / "home",
@@ -171,6 +213,7 @@ NATIVE = {
 }
 
 
+@POSIX
 @pytest.mark.parametrize("case", NATIVE, ids=list(NATIVE))
 def test_post_compact_is_native_and_byte_equal(case, post_commands, tmp_path):
     data = NATIVE[case]
@@ -184,6 +227,7 @@ def test_post_compact_is_native_and_byte_equal(case, post_commands, tmp_path):
         assert out == b"" and b'"hook": "post-compact"' in files["data/hooks/log.jsonl"]
 
 
+@POSIX
 @pytest.mark.parametrize(
     "raw",
     [
@@ -202,29 +246,34 @@ def test_input_that_is_no_object_is_silent(raw, post_commands, tmp_path):
     assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
+@POSIX
 def test_a_bom_before_the_object_is_dropped(post_commands, tmp_path):
     raw = b"\xef\xbb\xbf" + json.dumps(summary("no block")).encode()
     _, out, _, files = native(post_commands, tmp_path, raw=raw)
     assert out.startswith(b"The summary has no handoff block") and "data/hooks/log.jsonl" in files
 
 
+@POSIX
 @pytest.mark.parametrize("host", [[], ["--host", "claude"], ["--host=codex"]])
 def test_either_host_runs_it(host, post_commands, tmp_path):
     out = native(post_commands, tmp_path, summary("x"), args=("post-compact", *host))[1]
     assert out.startswith(b"The summary has no handoff block")
 
 
+@POSIX
 @pytest.mark.parametrize("value", ["", "1", "2", " 2", "+2", "02", "0_2", "2\t"])
 def test_a_protocol_python_serves_runs_native(value, post_commands, tmp_path):
     native(post_commands, tmp_path, summary("x"), env={"MEM_REQUIRE_PROTOCOL": value})
 
 
+@POSIX
 def test_the_hook_log_falls_back_to_the_home_state_folder(post_commands, tmp_path):
     env: dict[str, str | None] = {"MEM_DATA": None}
     files = native(post_commands, tmp_path, summary("x"), env=env)[3]
     assert any(name.endswith("agent-memory/hooks/log.jsonl") for name in files)
 
 
+@POSIX
 def test_a_data_folder_that_cannot_be_written_changes_nothing(post_commands, tmp_path):
     def blocked(root: Path, command: list[str]) -> Result:
         project(root)
@@ -240,56 +289,65 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(post_commands, tmp
             timeout=120,
             check=False,
         )
-        return done.returncode, done.stdout, done.stderr.decode(), {}
+        return done.returncode, done.stdout, done.stderr.decode(), snapshot(root)
 
     assert blocked(tmp_path / "lone", post_commands["lone"]) == blocked(
         tmp_path / "python", post_commands["python"]
     )
 
 
-FORWARDED = {
-    "unknown-word-class-after-md": summary(block("plan.mdא")),
-    "unknown-word-class-after-none": summary("not yet recorded: noneא\n"),
-    "nul-in-plan": summary(block("a\x00.md")),
-    "json-nan": {"compact_summary": "x", "n": float("nan")},
+GONE = {"gone_cwd": True}
+# What the binary hands to Python: `before` is true when it decides before standard input is read.
+DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
+    "unknown-word-class-after-md": (summary(block("plan.mdא")), {}, False),
+    "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
+    "nul-in-plan": (summary(block("a\x00.md")), {}, False),
+    "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
+    "protocol-three": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "3"}}, True),
+    "protocol-text": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "x"}}, True),
+    "protocol-zeros": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "00"}}, True),
+    "protocol-underscore": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "1_0"}}, True),
+    "protocol-negative": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "-2"}}, True),
+    "sandbox": (summary("x"), {"env": {"MEM_SANDBOX": "1"}}, True),
+    "bad-clock-pin": (
+        summary("x"),
+        {"env": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}},
+        True,
+    ),
+    "host-other": (summary("x"), {"args": ("post-compact", "--host", "other")}, True),
+    "host-missing-value": (summary("x"), {"args": ("post-compact", "--host")}, True),
+    "gone-cwd": (summary(block("exists.md")), GONE, True),
 }
 
 
-@pytest.mark.parametrize("case", FORWARDED, ids=list(FORWARDED))
-def test_what_the_binary_cannot_match_is_forwarded_with_nothing_written(
+@POSIX
+@pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
+def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(
     case, post_commands, tmp_path
 ):
-    data = FORWARDED[case]
-    expected = side(post_commands["python"], tmp_path / "python", data)
-    assert side(post_commands["rust"], tmp_path / "rust", data) == expected
-    code, out, err, files = side(post_commands["lone"], tmp_path / "lone", data)
+    data, kw, _ = DEFERRED[case]
+    expected = side(post_commands["python"], tmp_path / "python", data, **kw)
+    assert side(post_commands["rust"], tmp_path / "rust", data, **kw) == expected
+    code, out, err, files = side(post_commands["lone"], tmp_path / "lone", data, **kw)
     assert code != 0 and out == b""
     assert "mem-py" in err
     assert not any(name.endswith("log.jsonl") for name in files)
+    assert files == untouched(tmp_path / "fresh")
 
 
-REFUSED = {
-    "three": {"MEM_REQUIRE_PROTOCOL": "3"},
-    "text": {"MEM_REQUIRE_PROTOCOL": "x"},
-    "sandbox": {"MEM_SANDBOX": "1"},
-    "bad-clock-pin": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"},
-}
-
-
-@pytest.mark.parametrize("case", REFUSED, ids=list(REFUSED))
-def test_an_environment_python_refuses_goes_to_python_before_stdin_is_read(
-    case, post_commands, tmp_path
-):
-    kw: dict[str, Any] = {"env": REFUSED[case]}
-    expected = side(post_commands["python"], tmp_path / "python", summary("x"), **kw)
-    assert side(post_commands["rust"], tmp_path / "rust", summary("x"), **kw) == expected
-    code, out, err, files = side(post_commands["lone"], tmp_path / "lone", summary("x"), **kw)
+@POSIX
+@pytest.mark.parametrize("case", [c for c, v in DEFERRED.items() if v[2]])
+def test_a_call_decided_before_stdin_is_read_does_not_read_it(case, post_commands, tmp_path):
+    data, kw, _ = DEFERRED[case]
+    code, out, err, _ = side(post_commands["lone"], tmp_path / "lone", data, hold=True, **kw)
     assert code != 0 and out == b"" and "mem-py" in err
-    assert not any(name.endswith("log.jsonl") for name in files)
 
 
-@pytest.mark.parametrize("args", [("post-compact", "--host", "other"), ("post-compact", "--host")])
-def test_a_bad_host_goes_to_python(args, post_commands, tmp_path):
-    expected = side(post_commands["python"], tmp_path / "python", summary("x"), args=args)
-    assert side(post_commands["rust"], tmp_path / "rust", summary("x"), args=args) == expected
-    assert "mem-py" in side(post_commands["lone"], tmp_path / "lone", summary("x"), args=args)[2]
+@WINDOWS
+def test_every_call_goes_to_python_before_stdin_is_read_and_writes_nothing(post_commands, tmp_path):
+    data = summary(block("exists.md"))
+    expected = side(post_commands["python"], tmp_path / "python", data)
+    assert side(post_commands["rust"], tmp_path / "rust", data) == expected
+    code, out, err, files = side(post_commands["lone"], tmp_path / "lone", data, hold=True)
+    assert code != 0 and out == b"" and "mem-py" in err
+    assert files == untouched(tmp_path / "fresh")
