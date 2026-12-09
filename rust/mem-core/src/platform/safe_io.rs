@@ -412,13 +412,10 @@ mod tests {
         }
         let missing = dir.path().join("none");
         let gone = read_text_bounded(&missing, 9, false).unwrap_err();
-        assert_eq!(
-            gone.text(),
-            format!(
-                "FileNotFoundError: [Errno 2] No such file or directory: '{}'",
-                missing.display()
-            )
-        );
+        // Python quotes the path with `repr`, which doubles each `\\` of a Windows path.
+        let mut expected = "FileNotFoundError: [Errno 2] No such file or directory: ".to_owned();
+        crate::py::repr::repr_str(&mut expected, &missing.to_string_lossy());
+        assert_eq!(gone.text(), expected);
         fs::write(&file, b"\xff").unwrap();
         let bad = read_text_bounded(&file, 9, false).unwrap_err();
         assert_eq!(
