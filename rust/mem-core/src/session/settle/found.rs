@@ -14,14 +14,14 @@ const NO_DATE: &str = "0001-01-01";
 
 /// One pair of the listing: the keys Python's dict holds, in its order.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Found {
-    pub(super) number: usize,
-    pub(super) a: String,
-    pub(super) b: String,
-    pub(super) claim_a: String,
-    pub(super) claim_b: String,
-    pub(super) newer: Option<String>,
-    pub(super) flagged: Vec<String>,
+pub(in crate::session::settle) struct Found {
+    pub(in crate::session::settle) number: usize,
+    pub(in crate::session::settle) a: String,
+    pub(in crate::session::settle) b: String,
+    pub(in crate::session::settle) claim_a: String,
+    pub(in crate::session::settle) claim_b: String,
+    pub(in crate::session::settle) newer: Option<String>,
+    pub(in crate::session::settle) flagged: Vec<String>,
 }
 
 /// `_counts_as_new`: not judged, live, not from a pipeline or the web, not in quarantine.
@@ -35,7 +35,11 @@ fn counts_as_new(memory: &Memory, judged: &HashSet<&str>, today: &str) -> bool {
 /// `newer_first`: the handle of the newer side, or `None` when it cannot be told: the side not yet judged is the
 /// newer, else the later `created`, the same date is undecidable; a newer side from the web or a pipeline is never
 /// the one that stays.
-fn newer_of<'a>(a: &'a Memory, b: &'a Memory, judged: &HashSet<&str>) -> Option<&'a Memory> {
+pub(in crate::session::settle) fn newer_of<'a>(
+    a: &'a Memory,
+    b: &'a Memory,
+    judged: &HashSet<&str>,
+) -> Option<&'a Memory> {
     let (a_judged, b_judged) = (
         judged.contains(a.handle.as_str()),
         judged.contains(b.handle.as_str()),
@@ -59,7 +63,11 @@ fn newer_of<'a>(a: &'a Memory, b: &'a Memory, judged: &HashSet<&str>) -> Option<
 }
 
 /// `verdicts.pending`: the pairs of live global memories where one side is new, best first.
-pub(super) fn pending(memories: &[Memory], judged: &HashSet<&str>, today: &str) -> Vec<Found> {
+pub(in crate::session::settle) fn pending(
+    memories: &[Memory],
+    judged: &HashSet<&str>,
+    today: &str,
+) -> Vec<Found> {
     let all: Vec<&Memory> = memories.iter().collect();
     let search = PairSearch {
         among: None,
@@ -88,7 +96,10 @@ pub(super) fn pending(memories: &[Memory], judged: &HashSet<&str>, today: &str) 
 }
 
 /// `_unjudged_stems`: the stems not judged and not in quarantine, sorted.
-pub(super) fn unjudged(memories: &[Memory], judged: &HashSet<&str>) -> Vec<String> {
+pub(in crate::session::settle) fn unjudged(
+    memories: &[Memory],
+    judged: &HashSet<&str>,
+) -> Vec<String> {
     sorted_unique(
         memories
             .iter()
@@ -99,13 +110,13 @@ pub(super) fn unjudged(memories: &[Memory], judged: &HashSet<&str>) -> Vec<Strin
 }
 
 /// `_key`: the two handles in code point order, joined by `|`.
-pub(super) fn pair_key(a: &str, b: &str) -> String {
+pub(in crate::session::settle) fn pair_key(a: &str, b: &str) -> String {
     let (first, second) = sides(a, b);
     format!("{first}|{second}")
 }
 
 /// `sorted((a, b))`.
-pub(super) fn sides<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+pub(in crate::session::settle) fn sides<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
     if code_points(a).cmp(code_points(b)).is_gt() {
         (b, a)
     } else {
@@ -114,7 +125,7 @@ pub(super) fn sides<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
 }
 
 /// The text listing of `_settle_pending`: two claim lines under a header line per pair.
-pub(super) fn text(found: &[Found]) -> String {
+pub(in crate::session::settle) fn text(found: &[Found]) -> String {
     let mut out = String::new();
     for pair in found {
         let flagged = if pair.flagged.is_empty() {
@@ -133,7 +144,7 @@ pub(super) fn text(found: &[Found]) -> String {
 }
 
 /// `json.dumps(found, ensure_ascii=False, indent=1)` and the newline `print` adds.
-pub(super) fn json(found: &[Found]) -> String {
+pub(in crate::session::settle) fn json(found: &[Found]) -> String {
     if found.is_empty() {
         return "[]\n".to_owned();
     }

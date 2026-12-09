@@ -2,7 +2,8 @@
 //!
 //! `mem settle log [--all]` and `mem settle due --minutes M` are native when `.settle-state.json` already exists
 //! and is a valid state; `mem settle pending [--json]` is native, the first use included, and so is
-//! `mem settle undo N` (`mem_core::session::settle`). Every other `settle` subcommand, an `=` form, an abbreviation,
+//! `mem settle undo N` (`mem_core::session::settle`). So is `mem settle apply --verdicts F` for a file whose rows
+//! are only `merge` or `nothing`: one with another row, or that Python reads differently, defers. Every other `settle` subcommand, an `=` form, an abbreviation,
 //! `--help`, a value that starts with a dash and a parse error go to `mem-py` unchanged.
 
 use crate::cli;
@@ -13,7 +14,7 @@ use mem_core::session::settle::{Request, Subcommand, settle};
 use std::ffi::OsString;
 
 /// The subcommand as the words ask for it; `None` for any other shape.
-fn parse(rest: &[OsString]) -> Option<Subcommand> {
+fn parse(rest: &[OsString]) -> Option<Subcommand<'_>> {
     let words = cli::plain_words(rest)?;
     match words.as_slice() {
         ["log"] => Some(Subcommand::Log { all: false }),
@@ -23,6 +24,9 @@ fn parse(rest: &[OsString]) -> Option<Subcommand> {
         ["due", "--minutes", minutes] if !minutes.starts_with('-') => Some(Subcommand::Due {
             minutes: py::float(minutes)?,
         }),
+        ["apply", "--verdicts", path] if !path.starts_with('-') => {
+            Some(Subcommand::Apply { verdicts: path })
+        }
         ["undo", number] if number.bytes().all(|byte| byte.is_ascii_digit()) => {
             Some(Subcommand::Undo {
                 number: number.parse().ok()?,

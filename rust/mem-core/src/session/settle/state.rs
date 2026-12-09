@@ -5,19 +5,24 @@
 //! of 64 bits or floats in the form Python prints, with no boolean anywhere. Everything else is [`Unreadable`], and
 //! the caller hands the command to Python (which words the error itself).
 
-use crate::files::code_points;
+use super::STATE_NAME;
+use crate::files::{code_points, is_link};
+use crate::memories::{Outcome, defer};
 use crate::py::repr::repr_float;
+use crate::py::universal_newlines;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
+use std::io::ErrorKind;
+use std::path::Path;
 
 /// A state this port does not read as Python does.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unreadable;
+pub(in crate::session::settle) struct Unreadable;
 
 /// A JSON value as Python builds it from the state file; an object keeps its keys in file order.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Json {
+pub(in crate::session::settle) enum Json {
     Null,
     Int(i64),
     Float(f64),
@@ -129,7 +134,9 @@ impl Json {
     }
 
     /// A list of texts.
-    pub(super) fn strings<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Json {
+    pub(in crate::session::settle) fn strings<S: AsRef<str>>(
+        items: impl IntoIterator<Item = S>,
+    ) -> Json {
         Json::List(
             items
                 .into_iter()
@@ -168,7 +175,7 @@ fn number_tokens(text: &str) -> HashSet<&str> {
 
 /// `json.dumps` of a string: `ensure_ascii=True` escapes every other character as UTF-16 units, `False` keeps
 /// those from U+0020 up and escapes the C0 controls only.
-pub(super) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
+pub(in crate::session::settle) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -194,11 +201,11 @@ pub(super) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
 
 /// The settle state: the keys of its object in Python's order.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct State(Vec<(String, Json)>);
+pub(in crate::session::settle) struct State(Vec<(String, Json)>);
 
 impl State {
     /// The first use: every stem that is not in quarantine counts as judged (`load_state`).
-    pub(super) fn first_use(judged: &[String]) -> Self {
+    pub(in crate::session::settle) fn first_use(judged: &[String]) -> Self {
         Self(vec![
             ("judged".to_owned(), Json::strings(judged)),
             ("last_apply".to_owned(), Json::Null),
@@ -211,7 +218,7 @@ impl State {
     ///
     /// # Errors
     /// [`Unreadable`] unless it is an object with a list of judged texts that this port writes back as Python does.
-    pub(super) fn parse(text: &str) -> Result<Self, Unreadable> {
+    pub(in crate::session::settle) fn parse(text: &str) -> Result<Self, Unreadable> {
         let Ok(Json::Obj(pairs)) = serde_json::from_str::<Json>(text) else {
             return Err(Unreadable);
         };
@@ -232,12 +239,12 @@ impl State {
         }
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<&Json> {
+    pub(in crate::session::settle) fn get(&self, key: &str) -> Option<&Json> {
         self.0.iter().find(|(name, _)| name == key).map(|(_, v)| v)
     }
 
     /// `state[key] = value`: a key that is there keeps its place.
-    pub(super) fn set(&mut self, key: &str, value: Json) {
+    pub(in crate::session::settle) fn set(&mut self, key: &str, value: Json) {
         match self.0.iter_mut().find(|(name, _)| name == key) {
             Some((_, slot)) => *slot = value,
             None => self.0.push((key.to_owned(), value)),
@@ -245,7 +252,7 @@ impl State {
     }
 
     /// The judged stems (the list is checked at parse).
-    pub(super) fn judged(&self) -> Vec<&str> {
+    pub(in crate::session::settle) fn judged(&self) -> Vec<&str> {
         match self.get("judged") {
             Some(Json::List(items)) => items
                 .iter()
@@ -259,7 +266,7 @@ impl State {
     }
 
     /// `json.dumps(state)`, the bytes `jobs.write_json` writes.
-    pub(super) fn dumps(&self) -> String {
+    pub(in crate::session::settle) fn dumps(&self) -> String {
         let mut out = String::new();
         Json::Obj(self.0.clone()).write(&mut out);
         out
@@ -267,8 +274,38 @@ impl State {
 }
 
 /// `sorted(texts)` by code points, each once.
-pub(super) fn sorted_unique(mut texts: Vec<String>) -> Vec<String> {
+pub(in crate::session::settle) fn sorted_unique(mut texts: Vec<String>) -> Vec<String> {
     texts.sort_by(|a, b| code_points(a).cmp(code_points(b)));
     texts.dedup();
     texts
+}
+
+const NOT_READ: &str = "a settle state or .gitignore this port does not read as Python does";
+
+/// The state file: the state, or the first use when there is no file.
+pub(in crate::session::settle) enum Stored {
+    Existing(State),
+    FirstUse,
+}
+
+pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Outcome> {
+    let path = folder.join(STATE_NAME);
+    if is_link(&path) {
+        return defer("a settle state that is a symlink");
+    }
+    match std::fs::metadata(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Stored::FirstUse),
+        Err(_) => return defer(NOT_READ),
+        Ok(_) => {}
+    }
+    let text = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    let Some(text) = text else {
+        return defer(NOT_READ);
+    };
+    match State::parse(&universal_newlines(&text)) {
+        Ok(state) => Ok(Stored::Existing(state)),
+        Err(Unreadable) => defer(NOT_READ),
+    }
 }

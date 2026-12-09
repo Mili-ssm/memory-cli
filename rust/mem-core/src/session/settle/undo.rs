@@ -9,7 +9,7 @@
 //! decided from a read before the lock is opened; the read is repeated under the locks and a deferral there leaves
 //! only the lock file, which Python takes too. A refusal is only answered under the locks.
 
-use super::{integer, lock, read_log_lines, shown, truthy};
+use super::{integer, lock, read_log_lines, sha_hex, shown, truthy};
 use crate::files::{io_error, is_file};
 use crate::memories::{Logged, Outcome, defer, done, last_logged, put_back, run_locked};
 use crate::platform::safe_io;
@@ -17,9 +17,8 @@ use crate::session::settle::Request;
 use crate::usage;
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
-use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 const DECISIONS: [&str; 3] = ["merge", "supersede", "distinct"];
@@ -178,15 +177,6 @@ fn nothing(number: i64) -> Planned {
         1,
         &format!("settling {number} changed no record: nothing to undo"),
     )
-}
-
-fn sha_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
 }
 
 /// A handle that names a file of the folder itself.
