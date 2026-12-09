@@ -1,6 +1,8 @@
 //! The usage log: one JSON line per command, in the data folder, as `commands.common.log_usage` writes it.
 //! It never fails and never changes what a command prints.
 
+pub mod hook_log;
+
 use crate::config::{self, Env};
 use crate::files::resolve;
 use std::fmt::Write as _;

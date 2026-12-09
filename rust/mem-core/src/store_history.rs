@@ -5,5 +5,6 @@
 //! Not ported: `sync` (the push), the merge recovery (`merge_apply`), `init` and `log`; a call that needs one is
 //! the caller's to hand to Python before it starts.
 
+pub mod auto_state;
 pub mod commit;
 pub mod git_run;

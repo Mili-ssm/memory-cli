@@ -1,43 +1,87 @@
 //! Mirrors `memory_cli/commands/admin.py` (`cmd_history`, `_history_commit`, `common._commit_points` without the
 //! push).
 //!
-//! `mem [--root ROOT] history commit [-m TEXT]`, native for a store that is a git repository whose commit this
-//! port can finish as Python does. Everything else goes to `mem-py` unchanged, before any side effect: `--hook`,
-//! `--point`, `--detached`, `-n`, `=` forms and abbreviations, a store that is not a repository (or whose `.git`
-//! is a file), a store listed for push (a `push` config file exists), a stopped merge recovery marker
-//! (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the tree that is
-//! not text, no git on `PATH`.
+//! `mem [--root ROOT] history commit [-m TEXT] [--hook [--detached] [--point start|end]]`, native for a store that
+//! is a git repository whose commit this port can finish as Python does (`hook.rs`: the session hook's form).
+//! Everything else goes to `mem-py` unchanged, before any side effect: `-n`, `=` forms and abbreviations,
+//! `--point` or `--detached` without `--hook`, a store that is not a repository (or whose `.git` is a file; the hook
+//! form is silent there, but Python says so), a store listed for push (a `push` config file exists), a stopped merge
+//! recovery marker (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the
+//! tree that is not text, no git on `PATH`, a protocol-pinned or sandboxed session.
 //!
 //! `mem check` runs here once, before the lock, only to decide native or deferred: a store it cannot judge must be
 //! handed over before the lock is taken. The validation that holds files back runs again after the staging (the
 //! engine calls it), where Python's does, so a note written in between is checked too.
 
+mod hook;
+
+use self::hook::Hook;
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::notes::check;
 use mem_core::store_history::commit::{
     FAILED_NAME, IN_PROGRESS_TEXT, Report, Request, commit_if_changed, local_stamp, manual_message,
-    oversized,
+    oversized, session_message,
 };
 use mem_core::store_history::git_run::Process;
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// What the words after `history` ask: `commit` with the `-m` text (empty without one, which Python treats alike:
-/// an empty message is the default one), or `None` for any other shape.
-fn parse(rest: &[OsString]) -> Option<&str> {
-    match rest {
-        [commit] if commit == "commit" => Some(""),
-        [commit, flag, text] if commit == "commit" && flag == "-m" => {
-            text.to_str().filter(|text| !text.starts_with('-'))
-        }
-        _ => None,
+/// an empty message is the default one) and, for the session hook, `--hook` with its `--point` and `--detached`.
+#[derive(Debug, PartialEq, Eq)]
+struct Asked<'a> {
+    text: &'a str,
+    hook: Option<Hook>,
+}
+
+/// `None` for any other shape: a repeated or abbreviated option, `=` forms, `--point` or `--detached` without
+/// `--hook` (argparse accepts them and ignores them), a point that is not `start` or `end`, a text that looks like an
+/// option, stray words.
+fn parse(rest: &[OsString]) -> Option<Asked<'_>> {
+    let (commit, options) = rest.split_first()?;
+    if commit != "commit" {
+        return None;
     }
+    let (mut text, mut hook, mut point, mut detached) = (None, false, None, false);
+    let mut words = options.iter();
+    while let Some(word) = words.next() {
+        match word.to_str()? {
+            "-m" if text.is_none() => {
+                text = Some(
+                    words
+                        .next()?
+                        .to_str()
+                        .filter(|text| !text.starts_with('-'))?,
+                );
+            }
+            "--hook" if !hook => hook = true,
+            "--detached" if !detached => detached = true,
+            "--point" if point.is_none() => {
+                point = Some(match words.next()?.to_str()? {
+                    "start" => "start",
+                    "end" => "end",
+                    _ => return None,
+                });
+            }
+            _ => return None,
+        }
+    }
+    if !hook && (point.is_some() || detached) {
+        return None;
+    }
+    Some(Asked {
+        text: text.unwrap_or(""),
+        hook: hook.then(|| Hook {
+            point: point.unwrap_or("end"),
+            detached,
+        }),
+    })
 }
 
 fn absent(path: &Path) -> bool {
@@ -85,17 +129,26 @@ fn log_line(root: &Path, env: &Env, kind: &str, reason: &str) {
     );
 }
 
+/// The usage lines of the warnings and the failure, in the order Python logs them (the hook logs them too, silently).
+fn log_report(root: &Path, env: &Env, report: &Report) {
+    for warning in &report.warnings {
+        log_line(root, env, "warning", warning);
+    }
+    if let Some(reason) = &report.error {
+        log_line(root, env, "error", reason);
+    }
+}
+
 /// What the call prints and its exit code once the commit ran, after the usage lines of the warnings and the failure.
 fn finish(root: &Path, env: &Env, report: &Report) -> (String, String, i32) {
     let mut stderr = String::new();
     for warning in &report.warnings {
         let _ = writeln!(stderr, "mem: history: {warning}");
-        log_line(root, env, "warning", warning);
     }
     if let Some(reason) = &report.error {
         let _ = writeln!(stderr, "mem: history: {reason}");
-        log_line(root, env, "error", reason);
     }
+    log_report(root, env, report);
     // a stopped merge has its own session-start line: not a failure to remember
     if report
         .error
@@ -124,34 +177,63 @@ fn unix_now() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
+fn commit_with(root: &Path, runner: &Process, message: &dyn Fn(usize) -> String) -> Report {
+    commit_if_changed(
+        runner,
+        &Request {
+            store: root,
+            message,
+            validate: &|| problems(root),
+            lock_wait: LOCK_WAIT,
+            now: unix_now(),
+        },
+    )
+}
+
+/// The session hook's run: silent, exit 0, a record in the hook log and the reason of a failure kept.
+fn run_hook(root: &Path, env: &Env, runner: &Process, asked: &Asked, hook: Hook) -> i32 {
+    let started = Instant::now();
+    hook::log_started(env, hook);
+    if hook::yields_to_curation(env, root, hook, started) {
+        return 0;
+    }
+    let stamp = local_stamp();
+    let message = |files: usize| {
+        if asked.text.is_empty() {
+            session_message(hook.point, &stamp, files)
+        } else {
+            asked.text.to_owned()
+        }
+    };
+    let report = commit_with(root, runner, &message);
+    log_report(root, env, &report);
+    hook::record_result(root, &report);
+    hook::log_done(env, hook, started, &report);
+    0
+}
+
 /// Runs `mem history commit` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["history"])?;
-    let text = parse(rest)?;
+    let asked = parse(rest)?;
     let env = Env::from_process();
     if cli::defers_for_sandbox_clock_or_protocol(&env) {
         return None;
     }
     let root: PathBuf = config::resolve_store(root_arg, &env).ok()??;
     let runner = decide(&root, &env)?;
+    if let Some(hook) = asked.hook {
+        return Some(run_hook(&root, &env, &runner, &asked, hook));
+    }
     let stamp = local_stamp();
     let message = |files: usize| {
-        if text.is_empty() {
+        if asked.text.is_empty() {
             manual_message(&stamp, files)
         } else {
-            text.to_owned()
+            asked.text.to_owned()
         }
     };
-    let report = commit_if_changed(
-        &runner,
-        &Request {
-            store: &root,
-            message: &message,
-            validate: &|| problems(&root),
-            lock_wait: LOCK_WAIT,
-            now: unix_now(),
-        },
-    );
+    let report = commit_with(&root, &runner, &message);
     let (stdout, stderr, code) = finish(&root, &env, &report);
     Some(
         cli::emit(stdout.as_bytes(), stderr.as_bytes())

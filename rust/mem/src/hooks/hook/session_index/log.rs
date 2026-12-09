@@ -2,9 +2,8 @@
 //! store. Holds no text and no path. `json.dumps` as Python writes it: `", "` and `": "` separators, keys in the order
 //! given, ASCII escapes. Never fails.
 
-use mem_core::config::{self, Env};
-use mem_core::usage::{Json, dumps, utc_now};
-use std::io::Write;
+use mem_core::config::Env;
+use mem_core::usage::{Json, hook_log};
 
 /// What `session_start` records for a `session-index` hook run.
 pub(super) struct Entry<'a> {
@@ -19,11 +18,10 @@ fn number(count: usize) -> Json {
     Json::Int(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
-/// The line `hook_log.append` writes, with the time `t` first.
-fn line(entry: &Entry, now: String) -> String {
+/// What `hook_log.append` is given.
+fn fields<'a>(entry: &'a Entry) -> Vec<(&'a str, Json)> {
     let source = entry.source.map_or(Json::Null, |s| Json::Str(s.to_owned()));
-    let text = dumps(&[
-        ("t", Json::Str(now)),
+    vec![
         ("hook", Json::Str("session-index".to_owned())),
         ("host", Json::Str(entry.host.to_owned())),
         ("source", source),
@@ -32,35 +30,19 @@ fn line(entry: &Entry, now: String) -> String {
         ("rules", number(entry.stats.rules)),
         ("rules_left", number(entry.stats.rules_left)),
         ("rules_chars", number(entry.stats.rules_chars)),
-    ]);
-    text + "\n"
-}
-
-fn write(env: &Env, entry: &Entry) -> std::io::Result<()> {
-    let Some(folder) = config::data_dir(env) else {
-        return Ok(());
-    };
-    let folder = folder.join("hooks");
-    std::fs::create_dir_all(&folder)?;
-    let mut options = std::fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
-    // one `write`, as Python's `os.write`: concurrent hooks append whole lines
-    options
-        .open(folder.join("log.jsonl"))?
-        .write_all(line(entry, utc_now()).as_bytes())
+    ]
 }
 
 /// Appends the entry to the log in the data folder `env` locates; every failure is ignored.
 pub(super) fn append(env: &Env, entry: &Entry) {
-    let _ = write(env, entry);
+    hook_log::append(env, &fields(entry));
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, line};
+    use super::{Entry, fields};
     use mem_core::memories::rules::Stats;
+    use mem_core::usage::hook_log::line;
 
     #[test]
     fn the_line_is_what_json_dumps_writes() {
@@ -76,15 +58,15 @@ mod tests {
             },
         };
         assert_eq!(
-            line(&entry, "2026-12-07T10:00:00Z".to_owned()),
+            line(&fields(&entry), "2026-12-07T10:00:00Z").trim_end(),
             "{\"t\": \"2026-12-07T10:00:00Z\", \"hook\": \"session-index\", \"host\": \"claude\", \
              \"source\": \"st\\u00e9\\\"\\ud83d\\ude00\\n\", \"ms\": 12, \"chars\": 345, \"rules\": 3, \
-             \"rules_left\": 1, \"rules_chars\": 99}\n"
+             \"rules_left\": 1, \"rules_chars\": 99}"
         );
         let none = Entry {
             source: None,
             ..entry
         };
-        assert!(line(&none, String::new()).contains("\"source\": null, "));
+        assert!(line(&fields(&none), "").contains("\"source\": null, "));
     }
 }
