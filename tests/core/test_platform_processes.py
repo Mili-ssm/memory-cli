@@ -176,8 +176,9 @@ def test_hand_over_execs_the_binary_on_posix(monkeypatch):
     monkeypatch.setattr(processes, "WINDOWS", False)
     seen: list[tuple[object, list[str]]] = []
     monkeypatch.setattr(os, "execv", lambda path, argv: seen.append((path, argv)))
-    processes.hand_over(Path("/b/mem-settle"), ["status"])
-    assert seen == [(Path("/b/mem-settle"), ["/b/mem-settle", "status"])]
+    binary = Path("/b/mem-settle")
+    processes.hand_over(binary, ["status"])
+    assert seen == [(binary, [str(binary), "status"])]
 
 
 def test_hand_over_returns_when_the_binary_cannot_start_on_posix(monkeypatch):
