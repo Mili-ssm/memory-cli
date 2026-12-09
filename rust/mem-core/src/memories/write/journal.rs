@@ -56,6 +56,25 @@ fn line(now: &str, action: &str, handle: &str, before: &str) -> String {
     ])
 }
 
+/// The line `common._group_entries` writes for one file of a logged group: the file's text before the action and the
+/// digest of its text after it, under one `group` id.
+#[must_use]
+pub fn group_line(
+    now: &str,
+    action: &str,
+    (handle, group): (&str, &str),
+    (before, after): (&str, &str),
+) -> String {
+    object(&[
+        ("t", now),
+        ("action", action),
+        ("handle", handle),
+        ("group", group),
+        ("before", before),
+        ("after", after),
+    ])
+}
+
 /// The line `undo_marker_line` gives: the restore that used the log entry with this `key`.
 fn marker(now: &str, handle: &str, key: &str) -> String {
     object(&[

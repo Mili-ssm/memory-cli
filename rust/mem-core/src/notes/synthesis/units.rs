@@ -4,6 +4,8 @@
 
 use super::references::{self, RefSpan};
 use super::verdict::judged;
+use crate::py;
+use crate::yaml::Value;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
@@ -25,11 +27,11 @@ pub(in crate::notes) fn unit_texts(text: &str) -> Option<Vec<&str>> {
     Some(found.units.iter().map(|&(a, b)| &text[a..b]).collect())
 }
 
-/// `units._remove(text, 0, body_end, refs)`: the references dropped when trailing, else reduced to their label.
-fn without_references(text: &str, end: usize, mut refs: Vec<RefSpan>) -> String {
+/// `units._remove(text, lo, hi, refs)`: the references dropped when trailing, else reduced to their label.
+fn without_references(text: &str, (lo, end): (usize, usize), mut refs: Vec<&RefSpan>) -> String {
     refs.sort_by_key(|r| r.start);
     let mut out = String::new();
-    let mut pos = 0;
+    let mut pos = lo;
     for r in &refs {
         if r.trailing {
             let mut at = r.start;
@@ -60,8 +62,89 @@ pub(in crate::notes) fn short_digest(bytes: &[u8]) -> String {
 /// white space; `None` for a part not judged.
 pub(in crate::notes) fn fingerprint(text: &str) -> Option<String> {
     let found = read(text)?;
-    let body = without_references(text, found.body_end, found.refs);
+    let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
     Some(short_digest(crate::py::strip(&body).as_bytes()))
+}
+
+/// `units._hash`: the digest of the stripped text.
+fn hash(body: &str) -> String {
+    short_digest(py::strip(body).as_bytes())
+}
+
+/// `units._note_key` for a target with no `%` escape (the parts this port reads have none): the normalized path of
+/// its file part.
+fn note_key(target: &str) -> String {
+    let parts = references::normal_parts(target.split('#').next().unwrap_or(""));
+    if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// The target of a reference link in `text`: `[label](target)` with `label_end` at the `]`.
+fn target_of<'a>(text: &'a str, r: &RefSpan) -> &'a str {
+    &text[r.label_end + 2..r.end - 1]
+}
+
+/// `units.note_fingerprint`: the stamp of one note in a part. `u:` plus a hash of the sorted units that cite the
+/// note and the table rows, each as plain text with white space collapsed; the whole-part fingerprint for a note no
+/// unit cites. `target` is the note as a reference names it. `None` for a part not judged.
+pub(in crate::notes) fn note_fingerprint(text: &str, target: &str) -> Option<String> {
+    let found = read(text)?;
+    let key = note_key(target);
+    let owned = |(a, b): (usize, usize)| -> Vec<&RefSpan> {
+        found
+            .refs
+            .iter()
+            .filter(|r| r.start >= a && r.start < b)
+            .collect()
+    };
+    let cites = |span: (usize, usize)| {
+        owned(span)
+            .iter()
+            .any(|r| note_key(target_of(text, r)) == key)
+    };
+    if !found.units.iter().any(|&span| cites(span)) {
+        return fingerprint(text);
+    }
+    let mut picked: Vec<String> = found
+        .units
+        .iter()
+        .filter(|&&(a, b)| {
+            cites((a, b)) || text[a..b].trim_start_matches(py::is_space).starts_with('|')
+        })
+        .map(|&(a, b)| py::squash(&without_references(text, (a, b), owned((a, b)))))
+        .collect();
+    picked.sort();
+    Some(format!("u:{}", hash(&picked.join("\n"))))
+}
+
+/// `units.fingerprint_legacy`: the stamp before references existed.
+fn fingerprint_legacy(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.iter().rposition(|line| !py::strip(line).is_empty());
+    let kept = match last {
+        Some(at) if lines[at].starts_with("Sources:") => &lines[..at],
+        _ => &lines[..],
+    };
+    hash(&kept.join("\n"))
+}
+
+/// `units.is_current(stored, text, target)`: whether a note's `part_of_hash` matches the part; `None` for a part not judged.
+pub(in crate::notes) fn is_current(
+    stored: Option<&Value>,
+    text: &str,
+    target: &str,
+) -> Option<bool> {
+    let Some(Value::Str(stored)) = stored else {
+        return Some(false);
+    };
+    if stored.starts_with("u:") {
+        return Some(note_fingerprint(text, target)? == *stored);
+    }
+    let whole = fingerprint(text)?;
+    Some(*stored == whole || *stored == fingerprint_legacy(text))
 }
 
 #[cfg(test)]

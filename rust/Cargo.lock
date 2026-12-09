@@ -259,6 +259,7 @@ name = "mem"
 version = "0.9.1"
 dependencies = [
  "clap",
+ "getrandom",
  "mem-core",
  "serde_json",
  "tempfile",

@@ -29,6 +29,7 @@ pub use find::{
 };
 pub use index::{Rendered, apply_index, check_index, render_pending};
 pub use integrate::candidates as integrate_candidates;
+pub use integrate::{IntegrateRowsRequest, integrate_rows};
 pub use new::{Request as NewRequest, new_note};
 pub use project_synthesis::{Request as ProjectPartRequest, add_part as add_project_part};
 pub use resolve::{Resolved, resolve_note};
