@@ -7,7 +7,8 @@
 //! |---|---|---|
 //! | `MEM_SANDBOX=1` | every command | both |
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | every command | both |
-//! | `MEM_REQUIRE_PROTOCOL` (any value) | every command but `mem hook`, which checks the value (`hooks/hook/protocol.rs`) | `defers_for_sandbox_clock_or_protocol` |
+//! | `MEM_REQUIRE_PROTOCOL` (any value) | every command but `mem hook` and `history commit --hook`, which check the value (`mem::protocol`) | `defers_for_sandbox_clock_or_protocol` |
+//! | `MEM_REQUIRE_PROTOCOL` that Python refuses | `mem hook`, `history commit --hook` | `defers_for_sandbox_clock_or_refused_protocol` |
 //!
 //! Reading the command line: `show`, `find` and `index` use clap (`parse`), whose inferred long options, `=` forms
 //! and help match argparse's for their options; `search` uses clap too, after a hand pre-scan that hands abbreviated
@@ -20,6 +21,8 @@ use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use std::ffi::OsString;
 use std::io::Write;
+
+use mem::protocol;
 
 /// The exit status of a reader that closed the pipe: 128 + SIGPIPE, as `common.broken_pipe_status`.
 pub(crate) const BROKEN_PIPE: i32 = 141;
@@ -58,9 +61,15 @@ pub(crate) fn defers_for_sandbox_or_clock(env: &Env) -> bool {
 }
 
 /// Whether a protocol-pinned session, a sandboxed one, or a clock pin that is not a day makes Python answer first.
-/// Only `mem hook` runs natively under `MEM_REQUIRE_PROTOCOL` (`hook::protocol`): the plugin sets it on every call.
+/// Only `mem hook` runs natively under `MEM_REQUIRE_PROTOCOL` (`mem::protocol`): the plugin sets it on every call.
 pub(crate) fn defers_for_sandbox_clock_or_protocol(env: &Env) -> bool {
     defers_for_sandbox_or_clock(env) || env.get("MEM_REQUIRE_PROTOCOL").is_some()
+}
+
+/// Whether a sandboxed session, a clock pin that is not a day, or a `MEM_REQUIRE_PROTOCOL` that Python refuses (exit
+/// 78) makes Python answer first: the commands the plugin starts with the variable set (`protocol::accepted`).
+pub(crate) fn defers_for_sandbox_clock_or_refused_protocol(env: &Env) -> bool {
+    defers_for_sandbox_or_clock(env) || !protocol::accepted(env)
 }
 
 /// What the clap preamble of a command decided.

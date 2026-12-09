@@ -5,7 +5,7 @@
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
 //! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! a sandboxed or clock-pinned session, a `session-env` or `session-index` that its module hands over, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`protocol`).
+//! a sandboxed or clock-pinned session, a `session-env` or `session-index` that its module hands over, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`mem::protocol`).
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -21,7 +21,6 @@ mod status;
 mod subagent_start;
 
 use crate::cli;
-use mem::protocol;
 use mem_core::config::Env;
 use std::ffi::OsString;
 use std::io::Write;
@@ -75,7 +74,7 @@ fn positional<'a>(words: &[&'a str]) -> Vec<&'a str> {
 
 /// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
 fn plan(words: &[&str], env: &Env) -> Option<Native> {
-    if cli::defers_for_sandbox_or_clock(env) || !protocol::accepted(env) {
+    if cli::defers_for_sandbox_clock_or_refused_protocol(env) {
         return None;
     }
     let codex = codex_host(words, env)?;

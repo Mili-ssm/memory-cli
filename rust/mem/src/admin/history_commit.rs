@@ -7,7 +7,9 @@
 //! `--point` or `--detached` without `--hook`, a store that is not a repository (or whose `.git` is a file; the hook
 //! form is silent there, but Python says so), a store listed for push (a `push` config file exists), a stopped merge
 //! recovery marker (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the
-//! tree that is not text, no git on `PATH`, a protocol-pinned or sandboxed session.
+//! tree that is not text, no git on `PATH`, a sandboxed session, and (without `--hook`) a protocol-pinned one: the
+//! hook form runs under a
+//! `MEM_REQUIRE_PROTOCOL` Python serves, as the plugin sets it (`mem::protocol`).
 //!
 //! `mem check` runs here once, before the lock, only to decide native or deferred: a store it cannot judge must be
 //! handed over before the lock is taken. The validation that holds files back runs again after the staging (the
@@ -191,8 +193,14 @@ fn commit_with(root: &Path, runner: &Process, message: &dyn Fn(usize) -> String)
 }
 
 /// The session hook's run: silent, exit 0, a record in the hook log and the reason of a failure kept.
-fn run_hook(root: &Path, env: &Env, runner: &Process, asked: &Asked, hook: Hook) -> i32 {
-    let started = Instant::now();
+fn run_hook(
+    root: &Path,
+    env: &Env,
+    runner: &Process,
+    asked: &Asked,
+    hook: Hook,
+    started: Instant,
+) -> i32 {
     hook::log_started(env, hook);
     if hook::yields_to_curation(env, root, hook, started) {
         return 0;
@@ -214,16 +222,23 @@ fn run_hook(root: &Path, env: &Env, runner: &Process, asked: &Asked, hook: Hook)
 
 /// Runs `mem history commit` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+    // `cmd_history`'s `time.monotonic()`: before the store is resolved and judged, as the hook log's `ms` counts it
+    let started = Instant::now();
     let (root_arg, rest) = cli::split_args(args, &["history"])?;
     let asked = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox_clock_or_protocol(&env) {
+    let defers = if asked.hook.is_some() {
+        cli::defers_for_sandbox_clock_or_refused_protocol(&env)
+    } else {
+        cli::defers_for_sandbox_clock_or_protocol(&env)
+    };
+    if defers {
         return None;
     }
     let root: PathBuf = config::resolve_store(root_arg, &env).ok()??;
     let runner = decide(&root, &env)?;
     if let Some(hook) = asked.hook {
-        return Some(run_hook(&root, &env, &runner, &asked, hook));
+        return Some(run_hook(&root, &env, &runner, &asked, hook, started));
     }
     let stamp = local_stamp();
     let message = |files: usize| {

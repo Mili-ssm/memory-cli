@@ -57,11 +57,15 @@ mod tests {
                 rules_chars: 99,
             },
         };
+        // the line ends as Python's `os.write` on a text-mode descriptor leaves it: `\r\n` on Windows
+        let end = if cfg!(windows) { "\r\n" } else { "\n" };
         assert_eq!(
-            line(&fields(&entry), "2026-12-07T10:00:00Z").trim_end(),
-            "{\"t\": \"2026-12-07T10:00:00Z\", \"hook\": \"session-index\", \"host\": \"claude\", \
-             \"source\": \"st\\u00e9\\\"\\ud83d\\ude00\\n\", \"ms\": 12, \"chars\": 345, \"rules\": 3, \
-             \"rules_left\": 1, \"rules_chars\": 99}"
+            line(&fields(&entry), "2026-12-07T10:00:00Z"),
+            format!(
+                "{{\"t\": \"2026-12-07T10:00:00Z\", \"hook\": \"session-index\", \"host\": \"claude\", \
+                 \"source\": \"st\\u00e9\\\"\\ud83d\\ude00\\n\", \"ms\": 12, \"chars\": 345, \"rules\": 3, \
+                 \"rules_left\": 1, \"rules_chars\": 99}}{end}"
+            )
         );
         let none = Entry {
             source: None,
