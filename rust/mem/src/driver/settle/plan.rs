@@ -211,8 +211,11 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, claude_runner, has_placeholder, plain};
+    #[cfg(unix)]
+    use super::plain;
+    use super::{Args, claude_runner, has_placeholder};
     use mem_core::config::Env;
+    #[cfg(unix)]
     use std::path::Path;
 
     #[test]

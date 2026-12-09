@@ -21,6 +21,7 @@ const FAILURE_WAIT: f64 = 30.0;
 const KEEP_SECONDS: f64 = 30.0 * 86400.0;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(600);
 const FAILURE_CAP: usize = 150;
+#[cfg(unix)]
 const PRIVATE_MODE: u32 = 0o700;
 
 /// What a run spent and found, filled as it goes, so an error later still leaves what was spent.
@@ -286,6 +287,7 @@ fn apply(job: &Job, out: &mut Outcome, verdicts_file: &Path) -> Step<()> {
 /// `work_steps`: pairs, the session, the apply.
 fn work_steps(job: &Job, out: &mut Outcome) -> Step<()> {
     let work = job.work();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, PRIVATE_MODE);
