@@ -181,6 +181,21 @@ fn open(path: &Path, flags: OpenFlags, follow_symlinks: bool, nonblock: bool) ->
     Ok(file)
 }
 
+/// `os.access(path, os.W_OK)`: whether the process may write to `path` (on Windows, whether its read-only attribute is
+/// clear; a folder always may be).
+#[must_use]
+pub fn can_write(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        path.metadata()
+            .is_ok_and(|meta| meta.is_dir() || !meta.permissions().readonly())
+    }
+}
+
 /// `files.open_read`: a read-only handle that never blocks on a FIFO (Unix) and, unless `follow_symlinks`, never
 /// opens through a symlink (`is_link_refusal`). A missing file is `NotFound`.
 ///

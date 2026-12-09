@@ -71,6 +71,28 @@ pub(crate) fn io_error(path: &Path, error: &std::io::Error) -> PyError {
     PyError::new(name, message)
 }
 
+/// Python's text of the `OSError` a failed replace raises (`[Errno 36] File name too long: '<temporary file>'`),
+/// rebuilt from the error `tempfile` wraps (`<strerror> (os error N) at path "<temporary file>"`); the text as it
+/// is when it has no such shape.
+pub(crate) fn oserror_text(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    let errno = text
+        .split_once("(os error ")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(number, _)| number.parse::<i32>().ok());
+    let path = text
+        .split_once(" at path \"")
+        .and_then(|(_, rest)| rest.strip_suffix('"'));
+    match (errno, path) {
+        // `tempfile` prints the path with `{:?}`, which escapes `\` and `"` (every `\` of a Windows path).
+        (Some(errno), Some(path)) => {
+            let path = path.replace("\\\\", "\\").replace("\\\"", "\"");
+            io_error(Path::new(&path), &std::io::Error::from_raw_os_error(errno)).message
+        }
+        _ => text,
+    }
+}
+
 /// On Windows, the `errno` and C text of a Win32 code as the C runtime reports it (`_dosmaperr`): Python's `open`
 /// goes through the C runtime, so it prints `[Errno 13] Permission denied`, not the Win32 code and message `std`
 /// gives. `None` elsewhere, and for a code this port has not met.
@@ -147,6 +169,24 @@ fn same_name(left: &str, right: &str) -> bool {
     } else {
         left == right
     }
+}
+
+/// The order `sorted()` gives two relative paths (`/`-separated) as `pathlib` compares them: part by part, by code
+/// point, and on Windows by the lowercased parts (`os.path.normcase`).
+#[must_use]
+pub fn path_order(left: &str, right: &str) -> std::cmp::Ordering {
+    let parts = |path: &str| -> Vec<Vec<u32>> {
+        path.split('/')
+            .map(|part| {
+                if cfg!(windows) {
+                    code_points(&part.to_lowercase()).collect()
+                } else {
+                    code_points(part).collect()
+                }
+            })
+            .collect()
+    };
+    parts(left).cmp(&parts(right))
 }
 
 /// The entries of `dir` whose name ends with `suffix` (`dir.glob("*<suffix>")`; hidden names match too), with their
@@ -384,8 +424,36 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve, without_verbatim};
+    #[cfg(target_os = "linux")]
+    use super::oserror_text;
+    use super::{path_order, resolve, without_verbatim};
+    use std::cmp::Ordering;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn paths_order_part_by_part_and_by_case_where_pathlib_does() {
+        // a part compares before its continuation: `a/z` < `a-b/x` although `-` < `/`
+        assert_eq!(path_order("a/z", "a-b/x"), Ordering::Less);
+        // `B` (66) < `a` (97) on POSIX; pathlib lowercases on Windows only
+        let upper_first = if cfg!(windows) {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        assert_eq!(path_order("B.md", "a.md"), upper_first);
+    }
+
+    /// `tempfile`'s `{:?}` escapes are undone before `repr` quotes the path once, as Python does (errno 36 is
+    /// ENAMETOOLONG on Linux only).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tempfile_error_reads_as_python_words_it() {
+        let error = std::io::Error::other(r#"File name too long (os error 36) at path "a\\b\"c""#);
+        assert_eq!(
+            oserror_text(&error),
+            r#"[Errno 36] File name too long: 'a\\b"c'"#
+        );
+    }
 
     /// A rename refused by Win32 reads as Python's `os.replace`: `[WinError 5]`, `FormatMessage`'s final dot trimmed;
     /// any other error reads as the C runtime words it (`[Errno 13] Permission denied`), the path as `repr` prints it.

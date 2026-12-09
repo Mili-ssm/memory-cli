@@ -5,6 +5,11 @@
 //! knowledge note and synthesis loads cleanly; any other store is [`Outcome::Defer`], decided before anything is
 //! printed.
 
+mod apply;
+mod plan;
+mod rows;
+
+pub use self::apply::{Request as IntegrateRowsRequest, integrate_rows};
 use super::meta::get;
 use super::synthesis::{Loaded, fingerprint, is_summary, load, short_digest, unit_texts};
 use super::topics::{Topics, TopicsError};

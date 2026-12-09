@@ -12,6 +12,7 @@
 
 mod covered;
 mod headings;
+mod join;
 mod library;
 mod part;
 mod plan;
@@ -22,11 +23,14 @@ mod units;
 mod verdict;
 
 pub(in crate::notes) use self::headings::{handle_of, headings};
+pub(in crate::notes) use self::join::{append_claim, apply_part_text, is_listed};
 pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::section::bumped;
-pub(in crate::notes) use self::units::{fingerprint, short_digest, unit_texts};
+pub(in crate::notes) use self::units::{
+    fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
+};
 pub(in crate::notes) use self::verdict::{
     Loaded, is_summary, load, load_one, part_is_clean, summary_is_clean,
 };

@@ -88,6 +88,16 @@ fn values_are_written_as_the_flow_dump_writes_them() {
 }
 
 #[test]
+fn a_digest_of_ten_digits_is_quoted_as_python_quotes_it() {
+    // PyYAML's `safe_dump`: a decimal or `0b`/`0x` look-alike is quoted, a leading-zero or `e` string is not
+    let at = |digest: &str| set("---\na: 1\n---\n", "a", &s(digest));
+    assert_eq!(at("1234567890"), "---\na: '1234567890'\n---\n");
+    assert_eq!(at("0b10101010"), "---\na: '0b10101010'\n---\n");
+    assert_eq!(at("0123456789"), "---\na: 0123456789\n---\n");
+    assert_eq!(at("1e34567890"), "---\na: 1e34567890\n---\n");
+}
+
+#[test]
 fn a_text_without_frontmatter_is_refused() {
     assert_eq!(
         set_field("a: 1\n", "a", Some(&s("x"))),

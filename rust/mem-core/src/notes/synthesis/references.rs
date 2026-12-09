@@ -50,7 +50,7 @@ fn link_at(raw: &str, open: usize) -> Option<(usize, &str)> {
 }
 
 /// `posixpath.normpath` of a relative path, as its parts.
-fn normal_parts(path: &str) -> Vec<&str> {
+pub(super) fn normal_parts(path: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {

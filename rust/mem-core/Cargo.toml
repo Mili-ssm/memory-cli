@@ -24,6 +24,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 # `project_key` (the fill attempts file names a lesson by the SHA-1 of its project path) is a parity contract too.
 sha1 = "0.10"
+# A rollback journal keeps each original as `base64.b64encode` text, so Python's `base64.b64decode` must read what the port writes.
+base64 = "0.22"
 unicode-normalization = "0.1.26"
 tempfile = "3"
 caseless = "0.2.2"

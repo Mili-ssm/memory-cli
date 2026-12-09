@@ -152,7 +152,7 @@ pub(super) fn add(
 }
 
 /// `document._sources_line`: the last line that is not blank, when it opens with `Sources:`.
-fn sources_line(text: &str) -> Option<&str> {
+pub(super) fn sources_line(text: &str) -> Option<&str> {
     let last = text
         .split('\n')
         .rev()
@@ -224,7 +224,7 @@ fn merged_sources(old_src: Option<&str>, items: &[String]) -> Option<String> {
 }
 
 /// `append_text`: the section's text with `text` added at its end, before its `Sources:` line.
-fn appended(
+pub(super) fn appended(
     section: &str,
     text: &str,
     summary: bool,
