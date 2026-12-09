@@ -74,8 +74,7 @@ def sibling_binary(name: str, executable: str, env: Mapping[str, str]) -> Path |
     does). `MEM_IMPL=python` forces the Python entry: the binary sets it when it defers back, so the two never loop."""
     if env.get("MEM_IMPL") == "python":
         return None
-    candidate = Path(executable).parent / (name + (".exe" if WINDOWS else ""))
-    return candidate if candidate.is_file() and (WINDOWS or os.access(candidate, os.X_OK)) else None
+    return executables.find_in(Path(executable).parent, name, allow_script=False)
 
 
 def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:

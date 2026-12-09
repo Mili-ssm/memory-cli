@@ -23,6 +23,7 @@ import contextlib
 import os
 import signal
 import subprocess
+import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +32,8 @@ from memory_cli.core.platform.system import LINUX, WINDOWS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
+    from typing import NoReturn
 
 _TASKKILL_TIMEOUT = 10  # seconds
 _WANTED_SIGNALS = ("SIGTERM", "SIGINT", "SIGHUP", "SIGBREAK")
@@ -79,6 +82,15 @@ def kill_tree(process: subprocess.Popen[Any], *, ignore_permission: bool = True)
         )
     with contextlib.suppress(OSError):
         process.kill()  # the child itself, when taskkill is missing or timed out
+
+
+def hand_over(binary: Path, args: Sequence[str]) -> NoReturn:
+    """Runs `binary args` in place of this process: POSIX `exec`s it; Windows has no `exec`, so it waits for the
+    binary and ends with its exit code (Ctrl+C is ignored here: the binary shares the console and decides)."""
+    if WINDOWS:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        sys.exit(subprocess.call([str(binary), *args]))
+    os.execv(binary, [str(binary), *args])
 
 
 def parent_executable() -> str | None:

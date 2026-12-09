@@ -8,21 +8,17 @@ The `plugin/bin/` launchers and the children the engine starts for itself
 """
 
 import os
-import subprocess
 import sys
-
-from memory_cli.core import resources
 
 
 def _hand_over(name: str, args: list[str]) -> None:
-    """Runs the native binary of `name` when this installation has one, in place of this process (Windows has no
-    `exec`: it waits and ends with the binary's exit code). Returns when there is none."""
+    """Runs the native binary of `name` in place of this process when this installation has one; returns when not."""
+    from memory_cli.core import resources  # ruff: ignore[import-outside-top-level]
+    from memory_cli.core.platform import processes  # ruff: ignore[import-outside-top-level]
+
     binary = resources.sibling_binary(name, sys.executable, os.environ)
-    if binary is None:
-        return
-    if sys.platform == "win32":
-        sys.exit(subprocess.call([str(binary), *args]))
-    os.execv(binary, [str(binary), *args])
+    if binary is not None:
+        processes.hand_over(binary, args)
 
 
 if __name__ == "__main__":
