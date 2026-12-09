@@ -211,9 +211,11 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
         return None;
     }
     let claude = args.claude.clone().or_else(|| {
-        env.get("CLAUDE_CODE_EXECPATH").map(str::to_owned).or_else(|| {
-            executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
-        })
+        env.get("CLAUDE_CODE_EXECPATH")
+            .map(str::to_owned)
+            .or_else(|| {
+                executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
+            })
     });
     let base = process_env(args)?;
     let memories = base
@@ -242,8 +244,54 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
 mod tests {
     #[cfg(unix)]
     use super::plain;
+    use super::{Args, claude_runner, has_placeholder, lock_possible};
+    use mem_core::config::Env;
     #[cfg(unix)]
     use std::path::Path;
+
+    #[test]
+    fn a_placeholder_is_an_upper_case_name_in_braces() {
+        assert!(has_placeholder("a {SKILL_FILE} b"));
+        assert!(!has_placeholder("{ \"a\": {\"b\": 1} } {lower} {} {A b}"));
+    }
+
+    #[test]
+    fn only_the_claude_runner_is_native() {
+        let with = |pairs: &[(&str, &str)], flag: Option<&str>| {
+            let args = Args {
+                runner: flag.map(str::to_owned),
+                ..Args::default()
+            };
+            let mut all = vec![("XDG_CONFIG_HOME", "/nowhere")];
+            all.extend_from_slice(pairs);
+            claude_runner(&args, &Env::from_pairs(all)).is_some()
+        };
+        assert!(with(&[], None));
+        assert!(with(&[("MEM_RUNNER", " claude ")], None));
+        assert!(with(&[("MEM_RUNNER", "codex")], Some("claude")));
+        assert!(!with(&[("MEM_RUNNER", "codex")], None));
+        assert!(!with(&[("MEM_RUNNER_OPTION", "bogus")], None));
+        assert!(with(&[("MEM_RUNNER", "  ")], None));
+    }
+
+    #[test]
+    fn a_run_lock_needs_a_writable_place_and_no_link() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            lock_possible(&temp.path().join("a/b/state")),
+            "missing folders are made"
+        );
+        let file = temp.path().join("plain");
+        std::fs::write(&file, "x").unwrap();
+        assert!(!lock_possible(&file.join("state")), "a file is no folder");
+        #[cfg(unix)]
+        {
+            let dir = temp.path().join("state");
+            std::fs::create_dir(&dir).unwrap();
+            std::os::unix::fs::symlink(&file, dir.join("run.lock")).unwrap();
+            assert!(!lock_possible(&dir), "a link as the lock is refused");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

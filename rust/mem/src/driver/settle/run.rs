@@ -46,8 +46,12 @@ type Step<T> = Result<T, PyError>;
 
 /// `time.strftime(format)`: the local time now.
 fn clock(format: &str) -> Step<String> {
-    local_time(jobs::now(), format)
-        .ok_or_else(|| PyError::new("OverflowError", "timestamp out of range for platform time_t"))
+    local_time(jobs::now(), format).ok_or_else(|| {
+        PyError::new(
+            "OverflowError",
+            "timestamp out of range for platform time_t",
+        )
+    })
 }
 
 /// `f"{type}: {exc}"[:150]`.
