@@ -25,6 +25,8 @@ pub(super) struct Found {
     pub units: Vec<(usize, usize)>,
     /// Every reference of the body, the orphans too, in the order the parser found them.
     pub refs: Vec<RefSpan>,
+    /// The `start` of every reference of `refs` that has no owner.
+    pub orphan_starts: Vec<usize>,
     /// The end of the body: the start of the closing `Sources:` line, else the end of the text.
     pub body_end: usize,
 }
@@ -361,7 +363,9 @@ impl Parser<'_> {
 
     fn orphan(&mut self, line: &Line, start: usize) {
         self.found.orphan = true;
-        self.found.refs.push(line.span(start, false));
+        let span = line.span(start, false);
+        self.found.orphan_starts.push(span.start);
+        self.found.refs.push(span);
     }
 
     fn prose(&mut self, i: usize, line: &Line, was_blank: bool) {

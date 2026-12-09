@@ -1,6 +1,8 @@
 //! What `mem synthesis integrate` does to the text of a part and of its file (`commands/integrate.py` `_new_text`,
-//! `syntheses/edit.py` `apply_part_text`), for the `append` rows: all in memory.
+//! `syntheses/edit.py` `apply_part_text`), for the `append` and `unit N` rows: all in memory.
 
+use super::FOLDER;
+use super::change::{self, Added};
 use super::part::note_path;
 use super::section::{self, Refused};
 use super::sources;
@@ -21,6 +23,22 @@ pub(in crate::notes) fn append_claim(
 ) -> Result<String, Refused> {
     let accepts = |part: &str| sources::accepts(part, &|target| note_path(root, target));
     section::appended(text, add, false, &accepts)
+}
+
+/// `document.validate_section(text, root)` finds no problem. `false` also for a part this port does not judge.
+pub(in crate::notes) fn is_accepted(root: &Path, text: &str) -> bool {
+    sources::accepts(text, &|target| note_path(root, target))
+}
+
+/// `change_references(text, root/syntheses, [(unit, "add", target)])`: see [`change::add_reference`]. `None` for a
+/// part or a link this port does not judge.
+pub(in crate::notes) fn with_reference(
+    root: &Path,
+    text: &str,
+    unit: usize,
+    target: &str,
+) -> Option<Added> {
+    change::add_reference(&root.join(FOLDER), text, unit, target)
 }
 
 /// `apply_part_text`: the file with the body of the section `handle` replaced by `new`; every other byte stays.

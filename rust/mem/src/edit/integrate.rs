@@ -3,10 +3,10 @@
 //! `mem [--root ROOT] synthesis integrate --candidates` is native, spelled in full and with no other word: it only
 //! reads (`mem_core::notes::integrate_candidates`).
 //!
-//! `mem synthesis integrate FILE [--group G] [--expect-notes J]` is native for a file of `append` rows
+//! `mem synthesis integrate FILE [--group G] [--expect-notes J]` is native for a file of `append` and `unit N` rows
 //! (`mem_core::notes::integrate_rows`): the file as the one plain word, each option once, spelled in full, its value
-//! in the next word and not starting with a dash. `--recover`, a `=` form, an abbreviation, `--help`, a `unit N`
-//! row and every store this port reads differently go to `mem-py` unchanged, decided before the first side effect.
+//! in the next word and not starting with a dash. `--recover`, a `=` form, an abbreviation, `--help`
+//! and every store this port reads differently go to `mem-py` unchanged, decided before the first side effect.
 
 use crate::cli;
 use mem_core::config::{self, Env};

@@ -10,6 +10,7 @@
 //! `section.rs`, the part Python accepts in `sources.rs` and the headings of a file in `headings.rs`. What
 //! `mem check` needs (the syntheses that load, whether a part has a problem) is in `verdict.rs`.
 
+mod change;
 mod covered;
 mod headings;
 mod join;
@@ -22,8 +23,11 @@ mod sources;
 mod units;
 mod verdict;
 
+pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::headings::{handle_of, headings};
-pub(in crate::notes) use self::join::{append_claim, apply_part_text, is_listed};
+pub(in crate::notes) use self::join::{
+    append_claim, apply_part_text, is_accepted, is_listed, with_reference,
+};
 pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};

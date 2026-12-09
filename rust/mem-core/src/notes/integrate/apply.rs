@@ -1,4 +1,4 @@
-//! `mem synthesis integrate FILE` for a file of `append` rows (`commands/integrate.py` `_run`, `_write`): the decisions
+//! `mem synthesis integrate FILE` for a file of `append` and `unit N` rows (`commands/integrate.py` `_run`, `_write`): the decisions
 //! first (the rows, the store, the plan), then the effects under the journal lock in Python's order (the lock, the
 //! pending journal, the group, the rows, the files and the log through the journal), then the usage line.
 //!
@@ -8,7 +8,7 @@
 //! its exit code 2; everything else is [`Outcome::Defer`].
 
 use super::plan::{FileChange, Plan, Unjudged, find_note, plan};
-use super::rows::{Action, Row, parse_rows};
+use super::rows::{Row, parse_rows};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, defer, done, group_line};
@@ -324,9 +324,6 @@ fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
             all
         });
         return Err(done(String::new(), lines, 2));
-    }
-    if rows.iter().any(|row| row.action == Action::Unit) {
-        return defer("a unit row");
     }
     if req
         .expect_notes

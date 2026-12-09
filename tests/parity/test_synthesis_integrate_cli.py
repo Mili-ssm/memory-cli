@@ -1,4 +1,4 @@
-"""Differential test of the native `mem synthesis integrate FILE` for `append` rows against the Python launcher (Task 14, P6a2).
+"""Differential test of the native `mem synthesis integrate FILE` for `append` and `unit N` rows against the Python launcher (Task 14, P6a2, P6b).
 
 One machine is built once: a store with syntheses whose parts take notes (one of them already has a member note with
 a stamp), knowledge notes in every state a row can meet, and a project. Each case resets a copy, runs the command
@@ -6,7 +6,7 @@ through `mem-py`, resets again and runs the Rust binary; exit code, stdout, stde
 the machine (the journal folder with its lock file included) are compared; `.curation-log` with its stamps masked.
 Cases without a non-empty `--group` mask the random group in the output and in the log (the only difference allowed). The native
 cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes
-nothing before it hands the call to Python (`unit N` rows, `--recover`, odd argument forms, a store this port reads
+nothing before it hands the call to Python (a `unit N` row on a part it cannot read as Python does, `--recover`, odd argument forms, a store this port reads
 differently).
 """
 
@@ -77,14 +77,22 @@ MIXED = (
     f"Fact one.[m2]({M2}) Fact two.[m3]({M3})\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n"
     f"Sources: [m2]({M2}), [m3]({M3})"
 )
+N5 = "../knowledge/queue/n5.md"
+CITED = f"Cited fact.[n5]({N5})\n\nSources: [n5]({N5})"
 QUEUES = synthesis(
-    ("Basics", PART), ("Plain", PLAIN), ("Listed", LISTED), ("Other", PLAIN), ("Mixed", MIXED)
+    ("Basics", PART),
+    ("Plain", PLAIN),
+    ("Listed", LISTED),
+    ("Other", PLAIN),
+    ("Mixed", MIXED),
+    ("Cited", CITED),
 )
 NOTES = {
     EXISTING_REL: member(),
     "knowledge/queue/n1.md": note("Rust moves values by default."),
     "knowledge/queue/n2.md": note("Borrowing lends a value."),
     "knowledge/queue/n3.md": note("Queues are fair."),
+    "knowledge/queue/n5.md": note("Cited already."),
     "knowledge/queue/n9.md": note("Listed already."),
     "knowledge/queue/superseded.md": note("Old claim.", "superseded_by: n1\n"),
     "knowledge/queue/disputed.md": note("Doubtful claim.", "disputed: true\n"),
@@ -121,7 +129,13 @@ def build(root: Path) -> Machine:
     (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
     (store / "topics.yaml").write_text("queue: {}\ncomputing: {}\n", encoding="utf-8", newline="\n")
     dups = synthesis(("Same", PLAIN), ("Same", PLAIN))
-    files = {"syntheses/queues.md": QUEUES, "syntheses/dups.md": dups, **NOTES}
+    stacks = synthesis(("Plain", PLAIN))
+    files = {
+        "syntheses/queues.md": QUEUES,
+        "syntheses/dups.md": dups,
+        "syntheses/stacks.md": stacks,
+        **NOTES,
+    }
     for rel, text in files.items():
         (store / rel).parent.mkdir(parents=True, exist_ok=True)
         (store / rel).write_text(text, encoding="utf-8", newline="\n")
@@ -149,6 +163,16 @@ def row(
     note_name: str, part: str = "plain", text: str = PLAIN, synthesis_name: str = "queues"
 ) -> str:
     return f"{note_name} | s:{synthesis_name}#{part} | append | {fp(text)}"
+
+
+def unit_row(
+    note_name: str,
+    unit: int,
+    part: str = "plain",
+    text: str = PLAIN,
+    synthesis_name: str = "queues",
+) -> str:
+    return f"{note_name} | s:{synthesis_name}#{part} | unit {unit} | {fp(text)}"
 
 
 def write_rows(*lines: str, raw: bytes | None = None) -> Callable[[Path], None]:
@@ -310,6 +334,83 @@ def test_members_of_a_part_are_restamped_by_their_kind_of_stamp(lone, machine, t
     assert isinstance(log, bytes)
     assert b"knowledge/queue/m2.md" in log and b"knowledge/queue/m3.md" in log
     assert b"knowledge/queue/m4.md" not in log
+
+
+def test_a_unit_row_on_a_listed_source_adds_the_reference(lone, machine, tmp_path):
+    (code, out, err), files = run_one(
+        lone, machine, tmp_path, write_rows(unit_row("n9", 1, "listed", LISTED)), ["--group", GROUP]
+    )
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        "applied\tn9\ts:queues#listed\tunit 1",
+        "s:queues: appended 0, referenced 1, refused 0",
+        f"group\t{GROUP}",
+    ]
+    queues = files["home/store/syntheses/queues.md"]
+    assert "Listed fact. [n9](../knowledge/queue/n9.md)\\n" in repr(queues)
+
+
+def test_a_unit_row_on_an_unlisted_source_lists_it_first(lone, machine, tmp_path):
+    (code, out, err), files = run_one(
+        lone, machine, tmp_path, write_rows(unit_row("n1", 1)), ["--group", GROUP]
+    )
+    assert (code, err) == (0, "")
+    assert out.splitlines()[0] == "applied\tn1\ts:queues#plain\tunit 1"
+    queues = files["home/store/syntheses/queues.md"]
+    assert "Plain fact one. [n1](../knowledge/queue/n1.md)\\n" in repr(queues)
+    assert "Sources: experience 2026-11-30, [n1](../knowledge/queue/n1.md)\\n" in repr(queues)
+
+
+def test_append_and_unit_rows_on_one_part_and_on_two_syntheses(lone, machine, tmp_path):
+    rows = [
+        row("n1"),
+        unit_row("n2", 1),
+        unit_row("n3", 1, synthesis_name="stacks"),
+        row("n9", "listed", LISTED),
+        unit_row("n5", 9),
+    ]
+    (code, out, err), _ = run_one(lone, machine, tmp_path, write_rows(*rows), ["--group", GROUP])
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        "applied\tn1\ts:queues#plain\tappend",
+        "applied\tn2\ts:queues#plain\tunit 1",
+        "applied\tn3\ts:stacks#plain\tunit 1",
+        "applied\tn9\ts:queues#listed\tappend",
+        "refused\tn5\tno such unit 9",
+        "s:queues: appended 2, referenced 1, refused 1",
+        "s:stacks: appended 0, referenced 1, refused 0",
+        f"group\t{GROUP}",
+    ]
+
+
+UNIT_REFUSED = {
+    "no such unit": (unit_row("n1", 2), "no such unit 2"),
+    "a unit number that is no machine integer": (
+        f"n1 | s:queues#plain | unit {'9' * 30} | {fp(PLAIN)}",
+        f"no such unit {'9' * 30}",
+    ),
+    "already carries": (
+        unit_row("n5", 1, "cited", CITED),
+        f"unit 1 already carries {N5}",
+    ),
+    "a table row": (unit_row("n1", 3, "mixed", MIXED), "unit 3 is a table row"),
+    "part changed": (
+        f"n1 | s:queues#plain | unit 1 | {'0' * 10}",
+        "part changed since it was read",
+    ),
+    "claim empty": (unit_row("empty", 1), "claim is empty"),
+    "already part": (unit_row("joined", 1), "already part of a synthesis"),
+}
+
+
+@pytest.mark.parametrize("name", list(UNIT_REFUSED))
+def test_each_unit_row_refusal(name, lone, machine, tmp_path):
+    line, reason = UNIT_REFUSED[name]
+    (code, out, err), _ = run_one(lone, machine, tmp_path, write_rows(line), ["--group", GROUP])
+    refused = [ln for ln in out.splitlines() if ln.startswith("refused\t")]
+    assert (code, err) == (0, "")
+    assert [ln.split("\t", 2)[2] for ln in refused] == [reason]
+    assert "applied" not in out
 
 
 REFUSED = {
@@ -497,8 +598,24 @@ def link_journal(work: Path) -> None:
     (store_of(work) / JOURNAL).symlink_to(target, target_is_directory=True)
 
 
+ORPHAN = "[n9](../knowledge/queue/n9.md) Orphan first.\n\nSources: [n9](../knowledge/queue/n9.md)"
+ESCAPED = "Fact.[n9](../knowledge/queue/n%39.md)\n\nSources: [n9](../knowledge/queue/n9.md)"
 DEFERRED = {
-    "unit-row": write_rows(f"n1 | s:queues#plain | unit 1 | {fp(PLAIN)}"),
+    "unit-row-on-a-non-ascii-part": together(
+        write_rows(unit_row("n1", 1, "plain", "Caf\u00e9 fact.\n\nSources: experience 2026-11-30")),
+        store_file(
+            "syntheses/queues.md",
+            QUEUES.replace(PLAIN, "Caf\u00e9 fact.\n\nSources: experience 2026-11-30"),
+        ),
+    ),
+    "unit-row-on-a-part-validate-section-refuses": together(
+        write_rows(unit_row("n1", 1, "plain", ORPHAN)),
+        store_file("syntheses/queues.md", QUEUES.replace(PLAIN, ORPHAN)),
+    ),
+    "unit-row-on-a-part-with-an-escaped-link": together(
+        write_rows(unit_row("n1", 1, "plain", ESCAPED)),
+        store_file("syntheses/queues.md", QUEUES.replace(PLAIN, ESCAPED)),
+    ),
     "non-ascii-claim": together(
         write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("Ñandú runs."))
     ),
