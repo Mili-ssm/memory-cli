@@ -37,7 +37,7 @@ pub(super) fn needs_python(env: &Env) -> bool {
         || std::env::current_dir().is_err()
         || options::store_spelled_by_python(env)
         || (env.get_exact(options::AUTO_CAPTURE) == Some("true")
-            && crate::installation::install(env).is_none())
+            && mem::installation::install(env).is_none())
 }
 
 /// The text the engine's reads answer, with the log line written for it; `None` when Python must give it.
@@ -107,7 +107,7 @@ pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
     let input = payload::decode(&input::read_stdin(input::DEADLINE));
     let env = options::exported(env);
     if env.get_exact(options::AUTO_CAPTURE) == Some("true")
-        && let Some(install) = crate::installation::install(&env)
+        && let Some(install) = mem::installation::install(&env)
     {
         let runner = env.get_exact(options::RUNNER).unwrap_or_default();
         sweep::start(&env, &install, &input, runner);

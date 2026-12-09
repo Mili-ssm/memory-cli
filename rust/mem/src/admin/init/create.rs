@@ -2,7 +2,7 @@
 //! made, a failure ends the call the way Python does, with `mem: {error}` and exit 2 (`Err` holds that text).
 
 use super::pytext::{copy_errors, os_error};
-use crate::installation::Install;
+use mem::installation::Install;
 use mem_core::config;
 use mem_core::platform::safe_io::replace_file;
 use std::ffi::OsString;

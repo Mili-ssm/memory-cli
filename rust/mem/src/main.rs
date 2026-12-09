@@ -12,6 +12,7 @@
 
 use admin::{history_commit, init, projects_link, projects_unlink, terms};
 use hooks::{hook, session_index};
+use mem::fallback;
 use mem_core::config::Env;
 use memory::{
     confirm, curate, distinct, mark, memories, merge, moves, remember, rules, settle, supersede,
@@ -23,9 +24,7 @@ use std::ffi::OsString;
 mod admin;
 mod cli;
 mod edit;
-mod fallback;
 mod hooks;
-mod installation;
 mod memory;
 mod parity;
 mod read;

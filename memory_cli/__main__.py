@@ -1,10 +1,29 @@
 """`python -m memory_cli [--bin NAME] ARGS`: runs the entry of one console script, or `mem` without `--bin`.
 
+A `--bin NAME` whose native binary sits beside this interpreter (`resources.sibling_binary`) runs the binary instead:
+every start of that entry reaches it, whoever starts it. The binary defers back to the Python entry with `MEM_IMPL=python`.
+
 The `plugin/bin/` launchers and the children the engine starts for itself
 (`core.resources.mem_command`) both come here. `launcher` is imported only for the default path; it loads `mem` for every command but `hook`.
 """
 
+import os
+import subprocess
 import sys
+
+from memory_cli.core import resources
+
+
+def _hand_over(name: str, args: list[str]) -> None:
+    """Runs the native binary of `name` when this installation has one, in place of this process (Windows has no
+    `exec`: it waits and ends with the binary's exit code). Returns when there is none."""
+    binary = resources.sibling_binary(name, sys.executable, os.environ)
+    if binary is None:
+        return
+    if sys.platform == "win32":
+        sys.exit(subprocess.call([str(binary), *args]))
+    os.execv(binary, [str(binary), *args])
+
 
 if __name__ == "__main__":
     # One static import per name, so the import graph sees each edge; the other entries stay unloaded.
@@ -45,5 +64,6 @@ if __name__ == "__main__":
 
         main = launcher.main
     if name:
+        _hand_over(name, sys.argv[3:])
         sys.argv = [name, *sys.argv[3:]]
     sys.exit(main())

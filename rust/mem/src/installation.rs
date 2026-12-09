@@ -107,32 +107,46 @@ fn package_parent(python: &Path) -> Option<PathBuf> {
 }
 
 /// The Python that runs the engine of this installation and the folder that holds its `memory_cli`.
-pub(crate) struct Install {
+pub struct Install {
     interpreter: PathBuf,
     package_parent: PathBuf,
 }
 
 impl Install {
-    pub(crate) fn interpreter(&self) -> &Path {
+    #[must_use]
+    pub fn interpreter(&self) -> &Path {
         &self.interpreter
     }
 
-    pub(crate) fn package_parent(&self) -> &Path {
+    #[must_use]
+    pub fn package_parent(&self) -> &Path {
         &self.package_parent
     }
 
     /// The package data folder of the engine (`resources.TEMPLATES`).
-    pub(crate) fn templates(&self) -> PathBuf {
+    #[must_use]
+    pub fn templates(&self) -> PathBuf {
         self.package_parent.join("memory_cli/templates")
     }
 }
 
-/// The installation of the sibling `mem-py` launcher, `None` when the binary cannot learn it exactly.
-pub(crate) fn install(env: &Env) -> Option<Install> {
+/// The Python the sibling `mem-py` launcher names, `None` when the binary cannot read it (always on Windows, where
+/// the launcher is a trampoline).
+#[must_use]
+pub fn interpreter(env: &Env) -> Option<PathBuf> {
     if cfg!(windows) {
         return None;
     }
-    let interpreter = shebang(&fallback::launcher()?, env.get_exact("PATH"))?;
+    shebang(&fallback::launcher()?, env.get_exact("PATH"))
+}
+
+/// The installation of the sibling `mem-py` launcher, `None` when the binary cannot learn it exactly.
+#[must_use]
+pub fn install(env: &Env) -> Option<Install> {
+    if cfg!(windows) {
+        return None;
+    }
+    let interpreter = interpreter(env)?;
     let package_parent = package_parent(&interpreter)?;
     // `PYTHONPATH` comes before site-packages in `sys.path`: its first folder holding `memory_cli` is the one Python
     // imports, so it must be the folder found here.

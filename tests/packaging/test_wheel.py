@@ -34,6 +34,7 @@ COMMANDS = [
     "mem-settle",
     "mem-synthesize",
 ]
+BINARIES = ["mem", "mem-settle"]  # `hatch_build.BINARIES`: shipped as native binaries, not console scripts
 EXIT_USAGE = 2
 EXIT_UNSUPPORTED = 78
 VERSION = tomllib.loads((ENGINE / "pyproject.toml").read_text(encoding="utf-8"))["project"][
@@ -106,15 +107,17 @@ def clean(tmp_path) -> dict[str, str]:
     return env
 
 
-def test_the_wheel_holds_only_the_memory_cli_package_and_the_mem_binary(wheel):
+def test_the_wheel_holds_only_the_memory_cli_package_and_its_binaries(wheel):
     names = zipfile.ZipFile(wheel).namelist()
     stray = [n for n in names if not n.startswith(("memory_cli/", "memory_cli-"))]
     assert not stray, stray
     assert not [n for n in names if "__pycache__" in n or n.startswith("memory_cli/tests")]
-    assert any(
-        n.startswith("memory_cli-") and n.endswith((".data/scripts/mem", ".data/scripts/mem.exe"))
-        for n in names
-    )
+    for binary in BINARIES:
+        assert any(
+            n.startswith("memory_cli-")
+            and n.endswith((f".data/scripts/{binary}", f".data/scripts/{binary}.exe"))
+            for n in names
+        ), binary
     assert "memory_cli/templates/synthesis.md" in names
     assert "memory_cli/integrate/briefs/check-brief.md" in names
     assert "memory_cli/split/briefs/editor-brief.md" in names

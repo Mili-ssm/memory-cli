@@ -66,6 +66,18 @@ def mem_command(entry: str | None = None) -> list[str]:
     return [sys.executable, "-P", "-m", "memory_cli", *(["--bin", entry] if entry else [])]
 
 
+def sibling_binary(name: str, executable: str, env: Mapping[str, str]) -> Path | None:
+    """The native binary `name` of this installation, which `python -m memory_cli --bin NAME` hands over to, else None.
+
+    It is the file `name` in the folder of the running interpreter, where the installer puts the console scripts and
+    the wheel's binaries (never a `PATH` search: a child must run the installation that started it, as `mem_command`
+    does). `MEM_IMPL=python` forces the Python entry: the binary sets it when it defers back, so the two never loop."""
+    if env.get("MEM_IMPL") == "python":
+        return None
+    candidate = Path(executable).parent / (name + (".exe" if WINDOWS else ""))
+    return candidate if candidate.is_file() and (WINDOWS or os.access(candidate, os.X_OK)) else None
+
+
 def child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """`env` (the current one when None) with the folder that holds `memory_cli` first on `PYTHONPATH`.
 
