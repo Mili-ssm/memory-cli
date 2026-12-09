@@ -21,8 +21,8 @@ use crate::files::{os_message, resolve};
 use crate::platform::locks;
 use crate::platform::safe_io::replace_file;
 use crate::platform::write_lock::{self, LockError};
+use crate::store_history::auto_state::run_lock_held;
 use mover::{MAX_NAME_BYTES, Rel, Report};
-use sha1::{Digest, Sha1};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use store::Link;
@@ -55,20 +55,9 @@ fn plain(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| (0x20..0x7f).contains(&b))
 }
 
-/// `auto_state.auto_dir`: the folder of the curation run of a store.
-fn auto_dir(data: &Path, store: &Path) -> PathBuf {
-    let digest = Sha1::digest(resolve(store).to_string_lossy().as_bytes());
-    let name = digest.iter().take(6).fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    });
-    data.join("auto").join(name)
-}
-
 /// `_runs_idle`: whether a curation or capture run holds its lock.
 fn run_is_busy(data: &Path, store: &Path) -> bool {
-    locks::is_held(&auto_dir(data, store).join("run.lock"))
-        || locks::is_held(&data.join("capture").join("run.lock"))
+    run_lock_held(Some(data), store) || locks::is_held(&data.join("capture").join("run.lock"))
 }
 
 /// `_prove_writable`: a temporary file can be made in the store and in `projects/`.

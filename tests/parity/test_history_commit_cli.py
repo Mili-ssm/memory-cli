@@ -5,7 +5,8 @@ runs the command through `mem-py`, resets again and runs the Rust binary. Compar
 file and folder of the machine, and the repository (the commits with their trees, the index, the working tree status
 and the files `mem` keeps under `.git`). The native cases run a binary with no `mem-py` beside it, so a deferral
 fails them; the deferral cases show that the binary changes neither the machine nor the repository and hands the call
-over. Not native: `--hook`, `history push` and the other `history` words, a store listed for push, a merge recovery
+over. The session hook's form (`--hook`, `--point`, `--detached`) is native in its exact spelling: the hook log and
+the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a store listed for push, a merge recovery
 marker, a store without `mem-store.yaml`, one `mem check` cannot judge, no git.
 """
 
@@ -126,7 +127,19 @@ def masked(files: dict[str, object]) -> dict[str, object]:
     return files
 
 
+# Lock descriptors a setup holds while a call runs. Released before the next reset: Windows cannot delete an open file.
+HELD: list[int] = []
+
+
+def release_held() -> None:
+    from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level]
+
+    while HELD:
+        locks.release(HELD.pop())
+
+
 def outcome(command, machine, tmp_path, calls, setup):
+    release_held()
     work = reset(machine, tmp_path / "m")
     if setup is not None:
         setup(work)
@@ -152,7 +165,7 @@ def write(path: Path, text: str | bytes) -> None:
     if isinstance(text, bytes):
         path.write_bytes(text)
     else:
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def store_of(work: Path) -> Path:
@@ -164,7 +177,7 @@ def edit(rel: str, old: str, new: str) -> Callable[[Path], None]:
         path = store_of(work) / rel
         text = path.read_text(encoding="utf-8")
         assert old in text, (rel, old)
-        path.write_text(text.replace(old, new), encoding="utf-8")
+        path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
     return apply
 
@@ -397,6 +410,125 @@ def test_a_git_that_hangs_is_killed_after_ten_seconds_and_named_as_python_names_
     assert err.endswith("' timed out after 10 seconds\n")
 
 
+# --- the session hook's form ---------------------------------------------------------------------------------------
+
+HOOK = [*COMMIT, "--hook"]
+DETACHED = [*HOOK, "--detached", "--point", "start"]
+
+
+def hold_curation_lock() -> Callable[[Path], None]:
+    """An automatic curation run holds the store's lock while the call runs (the setup runs after each reset)."""
+    from memory_cli.core import auto_state, jobs  # ruff: ignore[import-outside-top-level] - only these cases need the engine
+    from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level]
+
+    def hold(work: Path) -> None:
+        folder = auto_state.auto_dir(work / "home" / "data", store_of(work))
+        folder.mkdir(parents=True)
+        fd = locks.open_lock(folder / jobs.LOCK_NAME, 0o600)
+        HELD.append(fd)
+        locks.try_lock(fd)  # raises when it cannot
+        assert locks.is_held(folder / jobs.LOCK_NAME), "the curation lock is not held"
+
+    return hold
+
+
+def test_the_hook_commits_silently_and_logs_the_call(lone, machine, tmp_path):
+    assert run_one(lone, machine, tmp_path, HOOK, touch_note) == (0, "", "")
+
+
+@pytest.mark.parametrize("point", ["start", "end"])
+def test_the_hook_names_its_point_in_the_message_and_the_log(point, lone, machine, tmp_path):
+    args = [*HOOK, "--point", point, "--detached"]
+    assert run_one(lone, machine, tmp_path, args, touch_note) == (0, "", "")
+
+
+def test_a_detached_hook_logs_a_started_and_a_done_record(lone, machine, tmp_path):
+    assert run_one(lone, machine, tmp_path, DETACHED, touch_note) == (0, "", "")
+    work = reset(machine, tmp_path / "log")
+    touch_note(work)
+    execute(lone, machine, work, [Call(DETACHED)])
+    lines = (
+        (work / "home" / "data" / "hooks" / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    shapes = [HOOK_MS.sub(rb'"\1": 0', line.encode()).decode() for line in lines]
+    assert shapes == [
+        '{"t": 0, "hook": "session-start", "phase": "started"}',
+        '{"t": 0, "hook": "session-start", "phase": "done", "ms": 0, "committed": true, "failed": false}',
+    ]
+
+
+def test_the_hook_log_ends_each_line_as_python_writes_it(lone, machine, tmp_path):
+    """Python appends through `os.open` without `O_BINARY`: its C runtime ends a line with CRLF on Windows (the
+    `tempfile` module sets `O_BINARY` for the same reason). The bytes of both sides are compared, so this runs, and
+    must hold, on every OS."""
+    logs = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "eol")
+        touch_note(work)
+        execute(command, machine, work, [Call(DETACHED)])
+        logs.append((work / HOOK_LOG).read_bytes())
+    python, rust = (HOOK_MS.sub(rb'"\1": 0', log) for log in logs)
+    assert rust == python
+    end = b"\r\n" if os.name == "nt" else b"\n"
+    assert python.count(b"\n") == python.count(end) == 2
+    assert python.endswith(end)
+
+
+def test_the_hook_takes_a_message_and_has_nothing_to_commit_in_silence(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, [*HOOK, "-m", "x"], touch_note)
+    assert run_one(lone, machine, tmp_path, DETACHED) == (0, "", "")
+
+
+def test_the_hook_holds_back_a_failing_note_without_a_word(lone, machine, tmp_path):
+    assert run_one(lone, machine, tmp_path, HOOK, chain(touch_note, break_note)) == (0, "", "")
+
+
+def test_a_failed_hook_commit_is_kept_for_the_next_session_start(lone, machine, tmp_path):
+    def locked(work: Path) -> None:
+        write(store_of(work) / ".git" / "index.lock", "")
+        touch_note(work)
+
+    assert run_one(lone, machine, tmp_path, DETACHED, locked) == (0, "", "")
+    work = reset(machine, tmp_path / "record")
+    locked(work)
+    execute(lone, machine, work, [Call(DETACHED)])
+    record = (store_of(work) / ".git" / "mem-commit-failed").read_text(encoding="utf-8")
+    assert record.startswith("git add failed: ")
+
+
+def test_a_stopped_merge_is_not_remembered_as_a_failure(lone, machine, tmp_path):
+    def stopped(work: Path) -> None:
+        write(store_of(work) / ".git" / "MERGE_HEAD", "0" * 40 + "\n")
+        write(store_of(work) / ".git" / "mem-commit-failed", "old failure")
+        touch_note(work)
+
+    assert run_one(lone, machine, tmp_path, DETACHED, stopped) == (0, "", "")
+
+
+def test_a_good_hook_commit_drops_the_record_of_an_older_failure(lone, machine, tmp_path):
+    def failed(work: Path) -> None:
+        write(store_of(work) / ".git" / "mem-commit-failed", "old failure")
+        touch_note(work)
+
+    run_one(lone, machine, tmp_path, HOOK, failed)
+
+
+@pytest.mark.parametrize("value", ["", "1", "2", " 2", "+2", "02", "0_2", "2\t"])
+def test_the_hook_runs_natively_under_a_protocol_python_serves(value, lone, machine, tmp_path):
+    """The plugin sets `MEM_REQUIRE_PROTOCOL` on every launch: the hook form honors it as `int()` reads it."""
+    env = {"MEM_REQUIRE_PROTOCOL": value}
+    assert run_one(lone, machine, tmp_path, DETACHED, touch_note, env=env) == (0, "", "")
+
+
+def test_the_hook_leaves_the_commit_to_a_running_curation(lone, machine, tmp_path):
+    try:
+        setup = chain(touch_note, hold_curation_lock())
+        assert run_one(lone, machine, tmp_path, DETACHED, setup) == (0, "", "")
+        assert run_one(lone, machine, tmp_path, HOOK, setup) == (0, "", "")
+    finally:
+        release_held()
+
+
 # --- what Python answers --------------------------------------------------------------------------------------------
 
 
@@ -462,9 +594,18 @@ def unjudged(work: Path) -> None:
 
 
 DEFERRED = {
-    "hook": ([*COMMIT, "--hook"], {}, touch_note),
-    "hook-point": ([*COMMIT, "--hook", "--point", "start"], {}, touch_note),
-    "detached": ([*COMMIT, "--hook", "--detached"], {}, touch_note),
+    "hook-point-unknown": ([*COMMIT, "--hook", "--point", "middle"], {}, touch_note),
+    "hook-point-glued": ([*COMMIT, "--hook", "--point=start"], {}, touch_note),
+    "hook-twice": ([*COMMIT, "--hook", "--hook"], {}, touch_note),
+    "hook-abbreviated": ([*COMMIT, "--hook", "--detach"], {}, touch_note),
+    "point-without-hook": ([*COMMIT, "--point", "start"], {}, touch_note),
+    "detached-without-hook": ([*COMMIT, "--detached"], {}, touch_note),
+    "hook-push-listed": ([*COMMIT, "--hook"], {}, chain(list_for_push, touch_note)),
+    "hook-merge-marker": ([*COMMIT, "--hook"], {}, chain(merge_marker, touch_note)),
+    "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),
+    "hook-sandbox": ([*COMMIT, "--hook"], {"MEM_SANDBOX": "1"}, touch_note),
+    "hook-protocol-refused": ([*COMMIT, "--hook"], {"MEM_REQUIRE_PROTOCOL": "3"}, touch_note),
+    "hook-protocol-not-a-number": ([*COMMIT, "--hook"], {"MEM_REQUIRE_PROTOCOL": "x"}, touch_note),
     "listing-flag": (["history", "-n", "2", "commit"], {}, touch_note),
     "log": (["history"], {}, None),
     "message-glued": ([*COMMIT, "-mtext"], {}, touch_note),

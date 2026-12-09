@@ -1,0 +1,330 @@
+"""The native `mem hook session-start-sync` and `mem hook pre-compact` (Task 11d of the Rust port plan).
+
+Both start a detached child through the interpreter of the sibling `mem-py` launcher, as Python's `detached.start`
+does (`<python> -P -m memory_cli [--bin ENTRY] ARGS`, `child_env`). A fake interpreter records what it was started
+with; Python is run with its `sys.executable` set to that interpreter. The exit code, the output, the argument list,
+the working folder, the whole environment, the standard input and the files left in the data folder of each start are
+compared with what Python does. A call the binary hands over (Codex, the sandbox, a pinned protocol, an interpreter it cannot learn) must
+start nothing and fail on the missing `mem-py` of a lone binary. Skipped on Windows (every hook call goes to Python
+there) and when the launcher is missing.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import sysconfig
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+from memory_cli.core.resources import PACKAGE_DIR
+from memory_cli.session import handoff
+
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        os.name == "nt", reason="the binary hands every Windows hook call to Python"
+    ),
+]
+
+LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+SYNC = ["hook", "session-start-sync"]
+PRE = ["hook", "pre-compact"]
+# What a start records: the standard input first (bytes), then the text, whose last line says the child is done.
+BODY = (
+    'cat > "$(dirname "$0")/seen-stdin.bin"; echo "args: $*"; echo "cwd: $(pwd)"; '
+    "env | sort | grep -Ev '^(_|PWD|OLDPWD|SHLVL)='; echo end"
+)
+# Python's entry with its interpreter swapped for the recorder: the children it starts are the recorder's.
+PYTHON_ENTRY = (
+    "import sys; sys.executable = sys.argv[1]; "
+    "from memory_cli.launcher import main; sys.exit(main(sys.argv[2:]))"
+)
+STAMP = re.compile(rb'"t": "[^"]*"')  # the hook log stamps the real clock
+ACCEPTED = [
+    "",
+    "1",
+    " 2",
+    "+2",
+    "02",
+    "0_2",
+    "2\t",
+]  # `int()` reads them as a revision Python serves
+REFUSED = ["x", "3", "0", "2_", "-2"]  # Python exits 78 on them: the binary hands the call over
+GRACE = 0.5  # how long a start that must NOT happen is waited for
+
+
+def install(folder: Path, binary: Path, *, package: bool = True) -> Path:
+    """The binary beside a `mem-py` whose interpreter is a script recording its start in `folder/seen.txt`."""
+    folder.mkdir(parents=True)
+    shutil.copy2(binary, folder / "mem")
+    interpreter = folder / "fake-python"
+    interpreter.write_text(f'#!/bin/sh\n{{ {BODY}; }} > "{folder / "seen.txt"}"\n', newline="\n")
+    interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
+    (folder / "mem-py").write_text(f"#!{interpreter}\n", newline="\n")
+    (folder / "mem-py").chmod(0o755)
+    if package:
+        core = (
+            folder.parent / "lib" / "python3.12" / "site-packages" / "memory_cli" / "core"
+        ).resolve()
+        core.mkdir(parents=True)
+        (core / "resources.py").write_text("", newline="\n")
+        (core.parent / "__init__.py").write_text("", newline="\n")
+    return folder / "mem"
+
+
+def site_of(folder: Path) -> Path:
+    return (folder.parent / "lib" / "python3.12" / "site-packages").resolve()
+
+
+def environment(root: Path, extra: dict[str, str | None]) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MEM_", "CLAUDE_"))}
+    env |= {
+        "HOME": str(root / "home"),
+        "XDG_CONFIG_HOME": str(root / "config"),
+        "XDG_DATA_HOME": str(root / "share"),
+        "MEM_DATA": str(root / "data"),
+    }
+    for name, value in extra.items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
+    return env
+
+
+def call(command: list[str], args: list[str], root: Path, stdin: str = "", **env: str | None):
+    return subprocess.run(
+        [*command, *args],
+        input=stdin.encode(),
+        capture_output=True,
+        env=environment(root, env),
+        cwd=root,
+        check=False,
+        timeout=60,
+    )
+
+
+def started(folder: Path, seconds: float = 5) -> str | None:
+    """What the detached child recorded, once it has finished; None when it never ran within `seconds`."""
+    seen = folder / "seen.txt"
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if seen.is_file() and seen.read_text(encoding="utf-8").endswith("end\n"):
+            return seen.read_text(encoding="utf-8")
+        time.sleep(0.02)
+    return None
+
+
+def assert_nothing_started(folder: Path) -> None:
+    """Absence is only proven by waiting: a child that was started takes a moment to leave its record."""
+    assert started(folder, GRACE) is None
+    assert not (folder / "seen.txt").exists()
+
+
+class Run(NamedTuple):
+    """What one implementation did: its answer, the child it started, and what it left in the data folder."""
+
+    code: int
+    out: bytes
+    err: bytes
+    child: str | None
+    child_stdin: bytes | None
+    data: dict[str, bytes]
+
+
+def observe(
+    command: list[str], rig, args: list[str], stdin: str, child: bool, **env: str | None
+) -> Run:
+    """Runs `command` on a clean slate and reports it; the paths of the rig are named the same for both sides."""
+    folder, _, root = rig
+    for name in ("seen.txt", "seen-stdin.bin"):
+        (folder / name).unlink(missing_ok=True)
+    shutil.rmtree(root / "data", ignore_errors=True)
+    done = call(command, args, root, stdin, **env)
+    text = started(folder, 5 if child else GRACE)
+    if text is not None:
+        for path in (site_of(folder), PACKAGE_DIR.parent):
+            text = text.replace(str(path), "<site>")
+    seen_stdin = folder / "seen-stdin.bin"
+    data = {
+        path.relative_to(root / "data").as_posix(): STAMP.sub(b'"t": 0', path.read_bytes())
+        for path in sorted((root / "data").rglob("*"))
+        if path.is_file()
+    }
+    return Run(
+        done.returncode,
+        done.stdout,
+        done.stderr,
+        text,
+        seen_stdin.read_bytes() if seen_stdin.is_file() else None,
+        data,
+    )
+
+
+def both(rig, args: list[str], stdin: str = "", *, child: bool = True, **env: str | None) -> Run:
+    """The binary and Python (run with the recorder as its interpreter) on the same call: they must agree."""
+    folder, command, root = rig
+    root.mkdir(exist_ok=True)
+    python = [sys.executable, "-c", PYTHON_ENTRY, str(folder / "fake-python")]
+    expected = observe(python, rig, args, stdin, child, **env)
+    got = observe([str(command)], rig, args, stdin, child, **env)
+    assert got == expected
+    assert (got.child is not None) == child
+    return got
+
+
+@pytest.fixture
+def rig(mem_binary, tmp_path):
+    folder = tmp_path / "prefix" / "bin"
+    return folder, install(folder, mem_binary), tmp_path / "run"
+
+
+def test_session_start_sync_starts_the_history_commit_detached(rig):
+    done = both(
+        rig,
+        SYNC,
+        CLAUDE_PLUGIN_OPTION_STORE="/the/store",
+        CLAUDE_PLUGIN_OPTION_MEMORIES="/the/memories",
+        PYTHONPATH="/keep::/more",
+    )
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+    assert done.child is not None
+    assert "args: -P -m memory_cli history commit --hook --detached --point start\n" in done.child
+    assert "MEM_STORE=/the/store\n" in done.child
+    assert "PYTHONPATH=<site>:/keep:/more\n" in done.child
+    assert done.child_stdin == b""  # closed, as Python's `DEVNULL`
+
+
+def test_session_start_sync_takes_the_store_from_the_config_file_or_the_environment(rig):
+    _, _, root = rig
+    (root / "config" / "agent-memory").mkdir(parents=True)
+    (root / "config" / "agent-memory" / "store").write_text("/named\n", newline="\n")
+    named = both(rig, SYNC)
+    assert named.child is not None
+    assert "MEM_STORE=/named\n" in named.child
+    (root / "config" / "agent-memory" / "store").unlink()
+    ambient = both(rig, SYNC, MEM_STORE="/ambient")
+    assert ambient.child is not None
+    assert "MEM_STORE=/ambient\n" in ambient.child
+
+
+def test_session_start_sync_with_no_store_starts_nothing_and_needs_no_python(mem_binary, tmp_path):
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    shutil.copy2(mem_binary, lone / "mem")
+    root = tmp_path / "run"
+    root.mkdir()
+    done = call([str(lone / "mem")], SYNC, root)
+    python = call([sys.executable, "-c", PYTHON_ENTRY, str(lone / "none")], SYNC, root)
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+    assert (python.returncode, python.stdout, python.stderr) == (0, b"", b"")
+
+
+@pytest.mark.parametrize("value", ACCEPTED)
+@pytest.mark.parametrize("event", [SYNC, PRE])
+def test_a_protocol_python_serves_starts_natively(event, value, rig):
+    done = both(
+        rig,
+        event,
+        '{"a": 1}',
+        CLAUDE_PLUGIN_OPTION_STORE="/s",
+        CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true",
+        MEM_REQUIRE_PROTOCOL=value,
+    )
+    assert done.code == 0
+
+
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        ([*SYNC, "--host", "codex"], {}),
+        (SYNC, {"MEM_HOST": "codex"}),
+        (SYNC, {"MEM_SANDBOX": "1"}),
+        ([*PRE, "--host", "codex"], {}),
+        (PRE, {"MEM_HOST": "codex"}),
+        (PRE, {"MEM_SANDBOX": "1"}),
+        (["hook", "session-start-sync", "--host", "other"], {}),
+        *[(event, {"MEM_REQUIRE_PROTOCOL": value}) for event in (SYNC, PRE) for value in REFUSED],
+    ],
+)
+def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
+    folder, command, root = rig
+    root.mkdir()
+    (folder / "mem-py").unlink()  # nothing to hand the call to: the binary says so
+    done = call([str(command)], args, root, CLAUDE_PLUGIN_OPTION_STORE="/s", **env)
+    assert b"mem-py" in done.stderr
+    assert done.returncode != 0
+    assert_nothing_started(folder)
+
+
+def test_a_start_where_the_interpreter_is_unknown_goes_to_python_before_it_runs_anything(
+    mem_binary, tmp_path
+):
+    folder = tmp_path / "prefix" / "nopackage"
+    command = install(folder, mem_binary, package=False)
+    root = tmp_path / "run"
+    root.mkdir()
+    (folder / "mem-py").unlink()
+    done = call([str(command)], SYNC, root, CLAUDE_PLUGIN_OPTION_STORE="/s")
+    assert b"mem-py" in done.stderr
+    assert done.returncode != 0
+    assert_nothing_started(folder)
+
+
+def test_pre_compact_prints_the_handoff_instruction(mem_binary, tmp_path):
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    shutil.copy2(mem_binary, lone / "mem")
+    root = tmp_path / "run"
+    root.mkdir()
+    done = call([str(lone / "mem")], PRE, root, stdin="not json")
+    assert (done.returncode, done.stdout, done.stderr) == (
+        0,
+        (handoff.INSTRUCTION + "\n").encode(),
+        b"",
+    )
+    python = call([str(LAUNCHER)], PRE, root, stdin="not json")
+    assert (python.returncode, python.stdout, python.stderr) == (0, done.stdout, b"")
+
+
+def test_pre_compact_with_auto_capture_starts_the_capture_with_the_input(rig):
+    done = both(
+        rig,
+        PRE,
+        '{"a": 1}\n\n\n',
+        CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true",
+        CLAUDE_PLUGIN_OPTION_RUNNER="mine",
+        CLAUDE_CODE_EXECPATH="/opt/claude",
+    )
+    assert (done.code, done.out) == (0, (handoff.INSTRUCTION + "\n").encode())
+    assert done.child is not None
+    assert (
+        "args: -P -m memory_cli --bin mem-capture auto --trigger pre-compact --claude /opt/claude\n"
+        in done.child
+    )
+    assert "MEM_RUNNER_OPTION=mine\n" in done.child
+    assert done.child_stdin == b'{"a": 1}\n'
+
+
+@pytest.mark.parametrize("value", ["false", "TRUE", "1", ""])
+def test_any_other_auto_capture_value_starts_nothing(value, rig):
+    done = both(rig, PRE, "x", child=False, CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE=value)
+    assert done.out == (handoff.INSTRUCTION + "\n").encode()
+
+
+def test_pre_compact_with_a_capture_and_no_interpreter_goes_to_python_unread(mem_binary, tmp_path):
+    folder = tmp_path / "prefix" / "nopackage"
+    command = install(folder, mem_binary, package=False)
+    (folder / "mem-py").unlink()
+    root = tmp_path / "run"
+    root.mkdir()
+    done = call([str(command)], PRE, root, CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true")
+    assert b"mem-py" in done.stderr
+    assert done.returncode != 0

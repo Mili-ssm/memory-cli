@@ -46,12 +46,22 @@ const IN_PROGRESS_MARKERS: [&str; 5] = [
     "rebase-apply",
 ];
 
-/// `_history_message` for a manual commit: `manual commit YYYY-MM-DD HH:MM: 2 files`, `stamp` being the local time of
-/// the call.
+/// `_history_message`: `<label> YYYY-MM-DD HH:MM: 2 files`, `stamp` being the local time of the call.
+fn counted_message(label: &str, stamp: &str, files: usize) -> String {
+    let noun = if files == 1 { "file" } else { "files" };
+    format!("{label} {stamp}: {files} {noun}")
+}
+
+/// `_history_message` for a manual commit: `manual commit YYYY-MM-DD HH:MM: 2 files`.
 #[must_use]
 pub fn manual_message(stamp: &str, files: usize) -> String {
-    let noun = if files == 1 { "file" } else { "files" };
-    format!("manual commit {stamp}: {files} {noun}")
+    counted_message("manual commit", stamp, files)
+}
+
+/// `_history_message` for the session hook: `session start YYYY-MM-DD HH:MM: 2 files` (`point` is `start` or `end`).
+#[must_use]
+pub fn session_message(point: &str, stamp: &str, files: usize) -> String {
+    counted_message(&format!("session {point}"), stamp, files)
 }
 
 /// `datetime.datetime.now()` as `%Y-%m-%d %H:%M`: the local time, not pinned by `MEM_TEST_CLOCK`.
