@@ -4,7 +4,7 @@ One machine is built once: a store with syntheses whose parts take notes (one of
 a stamp), knowledge notes in every state a row can meet, and a project. Each case resets a copy, runs the command
 through `mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under
 the machine (the journal folder with its lock file included) are compared; `.curation-log` with its stamps masked.
-Cases without `--group` mask the random group in the output and in the log (the only difference allowed). The native
+Cases without a non-empty `--group` mask the random group in the output and in the log (the only difference allowed). The native
 cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes
 nothing before it hands the call to Python (`unit N` rows, `--recover`, odd argument forms, a store this port reads
 differently).
@@ -33,6 +33,7 @@ from parity.write_cli_world import (
     reset,
     snapshot,
 )
+from support.privileges import running_as_root
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -229,14 +230,20 @@ def held(work: Path, taken: bool) -> Generator[None, None, None]:
         locks.release(fd)
 
 
+def random_group(argv: list[str]) -> bool:
+    """Whether the call leaves the group to chance: no `--group`, or an empty one (Python's `args.group or uuid4`)."""
+    given = [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == "--group"]
+    return not any(given)
+
+
 def run_one(lone, machine, tmp_path, setup, extra=(), *, busy=False, args=None):  # ruff: ignore[too-many-arguments]
     """Both implementations on a copy each; every result and the whole machine afterwards must be equal."""
-    group = "--group" not in extra
     outcomes = []
     for command in ([str(LAUNCHER)], lone):
         work = reset(machine, tmp_path / "m")
         setup(work)
-        call = Call(args if args is not None else args_for(work, *extra))
+        call = Call(args(work) if args is not None else args_for(work, *extra))
+        group = random_group(call.args)
         with held(work, busy):
             results = execute(command, machine, work, [call])
         results = [(c, unrandom(o, group=group), unrandom(e, group=group)) for c, o, e in results]
@@ -306,33 +313,52 @@ def test_members_of_a_part_are_restamped_by_their_kind_of_stamp(lone, machine, t
 
 
 REFUSED = {
-    "no such note": row("nobody"),
-    "ambiguous note": row("dup"),
-    "not a knowledge note": row("paper"),
-    "a note that is no mapping": row("mapless"),
-    "already part": row("joined"),
-    "the member": row("existing-note"),
-    "superseded": row("superseded"),
-    "disputed": row("disputed"),
-    "no synthesis": row("n1", "plain", synthesis_name="nothing"),
-    "no section": row("n1", "nothing"),
-    "summary": row("n1", "summary", "What it says."),
-    "repeated heading": row("n1", "same", synthesis_name="dups"),
-    "part changed": f"n1 | s:queues#plain | append | {'0' * 10}",
-    "claim empty": row("empty"),
-    "secret": row("secret"),
-    "colon": row("colon"),
-    "brackets": row("brackets"),
-    "two sentences": row("two"),
-    "forbidden term": row("banned"),
+    "no such note": (row("nobody"), "no such note"),
+    "ambiguous note": (row("dup"), "ambiguous note"),
+    "not a knowledge note": (row("paper"), "not a knowledge note"),
+    "a note that is no mapping": (row("mapless"), "not a knowledge note"),
+    "already part": (row("joined"), "already part of a synthesis"),
+    "superseded": (row("superseded"), "superseded"),
+    "disputed": (row("disputed"), "disputed"),
+    "no synthesis": (
+        row("n1", "plain", synthesis_name="nothing"),
+        "s:nothing#plain must name an existing synthesis section: s:<handle>#<section handle>",
+    ),
+    "no section": (row("n1", "nothing"), "no section nothing in s:queues"),
+    "summary": (row("n1", "summary", "What it says."), "the part 'summary' cannot take a note"),
+    "repeated heading": (
+        row("n1", "same", synthesis_name="dups"),
+        "the part 'same' cannot take a note",
+    ),
+    "part changed": (
+        f"n1 | s:queues#plain | append | {'0' * 10}",
+        "part changed since it was read",
+    ),
+    "claim empty": (row("empty"), "claim is empty"),
+    "secret": (row("secret"), "secret in the claim"),
+    "colon": (row("colon"), "claim ends with a colon"),
+    "brackets": (row("brackets"), "claim holds brackets"),
+    "two sentences": (row("two"), "claim is not one sentence"),
+    "forbidden term": (row("banned"), "forbidden term in the claim"),
 }
 
 
 @pytest.mark.parametrize("name", list(REFUSED))
 def test_each_refusal_kind(name, lone, machine, tmp_path):
-    setup = together(write_rows(REFUSED[name]), terms("zzbanned\n"))
+    line, reason = REFUSED[name]
+    setup = together(write_rows(line), terms("zzbanned\n"))
     (code, out, err), _ = run_one(lone, machine, tmp_path, setup, ["--group", GROUP])
-    assert (code, err) == (0, "") and "refused" in out and "applied" not in out
+    refused = [ln for ln in out.splitlines() if ln.startswith("refused\t")]
+    assert (code, err) == (0, "")
+    assert [ln.split("\t", 2)[2] for ln in refused] == [reason]
+    assert "applied" not in out
+
+
+BAD_LINES = (
+    "mem: line 1: not `NOTE | s:HANDLE#SECTION | append | FINGERPRINT` or `... | unit N | ...`: bad line\n"
+    "mem: line 2: not `NOTE | s:HANDLE#SECTION | append | FINGERPRINT` or `... | unit N | ...`: "
+    "n1 | s:queues#plain | append | zz\n"
+)
 
 
 @pytest.mark.parametrize(
@@ -348,7 +374,8 @@ def test_malformed_lines_and_no_rows(case, lone, machine, tmp_path):
     (code, out, err), _ = run_one(
         lone, machine, tmp_path, write_rows(raw=case[1].encode()), ["--group", GROUP]
     )
-    assert (code, out, err) == ((2, "", err) if case[0] == "lines" else (0, "no rows\n", ""))
+    expected = (2, "", BAD_LINES) if case[0] == "lines" else (0, "no rows\n", "")
+    assert (code, out, err) == expected
 
 
 def test_a_bad_group_and_a_committed_one_are_refused(lone, machine, tmp_path):
@@ -371,6 +398,11 @@ def test_a_bad_group_and_a_committed_one_are_refused(lone, machine, tmp_path):
     assert code == 0
 
 
+def test_an_empty_group_is_no_group(lone, machine, tmp_path):
+    (code, out, err), _ = run_one(lone, machine, tmp_path, write_rows(row("n1")), ["--group", ""])
+    assert (code, err) == (0, "") and re.search(r"group\tG", out)
+
+
 def test_a_pending_journal_is_refused(lone, machine, tmp_path):
     setup = together(write_rows(row("n1")), store_file(f"{JOURNAL}/journal.json", "{}"))
     (code, _, err), _ = run_one(lone, machine, tmp_path, setup, ["--group", GROUP])
@@ -384,48 +416,55 @@ def test_a_busy_lock_changes_nothing(lone, machine, tmp_path):
     assert (code, err) == (2, "mem: another file operation or recovery is running\n")
 
 
-def digests(**changes: str) -> Callable[[Path], None]:
+def digests(*, drop: str = "", **changes: str) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         found = {
             name: hashlib.sha256((store_of(work) / rel).read_bytes()).hexdigest()[:10]
             for name, rel in (("n1", "knowledge/queue/n1.md"), ("n2", "knowledge/queue/n2.md"))
         } | changes
+        found.pop(drop, None)
         (work / "home" / "expected.json").write_text(json.dumps(found), encoding="utf-8")
 
     return setup
 
 
+def expect_notes_args(work: Path) -> list[str]:
+    """The call with the digests file of the copy `work` (a paths-by-copy argument, so pass the function)."""
+    expected = str(work / "home" / "expected.json")
+    return args_for(work, "--group", GROUP, "--expect-notes", expected)
+
+
+CHANGED = "mem: note changed or missing expected digest: n2\n"
+
+
 @pytest.mark.parametrize(
     "case",
     [
-        ("ok", digests(), 0),
-        ("mismatch", digests(n2="0" * 10), 2),
-        ("not-hex", digests(n2="XYZ"), 2),
-        ("missing", digests(n2=""), 2),
+        ("ok", digests(), ""),
+        ("mismatch", digests(n2="0" * 10), CHANGED),
+        ("not-hex", digests(n2="XYZ"), CHANGED),
+        ("not-ten", digests(n2="0" * 11), CHANGED),
+        ("empty", digests(n2=""), CHANGED),
+        ("no-key", digests(drop="n2"), CHANGED),
     ],
     ids=lambda case: case[0],
 )
 def test_expected_note_digests(case, lone, machine, tmp_path):
     setup = together(write_rows(row("n1"), row("n2")), case[1])
-    work = tmp_path / "m"
-    args = args_for(work, "--group", GROUP, "--expect-notes", str(work / "home" / "expected.json"))
-    (code, _, _), _ = run_one(lone, machine, tmp_path, setup, args=args)
-    assert code == case[2]
+    (code, _, err), _ = run_one(lone, machine, tmp_path, setup, args=expect_notes_args)
+    assert (code, err) == ((2, case[2]) if case[2] else (0, ""))
 
 
 def test_expected_notes_that_are_no_object_are_refused(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "expected.json").write_text("[]", encoding="utf-8")
 
-    args = args_for(
-        tmp_path / "m",
-        "--group",
-        GROUP,
-        "--expect-notes",
-        str(tmp_path / "m" / "home" / "expected.json"),
-    )
     (code, _, err), _ = run_one(
-        lone, machine, tmp_path, together(write_rows(row("n1")), setup), args=args
+        lone,
+        machine,
+        tmp_path,
+        together(write_rows(row("n1")), setup),
+        args=expect_notes_args,
     )
     assert (code, err) == (2, "mem: expected notes must be a JSON object\n")
 
@@ -442,7 +481,7 @@ def defers(rig, setup, extra=(), args=None):
     work = reset(machine, tmp_path / "lone")
     setup(work)
     before = snapshot(work)
-    call = Call(args if args is not None else args_for(work, *extra))
+    call = Call(args(work) if args is not None else args_for(work, *extra))
     [(code, _, err)] = execute(lone, machine, work, [call])
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0, (code, err)
@@ -475,9 +514,47 @@ DEFERRED = {
 }
 
 
+def broken_json(work: Path) -> None:
+    (work / "home" / "expected.json").write_text("{not json", encoding="utf-8")
+
+
+def link_target(rel: str) -> Callable[[Path], None]:
+    """`rel` of the store as a symlink to a file elsewhere: Python raises at write time, so it answers the call."""
+
+    def setup(work: Path) -> None:
+        elsewhere = work / "home" / "elsewhere.txt"
+        elsewhere.write_text("x\n", encoding="utf-8", newline="\n")
+        (store_of(work) / rel).unlink(missing_ok=True)
+        (store_of(work) / rel).symlink_to(elsewhere)
+
+    return setup
+
+
 @pytest.mark.parametrize("name", list(DEFERRED))
 def test_what_the_binary_leaves_to_python(name, rig):
     defers(rig, DEFERRED[name], ["--group", GROUP])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
+def test_a_symlinked_log_is_left_to_python_before_the_lock(rig):
+    defers(rig, together(write_rows(row("n1")), link_target(LOG)), ["--group", GROUP])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
+def test_a_symlinked_synthesis_is_left_to_python_before_the_lock(rig):
+    def link_synthesis(work: Path) -> None:
+        path = store_of(work) / "syntheses" / "queues.md"
+        target = work / "home" / "queues-real.md"
+        target.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(target)
+
+    defers(rig, together(write_rows(row("n1")), link_synthesis), ["--group", GROUP])
+
+
+def test_expected_notes_with_a_json_syntax_error_are_left_to_python(rig):
+    setup = together(write_rows(row("n1")), broken_json)
+    defers(rig, setup, args=expect_notes_args)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
@@ -502,10 +579,11 @@ def test_other_forms_of_the_command_are_left_to_python(extra, rig):
 
 
 def test_a_group_without_a_file_is_left_to_python(rig):
-    defers(rig, write_rows(row("n1")), args=["synthesis", "integrate", "--group", GROUP])
+    defers(rig, write_rows(row("n1")), args=lambda _: ["synthesis", "integrate", "--group", GROUP])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+@pytest.mark.skipif(running_as_root(), reason="root writes a file whatever its mode")
 def test_a_file_that_cannot_be_written_is_refused_and_nothing_is_written(lone, machine, tmp_path):
     def read_only(work: Path) -> None:
         (store_of(work) / "syntheses" / "queues.md").chmod(0o444)

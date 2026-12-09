@@ -38,8 +38,8 @@ pub struct Request<'a> {
     /// `--expect-notes`.
     pub expect_notes: Option<&'a str>,
     pub today: &'a str,
-    /// A fresh 32-character lowercase hexadecimal group id, for a call without `--group`; `None` when the caller has
-    /// no source of randomness.
+    /// A fresh 32-character lowercase hexadecimal group id, for a call without `--group` (or with an empty one);
+    /// `None` when the caller has no source of randomness.
     pub new_group: &'a dyn Fn() -> Option<String>,
 }
 
@@ -228,6 +228,8 @@ fn write(
     }
     let all = writes(root, journal, changes, (group, now))?;
     journal.publish(&all).map_err(|e| refusal(&e.message))?;
+    // a race fallback: `decide` refused a symlink chain already; this one rolls back and clears first, so Python
+    // re-runs on the original state
     let failure = all.iter().find_map(|change| {
         let after = change.after.as_deref().unwrap_or_default();
         safe_io::refuse_symlink_chain(root, &change.path)
@@ -252,16 +254,13 @@ fn write(
 }
 
 /// The work under the lock: the pending journal, the group, the rows, the plan and the writes.
-fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row]) -> Step {
+fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row], group: &str) -> Step {
     match journal.pending() {
         Err(_) => return Step::Defer("a journal path Python refuses"),
         Ok(true) => return refusal("integration recovery is pending"),
         Ok(false) => {}
     }
-    let Some(group) = req.group.map(str::to_owned).or_else(req.new_group) else {
-        return Step::Defer("no source of randomness");
-    };
-    match check_group(root, &group) {
+    match check_group(root, group) {
         Err(Unjudged) => return Step::Defer("a curation log this port reads differently"),
         Ok(Some(why)) => return refusal(why),
         Ok(None) => {}
@@ -289,7 +288,7 @@ fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row]) -> St
             root,
             journal,
             &planned.changes,
-            (&group, &now),
+            (group, &now),
             &|path, data| safe_io::replace_file(path, data, None),
         ) {
             return step;
@@ -297,8 +296,19 @@ fn locked(req: &Request, root: &Path, journal: &FileJournal, rows: &[Row]) -> St
     }
     Step::Planned {
         plan: planned,
-        group,
+        group: group.to_owned(),
     }
+}
+
+/// A write target with a symlink in its path: Python raises there at write time, so it answers the call.
+fn write_path_is_unsafe(root: &Path, plan: &Plan) -> bool {
+    plan.applied > 0
+        && plan
+            .changes
+            .iter()
+            .map(|c| root.join(&c.rel))
+            .chain([root.join(CURATION_LOG)])
+            .any(|path| safe_io::refuse_symlink_chain(root, &path).is_err())
 }
 
 /// The rows of the file and the plan Python would make, read before any side effect; `Err` is the answer when the
@@ -324,8 +334,14 @@ fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
     {
         return defer("digests this port reads differently");
     }
-    if !rows.is_empty() && plan(root, &rows, req.env, req.today).is_err() {
-        return defer("a store Python reads differently");
+    if !rows.is_empty() {
+        match plan(root, &rows, req.env, req.today) {
+            Err(Unjudged) => return defer("a store Python reads differently"),
+            Ok(planned) if write_path_is_unsafe(root, &planned) => {
+                return defer("a symlink in a path Python refuses at write time");
+            }
+            Ok(_) => {}
+        }
     }
     Ok(rows)
 }
@@ -347,6 +363,15 @@ pub fn integrate_rows(req: &Request) -> Outcome {
         Ok(rows) => rows,
         Err(outcome) => return outcome,
     };
+    // `--group ""` is no group, as Python's `args.group or uuid4().hex`
+    let Some(group) = req
+        .group
+        .filter(|g| !g.is_empty())
+        .map(str::to_owned)
+        .or_else(req.new_group)
+    else {
+        return Outcome::Defer("no source of randomness".to_owned());
+    };
     let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
         return Outcome::Defer("a journal Python refuses".to_owned());
     };
@@ -354,7 +379,7 @@ pub fn integrate_rows(req: &Request) -> Outcome {
     if journal.pending().is_err() {
         return Outcome::Defer("a journal path Python refuses".to_owned());
     }
-    let step = match journal.locked(|| locked(req, &root, &journal, &rows)) {
+    let step = match journal.locked(|| locked(req, &root, &journal, &rows, &group)) {
         Ok(step) => step,
         Err(error) if error.message == BUSY => refusal(BUSY),
         Err(_) => Step::Defer("a lock Python words itself"),

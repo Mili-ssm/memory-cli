@@ -171,6 +171,24 @@ fn same_name(left: &str, right: &str) -> bool {
     }
 }
 
+/// The order `sorted()` gives two relative paths (`/`-separated) as `pathlib` compares them: part by part, by code
+/// point, and on Windows by the lowercased parts (`os.path.normcase`).
+#[must_use]
+pub fn path_order(left: &str, right: &str) -> std::cmp::Ordering {
+    let parts = |path: &str| -> Vec<Vec<u32>> {
+        path.split('/')
+            .map(|part| {
+                if cfg!(windows) {
+                    code_points(&part.to_lowercase()).collect()
+                } else {
+                    code_points(part).collect()
+                }
+            })
+            .collect()
+    };
+    parts(left).cmp(&parts(right))
+}
+
 /// The entries of `dir` whose name ends with `suffix` (`dir.glob("*<suffix>")`; hidden names match too), with their
 /// names. A name that is not UTF-8 is skipped. An unreadable folder has none.
 #[must_use]
@@ -408,8 +426,22 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
 mod tests {
     #[cfg(target_os = "linux")]
     use super::oserror_text;
-    use super::{resolve, without_verbatim};
+    use super::{path_order, resolve, without_verbatim};
+    use std::cmp::Ordering;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn paths_order_part_by_part_and_by_case_where_pathlib_does() {
+        // a part compares before its continuation: `a/z` < `a-b/x` although `-` < `/`
+        assert_eq!(path_order("a/z", "a-b/x"), Ordering::Less);
+        // `B` (66) < `a` (97) on POSIX; pathlib lowercases on Windows only
+        let upper_first = if cfg!(windows) {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        assert_eq!(path_order("B.md", "a.md"), upper_first);
+    }
 
     /// `tempfile`'s `{:?}` escapes are undone before `repr` quotes the path once, as Python does (errno 36 is
     /// ENAMETOOLONG on Linux only).

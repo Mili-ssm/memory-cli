@@ -4,9 +4,10 @@ Same method as `test_synthesis_split_cli.py`: one machine (a project, a store wi
 knowledge notes in every state the listing sorts out) is built once; each case resets a copy, runs the command
 through `mem-py`, resets again and runs the Rust binary; exit code, stdout bytes, stderr and every file and folder
 under the machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show that the binary writes nothing and hands the call over. A rows file, `--recover`, a part the
+deferral cases show that the binary writes nothing and hands the call over. `--recover`, a part the
 units parser does not read as Python does (non-ASCII, code, an escaped link target), a note or synthesis that does
-not load and every refusal of Python's are Python's.
+not load and every refusal of Python's are Python's. A rows file is a different call: native for `append` rows
+(`test_synthesis_integrate_cli.py`).
 """
 
 from __future__ import annotations

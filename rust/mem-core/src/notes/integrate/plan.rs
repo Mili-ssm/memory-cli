@@ -305,16 +305,7 @@ impl<'a> Build<'a> {
             .filter(|n| n.error.is_none())
             .filter(|n| matches!(get(&n.meta, "part_of"), Some(Value::Str(p)) if *p == name))
             .collect();
-        members.sort_by(|a, b| {
-            a.rel
-                .split('/')
-                .map(|c| files::code_points(c).collect::<Vec<_>>())
-                .cmp(
-                    b.rel
-                        .split('/')
-                        .map(|c| files::code_points(c).collect::<Vec<_>>()),
-                )
-        });
+        members.sort_by(|a, b| files::path_order(&a.rel, &b.rel));
         let mut edits = Vec::new();
         for note in members {
             let bytes = std::fs::read(self.root.join(&note.rel)).map_err(|_| Unjudged)?;
