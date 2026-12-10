@@ -35,6 +35,18 @@ def commands(lone, beside) -> dict[str, list[str]]:
     return {"python": [str(LAUNCHER)], "rust": beside, "lone": lone}
 
 
+def profile(root: Path) -> dict[str, str]:
+    """On Windows the profile folders, so that no write leaves the snapshot through them."""
+    if os.name != "nt":
+        return {}
+    home = root / "home"
+    return {
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+    }
+
+
 def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case changes the run
     command: list[str],
     root: Path,
@@ -61,6 +73,7 @@ def side(  # ruff: ignore[too-many-arguments] - one keyword per way a case chang
         script = '/bin/mkdir "$0/home/gone" && cd "$0/home/gone" && /bin/rmdir ../gone && exec "$@"'
         full = ["/bin/sh", "-c", script, str(root), *full]
     environment = hooks.environment(root, env or {})
+    environment |= profile(root)
     if hold:
         child = subprocess.Popen(
             full,
@@ -140,7 +153,8 @@ def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
 )
 @pytest.mark.parametrize(
     "gone",
-    [False, pytest.param(True, marks=POSIX)],  # the gone folder is made with `/bin/sh`
+    # the gone folder is made with `/bin/sh`, and Windows cannot delete the current folder of a running process
+    [False, pytest.param(True, marks=POSIX)],
     ids=["here", "gone-cwd"],
 )
 def test_without_hook_it_reads_nothing_prints_nothing_and_logs_nothing(
@@ -154,7 +168,6 @@ def test_without_hook_it_reads_nothing_prints_nothing_and_logs_nothing(
     assert code == 0
 
 
-@POSIX
 @POSIX
 @pytest.mark.parametrize(
     "raw",

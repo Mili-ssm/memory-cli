@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 from memory_cli.core.resources import PACKAGE_DIR
 from memory_cli.session import handoff
+from parity.conftest import MEM_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,7 +38,6 @@ POSIX = pytest.mark.skipif(
 )
 WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of a start is Windows-only")
 
-MEM_NAME = "mem.exe" if os.name == "nt" else "mem"
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 SYNC = ["hook", "session-start-sync"]
 PRE = ["hook", "pre-compact"]
@@ -98,6 +98,12 @@ def environment(root: Path, extra: Mapping[str, str | None]) -> dict[str, str]:
         "XDG_DATA_HOME": str(root / "share"),
         "MEM_DATA": str(root / "data"),
     }
+    if os.name == "nt":  # no write may leave the test root through the profile folders
+        env |= {
+            "USERPROFILE": str(root / "home"),
+            "APPDATA": str(root / "home" / "AppData" / "Roaming"),
+            "LOCALAPPDATA": str(root / "home" / "AppData" / "Local"),
+        }
     for name, value in extra.items():
         if value is None:
             env.pop(name, None)
@@ -291,19 +297,22 @@ def test_a_start_where_the_interpreter_is_unknown_goes_to_python_before_it_runs_
     assert_nothing_started(folder)
 
 
-def test_pre_compact_prints_the_handoff_instruction(mem_binary, tmp_path):
+@pytest.mark.parametrize("value", [None, "", "false", "TRUE", "1"])
+def test_pre_compact_prints_the_handoff_instruction(value, mem_binary, tmp_path):
+    """Only the exact `true` starts a capture, so every other value is answered by the binary alone, on Windows too."""
     lone = tmp_path / "lone"
     lone.mkdir()
     shutil.copy2(mem_binary, lone / MEM_NAME)
     root = tmp_path / "run"
     root.mkdir()
-    done = call([str(lone / MEM_NAME)], PRE, root, stdin="not json")
+    env = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": value}
+    done = call([str(lone / MEM_NAME)], PRE, root, stdin="not json", **env)
     assert (done.returncode, done.stdout, done.stderr) == (
         0,
         (handoff.INSTRUCTION + "\n").encode(),
         b"",
     )
-    python = call([str(LAUNCHER)], PRE, root, stdin="not json")
+    python = call([str(LAUNCHER)], PRE, root, stdin="not json", **env)
     assert (python.returncode, python.stdout, python.stderr) == (0, done.stdout, b"")
 
 
@@ -325,13 +334,6 @@ def test_pre_compact_with_auto_capture_starts_the_capture_with_the_input(rig):
     )
     assert "MEM_RUNNER_OPTION=mine\n" in done.child
     assert done.child_stdin == b'{"a": 1}\n'
-
-
-@POSIX
-@pytest.mark.parametrize("value", ["false", "TRUE", "1", ""])
-def test_any_other_auto_capture_value_starts_nothing(value, rig):
-    done = both(rig, PRE, "x", child=False, CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE=value)
-    assert done.out == (handoff.INSTRUCTION + "\n").encode()
 
 
 @POSIX
@@ -601,7 +603,9 @@ def test_a_start_goes_to_python_and_nothing_is_written_before(case, windows_comm
 @WINDOWS
 @pytest.mark.parametrize("case", ["session-start-sync", "session-end"])
 def test_a_start_that_python_answers_has_python_s_output(case, windows_commands, tmp_path):
-    """Both print nothing and exit 0; the call that starts a capture is left out, Python would run `claude` for it."""
+    """Both print nothing and exit 0; the call that starts a capture is left out, Python would run `claude` for it.
+    `rust` runs the binary with `mem-py.exe` beside it, so equality alone cannot tell a hand-over from a bypass: the
+    lone binary, which only hands over, must also fail naming `mem-py`."""
     args, env = STARTS[case]
     answers = {}
     for name in ("python", "rust"):
@@ -610,3 +614,7 @@ def test_a_start_that_python_answers_has_python_s_output(case, windows_commands,
         done = call(windows_commands[name], args, root, **env)
         answers[name] = (done.returncode, done.stdout, done.stderr)
     assert answers["rust"] == answers["python"] == (0, b"", b"")
+    root = tmp_path / "lone"
+    root.mkdir()
+    lone = call(windows_commands["lone"], args, root, **env)
+    assert lone.returncode != 0 and lone.stdout == b"" and b"mem-py" in lone.stderr

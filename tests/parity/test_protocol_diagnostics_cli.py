@@ -57,6 +57,8 @@ class World:
         }
         if os.name == "nt":  # Python and the binary cannot start without them
             self.env["USERPROFILE"] = str(root / "home")
+            self.env["APPDATA"] = str(root / "home" / "AppData" / "Roaming")
+            self.env["LOCALAPPDATA"] = str(root / "home" / "AppData" / "Local")
             self.env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT")
 
     def write(self, relative: str, text: str | bytes) -> Path:
