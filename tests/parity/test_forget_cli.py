@@ -481,9 +481,7 @@ def restorable(command: str, handle: str = "live-lesson") -> Callable[[Path], No
 
 
 @pytest.mark.parametrize("command", ["refute", "forget", "restore"])
-def test_a_project_outside_any_repository_goes_to_python(
-    command, lone, beside, machine, tmp_path
-):
+def test_a_project_outside_any_repository_goes_to_python(command, lone, beside, machine, tmp_path):
     defers(
         (lone, beside, machine, tmp_path),
         [command, "decision"],

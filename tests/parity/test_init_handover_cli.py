@@ -40,5 +40,5 @@ def test_init_goes_to_python_on_windows(lone, beside, machine, tmp_path):
     work = reset(machine, tmp_path / "lone")
     before = snapshot(work)
     [(code, out, err)] = execute(lone, machine, work, calls)
-    assert code != 0 and out == "" and "mem-py" in err
+    assert code != 0 and not out and "mem-py" in err
     assert snapshot(work) == before
