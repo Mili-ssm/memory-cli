@@ -1,3 +1,4 @@
+//! The revisions `core/protocol.py` serves (`PROTOCOLS`, `HOOK_EVENTS`; `mem protocol` prints them) and
 //! `MEM_REQUIRE_PROTOCOL` as `core/protocol.py::require` judges it, for the one question a binary asks before it
 //! runs a command: would Python accept the value? Python reads it with `int()` and serves the revisions in `SERVED`; for
 //! any other value it prints its refusal (exit 78), so the call goes to it unchanged.
@@ -6,7 +7,18 @@ use mem_core::config::Env;
 
 const VARIABLE: &str = "MEM_REQUIRE_PROTOCOL";
 /// `PROTOCOLS` of `core/protocol.py`.
-const SERVED: [u32; 2] = [1, 2];
+pub const SERVED: [u32; 2] = [1, 2];
+/// `HOOK_EVENTS` of `core/protocol.py`: the events `mem hook` handles, sorted.
+pub const HOOK_EVENTS: [&str; 8] = [
+    "offload-policy",
+    "post-compact",
+    "pre-compact",
+    "session-end",
+    "session-env",
+    "session-index",
+    "session-start-sync",
+    "subagent-start",
+];
 
 /// The value `int(text)` gives, for the forms this port reads: surrounding Unicode whitespace (not `str.strip()`'s
 /// `\x1c`-`\x1f`, which `int()` rejects), a `+`, ASCII digits with single underscores between them, leading zeros.

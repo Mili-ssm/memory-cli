@@ -107,15 +107,10 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
     }
 }
 
-/// Whether every variable of the environment is text.
-pub(in crate::hooks) fn environment_is_text() -> bool {
-    std::env::vars_os().all(|(name, value)| name.to_str().is_some() && value.to_str().is_some())
-}
-
 /// Runs `mem hook` natively and returns its exit code (always 0); `None` when Python must run it.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (hook, rest) = args.split_first()?;
-    if hook != "hook" || !environment_is_text() {
+    if hook != "hook" || !cli::environment_is_text() {
         return None; // an environment that is not text: Python reads it as bytes, this port does not
     }
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;

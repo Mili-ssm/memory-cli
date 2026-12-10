@@ -5,29 +5,14 @@
 
 use super::super::session_env::prints_as_written;
 use mem_core::config::{self, Env};
-use mem_core::py::first_line;
-use std::path::PathBuf;
 
 const RECORD_NAME: &str = "plugin-root";
-
-/// `resources.plugin_root`: `MEM_PLUGIN_ROOT`, else the folder the record names, when it holds `hooks/`.
-fn plugin_root(env: &Env, state: Option<&PathBuf>) -> Option<PathBuf> {
-    let recorded = || {
-        let bytes = std::fs::read(state?.join(RECORD_NAME)).ok()?;
-        let line = first_line(std::str::from_utf8(&bytes).ok()?);
-        (!line.is_empty()).then(|| PathBuf::from(line))
-    };
-    [env.get("MEM_PLUGIN_ROOT").map(PathBuf::from), recorded()]
-        .into_iter()
-        .flatten()
-        .find(|root| root.join("hooks").is_dir())
-}
 
 /// Whether `record_root` has nothing to write: there is no plugin folder (a standalone CLI), or the record holds its
 /// path already. `false` also when this port cannot tell (a path Python would spell another way).
 pub(super) fn is_current(env: &Env) -> bool {
     let state = config::state_dir(env);
-    let Some(root) = plugin_root(env, state.as_ref()) else {
+    let Some(root) = config::plugin_root(env) else {
         return true;
     };
     let (Some(state), true) = (state, prints_as_written(&root)) else {

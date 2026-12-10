@@ -196,6 +196,24 @@ pub fn can_write(path: &Path) -> bool {
     }
 }
 
+/// `os.access(path, os.R_OK | os.X_OK)`: whether the process may list and enter the folder `path` (on Windows `access`
+/// checks only that the path exists).
+#[must_use]
+pub fn can_read_and_enter(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        rustix::fs::access(
+            path,
+            rustix::fs::Access::READ_OK | rustix::fs::Access::EXEC_OK,
+        )
+        .is_ok()
+    }
+    #[cfg(windows)]
+    {
+        path.metadata().is_ok()
+    }
+}
+
 /// `files.open_read`: a read-only handle that never blocks on a FIFO (Unix) and, unless `follow_symlinks`, never
 /// opens through a symlink (`is_link_refusal`). A missing file is `NotFound`.
 ///
