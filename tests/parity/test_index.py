@@ -57,7 +57,12 @@ STORE_FILES = {
     "research/2025-z/README.md": "---\nstarted: 2025-12-31\nsuperseded_by: x\n---\nx\n",
     "research/README.md": OLD_BLOCK,
 }
-BAD_MARKERS = {"research/README.md": "<!-- hub:index:end -->\n<!-- hub:index:start -->\n"}
+START, END = "<!-- hub:index:start -->", "<!-- hub:index:end -->"
+BAD_MARKERS = {
+    "bad-markers": f"{END}\n{START}\n",
+    "lone-start": f"# Notes\n\n{START}\nstale\n",
+    "lone-end": f"# Notes\n\nstale\n{END}\n",
+}
 
 
 def copy_tree(source: Path, target: Path) -> None:
@@ -99,7 +104,10 @@ def stores(tmp_path_factory) -> dict[str, Path]:
         "corpus-indexed": corpus_store(base / "corpus-indexed", reset=False),
         "corpus-reset": corpus_store(base / "corpus-reset", reset=True),
         "edges": edge_store(base / "edges"),
-        "bad-markers": edge_store(base / "bad-markers", BAD_MARKERS),
+        **{
+            name: edge_store(base / name, {"research/README.md": text})
+            for name, text in BAD_MARKERS.items()
+        },
     }
 
 
@@ -121,7 +129,7 @@ def run_binary(binary: Path, root: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("name", ["corpus-indexed", "corpus-reset", "edges", "bad-markers"])
+@pytest.mark.parametrize("name", ["corpus-indexed", "corpus-reset", "edges", *BAD_MARKERS])
 def test_native_index_writes_what_python_writes(name, stores, mem_binary, tmp_path, capsys):
     python_root, rust_root = tmp_path / "python", tmp_path / "rust"
     copy_tree(stores[name], python_root)
@@ -130,7 +138,7 @@ def test_native_index_writes_what_python_writes(name, stores, mem_binary, tmp_pa
     done = run_binary(mem_binary, rust_root)
     assert (done.returncode, done.stdout, done.stderr) == (code, out, err)
     assert snapshot(rust_root) == snapshot(python_root)
-    assert ("updated" in out) == (name not in {"corpus-indexed", "bad-markers"})
+    assert ("updated" in out) == (name not in {"corpus-indexed", *BAD_MARKERS})
     if code == 0:
         again = run_binary(mem_binary, rust_root)
         assert (again.returncode, again.stdout, again.stderr) == (0, "", "")

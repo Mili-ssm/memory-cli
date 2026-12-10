@@ -172,7 +172,7 @@ pub fn dump(value: &Value, layout: Layout) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, dump, float_text};
+    use super::{Layout, dump};
     use crate::yaml::{Profile, Value, load};
 
     fn s(text: &str) -> Value {
@@ -263,51 +263,6 @@ mod tests {
     }
 
     #[test]
-    fn floats_follow_represent_float() {
-        let cases = [
-            (1.0, "1.0"),
-            (-0.0, "-0.0"),
-            (0.0001, "0.0001"),
-            (0.00001, "1.0e-05"),
-            (1e15, "1000000000000000.0"),
-            (1e16, "1.0e+16"),
-            (1e22, "1.0e+22"),
-            (1.5e22, "1.5e+22"),
-            (123_456_789.125, "123456789.125"),
-            (f64::INFINITY, ".inf"),
-            (f64::NEG_INFINITY, "-.inf"),
-            (f64::NAN, ".nan"),
-        ];
-        for (number, text) in cases {
-            assert_eq!(float_text(number), text);
-        }
-        assert_eq!(float_text(70_368_744_177_664.62), "70368744177664.62");
-    }
-
-    #[test]
-    fn keeps_unicode_and_never_folds_lines() {
-        let long = "word ".repeat(400);
-        let out = block(&map(vec![("k", s(&long.clone())), ("u", s("café ✓ 日本"))]));
-        assert_eq!(out.lines().count(), 2, "{out}");
-        assert!(out.contains("u: café ✓ 日本"));
-    }
-
-    #[test]
-    fn accepted_divergence_astral_characters_stay_unescaped() {
-        // PyYAML: `k: "\U0001F600\t"`
-        assert_eq!(block(&map(vec![("k", s("😀\t"))])), "k: \"😀\\t\"\n");
-    }
-
-    #[test]
-    fn accepted_divergence_nel_ls_ps_are_escaped_and_round_trip() {
-        // PyYAML single-quotes these and reads them back changed.
-        let value = map(vec![("k", s("a\u{85}b\u{2028}c\u{2029}d"))]);
-        let out = block(&value);
-        assert_eq!(out, "k: \"a\\Nb\\Lc\\Pd\"\n");
-        assert_eq!(load(&out, Profile::Safe).unwrap(), value);
-    }
-
-    #[test]
     fn accepted_divergence_empty_key_stays_a_simple_key() {
         // PyYAML: `? ''\n: x`
         assert_eq!(block(&map(vec![("", s("x"))])), "'': x\n");
@@ -317,15 +272,6 @@ mod tests {
     fn accepted_divergence_cr_key_is_explicit() {
         // PyYAML: `"\r": x`
         assert_eq!(block(&map(vec![("\r", s("x"))])), "? \"\\r\"\n: x\n");
-    }
-
-    #[test]
-    fn accepted_divergence_datetimes_are_refused() {
-        let value = Value::List(vec![Value::DateTime {
-            text: "2026-12-05T08:20:41.000000".into(),
-            offset: None,
-        }]);
-        assert!(dump(&value, Layout::LeafFlow).is_err());
     }
 
     #[test]

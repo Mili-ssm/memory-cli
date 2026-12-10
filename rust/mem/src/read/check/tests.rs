@@ -1,13 +1,6 @@
-use super::{command, plan, run};
+use super::{command, plan};
 use crate::cli::argv;
 use mem_core::config::Env;
-
-#[test]
-fn only_check_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "check"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
-}
 
 #[test]
 fn check_takes_paths_and_no_option() {

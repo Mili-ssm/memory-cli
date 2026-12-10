@@ -135,8 +135,9 @@ pub fn review_lines(root: &Path, today: &str) -> Option<Vec<String>> {
             format!("{rel}:1: re-read: added {date}; vendor documentation changes (spec 5.3)")
         }))
         .collect();
-    let printable = lines
-        .iter()
-        .all(|line| line.chars().all(|c| files::surrogate_of(c).is_none()));
+    let printable = lines.iter().all(|line| {
+        line.chars()
+            .all(|c| crate::py::json::surrogate_of(c).is_none())
+    });
     printable.then_some(lines)
 }

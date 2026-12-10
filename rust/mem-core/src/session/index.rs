@@ -466,7 +466,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
     };
     if text
         .chars()
-        .any(|c| crate::files::surrogate_of(c).is_some())
+        .any(|c| crate::py::json::surrogate_of(c).is_some())
     {
         return Err(Unsupported::new("a name Python cannot print"));
     }

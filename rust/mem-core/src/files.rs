@@ -8,6 +8,7 @@
 //! and `code_points` gives the ordering Python sorts by.
 
 use crate::py::PyError;
+use crate::py::json::surrogate_of;
 use crate::py::repr::repr_str;
 use sha1::{Digest, Sha1};
 use std::ffi::OsStr;
@@ -241,21 +242,11 @@ pub fn is_named(name: &str, wanted: &str) -> bool {
     same_name(name, wanted)
 }
 
-const ESCAPE_BASE: u32 = 0x10_ff00;
-
-/// The lone surrogate U+DC80..=U+DCFF that Python holds where `c` is the stand-in of an invalid byte, else `None`.
-#[must_use]
-pub fn surrogate_of(c: char) -> Option<u32> {
-    let n = u32::from(c);
-    (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff)
-        .contains(&n)
-        .then(|| 0xdc00 + (n - ESCAPE_BASE))
-}
-
 #[cfg(unix)]
 /// The stand-in character of an invalid byte `byte` (0x80 to 0xFF).
 fn escaped(byte: u8) -> char {
-    char::from_u32(ESCAPE_BASE + u32::from(byte)).expect("a private-use code point")
+    char::from_u32(crate::py::json::ESCAPE_BASE + u32::from(byte))
+        .expect("a private-use code point")
 }
 
 /// A file name as Python's `str` reads it (`surrogateescape`), with the stand-ins described above.
@@ -264,22 +255,10 @@ pub fn name_text(name: &OsStr) -> Option<String> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let mut rest = name.as_bytes();
         let mut out = String::new();
-        while !rest.is_empty() {
-            match std::str::from_utf8(rest) {
-                Ok(valid) => {
-                    out.push_str(valid);
-                    break;
-                }
-                Err(error) => {
-                    let (valid, tail) = rest.split_at(error.valid_up_to());
-                    out.push_str(&String::from_utf8_lossy(valid));
-                    let bad = error.error_len().unwrap_or(tail.len());
-                    out.extend(tail[..bad].iter().map(|b| escaped(*b)));
-                    rest = &tail[bad..];
-                }
-            }
+        for chunk in name.as_bytes().utf8_chunks() {
+            out.push_str(chunk.valid());
+            out.extend(chunk.invalid().iter().map(|b| escaped(*b)));
         }
         Some(out)
     }
@@ -523,6 +502,9 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let name = name_text(OsStr::from_bytes(b"bad\xff\xe2\x82x.md")).expect("a name");
         assert_eq!(escape_json(&name), "bad\\udcff\\udce2\\udc82x.md");
+        // a sequence cut off at the end of the name: each of its bytes is escaped
+        let cut = name_text(OsStr::from_bytes(b"a\xe2\x82")).expect("a name");
+        assert_eq!(escape_json(&cut), "a\\udce2\\udc82");
         // U+DCFF sorts after every valid character below it, as in Python.
         assert!(code_points(&name).any(|n| n == 0xdcff));
         assert_eq!(name_text(OsStr::new("ünï.md")).as_deref(), Some("ünï.md"));

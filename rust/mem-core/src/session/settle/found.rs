@@ -1,8 +1,9 @@
 //! The look-alike pairs a settle run is asked to judge (`verdicts.pending`) and how `mem settle pending` prints them.
 
-use super::state::{sorted_unique, write_string};
+use super::state::sorted_unique;
 use crate::files::code_points;
 use crate::memories::{Memory, PairSearch, flagged_words, pairs_by, quarantined};
+use crate::py::json::{Mode, write_string};
 use crate::py::squash;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -150,7 +151,7 @@ pub(in crate::session::settle) fn json(found: &[Found]) -> String {
     }
     let string = |value: &str| {
         let mut out = String::new();
-        write_string(&mut out, value, false);
+        write_string(&mut out, value, Mode::Utf8);
         out
     };
     let items: Vec<String> = found

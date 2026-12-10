@@ -8,6 +8,7 @@
 use super::STATE_NAME;
 use crate::files::{code_points, is_link};
 use crate::memories::{Outcome, defer};
+use crate::py::json::{self as py_json, Mode};
 use crate::py::repr::repr_float;
 use crate::py::universal_newlines;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
@@ -107,7 +108,7 @@ impl Json {
                 let _ = write!(out, "{number}");
             }
             Json::Float(number) => out.push_str(&repr_float(*number)),
-            Json::Str(text) => write_string(out, text, true),
+            Json::Str(text) => py_json::write_string(out, text, Mode::AsciiSurrogateEscape),
             Json::List(items) => {
                 out.push('[');
                 for (at, item) in items.iter().enumerate() {
@@ -124,7 +125,7 @@ impl Json {
                     if at > 0 {
                         out.push_str(", ");
                     }
-                    write_string(out, key, true);
+                    py_json::write_string(out, key, Mode::AsciiSurrogateEscape);
                     out.push_str(": ");
                     item.write(out);
                 }
@@ -171,32 +172,6 @@ fn number_tokens(text: &str) -> HashSet<&str> {
         tokens.insert(&text[begin..]);
     }
     tokens
-}
-
-/// `json.dumps` of a string: `ensure_ascii=True` escapes every other character as UTF-16 units, `False` keeps
-/// those from U+0020 up and escapes the C0 controls only.
-pub(in crate::session::settle) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            c if !ensure_ascii && c >= ' ' => out.push(c),
-            _ => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-        }
-    }
-    out.push('"');
 }
 
 /// The settle state: the keys of its object in Python's order.
@@ -307,5 +282,17 @@ pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Ou
     match State::parse(&universal_newlines(&text)) {
         Ok(state) => Ok(Stored::Existing(state)),
         Err(Unreadable) => defer(NOT_READ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Json;
+
+    #[test]
+    fn the_stand_in_of_an_invalid_byte_is_one_lone_surrogate() {
+        let mut out = String::new();
+        Json::Obj(vec![("\u{10ffe9}".into(), Json::Str("\u{10ffe9}".into()))]).write(&mut out);
+        assert_eq!(out, r#"{"\udce9": "\udce9"}"#);
     }
 }

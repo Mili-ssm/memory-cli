@@ -1,14 +1,7 @@
-use super::{command, plan, run};
+use super::{command, plan};
 use crate::cli::Step;
 use crate::cli::argv;
 use mem_core::config::Env;
-
-#[test]
-fn only_find_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "find"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
-}
 
 #[test]
 fn the_options_parse_as_argparse_defines_them() {

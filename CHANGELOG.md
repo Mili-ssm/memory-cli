@@ -37,6 +37,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `MEM_TEST_NOW=<epoch seconds>` with `MEM_TEST_CLOCK=1` also sets the `t` of the curation log and usage log lines, in Python and in the binary; for tests only, nothing changes without both. The binary has the write core (record update, frontmatter join, curation log, write lock) behind hidden test entries; no command uses it yet.
 - `MEM_TODAY=YYYY-MM-DD` with `MEM_TEST_CLOCK=1` sets the day the engine reads as today; for tests only, nothing changes without both.
 
+### Fixed
+
+- Rust port: a file name or path that is not valid UTF-8 is now written to the curate state files, the settle state and the jobs state as one `\udcXX` escape, as Python writes it, instead of two surrogates that Python read back as a different text.
+
 ## [0.9.1] - 2026-12-05
 
 ### Security

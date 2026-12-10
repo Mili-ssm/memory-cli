@@ -30,6 +30,7 @@ mod emit;
 pub mod python;
 mod scalar;
 
+use crate::py::dates::epoch_day;
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
 use scalar::Kind;
 use std::collections::{HashMap, HashSet};
@@ -446,12 +447,7 @@ fn instant(text: &str, offset: i64) -> (i64, i64) {
             .expect("a canonical datetime text")
     };
     let (year, month, day) = (field(0, 4), field(5, 7), field(8, 10));
-    // Days from civil (Howard Hinnant's algorithm).
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let days = epoch_day(year, month, day).expect("a canonical datetime text");
     let seconds = field(11, 13) * 3600 + field(14, 16) * 60 + field(17, 19) - offset;
     let micros = seconds * 1_000_000 + field(20, 26);
     (

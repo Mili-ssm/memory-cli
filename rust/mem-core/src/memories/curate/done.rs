@@ -1,31 +1,13 @@
 //! The state files `mem curate --done` writes (`curated-items.json`, `curated.json`): `json.dumps(known, indent=2,
 //! sort_keys=True) + "\n"`, ASCII only.
 
+use crate::py::json::{Mode, write_string};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 /// `json.dumps` of a string with `ensure_ascii`: anything outside the printable ASCII is an escape.
 fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            _ => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-        }
-    }
-    out.push('"');
+    let mut out = String::new();
+    write_string(&mut out, text, Mode::AsciiSurrogateEscape);
     out
 }
 
@@ -75,6 +57,11 @@ mod tests {
             quote("a\"b\\c\n\t\u{7f}\u{e9}\u{1f600}"),
             "\"a\\\"b\\\\c\\n\\t\\u007f\\u00e9\\ud83d\\ude00\""
         );
+    }
+
+    #[test]
+    fn the_stand_in_of_an_invalid_byte_is_one_lone_surrogate() {
+        assert_eq!(quote("/a\u{10ffe9}"), "\"/a\\udce9\"");
     }
 
     #[test]

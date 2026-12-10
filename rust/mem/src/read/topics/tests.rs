@@ -1,15 +1,8 @@
-use super::{command, plan, render, run};
+use super::{command, plan, render};
 use crate::cli::Step;
 use crate::cli::argv;
 use mem_core::config::Env;
 use mem_core::notes::TopicRow;
-
-#[test]
-fn only_topics_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "topics"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
-}
 
 #[test]
 fn topics_takes_one_optional_id_and_no_option() {

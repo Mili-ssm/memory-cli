@@ -178,7 +178,7 @@ pub(crate) fn argv(items: &[&str]) -> Vec<OsString> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bare, argv, bare, defers_for_sandbox, plain_words};
+    use super::{Bare, argv, bare, defers_for_sandbox, plain_words, split_args};
     use mem_core::config::Env;
 
     #[test]
@@ -189,6 +189,32 @@ mod tests {
         for words in [vec!["--he"], vec!["x"], vec!["--"], vec!["-h", "-h"]] {
             assert_eq!(bare(&words), None, "{words:?}");
         }
+    }
+
+    #[test]
+    fn a_command_is_taken_only_after_no_root_or_an_exact_one() {
+        type Split<'a> = Option<(Option<&'a str>, &'a [&'a str])>;
+        let cases: [(&[&str], Split); 11] = [
+            (&["cmd", "a"], Some((None, &["a"]))),
+            (&["cmd"], Some((None, &[]))),
+            (&["--root", "/s", "cmd", "a"], Some((Some("/s"), &["a"]))),
+            (&["--root=/s", "cmd", "a"], Some((Some("/s"), &["a"]))),
+            (&["other", "a"], None),
+            (&["--ro", "/s", "cmd"], None),
+            (&["--root", "-x", "cmd", "a"], None),
+            (&["--root", "/s"], None),
+            (&["--root=/s"], None),
+            (&["-h"], None),
+            (&[], None),
+        ];
+        for (words, expected) in cases {
+            let args = argv(words);
+            let got = split_args(&args, &["cmd", "alias"])
+                .map(|(root, rest)| (root, rest.iter().map(|w| w.to_str().unwrap()).collect()));
+            let expected = expected.map(|(root, rest)| (root, rest.to_vec()));
+            assert_eq!(got, expected, "{words:?}");
+        }
+        assert!(split_args(&argv(&["alias"]), &["cmd", "alias"]).is_some());
     }
 
     #[test]

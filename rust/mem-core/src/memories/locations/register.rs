@@ -16,7 +16,7 @@ use crate::memories::Unsupported;
 use crate::py::json;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -84,26 +84,6 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Ordered<V> {
     }
 }
 
-fn text(out: &mut String, value: &str) {
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"` for a registry of scalar-valued entries.
 fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
     if registry.is_empty() {
@@ -112,14 +92,14 @@ fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
     let mut out = String::from("{\n");
     for (at, (name, entry)) in registry.iter().enumerate() {
         out.push_str("  ");
-        text(&mut out, name);
+        json::write_string(&mut out, name, json::Mode::Utf8);
         out.push_str(": {\n");
         for (inner, (key, value)) in entry.iter().enumerate() {
             out.push_str("    ");
-            text(&mut out, key);
+            json::write_string(&mut out, key, json::Mode::Utf8);
             out.push_str(": ");
             match value {
-                Scalar::Text(v) => text(&mut out, v),
+                Scalar::Text(v) => json::write_string(&mut out, v, json::Mode::Utf8),
                 Scalar::Null => out.push_str("null"),
                 Scalar::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
                 Scalar::Int(v) => out.push_str(v),

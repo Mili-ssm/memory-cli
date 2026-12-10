@@ -2,7 +2,7 @@
 //! keys (a rewritten status file keeps every key where it was), `json.dumps` separators with ASCII escapes, and
 //! floats as `repr` prints them. `serde_json::Value` sorts its keys, so it cannot carry a file back to disk.
 
-use mem_core::py::json::{self as py_json, OnlyPython};
+use mem_core::py::json::{self as py_json, Mode, OnlyPython};
 use mem_core::py::repr_float;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt::{self, Write as _};
@@ -50,7 +50,7 @@ impl Json {
     #[must_use]
     pub(crate) fn dumps(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out, true, None, 0);
+        self.write(&mut out, Mode::AsciiSurrogateEscape, None, 0);
         out
     }
 
@@ -58,11 +58,11 @@ impl Json {
     #[must_use]
     pub(crate) fn dumps_indented(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out, false, Some(1), 0);
+        self.write(&mut out, Mode::Utf8, Some(1), 0);
         out
     }
 
-    fn write(&self, out: &mut String, ascii: bool, indent: Option<usize>, depth: usize) {
+    fn write(&self, out: &mut String, mode: Mode, indent: Option<usize>, depth: usize) {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
@@ -75,13 +75,13 @@ impl Json {
                 out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
             }
             Json::Float(f) => out.push_str(&repr_float(*f)),
-            Json::Str(text) => write_string(out, text, ascii),
+            Json::Str(text) => py_json::write_string(out, text, mode),
             Json::List(items) => write_items(
                 out,
                 items.iter().map(|v| (None, v)),
                 '[',
                 ']',
-                ascii,
+                mode,
                 indent,
                 depth,
             ),
@@ -90,7 +90,7 @@ impl Json {
                 pairs.iter().map(|(k, v)| (Some(k.as_str()), v)),
                 '{',
                 '}',
-                ascii,
+                mode,
                 indent,
                 depth,
             ),
@@ -104,7 +104,7 @@ fn write_items<'a>(
     items: impl ExactSizeIterator<Item = (Option<&'a str>, &'a Json)>,
     open: char,
     close: char,
-    ascii: bool,
+    mode: Mode,
     indent: Option<usize>,
     depth: usize,
 ) {
@@ -120,44 +120,16 @@ fn write_items<'a>(
             None => {}
         }
         if let Some(key) = key {
-            write_string(out, key, ascii);
+            py_json::write_string(out, key, mode);
             out.push_str(": ");
         }
-        value.write(out, ascii, indent, depth + 1);
+        value.write(out, mode, indent, depth + 1);
     }
     if let (Some(width), false) = (indent, empty) {
         out.push('\n');
         out.push_str(&" ".repeat(width * depth));
     }
     out.push(close);
-}
-
-/// `json.encoder`'s string: `\n`-style escapes and `\u00XX` for control characters; with `ascii`, everything
-/// above `~` as `\uXXXX` (a surrogate pair past the BMP).
-fn write_string(out: &mut String, text: &str, ascii: bool) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c if ascii && (c as u32) > 0x7e => {
-                let mut units = [0_u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }
 
 impl<'de> Deserialize<'de> for Json {
@@ -259,6 +231,12 @@ mod tests {
             value.dumps(),
             r#"{"t": "\u00e9\ud83d\ude00\"\n\u0001", "f": 1.5e-05, "g": 0.0, "n": [null, true, -2], "e": []}"#
         );
+    }
+
+    #[test]
+    fn the_stand_in_of_an_invalid_byte_is_one_lone_surrogate() {
+        let value = Json::Obj(vec![("\u{10ffe9}".into(), Json::Str("\u{10ffe9}".into()))]);
+        assert_eq!(value.dumps(), r#"{"\udce9": "\udce9"}"#);
     }
 
     #[test]

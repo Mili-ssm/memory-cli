@@ -1,4 +1,4 @@
-use super::{Options, Where, command, plan, run};
+use super::{Options, Where, command, plan};
 use crate::cli::Step;
 use crate::cli::argv;
 use mem_core::config::Env;
@@ -8,13 +8,6 @@ fn options(words: &[&str]) -> Option<Options> {
         .try_get_matches_from(std::iter::once("mem search").chain(words.iter().copied()))
         .expect("parses");
     Options::from_matches(&matches)
-}
-
-#[test]
-fn only_search_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "search", "x"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
 }
 
 #[test]

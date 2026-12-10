@@ -1,14 +1,7 @@
-use super::{command, plan, run};
+use super::{command, plan};
 use crate::cli::Step;
 use crate::cli::argv;
 use mem_core::config::Env;
-
-#[test]
-fn only_index_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "index"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
-}
 
 #[test]
 fn index_takes_no_arguments() {
