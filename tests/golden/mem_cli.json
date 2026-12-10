@@ -92,7 +92,7 @@
  "help compact-log": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem compact-log [-h] [--hook]\n\noptions:\n  -h, --help  show this help message and exit\n  --hook      read the hook's JSON from standard input\n"
+  "stdout": "check the handoff block of a compaction summary and log counts\n\nUsage: mem compact-log [OPTIONS]\n\nOptions:\n      --hook  read the hook's JSON from standard input\n  -h, --help  Print help\n"
  },
  "help confirm": {
   "code": 0,
