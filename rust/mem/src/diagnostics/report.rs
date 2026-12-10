@@ -116,10 +116,11 @@ fn parse(words: &[&str]) -> Option<Asked> {
 
 /// What `mem diagnostics WORDS...` asks, `None` when Python must answer it.
 fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if WINDOWS || cli::defers_for_sandbox_clock_or_refused_protocol(env) {
+    if cli::defers_for_sandbox_clock_or_refused_protocol(env) {
         return None;
     }
-    parse(&cli::plain_words(rest)?)
+    // help is the native text everywhere; only the report itself defers on Windows
+    parse(&cli::plain_words(rest)?).filter(|asked| *asked == Asked::Help || !WINDOWS)
 }
 
 /// `args.host or MEM_HOST or ("codex" if CODEX_THREAD_ID else "unknown")`, anything but the two hosts being unknown.
