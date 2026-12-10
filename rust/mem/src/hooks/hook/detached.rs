@@ -84,6 +84,13 @@ fn spawn(
         .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // the rest of `resources.child_env` (Windows only): UTF-8 mode unless set, and `harden_env`
+    if cfg!(windows) {
+        if env.get_exact("PYTHONUTF8").is_none() {
+            command.env("PYTHONUTF8", "1");
+        }
+        command.env(mem_core::platform::executables::NO_CWD_EXE, "1");
+    }
     spawn_detached(&mut command).map(drop)
 }
 

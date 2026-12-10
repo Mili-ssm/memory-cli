@@ -41,7 +41,20 @@ fn venv_python(launcher: &Path) -> Option<PathBuf> {
     let scripts = launcher.parent()?;
     let named = scripts.file_name()?.eq_ignore_ascii_case("Scripts");
     let python = scripts.join("python.exe");
-    (named && scripts.parent()?.join("pyvenv.cfg").is_file() && python.is_file()).then_some(python)
+    let config = std::fs::read_to_string(scripts.parent()?.join("pyvenv.cfg")).ok()?;
+    (named && isolated(&config) && python.is_file()).then_some(python)
+}
+
+/// Whether a `pyvenv.cfg` keeps the base installation's `site-packages` out of `sys.path`: with
+/// `include-system-site-packages = true` Python also runs the base's `.pth` files, which this module does not read.
+fn isolated(config: &str) -> bool {
+    !config.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim()
+                .eq_ignore_ascii_case("include-system-site-packages")
+                && value.trim().eq_ignore_ascii_case("true")
+        })
+    })
 }
 
 /// `path` without the `\\?\` prefix Windows' `canonicalize` adds: Python gets and joins plain paths (`/` after a
@@ -196,6 +209,15 @@ pub fn install(env: &Env) -> Option<Install> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_venv_that_sees_the_base_site_packages_is_not_isolated() {
+        assert!(super::isolated(
+            "home = C:\\Python312\ninclude-system-site-packages = false\n"
+        ));
+        assert!(!super::isolated("include-system-site-packages = true\n"));
+        assert!(!super::isolated("Include-System-Site-Packages=TRUE"));
+    }
+
     #[cfg(unix)]
     use super::shebang;
     use super::{package_parent, venv_python, venv_site};
