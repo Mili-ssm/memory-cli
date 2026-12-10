@@ -103,8 +103,15 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["new"])?;
     let words = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return None;
+    let url = words
+        .fields
+        .iter()
+        .find(|(name, _)| *name == "url")
+        .map_or("", |(_, value)| value);
+    let body = words.body_file.unwrap_or("");
+    let given: [(&str, &str); 2] = [("url", url), ("body_file", body)];
+    if let Err(done) = cli::sandbox_gate(&env, "new", &given) {
+        return done;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let today = config::today(&env);

@@ -61,6 +61,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["triage"])?;
     let words = parse(rest)?;
     let env = Env::from_process();
+    // sandbox narrows the read scope (G2b)
     if cli::defers_for_sandbox(&env) {
         return None;
     }

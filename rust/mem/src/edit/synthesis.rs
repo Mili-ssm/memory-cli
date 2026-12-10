@@ -145,8 +145,17 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["synthesis"])?;
     let call = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return None;
+    let files: Vec<(&str, &str)> = match &call {
+        Call::New(words) => words
+            .summary_file
+            .map(|file| ("summary_file", file))
+            .into_iter()
+            .collect(),
+        Call::Part(words) => vec![("body_file", words.body_file)],
+        Call::Attach(..) => Vec::new(),
+    };
+    if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
+        return done;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let today = config::today(&env);

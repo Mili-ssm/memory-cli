@@ -21,7 +21,7 @@ fn command() -> Command {
 
 /// The day `mem review WORDS...` reads as today; `None` when Python must answer the call first.
 fn plan(rest: &[OsString], env: &Env) -> Option<String> {
-    if cli::defers_for_sandbox(env) || !cli::environment_is_text() {
+    if !cli::environment_is_text() {
         return None;
     }
     match cli::parse(command(), &cli::plain_words(rest)?) {

@@ -35,7 +35,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let drop = parse(options).ok()?;
     let env = Env::from_process();
     if cli::defers_for_sandbox(&env) {
-        return None;
+        return cli::projects_refusal(&env);
     }
     let cwd = std::env::current_dir().ok();
     let outcome = unlink_project(&ProjectUnlinkRequest {

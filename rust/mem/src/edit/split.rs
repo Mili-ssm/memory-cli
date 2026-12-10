@@ -69,9 +69,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     let call = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !files::is_dir(&root) {
         return None;

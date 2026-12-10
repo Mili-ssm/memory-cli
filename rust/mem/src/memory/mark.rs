@@ -69,6 +69,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
     let words = parse(rest, command != "restore")?;
     let env = Env::from_process();
+    // sandbox narrows the read scope (G2b)
     if cli::defers_for_sandbox(&env) {
         return None;
     }

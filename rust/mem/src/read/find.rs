@@ -46,10 +46,7 @@ struct Request {
 }
 
 /// What `mem find WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Step<Request>> {
     let matches = match cli::parse(command(), &cli::plain_words(rest)?) {
         Parsed::Help(error) => return Some(Step::Help(error)),
         Parsed::Matches(matches) => matches,
@@ -72,7 +69,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         matches,
         limit,
         offset,
-    } = match plan(rest, &env)? {
+    } = match plan(rest)? {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(request) => request,
     };

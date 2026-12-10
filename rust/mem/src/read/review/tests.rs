@@ -32,5 +32,4 @@ fn what_python_words_is_left_to_it() {
     ] {
         assert!(plan(&argv(rest), &env).is_none(), "{rest:?}");
     }
-    assert!(plan(&argv(&[]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }

@@ -21,10 +21,7 @@ fn command() -> Command {
 }
 
 /// What `mem index WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Step<()>> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Step<()>> {
     match cli::parse(command(), &cli::plain_words(rest)?) {
         Parsed::Help(error) => Some(Step::Help(error)),
         Parsed::Matches(_) => Some(Step::Run(())),
@@ -36,7 +33,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Step<()>> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["index"])?;
     let env = Env::from_process();
-    if let Step::Help(error) = plan(rest, &env)? {
+    if let Step::Help(error) = plan(rest)? {
         return Some(cli::print_help(&error));
     }
     let root = config::resolve_store(root_arg, &env).ok()??;

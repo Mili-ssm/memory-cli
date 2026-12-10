@@ -25,8 +25,8 @@ fn command() -> Command {
 }
 
 /// What `mem topics [ID]` asks: the subtree to print (`None`: all), `None` when Python must answer it first.
-fn plan(rest: &[OsString], env: &Env) -> Option<Step<Option<String>>> {
-    if cli::defers_for_sandbox(env) || !cli::environment_is_text() {
+fn plan(rest: &[OsString]) -> Option<Step<Option<String>>> {
+    if !cli::environment_is_text() {
         return None;
     }
     match cli::parse(command(), &cli::plain_words(rest)?) {
@@ -52,7 +52,7 @@ fn render(rows: &[TopicRow]) -> String {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["topics"])?;
     let env = Env::from_process();
-    let topic = match plan(rest, &env)? {
+    let topic = match plan(rest)? {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(topic) => topic,
     };

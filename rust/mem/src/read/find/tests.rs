@@ -1,7 +1,6 @@
 use super::{command, plan};
 use crate::cli::Step;
 use crate::cli::argv;
-use mem_core::config::Env;
 
 #[test]
 fn the_options_parse_as_argparse_defines_them() {
@@ -25,8 +24,7 @@ fn the_options_parse_as_argparse_defines_them() {
 
 #[test]
 fn the_page_and_the_words_decide_before_any_store_is_read() {
-    let env = Env::default();
-    let planned = |rest: &[&str]| plan(&argv(rest), &env);
+    let planned = |rest: &[&str]| plan(&argv(rest));
     match planned(&["--limit", "3", "--offset=2"]) {
         Some(Step::Run(request)) => assert_eq!((request.limit, request.offset), (3, 2)),
         _ => panic!("a page is native"),

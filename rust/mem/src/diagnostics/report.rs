@@ -115,10 +115,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 }
 
 /// What `mem diagnostics WORDS...` asks, `None` when Python must answer it.
-fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Asked> {
     // help is the native text everywhere; only the report itself defers on Windows
     parse(&cli::plain_words(rest)?).filter(|asked| *asked == Asked::Help || !WINDOWS)
 }
@@ -520,7 +517,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None;
     }
     let env = Env::from_process();
-    let host = match plan(rest, &env)? {
+    let host = match plan(rest)? {
         Asked::Help => return Some(cli::help(command())),
         Asked::Report { host } => host,
     };

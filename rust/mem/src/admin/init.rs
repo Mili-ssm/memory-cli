@@ -92,7 +92,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["init"])?;
     let target = parse(rest).filter(|_| root_arg.is_none())?;
     let env = Env::from_process();
-    if cfg!(windows) || cli::defers_for_sandbox(&env) {
+    if cfg!(windows) {
         return None;
     }
     let text = folder_text(target, &env)?;

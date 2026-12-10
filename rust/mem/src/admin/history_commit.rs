@@ -226,9 +226,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["history"])?;
     let asked = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root: PathBuf = config::resolve_store(root_arg, &env).ok()??;
     let runner = decide(&root, &env)?;
     if let Some(hook) = asked.hook {

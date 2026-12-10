@@ -10,7 +10,6 @@
 use crate::cli;
 use clap::Command;
 use mem::protocol::{HOOK_EVENTS, SERVED};
-use mem_core::config::Env;
 use mem_core::usage::{Json, dumps};
 use std::ffi::OsString;
 
@@ -36,17 +35,14 @@ fn output() -> String {
 }
 
 /// What `mem protocol WORDS...` asks, `None` when Python must answer it.
-fn plan(rest: &[OsString], env: &Env) -> Option<cli::Bare> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<cli::Bare> {
     cli::bare(&cli::plain_words(rest)?)
 }
 
 /// Runs `mem protocol` and returns its exit code; `None` when Python must answer.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (_root, rest) = cli::split_args(args, &["protocol"])?;
-    match plan(rest, &Env::from_process())? {
+    match plan(rest)? {
         cli::Bare::Help => Some(cli::help(command())),
         cli::Bare::Print => Some(cli::finish(output().as_bytes(), b"", 0)),
     }
@@ -56,7 +52,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 mod tests {
     use super::{output, plan};
     use crate::cli;
-    use mem_core::config::Env;
     use std::ffi::OsString;
 
     #[test]
@@ -73,13 +68,8 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_decides_before_anything_is_printed() {
+    fn a_bare_call_prints() {
         let none: [OsString; 0] = [];
-        assert_eq!(plan(&none, &Env::default()), Some(cli::Bare::Print));
-        assert_eq!(plan(&none, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
-        assert_eq!(
-            plan(&none, &Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")])),
-            Some(cli::Bare::Print)
-        );
+        assert_eq!(plan(&none), Some(cli::Bare::Print));
     }
 }
