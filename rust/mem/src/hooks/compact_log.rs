@@ -88,7 +88,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return Some(0); // `json.load` refuses the BOM that `mem hook` drops: no input, nothing printed or logged
     }
     let output = post_compact::output_for_text(&env, &text).ok()?;
-    Some(cli::emit(&output, b"").err().unwrap_or(0))
+    Some(cli::finish(&output, b"", 0))
 }
 
 #[cfg(test)]

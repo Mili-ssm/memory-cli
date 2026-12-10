@@ -162,7 +162,7 @@ fn orphans(root: &Path, paths: &[String]) -> Option<i32> {
                 out.push('\n');
                 out
             });
-            Some(cli::emit(out.as_bytes(), b"").err().unwrap_or(0))
+            Some(cli::finish(out.as_bytes(), b"", 0))
         }
         Err(Stop::Message(message)) => {
             eprintln!("mem: {message}");
@@ -191,11 +191,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
         script_lines: script_lines(env)?,
         usage_entries: usage_entries(env),
     };
-    Some(
-        cli::emit(render(&report).as_bytes(), b"")
-            .err()
-            .unwrap_or(0),
-    )
+    Some(cli::finish(render(&report).as_bytes(), b"", 0))
 }
 
 /// Runs `mem stats` and returns its exit code; `None` when the call is not one this binary handles by itself.

@@ -10,7 +10,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{Call, ConfirmOptions, Outcome, confirm};
+use mem_core::memories::{Call, ConfirmOptions, confirm};
 use std::ffi::OsString;
 
 const COMMANDS: [&str; 2] = ["confirm", "observe"];
@@ -77,18 +77,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         options,
         today: &today,
     };
-    match confirm(&call) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(confirm(&call))
 }
 
 #[cfg(test)]

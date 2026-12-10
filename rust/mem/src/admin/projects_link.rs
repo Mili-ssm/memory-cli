@@ -7,7 +7,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{Outcome, ProjectLinkRequest, link_project};
+use mem_core::memories::{ProjectLinkRequest, link_project};
 use std::ffi::OsString;
 
 /// The options of the call: `--name` once, `--alias` and `--add-remote` any number of times.
@@ -57,18 +57,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         add_remotes: &words.add_remotes,
         today: &config::today(&env),
     });
-    match outcome {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(outcome)
 }
 
 #[cfg(test)]

@@ -9,7 +9,6 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::Outcome;
 use mem_core::notes::{
     SplitApplyRequest, split_apply, split_candidate, split_preview, split_status,
 };
@@ -90,18 +89,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             new_group: &cli::new_group,
         }),
     };
-    match outcome {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(outcome)
 }
 
 #[cfg(test)]

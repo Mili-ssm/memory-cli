@@ -11,7 +11,6 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::Outcome;
 use mem_core::notes::{IntegrateRowsRequest, integrate_candidates, integrate_rows};
 use std::ffi::OsString;
 
@@ -86,18 +85,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         }),
         None => integrate_candidates(&root),
     };
-    match outcome {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(outcome)
 }
 
 #[cfg(test)]

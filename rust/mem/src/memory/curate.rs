@@ -8,7 +8,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::{CurateCall, CurateOnly, Outcome, curate, curate_done};
+use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done};
 use mem_core::notes::curate_notes;
 use std::ffi::OsString;
 
@@ -57,7 +57,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Form::Done(only) => (only, true),
         Form::Notes => {
             let root = root.filter(|folder| files::is_dir(folder))?;
-            return answer(curate_notes(&root));
+            return cli::answer(curate_notes(&root));
         }
     };
     let store = root.as_deref().filter(|folder| folder.is_dir());
@@ -70,27 +70,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         only,
         today: &today,
     };
-    answer(if writes {
+    cli::answer(if writes {
         curate_done(&call)
     } else {
         curate(&call)
     })
-}
-
-/// Prints what the engine answered; `None` for a deferral.
-fn answer(outcome: Outcome) -> Option<i32> {
-    match outcome {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
 }
 
 #[cfg(test)]

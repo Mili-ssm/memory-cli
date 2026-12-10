@@ -7,7 +7,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{HandleCall, Outcome, supersede};
+use mem_core::memories::{HandleCall, supersede};
 use std::ffi::OsString;
 
 /// The two handles and the flags of a call; `None` for any other shape.
@@ -59,18 +59,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         approved: false,
         today: &today,
     };
-    match supersede(&call, words.new) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(supersede(&call, words.new))
 }
 
 #[cfg(test)]

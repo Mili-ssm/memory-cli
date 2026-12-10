@@ -67,7 +67,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             let help = command().try_get_matches_from(["mem protocol", "--help"]);
             Some(help.err().map_or(0, |error| cli::print_help(&error)))
         }
-        Asked::Print => Some(cli::emit(output().as_bytes(), b"").err().unwrap_or(0)),
+        Asked::Print => Some(cli::finish(output().as_bytes(), b"", 0)),
     }
 }
 

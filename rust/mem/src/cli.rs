@@ -19,6 +19,7 @@
 
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::Env;
+use mem_core::memories::Outcome;
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::io::Write;
@@ -131,6 +132,23 @@ pub(crate) fn emit(stdout: &[u8], stderr: &[u8]) -> Result<(), i32> {
         .lock()
         .write_all(&text_mode::native(stderr));
     Ok(())
+}
+
+/// Prints `stdout` then `stderr` through `emit` and returns `code`, or the broken-pipe status when `emit` failed.
+pub(crate) fn finish(stdout: &[u8], stderr: &[u8], code: i32) -> i32 {
+    emit(stdout, stderr).err().unwrap_or(code)
+}
+
+/// Prints what the engine answered and returns its exit code; `None` for a deferral.
+pub(crate) fn answer(outcome: Outcome) -> Option<i32> {
+    match outcome {
+        Outcome::Defer(_) => None,
+        Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } => Some(finish(stdout.as_bytes(), stderr.as_bytes(), code)),
+    }
 }
 
 #[cfg(test)]

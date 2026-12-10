@@ -117,8 +117,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             out.push('\n');
         }
     }
-    let status = cli::emit(out.as_bytes(), footer(offset, page.len(), total).as_bytes());
-    Some(status.err().unwrap_or(0))
+    Some(cli::finish(
+        out.as_bytes(),
+        footer(offset, page.len(), total).as_bytes(),
+        0,
+    ))
 }
 
 /// `_page_footer`: where the page ends and how to go on, for stderr.

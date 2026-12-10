@@ -7,7 +7,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Outcome, Shape, Which, memories};
+use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Shape, Which, memories};
 use std::ffi::OsString;
 
 /// A count as argparse reads it for `--limit` and `--offset`: plain ASCII digits, small enough not to overflow.
@@ -87,18 +87,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         today: &today,
         options: &options,
     };
-    match memories(&call) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(memories(&call))
 }
 
 #[cfg(test)]

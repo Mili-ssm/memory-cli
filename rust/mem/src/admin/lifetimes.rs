@@ -10,7 +10,7 @@
 use crate::cli;
 use clap::Command;
 use mem_core::config::{self, Env};
-use mem_core::memories::{LifetimesCall, Outcome, lifetimes_report};
+use mem_core::memories::{LifetimesCall, lifetimes_report};
 use std::ffi::OsString;
 
 fn command() -> Command {
@@ -67,18 +67,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
                 cwd: &cwd,
                 store: store.as_deref().filter(|folder| folder.is_dir()),
             };
-            match lifetimes_report(&call) {
-                Outcome::Defer(_) => None,
-                Outcome::Done {
-                    stdout,
-                    stderr,
-                    code,
-                } => Some(
-                    cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                        .err()
-                        .unwrap_or(code),
-                ),
-            }
+            cli::answer(lifetimes_report(&call))
         }
     }
 }
