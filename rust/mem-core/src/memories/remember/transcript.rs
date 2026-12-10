@@ -5,15 +5,13 @@
 
 use super::{Call, End, refused};
 use crate::config::Env;
-use crate::files::resolve;
+use crate::files::{resolve, store_hash};
 use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, defer};
 use crate::memories::search::Folders;
 use crate::memories::sightings::{session_like, sighting, standing_changes};
 use crate::memories::{Memory, Scope, WEIGHTS};
 use crate::yaml::Value;
-use sha1::{Digest as _, Sha1};
-use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -79,13 +77,7 @@ fn project_key(path: &Path) -> Result<String, Outcome> {
     let Some(text) = resolved.to_str() else {
         return defer("a project path that is not UTF-8");
     };
-    Ok(Sha1::digest(text.as_bytes())
-        .iter()
-        .take(6)
-        .fold(String::new(), |mut out, byte| {
-            let _ = write!(out, "{byte:02x}");
-            out
-        }))
+    Ok(store_hash(text))
 }
 
 /// `parents.edge_entries`: for each project key the sightings name, the parents of its folder (found through the

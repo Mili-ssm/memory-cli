@@ -13,11 +13,10 @@ use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, defer, done, group_line};
 use crate::notes::synthesis::short_digest;
-use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION};
+use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use crate::py;
 use crate::usage::{self, Json};
-use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -159,14 +158,6 @@ fn unwritable(root: &Path, changes: &[FileChange]) -> Result<Option<String>, Unj
         }
     }
     Ok(None)
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    let mut hex = String::new();
-    for byte in Sha256::digest(data) {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
 }
 
 /// The journal's `publish` list: the files, then the log with the group's entries added.

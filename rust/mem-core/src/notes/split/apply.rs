@@ -15,10 +15,9 @@ use super::{no_links, reply};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, defer, done};
-use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION};
+use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use base64::Engine;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const STORE_MARKER: &str = "mem-store.yaml";
@@ -49,10 +48,6 @@ enum Step {
 
 fn stop(message: &str) -> Step {
     Step::Stop(format!("mem: {message}\n"))
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
 }
 
 /// `_member` for a path of the plan: `syntheses/NAME.md` or `knowledge/TOPIC/NAME.md` (not a README), with no hidden

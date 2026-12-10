@@ -52,13 +52,9 @@ pub(crate) fn split_args<'a>(
 
 /// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
 pub(crate) fn new_group() -> Option<String> {
-    use std::fmt::Write as _;
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).ok()?;
-    Some(bytes.iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    }))
+    Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
 /// Whether a sandboxed session makes Python answer first: its refusals and narrowed read scope are not ported.
