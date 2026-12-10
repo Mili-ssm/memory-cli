@@ -21,12 +21,11 @@ from parity.write_cli_world import LAUNCHER
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        os.name == "nt", reason="the binary hands every Windows hook call to Python"
-    ),
-]
+pytestmark = pytest.mark.slow
+POSIX = pytest.mark.skipif(
+    os.name == "nt", reason="the binary hands every Windows hook call to Python"
+)
+WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of every call is Windows-only")
 Result = hooks.Result
 COMMAND = ("compact-log", "--hook")
 
@@ -109,6 +108,7 @@ def native(commands, tmp_path: Path, data: object = None, **kw) -> Result:
     return expected
 
 
+@POSIX
 @pytest.mark.parametrize("case", hooks.NATIVE, ids=list(hooks.NATIVE))
 def test_compact_log_hook_is_native_and_byte_equal(case, commands, tmp_path):
     data = hooks.NATIVE[case]
@@ -122,6 +122,7 @@ def test_compact_log_hook_is_native_and_byte_equal(case, commands, tmp_path):
         assert out == b"" and b'"hook": "post-compact"' in files["data/hooks/log.jsonl"]
 
 
+@POSIX
 def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
     data = hooks.summary(hooks.block("gone.md"), trigger="manual", session_id="s-9")
     _, out, _, files = native(commands, tmp_path, data)
@@ -137,7 +138,11 @@ def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
 @pytest.mark.parametrize(
     "data", [hooks.summary(hooks.block("gone.md")), None], ids=["summary", "none"]
 )
-@pytest.mark.parametrize("gone", [False, True], ids=["here", "gone-cwd"])
+@pytest.mark.parametrize(
+    "gone",
+    [False, pytest.param(True, marks=POSIX)],  # the gone folder is made with `/bin/sh`
+    ids=["here", "gone-cwd"],
+)
 def test_without_hook_it_reads_nothing_prints_nothing_and_logs_nothing(
     data, gone, commands, tmp_path
 ):
@@ -149,6 +154,8 @@ def test_without_hook_it_reads_nothing_prints_nothing_and_logs_nothing(
     assert code == 0
 
 
+@POSIX
+@POSIX
 @pytest.mark.parametrize(
     "raw",
     [
@@ -167,35 +174,41 @@ def test_input_that_is_no_object_is_silent(raw, commands, tmp_path):
     assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
+@POSIX
 def test_a_bom_is_not_dropped_as_the_hook_drops_it(commands, tmp_path):
     raw = b"\xef\xbb\xbf" + json.dumps(hooks.summary("no block")).encode()
     _, out, _, files = native(commands, tmp_path, raw=raw)  # Python's json refuses the BOM: silent
     assert out == b"" and "data/hooks/log.jsonl" not in files
 
 
+@POSIX
 def test_crlf_between_the_tokens_is_read_as_python_reads_it(commands, tmp_path):
     raw = b'{\r\n"compact_summary": "no block"\r\n}'
     _, out, _, files = native(commands, tmp_path, raw=raw)
     assert out.startswith(b"The summary has no handoff block") and "data/hooks/log.jsonl" in files
 
 
+@POSIX
 def test_the_root_option_before_the_command_is_native(commands, tmp_path):
     args = ("--root", "somewhere", *COMMAND)
     _, out, _, _ = native(commands, tmp_path, hooks.summary("x"), args=args)
     assert out.startswith(b"The summary has no handoff block")
 
 
+@POSIX
 @pytest.mark.parametrize("value", ["", "1", "2"])
 def test_a_protocol_python_serves_runs_native(value, commands, tmp_path):
     native(commands, tmp_path, hooks.summary("x"), env={"MEM_REQUIRE_PROTOCOL": value})
 
 
+@POSIX
 def test_the_hook_log_falls_back_to_the_home_state_folder(commands, tmp_path):
     env: dict[str, str | None] = {"MEM_DATA": None}
     files = native(commands, tmp_path, hooks.summary("x"), env=env)[3]
     assert any(name.endswith("agent-memory/hooks/log.jsonl") for name in files)
 
 
+@POSIX
 def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path):
     def blocked(root: Path, command: list[str]) -> Result:
         hooks.project(root)
@@ -248,6 +261,7 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
 }
 
 
+@POSIX
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
     data, kw, _ = DEFERRED[case]
@@ -260,6 +274,7 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     assert files == hooks.untouched(tmp_path / "fresh")
 
 
+@POSIX
 @pytest.mark.parametrize("case", [c for c, v in DEFERRED.items() if v[2]])
 def test_a_call_decided_before_stdin_is_read_does_not_read_it(case, commands, tmp_path):
     data, kw, _ = DEFERRED[case]
@@ -279,8 +294,19 @@ def test_help_is_answered_by_the_binary(flag, commands, tmp_path):
     assert out.returncode == 0 and b"--hook" in out.stdout and out.stderr == b""
 
 
+@POSIX
 def test_a_root_whose_home_cannot_be_expanded_is_python_s(commands, tmp_path):
     kw = {"args": ("--root", "~nosuchuser/x", *COMMAND), "env": {"HOME": None}}
     code, out, err, files = side(commands["lone"], tmp_path / "lone", hooks.summary("x"), **kw)
+    assert code != 0 and out == b"" and "mem-py" in err
+    assert files == hooks.untouched(tmp_path / "fresh")
+
+
+@WINDOWS
+def test_the_hook_check_goes_to_python_before_stdin_is_read_and_writes_nothing(commands, tmp_path):
+    data = hooks.summary(hooks.block("exists.md"))
+    expected = side(commands["python"], tmp_path / "python", data)
+    assert side(commands["rust"], tmp_path / "rust", data) == expected
+    code, out, err, files = side(commands["lone"], tmp_path / "lone", data, hold=True)
     assert code != 0 and out == b"" and "mem-py" in err
     assert files == hooks.untouched(tmp_path / "fresh")
