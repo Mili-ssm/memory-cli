@@ -1,17 +1,13 @@
 use super::{command, plan, render, run};
 use crate::cli::Step;
+use crate::cli::argv;
 use mem_core::config::Env;
 use mem_core::notes::TopicRow;
-use std::ffi::OsString;
-
-fn os(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
 
 #[test]
 fn only_topics_with_an_exact_root_is_taken() {
     for other in [&["show", "a"][..], &["--ro", "/s", "topics"], &[]] {
-        assert_eq!(run(&os(other)), None, "{other:?}");
+        assert_eq!(run(&argv(other)), None, "{other:?}");
     }
 }
 
@@ -28,16 +24,19 @@ fn topics_takes_one_optional_id_and_no_option() {
 #[test]
 fn the_environment_and_the_words_decide_before_any_store_is_read() {
     let env = Env::default();
-    assert!(matches!(plan(&os(&[]), &env), Some(Step::Run(None))));
+    assert!(matches!(plan(&argv(&[]), &env), Some(Step::Run(None))));
     assert!(matches!(
-        plan(&os(&["a"]), &env),
+        plan(&argv(&["a"]), &env),
         Some(Step::Run(Some(id))) if id == "a"
     ));
-    assert!(matches!(plan(&os(&["--help"]), &env), Some(Step::Help(_))));
+    assert!(matches!(
+        plan(&argv(&["--help"]), &env),
+        Some(Step::Help(_))
+    ));
     for rest in [&["--"][..], &["a", "b"], &["--bogus"], &["-1"]] {
-        assert!(plan(&os(rest), &env).is_none(), "{rest:?}");
+        assert!(plan(&argv(rest), &env).is_none(), "{rest:?}");
     }
-    assert!(plan(&os(&[]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
+    assert!(plan(&argv(&[]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }
 
 #[test]

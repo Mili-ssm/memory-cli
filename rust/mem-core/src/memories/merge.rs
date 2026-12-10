@@ -10,33 +10,22 @@
 
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::load_for;
-use super::command::scope::{self, held};
-use super::command::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, run_locked,
-};
+use super::command::{Outcome, decided_then_locked, defer};
 use super::mark::with_note;
 use super::matching::flagged_words;
-use super::pair::{PairFailure, of_py, of_update};
+use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::sightings::{merged_log, merged_versions};
 use super::{Memory, Scope, log_before, update, writable};
 use crate::config::Env;
-use crate::memories::locations::register;
 use crate::py::strip;
-use crate::usage::{self, Json};
+use crate::usage;
 use crate::yaml::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// Both records and the registry change, decided and not written.
+/// The pair and the observed count the merge writes, decided and not written.
 struct Decision {
-    keep: Memory,
-    drop: Memory,
+    pair: Pair,
     observed: u64,
-    registry: Option<register::Planned>,
-    root: Option<PathBuf>,
-}
-
-fn name(handle: &str) -> &str {
-    handle.strip_prefix("m:").unwrap_or(handle)
 }
 
 fn count(memory: &Memory) -> Result<u64, Outcome> {
@@ -44,20 +33,6 @@ fn count(memory: &Memory) -> Result<u64, Outcome> {
         .observed
         .parse()
         .or_else(|_| defer("an observed count that is not a number"))
-}
-
-/// Both records are readable and outside a read-only store.
-pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
-    for memory in both {
-        let path = memory.path.as_deref().unwrap_or(Path::new(""));
-        if memory.error.is_some() {
-            return defer("an unreadable record");
-        }
-        if in_read_only_store(store, &[path]) {
-            return defer("a record in a read-only store");
-        }
-    }
-    Ok(())
 }
 
 fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
@@ -99,24 +74,9 @@ pub fn global_lifetimes_native(env: &Env, store: Option<&Path>) -> bool {
 
 /// Everything `cmd_merge` decides before its first write; `Err` is a deferral, or the refusal Python gives.
 fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
-    if name(call.handle) == name(drop) {
-        return defer("the same memory twice: Python words the refusal");
-    }
-    let scopes = scope::load(call.env, call.cwd, call.store)?;
-    let list = if call.is_global {
-        &scopes.global
-    } else {
-        &scopes.project
-    };
-    let (Some(keep), Some(drop)) = (held(list, name(call.handle)), held(list, name(drop))) else {
-        return defer("a handle that is not in the scope the call names");
-    };
-    let both = [keep, drop];
-    writable_records(call.store, both)?;
-    if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
-        return Err(refused);
-    }
-    no_session(both)?;
+    let pair = locate(call, drop)?;
+    let (keep, drop) = (&pair.first, &pair.second);
+    no_session([keep, drop])?;
     let flagged = flagged_words(&keep.claim, &drop.claim);
     if !flagged.is_empty() && !force {
         return Err(refusal(
@@ -128,14 +88,9 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
         ));
     }
     let observed = rewritable(keep, drop)?;
-    let root = scopes.root.clone();
-    let registry = scope::registry(call.env, root.as_deref(), keep.scope, call.today)?;
     Ok(Decision {
-        keep: keep.clone(),
-        drop: drop.clone(),
+        pair: pair.planned(call)?,
         observed,
-        registry,
-        root,
     })
 }
 
@@ -209,31 +164,24 @@ pub fn merge_pair(
 
 /// The writes of `mem merge`, then the registry and the usage line.
 fn apply(call: &Call, decision: &Decision) -> Outcome {
-    let (keep, drop) = (&decision.keep, &decision.drop);
+    let pair = &decision.pair;
     let now = usage::utc_stamp(call.env);
-    let line = match merge_pair(keep, drop, decision.observed, (call.today, now.as_str())) {
-        Ok(line) => line,
-        Err(failure) => return refusal("", &failure.message),
-    };
-    if let (Some(root), true) = (&decision.root, decision.registry.is_some()) {
-        refresh_registry(call.env, root, call.today);
-    }
-    let entry = [
-        ("cmd", Json::Str("merge".to_owned())),
-        ("scope", Json::Str(keep.scope.name().to_owned())),
-    ];
-    log_usage_line(call.store, &entry, call.env, call.cwd);
-    done(format!("{line}\n"), String::new(), 0)
+    let written = merge_pair(
+        &pair.first,
+        &pair.second,
+        decision.observed,
+        (call.today, now.as_str()),
+    );
+    finish(call, "merge", pair, written)
 }
 
 /// `mem merge KEEP DROP [--force]`. Nothing is written, and no lock is taken, when the answer is
 /// [`Outcome::Defer`].
 #[must_use]
 pub fn merge(call: &Call, drop: &str, force: bool) -> Outcome {
-    if let Err(Outcome::Defer(why)) = decide(call, drop, force) {
-        return Outcome::Defer(why);
-    }
-    run_locked(call.env, || {
-        decide(call, drop, force).map(|decision| apply(call, &decision))
-    })
+    decided_then_locked(
+        call.env,
+        || decide(call, drop, force),
+        |decision| apply(call, &decision),
+    )
 }

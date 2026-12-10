@@ -50,17 +50,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn no_option_or_one_drop_with_its_slug_is_native() {
         assert_eq!(parse(&[]), Ok(None));
-        assert_eq!(parse(&words(&["--drop", "acme-app"])), Ok(Some("acme-app")));
-        assert_eq!(parse(&words(&["--drop", ""])), Ok(Some("")));
+        assert_eq!(parse(&argv(&["--drop", "acme-app"])), Ok(Some("acme-app")));
+        assert_eq!(parse(&argv(&["--drop", ""])), Ok(Some("")));
     }
 
     #[test]
@@ -75,7 +71,7 @@ mod tests {
             &["extra"],
             &["--help"],
         ] {
-            assert!(parse(&words(other)).is_err(), "{other:?}");
+            assert!(parse(&argv(other)).is_err(), "{other:?}");
         }
     }
 }

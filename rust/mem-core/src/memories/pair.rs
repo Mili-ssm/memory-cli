@@ -1,9 +1,17 @@
-//! How a pair action of `settle apply` fails: the text Python prints for the exception and whether Python would
-//! stop the command instead of turning it into a `failed` row (`verdicts._is_fatal`).
+//! What `merge`, `supersede` and `distinct` share: finding and checking the two records, the registry change and the
+//! tail every pair command runs after its writes, and how a pair action of `settle apply` fails (the text Python
+//! prints for the exception and whether Python would stop the command instead of turning it into a `failed` row,
+//! `verdicts._is_fatal`).
 
+use super::command::act::{Call, refusal};
+use super::command::scope::{self, held};
+use super::command::{Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry};
+use super::{Memory, UpdateError};
 use crate::files::oserror_text;
-use crate::memories::UpdateError;
+use crate::memories::locations::register;
 use crate::py::PyError;
+use crate::usage::Json;
+use std::path::{Path, PathBuf};
 
 /// Why a pair action (`merge_pair`, `supersede_pair`, `distinct_pair`) stopped after the writes that came before it.
 pub struct PairFailure {
@@ -14,6 +22,106 @@ pub struct PairFailure {
     /// Python does ([`UpdateError::OnlyPython`]). Both need a record that changed after it was read, under the
     /// lock: the reads that decide native or Python ([`pair_deferral`]) parse the same files.
     pub raised: bool,
+}
+
+/// The two records a pair command acts on, checked and not yet planned against the registry.
+pub(super) struct Located {
+    pub first: Memory,
+    pub second: Memory,
+    root: Option<PathBuf>,
+}
+
+/// The two records and the registry change that goes with them, decided and not written. `registry` is `None`
+/// only when the first record's scope needs none.
+pub(super) struct Pair {
+    pub first: Memory,
+    pub second: Memory,
+    registry: Option<register::Planned>,
+    root: Option<PathBuf>,
+}
+
+/// A handle without its `m:` prefix.
+fn name(handle: &str) -> &str {
+    handle.strip_prefix("m:").unwrap_or(handle)
+}
+
+/// `_two`: both handles held in the scope the call names, distinct, readable, outside a read-only store and not
+/// moved. `Err` is a deferral, or the refusal Python gives.
+pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
+    if name(call.handle) == name(other) {
+        return defer("the same memory twice: Python words the refusal");
+    }
+    let scopes = scope::load(call.env, call.cwd, call.store)?;
+    let list = if call.is_global {
+        &scopes.global
+    } else {
+        &scopes.project
+    };
+    let (Some(first), Some(second)) = (held(list, name(call.handle)), held(list, name(other)))
+    else {
+        return defer("a handle that is not in the scope the call names");
+    };
+    let both = [first, second];
+    writable_records(call.store, both)?;
+    if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
+        return Err(refused);
+    }
+    Ok(Located {
+        first: first.clone(),
+        second: second.clone(),
+        root: scopes.root.clone(),
+    })
+}
+
+impl Located {
+    /// The pair with the registry change its first record's scope needs.
+    pub(super) fn planned(self, call: &Call) -> Result<Pair, Outcome> {
+        let registry =
+            scope::registry(call.env, self.root.as_deref(), self.first.scope, call.today)?;
+        Ok(Pair {
+            first: self.first,
+            second: self.second,
+            registry,
+            root: self.root,
+        })
+    }
+}
+
+/// Both records are readable and outside a read-only store.
+pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
+    for memory in both {
+        let path = memory.path.as_deref().unwrap_or(Path::new(""));
+        if memory.error.is_some() {
+            return defer("an unreadable record");
+        }
+        if in_read_only_store(store, &[path]) {
+            return defer("a record in a read-only store");
+        }
+    }
+    Ok(())
+}
+
+/// What every pair command does after its writes: the refusal of a failed write, else the registry refresh, the
+/// usage line of `command` and the printed `line`.
+pub(super) fn finish(
+    call: &Call,
+    command: &str,
+    pair: &Pair,
+    written: Result<String, PairFailure>,
+) -> Outcome {
+    let line = match written {
+        Ok(line) => line,
+        Err(failure) => return refusal("", &failure.message),
+    };
+    if let (Some(root), true) = (&pair.root, pair.registry.is_some()) {
+        refresh_registry(call.env, root, call.today);
+    }
+    let entry = [
+        ("cmd", Json::Str(command.to_owned())),
+        ("scope", Json::Str(pair.first.scope.name().to_owned())),
+    ];
+    log_usage_line(call.store, &entry, call.env, call.cwd);
+    done(format!("{line}\n"), String::new(), 0)
 }
 
 /// Whether Python's exception of this class is an `OSError` or a `ValueError` (`UnicodeDecodeError` is one).

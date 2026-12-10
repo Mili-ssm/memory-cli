@@ -9,10 +9,10 @@
 //! index for this command.
 
 use super::part::{log_is_usable, split_ref};
-use super::{STORE_MARKER, load_one, note_fingerprint, plan::is_handle, set_part_of};
+use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, done, log_text_before};
+use crate::memories::{Outcome, done, log_text_before, writable_store};
 use crate::notes::resolve::{Resolved, handle, resolve_note};
 use crate::platform::safe_io;
 use crate::usage::{self, Json};
@@ -109,11 +109,9 @@ fn linked_text(path: &Path, rel: &str, linked: &Linked) -> Option<(String, Strin
 /// Runs `mem synthesis attach`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn attach_note(call: &AttachRequest) -> Outcome {
-    let Some(root) = call
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return Outcome::Defer("no writable store".to_owned());
+    let root = match writable_store(call.store) {
+        Ok(root) => root,
+        Err(outcome) => return outcome,
     };
     let (path, rel) = match resolve_note(root, call.note, true) {
         Resolved::Many(found) => return ambiguous(call.note, &found),

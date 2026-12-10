@@ -1,19 +1,15 @@
 use super::{command, contiguous, note_shaped, plan, split_args};
 use crate::cli::Step;
+use crate::cli::argv;
 use mem_core::config::Env;
-use std::ffi::OsString;
-
-fn os(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
 
 #[test]
 fn only_show_and_read_with_an_exact_root_are_taken() {
-    let ok = os(&["show", "a.md"]);
+    let ok = argv(&["show", "a.md"]);
     assert_eq!(split_args(&ok), Some((None, &ok[1..])));
-    let with_root = os(&["--root", "/s", "read", "a"]);
+    let with_root = argv(&["--root", "/s", "read", "a"]);
     assert_eq!(split_args(&with_root), Some((Some("/s"), &with_root[3..])));
-    let joined = os(&["--root=/s", "show", "a"]);
+    let joined = argv(&["--root=/s", "show", "a"]);
     assert_eq!(split_args(&joined), Some((Some("/s"), &joined[2..])));
     for other in [
         &["find", "x"][..],
@@ -23,7 +19,7 @@ fn only_show_and_read_with_an_exact_root_are_taken() {
         &[],
         &["-h"],
     ] {
-        assert_eq!(split_args(&os(other)), None, "{other:?}");
+        assert_eq!(split_args(&argv(other)), None, "{other:?}");
     }
 }
 
@@ -67,7 +63,7 @@ fn positionals_split_by_an_option_are_not_contiguous() {
 #[test]
 fn a_call_that_only_python_prints_is_left_to_it_before_any_store_is_read() {
     let env = Env::default();
-    let planned = |rest: &[&str]| plan(&os(rest), &env);
+    let planned = |rest: &[&str]| plan(&argv(rest), &env);
     // a path after an option is argparse's
     assert!(planned(&["a.md", "--section", "X", "b"]).is_none());
     match planned(&["a", "b", "--outline", "--ranges"]) {
@@ -90,7 +86,7 @@ fn a_call_that_only_python_prints_is_left_to_it_before_any_store_is_read() {
     }
     assert!(matches!(planned(&["m:x"]), Some(Step::Run(_))));
     assert!(matches!(planned(&["s:x#y"]), Some(Step::Run(_))));
-    assert!(plan(&os(&["a"]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
+    assert!(plan(&argv(&["a"]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }
 
 #[test]

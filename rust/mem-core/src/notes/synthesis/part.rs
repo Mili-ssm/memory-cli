@@ -8,11 +8,11 @@
 //! the file), then the usage line. The note options of `add` and every refusal of Python's go to Python; a text on
 //! standard input is the caller's, already read and decoded as Python decodes it. Python takes no write lock and touches no index for these commands.
 
+use super::FOLDER;
 use super::section::{self, Edited};
-use super::{FOLDER, STORE_MARKER};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, done, log_text_before, screen};
+use crate::memories::{Outcome, done, log_text_before, screen, writable_store};
 use crate::notes::discover::read_text;
 use crate::platform::safe_io;
 use crate::py;
@@ -191,11 +191,9 @@ fn write(
 /// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn write_part(call: &PartRequest) -> Outcome {
-    let Some(root) = call
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return Outcome::Defer("no writable store".to_owned());
+    let root = match writable_store(call.store) {
+        Ok(root) => root,
+        Err(outcome) => return outcome,
     };
     let (handle, section) = match named(call) {
         Ok(found) => found,

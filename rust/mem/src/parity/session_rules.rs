@@ -78,18 +78,14 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn flags_take_a_folder_and_nothing_else_is_known() {
-        assert_eq!(parse(&args(&[])), Some((None, None)));
-        let found = parse(&args(&["--project", "p", "--global", "g"])).expect("parsed");
+        assert_eq!(parse(&argv(&[])), Some((None, None)));
+        let found = parse(&argv(&["--project", "p", "--global", "g"])).expect("parsed");
         assert_eq!(found.0.as_deref(), Some(std::path::Path::new("p")));
-        assert!(parse(&args(&["--project"])).is_none());
-        assert!(parse(&args(&["--other"])).is_none());
+        assert!(parse(&argv(&["--project"])).is_none());
+        assert!(parse(&argv(&["--other"])).is_none());
     }
 }

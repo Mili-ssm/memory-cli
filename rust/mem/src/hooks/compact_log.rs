@@ -68,10 +68,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["compact-log"])?;
     let env = Env::from_process();
     let hook = match plan(rest, &env)? {
-        Asked::Help => {
-            let help = command().try_get_matches_from(["mem compact-log", "--help"]);
-            return Some(help.err().map_or(0, |error| cli::print_help(&error)));
-        }
+        Asked::Help => return Some(cli::help(command())),
         Asked::Check { hook } => hook,
     };
     // Python resolves the store first (`~user` is its to expand); the check itself never reads it

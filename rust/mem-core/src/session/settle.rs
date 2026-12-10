@@ -22,9 +22,7 @@ use crate::memories::{
 };
 use crate::py::{json::parse, universal_newlines};
 use serde_json::{Map, Value};
-use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::Path;
 
 pub(super) const STATE_NAME: &str = ".settle-state.json";
@@ -155,16 +153,6 @@ fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
         }
     }
     Ok(found)
-}
-
-/// The lower-case hex of the SHA-256 of `bytes` (`hashlib.sha256(...).hexdigest()`).
-pub(super) fn sha_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
 }
 
 fn odd() -> Unsupported {

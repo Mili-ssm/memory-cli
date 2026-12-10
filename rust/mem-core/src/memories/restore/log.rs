@@ -9,7 +9,6 @@ use crate::py::strip;
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 
 /// A log entry as `last_log_entry` returns it, the fields the command uses.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,11 +31,7 @@ fn entry_keys(lines: &[&str]) -> Vec<String> {
     lines
         .iter()
         .map(|line| {
-            let digest = Sha256::digest(line.as_bytes());
-            let mut hex = String::with_capacity(16);
-            for byte in &digest[..8] {
-                let _ = write!(hex, "{byte:02x}");
-            }
+            let hex = format!("{:.16x}", Sha256::digest(line.as_bytes()));
             let count = seen.entry(hex.clone()).or_insert(0);
             let at = *count;
             *count += 1;

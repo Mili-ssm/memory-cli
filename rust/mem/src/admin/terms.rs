@@ -45,25 +45,21 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
+    use crate::cli::argv;
     use mem_core::memories::TermsRequest;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
 
     #[test]
     fn list_and_add_are_native() {
-        assert!(matches!(parse(&words(&["list"])), Some(TermsRequest::List)));
+        assert!(matches!(parse(&argv(&["list"])), Some(TermsRequest::List)));
         assert!(matches!(
-            parse(&words(&["add", "--soft", "x y"])),
+            parse(&argv(&["add", "--soft", "x y"])),
             Some(TermsRequest::Add {
                 term: "x y",
                 soft: true
             })
         ));
         assert!(matches!(
-            parse(&words(&["add", "x"])),
+            parse(&argv(&["add", "x"])),
             Some(TermsRequest::Add {
                 term: "x",
                 soft: false
@@ -85,7 +81,7 @@ mod tests {
             vec!["add", "--", "x"],
             vec!["add", "-x"],
         ] {
-            assert!(parse(&words(&other)).is_none(), "{other:?}");
+            assert!(parse(&argv(&other)).is_none(), "{other:?}");
         }
     }
 }

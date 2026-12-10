@@ -1,12 +1,7 @@
 use super::{Detail, Filters, Stop, format_hit, matching_notes, short_handles, snippet, types};
+use crate::notes::test_support::write;
 use crate::notes::topics::{Topics, TopicsError, unknown_topic_message};
 use std::path::Path;
-
-fn write(root: &Path, rel: &str, text: &str) {
-    let path = root.join(rel);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn store() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

@@ -1,12 +1,6 @@
 use super::{is_index_readme, orphans_in, summarize};
 use crate::notes::Stop;
-use std::path::Path;
-
-fn write(root: &Path, rel: &str, text: &str) {
-    let path = root.join(rel);
-    std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
-    std::fs::write(path, text).expect("file");
-}
+use crate::notes::test_support::write;
 
 const LITERATURE: &str = "---\ntitle: T\n---\nbody\n";
 

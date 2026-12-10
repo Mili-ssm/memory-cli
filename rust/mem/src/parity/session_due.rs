@@ -116,18 +116,14 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn flags_are_known_and_two_take_a_value() {
         let found =
-            parse(&args(&["--project", "p", "--no-passes", "--budget", "7"])).expect("parsed");
+            parse(&argv(&["--project", "p", "--no-passes", "--budget", "7"])).expect("parsed");
         assert_eq!((found.no_passes, found.budget), (true, Some(7)));
-        assert!(parse(&args(&["--budget", "x"])).is_none());
-        assert!(parse(&args(&["--other"])).is_none());
+        assert!(parse(&argv(&["--budget", "x"])).is_none());
+        assert!(parse(&argv(&["--other"])).is_none());
     }
 }

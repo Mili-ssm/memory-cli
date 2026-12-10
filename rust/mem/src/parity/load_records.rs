@@ -58,21 +58,17 @@ pub(super) fn run_notes(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::memory_args;
+    use crate::cli::argv;
     use mem_core::memories::Scope;
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
 
     #[test]
     fn scope_is_optional_and_a_folder_is_required() {
-        let (scope, folders) = memory_args(&args(&["a", "b"])).expect("folders");
+        let (scope, folders) = memory_args(&argv(&["a", "b"])).expect("folders");
         assert_eq!((scope, folders.len()), (Scope::Global, 2));
-        let (scope, _) = memory_args(&args(&["--scope", "project", "a"])).expect("scope");
+        let (scope, _) = memory_args(&argv(&["--scope", "project", "a"])).expect("scope");
         assert_eq!(scope, Scope::Project);
-        assert!(memory_args(&args(&["--scope", "project"])).is_none());
-        assert!(memory_args(&args(&["--scope", "x", "a"])).is_none());
-        assert!(memory_args(&args(&[])).is_none());
+        assert!(memory_args(&argv(&["--scope", "project"])).is_none());
+        assert!(memory_args(&argv(&["--scope", "x", "a"])).is_none());
+        assert!(memory_args(&argv(&[])).is_none());
     }
 }

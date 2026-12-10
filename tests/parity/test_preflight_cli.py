@@ -42,10 +42,8 @@ ARGV = {
     "remember::run": ("remember", "a note"),
     "mark::run": ("forget", "x"),
     "moves::run": ("move", "x"),
-    "merge::run": ("merge", "a", "b"),
-    "distinct::run": ("distinct", "a", "b"),
+    "pairs::run": ("merge", "a", "b"),
     "settle::run": ("settle", "log"),
-    "supersede::run": ("supersede", "a", "b"),
     "triage::run": ("triage", "hold", "x"),
     "memory::edit::run": ("memory", "edit", "x"),
     "edit::new::run": ("new", "a-note"),
@@ -75,6 +73,8 @@ ARGV = {
 }
 # argv forms that name no command: the preflight still runs before the command line is read
 EXTRA_ARGV = {"help": ("--help",), "version": ("--version",), "empty": ()}
+# commands that share one entry of COMMANDS with the one ARGV names (`pairs::run`)
+SHARED_ARGV = {"distinct": ("distinct", "a", "b"), "supersede": ("supersede", "a", "b")}
 HOOK_PAYLOAD = b'{"session_id": "s", "hook_event_name": "SessionStart"}'
 BAD_PINS = [
     "tomorrow",
@@ -199,15 +199,14 @@ def python() -> list[str]:
     return [str(LAUNCHER)]
 
 
-COMMANDS = pytest.mark.parametrize("name", ARGV)
-ROWS = {**ARGV, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
+NATIVE = {**ARGV, **{f"pairs::{key}": value for key, value in SHARED_ARGV.items()}}
+COMMANDS = pytest.mark.parametrize("name", NATIVE)
+ROWS = {**NATIVE, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
 REFUSED_ROWS = pytest.mark.parametrize("name", ROWS)
 
 
 def test_every_native_command_has_an_argv_here():
-    listed = re.search(
-        r"const COMMANDS: \[Command; \d+\] = \[(.*?)\];", MAIN.read_text(), re.DOTALL
-    )
+    listed = re.search(r"const COMMANDS: &\[Command\] = &\[(.*?)\];", MAIN.read_text(), re.DOTALL)
     assert listed, "the COMMANDS table of main.rs moved"
     names = re.findall(r"^\s*([\w:]+),$", listed.group(1), re.MULTILINE)
     assert set(names) == set(ARGV)
@@ -256,13 +255,13 @@ def test_a_bad_pin_wins_over_a_refused_protocol(tmp_path, python, lone, name, pi
 def test_an_accepted_protocol_runs_the_command_as_python_does(
     tmp_path, python, beside, name, value
 ):
-    compare((python, beside), tmp_path, ARGV[name], protocol_of(value), wrote_nothing=False)
+    compare((python, beside), tmp_path, NATIVE[name], protocol_of(value), wrote_nothing=False)
 
 
 @COMMANDS
 def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, beside, name):
     extra = {**bad_pin(GOOD_PIN), **protocol_of("")}
-    compare((python, beside), tmp_path, ARGV[name], extra, wrote_nothing=False)
+    compare((python, beside), tmp_path, NATIVE[name], extra, wrote_nothing=False)
 
 
 @pytest.mark.parametrize(

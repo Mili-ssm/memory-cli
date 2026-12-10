@@ -14,14 +14,12 @@ use super::proposal::{Proposal, read};
 use super::{no_links, reply};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer, done};
-use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION};
+use crate::memories::{Outcome, defer, done, writable_store};
+use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use base64::Engine;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const STORE_MARKER: &str = "mem-store.yaml";
 const JOURNAL_FOLDER: &str = ".split-recovery";
 const HISTORY: &str = ".split-history";
 const BUSY: &str = "another file operation or recovery is running";
@@ -49,10 +47,6 @@ enum Step {
 
 fn stop(message: &str) -> Step {
     Step::Stop(format!("mem: {message}\n"))
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
 }
 
 /// `_member` for a path of the plan: `syntheses/NAME.md` or `knowledge/TOPIC/NAME.md` (not a README), with no hidden
@@ -294,11 +288,9 @@ fn group_of(req: &Request, root: &Path) -> Result<String, Outcome> {
 /// Runs `mem synthesis split --apply FILE`: the answer, or `Defer` before the lock for a call Python must answer.
 #[must_use]
 pub fn apply(req: &Request) -> Outcome {
-    let Some(store) = req
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return Outcome::Defer("no writable store".to_owned());
+    let store = match writable_store(req.store) {
+        Ok(root) => root,
+        Err(outcome) => return outcome,
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {

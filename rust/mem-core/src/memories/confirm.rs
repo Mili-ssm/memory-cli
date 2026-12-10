@@ -19,7 +19,8 @@ use super::command::lifetimes::load_for;
 use super::command::scope::{self, Scopes};
 use super::command::screen::{Screened, screen};
 use super::command::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, refuse, run_locked,
+    Outcome, decided_then_locked, defer, done, in_read_only_store, log_usage_line,
+    refresh_registry, refuse,
 };
 use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
@@ -177,12 +178,7 @@ fn apply(call: &Call, decision: Decision) -> Outcome {
 /// Runs the command. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
-    if let Err(Outcome::Defer(why)) = decide(call) {
-        return Outcome::Defer(why);
-    }
-    run_locked(call.env, || {
-        decide(call).map(|decision| apply(call, decision))
-    })
+    decided_then_locked(call.env, || decide(call), |decision| apply(call, decision))
 }
 
 fn decide(call: &Call) -> Result<Decision, Outcome> {

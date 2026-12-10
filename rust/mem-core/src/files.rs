@@ -9,6 +9,7 @@
 
 use crate::py::PyError;
 use crate::py::repr::repr_str;
+use sha1::{Digest, Sha1};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
@@ -398,6 +399,12 @@ fn walk(path: &Path, strict: bool) -> std::io::Result<PathBuf> {
         }
     }
     Ok(done)
+}
+
+/// The state-folder name of a resolved store path: `hashlib.sha1(text.encode()).hexdigest()[:12]`.
+#[must_use]
+pub fn store_hash(resolved: &str) -> String {
+    format!("{:.12x}", Sha1::digest(resolved.as_bytes()))
 }
 
 /// `Path.resolve()` of a path that may not exist (`os.path.realpath` not strict).

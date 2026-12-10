@@ -7,16 +7,13 @@ use super::super::Unsupported;
 use super::super::model::valid_short;
 use super::super::rules::eligible;
 use super::super::search::Marks;
+use crate::files::store_hash;
 use crate::py::json;
 use serde_json::{Map, Value};
-use sha1::Sha1;
-use sha2::{Digest as _, Sha256};
-use std::fmt::Write as _;
 use std::path::Path;
 
 /// Failed fills on one claim after which the fill gives up.
 const FILL_ATTEMPTS: u64 = 2;
-const PROJECT_KEY_LEN: usize = 12;
 const FILE: &str = "fill-attempts.json";
 /// Past this an integer read as a float: its digits are lost, and Python still sees an integer.
 const EXACT_INTEGER: f64 = 9.0e18;
@@ -77,16 +74,9 @@ fn huge_count(count: &Value) -> bool {
     count.is_f64() && count.as_f64().is_some_and(|n| n.abs() >= EXACT_INTEGER)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
-}
-
 /// `claim_digest`: the SHA-256 of the claim as stored.
 fn claim_digest(claim: &str) -> String {
-    hex(&Sha256::digest(claim.as_bytes()))
+    crate::platform::file_journal::sha256_hex(claim.as_bytes())
 }
 
 /// `project_key`: the first 12 hexadecimal characters of the SHA-1 of the resolved path; `None` for a path Python
@@ -94,9 +84,7 @@ fn claim_digest(claim: &str) -> String {
 #[must_use]
 pub(in crate::memories) fn project_key(resolved: &Path) -> Option<String> {
     let text = resolved.to_str()?;
-    let mut key = hex(&Sha1::digest(text.as_bytes()));
-    key.truncate(PROJECT_KEY_LEN);
-    Some(key)
+    Some(store_hash(text))
 }
 
 /// What the "no short form" kind needs from the folder: the attempts, and the project key (`None` for the global

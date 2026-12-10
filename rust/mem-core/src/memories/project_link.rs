@@ -14,7 +14,7 @@ mod unlink;
 pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 
 use super::command::{Outcome, defer, done};
-use super::lifetimes::{PROJECT_FILE, STORE_MARKER};
+use super::lifetimes::PROJECT_FILE;
 use super::locations::{Locations, git_remotes, register};
 use crate::config::{Env, data_dir, resolve_store};
 use crate::files::{os_message, resolve};
@@ -147,7 +147,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let (Some(data), Ok(Some(store))) = (data_dir(env), resolve_store(None, env)) else {
         return defer("no data folder or store");
     };
-    if !store.is_dir() || !store.join(STORE_MARKER).is_file() || store.join(".git").exists() {
+    if !crate::config::is_store(&store) || store.join(".git").exists() {
         return defer("a store Python refuses or merges by git");
     }
     let Ok(locations) = Locations::new(env) else {

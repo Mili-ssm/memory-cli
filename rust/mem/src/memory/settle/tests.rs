@@ -1,35 +1,28 @@
 use super::parse;
+use crate::cli::argv;
 use mem_core::session::settle::Subcommand;
-use std::ffi::OsString;
-
-fn words(list: &[&str]) -> Vec<OsString> {
-    list.iter().map(OsString::from).collect()
-}
 
 #[test]
 fn only_the_spellings_of_python_in_full_are_native() {
+    assert_eq!(parse(&argv(&["log"])), Some(Subcommand::Log { all: false }));
     assert_eq!(
-        parse(&words(&["log"])),
-        Some(Subcommand::Log { all: false })
-    );
-    assert_eq!(
-        parse(&words(&["log", "--all"])),
+        parse(&argv(&["log", "--all"])),
         Some(Subcommand::Log { all: true })
     );
     assert_eq!(
-        parse(&words(&["due", "--minutes", "1_0"])),
+        parse(&argv(&["due", "--minutes", "1_0"])),
         Some(Subcommand::Due { minutes: 10.0 })
     );
     assert_eq!(
-        parse(&words(&["pending"])),
+        parse(&argv(&["pending"])),
         Some(Subcommand::Pending { json: false })
     );
     assert_eq!(
-        parse(&words(&["pending", "--json"])),
+        parse(&argv(&["pending", "--json"])),
         Some(Subcommand::Pending { json: true })
     );
     assert_eq!(
-        parse(&words(&["apply", "--verdicts", "v.json"])),
+        parse(&argv(&["apply", "--verdicts", "v.json"])),
         Some(Subcommand::Apply { verdicts: "v.json" })
     );
     for odd in [
@@ -56,6 +49,6 @@ fn only_the_spellings_of_python_in_full_are_native() {
         &["pend"],
         &[],
     ] {
-        assert_eq!(parse(&words(odd)), None, "{odd:?}");
+        assert_eq!(parse(&argv(odd)), None, "{odd:?}");
     }
 }

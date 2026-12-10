@@ -35,6 +35,17 @@ pub fn defer<T>(why: &str) -> Result<T, Outcome> {
     Err(Outcome::Defer(why.to_owned()))
 }
 
+/// The store to write to, or the deferral when there is none or it lacks the marker.
+///
+/// # Errors
+/// The [`Outcome::Defer`] for a missing or unmarked store.
+pub fn writable_store(store: Option<&Path>) -> Result<&Path, Outcome> {
+    match store {
+        Some(root) if crate::config::is_store(root) => Ok(root),
+        _ => defer("no writable store"),
+    }
+}
+
 #[must_use]
 pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     Outcome::Done {
@@ -64,6 +75,19 @@ pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) 
             Outcome::Defer("the write lock cannot be taken".to_owned())
         }
     }
+}
+
+/// The shape every locked command shares: `decide` once, so a deferral leaves no lock file, then again under the
+/// write lock (another writer may have changed a record), then `apply` the decision.
+pub(super) fn decided_then_locked<D>(
+    env: &Env,
+    decide: impl Fn() -> Result<D, Outcome>,
+    apply: impl FnOnce(D) -> Outcome,
+) -> Outcome {
+    if let Err(Outcome::Defer(why)) = decide() {
+        return Outcome::Defer(why);
+    }
+    run_locked(env, || decide().map(apply))
 }
 
 /// `date + days` as an ISO date; `None` past year 9999 (Python raises there).

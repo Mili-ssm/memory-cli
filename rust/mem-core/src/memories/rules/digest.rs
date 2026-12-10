@@ -9,7 +9,6 @@ use crate::py::{line_count, squash, strip};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::Path;
 
 const FILE: &str = "rules-digest.json";
@@ -108,11 +107,7 @@ pub(super) fn fingerprint(parts: &[&str]) -> Result<String, Unhashable> {
         }
         text.push_str(&squash(part));
     }
-    let hash = Sha256::digest(text.as_bytes());
-    Ok(hash.iter().take(8).fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    }))
+    Ok(format!("{:.16x}", Sha256::digest(text.as_bytes())))
 }
 
 fn line_print(m: &Memory) -> Result<String, Unhashable> {

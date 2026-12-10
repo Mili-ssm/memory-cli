@@ -83,18 +83,14 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn a_handle_the_flags_and_their_values_are_native() {
-        let plain = words(&["m:a"]);
+        let plain = argv(&["m:a"]);
         let (handle, is_global, options) = parse(&plain).expect("native");
         assert_eq!((handle, is_global, options.by_owner), ("m:a", false, false));
-        let given = words(&[
+        let given = argv(&[
             "--global",
             "a",
             "--by-owner",
@@ -121,7 +117,7 @@ mod tests {
             (options.outcome, options.seen_on),
             (Some("worked"), Some("2026-12-01"))
         );
-        assert!(parse(&words(&["--source", "x", "a"])).is_some());
+        assert!(parse(&argv(&["--source", "x", "a"])).is_some());
     }
 
     #[test]
@@ -139,7 +135,7 @@ mod tests {
             vec!["-h"],
             vec!["-1"],
         ] {
-            assert!(parse(&words(&other)).is_none(), "{other:?}");
+            assert!(parse(&argv(&other)).is_none(), "{other:?}");
         }
     }
 }

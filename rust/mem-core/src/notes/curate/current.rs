@@ -6,9 +6,7 @@ use sha2::{Digest, Sha256};
 
 /// `units._hash`: ten hex digits of the SHA-256 of the stripped text.
 pub(super) fn hash(body: &str) -> String {
-    let mut digest = format!("{:x}", Sha256::digest(strip(body).as_bytes()));
-    digest.truncate(10);
-    digest
+    format!("{:.10x}", Sha256::digest(strip(body).as_bytes()))
 }
 
 /// The text of a part without its closing `Sources:` line (`fingerprint_legacy` hashes it).

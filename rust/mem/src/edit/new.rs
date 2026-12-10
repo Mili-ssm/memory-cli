@@ -125,11 +125,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     const RESEARCH: [&str; 9] = [
         "research",
@@ -161,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_knowledge_note_may_name_the_part_it_belongs_to() {
-        let call = words(&[&KNOWLEDGE[..], &["--part-of", "s:a#b"]].concat());
+        let call = argv(&[&KNOWLEDGE[..], &["--part-of", "s:a#b"]].concat());
         let parsed = parse(&call).expect("native");
         assert_eq!(parsed.part_of, Some("s:a#b"));
         assert_eq!(parsed.fields.len(), 6);
@@ -169,7 +165,7 @@ mod tests {
 
     #[test]
     fn a_call_with_every_required_option_once_is_native() {
-        let call = words(&RESEARCH);
+        let call = argv(&RESEARCH);
         let parsed = parse(&call).expect("native");
         assert_eq!(parsed.kind, "research");
         assert_eq!(parsed.fields.len(), 4);
@@ -178,34 +174,34 @@ mod tests {
     #[test]
     fn a_body_file_is_a_path_or_standard_input() {
         for given in ["body.md", "-"] {
-            let call = words(&[&RESEARCH[..], &["--body-file", given]].concat());
+            let call = argv(&[&RESEARCH[..], &["--body-file", given]].concat());
             let parsed = parse(&call).expect("native");
             assert_eq!(parsed.body_file, Some(given));
             assert_eq!(parsed.fields.len(), 4);
         }
-        assert_eq!(parse(&words(&RESEARCH)).expect("native").body_file, None);
+        assert_eq!(parse(&argv(&RESEARCH)).expect("native").body_file, None);
     }
 
     #[test]
     fn any_other_shape_goes_to_python() {
-        let with = |more: &[&str]| words(&[&RESEARCH[..], more].concat());
+        let with = |more: &[&str]| argv(&[&RESEARCH[..], more].concat());
         for other in [
-            words(&[]),
-            words(&["other"]),
-            words(&RESEARCH[..8]),
+            argv(&[]),
+            argv(&["other"]),
+            argv(&RESEARCH[..8]),
             with(&["--body-file", "x", "--body-file", "y"]),
             with(&["--body-file", "-x"]),
             with(&["--body-file"]),
             with(&["--part-of", "x"]),
-            words(&[&KNOWLEDGE[..], &["--part-of", "x", "--part-of", "y"]].concat()),
-            words(&[&KNOWLEDGE[..], &["--part-of", "-x"]].concat()),
-            words(&[&KNOWLEDGE[..], &["--part-of"]].concat()),
-            words(&[&KNOWLEDGE[..], &["--part-of=x"]].concat()),
+            argv(&[&KNOWLEDGE[..], &["--part-of", "x", "--part-of", "y"]].concat()),
+            argv(&[&KNOWLEDGE[..], &["--part-of", "-x"]].concat()),
+            argv(&[&KNOWLEDGE[..], &["--part-of"]].concat()),
+            argv(&[&KNOWLEDGE[..], &["--part-of=x"]].concat()),
             with(&["--slug", "again"]),
             with(&["--owner-approved", "--owner-approved"]),
             with(&["--year", "2020"]),
             with(&["--title=x"]),
-            words(&[
+            argv(&[
                 "research",
                 "--slug",
                 "-x",
@@ -216,7 +212,7 @@ mod tests {
                 "--topics",
                 "a",
             ]),
-            words(&[
+            argv(&[
                 "knowledge",
                 "--slug",
                 "s",

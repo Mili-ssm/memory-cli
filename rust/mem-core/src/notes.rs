@@ -19,6 +19,8 @@ mod show;
 mod split;
 mod stats;
 mod synthesis;
+#[cfg(test)]
+mod test_support;
 mod topic_tree;
 mod topics;
 

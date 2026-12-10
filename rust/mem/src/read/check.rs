@@ -13,8 +13,6 @@ use mem_core::notes::{self, Stop};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
-const STORE_MARKER: &str = "mem-store.yaml";
-
 fn command() -> Command {
     Command::new("check")
         .bin_name("mem check")
@@ -51,7 +49,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let env = Env::from_process();
     let paths = plan(rest, &env)?;
     let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() || !root.join(STORE_MARKER).is_file() {
+    if !config::is_store(&root) {
         return None;
     }
     match notes::check_scoped(&root, &paths) {

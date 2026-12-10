@@ -63,15 +63,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::{Words, parse};
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn every_option_in_full_with_its_value_is_native() {
-        let call = words(&[
+        let call = argv(&[
             "--alias",
             "a",
             "--name",
@@ -104,7 +100,7 @@ mod tests {
             &["extra"],
             &["--alias", "a", "b"],
         ] {
-            assert!(parse(&words(other)).is_none(), "{other:?}");
+            assert!(parse(&argv(other)).is_none(), "{other:?}");
         }
     }
 }

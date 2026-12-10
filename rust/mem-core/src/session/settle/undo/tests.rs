@@ -1,4 +1,4 @@
-use super::{Ordered, Planned, plain, plan, sha_hex};
+use super::{Ordered, Planned, plain, plan, sha256_hex};
 use crate::memories::Outcome;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -14,8 +14,8 @@ fn settled(folder: &Path, handles: &[&str]) {
         std::fs::write(folder.join(format!("{handle}.md")), AFTER).unwrap();
         files.push(format!(
             "\"{handle}\": {{\"before\": \"{}\", \"after\": \"{}\"}}",
-            sha_hex(BEFORE.as_bytes()),
-            sha_hex(AFTER.as_bytes())
+            sha256_hex(BEFORE.as_bytes()),
+            sha256_hex(AFTER.as_bytes())
         ));
         let _ = writeln!(
             curation,

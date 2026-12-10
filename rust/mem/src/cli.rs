@@ -52,13 +52,9 @@ pub(crate) fn split_args<'a>(
 
 /// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
 pub(crate) fn new_group() -> Option<String> {
-    use std::fmt::Write as _;
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).ok()?;
-    Some(bytes.iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    }))
+    Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
 /// Whether a sandboxed session makes Python answer first: its refusals and narrowed read scope are not ported.
@@ -106,6 +102,29 @@ pub(crate) enum Step<T> {
     Run(T),
 }
 
+/// What the words of a command without arguments ask for: its help or its one answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Bare {
+    Help,
+    Print,
+}
+
+/// `None` for every shape argparse words itself.
+pub(crate) fn bare(words: &[&str]) -> Option<Bare> {
+    match words {
+        [] => Some(Bare::Print),
+        ["-h" | "--help"] => Some(Bare::Help),
+        _ => None,
+    }
+}
+
+/// Prints the help of `command` (its `bin_name` heads the usage) and returns the exit status.
+pub(crate) fn help(command: Command) -> i32 {
+    let bin = command.get_bin_name().unwrap_or_default().to_owned();
+    let help = command.try_get_matches_from([bin.as_str(), "--help"]);
+    help.err().map_or(0, |error| print_help(&error))
+}
+
 /// Prints the help clap made and returns the exit status.
 pub(crate) fn print_help(error: &clap::Error) -> i32 {
     // argparse prints help with `print`: a text-mode stream
@@ -151,14 +170,25 @@ pub(crate) fn answer(outcome: Outcome) -> Option<i32> {
     }
 }
 
+/// Test helper shared by every unit test that builds an argv.
+#[cfg(test)]
+pub(crate) fn argv(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{defers_for_sandbox, plain_words};
+    use super::{Bare, argv, bare, defers_for_sandbox, plain_words};
     use mem_core::config::Env;
-    use std::ffi::OsString;
 
-    fn os(args: &[&str]) -> Vec<OsString> {
-        args.iter().map(OsString::from).collect()
+    #[test]
+    fn a_bare_command_takes_only_the_exact_words() {
+        assert_eq!(bare(&[]), Some(Bare::Print));
+        assert_eq!(bare(&["-h"]), Some(Bare::Help));
+        assert_eq!(bare(&["--help"]), Some(Bare::Help));
+        for words in [vec!["--he"], vec!["x"], vec!["--"], vec!["-h", "-h"]] {
+            assert_eq!(bare(&words), None, "{words:?}");
+        }
     }
 
     #[test]
@@ -174,13 +204,14 @@ mod tests {
 
     #[test]
     fn words_are_text_and_never_a_bare_double_dash() {
-        assert_eq!(plain_words(&os(&["a", "--b"])), Some(vec!["a", "--b"]));
-        assert_eq!(plain_words(&os(&["a", "--"])), None);
+        assert_eq!(plain_words(&argv(&["a", "--b"])), Some(vec!["a", "--b"]));
+        assert_eq!(plain_words(&argv(&["a", "--"])), None);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_word_that_is_not_text_is_refused() {
+        use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
         assert_eq!(plain_words(&[OsString::from_vec(vec![0xff])]), None);
     }

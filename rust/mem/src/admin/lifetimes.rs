@@ -23,28 +23,12 @@ fn command() -> Command {
         .disable_version_flag(true)
 }
 
-/// What the words after `lifetimes` ask for.
-#[derive(Debug, PartialEq, Eq)]
-enum Asked {
-    Help,
-    Print,
-}
-
-/// `None` for every shape argparse words itself.
-fn parse(words: &[&str]) -> Option<Asked> {
-    match words {
-        [] => Some(Asked::Print),
-        ["-h" | "--help"] => Some(Asked::Help),
-        _ => None,
-    }
-}
-
 /// What `mem lifetimes WORDS...` asks, `None` when Python must answer it.
-fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
+fn plan(rest: &[OsString], env: &Env) -> Option<cli::Bare> {
     if cli::defers_for_sandbox(env) {
         return None;
     }
-    parse(&cli::plain_words(rest)?)
+    cli::bare(&cli::plain_words(rest)?)
 }
 
 /// Runs `mem lifetimes` and returns its exit code; `None` when Python must answer.
@@ -52,11 +36,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["lifetimes"])?;
     let env = Env::from_process();
     match plan(rest, &env)? {
-        Asked::Help => {
-            let help = command().try_get_matches_from(["mem lifetimes", "--help"]);
-            Some(help.err().map_or(0, |error| cli::print_help(&error)))
-        }
-        Asked::Print => {
+        cli::Bare::Help => Some(cli::help(command())),
+        cli::Bare::Print => {
             if !cli::environment_is_text() {
                 return None;
             }
@@ -74,24 +55,15 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, parse, plan};
+    use super::plan;
+    use crate::cli;
     use mem_core::config::Env;
     use std::ffi::OsString;
 
     #[test]
-    fn only_the_exact_words_are_native() {
-        assert_eq!(parse(&[]), Some(Asked::Print));
-        assert_eq!(parse(&["-h"]), Some(Asked::Help));
-        assert_eq!(parse(&["--help"]), Some(Asked::Help));
-        for words in [vec!["--he"], vec!["x"], vec!["--"], vec!["-h", "-h"]] {
-            assert_eq!(parse(&words), None, "{words:?}");
-        }
-    }
-
-    #[test]
     fn the_environment_decides_before_anything_is_printed() {
         let none: [OsString; 0] = [];
-        assert_eq!(plan(&none, &Env::default()), Some(Asked::Print));
+        assert_eq!(plan(&none, &Env::default()), Some(cli::Bare::Print));
         assert_eq!(plan(&none, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
     }
 }

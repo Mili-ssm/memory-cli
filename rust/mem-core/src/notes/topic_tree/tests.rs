@@ -1,12 +1,7 @@
 use super::{Row, topic_tree};
 use crate::notes::Stop;
+use crate::notes::test_support::write;
 use std::path::Path;
-
-fn write(root: &Path, rel: &str, text: &str) {
-    let path = root.join(rel);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn store(topics: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

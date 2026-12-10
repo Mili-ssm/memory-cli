@@ -17,7 +17,6 @@ use crate::files::os_message;
 use crate::memories::PROJECT_DIR;
 use crate::memories::command::exclude::{self, Exclude};
 use crate::memories::command::{Outcome, defer, done};
-use crate::memories::lifetimes::STORE_MARKER;
 use crate::memories::locations::{Locations, git_remotes, register};
 use crate::platform::safe_io::replace_file;
 use crate::platform::write_lock::{self, LockError};
@@ -59,7 +58,7 @@ fn store_and_links(env: &Env) -> Result<Vec<Link>, Outcome> {
     let (Some(data), Ok(Some(store))) = (data_dir(env), resolve_store(None, env)) else {
         return defer("no data folder or store");
     };
-    if !store.is_dir() || !store.join(STORE_MARKER).is_file() || !can_create_files(&store) {
+    if !crate::config::is_store(&store) || !can_create_files(&store) {
         return defer("a store Python refuses");
     }
     if run_is_busy(&data, &store) {

@@ -10,61 +10,22 @@
 //! [`distinct_pair`] and [`distinct_deferral`] are the write core and its pre-check, apart from the argv and the
 //! lookup, for the commands that decide a pair (`settle apply`).
 
-use super::command::act::{Call, refusal};
-use super::command::scope::{self, held};
-use super::command::{Outcome, defer, done, log_usage_line, refresh_registry, run_locked};
-use super::merge::writable_records;
-use super::pair::{PairFailure, of_py, of_update};
+use super::command::act::Call;
+use super::command::{Outcome, decided_then_locked, defer};
+use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
-use crate::memories::locations::register;
-use crate::usage::{self, Json};
+use crate::usage;
 use crate::yaml::Value;
-use std::path::{Path, PathBuf};
-
-/// Both records and the registry change, decided and not written.
-struct Decision {
-    first: Memory,
-    second: Memory,
-    registry: Option<register::Planned>,
-    root: Option<PathBuf>,
-}
-
-fn name(handle: &str) -> &str {
-    handle.strip_prefix("m:").unwrap_or(handle)
-}
+use std::path::Path;
 
 /// Everything `cmd_distinct` decides before its first write; `Err` is a deferral, or the refusal Python gives.
-fn decide(call: &Call, other: &str) -> Result<Decision, Outcome> {
+fn decide(call: &Call, other: &str) -> Result<Pair, Outcome> {
     if !call.handle.starts_with("m:") && !other.starts_with("m:") {
         return defer("two names without `m:`: they may be notes");
     }
-    if name(call.handle) == name(other) {
-        return defer("the same memory twice: Python words the refusal");
-    }
-    let scopes = scope::load(call.env, call.cwd, call.store)?;
-    let list = if call.is_global {
-        &scopes.global
-    } else {
-        &scopes.project
-    };
-    let (Some(first), Some(second)) = (held(list, name(call.handle)), held(list, name(other)))
-    else {
-        return defer("a handle that is not in the scope the call names");
-    };
-    let both = [first, second];
-    writable_records(call.store, both)?;
-    if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
-        return Err(refused);
-    }
-    rewritable(both)?;
-    let root = scopes.root.clone();
-    let registry = scope::registry(call.env, root.as_deref(), first.scope, call.today)?;
-    Ok(Decision {
-        first: first.clone(),
-        second: second.clone(),
-        registry,
-        root,
-    })
+    let pair = locate(call, other)?;
+    rewritable([&pair.first, &pair.second])?;
+    pair.planned(call)
 }
 
 /// `_distinct_pair`'s change to `memory`: its `distinct_from` with `other` added, sorted, without repeats.
@@ -123,33 +84,20 @@ pub fn distinct_pair(
     ))
 }
 
-fn apply(call: &Call, decision: &Decision) -> Outcome {
-    let (first, second) = (&decision.first, &decision.second);
-    let now = usage::utc_stamp(call.env);
-    let line = match distinct_pair(first, second, call.today, &now) {
-        Ok(line) => line,
-        Err(failure) => return refusal("", &failure.message),
-    };
-    if let (Some(root), true) = (&decision.root, decision.registry.is_some()) {
-        refresh_registry(call.env, root, call.today);
-    }
-    let entry = [
-        ("cmd", Json::Str("distinct".to_owned())),
-        ("scope", Json::Str(first.scope.name().to_owned())),
-    ];
-    log_usage_line(call.store, &entry, call.env, call.cwd);
-    done(format!("{line}\n"), String::new(), 0)
+fn apply(call: &Call, pair: &Pair) -> Outcome {
+    let written = distinct_pair(
+        &pair.first,
+        &pair.second,
+        call.today,
+        &usage::utc_stamp(call.env),
+    );
+    finish(call, "distinct", pair, written)
 }
 
 /// `mem distinct A B`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn distinct(call: &Call, other: &str) -> Outcome {
-    if let Err(Outcome::Defer(why)) = decide(call, other) {
-        return Outcome::Defer(why);
-    }
-    run_locked(call.env, || {
-        decide(call, other).map(|decision| apply(call, &decision))
-    })
+    decided_then_locked(call.env, || decide(call, other), |pair| apply(call, &pair))
 }
 
 #[cfg(test)]

@@ -95,16 +95,12 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::{Call, parse};
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn the_two_read_forms_are_native() {
-        assert!(matches!(parse(&words(&["--status"])), Some(Call::Status)));
-        let call = words(&["--candidate", "s:a#b", "topic"]);
+        assert!(matches!(parse(&argv(&["--status"])), Some(Call::Status)));
+        let call = argv(&["--candidate", "s:a#b", "topic"]);
         assert!(matches!(
             parse(&call),
             Some(Call::Candidate {
@@ -117,19 +113,19 @@ mod tests {
     #[test]
     fn preview_and_apply_are_native() {
         assert_eq!(
-            parse(&words(&["--preview", "p.json"])),
+            parse(&argv(&["--preview", "p.json"])),
             Some(Call::Preview { file: "p.json" })
         );
         assert_eq!(
-            parse(&words(&["--apply", "p.json"])),
+            parse(&argv(&["--apply", "p.json"])),
             Some(Call::Apply {
                 file: "p.json",
                 group: None
             })
         );
         for given in [
-            words(&["--apply", "p.json", "--group", "g"]),
-            words(&["--group", "g", "--apply", "p.json"]),
+            argv(&["--apply", "p.json", "--group", "g"]),
+            argv(&["--group", "g", "--apply", "p.json"]),
         ] {
             assert_eq!(
                 parse(&given),
@@ -144,28 +140,28 @@ mod tests {
     #[test]
     fn any_other_shape_goes_to_python() {
         for other in [
-            words(&[]),
-            words(&["--status", "--status"]),
-            words(&["--stat"]),
-            words(&["--status=1"]),
-            words(&["--candidate", "s:a#b"]),
-            words(&["--candidate", "-s", "t"]),
-            words(&["--candidate", "s:a#b", "-t"]),
-            words(&["--candidate=s:a#b", "t"]),
-            words(&["--preview"]),
-            words(&["--preview", "-p"]),
-            words(&["--preview", ""]),
-            words(&["--preview", "p.json", "--group", "g"]),
-            words(&["--preview=p.json"]),
-            words(&["--apply"]),
-            words(&["--apply", "p.json", "--group"]),
-            words(&["--apply", "p.json", "--group", "-g"]),
-            words(&["--apply", "p.json", "--group", "a", "--group", "b"]),
-            words(&["--apply", "p.json", "--undo", "g"]),
-            words(&["--appl", "p.json"]),
-            words(&["--recover"]),
-            words(&["--status", "--group", "x"]),
-            words(&["--help"]),
+            argv(&[]),
+            argv(&["--status", "--status"]),
+            argv(&["--stat"]),
+            argv(&["--status=1"]),
+            argv(&["--candidate", "s:a#b"]),
+            argv(&["--candidate", "-s", "t"]),
+            argv(&["--candidate", "s:a#b", "-t"]),
+            argv(&["--candidate=s:a#b", "t"]),
+            argv(&["--preview"]),
+            argv(&["--preview", "-p"]),
+            argv(&["--preview", ""]),
+            argv(&["--preview", "p.json", "--group", "g"]),
+            argv(&["--preview=p.json"]),
+            argv(&["--apply"]),
+            argv(&["--apply", "p.json", "--group"]),
+            argv(&["--apply", "p.json", "--group", "-g"]),
+            argv(&["--apply", "p.json", "--group", "a", "--group", "b"]),
+            argv(&["--apply", "p.json", "--undo", "g"]),
+            argv(&["--appl", "p.json"]),
+            argv(&["--recover"]),
+            argv(&["--status", "--group", "x"]),
+            argv(&["--help"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }

@@ -26,13 +26,12 @@ use super::{check_index, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
-use crate::memories::{Outcome, defer, done, screen, tokenize};
+use crate::memories::{Outcome, defer, done, screen, tokenize, writable_store};
 use crate::platform::safe_io;
 use crate::yaml::Value;
 use std::fmt::Write as _;
 use std::path::Path;
 
-const STORE_MARKER: &str = "mem-store.yaml";
 const SIMILAR_LIMIT: usize = 3;
 /// The options whose text the secret scan reads (`year` and the slug are not among them).
 const SECRET_FIELDS: [&str; 9] = [
@@ -261,11 +260,9 @@ fn decide(
 /// Runs `mem new`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn new_note(call: &Request) -> Outcome {
-    let Some(root) = call
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return Outcome::Defer("no writable store".to_owned());
+    let root = match writable_store(call.store) {
+        Ok(root) => root,
+        Err(outcome) => return outcome,
     };
     let given = Args(call.fields);
     let body = match call.body_file {

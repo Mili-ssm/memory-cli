@@ -7,7 +7,6 @@ use super::verdict::judged;
 use crate::py;
 use crate::yaml::Value;
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
 
 /// The characters that separate a trailing reference from its sentence (`units._GAP`).
 const GAP: &[u8] = b" \t,;";
@@ -55,11 +54,7 @@ pub(super) fn without_references(
 
 /// The first ten hex digits of the SHA-256 of `bytes` (`_hash`, and the digest of a note's file).
 pub(in crate::notes) fn short_digest(bytes: &[u8]) -> String {
-    let mut hex = String::new();
-    for byte in Sha256::digest(bytes).iter().take(DIGEST_LENGTH / 2) {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
+    format!("{:.1$x}", Sha256::digest(bytes), DIGEST_LENGTH)
 }
 
 /// `units.fingerprint`: a short hash of the text without its `Sources:` line, its references and surrounding
