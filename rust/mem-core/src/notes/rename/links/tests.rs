@@ -13,7 +13,7 @@ fn store() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn edited(text: &str, base: &Path, old: &Path) -> (String, usize) {
-    link_edits(text, base, old, "new.md").expect("judged")
+    link_edits(text, base, old, "new.md", false).expect("judged")
 }
 
 #[test]
@@ -87,4 +87,21 @@ fn other_handles_and_text_without_frontmatter_stay() {
 fn a_list_python_cannot_sort_is_not_judged() {
     let text = "---\ndistinct_from: [3, old]\n---\n\nBody\n";
     assert!(handle_fields(text, "old", "new").is_err());
+}
+
+#[test]
+fn on_windows_only_a_target_that_names_a_file_is_judged() {
+    let (dir, old) = store();
+    let base = dir.path().join("knowledge/queue/q.md");
+    let web = "[web](https://x/old.md) [mail](mailto:a@b.c) [anchor](#a:b) [empty]()";
+    assert_eq!(
+        link_edits(web, &base, &old, "new.md", true).expect("judged"),
+        (web.to_owned(), 0)
+    );
+    for odd in ["[a](x\\old.md)", "[b](..\\cache\\old.md)"] {
+        assert!(
+            link_edits(odd, &base, &old, "new.md", true).is_err(),
+            "{odd}"
+        );
+    }
 }

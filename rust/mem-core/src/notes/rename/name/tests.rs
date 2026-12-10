@@ -1,4 +1,4 @@
-use super::{naming_problem, prefix_problem};
+use super::{naming_problem, prefix_problem, windows_device};
 use crate::yaml::Value;
 
 fn authors(names: &[&str]) -> Value {
@@ -87,4 +87,14 @@ fn what_python_judges_by_normalizing_is_not_judged() {
     let accent = authors(&["Ådá"]);
     assert!(prefix_problem("2020-ada-notes", "2020-ada-x", Some(&accent)).is_err());
     assert!(prefix_problem("2020", "2020-ada-x", None).is_err());
+}
+
+#[test]
+fn windows_reads_some_stems_as_devices() {
+    for stem in ["con", "NUL", "com1", "lpt9", "Aux", "prn"] {
+        assert!(windows_device(stem), "{stem}");
+    }
+    for stem in ["console", "com0", "com10", "lpt", "con-x", "a"] {
+        assert!(!windows_device(stem), "{stem}");
+    }
 }

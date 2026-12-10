@@ -618,3 +618,19 @@ def test_what_the_binary_leaves_to_python_in_rename_is_left_before_any_write(
 ):
     args, options = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, **options)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no non-searchable folders")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root stats everywhere")
+def test_a_stat_python_raises_on_is_left_to_python_before_any_write(lone, machine, tmp_path):
+    """A sources folder that lists but cannot be searched makes `exists()` raise in Python 3.12: nothing is judged."""
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    locked = store_of(work) / ".sources"
+    locked.chmod(stat.S_IREAD)
+    try:
+        [(code, _, err)] = execute(lone, machine, work, [Call(rename("lonely-note", "alone-note"))])
+    finally:
+        locked.chmod(stat.S_IRWXU)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0

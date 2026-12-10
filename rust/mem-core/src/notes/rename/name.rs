@@ -24,6 +24,17 @@ pub(super) fn naming_problem(kind: &str, stem: &str) -> Option<String> {
     None
 }
 
+/// A stem Windows reads as a device (`con.md` is `CON`): what Python does there is left to Python.
+pub(super) fn windows_device(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|device| {
+            lower
+                .strip_prefix(device)
+                .is_some_and(|number| matches!(number.as_bytes(), [b'1'..=b'9']))
+        })
+}
+
 /// The first `n` items of `items`, or all of them.
 fn head<'a>(items: &'a [&'a str], n: usize) -> &'a [&'a str] {
     &items[..n.min(items.len())]

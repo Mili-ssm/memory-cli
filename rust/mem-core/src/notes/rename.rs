@@ -14,7 +14,7 @@ mod links;
 mod name;
 
 use self::links::{handle_fields, link_edits};
-use self::name::{naming_problem, prefix_problem};
+use self::name::{naming_problem, prefix_problem, windows_device};
 use super::Stop;
 use super::check::markdown_files;
 use super::discover::{note_files, read_note, read_text};
@@ -152,6 +152,9 @@ fn name_refusal(root: &Path, old: &Path, rel: &str, stem: &str) -> Result<Option
         }
     }
     let new = old.with_file_name(format!("{stem}.md"));
+    if files::stat_raises(&new) {
+        return defer("a stat Python raises on");
+    }
     if dangles(&new) {
         return defer("a link where the note is to go");
     }
@@ -189,7 +192,8 @@ fn link_plan(
                 )));
             }
         };
-        let (edited, mut count) = link_edits(&text, &path, old, &new_name).or_else(unjudged)?;
+        let (edited, mut count) =
+            link_edits(&text, &path, old, &new_name, cfg!(windows)).or_else(unjudged)?;
         count += edited.matches(&copy).count();
         let (edited, named) = handle_fields(&edited, old_stem, stem).or_else(unjudged)?;
         count += named;
@@ -228,6 +232,12 @@ fn sources_of(
 ) -> Result<Option<(PathBuf, PathBuf)>, Outcome> {
     let folder = root.join(SOURCES_DIR);
     let (sources, moved) = (folder.join(old_stem), folder.join(stem));
+    if [&moved, &sources]
+        .into_iter()
+        .any(|path| files::stat_raises(path))
+    {
+        return defer("a stat Python raises on");
+    }
     if dangles(&moved) {
         return defer("a link where the sources are to go");
     }
@@ -262,6 +272,9 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
     // `Path.with_name` raises `ValueError` for a name with a folder in it: Python's traceback
     if stem.contains('/') || (cfg!(windows) && stem.contains(['\\', ':'])) {
         return defer("a name Python refuses with a traceback");
+    }
+    if cfg!(windows) && windows_device(stem) {
+        return defer("a name Windows reads as a device");
     }
     let old_stem = handle(&old_rel).to_owned();
     if let Some(problem) = name_refusal(&root, &old, &old_rel, stem)? {

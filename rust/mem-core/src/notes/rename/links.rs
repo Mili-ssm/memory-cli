@@ -12,8 +12,8 @@ use crate::yaml::Value;
 use std::path::Path;
 
 /// A target Python reads differently on Windows (a drive, a backslash).
-fn windows_odd(raw: &str) -> bool {
-    cfg!(windows) && raw.contains([':', '\\'])
+fn windows_odd(raw: &str, windows: bool) -> bool {
+    windows && raw.contains([':', '\\'])
 }
 
 /// `_link_points_at`: whether the link `target` (`raw` is its path part) in the file `base` points at the file `old`.
@@ -46,6 +46,7 @@ pub(super) fn link_edits(
     base: &Path,
     old: &Path,
     new_name: &str,
+    windows: bool,
 ) -> Result<(String, usize), Unjudged> {
     let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
     let mut count = 0;
@@ -53,7 +54,8 @@ pub(super) fn link_edits(
         for (start, end) in target_spans(masked, true).into_iter().rev() {
             let target = &masked[start..end];
             let raw = target.split('#').next().unwrap_or("");
-            if windows_odd(raw) {
+            // an external target or an empty path names no file, whatever the system
+            if !is_external(target) && !raw.is_empty() && windows_odd(raw, windows) {
                 return Err(Unjudged("a link path Python reads differently on Windows"));
             }
             if !points_at(base, target, raw, old) {
