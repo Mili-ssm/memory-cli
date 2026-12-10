@@ -448,7 +448,6 @@ DEFERRED = {
         ["--root", "NOWHERE", "g-plain", "--claim", "Fine new claim words here"],
         {},
     ),
-    "sandbox": (["g-plain", "--claim", "Fine new claim words here"], {"MEM_SANDBOX": "1"}),
     "settle-flag-global": (
         ["g-plain", "--claim", "Fine new claim words here"],
         {"MEM_SETTLE_AUTO": "1"},

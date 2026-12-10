@@ -932,8 +932,6 @@ DEFERRED = {
     "no-frontmatter-record": (["confirm", "no-frontmatter"], {}),
     "datetime-value": (["confirm", "datetime-record"], {}),
     "huge-count": (["confirm", "big-observed"], {}),
-    "sandbox": (["confirm", "live-lesson"], {"MEM_SANDBOX": "1"}),
-    "by-owner-sandbox": (["confirm", "transcript", "--by-owner"], {"MEM_SANDBOX": "1"}),
     "abbreviated-command": (["conf", "live-lesson"], {}),
 }
 

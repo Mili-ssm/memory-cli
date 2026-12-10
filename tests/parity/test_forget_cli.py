@@ -385,7 +385,6 @@ DEFERRED = {
     "project-only-with-flag": (["forget", "--global", "decision"], {}),
     "broken-record": (["refute", "broken"], {}),
     "datetime-value": (["forget", "datetime-record"], {}),
-    "sandbox": (["refute", "live-lesson"], {"MEM_SANDBOX": "1"}),
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),
     "restore-owner-approved": (["restore", "live-lesson", "--owner-approved"], {}),
@@ -408,9 +407,6 @@ RESTORE_ARGV_CASES = {
     "project-only-with-flag": ["restore", "--global", "decision"],
     "abbreviated-command": ["restor", "live-lesson"],
 }
-RESTORE_ENV_CASES = {
-    "sandbox": {"MEM_SANDBOX": "1"},
-}
 
 
 @pytest.mark.parametrize("case", list(RESTORE_ARGV_CASES))
@@ -420,16 +416,6 @@ def test_a_restore_the_binary_cannot_parse_goes_to_python_before_any_write(
     defers(
         (lone, beside, machine, tmp_path),
         RESTORE_ARGV_CASES[case],
-        setup=restorable("restore"),
-    )
-
-
-@pytest.mark.parametrize("case", list(RESTORE_ENV_CASES))
-def test_a_restore_under_a_sandbox_goes_to_python(case, lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["restore", "live-lesson"],
-        env=RESTORE_ENV_CASES[case],
         setup=restorable("restore"),
     )
 

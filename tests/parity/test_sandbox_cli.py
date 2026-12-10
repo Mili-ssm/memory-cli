@@ -7,9 +7,10 @@ gives the parse error, not the refusal. The refusal names `new --url`, `--projec
 same code and leave the same files and folders. A call it can judge runs on a lone binary (no `mem-py` beside it, so
 a hand-over fails); a call whose answer is Python's (a parse error, a store-less `projects link`) runs beside `mem-py`.
 
-Class (b) commands (the sandbox narrows what they read, G2b): the read-only ones (`SCOPED`) pass `sandboxed` to the
-location resolution and answer natively (`test_sandbox_scope_cli.py` compares what they print); the others keep
-deferring (`DEFERRING`). A guard fails when a command of `main.rs` is in no table.
+Class (b) commands (the sandbox narrows what they read, G2b): the ones whose Python path reaches only the narrowed
+locations and the registry write (`SCOPED`: the read commands and the handle-based writes) pass `sandboxed` and answer
+natively (`test_sandbox_scope_cli.py` compares what they print and write); the
+others keep deferring (`DEFERRING`). A guard fails when a command of `main.rs` is in no table.
 """
 
 from __future__ import annotations
@@ -88,18 +89,21 @@ SCOPED = {
     "search::run": ("search", "x"),
     "stats::run": ("stats",),
 }
-# class (b), writing: the sandbox narrows the read scope, so Python answers first
-DEFERRING = {
-    "hook::run": ("hook", "offload-policy"),
+# class (b), writing handle commands: the same, and no registry write in a sandbox
+SCOPED |= {
     "confirm::run": ("confirm", "x"),
-    "curate::run": ("curate",),
-    "remember::run": ("remember", "a note"),
     "mark::run": ("forget", "x"),
     "moves::run": ("move", "x"),
-    "settle::run": ("settle", "log"),
     "pairs::run": ("merge", "a", "b"),
     "triage::run": ("triage", "hold", "x"),
     "memory::edit::run": ("memory", "edit", "x"),
+}
+# class (b), writing: the sandbox narrows what they read or write beyond the location resolution, so Python answers first
+DEFERRING = {
+    "hook::run": ("hook", "offload-policy"),
+    "curate::run": ("curate",),
+    "remember::run": ("remember", "a note"),
+    "settle::run": ("settle", "log"),
     "edit::project_synthesis::run": ("project-synthesis", "add"),
     "session_index::run": ("session-index",),
 }

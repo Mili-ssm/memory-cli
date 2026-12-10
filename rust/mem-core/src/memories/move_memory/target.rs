@@ -4,7 +4,7 @@
 
 use crate::config::Env;
 use crate::files::{is_dir, is_link, resolve};
-use crate::memories::command::{Outcome, defer};
+use crate::memories::command::{Outcome, defer, refuse};
 use crate::memories::search::Folders;
 use crate::memories::{Memory, Unsupported};
 use std::path::{Component, Path, PathBuf};
@@ -62,9 +62,33 @@ fn unsupported<T>(result: Result<T, Unsupported>) -> Result<T, Outcome> {
     result.or_else(|_| defer("a location Python resolves with side effects"))
 }
 
+/// What a sandboxed session says when the target is not there: it has no parents and no children, so Python's
+/// refusal is known. `to` is a bare word, so `scrub` leaves it alone.
+fn sandboxed_target(to: &str) -> Result<PathBuf, Outcome> {
+    if to == PARENT {
+        return Err(refuse(
+            "no parent project with a memory folder: nothing to move to",
+        ));
+    }
+    if to.contains(['/', '\\']) {
+        return defer("a target path that Python's message scrubs");
+    }
+    Err(refuse(&format!(
+        "{to} is not the parent or a registered child project of this project: mem projects children lists them"
+    )))
+}
+
 /// `_target_root`: the nearest parent for `parent`, else the registered child named by its path from the project
 /// or by its name.
-fn target_root(folders: &Folders, here: &Path, to: &str) -> Result<PathBuf, Outcome> {
+fn target_root(
+    folders: &Folders,
+    here: &Path,
+    to: &str,
+    sandboxed: bool,
+) -> Result<PathBuf, Outcome> {
+    if sandboxed {
+        return sandboxed_target(to);
+    }
     if to == PARENT {
         let parents = unsupported(folders.parents(here))?;
         return parents
@@ -100,7 +124,7 @@ pub(super) fn resolve_target(
     if source != here.join(LOCAL_FOLDER) || !in_source {
         return defer("a project whose memories are linked");
     }
-    let root = target_root(&folders, &here, to)?;
+    let root = target_root(&folders, &here, to, sandboxed)?;
     if root == here {
         return defer("the target is this project: Python refuses");
     }
@@ -133,5 +157,39 @@ mod tests {
     fn a_path_that_is_not_plain_has_no_relative_form() {
         assert_eq!(rel("h/ws", "/h/ws/proj"), None);
         assert_eq!(rel("/h/ws/../x", "/h/ws/proj"), None);
+    }
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::sandboxed_target;
+    use crate::memories::command::Outcome;
+
+    fn stderr_of(to: &str) -> Option<String> {
+        match sandboxed_target(to) {
+            Err(Outcome::Done {
+                stderr, code: 2, ..
+            }) => Some(stderr),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_sandboxed_session_has_no_parent_and_no_child_to_move_to() {
+        assert_eq!(
+            stderr_of("parent").as_deref(),
+            Some("mem: no parent project with a memory folder: nothing to move to\n")
+        );
+        assert_eq!(
+            stderr_of("kid").as_deref(),
+            Some(
+                "mem: kid is not the parent or a registered child project of this project: mem projects children lists them\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_target_path_is_left_to_python_which_scrubs_it() {
+        assert!(matches!(sandboxed_target("a/b"), Err(Outcome::Defer(_))));
     }
 }

@@ -256,7 +256,6 @@ DEFERRED = {
     "global-flag-project-handle": (["distinct", "--global", "m:alpha", "m:gamma"], {}),
     "broken-record": (["distinct", "m:alpha", "m:broken"], {}),
     "datetime-value": (["distinct", "m:datetime-record", "m:alpha"], {}),
-    "sandbox": (["distinct", "m:alpha", "m:beta"], {"MEM_SANDBOX": "1"}),
 }
 
 

@@ -1,4 +1,7 @@
-"""The read scope of a sandboxed session (`MEM_SANDBOX=1`), native against Python, for the read commands.
+"""The read scope of a sandboxed session (`MEM_SANDBOX=1`), native against Python, for the read commands and the
+handle-based writes (confirm, observe, forget, refute, restore, move, distinct, supersede, merge, triage, memory
+edit). The writes run on their own machine (`sandbox_scope_world`) and are compared on exit code, output and every
+file they write; a sandboxed session also writes no registry.
 
 A sandboxed session reads only the project's own `.memory/`: no linked store folder (`locations.linked`), no parents
 (`parents.find_parents`), no children (`children.find_children`). The machine here has every one of them, so the
@@ -16,7 +19,8 @@ from typing import TYPE_CHECKING
 import pytest
 from parity import matching_store, memory_search_store, rules_store
 from parity.install_world import build_install
-from parity.write_cli_world import LAUNCHER
+from parity import sandbox_scope_world as world
+from parity.write_cli_world import LAUNCHER, Call, compare, execute, reset
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -198,3 +202,98 @@ def test_the_sandbox_changes_what_stats_counts(installed, machine, extra):
     assert wide[0] == 0, wide
     assert wide != narrow
     assert run(installed.mem, machine, ["stats"], env | extra | SANDBOX) == narrow
+
+
+# --- the handle-based writes --------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def writes(tmp_path_factory):
+    return world.build(tmp_path_factory.mktemp("sandbox-scope-writes"))
+
+
+NEW_CLAIM = "A claim of the project, reworded"
+WRITES = {
+    "confirm": ([["confirm", "own-lesson"]], 0),
+    "observe": ([["observe", "own-lesson"]], 0),
+    "confirm-global": ([["confirm", "--global", "g-lesson"]], 0),
+    "refute": ([["refute", "own-lesson", "--because", "stale"]], 0),
+    "forget-restore": ([["forget", "own-lesson"], ["restore", "own-lesson"]], 0),
+    "distinct": ([["distinct", "m:own-lesson", "m:own-two"]], 0),
+    "supersede": ([["supersede", "own-lesson", "own-two"]], 0),
+    "merge": ([["merge", "own-lesson", "own-two"]], 0),
+    "triage-accept": ([["triage", "accept", "--project-scope", "own-pending"]], 0),
+    "triage-hold": ([["triage", "hold", "g-pending", "--because", "later"]], 0),
+    "memory-edit": ([["memory", "edit", "own-edit", "--claim", NEW_CLAIM]], 0),
+    "move-parent": ([["move", "own-lesson", "--to", "parent"]], 2),
+    "move-child": ([["move", "own-lesson", "--to", "child"]], 2),
+}
+# the handle lives in the linked store folder: found when the session is not sandboxed, unknown (or the pair refused)
+# in the sandbox, which Python words and the binary must word alike
+HIDDEN = {
+    "confirm": ["confirm", "linked-lesson"],
+    "refute": ["refute", "linked-lesson"],
+    "forget": ["forget", "linked-lesson"],
+    "distinct": ["distinct", "m:linked-lesson", "m:linked-two"],
+    "supersede": ["supersede", "linked-lesson", "linked-two"],
+    "merge": ["merge", "linked-lesson", "linked-two"],
+    "triage": ["triage", "accept", "--project-scope", "linked-pending"],
+    "memory-edit": ["memory", "edit", "linked-lesson", "--claim", NEW_CLAIM],
+}
+
+
+def calls_of(args: list[list[str]], extra: dict[str, str], where: str = world.HERE) -> list[Call]:
+    return [Call(one, env=extra, where=where) for one in args]
+
+
+def registry_of(work: Path) -> bytes:
+    return (work / "home" / "data" / "projects.json").read_bytes()
+
+
+def python_run(machine, tmp_path, args: list[list[str]], extra: dict[str, str], where=world.HERE):
+    """Python alone on a fresh copy: its results, and the registry file it leaves."""
+    work = reset(machine, tmp_path / "control")
+    results = execute([str(LAUNCHER)], machine, work, calls_of(args, extra, where))
+    return results, registry_of(work)
+
+
+@pytest.mark.parametrize("name", WRITES)
+def test_a_sandboxed_write_writes_what_python_writes(name, lone, writes, tmp_path):
+    args, code = WRITES[name]
+    results = compare(lone, writes, tmp_path, calls_of(args, SANDBOX))
+    assert results[-1][0] == code, results
+
+
+@pytest.mark.parametrize("name", HIDDEN)
+def test_a_handle_the_sandbox_hides_is_refused_as_python_refuses_it(name, beside, writes, tmp_path):
+    """The control: without the sandbox the command acts on the linked folder's record. An unknown handle is Python's
+    to word (the binary hands it over, as it does unsandboxed), so this runs beside `mem-py`."""
+    wide, _ = python_run(writes, tmp_path, [HIDDEN[name]], {})
+    assert wide[-1][0] == 0, wide
+    [(code, _, err)] = compare(beside, writes, tmp_path, calls_of([HIDDEN[name]], SANDBOX))
+    assert (code, err.startswith("mem: ")) == (2, True)
+
+
+@pytest.mark.parametrize("name", ["confirm", "forget-restore", "memory-edit", "triage-accept"])
+def test_the_sandbox_changes_which_record_a_linked_project_writes(name, writes, tmp_path):
+    """The control: the project's own `.memory/` is not read by a linked project that is not sandboxed."""
+    args, _ = WRITES[name]
+    narrow, _ = python_run(writes, tmp_path, args, SANDBOX)
+    wide, _ = python_run(writes, tmp_path, args, {})
+    assert narrow[0][0] == 0, narrow
+    assert wide[0][0] != 0, wide
+
+
+@pytest.mark.parametrize("name", ["confirm", "refute", "memory-edit", "move-parent"])
+def test_a_sandboxed_write_leaves_the_registry_of_projects_alone(name, lone, writes, tmp_path):
+    """Python records the project in `projects.json` after a write; a sandboxed session writes no registry."""
+    args, _ = WRITES[name]
+    before = registry_of(reset(writes, tmp_path / "before"))
+    _, wide = python_run(writes, tmp_path, args, {})
+    _, narrow = python_run(writes, tmp_path, args, SANDBOX)
+    assert narrow == before
+    work = reset(writes, tmp_path / "native")
+    execute(lone, writes, work, calls_of(args, SANDBOX))
+    assert registry_of(work) == before
+    if name != "move-parent":  # a refused move registers nothing, sandboxed or not
+        assert wide != before
