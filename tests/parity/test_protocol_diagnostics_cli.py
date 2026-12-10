@@ -246,6 +246,7 @@ def _crlf(w: World) -> None:
 
 
 NATIVE: dict[str, Case] = {
+    "sandboxed-session": _case(("diagnostics",), with_plugin, {"MEM_SANDBOX": "1"}),
     "flag-claude": _case((*HOST, "claude"), with_plugin, check=lambda r: r["host"] == "claude"),
     "flag-codex": _case(
         (*HOST, "codex"),
@@ -584,7 +585,6 @@ def _unsearchable_roles(w: World) -> None:
 
 # What the binary hands to Python: the setup, the arguments and the environment of each case.
 DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
-    "sandbox": (("diagnostics",), with_plugin, {"MEM_SANDBOX": "1"}),
     "abbreviated-option": ((*HOST[:1], "--ho", "claude"), with_plugin, {}),
     "equals-form": (("diagnostics", "--host=claude"), with_plugin, {}),
     "bad-choice": ((*HOST, "vim"), with_plugin, {}),
@@ -715,6 +715,7 @@ def test_the_binary_prints_the_revisions_python_holds(commands, tmp_path):
     "env",
     [
         {},
+        {"MEM_SANDBOX": "1"},
         {"MEM_REQUIRE_PROTOCOL": "2"},
         {"MEM_REQUIRE_PROTOCOL": "1"},
         {"MEM_STORE": "~nosuchuser/x"},
@@ -727,7 +728,6 @@ def test_protocol_ignores_the_store(args, env, commands, tmp_path):
 
 
 PROTOCOL_DEFERRED: dict[str, tuple[tuple[str, ...], dict[str, str | None]]] = {
-    "sandbox": (("protocol",), {"MEM_SANDBOX": "1"}),
     "abbreviated-help": (("protocol", "--he"), {}),
     "stray-word": (("protocol", "extra"), {}),
     "double-dash": (("protocol", "--"), {}),

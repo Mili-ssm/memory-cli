@@ -432,6 +432,12 @@ def hold_curation_lock() -> Callable[[Path], None]:
     return hold
 
 
+@pytest.mark.parametrize("args", [COMMIT, HOOK], ids=["commit", "hook"])
+def test_a_sandboxed_session_commits_as_python_does(args, lone, machine, tmp_path):
+    """Python's sandbox lists no file for a push, so the commit goes ahead."""
+    assert run_one(lone, machine, tmp_path, args, touch_note, env={"MEM_SANDBOX": "1"})[0] == 0
+
+
 def test_the_hook_commits_silently_and_logs_the_call(lone, machine, tmp_path):
     assert run_one(lone, machine, tmp_path, HOOK, touch_note) == (0, "", "")
 
@@ -617,7 +623,6 @@ DEFERRED = {
     "hook-push-listed": ([*COMMIT, "--hook"], {}, chain(list_for_push, touch_note)),
     "hook-merge-marker": ([*COMMIT, "--hook"], {}, chain(merge_marker, touch_note)),
     "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),
-    "hook-sandbox": ([*COMMIT, "--hook"], {"MEM_SANDBOX": "1"}, touch_note),
     "listing-flag": (["history", "-n", "2", "commit"], {}, touch_note),
     "log": (["history"], {}, None),
     "message-glued": ([*COMMIT, "-mtext"], {}, touch_note),
@@ -635,7 +640,6 @@ DEFERRED = {
     "lock-is-a-link": (COMMIT, {}, chain(lock_link, touch_note)),
     "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
     "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
-    "sandbox": (COMMIT, {"MEM_SANDBOX": "1"}, touch_note),
     "store-that-does-not-exist": (["--root", "NOWHERE", *COMMIT], {}, None),
 }
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8

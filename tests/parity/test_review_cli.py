@@ -356,7 +356,9 @@ def test_a_pinned_clock_is_the_day_unless_the_option_names_one(env, args, comman
 
 
 def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
-    same(commands, (tmp_path, all_three), ["--today", "2021-06-01"], "lone", env={"MEM_SANDBOX": "1"})
+    same(
+        commands, (tmp_path, all_three), ["--today", "2021-06-01"], "lone", env={"MEM_SANDBOX": "1"}
+    )
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

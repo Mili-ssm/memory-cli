@@ -3,7 +3,7 @@
 `compact-log --hook` is the check of `mem hook post-compact` on input read the way `sys.stdin` reads it, so the
 projects, the hook inputs and the snapshot of `test_hook_post_compact_cli` are reused. Python runs each case; the lone
 binary (no `mem-py` beside it) must answer by itself, so an unexpected hand-over fails. What the binary leaves to Python
-(an unknown character class, JSON only Python reads, a sandboxed session, a gone current folder, a parse error) runs
+(an unknown character class, JSON only Python reads, a gone current folder, a parse error) runs
 with `mem-py` beside it equal to Python, and alone it writes nothing: files and folders are compared with a fresh project.
 """
 
@@ -148,6 +148,17 @@ def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
     assert line["mismatches"] == 1 and line["marker"] is True
 
 
+@POSIX
+@pytest.mark.parametrize(
+    ("data", "args"),
+    [(hooks.summary("x"), None), (None, ("compact-log",))],
+    ids=["hook", "no-hook"],
+)
+def test_a_sandboxed_session_is_answered_natively(data, args, commands, tmp_path):
+    kw = {"env": {"MEM_SANDBOX": "1"}, **({"args": args} if args else {})}
+    native(commands, tmp_path, data, **kw)
+
+
 @pytest.mark.parametrize(
     "data", [hooks.summary(hooks.block("gone.md")), None], ids=["summary", "none"]
 )
@@ -246,9 +257,11 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
 
 # What the binary hands to Python: `before` is true when it decides before standard input is read.
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
-    name: case for name, case in hooks.DEFERRED.items() if "args" not in case[1]
+    name: case
+    for name, case in hooks.DEFERRED.items()
+    if "args" not in case[1]
+    and name != "sandbox"  # the sandbox case of the other hooks stays theirs
 } | {
-    "no-hook-sandbox": (None, {"env": {"MEM_SANDBOX": "1"}, "args": ("compact-log",)}, True),
     "abbreviated-option": (hooks.summary("x"), {"args": ("compact-log", "--ho")}, True),
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),

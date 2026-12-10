@@ -497,7 +497,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, m
 
 def test_a_sandboxed_session_is_answered_as_python_answers(lone, machine, tmp_path):
     run_both(
-        lone, machine, tmp_path, apply(), proposal_file(machine), random_group=True, env={"MEM_SANDBOX": "1"}
+        lone,
+        machine,
+        tmp_path,
+        apply(),
+        proposal_file(machine),
+        random_group=True,
+        env={"MEM_SANDBOX": "1"},
     )
 
 

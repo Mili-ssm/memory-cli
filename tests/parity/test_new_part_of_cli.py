@@ -268,6 +268,7 @@ def test_a_sandboxed_session_writes_what_python_writes_with_part_of(lone, machin
     code, _, _ = run_one(lone, machine, tmp_path, linked(), env={"MEM_SANDBOX": "1"})
     assert code == 0
 
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_with_part_of_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
