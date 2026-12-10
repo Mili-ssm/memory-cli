@@ -84,10 +84,6 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Ordered<V> {
     }
 }
 
-fn text(out: &mut String, value: &str) {
-    json::write_string(out, value, json::Mode::Utf8);
-}
-
 /// `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"` for a registry of scalar-valued entries.
 fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
     if registry.is_empty() {
@@ -96,14 +92,14 @@ fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
     let mut out = String::from("{\n");
     for (at, (name, entry)) in registry.iter().enumerate() {
         out.push_str("  ");
-        text(&mut out, name);
+        json::write_string(&mut out, name, json::Mode::Utf8);
         out.push_str(": {\n");
         for (inner, (key, value)) in entry.iter().enumerate() {
             out.push_str("    ");
-            text(&mut out, key);
+            json::write_string(&mut out, key, json::Mode::Utf8);
             out.push_str(": ");
             match value {
-                Scalar::Text(v) => text(&mut out, v),
+                Scalar::Text(v) => json::write_string(&mut out, v, json::Mode::Utf8),
                 Scalar::Null => out.push_str("null"),
                 Scalar::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
                 Scalar::Int(v) => out.push_str(v),

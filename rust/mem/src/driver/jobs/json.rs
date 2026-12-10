@@ -50,7 +50,7 @@ impl Json {
     #[must_use]
     pub(crate) fn dumps(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out, true, None, 0);
+        self.write(&mut out, Mode::Ascii, None, 0);
         out
     }
 
@@ -58,11 +58,11 @@ impl Json {
     #[must_use]
     pub(crate) fn dumps_indented(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out, false, Some(1), 0);
+        self.write(&mut out, Mode::Utf8, Some(1), 0);
         out
     }
 
-    fn write(&self, out: &mut String, ascii: bool, indent: Option<usize>, depth: usize) {
+    fn write(&self, out: &mut String, mode: Mode, indent: Option<usize>, depth: usize) {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
@@ -75,13 +75,13 @@ impl Json {
                 out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
             }
             Json::Float(f) => out.push_str(&repr_float(*f)),
-            Json::Str(text) => write_string(out, text, ascii),
+            Json::Str(text) => py_json::write_string(out, text, mode),
             Json::List(items) => write_items(
                 out,
                 items.iter().map(|v| (None, v)),
                 '[',
                 ']',
-                ascii,
+                mode,
                 indent,
                 depth,
             ),
@@ -90,7 +90,7 @@ impl Json {
                 pairs.iter().map(|(k, v)| (Some(k.as_str()), v)),
                 '{',
                 '}',
-                ascii,
+                mode,
                 indent,
                 depth,
             ),
@@ -104,7 +104,7 @@ fn write_items<'a>(
     items: impl ExactSizeIterator<Item = (Option<&'a str>, &'a Json)>,
     open: char,
     close: char,
-    ascii: bool,
+    mode: Mode,
     indent: Option<usize>,
     depth: usize,
 ) {
@@ -120,21 +120,16 @@ fn write_items<'a>(
             None => {}
         }
         if let Some(key) = key {
-            write_string(out, key, ascii);
+            py_json::write_string(out, key, mode);
             out.push_str(": ");
         }
-        value.write(out, ascii, indent, depth + 1);
+        value.write(out, mode, indent, depth + 1);
     }
     if let (Some(width), false) = (indent, empty) {
         out.push('\n');
         out.push_str(&" ".repeat(width * depth));
     }
     out.push(close);
-}
-
-fn write_string(out: &mut String, text: &str, ascii: bool) {
-    let mode = if ascii { Mode::Ascii } else { Mode::Utf8 };
-    py_json::write_string(out, text, mode);
 }
 
 impl<'de> Deserialize<'de> for Json {

@@ -8,6 +8,7 @@
 //! and `code_points` gives the ordering Python sorts by.
 
 use crate::py::PyError;
+use crate::py::json::surrogate_of;
 use crate::py::repr::repr_str;
 use sha1::{Digest, Sha1};
 use std::ffi::OsStr;
@@ -241,21 +242,11 @@ pub fn is_named(name: &str, wanted: &str) -> bool {
     same_name(name, wanted)
 }
 
-const ESCAPE_BASE: u32 = 0x10_ff00;
-
-/// The lone surrogate U+DC80..=U+DCFF that Python holds where `c` is the stand-in of an invalid byte, else `None`.
-#[must_use]
-pub fn surrogate_of(c: char) -> Option<u32> {
-    let n = u32::from(c);
-    (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff)
-        .contains(&n)
-        .then(|| 0xdc00 + (n - ESCAPE_BASE))
-}
-
 #[cfg(unix)]
 /// The stand-in character of an invalid byte `byte` (0x80 to 0xFF).
 fn escaped(byte: u8) -> char {
-    char::from_u32(ESCAPE_BASE + u32::from(byte)).expect("a private-use code point")
+    char::from_u32(crate::py::json::ESCAPE_BASE + u32::from(byte))
+        .expect("a private-use code point")
 }
 
 /// A file name as Python's `str` reads it (`surrogateescape`), with the stand-ins described above.

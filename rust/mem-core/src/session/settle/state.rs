@@ -108,7 +108,7 @@ impl Json {
                 let _ = write!(out, "{number}");
             }
             Json::Float(number) => out.push_str(&repr_float(*number)),
-            Json::Str(text) => write_string(out, text, true),
+            Json::Str(text) => py_json::write_string(out, text, Mode::Ascii),
             Json::List(items) => {
                 out.push('[');
                 for (at, item) in items.iter().enumerate() {
@@ -125,7 +125,7 @@ impl Json {
                     if at > 0 {
                         out.push_str(", ");
                     }
-                    write_string(out, key, true);
+                    py_json::write_string(out, key, Mode::Ascii);
                     out.push_str(": ");
                     item.write(out);
                 }
@@ -172,17 +172,6 @@ fn number_tokens(text: &str) -> HashSet<&str> {
         tokens.insert(&text[begin..]);
     }
     tokens
-}
-
-/// `json.dumps` of a string: `ensure_ascii=True` escapes every other character as UTF-16 units, `False` keeps
-/// those from U+0020 up and escapes the C0 controls only.
-pub(in crate::session::settle) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
-    let mode = if ensure_ascii {
-        Mode::Ascii
-    } else {
-        Mode::Utf8
-    };
-    py_json::write_string(out, text, mode);
 }
 
 /// The settle state: the keys of its object in Python's order.

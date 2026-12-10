@@ -23,11 +23,7 @@ pub enum Json {
 }
 
 fn write_string(out: &mut String, text: &str) {
-    py_json::write_string(
-        out,
-        text,
-        Mode::AsciiSurrogateEscape(crate::files::surrogate_of),
-    );
+    py_json::write_string(out, text, Mode::AsciiSurrogateEscape);
 }
 
 impl Json {

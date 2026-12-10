@@ -41,9 +41,21 @@ pub enum Mode {
     Utf8,
     /// `ensure_ascii=True`: every other character is `\uXXXX`, one UTF-16 unit at a time.
     Ascii,
-    /// [`Mode::Ascii`], except that a stand-in character of an invalid byte (`stand_in` gives the lone surrogate
-    /// Python holds there) is that one surrogate, as `surrogateescape` text dumps.
-    AsciiSurrogateEscape(fn(char) -> Option<u32>),
+    /// [`Mode::Ascii`], except that a stand-in character of an invalid byte ([`surrogate_of`]) is the one lone
+    /// surrogate Python holds there, as `surrogateescape` text dumps.
+    AsciiSurrogateEscape,
+}
+
+/// The code point of the stand-in character of an invalid byte (0x80 to 0xFF) in a `surrogateescape` text.
+pub const ESCAPE_BASE: u32 = 0x10_ff00;
+
+/// The lone surrogate U+DC80..=U+DCFF that Python holds where `c` is the stand-in of an invalid byte, else `None`.
+#[must_use]
+pub fn surrogate_of(c: char) -> Option<u32> {
+    let n = u32::from(c);
+    (ESCAPE_BASE + 0x80..=ESCAPE_BASE + 0xff)
+        .contains(&n)
+        .then(|| 0xdc00 + (n - ESCAPE_BASE))
 }
 
 /// Appends `text` as `json.dumps` writes a string.
@@ -65,7 +77,7 @@ pub fn write_string(out: &mut String, text: &str, mode: Mode) {
             c => match mode {
                 Mode::Utf8 => out.push(c),
                 Mode::Ascii => push_units(out, c),
-                Mode::AsciiSurrogateEscape(stand_in) => match stand_in(c) {
+                Mode::AsciiSurrogateEscape => match surrogate_of(c) {
                     Some(surrogate) => {
                         let _ = write!(out, "\\u{surrogate:04x}");
                     }
@@ -86,7 +98,7 @@ fn push_units(out: &mut String, c: char) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, OnlyPython, parse, write_string};
+    use super::{Mode, OnlyPython, parse, surrogate_of, write_string};
 
     #[test]
     fn what_only_python_reads_is_told_apart_from_what_nobody_reads() {
@@ -133,16 +145,27 @@ mod tests {
 
     #[test]
     fn the_stand_in_of_an_invalid_byte_follows_the_mode() {
-        let stand_in = |c: char| (c == '\u{10ffe9}').then_some(0xdce9);
-        let text = "\u{10ffe9}\u{10ffe8}";
+        let text = "\u{10ffe9}\u{10ff7f}";
         assert_eq!(
-            dumped(text, Mode::AsciiSurrogateEscape(stand_in)),
-            "\"\\udce9\\udbff\\udfe8\""
+            dumped(text, Mode::AsciiSurrogateEscape),
+            "\"\\udce9\\udbff\\udf7f\""
         );
         assert_eq!(
             dumped(text, Mode::Ascii),
-            "\"\\udbff\\udfe9\\udbff\\udfe8\""
+            "\"\\udbff\\udfe9\\udbff\\udf7f\""
         );
         assert_eq!(dumped(text, Mode::Utf8), format!("\"{text}\""));
+    }
+
+    #[test]
+    fn the_stand_in_range_is_the_surrogate_escape_bytes() {
+        assert_eq!(surrogate_of('\u{10ff80}'), Some(0xdc80));
+        assert_eq!(surrogate_of('\u{10ffff}'), Some(0xdcff));
+        assert_eq!(surrogate_of('\u{10ff7f}'), None);
+        assert_eq!(surrogate_of('a'), None);
+        assert_eq!(
+            dumped("\u{10ff80}a\u{10ffff}", Mode::AsciiSurrogateEscape),
+            "\"\\udc80a\\udcff\""
+        );
     }
 }

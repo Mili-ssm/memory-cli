@@ -3,8 +3,8 @@
 
 use crate::files::code_points;
 use crate::memories::Memory;
+use crate::py::json::{Mode, write_string};
 use crate::py::{is_space, squash};
-use crate::session::settle::state::write_string;
 
 /// `CLAIM_WIDTH`.
 const CLAIM_WIDTH: usize = 70;
@@ -33,7 +33,7 @@ fn short(text: &str) -> String {
 
 fn string(text: &str) -> String {
     let mut out = String::new();
-    write_string(&mut out, text, false);
+    write_string(&mut out, text, Mode::Utf8);
     out
 }
 
