@@ -8,10 +8,10 @@
 
 pub(super) mod fields;
 mod layout;
-mod links;
+pub(in crate::notes) mod links;
 mod references;
 mod schema;
-mod scope;
+pub(in crate::notes) mod scope;
 mod topics;
 mod tree;
 

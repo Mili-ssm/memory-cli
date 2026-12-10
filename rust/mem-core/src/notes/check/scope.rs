@@ -10,7 +10,7 @@ use std::path::Path;
 /// # Errors
 /// [`Stop::Message`] with Python's text for the first argument that is not; [`Stop::Unsupported`] for a path
 /// whose resolution this port does not reproduce (not UTF-8, a NUL).
-pub(super) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop> {
+pub(in crate::notes) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop> {
     let hub = files::real_path(root).map_err(|_| Stop::Unsupported)?;
     let mut found = Vec::new();
     for arg in paths {
@@ -46,7 +46,7 @@ pub(super) fn resolve(root: &Path, paths: &[String]) -> Result<Vec<String>, Stop
 }
 
 /// Whether the problem path `rel` lies in one of `scopes` (no scope means everywhere).
-pub(super) fn contains(scopes: &[String], rel: &str) -> bool {
+pub(in crate::notes) fn contains(scopes: &[String], rel: &str) -> bool {
     scopes.is_empty()
         || scopes.iter().any(|scope| {
             scope == "."
