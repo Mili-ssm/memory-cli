@@ -60,7 +60,7 @@ def literature(title: str, author: str, year: int, body: str = "x\n") -> str:
 
 LRU = "../cache/retry-with-a-token.md"
 LINKS = (
-    f"See [the token note]({LRU}) and [anchored]({LRU}#claim) and [titled]({LRU} \"a title\")\n"
+    f'See [the token note]({LRU}) and [anchored]({LRU}#claim) and [titled]({LRU} "a title")\n'
     f"and [angle](<{LRU}>), [encoded](../cache/retry%2Dwith-a-token.md), "
     f"[other](../cache/lru-evicts.md) and [web](https://example.org/retry-with-a-token.md).\n\n"
     f"[ref]: {LRU}\n\n"
@@ -167,7 +167,9 @@ def stored(rel: str, text: str | bytes) -> Callable[[Path], None]:
     return setup
 
 
-def rename(note: str = "retry-with-a-token", stem: str = "retry-with-a-nonce", *more: str) -> list[str]:
+def rename(
+    note: str = "retry-with-a-token", stem: str = "retry-with-a-nonce", *more: str
+) -> list[str]:
     return ["rename", note, stem, *more]
 
 
@@ -292,8 +294,10 @@ REFUSED = {
     "empty-note": (rename(""), f"mem: {NOT_RENAMED}"),
     "ambiguous": (
         rename("shared-name", "other-name"),
-        "mem: ambiguous: shared-name matches 2 notes: knowledge/cache/shared-name.md, "
-        "knowledge/queue/shared-name.md\n",
+        (
+            "mem: ambiguous: shared-name matches 2 notes: knowledge/cache/shared-name.md, "
+            "knowledge/queue/shared-name.md\n"
+        ),
     ),
     "readme": (rename("knowledge/cache/README.md"), f"mem: knowledge/cache/README.md{NOT_RENAMED}"),
     "a-document": (rename("docs/guide.md"), f"mem: docs/guide.md{NOT_RENAMED}"),
@@ -317,13 +321,17 @@ REFUSED = {
     "instruction": (rename("lonely-note", "use-a-token"), f"mem: {INSTRUCTION}"),
     "instruction-after-so": (
         rename("lonely-note", "cache-so-use-it"),
-        'mem: knowledge name reads as an instruction ("use-..."): rename to a declarative claim such as "x-is-y" '
-        "and update links\n",
+        (
+            'mem: knowledge name reads as an instruction ("use-..."): rename to a declarative claim '
+            'such as "x-is-y" and update links\n'
+        ),
     ),
     "too-long": (
         rename("lonely-note", TOO_LONG),
-        f"mem: knowledge name too long ({len(TOO_LONG)} characters): shorten the filename to at most 80 "
-        "characters (keep the full sentence in `claim`) and update links\n",
+        (
+            f"mem: knowledge name too long ({len(TOO_LONG)} characters): shorten the filename to at "
+            "most 80 characters (keep the full sentence in `claim`) and update links\n"
+        ),
     ),
     "same-name": (
         rename("lonely-note", "lonely-note"),
@@ -382,7 +390,9 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
-NON_ASCII = stored("literature/cache/2018-nonascii-paper.md", literature("Paper", "Ådá Lovelace", 2018))
+NON_ASCII = stored(
+    "literature/cache/2018-nonascii-paper.md", literature("Paper", "Ådá Lovelace", 2018)
+)
 
 
 def test_a_literature_author_that_is_not_ascii_is_python_s(lone, beside, machine, tmp_path):
@@ -445,9 +455,8 @@ def unlocked_on_reset(monkeypatch):
     ],
     ids=["a-linking-file", "the-note", "its-folder", "the-sources-folder"],
 )
-def test_a_read_only_target_refuses_before_any_write(
-    setup, message, unlocked_on_reset, lone, machine, tmp_path
-):
+@pytest.mark.usefixtures("unlocked_on_reset")
+def test_a_read_only_target_refuses_before_any_write(setup, message, lone, machine, tmp_path):
     work = reset(machine, tmp_path / "m")
     setup(work)
     before = snapshot(work)
@@ -541,7 +550,9 @@ def with_a_broken_index(work: Path) -> None:
 def with_mixed_distinct_from(work: Path) -> None:
     note = store_of(work) / "knowledge" / "queue" / "queues-need-limits.md"
     note.write_text(
-        note.read_text("utf-8").replace("[zeta-note,", "[3, zeta-note,"), encoding="utf-8", newline="\n"
+        note.read_text("utf-8").replace("[zeta-note,", "[3, zeta-note,"),
+        encoding="utf-8",
+        newline="\n",
     )
 
 
@@ -576,7 +587,10 @@ DEFERRED = {
         rename(),
         {"setup": skip_on_windows(linked_markdown_file)},
     ),
-    "a-note-is-a-link": (rename("alias-note", "alone-note"), {"setup": skip_on_windows(linked_note)}),
+    "a-note-is-a-link": (
+        rename("alias-note", "alone-note"),
+        {"setup": skip_on_windows(linked_note)},
+    ),
     "the-note-is-in-a-linked-folder": (
         rename("lonely-note", "alone-note"),
         {"setup": skip_on_windows(linked_folder)},
