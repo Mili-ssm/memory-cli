@@ -26,7 +26,7 @@ jobs:
   # the release workflow run everything. A job is never skipped (`!cancelled()`, and it fails when `select` did), because a skipped required check can let a merge through.
   # On Python 3.12 `tests/packaging` runs only in the `wheel` job, against the wheel it builds: in the Windows 3.12 and
   # parity suites its fixture rebuilt the binary with a cold cargo release build (PR #75: setup 240 s and 140 s on one
-  # Windows worker). The Linux/macOS matrix and the nightly Windows legs keep it for 3.14 and 3.15. Windows jobs use
+  # Windows worker). The macOS legs drop it too (its `uv build` timed out at 300 s, 2026-12-10); the Linux matrix and the nightly Windows legs keep it for 3.14 and 3.15. Windows jobs use
   # `windows-no-defender` (Defender real-time scan off).
   select:
     name: select tests
@@ -103,7 +103,14 @@ jobs:
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
-          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20
+          ignore=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # the `wheel` job runs them on macOS: here their `uv build` fixture timed out at 300 s four times on 2026-12-10
+            targets=$(printf '%s\n' $targets | grep -Ev '^tests/packaging(/|$)' || true)
+            if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
+            ignore=(--ignore=tests/packaging)
+          fi
+          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 "${ignore[@]}"
       - name: Nothing to test
         if: needs.select.outputs.tests == ''
         run: echo "::notice::No test is affected by this change"
