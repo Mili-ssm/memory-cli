@@ -169,7 +169,7 @@ fn is_url(value: &Value) -> bool {
 }
 
 /// Whether `value` is a valid `authors` list (`_authors(v) is None`).
-pub(super) fn authors_ok(value: &Value) -> bool {
+pub(in crate::notes) fn authors_ok(value: &Value) -> bool {
     matches!(value, Value::List(items) if !items.is_empty() && items.iter().all(filled))
 }
 

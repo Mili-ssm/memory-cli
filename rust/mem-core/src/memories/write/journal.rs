@@ -65,14 +65,38 @@ pub fn group_line(
     (handle, group): (&str, &str),
     (before, after): (&str, &str),
 ) -> String {
-    object(&[
+    group_object(now, action, (handle, group), (before, after), None)
+}
+
+/// `group_line` for a file that was renamed: the hub-relative path it had before (`from`) ends the line.
+#[must_use]
+pub fn moved_group_line(
+    now: &str,
+    action: &str,
+    (handle, group): (&str, &str),
+    (before, after): (&str, &str),
+    from: &str,
+) -> String {
+    group_object(now, action, (handle, group), (before, after), Some(from))
+}
+
+fn group_object(
+    now: &str,
+    action: &str,
+    (handle, group): (&str, &str),
+    (before, after): (&str, &str),
+    from: Option<&str>,
+) -> String {
+    let mut pairs = vec![
         ("t", now),
         ("action", action),
         ("handle", handle),
         ("group", group),
         ("before", before),
         ("after", after),
-    ])
+    ];
+    pairs.extend(from.map(|from| ("from", from)));
+    object(&pairs)
 }
 
 /// The line `undo_marker_line` gives: the restore that used the log entry with this `key`.

@@ -145,7 +145,7 @@ pub(super) fn fields(context: &Context, out: &mut Vec<Problem>) -> Result<(), St
 
 /// The slug of an ASCII author name (`slugify`); `None` for a name with other characters, which Python
 /// normalizes (NFKD) first.
-fn slug(name: &str) -> Option<String> {
+pub(in crate::notes) fn slug(name: &str) -> Option<String> {
     name.is_ascii().then(|| {
         name.to_ascii_lowercase()
             .chars()
@@ -154,7 +154,7 @@ fn slug(name: &str) -> Option<String> {
     })
 }
 
-fn starts_with_author(tokens: &[&str], first: &str) -> bool {
+pub(in crate::notes) fn starts_with_author(tokens: &[&str], first: &str) -> bool {
     (1..=tokens.len()).any(|k| tokens[..k].concat() == first)
 }
 

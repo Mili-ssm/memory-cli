@@ -153,7 +153,9 @@ fn quoted(path: &Path) -> String {
     text
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+/// The lowercase hexadecimal SHA-256 of `data` (`hashlib.sha256(data).hexdigest()`).
+#[must_use]
+pub fn sha256_hex(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 

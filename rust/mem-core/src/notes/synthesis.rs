@@ -35,8 +35,8 @@ pub(in crate::notes) use self::join::{
 pub use self::library::{Library, SectionHit};
 pub(in crate::notes) use self::link::section_ref;
 pub use self::link::{AttachRequest, attach_note};
-pub(in crate::notes) use self::part::read_body;
 pub use self::part::{PartRequest, Verb, write_part};
+pub(in crate::notes) use self::part::{log_is_usable, read_body};
 pub(in crate::notes) use self::section::bumped;
 pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,

@@ -84,4 +84,7 @@ pub use supersede::{supersede, supersede_deferral, supersede_pair};
 pub use terms::{Request as TermsRequest, terms_command};
 pub use triage::{Verb as TriageVerb, triage};
 pub use unsupported::Unsupported;
-pub use write::{Changes, UpdateError, group_line, log_before, log_text_before, update, writable};
+pub use write::{
+    Changes, UpdateError, group_line, log_before, log_text_before, moved_group_line, update,
+    writable,
+};

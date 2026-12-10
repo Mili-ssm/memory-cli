@@ -62,6 +62,24 @@ fn strip_code(text: &str) -> String {
     blank_code_spans(&kept.join("\n"))
 }
 
+/// The text with each fenced line and each code span replaced by spaces (`_link_edits`' mask): every other character
+/// keeps its line and its column.
+pub(in crate::notes) fn mask_code(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let kept: Vec<String> = lines
+        .iter()
+        .zip(in_fence(&lines))
+        .map(|(line, fenced)| {
+            if fenced {
+                " ".repeat(line.chars().count())
+            } else {
+                (*line).to_owned()
+            }
+        })
+        .collect();
+    mask_code_spans(&kept.join("\n"))
+}
+
 /// Whether a blank line (a newline, spaces or tabs, a newline) starts at `at`.
 fn blank_line_at(bytes: &[u8], at: usize) -> bool {
     bytes[at] == b'\n'
@@ -74,6 +92,21 @@ fn blank_line_at(bytes: &[u8], at: usize) -> bool {
 /// `_CODE_SPAN.sub(_blank, text)`: a run of `n` backticks, text with no blank line, and the next run of exactly
 /// `n` backticks; the span's characters become its newlines. A run that closes nothing is skipped whole.
 pub(super) fn blank_code_spans(text: &str) -> String {
+    replace_code_spans(text, |span| "\n".repeat(span.matches('\n').count()))
+}
+
+/// `_CODE_SPAN.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)`: each span's characters become spaces, its
+/// newlines stay, so every other character keeps its place in its line.
+fn mask_code_spans(text: &str) -> String {
+    replace_code_spans(text, |span| {
+        span.chars()
+            .map(|c| if c == '\n' { '\n' } else { ' ' })
+            .collect()
+    })
+}
+
+/// `_CODE_SPAN.sub(blank, text)` with the replacement of a span given.
+fn replace_code_spans(text: &str, blank: impl Fn(&str) -> String) -> String {
     let bytes = text.as_bytes();
     let run_end = |from: usize| from + bytes[from..].iter().take_while(|b| **b == b'`').count();
     let mut out = String::with_capacity(text.len());
@@ -102,7 +135,7 @@ pub(super) fn blank_code_spans(text: &str) -> String {
         }
         if let Some(end) = close {
             out.push_str(&text[copied..at]);
-            out.push_str(&"\n".repeat(text[at..end].matches('\n').count()));
+            out.push_str(&blank(&text[at..end]));
             copied = end;
             at = end;
         } else {
@@ -114,7 +147,7 @@ pub(super) fn blank_code_spans(text: &str) -> String {
 }
 
 /// `urllib.parse.unquote`: `%XX` escapes decoded as UTF-8, invalid bytes replaced.
-pub(super) fn unquote(text: &str) -> String {
+pub(in crate::notes) fn unquote(text: &str) -> String {
     if !text.contains('%') {
         return text.to_owned();
     }
@@ -136,6 +169,22 @@ pub(super) fn unquote(text: &str) -> String {
     String::from_utf8_lossy(&raw).into_owned()
 }
 
+/// `_target_spans`: the byte span of the target of each inline link in `line`, and of its reference definition
+/// when `refs`.
+pub(in crate::notes) fn target_spans(line: &str, refs: bool) -> Vec<(usize, usize)> {
+    let span = |c: regex::Captures| c.get(1).or_else(|| c.get(2)).map(|m| (m.start(), m.end()));
+    let mut spans: Vec<(usize, usize)> = LINK.captures_iter(line).filter_map(span).collect();
+    if refs && let Some(c) = REFDEF.captures(line) {
+        spans.extend(span(c));
+    }
+    spans
+}
+
+/// Whether a link target is no relative file: an anchor, a `mailto:` or one with a scheme.
+pub(in crate::notes) fn is_external(target: &str) -> bool {
+    target.starts_with(['#']) || target.starts_with("mailto:") || SCHEME.is_match(target)
+}
+
 /// A relative link outside code: its line, its target as written and the decoded file part of the target.
 pub(in crate::notes) struct Link {
     pub line: usize,
@@ -148,17 +197,9 @@ pub(in crate::notes) struct Link {
 pub(in crate::notes) fn relative_links(text: &str, refs: bool) -> Vec<Link> {
     let mut found = Vec::new();
     for (index, line) in strip_code(text).split('\n').enumerate() {
-        let mut spans: Vec<&str> = LINK
-            .captures_iter(line)
-            .filter_map(|c| c.get(1).or_else(|| c.get(2)))
-            .map(|m| m.as_str())
-            .collect();
-        if refs && let Some(c) = REFDEF.captures(line) {
-            spans.extend(c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()));
-        }
-        for target in spans {
-            if target.starts_with(['#']) || target.starts_with("mailto:") || SCHEME.is_match(target)
-            {
+        for (start, end) in target_spans(line, refs) {
+            let target = &line[start..end];
+            if is_external(target) {
                 continue;
             }
             let file_part = unquote(target.split('#').next().unwrap_or(""));

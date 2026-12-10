@@ -145,7 +145,7 @@ fn plan(
 }
 
 /// The log, which must be absent or a regular file: Python's append fails otherwise and says it its own way.
-pub(super) fn log_is_usable(log: &Path) -> bool {
+pub(in crate::notes) fn log_is_usable(log: &Path) -> bool {
     match std::fs::symlink_metadata(log) {
         Ok(meta) => meta.is_file(),
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
