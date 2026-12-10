@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 from memory_cli.core.resources import PACKAGE_DIR
 from memory_cli.session import handoff
-from parity.conftest import MEM_NAME
+from parity.write_cli_world import MEM_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

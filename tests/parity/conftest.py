@@ -12,10 +12,9 @@ from typing import Any
 import pytest
 from memory_cli.core import frontmatter
 from parity import corpus
-from parity.write_cli_world import LAUNCHER
+from parity.write_cli_world import LAUNCHER, MEM_NAME
 from support import process_mode
 
-MEM_NAME = "mem.exe" if os.name == "nt" else "mem"  # Windows starts a program by its suffix
 _BINARY_ENV = os.environ.get(
     "MEM_RUST_BIN"
 )  # read at import: the per-test environment drops `MEM_*`
