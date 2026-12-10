@@ -11,6 +11,7 @@ use crate::cli::{self, Parsed, Step};
 use clap::{Arg, ArgMatches, Command};
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Filters, Stop};
+use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
 const DEFAULT_LIMIT: usize = 50;
@@ -92,13 +93,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let found = match notes::matching_notes(&root, &filters) {
         Ok(found) => found,
         Err(Stop::Message(message)) => {
-            eprintln!("mem: cannot find: {message}");
+            text_mode::write_stderr(&format!("mem: cannot find: {message}\n"));
             return Some(1);
         }
         Err(Stop::Unsupported) => return None,
     };
     for warning in &found.warnings {
-        eprintln!("{warning}");
+        text_mode::write_stderr(&format!("{warning}\n"));
     }
     let total = found.notes.len();
     let start = offset.min(total);

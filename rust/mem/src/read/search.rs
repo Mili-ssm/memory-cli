@@ -23,6 +23,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::{self, Env};
 use mem_core::memories::tokenize;
 use mem_core::notes::Detail;
+use mem_core::platform::text_mode;
 use mem_core::usage;
 use run::Stream;
 use std::ffi::OsString;
@@ -316,10 +317,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let mut stderr = std::io::stderr().lock();
     for (stream, text) in &done.events {
         let written = match stream {
-            Stream::Out => stdout.write_all(text.as_bytes()),
+            Stream::Out => stdout.write_all(&text_mode::native(text.as_bytes())),
             Stream::Err => stdout
                 .flush()
-                .and_then(|()| stderr.write_all(text.as_bytes())),
+                .and_then(|()| stderr.write_all(&text_mode::native(text.as_bytes()))),
         };
         if written.is_err() && *stream == Stream::Out {
             return Some(BROKEN_PIPE);

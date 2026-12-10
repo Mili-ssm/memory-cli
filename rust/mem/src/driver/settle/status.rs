@@ -5,6 +5,7 @@ use super::plan::state_of;
 use crate::driver::jobs::{self, STALE_RUNNING_SECONDS, json::Json};
 use mem_core::config::Env;
 use mem_core::platform::files;
+use mem_core::platform::text_mode;
 use mem_core::py::repr_float;
 use std::path::Path;
 
@@ -76,7 +77,7 @@ pub(super) fn show(store: &Path, env: &Env) -> Option<i32> {
     let data = jobs::read_status(&state_of(store, env)?).ok()?;
     let out = lines(&data, jobs::now())?;
     for line in out {
-        println!("{line}");
+        text_mode::write_stdout(&format!("{line}\n"));
     }
     Some(0)
 }
@@ -90,10 +91,10 @@ pub(super) fn ack(store: &Path, env: &Env) -> Option<i32> {
     }
     if let Err(error) = jobs::ack_state(&dir, jobs::now()) {
         // Only a failure the check above cannot see (a full disk, a race): Python's traceback is not reproduced.
-        eprintln!("mem-settle: {}", error.text());
+        text_mode::write_stderr(&format!("mem-settle: {}\n", error.text()));
         return Some(1);
     }
-    println!("acknowledged: the failure line is cleared");
+    text_mode::write_stdout("acknowledged: the failure line is cleared\n");
     Some(0)
 }
 

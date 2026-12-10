@@ -3,8 +3,7 @@
 
 #![expect(
     clippy::print_stderr,
-    clippy::print_stdout,
-    reason = "the failure to start the engine and what a driver reports are told on the terminal"
+    reason = "the failure to start the engine is told on the terminal"
 )]
 
 pub mod driver;

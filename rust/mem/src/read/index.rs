@@ -10,6 +10,7 @@ use crate::cli::{self, Parsed, Step};
 use clap::Command;
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Stop};
+use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
 const STORE_MARKER: &str = "mem-store.yaml";
@@ -55,7 +56,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             Some(cli::emit(out.as_bytes(), b"").err().unwrap_or(0))
         }
         Err(Stop::Message(message)) => {
-            eprintln!("mem: cannot build the index: {message}");
+            text_mode::write_stderr(&format!("mem: cannot build the index: {message}\n"));
             Some(1)
         }
         Err(Stop::Unsupported) => None,

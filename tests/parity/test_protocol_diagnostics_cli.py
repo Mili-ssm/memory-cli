@@ -22,12 +22,13 @@ from parity.write_cli_world import LAUNCHER
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        os.name == "nt", reason="the binary hands every Windows diagnostics to Python"
-    ),
-]
+pytestmark = pytest.mark.slow
+POSIX = pytest.mark.skipif(
+    os.name == "nt", reason="the binary hands every Windows diagnostics report to Python"
+)
+WINDOWS = pytest.mark.skipif(
+    os.name != "nt", reason="the hand-over of every report is Windows-only"
+)
 Result = tuple[int, str, str, dict[str, bytes], dict[str, bytes]]
 Setup = Callable[["World"], object]
 HOOKS = {
@@ -54,6 +55,11 @@ class World:
             "PYTHONUTF8": "1",
             "MEM_PLUGIN_ROOT": str(root / "plugin"),
         }
+        if os.name == "nt":  # Python and the binary cannot start without them
+            self.env["USERPROFILE"] = str(root / "home")
+            self.env["APPDATA"] = str(root / "home" / "AppData" / "Roaming")
+            self.env["LOCALAPPDATA"] = str(root / "home" / "AppData" / "Local")
+            self.env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT")
 
     def write(self, relative: str, text: str | bytes) -> Path:
         path = self.root / relative
@@ -510,6 +516,7 @@ NATIVE: dict[str, Case] = {
 }
 
 
+@POSIX
 @pytest.mark.parametrize("case", NATIVE, ids=list(NATIVE))
 def test_diagnostics_is_native_and_byte_equal(case, commands, tmp_path):
     args, setup, env, check = NATIVE[case]
@@ -517,12 +524,14 @@ def test_diagnostics_is_native_and_byte_equal(case, commands, tmp_path):
     assert check(report) in {None, True}
 
 
+@POSIX
 @pytest.mark.skipif(IS_ROOT, reason="root may enter any folder")
 def test_a_store_the_process_cannot_enter_is_not_readable(commands, tmp_path):
     report = native(commands, tmp_path, ("diagnostics",), _unreadable)
     assert report["store"]["readable"] is False
 
 
+@POSIX
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
 def test_a_symlinked_manifest_is_read_through(commands, tmp_path):
     def link(w: World) -> None:
@@ -533,6 +542,7 @@ def test_a_symlinked_manifest_is_read_through(commands, tmp_path):
     assert report["hooks"]["configured"]["SessionStart"] is True
 
 
+@POSIX
 def test_the_report_has_python_s_keys_in_order(commands, tmp_path):
     report = native(commands, tmp_path, (*HOST, "claude"), _site)
     assert list(report) == ["plugin_path", "host", "hooks", "roles", "store", "dependencies"]
@@ -641,6 +651,7 @@ def _fill(env: dict[str, str | None], root: Path) -> dict[str, str | None]:
     return {k: v.replace("<home>", str(root / "home")) if v else v for k, v in env.items()}
 
 
+@POSIX
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
     args, setup, env = DEFERRED[case]
@@ -652,6 +663,20 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     code, out, err, before, after = run(
         commands["lone"], tmp_path / "lone", args, setup, _fill(env, tmp_path / "lone")
     )
+    assert code != 0 and not out and "mem-py" in err
+    assert before == after
+
+
+@WINDOWS
+@pytest.mark.parametrize("args", [("diagnostics",), (*HOST, "claude")])
+def test_every_report_goes_to_python_and_writes_nothing(args, commands, tmp_path):
+    """Windows hands the report over whole. No plugin folder: a printed path would differ between the two worlds."""
+    env: dict[str, str | None] = {"MEM_PLUGIN_ROOT": None}
+    nothing: Setup = lambda _w: None
+    python = run(commands["python"], tmp_path / "python", args, nothing, env)
+    beside = run(commands["rust"], tmp_path / "rust", args, nothing, env)
+    assert settled(beside) == settled(python)
+    code, out, err, before, after = run(commands["lone"], tmp_path / "lone", args, nothing, env)
     assert code != 0 and not out and "mem-py" in err
     assert before == after
 

@@ -10,6 +10,7 @@
 //! wait for itself; Python has one thread of commands).
 
 use super::WINDOWS;
+use super::text_mode;
 use super::{files, locks};
 use crate::config::{self, Env};
 use std::cell::Cell;
@@ -162,13 +163,7 @@ pub fn locked(folder: &Path, command: impl FnOnce() -> i32) -> Result<i32, io::E
     match held(folder, None, command) {
         Ok(code) => Ok(code),
         Err(LockError::Busy(busy)) => {
-            #[expect(
-                clippy::print_stderr,
-                reason = "the lock holder's refusal goes to the user, as in Python"
-            )]
-            {
-                eprintln!("mem: {busy}");
-            }
+            text_mode::write_stderr(&format!("mem: {busy}\n"));
             Ok(BUSY_EXIT)
         }
         Err(LockError::Io(error)) => Err(error),
