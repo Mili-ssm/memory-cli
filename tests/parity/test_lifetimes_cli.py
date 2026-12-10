@@ -177,7 +177,8 @@ def test_the_tables_show_the_layers_and_each_problem_once(lone, machine, tmp_pat
         put(STORE, GOOD + "  bogus: 1\n"), put(USER, "lifetimes:\n  state: 9\n"), put(PROJECT, BAD)
     )
     [(_, out, _)] = compare(lone, machine, tmp_path, [Call(["lifetimes"])], setups)
-    lines = out.splitlines()
+    # the exact bytes, backslashes on Windows included, are compared with Python above; here only the content counts
+    lines = out.replace("\\", "/").splitlines()
     assert lines[0] == "project memories (WORK/home/proj)"
     project, rest = lines[: lines.index("global memories")], lines[lines.index("global memories") :]
     assert f"state\t9\tWORK/{USER}" in project
