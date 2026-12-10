@@ -1,9 +1,15 @@
 //! The argv of `mem-settle` as argparse reads it, for the forms this port reads exactly: `run`, `status` or `ack`
 //! and the options `--store`, `--claude`, `--budget`, `--minutes`, `--runner`, each with its value as the next
-//! argument (only `--store` matters to `status` and `ack`; the others are checked as argparse would and dropped). Anything else (`--dry-run`, `--self-check`, `--opt=value`, an abbreviation, `--help`, a value that
-//! starts with `-`, a second command, a number this port does not read) is [`None`]: Python reads it.
+//! argument (`status` and `ack` use only `--store`; `run` uses all). Anything else (`--dry-run`, `--self-check`,
+//! `--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
+//! does not read) is [`None`]: Python reads it.
 
 use std::ffi::OsString;
+
+/// `settle.state.DEFAULT_MINUTES`.
+const DEFAULT_MINUTES: f64 = 30.0;
+/// `DEFAULT_BUDGET` of `entry/settle.py` (USD).
+const DEFAULT_BUDGET: f64 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -16,6 +22,24 @@ pub(crate) enum Command {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Args {
     pub store: Option<String>,
+    pub claude: Option<String>,
+    pub budget: Option<f64>,
+    pub minutes: Option<f64>,
+    pub runner: Option<String>,
+}
+
+impl Args {
+    /// `budget_of`: a finite number above 0, else the default.
+    #[must_use]
+    pub(crate) fn budget(&self) -> f64 {
+        self.budget.filter(|b| *b > 0.0).unwrap_or(DEFAULT_BUDGET)
+    }
+
+    /// `settle.state.minutes_of`: a number from 0, else the default.
+    #[must_use]
+    pub(crate) fn minutes(&self) -> f64 {
+        self.minutes.unwrap_or(DEFAULT_MINUTES)
+    }
 }
 
 /// A plain decimal (`7`, `0.25`): the one form of a number whose `float()` and Rust's `parse` agree and cannot
@@ -46,14 +70,15 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
                 });
             }
             "--store" => found.store = Some(value().filter(|v| !v.is_empty())?.to_owned()),
-            "--claude" => {
-                value()?;
-            }
-            "--budget" | "--minutes" => {
-                decimal(value()?)?;
-            }
+            "--claude" => found.claude = Some(value()?.to_owned()),
+            "--budget" => found.budget = Some(decimal(value()?)?),
+            "--minutes" => found.minutes = Some(decimal(value()?)?),
             "--runner" => {
-                value().filter(|v| matches!(*v, "claude" | "codex"))?;
+                found.runner = Some(
+                    value()
+                        .filter(|v| matches!(*v, "claude" | "codex"))?
+                        .to_owned(),
+                );
             }
             _ => return None,
         }
@@ -63,7 +88,7 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, parse};
+    use super::{Args, Command, DEFAULT_BUDGET, DEFAULT_MINUTES, parse};
     use std::ffi::OsString;
 
     fn argv(items: &[&str]) -> Vec<OsString> {
@@ -83,12 +108,28 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(command, Command::Run);
-        assert_eq!(args.store.as_deref(), Some("/s"));
-        assert_eq!(parse(&argv(&["status"])).unwrap().0, Command::Status);
         assert_eq!(
-            parse(&argv(&["ack", "--runner", "claude"])).unwrap().0,
-            Command::Ack
+            (args.store.as_deref(), args.minutes, args.budget),
+            (Some("/s"), Some(0.0), Some(0.6))
         );
+        assert_eq!(parse(&argv(&["status"])).unwrap().0, Command::Status);
+        let (command, args) = parse(&argv(&["ack", "--runner", "claude", "--claude", ""])).unwrap();
+        assert_eq!(command, Command::Ack);
+        assert_eq!(
+            (args.runner.as_deref(), args.claude.as_deref()),
+            (Some("claude"), Some(""))
+        );
+    }
+
+    #[test]
+    fn a_budget_that_is_not_above_zero_is_the_default() {
+        let given = |budget: f64| Args {
+            budget: Some(budget),
+            ..Args::default()
+        };
+        assert!((given(0.0).budget() - DEFAULT_BUDGET).abs() < f64::EPSILON);
+        assert!((given(0.6).budget() - 0.6).abs() < f64::EPSILON);
+        assert!((Args::default().minutes() - DEFAULT_MINUTES).abs() < f64::EPSILON);
     }
 
     #[test]

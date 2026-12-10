@@ -1,10 +1,31 @@
-//! What a `mem-settle status` or `ack` call decides before it touches anything: which store and where its state
-//! lives. Each decision reads the world (environment, files) and writes nothing; `None` hands the call to Python.
+//! What a `mem-settle` call decides before it touches anything: which store, where its state lives and, for `run`,
+//! which runner, the environment of the session and of the `mem` calls, the brief. Each decision reads the world
+//! (environment, files) and writes nothing; `None` hands the call to Python.
 
 use super::cli::Args;
+use crate::driver::jobs::{self, json::Json};
+use crate::installation;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
+use mem_core::headless::mem_child_env;
+use mem_core::platform::{executables, files};
+use mem_core::py;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// `SESSION_VARS`: left over from the session that started this process; the run drops them.
+const SESSION_VARS: [&str; 8] = [
+    "CLAUDE_ENV_FILE",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_PLUGIN_DATA",
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_PID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+];
+const BRIEF: &str = "memory_cli/synthesize/briefs/settle-brief.md";
+const LOCK_NAME: &str = "run.lock";
 
 /// The store a call is about.
 pub(super) enum Store {
@@ -42,12 +63,244 @@ pub(super) fn state_of(store: &Path, env: &Env) -> Option<PathBuf> {
     mem_core::session::store_dir(&config::state_dir(env)?, "settle", store).ok()
 }
 
+/// `runner.resolve_runner` for the sources Python reads: the flag, `MEM_RUNNER`, the `runner` config file,
+/// `MEM_RUNNER_OPTION`. `Some` only for `claude` (named or by default): `codex` and a value that is no runner are
+/// Python's, which resolves after the lock and records a `failed` status for the invalid one.
+fn claude_runner(args: &Args, env: &Env) -> Option<()> {
+    let config_line = config::config_line(env, "runner");
+    let sources = [
+        args.runner.as_deref(),
+        env.get_exact("MEM_RUNNER"),
+        config_line.as_deref(),
+        env.get_exact("MEM_RUNNER_OPTION"),
+    ];
+    let named = sources
+        .into_iter()
+        .flatten()
+        .map(py::strip)
+        .find(|v| !v.is_empty());
+    matches!(named, None | Some("claude")).then_some(())
+}
+
+/// Everything a run needs, decided.
+pub(super) struct RunPlan {
+    pub store: PathBuf,
+    pub dir: PathBuf,
+    pub claude: Option<String>,
+    pub budget: f64,
+    pub minutes: f64,
+    /// The environment of the session (`run_env`).
+    pub env: HashMap<String, String>,
+    /// The environment of the `mem` calls (`resources.child_env` of the same).
+    pub child_env: HashMap<String, String>,
+    /// The `mem` binary beside this one.
+    pub mem: PathBuf,
+    /// The brief with its placeholders still in it.
+    pub brief: String,
+}
+
+/// The process environment as text, with `MEM_RUNNER` pinned to the flag and the session's leftovers dropped;
+/// `None` when a variable is not UTF-8 (Python passes it on as it is).
+fn process_env(args: &Args) -> Option<HashMap<String, String>> {
+    let mut vars = HashMap::new();
+    for (name, value) in std::env::vars_os() {
+        vars.insert(name.into_string().ok()?, value.into_string().ok()?);
+    }
+    if let Some(flag) = &args.runner {
+        vars.insert("MEM_RUNNER".to_owned(), flag.clone());
+    }
+    vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
+    Some(vars)
+}
+
+/// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`.
+fn child_env(mut env: HashMap<String, String>, package_parent: &Path) -> HashMap<String, String> {
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let mut parts = vec![package_parent.to_string_lossy().into_owned()];
+    parts.extend(
+        env.get("PYTHONPATH")
+            .map(String::as_str)
+            .unwrap_or_default()
+            .split(separator)
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned),
+    );
+    env.insert("PYTHONPATH".to_owned(), parts.join(separator));
+    if cfg!(windows) {
+        env.entry("PYTHONUTF8".to_owned())
+            .or_insert_with(|| "1".to_owned());
+    }
+    executables::harden_env(&mut env);
+    env
+}
+
+/// The `mem` file in the folder of this binary.
+fn sibling_mem() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "mem.exe" } else { "mem" };
+    let found = std::env::current_exe().ok()?.parent()?.join(name);
+    found.is_file().then_some(found)
+}
+
+/// A `{NAME}` placeholder in `text` (`re.findall(r"\{[A-Z_]+\}", text)`).
+fn has_placeholder(text: &str) -> bool {
+    text.match_indices('{').any(|(at, _)| {
+        let rest = &text[at + 1..];
+        let name = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_uppercase() || *b == b'_')
+            .count();
+        name > 0 && rest[name..].starts_with('}')
+    })
+}
+
+/// The status file reads as Python's `_attempt` and `_open_job` read it: a `failed` state compares its `finished` as
+/// a number (`float()` of a text, or a list, is Python's), and a time that is an integer past `f64` raises there.
+fn status_is_readable(status: &[(String, Json)]) -> bool {
+    let get = |key: &str| status.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    let huge = ["started", "finished"]
+        .into_iter()
+        .any(|key| matches!(get(key), Some(Json::Big(_))));
+    let finished_ok = get("state") != Some(&Json::Str("failed".to_owned()))
+        || get("finished").is_none_or(|v| !v.truthy() || jobs::number(Some(v)).is_some());
+    !huge && finished_ok
+}
+
+/// Whether `jobs.take_run_lock(dir)` can succeed where nothing is made yet: the nearest folder that exists accepts
+/// writes and no `run.lock` there is a link or refuses a read-write open. Python's failure there is a traceback.
+fn lock_possible(dir: &Path) -> bool {
+    let Some(base) = dir.ancestors().find(|folder| folder.exists()) else {
+        return false;
+    };
+    if !base.is_dir() || !files::can_write(base) {
+        return false;
+    }
+    let lock = dir.join(LOCK_NAME);
+    match std::fs::symlink_metadata(&lock) {
+        Err(_) => true,
+        Ok(info) => {
+            !info.is_symlink()
+                && info.is_file()
+                && std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&lock)
+                    .is_ok()
+        }
+    }
+}
+
+/// Whether `runs` can be listed when it exists: Python's pruning raises on one that cannot, after the run folder is
+/// made and the status written, which this port does not reproduce (`prune_runs_older` skips it).
+fn runs_listable(runs: &Path) -> bool {
+    !runs.is_dir() || std::fs::read_dir(runs).is_ok()
+}
+
+/// The decisions of `run`; `None` when Python must answer.
+pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> {
+    claude_runner(args, env)?;
+    let install = installation::install(env)?;
+    let brief = py::universal_newlines(
+        &std::fs::read_to_string(install.package_parent().join(BRIEF)).ok()?,
+    );
+    let mem = sibling_mem()?;
+    let dir = state_of(store, env)?;
+    // a `{NAME}` left in the brief (or one a path would bring in) is an assertion failure after the run started
+    if has_placeholder(
+        &brief
+            .replace("{PAIRS_FILE}", "")
+            .replace("{VERDICTS_FILE}", ""),
+    ) || dir.to_string_lossy().contains('{')
+    {
+        return None;
+    }
+    if !status_is_readable(&jobs::read_status(&dir).ok()?)
+        || !lock_possible(&dir)
+        || !runs_listable(&dir.join("runs"))
+    {
+        return None;
+    }
+    let claude = args.claude.clone().or_else(|| {
+        env.get("CLAUDE_CODE_EXECPATH")
+            .map(str::to_owned)
+            .or_else(|| {
+                executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
+            })
+    });
+    let base = process_env(args)?;
+    let memories = base
+        .get("MEM_MEMORIES")
+        .filter(|value| !value.is_empty())
+        .cloned();
+    let extra: Vec<(&str, &str)> = memories
+        .iter()
+        .map(|value| ("MEM_MEMORIES", value.as_str()))
+        .collect();
+    let env = mem_child_env(&base, store, &extra);
+    Some(RunPlan {
+        store: store.to_owned(),
+        dir,
+        claude,
+        budget: args.budget(),
+        minutes: args.minutes(),
+        child_env: child_env(env.clone(), install.package_parent()),
+        env,
+        mem,
+        brief,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
     use super::plain;
+    use super::{Args, claude_runner, has_placeholder, lock_possible};
+    use mem_core::config::Env;
     #[cfg(unix)]
     use std::path::Path;
+
+    #[test]
+    fn a_placeholder_is_an_upper_case_name_in_braces() {
+        assert!(has_placeholder("a {SKILL_FILE} b"));
+        assert!(!has_placeholder("{ \"a\": {\"b\": 1} } {lower} {} {A b}"));
+    }
+
+    #[test]
+    fn only_the_claude_runner_is_native() {
+        let with = |pairs: &[(&str, &str)], flag: Option<&str>| {
+            let args = Args {
+                runner: flag.map(str::to_owned),
+                ..Args::default()
+            };
+            let mut all = vec![("XDG_CONFIG_HOME", "/nowhere")];
+            all.extend_from_slice(pairs);
+            claude_runner(&args, &Env::from_pairs(all)).is_some()
+        };
+        assert!(with(&[], None));
+        assert!(with(&[("MEM_RUNNER", " claude ")], None));
+        assert!(with(&[("MEM_RUNNER", "codex")], Some("claude")));
+        assert!(!with(&[("MEM_RUNNER", "codex")], None));
+        assert!(!with(&[("MEM_RUNNER_OPTION", "bogus")], None));
+        assert!(with(&[("MEM_RUNNER", "  ")], None));
+    }
+
+    #[test]
+    fn a_run_lock_needs_a_writable_place_and_no_link() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            lock_possible(&temp.path().join("a/b/state")),
+            "folders that do not exist yet are fine: nothing is made here"
+        );
+        let file = temp.path().join("plain");
+        std::fs::write(&file, "x").unwrap();
+        assert!(!lock_possible(&file.join("state")), "a file is no folder");
+        #[cfg(unix)]
+        {
+            let dir = temp.path().join("state");
+            std::fs::create_dir(&dir).unwrap();
+            std::os::unix::fs::symlink(&file, dir.join("run.lock")).unwrap();
+            assert!(!lock_possible(&dir), "a link as the lock is refused");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

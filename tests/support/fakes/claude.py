@@ -10,7 +10,7 @@ default 0.03), `events` (stream-json lines printed before the result), `copy` an
 `json`, `shutil`, `sys` in scope: the session's own work, such as answering from a file it reads), `stderr`
 (text), `silent` (no output, exit 0), `exit` (a return code other than 0 right after the files: no result) and
 `never` (fail before anything is logged: the fake must not be called). Every other call appends
-`{argv, env, cwd, files, settings}` to the log file (`env`: `HOME` and the `MEM_*` variables only): `files` are those in the session's folder before it works,
+`{argv, env, cwd, files, settings}` to the log file (`env`: `HOME`, the `MEM_*` variables and `CLAUDE_PLUGIN_ROOT` when set, so a test can prove a start removed it): `files` are those in the session's folder before it works,
 `settings` the text of the file `--settings` names."""
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ if step is None:
 if step.get("never"):
     sys.exit("the fake must not be called")
 open(count_file, "w").write(str(n + 1))
-entry = {"argv": argv, "env": {k: v for k, v in os.environ.items() if k == "HOME" or k.startswith("MEM_")}, "cwd": os.getcwd(), "files": sorted(os.listdir("."))}
+entry = {"argv": argv, "env": {k: v for k, v in os.environ.items() if k in ("HOME", "CLAUDE_PLUGIN_ROOT") or k.startswith("MEM_")}, "cwd": os.getcwd(), "files": sorted(os.listdir("."))}
 if "--settings" in argv:
     entry["settings"] = open(argv[argv.index("--settings") + 1]).read()
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:

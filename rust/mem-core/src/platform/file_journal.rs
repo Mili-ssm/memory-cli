@@ -517,7 +517,10 @@ impl FileJournal {
 }
 
 /// `jobs.take_run_lock`: the run lock of `folder` (made private), `None` while another holder has it.
-fn take_run_lock(folder: &Path) -> Result<Option<std::fs::File>, PyError> {
+///
+/// # Errors
+/// The `OSError` of the folder, the lock file or the lock.
+pub fn take_run_lock(folder: &Path) -> Result<Option<std::fs::File>, PyError> {
     files::private_dir(folder).map_err(|error| os_error(folder, &error))?;
     let path = folder.join(LOCK_NAME);
     let lock = locks::open_lock(&path, 0o600).map_err(|error| os_error(&path, &error))?;

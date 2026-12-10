@@ -11,7 +11,9 @@ has: a folder holding `mem` (`MEM_RUST_BIN`, an absolute path, else `cargo build
 `CARGO_TARGET_DIR`) and a copy of this environment's `mem-py` console script (on Windows a trampoline that embeds its
 interpreter path, so the copy runs; no shim, and no test-only lookup in the binary)."""
 
+import atexit
 import contextlib
+import functools
 import json
 import os
 import shutil
@@ -53,7 +55,29 @@ def rust() -> bool:
     return _IMPL == RUST_MODE
 
 
+@functools.cache
 def _build_rust_binaries() -> dict[str, Path]:
+    """Private copies of the built binaries, made once per process and removed at its exit.
+
+    Each xdist worker builds; a build that relinks `target/fast/<name>` unlinks it first, so a copy taken from the
+    shared path in that moment finds no file (seen on macOS CI). The copy is retried after a fresh build, and every
+    caller then copies from the private path, which no build touches."""
+    private = Path(tempfile.mkdtemp(prefix="mem-tests-bin-"))
+    atexit.register(shutil.rmtree, private, ignore_errors=True)
+    for attempt in range(3):
+        try:
+            return {
+                name: Path(shutil.copy2(built, private / built.name))
+                for name, built in _cargo_build().items()
+            }
+        # Windows: a relink in progress denies the read instead.
+        except (FileNotFoundError, PermissionError):
+            if attempt == 2:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _cargo_build() -> dict[str, Path]:
     """`cargo build` of every binary in `RUST_BINARIES`, named one by one: never "the last executable `-p mem` built"."""
     rust_root = Path(__file__).resolve().parents[2] / "rust"
     bins = [part for name in RUST_BINARIES for part in ("--bin", name)]
