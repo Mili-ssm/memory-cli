@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import matching_store, memory_search_store, rules_store
-from parity.test_stats_cli import build_install
+from parity.install_world import build_install
 from parity.write_cli_world import LAUNCHER
 
 if TYPE_CHECKING:
