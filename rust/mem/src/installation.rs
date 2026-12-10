@@ -254,6 +254,26 @@ mod tests {
         assert_eq!(at(format!("#!{path} python\n")), None);
     }
 
+    /// The interpreter and `site-packages` of a venv at `venv`, in this platform's layout.
+    fn venv_layout(venv: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        if cfg!(windows) {
+            (
+                venv.join("Scripts/python.exe"),
+                venv.join("Lib/site-packages"),
+            )
+        } else {
+            (
+                venv.join("bin/python"),
+                venv.join("lib/python3.12/site-packages"),
+            )
+        }
+    }
+
+    /// `path` resolved as `package_parent` reports it (plain, without `\\?\` on Windows).
+    fn real(path: &std::path::Path) -> std::path::PathBuf {
+        mem_core::files::without_verbatim(path.canonicalize().expect("real"))
+    }
+
     fn package_at(root: &std::path::Path) {
         let core = root.join("memory_cli/core");
         std::fs::create_dir_all(&core).expect("tree");
@@ -264,40 +284,51 @@ mod tests {
     #[test]
     fn the_package_folder_is_the_one_site_packages_that_has_it() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let python = dir.path().join("bin/python");
-        let site = |version: &str| dir.path().join(format!("lib/{version}/site-packages"));
+        let (python, site) = venv_layout(dir.path());
         assert_eq!(package_parent(&python), None);
-        package_at(&site("python3.12"));
+        package_at(&site);
         let found = package_parent(&python).expect("one folder");
-        assert_eq!(found, site("python3.12").canonicalize().expect("real"));
-        package_at(&site("python3.13"));
-        assert_eq!(package_parent(&python), None);
+        assert_eq!(found, real(&site));
+        if cfg!(unix) {
+            // two Python versions of one prefix, each with the package: Python's choice is unknown
+            package_at(&dir.path().join("lib/python3.13/site-packages"));
+            assert_eq!(package_parent(&python), None);
+        }
     }
 
     /// A venv whose site-packages holds the given `.pth` files, and the source tree `src` they may name.
     fn editable(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().expect("temp dir");
-        let site = dir.path().join("venv/lib/python3.12/site-packages");
+        let (python, site) = venv_layout(&dir.path().join("venv"));
         std::fs::create_dir_all(&site).expect("site");
         package_at(&dir.path().join("src"));
         for (name, text) in files {
             let text = text.replace("SRC", dir.path().join("src").to_str().expect("utf-8"));
             std::fs::write(site.join(name), text).expect("pth");
         }
-        let python = dir.path().join("venv/bin/python");
         (dir, python)
     }
 
     #[test]
     fn an_editable_install_is_one_plain_pth_with_the_source_folder() {
-        let src_of = |dir: &tempfile::TempDir| dir.path().join("src").canonicalize().expect("real");
+        let src_of = |dir: &tempfile::TempDir| real(&dir.path().join("src"));
         let (dir, python) = editable(&[
             ("_virtualenv.pth", "import _virtualenv"),
             ("_editable_impl_x.pth", "# note\n\nSRC\n/no/such/folder\n"),
         ]);
         assert_eq!(package_parent(&python), Some(src_of(&dir)));
         // a hidden file is not read by Python; a relative line is taken from site-packages
-        let (dir, python) = editable(&[(".hidden.pth", "SRC"), ("a.pth", "../../../../src")]);
+        let (dir, python) = editable(&[
+            (".hidden.pth", "SRC"),
+            (
+                "a.pth",
+                if cfg!(windows) {
+                    "../../../src"
+                } else {
+                    "../../../../src"
+                },
+            ),
+        ]);
         assert_eq!(package_parent(&python), Some(src_of(&dir)));
         // site.addpackage strips both ends of a line
         let (dir, python) = editable(&[("_x.pth", "  SRC  \n")]);
@@ -325,7 +356,7 @@ mod tests {
     fn a_wheel_and_an_editable_folder_together_are_unknown() {
         let (dir, python) = editable(&[("_x.pth", "SRC")]);
         assert!(package_parent(&python).is_some());
-        package_at(&dir.path().join("venv/lib/python3.12/site-packages"));
+        package_at(&venv_layout(&dir.path().join("venv")).1);
         assert_eq!(package_parent(&python), None);
     }
 
