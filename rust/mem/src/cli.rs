@@ -102,6 +102,29 @@ pub(crate) enum Step<T> {
     Run(T),
 }
 
+/// What the words of a command without arguments ask for: its help or its one answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Bare {
+    Help,
+    Print,
+}
+
+/// `None` for every shape argparse words itself.
+pub(crate) fn bare(words: &[&str]) -> Option<Bare> {
+    match words {
+        [] => Some(Bare::Print),
+        ["-h" | "--help"] => Some(Bare::Help),
+        _ => None,
+    }
+}
+
+/// Prints the help of `command` (its `bin_name` heads the usage) and returns the exit status.
+pub(crate) fn help(command: Command) -> i32 {
+    let bin = command.get_bin_name().unwrap_or_default().to_owned();
+    let help = command.try_get_matches_from([bin.as_str(), "--help"]);
+    help.err().map_or(0, |error| print_help(&error))
+}
+
 /// Prints the help clap made and returns the exit status.
 pub(crate) fn print_help(error: &clap::Error) -> i32 {
     // argparse prints help with `print`: a text-mode stream
@@ -155,8 +178,18 @@ pub(crate) fn argv(items: &[&str]) -> Vec<OsString> {
 
 #[cfg(test)]
 mod tests {
-    use super::{argv, defers_for_sandbox, plain_words};
+    use super::{Bare, argv, bare, defers_for_sandbox, plain_words};
     use mem_core::config::Env;
+
+    #[test]
+    fn a_bare_command_takes_only_the_exact_words() {
+        assert_eq!(bare(&[]), Some(Bare::Print));
+        assert_eq!(bare(&["-h"]), Some(Bare::Help));
+        assert_eq!(bare(&["--help"]), Some(Bare::Help));
+        for words in [vec!["--he"], vec!["x"], vec!["--"], vec!["-h", "-h"]] {
+            assert_eq!(bare(&words), None, "{words:?}");
+        }
+    }
 
     #[test]
     fn only_a_sandboxed_session_hands_a_call_to_python() {

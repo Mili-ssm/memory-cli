@@ -21,22 +21,6 @@ fn command() -> Command {
         .disable_version_flag(true)
 }
 
-/// What the words after `protocol` ask for.
-#[derive(Debug, PartialEq, Eq)]
-enum Asked {
-    Help,
-    Print,
-}
-
-/// `None` for every shape argparse words itself.
-fn parse(words: &[&str]) -> Option<Asked> {
-    match words {
-        [] => Some(Asked::Print),
-        ["-h" | "--help"] => Some(Asked::Help),
-        _ => None,
-    }
-}
-
 /// `json.dumps` of the revisions, and the newline `print` adds.
 fn output() -> String {
     let protocols = SERVED.iter().map(|n| Json::Int(i64::from(*n))).collect();
@@ -52,40 +36,28 @@ fn output() -> String {
 }
 
 /// What `mem protocol WORDS...` asks, `None` when Python must answer it.
-fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
+fn plan(rest: &[OsString], env: &Env) -> Option<cli::Bare> {
     if cli::defers_for_sandbox(env) {
         return None;
     }
-    parse(&cli::plain_words(rest)?)
+    cli::bare(&cli::plain_words(rest)?)
 }
 
 /// Runs `mem protocol` and returns its exit code; `None` when Python must answer.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (_root, rest) = cli::split_args(args, &["protocol"])?;
     match plan(rest, &Env::from_process())? {
-        Asked::Help => {
-            let help = command().try_get_matches_from(["mem protocol", "--help"]);
-            Some(help.err().map_or(0, |error| cli::print_help(&error)))
-        }
-        Asked::Print => Some(cli::finish(output().as_bytes(), b"", 0)),
+        cli::Bare::Help => Some(cli::help(command())),
+        cli::Bare::Print => Some(cli::finish(output().as_bytes(), b"", 0)),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, output, parse, plan};
+    use super::{output, plan};
+    use crate::cli;
     use mem_core::config::Env;
     use std::ffi::OsString;
-
-    #[test]
-    fn only_the_exact_words_are_native() {
-        assert_eq!(parse(&[]), Some(Asked::Print));
-        assert_eq!(parse(&["-h"]), Some(Asked::Help));
-        assert_eq!(parse(&["--help"]), Some(Asked::Help));
-        for words in [vec!["--he"], vec!["x"], vec!["--"], vec!["-h", "-h"]] {
-            assert_eq!(parse(&words), None, "{words:?}");
-        }
-    }
 
     #[test]
     fn the_line_is_what_json_dumps_prints() {
@@ -103,11 +75,11 @@ mod tests {
     #[test]
     fn the_environment_decides_before_anything_is_printed() {
         let none: [OsString; 0] = [];
-        assert_eq!(plan(&none, &Env::default()), Some(Asked::Print));
+        assert_eq!(plan(&none, &Env::default()), Some(cli::Bare::Print));
         assert_eq!(plan(&none, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
         assert_eq!(
             plan(&none, &Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")])),
-            Some(Asked::Print)
+            Some(cli::Bare::Print)
         );
     }
 }

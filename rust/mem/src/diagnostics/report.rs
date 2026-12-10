@@ -521,10 +521,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     let env = Env::from_process();
     let host = match plan(rest, &env)? {
-        Asked::Help => {
-            let help = command().try_get_matches_from(["mem diagnostics", "--help"]);
-            return Some(help.err().map_or(0, |error| cli::print_help(&error)));
-        }
+        Asked::Help => return Some(cli::help(command())),
         Asked::Report { host } => host,
     };
     let text = build(host, root_arg, &env).ok()?.to_pretty() + "\n";

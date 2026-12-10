@@ -91,10 +91,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["session-index"])?;
     let env = Env::from_process();
     let limit = match plan(rest, &env)? {
-        Asked::Help => {
-            let help = command().try_get_matches_from(["mem session-index", "--help"]);
-            return Some(help.err().map_or(0, |error| cli::print_help(&error)));
-        }
+        Asked::Help => return Some(cli::help(command())),
         Asked::List(limit) => limit,
     };
     let store = config::resolve_store(root_arg, &env).ok()?;
