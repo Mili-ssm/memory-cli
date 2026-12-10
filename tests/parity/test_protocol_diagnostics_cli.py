@@ -24,11 +24,18 @@ if TYPE_CHECKING:
 
 pytestmark = [
     pytest.mark.slow,
-    pytest.mark.skipif(os.name == "nt", reason="the binary hands every Windows diagnostics to Python"),
+    pytest.mark.skipif(
+        os.name == "nt", reason="the binary hands every Windows diagnostics to Python"
+    ),
 ]
 Result = tuple[int, str, str, dict[str, bytes], dict[str, bytes]]
-Setup = Callable[["World"], None]
-HOOKS = {"SessionStart": [{"hooks": []}], "SessionEnd": [], "PreCompact": 0, "PostCompact": {"a": 1}}
+Setup = Callable[["World"], object]
+HOOKS = {
+    "SessionStart": [{"hooks": []}],
+    "SessionEnd": [],
+    "PreCompact": 0,
+    "PostCompact": {"a": 1},
+}
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
@@ -94,11 +101,15 @@ class World:
             for name in folders:
                 found[here.joinpath(name).relative_to(self.root).as_posix()] = b"<folder>"
             for name in files:
-                found[here.joinpath(name).relative_to(self.root).as_posix()] = here.joinpath(name).read_bytes().replace(str(self.root).encode(), b"<root>")
+                found[here.joinpath(name).relative_to(self.root).as_posix()] = (
+                    here.joinpath(name).read_bytes().replace(str(self.root).encode(), b"<root>")
+                )
         return found
 
 
-def stamp(hook: str = "session-start", host: str = "claude", t: object = "2026-12-10T10:00:00Z") -> dict:
+def stamp(
+    hook: str = "session-start", host: str = "claude", t: object = "2026-12-10T10:00:00Z"
+) -> dict:
     return {"t": t, "hook": hook, "host": host}
 
 
@@ -122,7 +133,9 @@ def store_at(w: World, relative: str = "home/store") -> Path:
     return path
 
 
-def run(command: list[str], root: Path, args: tuple[str, ...], setup: Setup, env: dict[str, str | None]) -> Result:
+def run(
+    command: list[str], root: Path, args: tuple[str, ...], setup: Setup, env: dict[str, str | None]
+) -> Result:
     """The code, stdout and stderr (the world's folder masked) and the world before and after the run."""
     world = World(root)
     setup(world)
@@ -140,7 +153,13 @@ def run(command: list[str], root: Path, args: tuple[str, ...], setup: Setup, env
     world.unlock()
     after = world.snapshot()
     out = done.stdout.decode("utf-8", "replace").replace(str(root), "<root>")
-    return done.returncode, out, done.stderr.decode("utf-8", "replace").replace(str(root), "<root>"), before, after
+    return (
+        done.returncode,
+        out,
+        done.stderr.decode("utf-8", "replace").replace(str(root), "<root>"),
+        before,
+        after,
+    )
 
 
 def settled(result: Result) -> Result:
@@ -156,7 +175,9 @@ def commands(lone, beside) -> dict[str, list[str]]:
     return {"python": [str(LAUNCHER)], "rust": beside, "lone": lone}
 
 
-def native(commands, tmp_path: Path, args: tuple[str, ...], setup: Setup = lambda _w: None, env=None) -> dict:
+def native(
+    commands, tmp_path: Path, args: tuple[str, ...], setup: Setup = lambda _w: None, env=None
+) -> dict:
     """Python and the lone binary print the same and write nothing; the report they print."""
     env = env or {}
     expected = run(commands["python"], tmp_path / "python", args, setup, env)
@@ -171,7 +192,9 @@ Case = tuple[tuple[str, ...], Setup, dict[str, str | None], Callable[[dict], obj
 HOST = ("diagnostics", "--host")
 
 
-def _case(args: tuple[str, ...], setup: Setup = lambda _w: None, env=None, check=lambda _r: None) -> Case:
+def _case(
+    args: tuple[str, ...], setup: Setup = lambda _w: None, env=None, check=lambda _r: None
+) -> Case:
     return args, setup, env or {}, check
 
 
@@ -218,91 +241,270 @@ def _crlf(w: World) -> None:
 
 NATIVE: dict[str, Case] = {
     "flag-claude": _case((*HOST, "claude"), with_plugin, check=lambda r: r["host"] == "claude"),
-    "flag-codex": _case((*HOST, "codex"), with_plugin, check=lambda r: r["hooks"]["configured"]["PostCompact"] is False),
+    "flag-codex": _case(
+        (*HOST, "codex"),
+        with_plugin,
+        check=lambda r: r["hooks"]["configured"]["PostCompact"] is False,
+    ),
     "mem-host-claude": _case(("diagnostics",), with_plugin, {"MEM_HOST": "claude"}),
     "mem-host-codex": _case(("diagnostics",), with_plugin, {"MEM_HOST": "codex"}),
-    "codex-thread": _case(("diagnostics",), with_plugin, {"CODEX_THREAD_ID": "t-1"}, lambda r: r["host"] == "codex"),
-    "mem-host-unknown-name": _case(("diagnostics",), with_plugin, {"MEM_HOST": "vim", "CODEX_THREAD_ID": "t"}),
-    "mem-host-empty": _case(("diagnostics",), with_plugin, {"MEM_HOST": "", "CODEX_THREAD_ID": "t"}),
+    "codex-thread": _case(
+        ("diagnostics",), with_plugin, {"CODEX_THREAD_ID": "t-1"}, lambda r: r["host"] == "codex"
+    ),
+    "mem-host-unknown-name": _case(
+        ("diagnostics",), with_plugin, {"MEM_HOST": "vim", "CODEX_THREAD_ID": "t"}
+    ),
+    "mem-host-empty": _case(
+        ("diagnostics",), with_plugin, {"MEM_HOST": "", "CODEX_THREAD_ID": "t"}
+    ),
     "flag-over-env": _case((*HOST, "claude"), with_plugin, {"MEM_HOST": "codex"}),
     "unknown-host-hint": _case(("diagnostics",), with_plugin, check=lambda r: "hint" in r),
     "no-plugin": _case((*HOST, "claude"), lambda w: w.env.pop("MEM_PLUGIN_ROOT")),
-    "plugin-without-hooks-folder": _case((*HOST, "claude"), lambda w: w.env.update(MEM_PLUGIN_ROOT=str(w.root / "home"))),
-    "plugin-recorded": _case((*HOST, "claude"), _record_only, check=lambda r: r["plugin_path"] is not None),
-    "plugin-path-spelling": _case((*HOST, "claude"), lambda w: [with_plugin(w), w.env.update(MEM_PLUGIN_ROOT=str(w.root) + "//plugin/./")]),
-    "manifest-of-the-other-host": _case((*HOST, "codex"), lambda w: w.manifest("hooks.json", HOOKS), check=lambda r: r["hooks"]["manifest"] is None),
+    "plugin-without-hooks-folder": _case(
+        (*HOST, "claude"), lambda w: w.env.update(MEM_PLUGIN_ROOT=str(w.root / "home"))
+    ),
+    "plugin-recorded": _case(
+        (*HOST, "claude"), _record_only, check=lambda r: r["plugin_path"] is not None
+    ),
+    "plugin-path-spelling": _case(
+        (*HOST, "claude"),
+        lambda w: [with_plugin(w), w.env.update(MEM_PLUGIN_ROOT=str(w.root) + "//plugin/./")],
+    ),
+    "manifest-of-the-other-host": _case(
+        (*HOST, "codex"),
+        lambda w: w.manifest("hooks.json", HOOKS),
+        check=lambda r: r["hooks"]["manifest"] is None,
+    ),
     "manifest-malformed": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", "{nope")),
     "manifest-list": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", "[1]")),
-    "manifest-hooks-null": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", '{"hooks": null}')),
-    "manifest-hooks-list": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", '{"hooks": []}')),
+    "manifest-hooks-null": _case(
+        (*HOST, "claude"), lambda w: w.manifest("hooks.json", '{"hooks": null}')
+    ),
+    "manifest-hooks-list": _case(
+        (*HOST, "claude"), lambda w: w.manifest("hooks.json", '{"hooks": []}')
+    ),
     "manifest-without-hooks": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", "{}")),
     "manifest-truthiness": _case(
         (*HOST, "claude"),
-        lambda w: w.manifest("hooks.json", '{"hooks": {"SessionStart": 0.0, "SessionEnd": "x", "SubagentStart": "", "PreCompact": [0], "PostCompact": false}}'),
+        lambda w: w.manifest(
+            "hooks.json",
+            '{"hooks": {"SessionStart": 0.0, "SessionEnd": "x", "SubagentStart": "", "PreCompact": [0], "PostCompact": false}}',
+        ),
         check=lambda r: r["hooks"]["configured"]["SessionEnd"] is True,
     ),
-    "manifest-not-utf8": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", b'{"hooks": "\xff"}')),
-    "manifest-bom": _case((*HOST, "claude"), lambda w: w.manifest("hooks.json", b'\xef\xbb\xbf{"hooks": {}}')),
-    "manifest-is-a-folder": _case((*HOST, "claude"), lambda w: [w.manifest("codex.json", "{}"), (w.root / "plugin/hooks/hooks.json").mkdir()]),
-    "roles-in-home": _case(("diagnostics",), with_roles("memory-curator", "memory-recorder"), check=lambda r: r["roles"]["installed"]["memory-curator"] is True),
+    "manifest-not-utf8": _case(
+        (*HOST, "claude"), lambda w: w.manifest("hooks.json", b'{"hooks": "\xff"}')
+    ),
+    "manifest-bom": _case(
+        (*HOST, "claude"), lambda w: w.manifest("hooks.json", b'\xef\xbb\xbf{"hooks": {}}')
+    ),
+    "manifest-is-a-folder": _case(
+        (*HOST, "claude"),
+        lambda w: [w.manifest("codex.json", "{}"), (w.root / "plugin/hooks/hooks.json").mkdir()],
+    ),
+    "roles-in-home": _case(
+        ("diagnostics",),
+        with_roles("memory-curator", "memory-recorder"),
+        check=lambda r: r["roles"]["installed"]["memory-curator"] is True,
+    ),
     "roles-in-codex-home": _case(
         ("diagnostics",),
-        lambda w: [with_roles("memory-researcher", home="elsewhere")(w), w.env.update(CODEX_HOME=str(w.root / "elsewhere"))],
+        lambda w: [
+            with_roles("memory-researcher", home="elsewhere")(w),
+            w.env.update(CODEX_HOME=str(w.root / "elsewhere")),
+        ],
         check=lambda r: r["roles"]["installed"]["memory-researcher"] is True,
     ),
-    "role-is-a-folder": _case(("diagnostics",), lambda w: (w.root / "home/.codex/agents/memory-curator.toml").mkdir(parents=True)),
-    "no-home": _case(("diagnostics",), lambda w: [w.tool("bin/codex"), w.env.update(HOME=None)], check=lambda r: not any(r["roles"]["installed"].values())),
-    "store-unset": _case(("diagnostics",), check=lambda r: (r["store"]["path"], r["store"]["source"]) == (None, None)),
-    "store-from-env": _case(("diagnostics",), lambda w: [store_at(w), w.env.update(MEM_STORE=str(w.root / "home/store"))], check=lambda r: r["store"]["readable"] is True),
-    "store-missing": _case(("diagnostics",), lambda w: w.env.update(MEM_STORE=str(w.root / "nowhere")), check=lambda r: r["store"]["readable"] is False),
-    "store-is-a-file": _case(("diagnostics",), lambda w: [w.write("afile", "x"), w.env.update(MEM_STORE=str(w.root / "afile"))]),
-    "store-from-root-option": _case(("--root", "relative/store", "diagnostics"), check=lambda r: r["store"]["source"] == "--root"),
+    "role-is-a-folder": _case(
+        ("diagnostics",),
+        lambda w: (w.root / "home/.codex/agents/memory-curator.toml").mkdir(parents=True),
+    ),
+    "no-home": _case(
+        ("diagnostics",),
+        lambda w: [w.tool("bin/codex"), w.env.update(HOME=None)],
+        check=lambda r: not any(r["roles"]["installed"].values()),
+    ),
+    "store-unset": _case(
+        ("diagnostics",), check=lambda r: (r["store"]["path"], r["store"]["source"]) == (None, None)
+    ),
+    "store-from-env": _case(
+        ("diagnostics",),
+        lambda w: [store_at(w), w.env.update(MEM_STORE=str(w.root / "home/store"))],
+        check=lambda r: r["store"]["readable"] is True,
+    ),
+    "store-missing": _case(
+        ("diagnostics",),
+        lambda w: w.env.update(MEM_STORE=str(w.root / "nowhere")),
+        check=lambda r: r["store"]["readable"] is False,
+    ),
+    "store-is-a-file": _case(
+        ("diagnostics",),
+        lambda w: [w.write("afile", "x"), w.env.update(MEM_STORE=str(w.root / "afile"))],
+    ),
+    "store-from-root-option": _case(
+        ("--root", "relative/store", "diagnostics"),
+        check=lambda r: r["store"]["source"] == "--root",
+    ),
     "store-root-equals-form": _case(("--root=some//where/./x/", "diagnostics")),
-    "store-root-over-env": _case(("--root", "x", "diagnostics"), lambda w: w.env.update(MEM_STORE="/y")),
-    "store-empty-root": _case(("--root", "", "diagnostics"), lambda w: w.env.update(MEM_STORE="/y")),
-    "store-from-config": _case(("diagnostics",), _config_store, check=lambda r: r["store"]["source"] == "config file"),
-    "store-default": _case(("diagnostics",), _default_store, check=lambda r: r["store"]["source"] == "default"),
+    "store-root-over-env": _case(
+        ("--root", "x", "diagnostics"), lambda w: w.env.update(MEM_STORE="/y")
+    ),
+    "store-empty-root": _case(
+        ("--root", "", "diagnostics"), lambda w: w.env.update(MEM_STORE="/y")
+    ),
+    "store-from-config": _case(
+        ("diagnostics",), _config_store, check=lambda r: r["store"]["source"] == "config file"
+    ),
+    "store-default": _case(
+        ("diagnostics",), _default_store, check=lambda r: r["store"]["source"] == "default"
+    ),
     "store-tilde": _case(("diagnostics",), lambda w: w.env.update(MEM_STORE="~/in-home")),
-    "store-non-ascii": _case(("diagnostics",), lambda w: w.env.update(MEM_STORE=str(w.root / "café \U0001f600"))),
-    "dependencies-found": _case(("diagnostics",), with_tools("uv", "claude", "codex"), check=lambda r: all(r["dependencies"].values())),
-    "dependencies-absent": _case(("diagnostics",), check=lambda r: not any(r["dependencies"].values())),
-    "dependencies-not-executable": _case(("diagnostics",), lambda w: [w.tool("bin/uv", mode=0o644), w.tool("bin/claude", mode=0o600)]),
-    "dependencies-folder-named-like-a-tool": _case(("diagnostics",), lambda w: (w.root / "bin/uv").mkdir()),
-    "dependencies-path-spelling": _case(("diagnostics",), lambda w: [with_tools("uv", "claude", "codex")(w), w.env.update(PATH=f"{w.root}//bin/:{w.root}/bin")]),
+    "store-non-ascii": _case(
+        ("diagnostics",), lambda w: w.env.update(MEM_STORE=str(w.root / "café \U0001f600"))
+    ),
+    "dependencies-found": _case(
+        ("diagnostics",),
+        with_tools("uv", "claude", "codex"),
+        check=lambda r: all(r["dependencies"].values()),
+    ),
+    "dependencies-absent": _case(
+        ("diagnostics",), check=lambda r: not any(r["dependencies"].values())
+    ),
+    "dependencies-not-executable": _case(
+        ("diagnostics",), lambda w: [w.tool("bin/uv", mode=0o644), w.tool("bin/claude", mode=0o600)]
+    ),
+    "dependencies-folder-named-like-a-tool": _case(
+        ("diagnostics",), lambda w: (w.root / "bin/uv").mkdir()
+    ),
+    "dependencies-path-spelling": _case(
+        ("diagnostics",),
+        lambda w: [
+            with_tools("uv", "claude", "codex")(w),
+            w.env.update(PATH=f"{w.root}//bin/:{w.root}/bin"),
+        ],
+    ),
     "dependencies-relative-path-entries": _case(
         ("diagnostics",),
-        lambda w: [w.tool("home/uv"), w.tool("home/bin/claude"), w.env.update(PATH=f":.:bin:../home:{w.root}/nowhere")],
+        lambda w: [
+            w.tool("home/uv"),
+            w.tool("home/bin/claude"),
+            w.env.update(PATH=f":.:bin:../home:{w.root}/nowhere"),
+        ],
         check=lambda r: r["dependencies"]["uv"] is None,
     ),
     "dependencies-path-unset": _case(("diagnostics",), lambda w: w.env.update(PATH=None)),
-    "dependencies-path-order": _case(("diagnostics",), lambda w: [w.tool("home/uv"), w.tool("bin/uv"), w.env.update(PATH=f"{w.root}/home:{w.root}/bin")]),
-    "codex-from-mem-codex": _case(("diagnostics",), lambda w: [w.tool("elsewhere/mycodex"), w.env.update(MEM_CODEX=str(w.root / "elsewhere/mycodex"))], check=lambda r: r["dependencies"]["codex"].endswith("mycodex")),
-    "codex-mem-codex-not-executable": _case(("diagnostics",), lambda w: [w.tool("elsewhere/mycodex", mode=0o644), w.tool("bin/codex"), w.env.update(MEM_CODEX=str(w.root / "elsewhere/mycodex"))], check=lambda r: r["dependencies"]["codex"].endswith("bin/codex")),
-    "codex-mem-codex-missing": _case(("diagnostics",), lambda w: w.env.update(MEM_CODEX=str(w.root / "gone"))),
-    "codex-mem-codex-as-written": _case(("diagnostics",), lambda w: [w.tool("home/x/codex"), w.env.update(MEM_CODEX="x//codex")]),
+    "dependencies-path-order": _case(
+        ("diagnostics",),
+        lambda w: [
+            w.tool("home/uv"),
+            w.tool("bin/uv"),
+            w.env.update(PATH=f"{w.root}/home:{w.root}/bin"),
+        ],
+    ),
+    "codex-from-mem-codex": _case(
+        ("diagnostics",),
+        lambda w: [
+            w.tool("elsewhere/mycodex"),
+            w.env.update(MEM_CODEX=str(w.root / "elsewhere/mycodex")),
+        ],
+        check=lambda r: r["dependencies"]["codex"].endswith("mycodex"),
+    ),
+    "codex-mem-codex-not-executable": _case(
+        ("diagnostics",),
+        lambda w: [
+            w.tool("elsewhere/mycodex", mode=0o644),
+            w.tool("bin/codex"),
+            w.env.update(MEM_CODEX=str(w.root / "elsewhere/mycodex")),
+        ],
+        check=lambda r: r["dependencies"]["codex"].endswith("bin/codex"),
+    ),
+    "codex-mem-codex-missing": _case(
+        ("diagnostics",), lambda w: w.env.update(MEM_CODEX=str(w.root / "gone"))
+    ),
+    "codex-mem-codex-as-written": _case(
+        ("diagnostics",), lambda w: [w.tool("home/x/codex"), w.env.update(MEM_CODEX="x//codex")]
+    ),
     "codex-vscode-without-extension": _case(
         ("diagnostics",),
-        lambda w: [(w.root / "home/.vscode/extensions/other-1.0").mkdir(parents=True), (w.root / "home/.vscode-server").mkdir()],
+        lambda w: [
+            (w.root / "home/.vscode/extensions/other-1.0").mkdir(parents=True),
+            (w.root / "home/.vscode-server").mkdir(),
+        ],
     ),
-    "last-hook": _case((*HOST, "claude"), _site, check=lambda r: r["hooks"]["last_observed"]["hook"] == "session-end"),
-    "last-hook-of-the-other-host": _case((*HOST, "codex"), _site, check=lambda r: r["hooks"]["last_observed"]["hook"] == "signal"),
-    "last-hook-offset-is-kept": _case((*HOST, "claude"), _site, check=lambda r: r["hooks"]["last_observed"]["time"].endswith("+02:00")),
-    "last-hook-unknown-host": _case(("diagnostics",), lambda w: w.log(stamp(host="unknown", hook="signal"))),
-    "last-hook-none-for-host": _case((*HOST, "claude"), lambda w: w.log(stamp(host="codex")), check=lambda r: r["hooks"]["last_observed"] is None),
-    "last-hook-skips-other-hooks": _case((*HOST, "claude"), lambda w: w.log(stamp("session-start"), stamp("pre-compact"), stamp("session-index", t="2026-01-01T00:00:00Z"), stamp("nonsense")), check=lambda r: r["hooks"]["last_observed"]["hook"] == "session-index"),
+    "last-hook": _case(
+        (*HOST, "claude"),
+        _site,
+        check=lambda r: r["hooks"]["last_observed"]["hook"] == "session-end",
+    ),
+    "last-hook-of-the-other-host": _case(
+        (*HOST, "codex"), _site, check=lambda r: r["hooks"]["last_observed"]["hook"] == "signal"
+    ),
+    "last-hook-offset-is-kept": _case(
+        (*HOST, "claude"),
+        _site,
+        check=lambda r: r["hooks"]["last_observed"]["time"].endswith("+02:00"),
+    ),
+    "last-hook-unknown-host": _case(
+        ("diagnostics",), lambda w: w.log(stamp(host="unknown", hook="signal"))
+    ),
+    "last-hook-none-for-host": _case(
+        (*HOST, "claude"),
+        lambda w: w.log(stamp(host="codex")),
+        check=lambda r: r["hooks"]["last_observed"] is None,
+    ),
+    "last-hook-skips-other-hooks": _case(
+        (*HOST, "claude"),
+        lambda w: w.log(
+            stamp("session-start"),
+            stamp("pre-compact"),
+            stamp("session-index", t="2026-01-01T00:00:00Z"),
+            stamp("nonsense"),
+        ),
+        check=lambda r: r["hooks"]["last_observed"]["hook"] == "session-index",
+    ),
     "last-hook-skips-bad-lines": _case(
         (*HOST, "claude"),
-        lambda w: w.log(stamp("signal"), "{bad", "[1]", "3", '"x"', "", {"hook": "signal", "host": "claude"}, stamp(t=3), {"t": "2026-01-01T00:00:00Z", "hook": ["signal"], "host": "claude"}),
+        lambda w: w.log(
+            stamp("signal"),
+            "{bad",
+            "[1]",
+            "3",
+            '"x"',
+            "",
+            {"hook": "signal", "host": "claude"},
+            stamp(t=3),
+            {"t": "2026-01-01T00:00:00Z", "hook": ["signal"], "host": "claude"},
+        ),
         check=lambda r: r["hooks"]["last_observed"]["hook"] == "signal",
     ),
-    "last-hook-text-times": _case((*HOST, "claude"), lambda w: w.log(stamp(t="2026-12-10T10:00:00"), stamp(t="2026-12-10T10:00:00-00:00"))),
-    "last-hook-without-final-newline": _case((*HOST, "claude"), lambda w: w.log(stamp("signal"), tail="")),
-    "last-hook-crlf": _case((*HOST, "claude"), _crlf, check=lambda r: r["hooks"]["last_observed"]["hook"] == "post-compact"),
-    "last-hook-beyond-the-tail": _case((*HOST, "claude"), _many_lines, check=lambda r: r["hooks"]["last_observed"] is None),
-    "last-hook-not-utf8": _case((*HOST, "claude"), lambda w: w.write("data/hooks/log.jsonl", json.dumps(stamp()).encode() + b'\n{"x": "\xff"}\n')),
-    "last-hook-log-is-a-folder": _case((*HOST, "claude"), lambda w: (w.root / "data/hooks/log.jsonl").mkdir(parents=True)),
+    "last-hook-text-times": _case(
+        (*HOST, "claude"),
+        lambda w: w.log(stamp(t="2026-12-10T10:00:00"), stamp(t="2026-12-10T10:00:00-00:00")),
+    ),
+    "last-hook-without-final-newline": _case(
+        (*HOST, "claude"), lambda w: w.log(stamp("signal"), tail="")
+    ),
+    "last-hook-crlf": _case(
+        (*HOST, "claude"),
+        _crlf,
+        check=lambda r: r["hooks"]["last_observed"]["hook"] == "post-compact",
+    ),
+    "last-hook-beyond-the-tail": _case(
+        (*HOST, "claude"), _many_lines, check=lambda r: r["hooks"]["last_observed"] is None
+    ),
+    "last-hook-not-utf8": _case(
+        (*HOST, "claude"),
+        lambda w: w.write(
+            "data/hooks/log.jsonl", json.dumps(stamp()).encode() + b'\n{"x": "\xff"}\n'
+        ),
+    ),
+    "last-hook-log-is-a-folder": _case(
+        (*HOST, "claude"), lambda w: (w.root / "data/hooks/log.jsonl").mkdir(parents=True)
+    ),
     "last-hook-without-log": _case((*HOST, "claude")),
-    "last-hook-data-unset": _case((*HOST, "claude"), lambda w: w.env.update(MEM_DATA=None, HOME=str(w.root / "home"))),
+    "last-hook-data-unset": _case(
+        (*HOST, "claude"), lambda w: w.env.update(MEM_DATA=None, HOME=str(w.root / "home"))
+    ),
     "protocol-served": _case(("diagnostics",), env={"MEM_REQUIRE_PROTOCOL": "2"}),
     "everything": _case((*HOST, "claude"), _site, check=lambda r: r["store"]["readable"] is True),
 }
@@ -312,7 +514,7 @@ NATIVE: dict[str, Case] = {
 def test_diagnostics_is_native_and_byte_equal(case, commands, tmp_path):
     args, setup, env, check = NATIVE[case]
     report = native(commands, tmp_path, args, setup, env)
-    assert check(report) in (None, True)
+    assert check(report) in {None, True}
 
 
 @pytest.mark.skipif(IS_ROOT, reason="root may enter any folder")
@@ -335,9 +537,19 @@ def test_the_report_has_python_s_keys_in_order(commands, tmp_path):
     report = native(commands, tmp_path, (*HOST, "claude"), _site)
     assert list(report) == ["plugin_path", "host", "hooks", "roles", "store", "dependencies"]
     assert list(report["hooks"]) == ["manifest", "configured", "trust", "last_observed"]
-    assert list(report["hooks"]["configured"]) == ["SessionStart", "SessionEnd", "SubagentStart", "PreCompact", "PostCompact"]
+    assert list(report["hooks"]["configured"]) == [
+        "SessionStart",
+        "SessionEnd",
+        "SubagentStart",
+        "PreCompact",
+        "PostCompact",
+    ]
     assert list(report["roles"]["installed"]) == [
-        "memory-curator", "memory-recorder", "memory-researcher", "memory-status-checker", "memory-synthesizer",
+        "memory-curator",
+        "memory-recorder",
+        "memory-researcher",
+        "memory-status-checker",
+        "memory-synthesizer",
     ]
     assert list(report["store"]) == ["path", "source", "readable"]
     assert list(report["dependencies"]) == ["uv", "claude", "codex"]
@@ -345,7 +557,9 @@ def test_the_report_has_python_s_keys_in_order(commands, tmp_path):
 
 def _vscode(w: World) -> None:
     for version in ("1.2.3", "1.10.0", "1.9.9"):
-        w.tool(f"home/.vscode-server/extensions/openai.chatgpt-{version}-linux-x64/bin/linux-x64/codex")
+        w.tool(
+            f"home/.vscode-server/extensions/openai.chatgpt-{version}-linux-x64/bin/linux-x64/codex"
+        )
 
 
 def _unsearchable_hooks(w: World) -> None:
@@ -361,7 +575,11 @@ def _unsearchable_roles(w: World) -> None:
 # What the binary hands to Python: the setup, the arguments and the environment of each case.
 DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
     "sandbox": (("diagnostics",), with_plugin, {"MEM_SANDBOX": "1"}),
-    "bad-clock-pin": (("diagnostics",), with_plugin, {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}),
+    "bad-clock-pin": (
+        ("diagnostics",),
+        with_plugin,
+        {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"},
+    ),
     "protocol-refused": (("diagnostics",), with_plugin, {"MEM_REQUIRE_PROTOCOL": "3"}),
     "protocol-text": (("diagnostics",), with_plugin, {"MEM_REQUIRE_PROTOCOL": "x"}),
     "abbreviated-option": ((*HOST[:1], "--ho", "claude"), with_plugin, {}),
@@ -376,13 +594,33 @@ DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
     "root-tilde-without-home": (("--root", "~/x", "diagnostics"), with_plugin, {"HOME": None}),
     "vscode-extensions": (("diagnostics",), _vscode, {}),
     "no-home-no-codex": (("diagnostics",), with_plugin, {"HOME": None}),
-    "log-time-with-fraction": ((*HOST, "claude"), lambda w: w.log(stamp(t="2026-12-10T10:00:00.250000Z")), {}),
+    "log-time-with-fraction": (
+        (*HOST, "claude"),
+        lambda w: w.log(stamp(t="2026-12-10T10:00:00.250000Z")),
+        {},
+    ),
     "log-time-date-only": ((*HOST, "claude"), lambda w: w.log(stamp(t="2026-12-10")), {}),
-    "log-time-impossible": ((*HOST, "claude"), lambda w: w.log(stamp("signal"), stamp(t="2026-02-30T10:00:00Z")), {}),
+    "log-time-impossible": (
+        (*HOST, "claude"),
+        lambda w: w.log(stamp("signal"), stamp(t="2026-02-30T10:00:00Z")),
+        {},
+    ),
     "log-line-nan": ((*HOST, "claude"), lambda w: w.log(stamp(), '{"x": NaN}'), {}),
-    "log-line-lone-surrogate": ((*HOST, "claude"), lambda w: w.log(stamp(), '{"x": "\\ud800"}'), {}),
-    "manifest-nan": ((*HOST, "claude"), lambda w: w.manifest("hooks.json", '{"hooks": {"SessionStart": NaN}}'), {}),
-    "store-path-with-nul": (("diagnostics",), lambda w: w.write("home/.config/agent-memory/store", "a\0b\n"), {"XDG_CONFIG_HOME": "<home>/.config"}),
+    "log-line-lone-surrogate": (
+        (*HOST, "claude"),
+        lambda w: w.log(stamp(), '{"x": "\\ud800"}'),
+        {},
+    ),
+    "manifest-nan": (
+        (*HOST, "claude"),
+        lambda w: w.manifest("hooks.json", '{"hooks": {"SessionStart": NaN}}'),
+        {},
+    ),
+    "store-path-with-nul": (
+        ("diagnostics",),
+        lambda w: w.write("home/.config/agent-memory/store", "a\0b\n"),
+        {"XDG_CONFIG_HOME": "<home>/.config"},
+    ),
 }
 if not IS_ROOT:
     DEFERRED |= {
@@ -398,11 +636,15 @@ def _fill(env: dict[str, str | None], root: Path) -> dict[str, str | None]:
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
     args, setup, env = DEFERRED[case]
-    python = run(commands["python"], tmp_path / "python", args, setup, _fill(env, tmp_path / "python"))
+    python = run(
+        commands["python"], tmp_path / "python", args, setup, _fill(env, tmp_path / "python")
+    )
     beside = run(commands["rust"], tmp_path / "rust", args, setup, _fill(env, tmp_path / "rust"))
     assert settled(beside) == settled(python)
-    code, out, err, before, after = run(commands["lone"], tmp_path / "lone", args, setup, _fill(env, tmp_path / "lone"))
-    assert code != 0 and out == "" and "mem-py" in err
+    code, out, err, before, after = run(
+        commands["lone"], tmp_path / "lone", args, setup, _fill(env, tmp_path / "lone")
+    )
+    assert code != 0 and not out and "mem-py" in err
     assert before == after
 
 
@@ -420,14 +662,16 @@ def test_help_is_answered_by_the_binary(command, flag, commands, tmp_path):
 # `mem protocol`
 
 
-def protocol_run(command: list[str], root: Path, args: tuple[str, ...], env: dict[str, str | None]) -> Result:
+def protocol_run(
+    command: list[str], root: Path, args: tuple[str, ...], env: dict[str, str | None]
+) -> Result:
     return run(command, root, args, lambda _w: None, env)
 
 
 def test_protocol_prints_what_python_prints(commands, tmp_path):
     expected = protocol_run(commands["python"], tmp_path / "python", ("protocol",), {})
     assert protocol_run(commands["lone"], tmp_path / "lone", ("protocol",), {}) == expected
-    assert expected[0] == 0 and expected[2] == ""
+    assert expected[0] == 0 and not expected[2]
 
 
 def test_the_binary_prints_the_revisions_python_holds(commands, tmp_path):
@@ -441,7 +685,15 @@ def test_the_binary_prints_the_revisions_python_holds(commands, tmp_path):
 
 
 @pytest.mark.parametrize("args", [("--root", "x", "protocol"), ("--root=x", "protocol")])
-@pytest.mark.parametrize("env", [{}, {"MEM_REQUIRE_PROTOCOL": "2"}, {"MEM_REQUIRE_PROTOCOL": "1"}, {"MEM_STORE": "~nosuchuser/x"}])
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"MEM_REQUIRE_PROTOCOL": "2"},
+        {"MEM_REQUIRE_PROTOCOL": "1"},
+        {"MEM_STORE": "~nosuchuser/x"},
+    ],
+)
 def test_protocol_ignores_the_store(args, env, commands, tmp_path):
     expected = protocol_run(commands["python"], tmp_path / "python", args, env)
     assert protocol_run(commands["lone"], tmp_path / "lone", args, env) == expected
@@ -466,5 +718,5 @@ def test_protocol_what_the_binary_cannot_match_is_python_s(case, commands, tmp_p
     python = protocol_run(commands["python"], tmp_path / "python", args, env)
     assert settled(protocol_run(commands["rust"], tmp_path / "rust", args, env)) == settled(python)
     code, out, err, before, after = protocol_run(commands["lone"], tmp_path / "lone", args, env)
-    assert code != 0 and out == "" and "mem-py" in err
+    assert code != 0 and not out and "mem-py" in err
     assert before == after
