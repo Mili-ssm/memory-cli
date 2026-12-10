@@ -8,7 +8,7 @@ use mem_core::platform::executables::resolve;
 use std::path::{Path, PathBuf};
 
 /// The interpreter the first line of `launcher` names: `#!<path>`, or `#!<path to env> <name>` with `name` looked up
-/// in `path` as the kernel's `env` would. Nothing else on the line. POSIX only.
+/// in `path` as the kernel's `env` would. Nothing else on the line. The Windows launcher is not read: `venv_python`.
 fn shebang(launcher: &Path, path: Option<&str>) -> Option<PathBuf> {
     let bytes = std::fs::read(launcher).ok()?;
     let first = bytes.split(|b| *b == b'\n').next()?;
@@ -34,13 +34,43 @@ fn shebang(launcher: &Path, path: Option<&str>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The Python of the venv the Windows launcher sits in: `launcher` is in a folder named `Scripts` (any case) whose
+/// parent holds `pyvenv.cfg`, as uv and pip write it, and the interpreter is that folder's `python.exe`, which must
+/// exist. Anything else (the launcher's own bytes are not read) is unknown.
+fn venv_python(launcher: &Path) -> Option<PathBuf> {
+    let scripts = launcher.parent()?;
+    let named = scripts.file_name()?.eq_ignore_ascii_case("Scripts");
+    let python = scripts.join("python.exe");
+    let config = std::fs::read_to_string(scripts.parent()?.join("pyvenv.cfg")).ok()?;
+    (named && isolated(&config) && python.is_file()).then_some(python)
+}
+
+/// Whether a `pyvenv.cfg` keeps the base installation's `site-packages` out of `sys.path`: with
+/// `include-system-site-packages = true` Python also runs the base's `.pth` files, which this module does not read.
+fn isolated(config: &str) -> bool {
+    !config.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim()
+                .eq_ignore_ascii_case("include-system-site-packages")
+                && value.trim().eq_ignore_ascii_case("true")
+        })
+    })
+}
+
+/// `path` without the `\\?\` prefix Windows' `canonicalize` adds: Python gets and joins plain paths (`/` after a
+/// verbatim prefix is a literal character, and `PYTHONPATH` entries are not read in that form). Unchanged on POSIX.
+fn plain(path: PathBuf) -> PathBuf {
+    mem_core::files::without_verbatim(path)
+}
+
 /// The folder that holds the package `memory_cli` as `PACKAGE_DIR.parent` is in Python, when `root` (a `sys.path`
 /// entry) has it: `None` when it does not.
 fn parent_in(root: &Path) -> Option<PathBuf> {
-    let real = root
-        .join("memory_cli/core/resources.py")
-        .canonicalize()
-        .ok()?;
+    let real = plain(
+        root.join("memory_cli/core/resources.py")
+            .canonicalize()
+            .ok()?,
+    );
     root.join("memory_cli/__init__.py")
         .is_file()
         .then_some(())?;
@@ -87,16 +117,8 @@ fn pth_entries(site: &Path) -> Option<Vec<PathBuf>> {
 /// install, as hatchling writes it). `None` when there is none or several (a system Python, a finder module, code
 /// in a `.pth`): the binary cannot know where Python would look.
 fn package_parent(python: &Path) -> Option<PathBuf> {
-    let lib = python.parent()?.parent()?.join("lib");
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(lib).ok()?.filter_map(Result::ok) {
-        if !entry.file_name().to_string_lossy().starts_with("python") {
-            continue;
-        }
-        let site = entry.path().join("site-packages");
-        if !site.is_dir() {
-            continue;
-        }
+    for site in site_packages(python)? {
         let roots = std::iter::once(site.clone()).chain(pth_entries(&site)?);
         found.extend(roots.filter_map(|root| parent_in(&root)));
     }
@@ -104,6 +126,29 @@ fn package_parent(python: &Path) -> Option<PathBuf> {
     found.dedup();
     let first = found.pop()?;
     found.is_empty().then_some(first)
+}
+
+/// The `site-packages` folders of the installation of `python`: those under `<prefix>/lib/pythonX.Y` on POSIX, the
+/// one of a venv on Windows (`venv_site`). `None` when the folder cannot be listed.
+fn site_packages(python: &Path) -> Option<Vec<PathBuf>> {
+    if cfg!(windows) {
+        return venv_site(python).map(|site| vec![site]);
+    }
+    let lib = python.parent()?.parent()?.join("lib");
+    let sites = std::fs::read_dir(lib)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("python"))
+        .map(|entry| entry.path().join("site-packages"))
+        .filter(|site| site.is_dir())
+        .collect();
+    Some(sites)
+}
+
+/// `<venv>\Lib\site-packages` for `python` = `<venv>\Scripts\python.exe` (Windows has no `pythonX.Y` level).
+fn venv_site(python: &Path) -> Option<PathBuf> {
+    let site = python.parent()?.parent()?.join("Lib").join("site-packages");
+    site.is_dir().then_some(site)
 }
 
 /// The Python that runs the engine of this installation and the folder that holds its `memory_cli`.
@@ -126,26 +171,24 @@ impl Install {
     /// The package data folder of the engine (`resources.TEMPLATES`).
     #[must_use]
     pub fn templates(&self) -> PathBuf {
-        self.package_parent.join("memory_cli/templates")
+        self.package_parent.join("memory_cli").join("templates")
     }
 }
 
-/// The Python the sibling `mem-py` launcher names, `None` when the binary cannot read it (always on Windows, where
-/// the launcher is a trampoline).
+/// The Python the sibling `mem-py` launcher names, `None` when the binary cannot read it.
 #[must_use]
 pub fn interpreter(env: &Env) -> Option<PathBuf> {
+    let launcher = fallback::launcher()?;
     if cfg!(windows) {
-        return None;
+        venv_python(&launcher)
+    } else {
+        shebang(&launcher, env.get_exact("PATH"))
     }
-    shebang(&fallback::launcher()?, env.get_exact("PATH"))
 }
 
 /// The installation of the sibling `mem-py` launcher, `None` when the binary cannot learn it exactly.
 #[must_use]
 pub fn install(env: &Env) -> Option<Install> {
-    if cfg!(windows) {
-        return None;
-    }
     let interpreter = interpreter(env)?;
     let package_parent = package_parent(&interpreter)?;
     // `PYTHONPATH` comes before site-packages in `sys.path`: its first folder holding `memory_cli` is the one Python
@@ -154,7 +197,7 @@ pub fn install(env: &Env) -> Option<Install> {
         std::env::split_paths(value).find(|entry| entry.join("memory_cli/__init__.py").is_file())
     });
     if let Some(entry) = first_on_path
-        && entry.canonicalize().ok().as_ref() != Some(&package_parent)
+        && entry.canonicalize().ok().map(plain).as_ref() != Some(&package_parent)
     {
         return None;
     }
@@ -166,9 +209,19 @@ pub fn install(env: &Env) -> Option<Install> {
 
 #[cfg(test)]
 mod tests {
-    use super::package_parent;
+    #[test]
+    fn a_venv_that_sees_the_base_site_packages_is_not_isolated() {
+        assert!(super::isolated(
+            "home = C:\\Python312\ninclude-system-site-packages = false\n"
+        ));
+        assert!(!super::isolated("include-system-site-packages = true\n"));
+        assert!(!super::isolated("Include-System-Site-Packages=TRUE"));
+    }
+
     #[cfg(unix)]
     use super::shebang;
+    use super::{package_parent, venv_python, venv_site};
+    use std::path::Path;
 
     #[test]
     #[cfg(unix)]
@@ -201,6 +254,26 @@ mod tests {
         assert_eq!(at(format!("#!{path} python\n")), None);
     }
 
+    /// The interpreter and `site-packages` of a venv at `venv`, in this platform's layout.
+    fn venv_layout(venv: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        if cfg!(windows) {
+            (
+                venv.join("Scripts/python.exe"),
+                venv.join("Lib/site-packages"),
+            )
+        } else {
+            (
+                venv.join("bin/python"),
+                venv.join("lib/python3.12/site-packages"),
+            )
+        }
+    }
+
+    /// `path` resolved as `package_parent` reports it (plain, without `\\?\` on Windows).
+    fn real(path: &std::path::Path) -> std::path::PathBuf {
+        mem_core::files::without_verbatim(path.canonicalize().expect("real"))
+    }
+
     fn package_at(root: &std::path::Path) {
         let core = root.join("memory_cli/core");
         std::fs::create_dir_all(&core).expect("tree");
@@ -211,40 +284,51 @@ mod tests {
     #[test]
     fn the_package_folder_is_the_one_site_packages_that_has_it() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let python = dir.path().join("bin/python");
-        let site = |version: &str| dir.path().join(format!("lib/{version}/site-packages"));
+        let (python, site) = venv_layout(dir.path());
         assert_eq!(package_parent(&python), None);
-        package_at(&site("python3.12"));
+        package_at(&site);
         let found = package_parent(&python).expect("one folder");
-        assert_eq!(found, site("python3.12").canonicalize().expect("real"));
-        package_at(&site("python3.13"));
-        assert_eq!(package_parent(&python), None);
+        assert_eq!(found, real(&site));
+        if cfg!(unix) {
+            // two Python versions of one prefix, each with the package: Python's choice is unknown
+            package_at(&dir.path().join("lib/python3.13/site-packages"));
+            assert_eq!(package_parent(&python), None);
+        }
     }
 
     /// A venv whose site-packages holds the given `.pth` files, and the source tree `src` they may name.
     fn editable(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().expect("temp dir");
-        let site = dir.path().join("venv/lib/python3.12/site-packages");
+        let (python, site) = venv_layout(&dir.path().join("venv"));
         std::fs::create_dir_all(&site).expect("site");
         package_at(&dir.path().join("src"));
         for (name, text) in files {
             let text = text.replace("SRC", dir.path().join("src").to_str().expect("utf-8"));
             std::fs::write(site.join(name), text).expect("pth");
         }
-        let python = dir.path().join("venv/bin/python");
         (dir, python)
     }
 
     #[test]
     fn an_editable_install_is_one_plain_pth_with_the_source_folder() {
-        let src_of = |dir: &tempfile::TempDir| dir.path().join("src").canonicalize().expect("real");
+        let src_of = |dir: &tempfile::TempDir| real(&dir.path().join("src"));
         let (dir, python) = editable(&[
             ("_virtualenv.pth", "import _virtualenv"),
             ("_editable_impl_x.pth", "# note\n\nSRC\n/no/such/folder\n"),
         ]);
         assert_eq!(package_parent(&python), Some(src_of(&dir)));
         // a hidden file is not read by Python; a relative line is taken from site-packages
-        let (dir, python) = editable(&[(".hidden.pth", "SRC"), ("a.pth", "../../../../src")]);
+        let (dir, python) = editable(&[
+            (".hidden.pth", "SRC"),
+            (
+                "a.pth",
+                if cfg!(windows) {
+                    "../../../src"
+                } else {
+                    "../../../../src"
+                },
+            ),
+        ]);
         assert_eq!(package_parent(&python), Some(src_of(&dir)));
         // site.addpackage strips both ends of a line
         let (dir, python) = editable(&[("_x.pth", "  SRC  \n")]);
@@ -272,7 +356,67 @@ mod tests {
     fn a_wheel_and_an_editable_folder_together_are_unknown() {
         let (dir, python) = editable(&[("_x.pth", "SRC")]);
         assert!(package_parent(&python).is_some());
-        package_at(&dir.path().join("venv/lib/python3.12/site-packages"));
+        package_at(&venv_layout(&dir.path().join("venv")).1);
         assert_eq!(package_parent(&python), None);
+    }
+
+    #[test]
+    fn a_windows_launcher_names_the_python_of_its_venv() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let venv = dir.path().join("venv");
+        let launcher = |folder: &str| venv.join(folder).join("mem-py.exe");
+        let make = |folder: &str| {
+            std::fs::create_dir_all(venv.join(folder)).expect("scripts");
+            std::fs::write(venv.join(folder).join("python.exe"), "").expect("python");
+        };
+        make("Scripts");
+        // no `pyvenv.cfg`: not known to be a venv
+        assert_eq!(venv_python(&launcher("Scripts")), None);
+        std::fs::write(venv.join("pyvenv.cfg"), "").expect("cfg");
+        assert_eq!(
+            venv_python(&launcher("Scripts")),
+            Some(venv.join("Scripts/python.exe"))
+        );
+        // the folder name is compared without case; another name is not a venv layout
+        make("scripts");
+        assert_eq!(
+            venv_python(&launcher("scripts")),
+            Some(venv.join("scripts/python.exe"))
+        );
+        make("bin");
+        assert_eq!(venv_python(&launcher("bin")), None);
+        // the interpreter must exist
+        std::fs::remove_file(venv.join("Scripts/python.exe")).expect("remove");
+        assert_eq!(venv_python(&launcher("Scripts")), None);
+        assert_eq!(venv_python(Path::new("mem-py.exe")), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_posix_folder_named_scripts_is_an_ordinary_prefix() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let python = dir.path().join("Scripts/python3");
+        package_at(&dir.path().join("lib/python3.12/site-packages"));
+        // `Scripts` here is the prefix's own `bin` stand-in: the POSIX layout `<prefix>/lib/pythonX.Y` still rules
+        std::fs::create_dir_all(dir.path().join("Scripts")).expect("folder");
+        assert_eq!(
+            package_parent(&python),
+            Some(
+                dir.path()
+                    .join("lib/python3.12/site-packages")
+                    .canonicalize()
+                    .expect("real")
+            )
+        );
+    }
+
+    #[test]
+    fn a_venv_on_windows_has_one_site_packages_under_lib() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let python = dir.path().join("venv/Scripts/python.exe");
+        assert_eq!(venv_site(&python), None);
+        let site = dir.path().join("venv/Lib/site-packages");
+        package_at(&site);
+        assert_eq!(venv_site(&python), Some(site));
     }
 }

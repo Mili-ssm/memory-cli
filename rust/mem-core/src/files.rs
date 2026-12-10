@@ -290,14 +290,8 @@ pub fn escape_json(json: &str) -> String {
 
 /// Windows' `canonicalize` answers in verbatim form (`\\?\C:\x`, `\\?\UNC\server\share`), where Python's
 /// `Path.resolve()` gives `C:\x` and `\\server\share`: drop the prefix so paths compare equal as text. Unchanged on Unix.
-#[cfg_attr(
-    all(unix, not(test)),
-    expect(
-        dead_code,
-        reason = "Windows paths only; its tests run on every system"
-    )
-)]
-fn without_verbatim(path: PathBuf) -> PathBuf {
+#[must_use]
+pub fn without_verbatim(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path;
     };
