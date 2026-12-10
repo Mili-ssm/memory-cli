@@ -100,6 +100,11 @@ DEFERRING = {
 }
 
 
+def text_mode(text: bytes) -> bytes:
+    """What Python's text-mode standard error writes for `text`: CRLF for each newline on Windows."""
+    return text.replace(b"\n", os.linesep.encode())
+
+
 def knowledge(*more: str) -> list[str]:
     return [
         *("new", "knowledge", "--slug", "queues-need-limits"),
@@ -199,8 +204,14 @@ def same(  # ruff: ignore[too-many-arguments] - the call under test
     *,
     setup: Callable[[Path], None] | None = None,
     stdin: bytes | None = None,
+    spell_path: Callable[[str], str] | None = None,
+    spell_roots: Callable[[str], str] | None = None,
 ) -> tuple[int, bytes, bytes]:
-    """Python and the binary end alike, byte for byte, and leave the same files and folders; Python's result."""
+    """Python and the binary end alike, byte for byte, and leave the same files and folders; Python's result.
+
+    `spell_path` rewrites each argument that names the working copy and `spell_roots` the root list, after the
+    machine's folder became the copy's: a spelling applied before that would no longer name the copy.
+    """
     results = []
     for command in pair:
         work = reset(machine, tmp_path / "m")
@@ -208,12 +219,17 @@ def same(  # ruff: ignore[too-many-arguments] - the call under test
             setup(work)
         before = snapshot(work)
         argv = [word.replace(str(machine.root), str(work)) for word in args]
+        if spell_path is not None:
+            argv = [spell_path(word) if word.startswith(str(work)) else word for word in argv]
+        session = environment(machine, work, env or {})
+        if spell_roots is not None:
+            session["MEM_SANDBOX_ROOTS"] = spell_roots(session["MEM_SANDBOX_ROOTS"])
         done = subprocess.run(
             [*command, *argv],
             input=stdin,
             stdin=subprocess.DEVNULL if stdin is None else None,
             capture_output=True,
-            env=environment(machine, work, env or {}),
+            env=session,
             cwd=work / "home" / "proj",
             check=False,
             timeout=120,
@@ -417,7 +433,7 @@ def test_a_symlink_that_leaves_the_folder_is_refused_unless_its_target_is_a_root
     assert allowed == direct
 
 
-# Windows: the same folder under another case or with the other separator is the same folder
+# Another case, the other separator, doubled separators: Python judges them (on Windows as `PureWindowsPath` does)
 WINDOWS_SPELLINGS = {
     "upper-path": lambda path: path.upper(),
     "lower-path": lambda path: path.lower(),
@@ -429,37 +445,30 @@ WINDOWS_SPELLINGS = {
 @COMMAND
 @pytest.mark.parametrize("spelling", WINDOWS_SPELLINGS)
 def test_a_root_and_a_path_spelled_differently(tmp_path, native, machine, name, spelling):
-    """Same bytes as Python everywhere; on Windows the case and the separator do not matter, on POSIX they do."""
-    spell = WINDOWS_SPELLINGS[spelling]
-    # the machine's own root (a temporary folder) keeps its case in the root list; only the path argument changes
-    given = spell(outside(machine))
-    env = roots_of(machine, "elsewhere")
-    code, _, _ = same(native, machine, tmp_path / "spelled", FILE_COMMANDS[name](given), env)
-    if WINDOWS and spelling != "doubled-separators":
-        plain = same(
-            native, machine, tmp_path / "plain", FILE_COMMANDS[name](outside(machine)), env
-        )
-        assert code == plain[0]  # the same folder: the exit of the path as written
+    """Python decides what another case or separator means on this platform; the binary says the same."""
+    same(
+        native,
+        machine,
+        tmp_path,
+        FILE_COMMANDS[name](outside(machine)),
+        roots_of(machine, "elsewhere"),
+        spell_path=WINDOWS_SPELLINGS[spelling],
+    )
 
 
-@WINDOWS_ONLY
 @COMMAND
 @pytest.mark.parametrize("spelling", WINDOWS_SPELLINGS)
-def test_a_root_listed_in_another_case_still_holds_the_path(
+def test_a_root_listed_in_another_spelling_is_judged_as_python_does(
     tmp_path, native, machine, name, spelling
 ):
-    spell = WINDOWS_SPELLINGS[spelling]
-    env = roots_of(machine, "elsewhere")
-    env["MEM_SANDBOX_ROOTS"] = spell(env["MEM_SANDBOX_ROOTS"])
-    code, _, _ = same(
-        native, machine, tmp_path / "spelled", FILE_COMMANDS[name](outside(machine)), env
+    same(
+        native,
+        machine,
+        tmp_path,
+        FILE_COMMANDS[name](outside(machine)),
+        roots_of(machine, "elsewhere"),
+        spell_roots=WINDOWS_SPELLINGS[spelling],
     )
-    if spelling != "doubled-separators":
-        plain_env = roots_of(machine, "elsewhere")
-        plain = same(
-            native, machine, tmp_path / "plain", FILE_COMMANDS[name](outside(machine)), plain_env
-        )
-        assert code == plain[0]  # the root in another case still holds the path
 
 
 @WINDOWS_ONLY
@@ -480,13 +489,13 @@ def test_new_with_a_url_is_off(tmp_path, native, machine):
     code, out, err = same(
         native, machine, tmp_path, literature("--url", "https://example.org/a"), SANDBOX
     )
-    assert (code, out, err) == (2, b"", b"mem: --url is off in this session\n")
+    assert (code, out, err) == (2, b"", text_mode(b"mem: --url is off in this session\n"))
 
 
 def test_the_url_is_refused_before_a_file_outside(tmp_path, native, machine):
     args = literature("--url", "https://example.org/a", "--body-file", outside(machine))
     code, _, err = same(native, machine, tmp_path, args, SANDBOX)
-    assert (code, err) == (2, b"mem: --url is off in this session\n")
+    assert (code, err) == (2, text_mode(b"mem: --url is off in this session\n"))
 
 
 def test_a_note_without_a_url_is_not_a_url_refusal(tmp_path, native, machine):
@@ -527,12 +536,14 @@ def test_the_commands_that_take_a_project_scope_refuse_through_python(
 ):
     code, out, err = same(handed, machine, tmp_path, args, SANDBOX)
     assert (code, out) == (2, b"")
-    assert err.startswith(b"mem: --") and err.endswith(b" is off in this session\n")
+    assert err.startswith(b"mem: --") and err.endswith(text_mode(b" is off in this session\n"))
 
 
 # --- projects link and unlink -------------------------------------------------------------------------------------------
 
-PROJECTS_LINE = b"mem: MEM_SANDBOX=1: a sandboxed session neither links nor unlinks a project.\n"
+PROJECTS_LINE = text_mode(
+    b"mem: MEM_SANDBOX=1: a sandboxed session neither links nor unlinks a project.\n"
+)
 
 
 @pytest.mark.parametrize("verb", ["link", "unlink"])
