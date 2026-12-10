@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import matching_store, memory_search_store, rules_store
-from parity.install_world import build_install
 from parity import sandbox_scope_world as world
+from parity.install_world import build_install
 from parity.write_cli_world import LAUNCHER, Call, compare, execute, reset
 
 if TYPE_CHECKING:
