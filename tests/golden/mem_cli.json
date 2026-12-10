@@ -177,7 +177,7 @@
  "help lifetimes": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem lifetimes [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+  "stdout": "the lifetimes in force (days until a memory of each kind ends), where each value comes from, and the problems in the settings files\n\nUsage: mem lifetimes\n\nOptions:\n  -h, --help  Print help\n"
  },
  "help memories": {
   "code": 0,

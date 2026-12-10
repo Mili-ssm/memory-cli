@@ -6,8 +6,8 @@
 
 use super::{Outcome, defer, plus_days};
 use crate::config::Env;
-use crate::memories::lifetimes::{FORGET_AFTER_DAYS, layers};
-use crate::memories::{KINDS, Scope};
+use crate::memories::Scope;
+use crate::memories::lifetimes::{Layer, forget_below_lapsed, layers, merged};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -17,17 +17,6 @@ pub(in crate::memories) struct Lifetimes {
 }
 
 impl Lifetimes {
-    fn builtin() -> Self {
-        let mut days: HashMap<&'static str, Option<i64>> =
-            KINDS.iter().map(|kind| (*kind, None)).collect();
-        days.insert("finding", Some(90));
-        days.insert("state", Some(30));
-        days.insert("unconfirmed", Some(30));
-        days.insert("lapsed", Some(60));
-        days.insert("forget_after", Some(FORGET_AFTER_DAYS));
-        Self { days }
-    }
-
     /// `Lifetimes.of(kind)`.
     pub(in crate::memories) fn of(&self, key: &str) -> Option<i64> {
         self.days.get(key).copied().flatten()
@@ -58,20 +47,17 @@ pub(in crate::memories) fn load_for(
     folder: Option<&Path>,
     scope: Scope,
 ) -> Option<Lifetimes> {
-    let mut lifetimes = Lifetimes::builtin();
-    for layer in layers(env, store, folder, scope).rev() {
-        if layer.problem {
-            return None;
-        }
-        for (key, days) in layer.entries {
-            lifetimes.days.insert(key, days);
-        }
+    let layers: Vec<_> = layers(env, store, folder, scope).collect();
+    if layers.iter().any(Layer::problem) {
+        return None;
     }
-    let (forget, lapsed) = (lifetimes.of("forget_after"), lifetimes.of("lapsed"));
-    match (forget, lapsed) {
-        (Some(forget), Some(lapsed)) if forget < lapsed => None,
-        _ => Some(lifetimes),
+    let rows = merged(&layers);
+    if forget_below_lapsed(&rows).is_some() {
+        return None;
     }
+    Some(Lifetimes {
+        days: rows.iter().map(|row| (row.key, row.days)).collect(),
+    })
 }
 
 #[cfg(test)]
@@ -106,5 +92,19 @@ mod tests {
         )
         .expect("written");
         assert!(load_for(&env, Some(store.path()), None, Scope::Global).is_none());
+    }
+
+    #[test]
+    fn a_crlf_settings_file_is_read_as_on_lf() {
+        let store = tempfile::tempdir().expect("tempdir");
+        let config = tempfile::tempdir().expect("tempdir");
+        let env = Env::from_pairs([("XDG_CONFIG_HOME", config.path().to_str().expect("utf-8"))]);
+        std::fs::write(
+            store.path().join("mem-store.yaml"),
+            "lifetimes:\r\n  finding: 10\r\n",
+        )
+        .expect("written");
+        let set = load_for(&env, Some(store.path()), None, Scope::Global).expect("valid");
+        assert_eq!(set.of("finding"), Some(10));
     }
 }

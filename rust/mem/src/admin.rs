@@ -1,8 +1,9 @@
 //! The commands that administer a store, as the Python module `memory_cli/commands/admin.py`: `mem history commit`
-//! (`history_commit`), `mem init` (`init`) and `mem projects link` (`projects_link`) `mem projects unlink` (`projects_unlink`) and `mem terms` (`terms`).
+//! (`history_commit`), `mem init` (`init`), `mem lifetimes` (`lifetimes`) and `mem projects link` (`projects_link`) `mem projects unlink` (`projects_unlink`) and `mem terms` (`terms`).
 
 pub(crate) mod history_commit;
 pub(crate) mod init;
+pub(crate) mod lifetimes;
 pub(crate) mod projects_link;
 pub(crate) mod projects_unlink;
 pub(crate) mod terms;
