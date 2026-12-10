@@ -144,7 +144,14 @@ def snapshot(folder: Path) -> dict[str, tuple[str, bytes | None, int | None]]:
     return out
 
 
-def sequence(tmp_path: Path, binary: Path, status: dict | None, *commands: str, zone: str = "UTC"):
+def sequence(
+    tmp_path: Path,
+    binary: Path,
+    status: dict | None,
+    *commands: str,
+    zone: str = "UTC",
+    pin: dict[str, str] | None = None,
+):
     """The outcomes of Python's entry and of the binary on two identical worlds, `commands` run one after another
     on the same world: each one's (exit code, stdout, stderr), then the whole settle state folder."""
     out = []
@@ -157,7 +164,7 @@ def sequence(tmp_path: Path, binary: Path, status: dict | None, *commands: str, 
         for each in commands:
             done = subprocess.run(
                 [*command, each, "--store", str(store)],
-                env={**env, **extra},
+                env={**env, **(pin or {}), **extra},
                 capture_output=True,
                 text=True,
                 check=False,
@@ -184,6 +191,14 @@ def test_status_and_ack_match_python(tmp_path, binary, name, command, zone):
 @pytest.mark.parametrize("name", ["failed", "stale-running", "ok", "none"])
 def test_status_after_ack_matches_python(tmp_path, binary, name):
     python, rust = sequence(tmp_path, binary, STATUSES[name], "status", "ack", "status", "ack")
+    assert rust == python
+
+
+@pytest.mark.parametrize("command", ["status", "ack"])
+def test_a_valid_clock_pin_is_answered_natively(tmp_path, binary, command):
+    """`entry/settle.py` never reads the day: the lone binary answers a pinned session as Python does."""
+    pin = {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "2026-12-07"}
+    python, rust = sequence(tmp_path, binary, STATUSES["failed"], command, pin=pin)
     assert rust == python
 
 
@@ -826,14 +841,13 @@ PROTOCOLS = ["1", "2", " 2 ", "+2", "02", "1_0", "", "3", "0", "-1", "abc", "2.0
 
 @RUN
 @pytest.mark.parametrize("value", PROTOCOLS)
-def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tools, defers, value):
+def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tools, value):
     env = {"MEM_REQUIRE_PROTOCOL": value}
+    pair = compare(tmp_path, tools, default=rw.verdicts(), env=env)
     if value in {"1", "2", " 2 ", "+2", "02", ""}:
-        pair = compare(tmp_path, tools, default=rw.verdicts(), env=env)
         assert rw.status(pair.rs)["state"] == "ok"
-        return
-    out = handed_to_python(tmp_path, tools, defers, env=env)
-    assert out.code == REFUSED and "the plugin needs" in out.err
+    else:
+        assert pair.rs_out.code == REFUSED and "the plugin needs" in pair.rs_out.err
 
 
 @RUN

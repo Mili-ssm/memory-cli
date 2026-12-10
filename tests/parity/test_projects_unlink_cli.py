@@ -448,8 +448,6 @@ DEFERRED = {
     "sandbox": (UNLINK, linked(), {"env": {"MEM_SANDBOX": "1"}}),
     "sandbox-drop": ([*DROP, "acme-app"], linked(unlinked=MARKED), {"env": {"MEM_SANDBOX": "1"}}),
     "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
-    "protocol": (UNLINK, linked(), {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": (UNLINK, linked(), {"env": {"MEM_TODAY": "not-a-day"}}),
 }
 
 

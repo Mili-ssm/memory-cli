@@ -60,7 +60,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
     let (handle, is_global, options) = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox_clock_or_protocol(&env) {
+    if cli::defers_for_sandbox(&env) {
         return None;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;

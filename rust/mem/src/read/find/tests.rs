@@ -52,5 +52,4 @@ fn the_page_and_the_words_decide_before_any_store_is_read() {
     ] {
         assert!(planned(rest).is_none(), "{rest:?}");
     }
-    assert!(plan(&os(&[]), &Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")])).is_none());
 }

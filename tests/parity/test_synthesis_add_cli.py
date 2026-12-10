@@ -391,8 +391,6 @@ DEFERRED_ADD = {
     "missing-body-file": ([*add()[:-1], "nowhere.md"], part(), {}),
     "help": (["synthesis", "add", "--help"], part(), {}),
     "sandbox": (add(), part(), {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": (add(), part(), {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": (add(), part(), {"env": {"MEM_TODAY": "not-a-day"}}),
     "hard-term": (add(), part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
     "hard-term-in-the-heading": (
         add("s:queues", "Zebra"),

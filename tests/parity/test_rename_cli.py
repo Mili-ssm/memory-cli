@@ -576,8 +576,6 @@ DEFERRED = {
     "double-dash": (["rename", "--", "lonely-note", "alone-note"], {}),
     "abbreviated-command": (["renam", "lonely-note", "alone-note"], {}),
     "sandbox": (rename("lonely-note", "alone-note"), {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": (rename("lonely-note", "alone-note"), {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": (rename("lonely-note", "alone-note"), {"env": {"MEM_TODAY": "not-a-day"}}),
     "no-store-marker": (rename("lonely-note", "alone-note"), {"setup": without_the_marker}),
     "no-store-folder": (
         rename("lonely-note", "alone-note"),

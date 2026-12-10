@@ -175,10 +175,6 @@ def test_a_start_site_reaches_the_binary_and_ends_as_python_alone(tmp_path, stub
             {},
         ),  # `=` value, a space: the argv crosses unchanged
         (["--self-check"], {}),
-        (
-            PROBE,
-            {"MEM_REQUIRE_PROTOCOL": "999"},
-        ),  # Python refuses it: the binary does not decide
         (PROBE, {"MEM_REQUIRE_PROTOCOL": "2"}),
     ],
 )

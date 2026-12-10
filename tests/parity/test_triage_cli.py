@@ -312,8 +312,6 @@ DEFERRED = {
     "datetime-value": (["triage", "accept", "g-datetime"], {}),
     "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),
     "sandbox": (["triage", "accept", "g-pending"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["triage", "accept", "g-pending"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["triage", "accept", "g-pending"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

@@ -61,7 +61,13 @@ ACCEPTED = [
     "0_2",
     "2\t",
 ]  # `int()` reads them as a revision Python serves
-REFUSED = ["x", "3", "0", "2_", "-2"]  # Python exits 78 on them: the binary hands the call over
+REFUSED = [
+    "x",
+    "3",
+    "0",
+    "2_",
+    "-2",
+]  # Python exits 78 on them: so does the binary, starting nothing
 GRACE = 0.5  # how long a start that must NOT happen is waited for
 
 
@@ -269,7 +275,6 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
         (PRE, {"MEM_HOST": "codex"}),
         (PRE, {"MEM_SANDBOX": "1"}),
         (["hook", "session-start-sync", "--host", "other"], {}),
-        *[(event, {"MEM_REQUIRE_PROTOCOL": value}) for event in (SYNC, PRE) for value in REFUSED],
     ],
 )
 def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
@@ -280,6 +285,23 @@ def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
     assert_nothing_started(folder)
+
+
+@POSIX
+@pytest.mark.parametrize("value", REFUSED)
+@pytest.mark.parametrize("event", [SYNC, PRE])
+def test_a_protocol_python_refuses_is_refused_natively_and_starts_nothing(event, value, rig):
+    done = both(
+        rig,
+        event,
+        '{"a": 1}',
+        child=False,
+        CLAUDE_PLUGIN_OPTION_STORE="/s",
+        CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true",
+        MEM_REQUIRE_PROTOCOL=value,
+    )
+    assert done.code == 78
+    assert done.err.startswith(b"memory: this mem")
 
 
 @POSIX
@@ -514,6 +536,14 @@ def test_session_end_serves_the_protocols_python_serves(value, end_rig):
 
 
 @POSIX
+@pytest.mark.parametrize("value", REFUSED)
+def test_session_end_refuses_the_protocols_python_refuses_and_starts_nothing(value, end_rig):
+    done = both_end(end_rig, "{}", count=0, env={**FULL, "MEM_REQUIRE_PROTOCOL": value})
+    assert done.code == 78
+    assert done.err.startswith(b"memory: this mem")
+
+
+@POSIX
 @pytest.mark.parametrize(
     ("args", "env"),
     [
@@ -523,7 +553,6 @@ def test_session_end_serves_the_protocols_python_serves(value, end_rig):
         ([*END, "--host", "other"], {}),
         ([*END, "--tail"], {}),
         ([*END, "--tail", "--claude", "/c", "--auto"], {}),
-        *[(END, {"MEM_REQUIRE_PROTOCOL": value}) for value in REFUSED],
     ],
 )
 def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(args, env, end_rig):

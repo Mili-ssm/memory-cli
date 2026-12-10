@@ -386,8 +386,6 @@ DEFERRED = {
     "broken-record": (["refute", "broken"], {}),
     "datetime-value": (["forget", "datetime-record"], {}),
     "sandbox": (["refute", "live-lesson"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["forget", "live-lesson"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["refute", "live-lesson"], {"MEM_TODAY": "not-a-day"}),
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),
     "restore-owner-approved": (["restore", "live-lesson", "--owner-approved"], {}),
@@ -412,8 +410,6 @@ RESTORE_ARGV_CASES = {
 }
 RESTORE_ENV_CASES = {
     "sandbox": {"MEM_SANDBOX": "1"},
-    "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
-    "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
 }
 
 
@@ -429,9 +425,7 @@ def test_a_restore_the_binary_cannot_parse_goes_to_python_before_any_write(
 
 
 @pytest.mark.parametrize("case", list(RESTORE_ENV_CASES))
-def test_a_restore_under_a_sandbox_protocol_or_bad_clock_goes_to_python(
-    case, lone, beside, machine, tmp_path
-):
+def test_a_restore_under_a_sandbox_goes_to_python(case, lone, beside, machine, tmp_path):
     defers(
         (lone, beside, machine, tmp_path),
         ["restore", "live-lesson"],

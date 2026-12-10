@@ -177,8 +177,6 @@ DEFERRED = {
     "broken-file": ("layouts", ["rules"], {"setup": with_broken_file}),
     "broken-store": ("raw", ["rules"], {}),
     "sandbox": ("layouts", ["rules"], {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": ("layouts", ["rules"], {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": ("layouts", ["rules"], {"env": {"MEM_TODAY": "not-a-day"}}),
 }
 
 

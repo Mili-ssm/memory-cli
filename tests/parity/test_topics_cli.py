@@ -139,8 +139,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "abbreviated-help": (store, ["--he"], {}),
     "negative-number-id": (store, ["-1"], {}),
     "sandbox": (store, [], {"MEM_SANDBOX": "1"}),
-    "bad-clock-pin": (store, [], {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "not-a-day"}),
-    "required-protocol": (store, [], {"MEM_REQUIRE_PROTOCOL": "999"}),
 }
 
 

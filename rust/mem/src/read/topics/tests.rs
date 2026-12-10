@@ -38,7 +38,6 @@ fn the_environment_and_the_words_decide_before_any_store_is_read() {
         assert!(plan(&os(rest), &env).is_none(), "{rest:?}");
     }
     assert!(plan(&os(&[]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
-    assert!(plan(&os(&[]), &Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")])).is_none());
 }
 
 #[test]

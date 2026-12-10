@@ -211,8 +211,6 @@ DEFERRED = {
     "help": (["memories", "--help"], {}),
     "broken-file": (["memories"], {"setup": with_broken_file}),
     "sandbox": (["memories"], {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": (["memories"], {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": (["memories"], {"env": {"MEM_TODAY": "not-a-day"}}),
 }
 
 

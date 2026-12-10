@@ -302,11 +302,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, setup=setup)
 
 
-@pytest.mark.parametrize("variable", ["MEM_SANDBOX", "MEM_REQUIRE_PROTOCOL"])
-def test_a_sandboxed_or_protocol_pinned_session_goes_to_python(
-    variable, lone, beside, machine, tmp_path
-):
-    defers((lone, beside, machine, tmp_path), STATUS, env={variable: "1"})
+def test_a_sandboxed_session_goes_to_python(lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), STATUS, env={"MEM_SANDBOX": "1"})
 
 
 def test_a_held_run_lock_sends_the_status_to_python_without_a_write(lone, machine, tmp_path):

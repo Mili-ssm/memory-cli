@@ -257,8 +257,6 @@ DEFERRED = {
     "broken-record": (["distinct", "m:alpha", "m:broken"], {}),
     "datetime-value": (["distinct", "m:datetime-record", "m:alpha"], {}),
     "sandbox": (["distinct", "m:alpha", "m:beta"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["distinct", "m:alpha", "m:beta"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["distinct", "m:alpha", "m:beta"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

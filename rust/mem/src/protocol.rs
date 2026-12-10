@@ -1,11 +1,15 @@
-//! The revisions `core/protocol.py` serves (`PROTOCOLS`, `HOOK_EVENTS`; `mem protocol` prints them) and
-//! `MEM_REQUIRE_PROTOCOL` as `core/protocol.py::require` judges it, for the one question a binary asks before it
-//! runs a command: would Python accept the value? Python reads it with `int()` and serves the revisions in `SERVED`; for
-//! any other value it prints its refusal (exit 78), so the call goes to it unchanged.
+//! The revisions `core/protocol.py` serves (`PROTOCOLS`, `HOOK_EVENTS`; `mem protocol` prints them) and the check
+//! every entry point of Python runs first, `protocol.require` ([`preflight`]): a clock pin that is not a day (exit 2,
+//! `core/today.py`), then a `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision (exit 78).
+//! A spelling Python might read that this port cannot judge exactly is [`Preflight::Defer`]: Python answers.
 
-use mem_core::config::Env;
+use mem_core::config::{Env, is_day};
+use mem_core::platform::text_mode;
+use mem_core::py::repr;
 
 const VARIABLE: &str = "MEM_REQUIRE_PROTOCOL";
+/// `EXIT_UNSUPPORTED` of `core/protocol.py` (`EX_CONFIG`).
+const EXIT_UNSUPPORTED: i32 = 78;
 /// `PROTOCOLS` of `core/protocol.py`.
 pub const SERVED: [u32; 2] = [1, 2];
 /// `HOOK_EVENTS` of `core/protocol.py`: the events `mem hook` handles, sorted.
@@ -20,94 +24,267 @@ pub const HOOK_EVENTS: [&str; 8] = [
     "subagent-start",
 ];
 
-/// The value `int(text)` gives, for the forms this port reads: surrounding Unicode whitespace (not `str.strip()`'s
-/// `\x1c`-`\x1f`, which `int()` rejects), a `+`, ASCII digits with single underscores between them, leading zeros.
-/// `None` for everything else (a `-`, digits of other scripts such as `'٢'`, which `int()` reads as 2, a number too long
-/// for a `u32`): the call then defers, and Python judges it.
-fn python_int(text: &str) -> Option<u32> {
-    let text = text.trim_matches(char::is_whitespace);
-    let digits = match text.as_bytes().first()? {
-        b'+' => &text[1..],
-        _ => text, // a `-` falls out below: no negative number is a revision, so Python judges it
-    };
-    let bytes = digits.as_bytes();
-    let well_formed = bytes.first().is_some_and(u8::is_ascii_digit)
-        && bytes.last().is_some_and(u8::is_ascii_digit)
-        && bytes.iter().all(|b| b.is_ascii_digit() || *b == b'_')
-        && !digits.contains("__");
-    if !well_formed {
-        return None;
-    }
-    digits.replace('_', "").parse().ok()
+/// What `int(text)` makes of `MEM_REQUIRE_PROTOCOL`, as far as the refusal needs it.
+#[derive(Debug, PartialEq, Eq)]
+enum Wanted {
+    /// A served revision.
+    Served,
+    /// An integer below the first revision (zero or negative): the refusal tells the plugin to update.
+    Below,
+    /// Any other integer.
+    Other,
+    /// `int()` raises `ValueError`: the refusal is the one of a number above the revisions.
+    NotAnInteger,
+    /// Digits of other scripts (`int('٢')` is 2) or more digits than `int()` converts: only Python judges it.
+    Unsure,
 }
 
-/// Whether the environment lets the binary run a hook: the variable is unset or empty (Python then checks nothing), or
-/// it names a revision Python serves.
-#[must_use]
-pub fn accepted(env: &Env) -> bool {
-    match env.get_exact(VARIABLE) {
-        None | Some("") => true,
-        Some(raw) => python_int(raw).is_some_and(|revision| SERVED.contains(&revision)),
+/// `int()`'s digit limit for a decimal string (`sys.int_info.default_max_str_digits` is 4300); a longer text is Python's.
+const MAX_DIGITS: usize = 4000;
+
+/// Python's `int(text)` for the forms this port reads: surrounding Unicode whitespace (not `str.strip()`'s `\x1c`-`\x1f`,
+/// which `int()` rejects), a sign, ASCII digits with single underscores between them, leading zeros.
+fn wanted(text: &str) -> Wanted {
+    let text = text.trim_matches(char::is_whitespace);
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let invalid_ascii = digits
+        .bytes()
+        .any(|b| b.is_ascii() && !b.is_ascii_digit() && b != b'_');
+    let bytes = digits.as_bytes();
+    let shaped = bytes.first().is_some_and(u8::is_ascii_digit)
+        && bytes.last().is_some_and(u8::is_ascii_digit)
+        && !digits.contains("__");
+    if invalid_ascii || (digits.is_ascii() && !shaped) {
+        return Wanted::NotAnInteger;
     }
+    if !digits.is_ascii() || digits.len() > MAX_DIGITS {
+        return Wanted::Unsure;
+    }
+    let number = digits.replace('_', "");
+    match number.trim_start_matches('0') {
+        "" => Wanted::Below,
+        _ if negative => Wanted::Below,
+        "1" | "2" => Wanted::Served,
+        _ => Wanted::Other,
+    }
+}
+
+/// `MEM_REQUIRE_PROTOCOL` and a pin of the clock are read by `protocol.require` as Python's text: a value that is not
+/// UTF-8 is Python's to judge.
+const GUARDED: [&str; 3] = ["MEM_TEST_CLOCK", "MEM_TODAY", "MEM_REQUIRE_PROTOCOL"];
+
+/// A refusal Python prints on stderr before it runs anything.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: i32,
+    pub text: String,
+}
+
+impl Refusal {
+    /// Prints the line as `print(..., file=sys.stderr)` does and returns the exit status.
+    #[must_use]
+    pub fn print(&self) -> i32 {
+        text_mode::write_stderr(&self.text);
+        self.code
+    }
+}
+
+/// What `protocol.require` decides for an environment.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Preflight {
+    /// Nothing is refused: the command runs.
+    Go,
+    Refused(Refusal),
+    /// Python must answer the call (a spelling the port cannot judge exactly).
+    Defer,
+}
+
+/// `core/today.py::pin_from_env`, then `core/protocol.py::require`, in that order: what Python does before it
+/// reads the command line.
+#[must_use]
+pub fn preflight(env: &Env) -> Preflight {
+    if GUARDED.iter().any(|name| env.is_unreadable(name)) {
+        return Preflight::Defer;
+    }
+    if env.get_exact("MEM_TEST_CLOCK") == Some("1")
+        && let Some(day) = env.get("MEM_TODAY")
+        && !is_day(day)
+    {
+        return if iso_spelling_python_may_read(day) {
+            Preflight::Defer
+        } else {
+            let shown = repr(day);
+            Preflight::Refused(Refusal {
+                code: 2,
+                text: format!("memory: MEM_TODAY must be YYYY-MM-DD, got {shown}\n"),
+            })
+        };
+    }
+    let raw = match env.get_exact(VARIABLE) {
+        None | Some("") => return Preflight::Go,
+        Some(raw) => raw,
+    };
+    let fix = match wanted(raw) {
+        Wanted::Served => return Preflight::Go,
+        Wanted::Unsure => return Preflight::Defer,
+        Wanted::Below => "update the plugin or install an older memory-cli",
+        Wanted::Other | Wanted::NotAnInteger => "run: uv tool install --upgrade memory-cli",
+    };
+    let listed = SERVED.map(|n| n.to_string()).join(", ");
+    Preflight::Refused(Refusal {
+        code: EXIT_UNSUPPORTED,
+        text: format!(
+            "memory: this mem (memory-cli {}) supports protocol {listed}, the plugin needs {raw}; {fix}\n",
+            mem_core::version()
+        ),
+    })
+}
+
+/// Whether `date.fromisoformat` might read `text` although it is not `YYYY-MM-DD` (Python 3.11 added `YYYYMMDD` and
+/// the week forms `YYYY-Www-D`, `YYYYWwwD`): a text of digits, `-` and `W` that is not of the shape `YYYY-MM-DD`, which
+/// Python refuses when `is_day` does.
+fn iso_spelling_python_may_read(text: &str) -> bool {
+    let shaped = text.split('-').map(str::len).eq([4, 2, 2]);
+    !shaped
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'W')
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{accepted, python_int};
+    use super::{Preflight, Refusal, Wanted, preflight, wanted};
     use mem_core::config::Env;
 
-    fn with(value: &str) -> Env {
-        Env::from_pairs([("MEM_REQUIRE_PROTOCOL", value)])
+    fn check(pairs: &[(&str, &str)]) -> Preflight {
+        preflight(&Env::from_pairs(pairs.iter().copied()))
+    }
+
+    fn refused(code: i32, text: &str) -> Preflight {
+        Preflight::Refused(Refusal {
+            code,
+            text: text.to_owned(),
+        })
+    }
+
+    fn protocol(value: &str) -> Preflight {
+        check(&[("MEM_REQUIRE_PROTOCOL", value)])
     }
 
     #[test]
     fn the_forms_int_reads() {
-        for (text, value) in [
-            ("2", 2),
-            (" 2", 2),
-            ("2 \t\n", 2),
-            ("+2", 2),
-            ("02", 2),
-            ("0_2", 2),
-            ("1_0", 10),
-            ("00", 0),
-            ("\u{a0}2", 2),
+        for (text, kind) in [
+            ("2", Wanted::Served),
+            (" 2", Wanted::Served),
+            ("2 \t\n", Wanted::Served),
+            ("+2", Wanted::Served),
+            ("02", Wanted::Served),
+            ("0_2", Wanted::Served),
+            ("1_0", Wanted::Other),
+            ("00", Wanted::Below),
+            ("-0", Wanted::Below),
+            ("-2", Wanted::Below),
+            ("\u{a0}2", Wanted::Served),
+            ("3", Wanted::Other),
+            ("99999999999999999999", Wanted::Other),
         ] {
-            assert_eq!(python_int(text), Some(value), "{text:?}");
+            assert_eq!(wanted(text), kind, "{text:?}");
         }
         for text in [
-            "",
-            " ",
-            "x",
-            "2x",
-            "_2",
-            "2_",
-            "2__0",
-            "+ 2",
-            "- 2",
-            "--2",
-            "+-2",
-            "2 2",
-            "-2",
-            "0x2",
-            "2.0",
-            "\u{662}",
-            "\u{1c}2",
-            "2\u{1f}",
-            "99999999999999999999",
+            "", " ", "x", "2x", "_2", "2_", "2__0", "+ 2", "- 2", "--2", "+-2", "2 2", "0x2",
+            "2.0", "\u{1c}2", "2\u{1f}", "+", "-", "+_2",
         ] {
-            assert_eq!(python_int(text), None, "{text:?}");
+            assert_eq!(wanted(text), Wanted::NotAnInteger, "{text:?}");
+        }
+        for text in ["\u{662}", "2\u{a0}2", &"1".repeat(4001)] {
+            assert_eq!(wanted(text), Wanted::Unsure, "{text:?}");
         }
     }
 
     #[test]
-    fn only_the_revisions_python_serves_run_natively() {
-        assert!(accepted(&Env::default()));
+    fn a_served_revision_or_none_runs() {
+        assert_eq!(check(&[]), Preflight::Go);
         for value in ["", "1", "2", " 2", "+2", "02", "0_2"] {
-            assert!(accepted(&with(value)), "{value:?}");
+            assert_eq!(protocol(value), Preflight::Go, "{value:?}");
         }
-        for value in ["0", "3", "x", " ", "-1", "2_", "22", "1.0"] {
-            assert!(!accepted(&with(value)), "{value:?}");
+    }
+
+    #[test]
+    fn a_refused_revision_is_told_as_python_tells_it() {
+        let line = |needs: &str, fix: &str| {
+            format!(
+                "memory: this mem (memory-cli {}) supports protocol 1, 2, the plugin needs {needs}; {fix}\n",
+                mem_core::version()
+            )
+        };
+        let older = "update the plugin or install an older memory-cli";
+        let newer = "run: uv tool install --upgrade memory-cli";
+        for (value, fix) in [
+            ("0", older),
+            ("-1", older),
+            (" -0 ", older),
+            ("3", newer),
+            ("x", newer),
+            (" ", newer),
+            ("2_", newer),
+            ("1.0", newer),
+            ("22", newer),
+        ] {
+            assert_eq!(protocol(value), refused(78, &line(value, fix)), "{value:?}");
+        }
+        assert_eq!(protocol("\u{662}"), Preflight::Defer);
+    }
+
+    #[test]
+    fn a_pin_that_is_not_a_day_is_refused_before_the_protocol() {
+        let pin = |day: &str| check(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", day)]);
+        assert_eq!(
+            pin("tomorrow"),
+            refused(2, "memory: MEM_TODAY must be YYYY-MM-DD, got 'tomorrow'\n")
+        );
+        assert_eq!(
+            pin("it's"),
+            refused(2, "memory: MEM_TODAY must be YYYY-MM-DD, got \"it's\"\n")
+        );
+        assert_eq!(
+            pin("2026-02-30"),
+            refused(
+                2,
+                "memory: MEM_TODAY must be YYYY-MM-DD, got '2026-02-30'\n"
+            )
+        );
+        assert_eq!(pin("2026-12-07"), Preflight::Go);
+        assert_eq!(pin(""), Preflight::Go);
+        // `date.fromisoformat` reads these (Python 3.11): only Python judges them
+        for day in ["20261207", "2026-W50-1", "2026W501"] {
+            assert_eq!(pin(day), Preflight::Defer, "{day}");
+        }
+        // gated by `MEM_TEST_CLOCK=1`
+        assert_eq!(check(&[("MEM_TODAY", "tomorrow")]), Preflight::Go);
+        assert_eq!(
+            check(&[
+                ("MEM_TEST_CLOCK", "1"),
+                ("MEM_TODAY", "tomorrow"),
+                ("MEM_REQUIRE_PROTOCOL", "9"),
+            ]),
+            pin("tomorrow")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_guarded_value_that_is_not_text_is_left_to_python() {
+        use std::os::unix::ffi::OsStringExt;
+        for name in ["MEM_TEST_CLOCK", "MEM_TODAY", "MEM_REQUIRE_PROTOCOL"] {
+            let env = Env::from_vars(
+                false,
+                [(name.into(), std::ffi::OsString::from_vec(vec![0xff]))],
+            );
+            assert_eq!(preflight(&env), Preflight::Defer, "{name}");
         }
     }
 }

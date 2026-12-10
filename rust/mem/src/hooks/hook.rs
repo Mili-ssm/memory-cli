@@ -5,7 +5,7 @@
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
 //! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! a sandboxed or clock-pinned session, a `session-env` or `session-index` that its module hands over, and a `MEM_REQUIRE_PROTOCOL` that Python would refuse (`mem::protocol`).
+//! a sandboxed session, and a `session-env` or `session-index` that its module hands over.
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -79,7 +79,7 @@ fn positional<'a>(words: &[&'a str]) -> Vec<&'a str> {
 
 /// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
 fn plan(words: &[&str], env: &Env) -> Option<Native> {
-    if cli::defers_for_sandbox_clock_or_refused_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     let codex = codex_host(words, env)?;
@@ -324,26 +324,10 @@ mod tests {
 
     #[test]
     fn the_environment_can_hand_the_call_to_python() {
-        let words = ["offload-policy"];
-        for pairs in [
-            &[("MEM_REQUIRE_PROTOCOL", "2")][..],
-            &[("MEM_REQUIRE_PROTOCOL", " 2")],
-            &[("MEM_REQUIRE_PROTOCOL", "+2")],
-            &[("MEM_REQUIRE_PROTOCOL", "02")],
-            &[("MEM_REQUIRE_PROTOCOL", "0_2")],
-            &[("MEM_REQUIRE_PROTOCOL", "")],
-        ] {
-            assert!(plan(&words, &env(pairs)).is_some(), "{pairs:?}");
-        }
-        for pairs in [
-            &[("MEM_REQUIRE_PROTOCOL", "3")][..],
-            &[("MEM_REQUIRE_PROTOCOL", "x")],
-            &[("MEM_SANDBOX", "1")],
-            &[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "tomorrow")],
-        ] {
-            assert_eq!(plan(&words, &env(pairs)), None, "{pairs:?}");
-            assert_eq!(plan(&["session-env"], &env(pairs)), None, "{pairs:?}");
-        }
+        let sandboxed = env(&[("MEM_SANDBOX", "1")]);
+        assert!(plan(&["offload-policy"], &env(&[])).is_some());
+        assert_eq!(plan(&["offload-policy"], &sandboxed), None);
+        assert_eq!(plan(&["session-env"], &sandboxed), None);
     }
 
     #[test]

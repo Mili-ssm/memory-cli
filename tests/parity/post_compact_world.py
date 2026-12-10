@@ -112,23 +112,26 @@ NATIVE = {
 
 
 GONE = {"gone_cwd": True}
+# What the native preflight refuses before standard input is read (exit 78 or 2): the binary answers it as Python does.
+PREFLIGHT: dict[str, tuple[Any, dict[str, Any], bool]] = {
+    "protocol-three": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "3"}}, True),
+    "protocol-text": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "x"}}, True),
+    "protocol-zeros": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "00"}}, True),
+    "protocol-underscore": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "1_0"}}, True),
+    "protocol-negative": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "-2"}}, True),
+    "bad-clock-pin": (
+        summary("x"),
+        {"env": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}},
+        True,
+    ),
+}
 # What the binary hands to Python: `before` is true when it decides before standard input is read.
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "unknown-word-class-after-md": (summary(block("plan.mdא")), {}, False),
     "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
     "nul-in-plan": (summary(block("a\x00.md")), {}, False),
     "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
-    "protocol-three": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "3"}}, True),
-    "protocol-text": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "x"}}, True),
-    "protocol-zeros": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "00"}}, True),
-    "protocol-underscore": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "1_0"}}, True),
-    "protocol-negative": (summary("x"), {"env": {"MEM_REQUIRE_PROTOCOL": "-2"}}, True),
     "sandbox": (summary("x"), {"env": {"MEM_SANDBOX": "1"}}, True),
-    "bad-clock-pin": (
-        summary("x"),
-        {"env": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}},
-        True,
-    ),
     "host-other": (summary("x"), {"args": ("post-compact", "--host", "other")}, True),
     "host-missing-value": (summary("x"), {"args": ("post-compact", "--host")}, True),
     "gone-cwd": (summary(block("exists.md")), GONE, True),

@@ -53,7 +53,7 @@ fn output() -> String {
 
 /// What `mem protocol WORDS...` asks, `None` when Python must answer it.
 fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox_clock_or_refused_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     parse(&cli::plain_words(rest)?)
@@ -104,17 +104,7 @@ mod tests {
     fn the_environment_decides_before_anything_is_printed() {
         let none: [OsString; 0] = [];
         assert_eq!(plan(&none, &Env::default()), Some(Asked::Print));
-        for pairs in [
-            vec![("MEM_SANDBOX", "1")],
-            vec![("MEM_REQUIRE_PROTOCOL", "3")],
-            vec![("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "tomorrow")],
-        ] {
-            assert_eq!(
-                plan(&none, &Env::from_pairs(pairs.clone())),
-                None,
-                "{pairs:?}"
-            );
-        }
+        assert_eq!(plan(&none, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
         assert_eq!(
             plan(&none, &Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")])),
             Some(Asked::Print)

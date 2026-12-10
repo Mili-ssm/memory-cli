@@ -282,3 +282,21 @@ fn an_empty_day_pin_is_no_pin_as_in_python() {
     let empty = today(&env(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "")]));
     assert!(is_day(&empty), "{empty:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_value_that_is_not_text_is_unset_but_known_as_unreadable() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let env = Env::from_vars(
+        false,
+        [
+            ("BAD".into(), OsString::from_vec(vec![0xff])),
+            ("GOOD".into(), "x".into()),
+        ],
+    );
+    assert_eq!(env.get("BAD"), None);
+    assert!(env.is_unreadable("BAD"));
+    assert!(!env.is_unreadable("GOOD"));
+    assert!(!env.is_unreadable("MISSING"));
+}

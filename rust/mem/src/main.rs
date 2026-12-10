@@ -14,6 +14,7 @@ use admin::{history_commit, init, lifetimes, projects_link, projects_unlink, ter
 use diagnostics::{protocol, report};
 use hooks::{compact_log, hook, session_index};
 use mem::fallback;
+use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
 use memory::{
     confirm, curate, distinct, mark, memories, merge, moves, remember, rules, settle, supersede,
@@ -89,10 +90,17 @@ fn python_forced(env: &Env) -> bool {
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !python_forced(&Env::from_process())
-        && let Some(code) = ported(&args)
-    {
-        std::process::exit(code);
+    let env = Env::from_process();
+    if !python_forced(&env) {
+        match preflight(&env) {
+            Preflight::Go => {
+                if let Some(code) = ported(&args) {
+                    std::process::exit(code);
+                }
+            }
+            Preflight::Refused(refusal) => std::process::exit(refusal.print()),
+            Preflight::Defer => {}
+        }
     }
     std::process::exit(fallback::run(&args, stdin::kept()));
 }

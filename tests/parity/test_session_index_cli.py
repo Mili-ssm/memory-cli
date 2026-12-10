@@ -855,12 +855,13 @@ def test_the_codex_text_with_no_mem_on_path_goes_to_python(
     assert "memory: mem is not installed as a command; run it as " in out
 
 
-def test_a_clock_pin_that_is_not_a_day_goes_to_python(commands, lone_commands, shared, tmp_path):
-    code, _, err, _, _ = handed_over(
-        commands, lone_commands, shared, tmp_path, env={"MEM_TODAY": "not-a-day"}, warm=False
+def test_a_clock_pin_that_is_not_a_day_is_refused_natively(lone_commands, shared, tmp_path):
+    code, out, err, before, after = compare(
+        lone_commands, shared, tmp_path, env={"MEM_TODAY": "not-a-day"}, warm=False
     )
-    assert code == 2
+    assert (code, out) == (2, "")
     assert "MEM_TODAY" in err
+    assert before == after
 
 
 def test_the_due_cache_of_the_day_missing_goes_to_python(commands, lone_commands, shared, tmp_path):

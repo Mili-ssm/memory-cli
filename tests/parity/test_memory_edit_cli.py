@@ -449,14 +449,6 @@ DEFERRED = {
         {},
     ),
     "sandbox": (["g-plain", "--claim", "Fine new claim words here"], {"MEM_SANDBOX": "1"}),
-    "protocol": (
-        ["g-plain", "--claim", "Fine new claim words here"],
-        {"MEM_REQUIRE_PROTOCOL": "1"},
-    ),
-    "bad-clock-pin": (
-        ["g-plain", "--claim", "Fine new claim words here"],
-        {"MEM_TODAY": "not-a-day"},
-    ),
     "settle-flag-global": (
         ["g-plain", "--claim", "Fine new claim words here"],
         {"MEM_SETTLE_AUTO": "1"},

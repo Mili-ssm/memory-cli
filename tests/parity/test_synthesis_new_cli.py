@@ -345,8 +345,6 @@ DEFERRED = {
     "help": (["synthesis", "new", "--help"], {}, None, None),
     "list-is-not-ported-here": (["synthesis", "list"], {}, None, None),
     "sandbox": (new(), {"MEM_SANDBOX": "1"}, None, None),
-    "protocol": (new(), {"MEM_REQUIRE_PROTOCOL": "1"}, None, None),
-    "bad-clock-pin": (new(), {"MEM_TODAY": "not-a-day"}, None, None),
 }
 
 

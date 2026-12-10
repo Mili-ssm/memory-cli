@@ -315,8 +315,6 @@ DEFERRED = {
     "broken-record": (["merge", "keep", "broken"], {}),
     "datetime-value": (["merge", "datetime-record", "keep"], {}),
     "sandbox": (["merge", "keep", "drop"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["merge", "keep", "drop"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["merge", "keep", "drop"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

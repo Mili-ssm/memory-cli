@@ -183,8 +183,6 @@ DEFERRED = {
     "no-subcommand": (["terms"], {}),
     "root-option": (["--root", "STORE", "terms", "list"], {}),
     "sandbox": (["terms", "list"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["terms", "list"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["terms", "list"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

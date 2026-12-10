@@ -20,9 +20,10 @@ use std::path::{Path, PathBuf};
 pub const STORE_MARKER: &str = "mem-store.yaml";
 const APP_DIR: &str = "agent-memory";
 
-/// The process environment as text; a variable that is not UTF-8 is read as unset.
+/// The process environment as text; a variable that is not UTF-8 is read as unset by [`Env::get`], and its name is
+/// recorded (see [`Env::is_unreadable`]) so a caller that must match Python's bytes can defer.
 #[derive(Debug, Clone, Default)]
-pub struct Env(HashMap<String, String>);
+pub struct Env(HashMap<String, String>, Vec<String>);
 
 impl Env {
     /// The process environment; on Windows the names are upper-cased, as Python's `os.environ` keys them (the
@@ -32,22 +33,25 @@ impl Env {
         Self::from_vars(cfg!(windows), std::env::vars_os())
     }
 
-    fn from_vars(
+    /// The environment of `vars` (as the process lists them), names upper-cased with `windows`.
+    #[must_use]
+    pub fn from_vars(
         windows: bool,
         vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
     ) -> Self {
-        Self(
-            vars.into_iter()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-                .map(|(k, v)| {
-                    if windows {
-                        (k.to_uppercase(), v)
-                    } else {
-                        (k, v)
-                    }
-                })
-                .collect(),
-        )
+        let (mut text, mut unreadable) = (HashMap::new(), Vec::new());
+        for (name, value) in vars {
+            match (name.into_string(), value.into_string()) {
+                (Ok(name), Ok(value)) if windows => text.insert(name.to_uppercase(), value),
+                (Ok(name), Ok(value)) => text.insert(name, value),
+                (Ok(name), Err(_)) => {
+                    unreadable.push(if windows { name.to_uppercase() } else { name });
+                    None
+                }
+                (Err(_), _) => None,
+            };
+        }
+        Self(text, unreadable)
     }
 
     #[must_use]
@@ -57,6 +61,7 @@ impl Env {
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
+            Vec::new(),
         )
     }
 
@@ -69,6 +74,12 @@ impl Env {
     #[must_use]
     pub fn vars(&self) -> &HashMap<String, String> {
         &self.0
+    }
+
+    /// Whether `name` is set to a value that is not UTF-8: [`Env::get`] reads it as unset, where Python keeps its bytes.
+    #[must_use]
+    pub fn is_unreadable(&self, name: &str) -> bool {
+        self.1.iter().any(|unreadable| unreadable == name)
     }
 
     /// `env.get(name)` with an empty value kept: for the rare test that is `is not None` in Python.

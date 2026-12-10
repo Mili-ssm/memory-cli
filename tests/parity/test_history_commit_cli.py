@@ -520,6 +520,20 @@ def test_the_hook_runs_natively_under_a_protocol_python_serves(value, lone, mach
     assert run_one(lone, machine, tmp_path, DETACHED, touch_note, env=env) == (0, "", "")
 
 
+def test_the_commit_without_the_hook_runs_natively_under_an_accepted_protocol(
+    lone, machine, tmp_path
+):
+    env = {"MEM_REQUIRE_PROTOCOL": "1"}
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, touch_note, env=env)
+    assert (code, out, err) == (0, "<id>\n", "")
+
+
+def test_a_bad_clock_pin_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    env = {"MEM_TODAY": "not-a-day"}
+    code, out, _ = run_one(lone, machine, tmp_path, COMMIT, touch_note, env=env)
+    assert (code, out) == (2, "")
+
+
 def test_the_hook_leaves_the_commit_to_a_running_curation(lone, machine, tmp_path):
     try:
         setup = chain(touch_note, hold_curation_lock())
@@ -604,8 +618,6 @@ DEFERRED = {
     "hook-merge-marker": ([*COMMIT, "--hook"], {}, chain(merge_marker, touch_note)),
     "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),
     "hook-sandbox": ([*COMMIT, "--hook"], {"MEM_SANDBOX": "1"}, touch_note),
-    "hook-protocol-refused": ([*COMMIT, "--hook"], {"MEM_REQUIRE_PROTOCOL": "3"}, touch_note),
-    "hook-protocol-not-a-number": ([*COMMIT, "--hook"], {"MEM_REQUIRE_PROTOCOL": "x"}, touch_note),
     "listing-flag": (["history", "-n", "2", "commit"], {}, touch_note),
     "log": (["history"], {}, None),
     "message-glued": ([*COMMIT, "-mtext"], {}, touch_note),
@@ -624,8 +636,6 @@ DEFERRED = {
     "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
     "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
     "sandbox": (COMMIT, {"MEM_SANDBOX": "1"}, touch_note),
-    "protocol": (COMMIT, {"MEM_REQUIRE_PROTOCOL": "1"}, touch_note),
-    "bad-clock-pin": (COMMIT, {"MEM_TODAY": "not-a-day"}, touch_note),
     "store-that-does-not-exist": (["--root", "NOWHERE", *COMMIT], {}, None),
 }
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8

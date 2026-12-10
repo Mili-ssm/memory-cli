@@ -30,7 +30,7 @@ fn command() -> Command {
 
 /// What `mem check WORDS...` asks: the paths to limit the problems to; `None` when Python must answer it first.
 fn plan(rest: &[OsString], env: &Env) -> Option<Vec<String>> {
-    if cli::defers_for_sandbox_clock_or_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     match cli::parse(command(), &cli::plain_words(rest)?) {

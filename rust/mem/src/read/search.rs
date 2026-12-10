@@ -257,7 +257,7 @@ impl Options {
 
 /// What `mem search WORDS...` asks, `None` when Python must answer it before any store is read.
 fn plan(rest: &[OsString], env: &Env) -> Option<Step<Options>> {
-    if cli::defers_for_sandbox_clock_or_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     let mut words = Vec::with_capacity(rest.len());
