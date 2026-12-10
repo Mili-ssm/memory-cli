@@ -397,6 +397,49 @@ DEFERRED = {
 }
 
 
+RESTORE_ARGV_CASES = {
+    "no-handle": ["restore"],
+    "two-handles": ["restore", "live-lesson", "decision"],
+    "equals-form": ["restore", "--global=1", "g-lesson"],
+    "abbreviation": ["restore", "--glob", "g-lesson"],
+    "dashes": ["restore", "--", "live-lesson"],
+    "help": ["restore", "--help"],
+    "unknown-option": ["restore", "live-lesson", "--bogus"],
+    "empty-handle": ["restore", ""],
+    "global-missing": ["restore", "--global", "no-such-memory"],
+    "project-only-with-flag": ["restore", "--global", "decision"],
+    "abbreviated-command": ["restor", "live-lesson"],
+}
+RESTORE_ENV_CASES = {
+    "sandbox": {"MEM_SANDBOX": "1"},
+    "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
+    "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
+}
+
+
+@pytest.mark.parametrize("case", list(RESTORE_ARGV_CASES))
+def test_a_restore_the_binary_cannot_parse_goes_to_python_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    defers(
+        (lone, beside, machine, tmp_path),
+        RESTORE_ARGV_CASES[case],
+        setup=restorable("restore"),
+    )
+
+
+@pytest.mark.parametrize("case", list(RESTORE_ENV_CASES))
+def test_a_restore_under_a_sandbox_protocol_or_bad_clock_goes_to_python(
+    case, lone, beside, machine, tmp_path
+):
+    defers(
+        (lone, beside, machine, tmp_path),
+        ["restore", "live-lesson"],
+        env=RESTORE_ENV_CASES[case],
+        setup=restorable("restore"),
+    )
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
@@ -427,22 +470,49 @@ def test_a_soft_term_passes_with_the_approval_of_the_owner(lone, machine, tmp_pa
     assert code == 0
 
 
-def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["refute", "decision"], where="elsewhere")
+def restorable(command: str, handle: str = "live-lesson") -> Callable[[Path], None]:
+    """Setup that gives `restore` a logged text to replay, so a native answer would succeed; none for the marks."""
+
+    def setup(work: Path) -> None:
+        if command == "restore":
+            with_log([log_line(handle, "confirm", BEFORE)])(work)
+
+    return setup
 
 
-def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
-    lone, beside, machine, tmp_path
+@pytest.mark.parametrize("command", ["refute", "forget", "restore"])
+def test_a_project_outside_any_repository_goes_to_python(
+    command, lone, beside, machine, tmp_path
 ):
-    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 1.5}}'
     defers(
-        (lone, beside, machine, tmp_path), ["forget", "live-lesson"], setup=seed_registry(registry)
+        (lone, beside, machine, tmp_path),
+        [command, "decision"],
+        where="elsewhere",
+        setup=restorable(command, "decision"),
     )
 
 
-def test_a_read_only_store_goes_to_python(lone, machine, tmp_path):
+@pytest.mark.parametrize("command", ["forget", "restore"])
+def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
+    command, lone, beside, machine, tmp_path
+):
+    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 1.5}}'
+    seed = seed_registry(registry)
+
+    def setup(work: Path) -> None:
+        seed(work)
+        restorable(command)(work)
+
+    defers((lone, beside, machine, tmp_path), [command, "live-lesson"], setup=setup)
+
+
+@pytest.mark.parametrize("command", ["forget", "restore"])
+def test_a_read_only_store_goes_to_python(command, lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
+        if command == "restore":
+            log = work / "home" / "store" / "memories" / ".curation-log"
+            log.write_text(log_line("g-lesson", "forget", BEFORE) + "\n", encoding="utf-8")
 
     work = reset(machine, tmp_path / "lone")
     setup(work)
@@ -452,15 +522,17 @@ def test_a_read_only_store_goes_to_python(lone, machine, tmp_path):
         lone,
         machine,
         work,
-        [Call(["forget", "--global", "g-lesson"], env={"MEM_MEMORIES": memories})],
+        [Call([command, "--global", "g-lesson"], env={"MEM_MEMORIES": memories})],
     )
     assert "mem-py" in err and snapshot(work) == before
 
 
+@pytest.mark.parametrize("command", ["refute", "restore"])
 def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(
-    lone, machine, tmp_path
+    command, lone, machine, tmp_path
 ):
     work = reset(machine, tmp_path / "m")
+    restorable(command)(work)
     env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
     env |= {k: v.replace(str(machine.root), str(work)) for k, v in machine.env.items()}
     hold = subprocess.Popen(
@@ -474,7 +546,7 @@ def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(
     assert hold.stdout.readline().strip() == "held"
     try:
         done = subprocess.run(
-            [*lone, "refute", "live-lesson"],
+            [*lone, command, "live-lesson"],
             capture_output=True,
             text=True,
             env=env,
