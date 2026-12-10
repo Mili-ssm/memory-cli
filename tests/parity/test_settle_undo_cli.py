@@ -466,8 +466,18 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     defers(rig, args, setup, crashes=case in CRASHES)
 
 
-@pytest.mark.parametrize(
-    "env", [{"MEM_SANDBOX": "1"}, {"MEM_REQUIRE_PROTOCOL": "1"}, {"MEM_TODAY": "not-a-day"}]
-)
-def test_an_environment_python_checks_first_is_left_to_python(env, rig):
-    defers(rig, [*UNDO, "1"], None, env=env)
+def test_a_sandboxed_session_is_left_to_python(rig):
+    defers(rig, [*UNDO, "1"], None, env={"MEM_SANDBOX": "1"})
+
+
+def test_an_accepted_protocol_runs_native(lone, machine, tmp_path):
+    env = {"MEM_REQUIRE_PROTOCOL": "1"}
+    [(code, out, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], env=env)
+    assert (code, err) == (0, "") and "restored to before" in out
+
+
+def test_a_bad_clock_pin_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    [(code, out, _)], _ = run_one(
+        lone, machine, tmp_path, [[*UNDO, "1"]], env={"MEM_TODAY": "not-a-day"}
+    )
+    assert (code, out) == (2, "")

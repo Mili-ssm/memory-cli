@@ -585,13 +585,6 @@ def _unsearchable_roles(w: World) -> None:
 # What the binary hands to Python: the setup, the arguments and the environment of each case.
 DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
     "sandbox": (("diagnostics",), with_plugin, {"MEM_SANDBOX": "1"}),
-    "bad-clock-pin": (
-        ("diagnostics",),
-        with_plugin,
-        {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"},
-    ),
-    "protocol-refused": (("diagnostics",), with_plugin, {"MEM_REQUIRE_PROTOCOL": "3"}),
-    "protocol-text": (("diagnostics",), with_plugin, {"MEM_REQUIRE_PROTOCOL": "x"}),
     "abbreviated-option": ((*HOST[:1], "--ho", "claude"), with_plugin, {}),
     "equals-form": (("diagnostics", "--host=claude"), with_plugin, {}),
     "bad-choice": ((*HOST, "vim"), with_plugin, {}),
@@ -735,9 +728,6 @@ def test_protocol_ignores_the_store(args, env, commands, tmp_path):
 
 PROTOCOL_DEFERRED: dict[str, tuple[tuple[str, ...], dict[str, str | None]]] = {
     "sandbox": (("protocol",), {"MEM_SANDBOX": "1"}),
-    "protocol-refused": (("protocol",), {"MEM_REQUIRE_PROTOCOL": "3"}),
-    "protocol-zero": (("protocol",), {"MEM_REQUIRE_PROTOCOL": "0"}),
-    "bad-clock-pin": (("protocol",), {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}),
     "abbreviated-help": (("protocol", "--he"), {}),
     "stray-word": (("protocol", "extra"), {}),
     "double-dash": (("protocol", "--"), {}),

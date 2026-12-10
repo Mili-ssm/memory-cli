@@ -508,13 +508,17 @@ def test_what_makes_python_fail_is_left_to_python_before_any_write(case, rig):
     defers(rig, args, setup, crashes=True)
 
 
-@pytest.mark.parametrize(
-    ("args", "env"),
-    [(args, env) for args in (LOG_ARGS, DUE_ARGS) for env in ENVIRONMENTS.values()],
-    ids=[f"{name}-{args[1]}" for args in (LOG_ARGS, DUE_ARGS) for name in ENVIRONMENTS],
-)
-def test_an_environment_python_checks_first_is_left_to_python(args, env, rig):
-    defers(rig, args, seeded(state()), env=env)
+@pytest.mark.parametrize("args", [LOG_ARGS, DUE_ARGS], ids=["log", "due"])
+def test_a_sandboxed_session_is_left_to_python(args, rig):
+    defers(rig, args, seeded(state()), env=ENVIRONMENTS["sandbox"])
+
+
+@pytest.mark.parametrize("args", [LOG_ARGS, DUE_ARGS], ids=["log", "due"])
+@pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])
+def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(
+    args, env, lone, machine, tmp_path
+):
+    run_one(lone, machine, tmp_path, args, seeded(state()), env=ENVIRONMENTS[env])
 
 
 @pytest.mark.parametrize("command", ["ack"])

@@ -841,14 +841,13 @@ PROTOCOLS = ["1", "2", " 2 ", "+2", "02", "1_0", "", "3", "0", "-1", "abc", "2.0
 
 @RUN
 @pytest.mark.parametrize("value", PROTOCOLS)
-def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tools, defers, value):
+def test_the_protocol_a_start_names_is_judged_as_python_judges_it(tmp_path, tools, value):
     env = {"MEM_REQUIRE_PROTOCOL": value}
+    pair = compare(tmp_path, tools, default=rw.verdicts(), env=env)
     if value in {"1", "2", " 2 ", "+2", "02", ""}:
-        pair = compare(tmp_path, tools, default=rw.verdicts(), env=env)
         assert rw.status(pair.rs)["state"] == "ok"
-        return
-    out = handed_to_python(tmp_path, tools, defers, env=env)
-    assert out.code == REFUSED and "the plugin needs" in out.err
+    else:
+        assert pair.rs_out.code == REFUSED and "the plugin needs" in pair.rs_out.err
 
 
 @RUN

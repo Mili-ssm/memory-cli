@@ -481,9 +481,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     defers(rig, args, setup, crashes=case in {"state-judged-numbers", "offers-a-list"})
 
 
-@pytest.mark.parametrize("env", list(ENVIRONMENTS))
-def test_an_environment_python_checks_first_is_left_to_python(env, rig):
-    defers(rig, PENDING, seeded(state_text()), env=ENVIRONMENTS[env])
+def test_a_sandboxed_session_is_left_to_python(rig):
+    defers(rig, PENDING, seeded(state_text()), env=ENVIRONMENTS["sandbox"])
+
+
+@pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])
+def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(env, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, [PENDING], seeded(state_text()), env=ENVIRONMENTS[env])
 
 
 @pytest.mark.parametrize("command", ["ack"])

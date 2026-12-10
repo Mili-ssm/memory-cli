@@ -249,11 +249,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     name: case for name, case in hooks.DEFERRED.items() if "args" not in case[1]
 } | {
     "no-hook-sandbox": (None, {"env": {"MEM_SANDBOX": "1"}, "args": ("compact-log",)}, True),
-    "no-hook-protocol": (
-        None,
-        {"env": {"MEM_REQUIRE_PROTOCOL": "3"}, "args": ("compact-log",)},
-        True,
-    ),
     "abbreviated-option": (hooks.summary("x"), {"args": ("compact-log", "--ho")}, True),
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),
@@ -285,6 +280,22 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, com
     assert "mem-py" in err
     assert not any(name.endswith("log.jsonl") for name in files)
     assert files == hooks.untouched(tmp_path / "fresh")
+
+
+@POSIX
+@pytest.mark.parametrize("case", [*hooks.PREFLIGHT, "no-hook-protocol"])
+def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_read(
+    case, commands, tmp_path
+):
+    data, kw, _ = hooks.PREFLIGHT.get(
+        case, (None, {"env": {"MEM_REQUIRE_PROTOCOL": "3"}, "args": ("compact-log",)}, True)
+    )
+    expected = side(commands["python"], tmp_path / "python", data, **kw)
+    assert expected[0] in {2, 78}
+    assert side(commands["lone"], tmp_path / "lone", data, **kw) == expected
+    held = side(commands["lone"], tmp_path / "held", data, hold=True, **kw)
+    assert held[:3] == expected[:3]
+    assert not any(name.endswith("log.jsonl") for name in expected[3])
 
 
 @POSIX
