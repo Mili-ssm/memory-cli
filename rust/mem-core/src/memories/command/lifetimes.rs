@@ -6,8 +6,8 @@
 
 use super::{Outcome, defer, plus_days};
 use crate::config::Env;
-use crate::memories::lifetimes::{FORGET_AFTER_DAYS, layers};
-use crate::memories::{KINDS, Scope};
+use crate::memories::Scope;
+use crate::memories::lifetimes::{builtin, keys, layers};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -18,14 +18,9 @@ pub(in crate::memories) struct Lifetimes {
 
 impl Lifetimes {
     fn builtin() -> Self {
-        let mut days: HashMap<&'static str, Option<i64>> =
-            KINDS.iter().map(|kind| (*kind, None)).collect();
-        days.insert("finding", Some(90));
-        days.insert("state", Some(30));
-        days.insert("unconfirmed", Some(30));
-        days.insert("lapsed", Some(60));
-        days.insert("forget_after", Some(FORGET_AFTER_DAYS));
-        Self { days }
+        Self {
+            days: keys().map(|key| (key, builtin(key))).collect(),
+        }
     }
 
     /// `Lifetimes.of(kind)`.
@@ -60,7 +55,7 @@ pub(in crate::memories) fn load_for(
 ) -> Option<Lifetimes> {
     let mut lifetimes = Lifetimes::builtin();
     for layer in layers(env, store, folder, scope).rev() {
-        if layer.problem {
+        if layer.problem() {
             return None;
         }
         for (key, days) in layer.entries {
