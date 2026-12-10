@@ -15,6 +15,12 @@ mod scope;
 mod topics;
 mod tree;
 
+pub(in crate::notes) use self::fields::authors_ok;
+pub(in crate::notes) use self::layout::{
+    is_knowledge_name, knowledge_name_problem, literature_name, name_fix,
+};
+pub(in crate::notes) use self::links::markdown_files;
+pub(in crate::notes) use self::schema::{slug, starts_with_author};
 use super::discover::discover_notes;
 use super::index::stale_indexes;
 use super::topics::{Topics, TopicsError};

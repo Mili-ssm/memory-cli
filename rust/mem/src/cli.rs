@@ -50,6 +50,17 @@ pub(crate) fn split_args<'a>(
         .then_some((root, rest))
 }
 
+/// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
+pub(crate) fn new_group() -> Option<String> {
+    use std::fmt::Write as _;
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    }))
+}
+
 /// Whether a sandboxed session or a clock pin that is not a day makes Python answer first: a read command prints no
 /// date, so a valid pin changes nothing, but `protocol.require` rejects a bad one in its words.
 pub(crate) fn defers_for_sandbox_or_clock(env: &Env) -> bool {

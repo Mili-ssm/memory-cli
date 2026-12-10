@@ -39,7 +39,7 @@ pub(super) fn research_name(name: &str) -> bool {
 }
 
 /// `NAME_PATTERNS["literature"].fullmatch(name)`.
-pub(super) fn literature_name(name: &str) -> bool {
+pub(in crate::notes) fn literature_name(name: &str) -> bool {
     LITERATURE.is_match(name)
 }
 
@@ -81,22 +81,13 @@ fn join(parts: &[&str]) -> String {
     parts.join("/")
 }
 
-fn name_message(kind: &str, name: &str) -> Option<String> {
-    let (pattern, fix) = if kind == "literature" {
-        (&LITERATURE, "rename to year-firstauthor-slug.md")
-    } else {
-        (
-            &KNOWLEDGE,
-            "rename to lowercase-words-with-hyphens.md, starting with a letter",
-        )
-    };
-    if !pattern.is_match(name) {
-        return Some(format!("invalid name: {fix}"));
-    }
-    if kind != "knowledge" {
-        return None;
-    }
-    let stem = &name[..name.len() - 3];
+/// `NAME_PATTERNS["knowledge"].fullmatch(name)` (the name with its `.md`).
+pub(in crate::notes) fn is_knowledge_name(name: &str) -> bool {
+    KNOWLEDGE.is_match(name)
+}
+
+/// `_knowledge_name_problem`: why a stem that fits the pattern still reads wrong, if it does.
+pub(in crate::notes) fn knowledge_name_problem(stem: &str) -> Option<String> {
     if let Some(word) = instruction_word(stem) {
         return Some(format!(
             "knowledge name reads as an instruction (\"{word}-...\"): rename to a declarative claim such as \"x-is-y\" and update links"
@@ -108,6 +99,30 @@ fn name_message(kind: &str, name: &str) -> Option<String> {
             "knowledge name too long ({length} characters): shorten the filename to at most {MAX_KNOWLEDGE_NAME} characters (keep the full sentence in `claim`) and update links"
         )
     })
+}
+
+/// `_NAME_FIX[kind]` of a literature or knowledge note.
+pub(in crate::notes) fn name_fix(kind: &str) -> &'static str {
+    if kind == "literature" {
+        "rename to year-firstauthor-slug.md"
+    } else {
+        "rename to lowercase-words-with-hyphens.md, starting with a letter"
+    }
+}
+
+fn name_message(kind: &str, name: &str) -> Option<String> {
+    let pattern = if kind == "literature" {
+        &LITERATURE
+    } else {
+        &KNOWLEDGE
+    };
+    if !pattern.is_match(name) {
+        return Some(format!("invalid name: {}", name_fix(kind)));
+    }
+    if kind != "knowledge" {
+        return None;
+    }
+    knowledge_name_problem(&name[..name.len() - 3])
 }
 
 /// Whether git would store anything from an investigation folder (`_has_committable_file`): any file outside

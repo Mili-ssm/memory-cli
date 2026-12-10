@@ -18,9 +18,15 @@ fn skipped(parts: &[String], name: &str) -> bool {
         || (parts.is_empty() && name == PROJECTS_DIR)
 }
 
+/// `sorted(names)`: by code point, as Python sorts.
+fn by_code_points(entries: &mut [(String, PathBuf)]) {
+    entries.sort_by(|a, b| files::code_points(&a.0).cmp(files::code_points(&b.0)));
+}
+
+/// `os.walk` top-down: the files of a folder in sorted order, then each subfolder in sorted order.
 fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<PathBuf>) -> Result<(), Stop> {
     let entries = std::fs::read_dir(dir).map_err(|_| Stop::Unsupported)?;
-    let mut folders = Vec::new();
+    let (mut folders, mut markdown) = (Vec::new(), Vec::new());
     for entry in entries {
         let entry = entry.map_err(|_| Stop::Unsupported)?;
         let name = files::name_text(&entry.file_name()).ok_or(Stop::Unsupported)?;
@@ -30,9 +36,12 @@ fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<PathBuf>) -> Result
                 folders.push((name, path));
             }
         } else if name.as_bytes().ends_with(b".md") && !name.starts_with('.') {
-            found.push(path);
+            markdown.push((name, path));
         }
     }
+    by_code_points(&mut markdown);
+    by_code_points(&mut folders);
+    found.extend(markdown.into_iter().map(|(_, path)| path));
     for (name, path) in folders {
         if files::is_link(&path) {
             continue;
@@ -44,8 +53,8 @@ fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<PathBuf>) -> Result
     Ok(())
 }
 
-/// The Markdown files of the store that can hold links, below `root`.
-pub(super) fn markdown_files(root: &Path) -> Result<Vec<PathBuf>, Stop> {
+/// The Markdown files of the store that can hold links, below `root`, in the order Python walks them.
+pub(in crate::notes) fn markdown_files(root: &Path) -> Result<Vec<PathBuf>, Stop> {
     let mut found = Vec::new();
     walk(root, &mut Vec::new(), &mut found)?;
     Ok(found)

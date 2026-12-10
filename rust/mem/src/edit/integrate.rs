@@ -14,7 +14,6 @@ use mem_core::files;
 use mem_core::memories::Outcome;
 use mem_core::notes::{IntegrateRowsRequest, integrate_candidates, integrate_rows};
 use std::ffi::OsString;
-use std::fmt::Write;
 
 /// The words of `integrate FILE [--group G] [--expect-notes J]`.
 #[derive(Debug, PartialEq, Eq)]
@@ -52,16 +51,6 @@ fn rows_words(rest: &[OsString]) -> Option<RowsWords<'_>> {
     (!found.file.is_empty()).then_some(found)
 }
 
-/// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
-fn new_group() -> Option<String> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).ok()?;
-    Some(bytes.iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    }))
-}
-
 /// Whether the words after `synthesis` are exactly `integrate --candidates`.
 fn is_candidates(rest: &[OsString]) -> bool {
     matches!(rest, [verb, flag] if verb == "integrate" && flag == "--candidates")
@@ -93,7 +82,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             group: words.group,
             expect_notes: words.expect_notes,
             today: &config::today(&env),
-            new_group: &new_group,
+            new_group: &cli::new_group,
         }),
         None => integrate_candidates(&root),
     };
