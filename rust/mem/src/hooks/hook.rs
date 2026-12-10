@@ -1,6 +1,6 @@
 //! `mem hook <event> [--host claude|codex]`, native for `offload-policy`, `session-env`, `session-index status`,
-//! `session-index`, `subagent-start`, `session-start-sync` and `pre-compact` on the Claude host (`session_index`,
-//! `subagent_start`, `session_start_sync`, `pre_compact`), and `post-compact` on both (`post_compact`).
+//! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (not its `--tail`) on the Claude host (`session_index`,
+//! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` on both (`post_compact`).
 //!
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
@@ -16,6 +16,7 @@ mod offload_policy;
 mod payload;
 mod post_compact;
 mod pre_compact;
+mod session_end;
 mod session_env;
 mod session_index;
 mod session_start_sync;
@@ -36,6 +37,7 @@ enum Native {
     OffloadPolicy { codex: bool },
     PostCompact,
     PreCompact,
+    SessionEnd,
     SessionEnv,
     SessionIndex,
     SessionIndexStatus,
@@ -84,6 +86,14 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
     let event = words.first().filter(|word| !word.starts_with('-'))?;
     match *event {
         "offload-policy" => Some(Native::OffloadPolicy { codex }),
+        // the Codex host takes its options from config files, which Python reads; the detached tail is Python's too
+        "session-end"
+            if !codex
+                && env.get_exact("MEM_HOST") != Some("codex")
+                && !session_end::is_tail(words) =>
+        {
+            Some(Native::SessionEnd)
+        }
         "session-env" if !session_env::settles(env) => Some(Native::SessionEnv),
         "session-index" if positional(words).first() == Some(&"status") => {
             Some(Native::SessionIndexStatus)
@@ -122,6 +132,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let native = plan(&words, &env)?;
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
+        Native::SessionEnd => {
+            // never reads standard input before it knows: Python answers where the store or interpreter is unknown
+            return session_end::run(&env).map(|()| 0);
+        }
         Native::SessionEnv => {
             if session_env::needs_python(&env) {
                 return None; // before the first write, and standard input is never read
@@ -223,7 +237,7 @@ mod tests {
             Some(Native::SessionStartSync)
         );
         assert_eq!(plan(&["pre-compact"], &none), Some(Native::PreCompact));
-        for event in ["session-start-sync", "pre-compact"] {
+        for event in ["session-start-sync", "pre-compact", "session-end"] {
             assert_eq!(plan(&[event, "--host", "codex"], &none), None, "{event}");
             assert_eq!(
                 plan(&[event], &env(&[("MEM_HOST", "codex")])),
@@ -231,11 +245,7 @@ mod tests {
                 "{event}"
             );
         }
-        assert_eq!(
-            plan(&["session-end"], &none),
-            None,
-            "session-end is Python's"
-        );
+
         assert_eq!(plan(&["subagent-start", "--host", "codex"], &none), None);
         assert_eq!(
             plan(&["subagent-start"], &env(&[("MEM_HOST", "codex")])),
@@ -284,6 +294,22 @@ mod tests {
             &["session-index", "status", "--host", "x"],
         ] {
             assert_eq!(plan(words, &none), None, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn session_end_is_native_but_for_its_tail() {
+        let none = Env::default();
+        assert_eq!(plan(&["session-end"], &none), Some(Native::SessionEnd));
+        assert_eq!(
+            plan(&["session-end", "--host=claude", "x"], &none),
+            Some(Native::SessionEnd)
+        );
+        for words in [
+            &["session-end", "--tail"][..],
+            &["session-end", "--host=claude", "--tail", "--auto"],
+        ] {
+            assert_eq!(plan(words, &none), None, "the tail is Python's: {words:?}");
         }
     }
 

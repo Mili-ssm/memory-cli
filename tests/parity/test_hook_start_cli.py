@@ -1,4 +1,5 @@
-"""The native `mem hook session-start-sync` and `mem hook pre-compact` (Task 11d of the Rust port plan).
+"""The native `mem hook session-start-sync`, `mem hook pre-compact` and `mem hook session-end` (Task 11d of the Rust
+port plan).
 
 Both start a detached child through the interpreter of the sibling `mem-py` launcher, as Python's `detached.start`
 does (`<python> -P -m memory_cli [--bin ENTRY] ARGS`, `child_env`). A fake interpreter records what it was started
@@ -20,11 +21,14 @@ import sys
 import sysconfig
 import time
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from memory_cli.core.resources import PACKAGE_DIR
 from memory_cli.session import handoff
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 pytestmark = [
     pytest.mark.slow,
@@ -60,12 +64,14 @@ REFUSED = ["x", "3", "0", "2_", "-2"]  # Python exits 78 on them: the binary han
 GRACE = 0.5  # how long a start that must NOT happen is waited for
 
 
-def install(folder: Path, binary: Path, *, package: bool = True) -> Path:
+def install(folder: Path, binary: Path, *, package: bool = True, script: str | None = None) -> Path:
     """The binary beside a `mem-py` whose interpreter is a script recording its start in `folder/seen.txt`."""
     folder.mkdir(parents=True)
     shutil.copy2(binary, folder / "mem")
     interpreter = folder / "fake-python"
-    interpreter.write_text(f'#!/bin/sh\n{{ {BODY}; }} > "{folder / "seen.txt"}"\n', newline="\n")
+    interpreter.write_text(
+        script or f'#!/bin/sh\n{{ {BODY}; }} > "{folder / "seen.txt"}"\n', newline="\n"
+    )
     interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
     (folder / "mem-py").write_text(f"#!{interpreter}\n", newline="\n")
     (folder / "mem-py").chmod(0o755)
@@ -328,3 +334,188 @@ def test_pre_compact_with_a_capture_and_no_interpreter_goes_to_python_unread(mem
     done = call([str(command)], PRE, root, CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true")
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
+
+
+# --- session-end: two children, told apart by their arguments (they run at the same time) -------------------------
+
+END = ["hook", "session-end"]
+KEYED = (
+    '#!/bin/sh\nkey=$(echo "$*" | cksum | cut -d" " -f1); d=$(dirname "$0")\n'
+    'cat > "$d/stdin-$key.bin"\n{ echo "args: $*"; echo "cwd: $(pwd)"; '
+    "env | sort | grep -Ev '^(_|PWD|OLDPWD|SHLVL)='; echo end; } "
+    '> "$d/seen-$key.txt"\n'
+)
+FULL = {
+    "CLAUDE_PLUGIN_OPTION_STORE": "/the/store",
+    "CLAUDE_PLUGIN_OPTION_MEMORIES": "/the/memories",
+    "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true",
+    "CLAUDE_PLUGIN_OPTION_AUTO_CURATION": "true",
+    "CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "true",
+    "CLAUDE_PLUGIN_OPTION_RUNNER": "mine",
+    "CLAUDE_CODE_EXECPATH": "/opt/claude",
+}
+
+
+class Children(NamedTuple):
+    code: int
+    out: bytes
+    err: bytes
+    children: dict[str, tuple[str, bytes]]  # the args line -> (what it saw, its standard input)
+    data: dict[str, bytes]
+
+
+def finished(folder: Path, count: int, seconds: float) -> list[Path]:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        seen = sorted(folder.glob("seen-*.txt"))
+        if len(seen) >= count and all(
+            p.read_text(encoding="utf-8").endswith("end\n") for p in seen
+        ):
+            return seen
+        time.sleep(0.02)
+    return sorted(folder.glob("seen-*.txt"))
+
+
+def observe_end(
+    command: list[str], rig, stdin: str, count: int, env: Mapping[str, str | None]
+) -> Children:
+    folder, _, root = rig
+    for old in [*folder.glob("seen-*.txt"), *folder.glob("stdin-*.bin")]:
+        old.unlink()
+    shutil.rmtree(root / "data", ignore_errors=True)
+    done = call(command, END, root, stdin, **env)
+    children = {}
+    for seen in finished(folder, count, 5 if count else GRACE):
+        text = seen.read_text(encoding="utf-8")
+        for path in (site_of(folder), PACKAGE_DIR.parent):
+            text = text.replace(str(path), "<site>")
+        key = text.splitlines()[0]
+        children[key] = (
+            text,
+            (folder / seen.name.replace("seen-", "stdin-").replace(".txt", ".bin")).read_bytes(),
+        )
+    data = {
+        path.relative_to(root / "data").as_posix(): path.read_bytes()
+        for path in sorted((root / "data").rglob("*"))
+        if path.is_file()
+    }
+    return Children(done.returncode, done.stdout, done.stderr, children, data)
+
+
+def both_end(
+    rig, stdin: str = "", *, count: int = 1, env: Mapping[str, str | None] | None = None
+) -> Children:
+    folder, command, root = rig
+    root.mkdir(exist_ok=True)
+    python = [sys.executable, "-c", PYTHON_ENTRY, str(folder / "fake-python")]
+    expected = observe_end(python, rig, stdin, count, env or {})
+    got = observe_end([str(command)], rig, stdin, count, env or {})
+    assert got == expected
+    assert len(got.children) == count
+    return got
+
+
+@pytest.fixture
+def end_rig(mem_binary, tmp_path):
+    folder = tmp_path / "prefix" / "bin"
+    return folder, install(folder, mem_binary, script=KEYED), tmp_path / "run"
+
+
+def test_session_end_starts_the_capture_and_the_tail_as_python_does(end_rig):
+    done = both_end(end_rig, '{"a": 1}\n\n\n', count=2, env={**FULL, "PYTHONPATH": "/keep::/more"})
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+    capture = (
+        "args: -P -m memory_cli --bin mem-capture auto --trigger session-end --claude /opt/claude"
+    )
+    tail = "args: -P -m memory_cli hook session-end --tail --claude /opt/claude --auto --settle"
+    assert set(done.children) == {capture, tail}
+    seen, stdin = done.children[capture]
+    assert stdin == b'{"a": 1}\n'
+    assert "MEM_RUNNER_OPTION=mine\n" in seen
+    assert "PYTHONPATH=<site>:/keep:/more\n" in seen
+    seen, stdin = done.children[tail]
+    assert stdin == b""  # closed, as Python's `DEVNULL`
+    assert "MEM_MEMORIES=/the/memories\n" in seen
+    assert "MEM_STORE=/the/store\n" in seen
+    assert "MEM_RUNNER_OPTION=mine\n" in seen
+
+
+def test_session_end_without_capture_starts_only_the_tail(end_rig):
+    done = both_end(
+        end_rig, "x", env={"CLAUDE_PLUGIN_OPTION_STORE": "/s", "CLAUDE_CODE_EXECPATH": "/c"}
+    )
+    assert set(done.children) == {"args: -P -m memory_cli hook session-end --tail --claude /c"}
+
+
+@pytest.mark.parametrize(
+    ("env", "flags"),
+    [
+        ({"CLAUDE_PLUGIN_OPTION_AUTO_CURATION": "true"}, " --auto"),
+        ({"CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "true"}, " --settle"),
+        (
+            {"CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "TRUE", "CLAUDE_PLUGIN_OPTION_AUTO_CURATION": "1"},
+            "",
+        ),
+    ],
+)
+def test_the_automatic_runs_follow_only_with_a_store_and_the_exact_option(env, flags, end_rig):
+    base = {"CLAUDE_CODE_EXECPATH": "/c", **env}
+    with_store = both_end(end_rig, "", env={**base, "CLAUDE_PLUGIN_OPTION_STORE": "/s"})
+    tail = "args: -P -m memory_cli hook session-end --tail --claude /c"
+    assert set(with_store.children) == {tail + flags}
+    assert set(both_end(end_rig, "", env=base).children) == {tail}
+
+
+def test_session_end_takes_the_store_from_the_config_file_or_the_environment(end_rig):
+    _, _, root = end_rig
+    (root / "config" / "agent-memory").mkdir(parents=True)
+    (root / "config" / "agent-memory" / "store").write_text("/named\n", newline="\n")
+    settle = {"CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "true", "CLAUDE_CODE_EXECPATH": "/c"}
+    named = both_end(end_rig, "", env=settle)
+    ((args, (seen, _)),) = named.children.items()
+    assert args.endswith("--settle")
+    assert "MEM_STORE=/named\n" in seen
+    (root / "config" / "agent-memory" / "store").unlink()
+    ambient = both_end(end_rig, "", env={**settle, "MEM_STORE": "/ambient"})
+    ((_, (seen, _)),) = ambient.children.items()
+    assert "MEM_STORE=/ambient\n" in seen
+
+
+@pytest.mark.parametrize("value", ACCEPTED)
+def test_session_end_serves_the_protocols_python_serves(value, end_rig):
+    done = both_end(end_rig, "{}", count=2, env={**FULL, "MEM_REQUIRE_PROTOCOL": value})
+    assert done.code == 0
+
+
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        ([*END, "--host", "codex"], {}),
+        (END, {"MEM_HOST": "codex"}),
+        (END, {"MEM_SANDBOX": "1"}),
+        ([*END, "--host", "other"], {}),
+        ([*END, "--tail"], {}),
+        ([*END, "--tail", "--claude", "/c", "--auto"], {}),
+        *[(END, {"MEM_REQUIRE_PROTOCOL": value}) for value in REFUSED],
+    ],
+)
+def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(args, env, end_rig):
+    folder, command, root = end_rig
+    root.mkdir()
+    (folder / "mem-py").unlink()
+    done = call([str(command)], args, root, **FULL, **env)
+    assert b"mem-py" in done.stderr
+    assert done.returncode != 0
+    assert not finished(folder, 1, GRACE)
+
+
+def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_binary, tmp_path):
+    folder = tmp_path / "prefix" / "nopackage"
+    command = install(folder, mem_binary, package=False, script=KEYED)
+    (folder / "mem-py").unlink()
+    root = tmp_path / "run"
+    root.mkdir()
+    done = call([str(command)], END, root, **FULL)
+    assert b"mem-py" in done.stderr
+    assert done.returncode != 0
+    assert not finished(folder, 1, GRACE)
