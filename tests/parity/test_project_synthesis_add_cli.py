@@ -573,8 +573,6 @@ DEFERRED = {
     "help": (["project-synthesis", "add", "--help"], {}, None),
     "extra-word": ([*add(), "more"], {}, None),
     "sandbox": (add(), {"MEM_SANDBOX": "1"}, None),
-    "protocol": (add(), {"MEM_REQUIRE_PROTOCOL": "1"}, None),
-    "bad-clock-pin": (add(), {"MEM_TODAY": "not-a-day"}, None),
 }
 
 

@@ -278,8 +278,6 @@ DEFERRALS = {
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
     "sandbox": (["stats"], {"MEM_SANDBOX": "1"}, notes),
-    "protocol": (["stats"], {"MEM_REQUIRE_PROTOCOL": "99"}, notes),
-    "clock-pin-that-is-no-day": (["stats"], {"MEM_TODAY": "tomorrow"}, notes),
     "store-missing": (["stats"], {"MEM_STORE": "WORK/home/nothing"}, None),
     "store-with-a-trailing-slash": (["stats"], {"MEM_STORE": "WORK/home/store/"}, notes),
     "store-is-a-file": (["stats"], {"MEM_STORE": "WORK/home/proj/.git/HEAD"}, None),

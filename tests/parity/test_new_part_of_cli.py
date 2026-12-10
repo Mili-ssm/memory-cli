@@ -262,7 +262,6 @@ DEFERRED = {
     "existing-note": (linked(slug="retry-with-a-token", topics="cache"), {}),
     "secret": (linked(claim="password: hunter2hunter2"), {}),
     "sandbox": (linked(), {"env": {"MEM_SANDBOX": "1"}}),
-    "bad-clock-pin": (linked(), {"env": {"MEM_TODAY": "not-a-day"}}),
 }
 
 

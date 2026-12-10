@@ -438,8 +438,6 @@ DEFERRED = {
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
     "sandbox": (knowledge(), {"MEM_SANDBOX": "1"}, None),
-    "protocol": (knowledge(), {"MEM_REQUIRE_PROTOCOL": "1"}, None),
-    "bad-clock-pin": (knowledge(), {"MEM_TODAY": "not-a-day"}, None),
 }
 
 

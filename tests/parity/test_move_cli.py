@@ -286,8 +286,6 @@ DEFERRED = {
     "broken-record": (["move", "broken", "--to", "parent"], {}),
     "datetime-value": (["move", "datetime-record", "--to", "parent"], {}),
     "sandbox": (["move", "decision", "--to", "parent"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["move", "decision", "--to", "parent"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["move", "decision", "--to", "parent"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

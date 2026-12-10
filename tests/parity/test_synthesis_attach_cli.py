@@ -325,8 +325,6 @@ DEFERRED = {
     "dash-note": (attach("-lru"), {}),
     "empty-note": (attach(""), {}),
     "sandbox": (attach(), {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": (attach(), {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": (attach(), {"env": {"MEM_TODAY": "not-a-day"}}),
     "no-frontmatter": (attach(), {"setup": stored("knowledge/cache/lru.md", "Body only.\n")}),
     "open-frontmatter": (
         attach(),

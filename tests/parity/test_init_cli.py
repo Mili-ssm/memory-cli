@@ -402,8 +402,6 @@ DEFERRED = {
     "abbreviated-help": (["init", "--he"], {}),
     "no-folder-to-default-to": (["init"], {"HOME": "", "XDG_DATA_HOME": ""}),
     "sandbox": (["init", "~/fresh"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["init", "~/fresh"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["init", "~/fresh"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

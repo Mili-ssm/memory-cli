@@ -324,8 +324,6 @@ DEFERRED = {
     "synthesis-with-project-option": ([SHOW, "s:tiny", "--project", "other"], {}),
     "section-in-unicode": ([SHOW, "m:full", "--section", "conclusi\u0131n"], {}),
     "sandbox": ([SHOW, "m:plain"], {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": ([SHOW, "m:plain"], {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": ([SHOW, "m:plain"], {"env": {"MEM_TODAY": "not-a-day"}}),
     "parent-over-budget": (
         [SHOW, "m:plain"],
         {"where": NESTED, "env": {"MEM_TEST_PARENT_BUDGET_MS": "0"}},

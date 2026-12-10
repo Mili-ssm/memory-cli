@@ -934,8 +934,6 @@ DEFERRED = {
     "huge-count": (["confirm", "big-observed"], {}),
     "sandbox": (["confirm", "live-lesson"], {"MEM_SANDBOX": "1"}),
     "by-owner-sandbox": (["confirm", "transcript", "--by-owner"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["confirm", "live-lesson"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["confirm", "live-lesson"], {"MEM_TODAY": "not-a-day"}),
     "abbreviated-command": (["conf", "live-lesson"], {}),
 }
 

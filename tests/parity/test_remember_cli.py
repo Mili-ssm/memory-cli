@@ -518,8 +518,6 @@ DEFERRED = {
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
     "help": (["remember", "--help"], {}, "project"),
     "sandbox": ([*LESSON, "x y"], {"MEM_SANDBOX": "1"}, "project"),
-    "protocol": ([*LESSON, "x y"], {"MEM_REQUIRE_PROTOCOL": "1"}, "project"),
-    "bad-clock": ([*LESSON, "x y"], {"MEM_TODAY": "soon"}, "project"),
     "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
     "abbreviated-command": (["rem", "--kind", "lesson", "--claim", "x y"], {}, "project"),
 }

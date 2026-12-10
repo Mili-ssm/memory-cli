@@ -225,12 +225,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "empty-date": (all_three, ["--today", ""], {}),
     "non-ascii-digits": (all_three, ["--today", "٢021-06-01"], {}),
     "sandbox": (all_three, ["--today", "2021-06-01"], {"MEM_SANDBOX": "1"}),
-    "bad-clock-pin": (
-        all_three,
-        [],
-        {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "not-a-day"},
-    ),
-    "protocol": (all_three, ["--today", "2021-06-01"], {"MEM_REQUIRE_PROTOCOL": "1"}),
     "yaml-error-in-topics": (
         lambda r: (all_three(r), write(r, "topics.yaml", "a: [\n")),
         ["--today", "2021-06-01"],

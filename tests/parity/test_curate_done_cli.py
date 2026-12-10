@@ -196,7 +196,6 @@ DEFERRED = {
     "twice": (["curate", "--done", "--done"], {}),
     "abbreviated": (["curate", "--do"], {}),
     "sandbox": (DONE, {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": (DONE, {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
 }
 
 

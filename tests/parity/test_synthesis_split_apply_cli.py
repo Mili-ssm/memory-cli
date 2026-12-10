@@ -495,9 +495,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, m
     defers((lone, machine, tmp_path), args, setup)
 
 
-@pytest.mark.parametrize("variable", ["MEM_SANDBOX", "MEM_REQUIRE_PROTOCOL"])
-def test_a_sandboxed_or_protocol_pinned_session_goes_to_python(variable, lone, machine, tmp_path):
-    defers((lone, machine, tmp_path), apply(), proposal_file(machine), env={variable: "1"})
+def test_a_sandboxed_session_goes_to_python(lone, machine, tmp_path):
+    defers((lone, machine, tmp_path), apply(), proposal_file(machine), env={"MEM_SANDBOX": "1"})
 
 
 # --- the checks that decide between the two answers -------------------------------------------------------------

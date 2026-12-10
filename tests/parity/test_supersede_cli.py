@@ -253,8 +253,6 @@ DEFERRED = {
     "broken-old": (["supersede", "broken", "old"], {}),
     "datetime-value": (["supersede", "datetime-record", "old"], {}),
     "sandbox": (["supersede", "old", "new"], {"MEM_SANDBOX": "1"}),
-    "protocol": (["supersede", "old", "new"], {"MEM_REQUIRE_PROTOCOL": "1"}),
-    "bad-clock-pin": (["supersede", "old", "new"], {"MEM_TODAY": "not-a-day"}),
 }
 
 

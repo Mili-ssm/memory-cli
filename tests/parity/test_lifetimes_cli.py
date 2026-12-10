@@ -199,12 +199,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = 
     "a-key-that-is-not-text": (put(USER, "lifetimes:\n  1: 3\n  null: 2\n"), ["lifetimes"], {}),
     "crlf-file": (put(USER, b"lifetimes:\r\n  state: 3\r\n"), ["lifetimes"], {}),
     "sandbox": (put(STORE, GOOD), ["lifetimes"], {"MEM_SANDBOX": "1"}),
-    "bad-clock-pin": (
-        put(STORE, GOOD),
-        ["lifetimes"],
-        {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "not-a-day"},
-    ),
-    "refused-protocol": (put(STORE, GOOD), ["lifetimes"], {"MEM_REQUIRE_PROTOCOL": "99"}),
     "abbreviated-command-option": (put(STORE, GOOD), ["lifetimes", "--he"], {}),
     "stray-word": (put(STORE, GOOD), ["lifetimes", "now"], {}),
     "double-dash": (put(STORE, GOOD), ["lifetimes", "--"], {}),

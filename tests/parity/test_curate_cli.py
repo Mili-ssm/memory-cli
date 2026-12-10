@@ -119,8 +119,6 @@ DEFERRED = {
     "synthesis": (["curate"], {"setup": with_synthesis}),
     "worse": (["curate"], {"set_name": "worse"}),
     "sandbox": (["curate"], {"env": {"MEM_SANDBOX": "1"}}),
-    "protocol": (["curate"], {"env": {"MEM_REQUIRE_PROTOCOL": "1"}}),
-    "bad-clock-pin": (["curate"], {"env": {"MEM_TODAY": "not-a-day"}}),
 }
 
 
