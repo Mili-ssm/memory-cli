@@ -16,10 +16,7 @@ use hooks::{compact_log, hook, session_index};
 use mem::fallback;
 use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
-use memory::{
-    confirm, curate, distinct, mark, memories, merge, moves, remember, rules, settle, supersede,
-    triage,
-};
+use memory::{confirm, curate, mark, memories, moves, pairs, remember, rules, settle, triage};
 use read::{check, find, index, review, search, show, stats, topics};
 use std::ffi::OsString;
 
@@ -36,7 +33,7 @@ mod stdin;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 38] = [
+const COMMANDS: [Command; 36] = [
     hook::run,
     confirm::run,
     curate::run,
@@ -45,10 +42,8 @@ const COMMANDS: [Command; 38] = [
     remember::run,
     mark::run,
     moves::run,
-    merge::run,
-    distinct::run,
     settle::run,
-    supersede::run,
+    pairs::run,
     triage::run,
     memory::edit::run,
     edit::new::run,
