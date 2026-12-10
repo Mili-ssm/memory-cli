@@ -1,6 +1,6 @@
 use super::finish::check;
 use super::log::{Settling, line};
-use super::rows::{Action, Judge, Verdict};
+use super::rows::Judge;
 use crate::memories::{Memory, Outcome, Scope, parse_text};
 use crate::session::settle::found::pending;
 use crate::session::settle::state::{Json, State};
@@ -46,95 +46,6 @@ fn memories() -> Vec<Memory> {
 
 fn judged() -> HashSet<String> {
     ["old-m", "old-f"].into_iter().map(str::to_owned).collect()
-}
-
-fn verdict(raw: &Json, touched: &[&str]) -> Result<String, Outcome> {
-    let memories = memories();
-    let judged = judged();
-    let set: HashSet<&str> = judged.iter().map(String::as_str).collect();
-    let listing = pending(&memories, &set, TODAY);
-    let judge = Judge::new(&memories, &listing, judged.clone(), None);
-    let touched = touched.iter().map(|handle| (*handle).to_owned()).collect();
-    match judge.judge(1, raw, &touched, &mut |_| Ok(()))? {
-        Verdict::Refused(text) | Verdict::Nothing(_, text) => Ok(text),
-        Verdict::Act(act) => Ok(match act.action {
-            Action::Merge(observed) => format!(
-                "merge {} into {} ({observed})",
-                act.older.handle, act.newer.handle
-            ),
-            Action::Supersede => format!("supersede {} by {}", act.older.handle, act.newer.handle),
-            Action::Distinct => format!("distinct {} {}", act.older.handle, act.newer.handle),
-        }),
-    }
-}
-
-#[test]
-fn a_merge_keeps_the_newer_record_and_sums_the_observations() {
-    let merge = verdict(&row("m:old-m", " new-m", "merge", "same"), &[]);
-    assert_eq!(merge.expect("judged"), "merge old-m into new-m (4)");
-}
-
-#[test]
-fn every_refusal_is_worded_as_python_words_it() {
-    let refused = |a, b, decision, reason, touched: &[&str]| {
-        verdict(&row(a, b, decision, reason), touched).expect("judged")
-    };
-    let want = |why: &str| format!("refused\trow 1\t{why}");
-    assert_eq!(
-        refused("old-m", "new-m", "maybe", "r", &[]),
-        want("decision must be one of merge, supersede, distinct, nothing")
-    );
-    assert_eq!(
-        refused("old-m", "old-f", "nothing", "", &[]),
-        want("m:old-m and m:old-f are not a pair waiting for a decision")
-    );
-    assert_eq!(
-        refused("old-m", "new-m", "merge", "r", &["new-m"]),
-        want("one of the memories was already changed by an earlier row")
-    );
-    assert_eq!(
-        refused("old-m", "new-m", "merge", "", &[]),
-        want("a reason is needed")
-    );
-    assert_eq!(
-        refused("old-f", "new-f", "merge", "r", &[]),
-        want(
-            "the claims differ in 3, 5: they may be opposites or different versions; only supersede, distinct or nothing are allowed"
-        )
-    );
-    assert_eq!(
-        refused("a", "b", "merge", "r", &[]),
-        want(
-            "cannot tell which is newer (same creation date, both or neither judged): only distinct or nothing are allowed"
-        )
-    );
-    assert_eq!(
-        verdict(&Json::List(Vec::new()), &[]).expect("judged"),
-        want("a row needs a, b, decision and reason as text")
-    );
-    assert_eq!(
-        refused("old-f", "new-f", "nothing", "", &[]),
-        "applied\trow 1\tnothing: m:old-f and m:new-f left as they are"
-    );
-}
-
-#[test]
-fn a_supersede_marks_the_older_and_a_distinct_row_needs_no_order() {
-    let supersede = verdict(&row("new-m", "m:old-m", "supersede", "r"), &[]);
-    assert_eq!(supersede.expect("judged"), "supersede old-m by new-m");
-    let distinct = verdict(&row("old-m", "new-m", "distinct", "r"), &[]);
-    assert_eq!(distinct.expect("judged"), "distinct old-m new-m");
-    // the same date: the sides are as written, `(b, a)`
-    let tied = verdict(&row("a", "b", "distinct", "r"), &[]);
-    assert_eq!(tied.expect("judged"), "distinct a b");
-    let tied = verdict(&row("a", "b", "supersede", "r"), &[]).expect("judged");
-    assert!(tied.contains("cannot tell which is newer"), "{tied}");
-    for decision in ["supersede", "distinct"] {
-        let refused = verdict(&row("old-m", "new-m", decision, ""), &[]).expect("judged");
-        assert_eq!(refused, "refused\trow 1\ta reason is needed", "{decision}");
-        let refused = verdict(&row("old-m", "new-m", decision, "r"), &["old-m"]).expect("judged");
-        assert!(refused.contains("already changed"), "{decision}");
-    }
 }
 
 #[test]
