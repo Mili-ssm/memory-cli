@@ -178,8 +178,19 @@ fn parse(text: &str, name: String) -> Layer {
     layer
 }
 
+/// `str(path)` of the `Path` Python holds: on Windows `/` is a separator that `WindowsPath` prints as `\`.
+/// `None` where the path is not text.
+pub(in crate::memories) fn path_text(windows: bool, path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    Some(if windows {
+        text.replace('/', "\\")
+    } else {
+        text.to_owned()
+    })
+}
+
 fn read_layer(path: &Path) -> Layer {
-    let Some(name) = path.to_str().map(str::to_owned) else {
+    let Some(name) = path_text(cfg!(windows), path) else {
         return Layer::unworded(path.to_string_lossy().into_owned());
     };
     match read_small(path) {
@@ -257,6 +268,19 @@ pub(in crate::memories) fn forget_below_lapsed(rows: &[Row]) -> Option<(&Row, i6
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_path_prints_as_python_prints_it_on_each_platform() {
+        let path = std::path::Path::new("W/home/store\\mem-store.yaml");
+        assert_eq!(
+            super::path_text(true, path).as_deref(),
+            Some("W\\home\\store\\mem-store.yaml")
+        );
+        assert_eq!(
+            super::path_text(false, path).as_deref(),
+            Some("W/home/store\\mem-store.yaml")
+        );
+    }
+
     use super::{builtin, keys, parse};
 
     fn parsed(text: &str) -> super::Layer {

@@ -5,7 +5,7 @@
 //! `lifetimes.merged` does. A case Python words with an exception this port cannot name, or resolves by writing
 //! (the registry of projects), is [`Outcome::Defer`].
 
-use super::lifetimes::{Layer, Row, forget_below_lapsed, layers, merged};
+use super::lifetimes::{Layer, Row, forget_below_lapsed, layers, merged, path_text};
 use super::locations::Locations;
 use super::{Outcome, Scope, done};
 use crate::config::Env;
@@ -78,7 +78,7 @@ pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
                 "a memory folder Python resolves by writing or raising".to_owned(),
             );
         };
-        let Some(text) = root.to_str() else {
+        let Some(text) = path_text(cfg!(windows), &root) else {
             return Outcome::Defer("a project path that is not text".to_owned());
         };
         scopes.push((
@@ -175,7 +175,9 @@ mod tests {
     fn without_settings_the_built_in_table_is_printed_for_both_scopes() {
         let world = world();
         let out = printed(&world.env(), &world.project, None).expect("native");
-        let root = world.project.to_str().expect("utf-8");
+        // Python resolves the project root, so `/var` prints as `/private/var` on macOS.
+        let root = world.project.canonicalize().expect("canonical");
+        let root = root.to_str().expect("utf-8");
         let table = "decision\tnone\tbuilt-in\nconstraint\tnone\tbuilt-in\npitfall\tnone\tbuilt-in\n\
                      lesson\tnone\tbuilt-in\nfinding\t90\tbuilt-in\ndocument\tnone\tbuilt-in\n\
                      state\t30\tbuilt-in\nunconfirmed\t30\tbuilt-in\nlapsed\t60\tbuilt-in\n\
@@ -189,7 +191,11 @@ mod tests {
     #[test]
     fn layers_override_by_precedence_and_problems_are_listed_once_across_scopes() {
         let world = world();
-        let folder = world.project.join(".memory");
+        let folder = world
+            .project
+            .canonicalize()
+            .expect("canonical")
+            .join(".memory");
         std::fs::create_dir_all(&folder).expect("folder");
         std::fs::create_dir_all(world.config.join("memory-cli")).ok();
         let project_file = folder.join("mem-project.yaml");
