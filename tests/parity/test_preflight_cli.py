@@ -72,6 +72,9 @@ ARGV = {
     "stats::run": ("stats",),
     "topics::run": ("topics",),
 }
+# argv forms that name no command: the preflight still runs before the command line is read
+EXTRA_ARGV = {"help": ("--help",), "version": ("--version",), "empty": ()}
+HOOK_PAYLOAD = b'{"session_id": "s", "hook_event_name": "SessionStart"}'
 BAD_PINS = [
     "tomorrow",
     "2026-13-01",
@@ -130,7 +133,13 @@ def snapshot(root: Path) -> dict[str, bytes]:
     return found
 
 
-def run(command: list[str], root: Path, args: tuple[str, ...], extra: Mapping[str, str]) -> Run:
+def run(
+    command: list[str],
+    root: Path,
+    args: tuple[str, ...],
+    extra: Mapping[str, str],
+    stdin: bytes | None = None,
+) -> Run:
     for folder in ("home", "data", "bin", "plugin"):
         (root / folder).mkdir(parents=True)
     before = snapshot(root)
@@ -139,7 +148,8 @@ def run(command: list[str], root: Path, args: tuple[str, ...], extra: Mapping[st
         env=env_of(root, extra),
         cwd=root / "home",
         capture_output=True,
-        stdin=subprocess.DEVNULL,
+        input=stdin,
+        stdin=subprocess.DEVNULL if stdin is None else None,
         timeout=120,
         check=False,
     )
@@ -153,18 +163,19 @@ def run(command: list[str], root: Path, args: tuple[str, ...], extra: Mapping[st
     )
 
 
-def compare(
+def compare(  # ruff: ignore[too-many-arguments] - the call under test
     pair: tuple[list[str], list[str]],
     tmp_path: Path,
     args: tuple[str, ...],
     extra: Mapping[str, str],
     *,
     wrote_nothing: bool,
+    stdin: bytes | None = None,
 ) -> Run:
     """Python and the binary (`pair`) end alike, byte for byte; a refusal also leaves the world as it was."""
     python, rust = pair
-    expected = run(python, tmp_path / "python", args, {**extra, "MEM_IMPL": "python"})
-    actual = run(rust, tmp_path / "rust", args, extra)
+    expected = run(python, tmp_path / "python", args, {**extra, "MEM_IMPL": "python"}, stdin)
+    actual = run(rust, tmp_path / "rust", args, extra, stdin)
     assert (actual.code, actual.out, actual.err) == (expected.code, expected.out, expected.err)
     assert actual.after == expected.after
     if wrote_nothing:
@@ -188,6 +199,8 @@ def python() -> list[str]:
 
 
 COMMANDS = pytest.mark.parametrize("name", ARGV)
+ROWS = {**ARGV, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
+REFUSED_ROWS = pytest.mark.parametrize("name", ROWS)
 
 
 def test_every_native_command_has_an_argv_here():
@@ -200,40 +213,40 @@ def test_every_native_command_has_an_argv_here():
     assert len(names) == len(set(names))
 
 
-@COMMANDS
+@REFUSED_ROWS
 @pytest.mark.parametrize("pin", BAD_PINS)
 def test_a_pin_that_is_not_a_day_exits_2_with_pythons_words(tmp_path, python, lone, name, pin):
-    done = compare((python, lone), tmp_path, ARGV[name], bad_pin(pin), wrote_nothing=True)
+    done = compare((python, lone), tmp_path, ROWS[name], bad_pin(pin), wrote_nothing=True)
     assert done.code == 2
     assert done.err.startswith(b"memory: MEM_TODAY must be YYYY-MM-DD, got ")
 
 
-@COMMANDS
+@REFUSED_ROWS
 @pytest.mark.parametrize("value", LOW)
 def test_a_protocol_below_the_first_exits_78_and_tells_to_update(
     tmp_path, python, lone, name, value
 ):
-    done = compare((python, lone), tmp_path, ARGV[name], protocol_of(value), wrote_nothing=True)
+    done = compare((python, lone), tmp_path, ROWS[name], protocol_of(value), wrote_nothing=True)
     assert done.code == 78
     assert b"update the plugin or install an older memory-cli" in done.err
 
 
-@COMMANDS
+@REFUSED_ROWS
 @pytest.mark.parametrize("value", HIGH)
 def test_a_protocol_above_the_last_exits_78_and_tells_to_upgrade(
     tmp_path, python, lone, name, value
 ):
-    done = compare((python, lone), tmp_path, ARGV[name], protocol_of(value), wrote_nothing=True)
+    done = compare((python, lone), tmp_path, ROWS[name], protocol_of(value), wrote_nothing=True)
     assert done.code == 78
     assert b"run: uv tool install --upgrade memory-cli" in done.err
 
 
-@COMMANDS
+@REFUSED_ROWS
 @pytest.mark.parametrize("pin", ["tomorrow", "it's"])
 @pytest.mark.parametrize("value", ["0", "3", "x"])
 def test_a_bad_pin_wins_over_a_refused_protocol(tmp_path, python, lone, name, pin, value):  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - one fixture each
     extra = {**bad_pin(pin), **protocol_of(value)}
-    done = compare((python, lone), tmp_path, ARGV[name], extra, wrote_nothing=True)
+    done = compare((python, lone), tmp_path, ROWS[name], extra, wrote_nothing=True)
     assert done.code == 2
 
 
@@ -249,6 +262,20 @@ def test_an_accepted_protocol_runs_the_command_as_python_does(
 def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, beside, name):
     extra = {**bad_pin(GOOD_PIN), **protocol_of("")}
     compare((python, beside), tmp_path, ARGV[name], extra, wrote_nothing=False)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [bad_pin("tomorrow"), bad_pin("it's"), protocol_of("0"), protocol_of("3"), protocol_of("x")],
+)
+def test_a_refusal_is_the_same_with_a_hook_payload_on_stdin(tmp_path, python, lone, extra):
+    """The refusal comes before stdin is read: same bytes, same exit, nothing written, whatever is piped in."""
+    argv = ARGV["hook::run"]
+    done = compare(
+        (python, lone), tmp_path / "piped", argv, extra, wrote_nothing=True, stdin=HOOK_PAYLOAD
+    )
+    bare = compare((python, lone), tmp_path / "bare", argv, extra, wrote_nothing=True)
+    assert (done.code, done.out, done.err) == (bare.code, bare.out, bare.err)
 
 
 @pytest.mark.parametrize(

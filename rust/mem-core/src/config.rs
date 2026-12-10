@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 pub const STORE_MARKER: &str = "mem-store.yaml";
 const APP_DIR: &str = "agent-memory";
 
-/// The process environment as text; a variable that is not UTF-8 is read as unset.
+/// The process environment as text; a variable that is not UTF-8 is read as unset by [`Env::get`], and its name is
+/// recorded (see [`Env::is_unreadable`]) so a caller that must match Python's bytes can defer.
 #[derive(Debug, Clone, Default)]
 pub struct Env(HashMap<String, String>, Vec<String>);
 

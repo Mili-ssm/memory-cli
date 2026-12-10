@@ -4,9 +4,10 @@
 //! deferral that has created nothing) for what Python alone answers. Native: `run`, `status`, `ack` with the
 //! options of [`cli`], the `claude` runner, a protocol Python accepts, an installation the binary can read. Left to
 //! Python: `--dry-run`, `--self-check`, every other argv form, the `codex` runner or a runner value that is not
-//! valid (Python writes a `failed` status for it), `MEM_IMPL=python`, a clock pin that is not a day (a valid pin changes
-//! nothing here: `entry/settle.py` never reads the day, and the `mem` it starts reads the pin itself), a state it cannot read as Python
-//! does.
+//! valid (Python writes a `failed` status for it), `MEM_IMPL=python`, a state it cannot read as Python does. A clock pin that is
+//! not a day or a refused protocol is answered natively by the shared preflight ([`protocol::preflight`], exit 2 or 78),
+//! before anything is created; a valid pin changes nothing here (`entry/settle.py` never reads the day, and the `mem`
+//! it starts reads the pin itself).
 
 mod child;
 mod cli;
