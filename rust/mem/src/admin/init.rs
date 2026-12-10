@@ -4,7 +4,7 @@
 //! folders, the four templates, `mem-store.yaml` and `topics.yaml` of what is missing, then the forbidden-terms list
 //! of the machine. Everything else goes to `mem-py` unchanged, before any side effect: `--root`, an option, an empty
 //! folder or one that starts with a dash, a folder that is not text, `~user`, no folder to default to, Windows, the
-//! sandbox, protocol and clock environments, and an installation whose templates folder cannot be found exactly
+//! protocol and clock environments, and an installation whose templates folder cannot be found exactly
 //! (`installation`; an editable install). From the first write on nothing is handed over: a failing write ends the
 //! call as Python does (`mem: {error}`, exit 2), because Python refuses a folder that holds part of a store.
 //!

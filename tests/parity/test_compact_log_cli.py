@@ -149,14 +149,12 @@ def test_the_hook_log_line_is_the_one_python_appends(commands, tmp_path):
 
 
 @POSIX
-@pytest.mark.parametrize(
-    ("data", "args"),
-    [(hooks.summary("x"), None), (None, ("compact-log",))],
-    ids=["hook", "no-hook"],
-)
-def test_a_sandboxed_session_is_answered_natively(data, args, commands, tmp_path):
-    kw = {"env": {"MEM_SANDBOX": "1"}, **({"args": args} if args else {})}
-    native(commands, tmp_path, data, **kw)
+def test_a_sandboxed_hook_call_is_answered_natively(commands, tmp_path):
+    native(commands, tmp_path, hooks.summary("x"), env={"MEM_SANDBOX": "1"})
+
+
+def test_a_sandboxed_call_without_hook_is_answered_natively(commands, tmp_path):
+    native(commands, tmp_path, None, env={"MEM_SANDBOX": "1"}, args=("compact-log",))
 
 
 @pytest.mark.parametrize(

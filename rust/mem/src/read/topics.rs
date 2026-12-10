@@ -1,7 +1,7 @@
 //! Mirrors `memory_cli/commands/read.py` (`cmd_topics`).
 //!
 //! `mem topics`, native. As `find.rs`: the binary prints only what the Python engine prints, and any other call (a
-//! parse error, a store that does not exist, a sandboxed or protocol-pinned session, a non-text environment, a
+//! parse error, a store that does not exist, a protocol-pinned session, a non-text environment, a
 //! topics file or a note whose YAML error Python words) returns `None` and goes to `mem-py` unchanged.
 //!
 //! The command line is `mem [--root ROOT] topics [ID]`. `--help` comes from clap.

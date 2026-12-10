@@ -276,10 +276,9 @@ def test_an_absolute_path_inside_the_working_folder_is_allowed(tmp_path, native,
     assert b"outside the folders" not in done[2]
 
 
-@COMMAND
+@pytest.mark.parametrize("name", [name for name in FILE_COMMANDS if name != "synthesis-integrate"])
 def test_standard_input_is_always_allowed(tmp_path, native, machine, name):
-    if name == "synthesis-integrate":
-        pytest.skip("integrate reads a rows file, not standard input")
+    """`synthesis integrate` reads a rows file, never standard input, so it is not a case here."""
     done = same(native, machine, tmp_path, FILE_COMMANDS[name]("-"), SANDBOX, stdin=BODY.encode())
     assert b"outside the folders" not in done[2]
 
@@ -406,7 +405,16 @@ def test_a_symlink_that_leaves_the_folder_is_refused_unless_its_target_is_a_root
         roots_of(machine, "elsewhere"),
         setup=linked,
     )
-    assert allowed[0] != 2 or b"outside the folders" not in allowed[2]
+    assert b"outside the folders" not in allowed[2]
+    # a root that holds the target leaves the file to the command: the same exit as the target's own path gives
+    direct = same(
+        native,
+        machine,
+        tmp_path / "direct",
+        FILE_COMMANDS[name](outside(machine)),
+        roots_of(machine, "elsewhere"),
+    )
+    assert allowed == direct
 
 
 # Windows: the same folder under another case or with the other separator is the same folder
@@ -426,9 +434,12 @@ def test_a_root_and_a_path_spelled_differently(tmp_path, native, machine, name, 
     # the machine's own root (a temporary folder) keeps its case in the root list; only the path argument changes
     given = spell(outside(machine))
     env = roots_of(machine, "elsewhere")
-    code, _, _ = same(native, machine, tmp_path, FILE_COMMANDS[name](given), env)
-    if WINDOWS:
-        assert code != 2 or spelling == "doubled-separators"
+    code, _, _ = same(native, machine, tmp_path / "spelled", FILE_COMMANDS[name](given), env)
+    if WINDOWS and spelling != "doubled-separators":
+        plain = same(
+            native, machine, tmp_path / "plain", FILE_COMMANDS[name](outside(machine)), env
+        )
+        assert code == plain[0]  # the same folder: the exit of the path as written
 
 
 @WINDOWS_ONLY
@@ -440,8 +451,15 @@ def test_a_root_listed_in_another_case_still_holds_the_path(
     spell = WINDOWS_SPELLINGS[spelling]
     env = roots_of(machine, "elsewhere")
     env["MEM_SANDBOX_ROOTS"] = spell(env["MEM_SANDBOX_ROOTS"])
-    code, _, err = same(native, machine, tmp_path, FILE_COMMANDS[name](outside(machine)), env)
-    assert code != 2 or b"outside the folders" not in err or spelling == "doubled-separators"
+    code, _, _ = same(
+        native, machine, tmp_path / "spelled", FILE_COMMANDS[name](outside(machine)), env
+    )
+    if spelling != "doubled-separators":
+        plain_env = roots_of(machine, "elsewhere")
+        plain = same(
+            native, machine, tmp_path / "plain", FILE_COMMANDS[name](outside(machine)), plain_env
+        )
+        assert code == plain[0]  # the root in another case still holds the path
 
 
 @WINDOWS_ONLY
@@ -653,6 +671,6 @@ def test_each_class_names_what_its_source_does_about_the_sandbox():
         if command in REFUSING:
             assert f"cli::{REFUSING[command]}(" in text, command
         elif command in DEFERRING:
-            assert "defers_for_sandbox(" in text or "sandbox_gate(" in text, command
+            assert "defers_for_sandbox(" in text and "sandbox_gate(" not in text, command
         else:
             assert "defers_for_sandbox(" not in text and "sandbox_gate(" not in text, command

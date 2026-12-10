@@ -6,8 +6,8 @@
 //! and checked as `mem hook post-compact` checks it (`post_compact`, one copy of the logic): the mismatch lines are
 //! printed and the log line is appended. The command never fails.
 //!
-//! Handed over to `mem-py` before standard input is read: a sandboxed session, a
-//! non-text environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
+//! Handed over to `mem-py` before standard input is read: a non-text
+//! environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
 //! Windows, a current folder that is gone, and a terminal on standard input. After the read, bytes Python would decode
 //! differently and the inputs `post_compact` forwards go to `mem-py` as a child with the bytes on its stdin
 //! (`main` does it with the kept input), before anything is written. Input that starts with a byte order mark is no

@@ -7,7 +7,7 @@
 //! `--point` or `--detached` without `--hook`, a store that is not a repository (or whose `.git` is a file; the hook
 //! form is silent there, but Python says so), a store listed for push (a `push` config file exists), a stopped merge
 //! recovery marker (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the
-//! tree that is not text, no git on `PATH`, a sandboxed session. A clock pin or a `MEM_REQUIRE_PROTOCOL` Python
+//! tree that is not text, no git on `PATH`. A clock pin or a `MEM_REQUIRE_PROTOCOL` Python
 //! refuses is answered before any command runs (`mem::protocol::preflight`).
 //!
 //! `mem check` runs here once, before the lock, only to decide native or deferred: a store it cannot judge must be

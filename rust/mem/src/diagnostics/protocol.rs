@@ -4,7 +4,7 @@
 //! (`mem::protocol`), which the binary shares with its own `MEM_REQUIRE_PROTOCOL` check. The version is the crate's
 //! (CI keeps it equal to `pyproject.toml`), where Python reads the installed package's metadata.
 //!
-//! Handed to `mem-py` for a sandboxed or clock-pinned session, a `MEM_REQUIRE_PROTOCOL` Python refuses, and every
+//! Handed to `mem-py` for a clock-pinned session, a `MEM_REQUIRE_PROTOCOL` Python refuses, and every
 //! shape but the exact words (an abbreviated `--he`, a stray word, `--`). `--help` comes from clap.
 
 use crate::cli;

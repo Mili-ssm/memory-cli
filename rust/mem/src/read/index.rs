@@ -1,7 +1,7 @@
 //! Mirrors `memory_cli/commands/read.py` (`cmd_index`).
 //!
 //! `mem index`, native. As `find.rs`: the binary prints only what the Python engine prints, and any other call (a
-//! parse error, a store that does not exist or is read-only, a sandboxed or protocol-pinned session, a topics file
+//! parse error, a store that does not exist or is read-only, a protocol-pinned session, a topics file
 //! Python words itself) returns `None` and goes to `mem-py` unchanged. Python takes no write lock for this command.
 //!
 //! The command line is `mem [--root ROOT] index`. `--help` comes from clap.
