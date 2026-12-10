@@ -199,12 +199,9 @@ def python() -> list[str]:
     return [str(LAUNCHER)]
 
 
-COMMANDS = pytest.mark.parametrize("name", ARGV)
-ROWS = {
-    **ARGV,
-    **{f"pairs::{key}": value for key, value in SHARED_ARGV.items()},
-    **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()},
-}
+NATIVE = {**ARGV, **{f"pairs::{key}": value for key, value in SHARED_ARGV.items()}}
+COMMANDS = pytest.mark.parametrize("name", NATIVE)
+ROWS = {**NATIVE, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
 REFUSED_ROWS = pytest.mark.parametrize("name", ROWS)
 
 
@@ -260,13 +257,13 @@ def test_a_bad_pin_wins_over_a_refused_protocol(tmp_path, python, lone, name, pi
 def test_an_accepted_protocol_runs_the_command_as_python_does(
     tmp_path, python, beside, name, value
 ):
-    compare((python, beside), tmp_path, ARGV[name], protocol_of(value), wrote_nothing=False)
+    compare((python, beside), tmp_path, NATIVE[name], protocol_of(value), wrote_nothing=False)
 
 
 @COMMANDS
 def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, beside, name):
     extra = {**bad_pin(GOOD_PIN), **protocol_of("")}
-    compare((python, beside), tmp_path, ARGV[name], extra, wrote_nothing=False)
+    compare((python, beside), tmp_path, NATIVE[name], extra, wrote_nothing=False)
 
 
 @pytest.mark.parametrize(

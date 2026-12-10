@@ -2,7 +2,7 @@
 //!
 //! `mem distinct`, `mem supersede` and `mem merge`, native for `[--root ROOT] distinct|supersede A B [--global]`
 //! and `[--root ROOT] merge KEEP DROP [--force] [--global]`, the flags spelled in full
-//! (`mem_core::memories::{distinct, supersede, merge}`). Any other option (`--help`), an `=` form, an abbreviated
+//! (`mem_core::memories::{distinct, supersede, merge}`; `distinct` decides when a handle may be a note). Any other option (`--help`), an `=` form, an abbreviated
 //! option or a call the engine cannot answer like Python before it writes goes to `mem-py` unchanged: the decision
 //! is made before the lock and the first write. The three share this file because they share the argument shape of
 //! a call that names two memories.
@@ -73,7 +73,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let outcome = match command {
         "distinct" => distinct(&call, words.second),
         "supersede" => supersede(&call, words.second),
-        _ => merge(&call, words.second, words.force),
+        "merge" => merge(&call, words.second, words.force),
+        _ => return None,
     };
     cli::answer(outcome)
 }
