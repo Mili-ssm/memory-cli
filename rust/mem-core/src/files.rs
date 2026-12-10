@@ -255,22 +255,10 @@ pub fn name_text(name: &OsStr) -> Option<String> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let mut rest = name.as_bytes();
         let mut out = String::new();
-        while !rest.is_empty() {
-            match std::str::from_utf8(rest) {
-                Ok(valid) => {
-                    out.push_str(valid);
-                    break;
-                }
-                Err(error) => {
-                    let (valid, tail) = rest.split_at(error.valid_up_to());
-                    out.push_str(&String::from_utf8_lossy(valid));
-                    let bad = error.error_len().unwrap_or(tail.len());
-                    out.extend(tail[..bad].iter().map(|b| escaped(*b)));
-                    rest = &tail[bad..];
-                }
-            }
+        for chunk in name.as_bytes().utf8_chunks() {
+            out.push_str(chunk.valid());
+            out.extend(chunk.invalid().iter().map(|b| escaped(*b)));
         }
         Some(out)
     }
