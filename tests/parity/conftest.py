@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from memory_cli.core import frontmatter
 from parity import corpus
-from parity.write_cli_world import LAUNCHER
+from parity.write_cli_world import LAUNCHER, MEM_NAME
 from support import process_mode
 
 _BINARY_ENV = os.environ.get(
@@ -72,8 +72,8 @@ def lone(mem_binary, tmp_path_factory) -> list[str]:
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     folder = tmp_path_factory.mktemp("lone-bin")
-    shutil.copy2(mem_binary, folder / "mem")
-    return [str(folder / "mem")]
+    shutil.copy2(mem_binary, folder / MEM_NAME)
+    return [str(folder / MEM_NAME)]
 
 
 @pytest.fixture(scope="module")
@@ -81,6 +81,6 @@ def beside(mem_binary, tmp_path_factory) -> list[str]:
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     folder = tmp_path_factory.mktemp("bin")
-    shutil.copy2(mem_binary, folder / "mem")
+    shutil.copy2(mem_binary, folder / MEM_NAME)
     shutil.copy2(LAUNCHER, folder)
-    return [str(folder / "mem")]
+    return [str(folder / MEM_NAME)]

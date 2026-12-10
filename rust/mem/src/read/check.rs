@@ -10,6 +10,7 @@ use crate::cli::{self, Parsed};
 use clap::{Arg, Command};
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Stop};
+use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
 const STORE_MARKER: &str = "mem-store.yaml";
@@ -67,7 +68,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             )
         }
         Err(Stop::Message(message)) => {
-            eprintln!("mem: {message}");
+            text_mode::write_stderr(&format!("mem: {message}\n"));
             Some(2)
         }
         Err(Stop::Unsupported) => None,

@@ -6,8 +6,9 @@ does (`<python> -P -m memory_cli [--bin ENTRY] ARGS`, `child_env`). A fake inter
 with; Python is run with its `sys.executable` set to that interpreter. The exit code, the output, the argument list,
 the working folder, the whole environment, the standard input and the files left in the data folder of each start are
 compared with what Python does. A call the binary hands over (Codex, the sandbox, a pinned protocol, an interpreter it cannot learn) must
-start nothing and fail on the missing `mem-py` of a lone binary. Skipped on Windows (every hook call goes to Python
-there) and when the launcher is missing.
+start nothing and fail on the missing `mem-py` of a lone binary. The starts run on POSIX only (a fake interpreter
+script records them); on Windows the binary cannot learn the interpreter (`mem-py.exe` is a trampoline), so a call that
+needs a start goes to Python and the others stay native. Skipped when the launcher is missing.
 """
 
 from __future__ import annotations
@@ -26,16 +27,16 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 from memory_cli.core.resources import PACKAGE_DIR
 from memory_cli.session import handoff
+from parity.write_cli_world import MEM_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-pytestmark = [
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        os.name == "nt", reason="the binary hands every Windows hook call to Python"
-    ),
-]
+pytestmark = pytest.mark.slow
+POSIX = pytest.mark.skipif(
+    os.name == "nt", reason="the starts are recorded by a fake interpreter, a POSIX script"
+)
+WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the hand-over of a start is Windows-only")
 
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 SYNC = ["hook", "session-start-sync"]
@@ -97,6 +98,12 @@ def environment(root: Path, extra: Mapping[str, str | None]) -> dict[str, str]:
         "XDG_DATA_HOME": str(root / "share"),
         "MEM_DATA": str(root / "data"),
     }
+    if os.name == "nt":  # no write may leave the test root through the profile folders
+        env |= {
+            "USERPROFILE": str(root / "home"),
+            "APPDATA": str(root / "home" / "AppData" / "Roaming"),
+            "LOCALAPPDATA": str(root / "home" / "AppData" / "Local"),
+        }
     for name, value in extra.items():
         if value is None:
             env.pop(name, None)
@@ -192,6 +199,7 @@ def rig(mem_binary, tmp_path):
     return folder, install(folder, mem_binary), tmp_path / "run"
 
 
+@POSIX
 def test_session_start_sync_starts_the_history_commit_detached(rig):
     done = both(
         rig,
@@ -208,6 +216,7 @@ def test_session_start_sync_starts_the_history_commit_detached(rig):
     assert done.child_stdin == b""  # closed, as Python's `DEVNULL`
 
 
+@POSIX
 def test_session_start_sync_takes_the_store_from_the_config_file_or_the_environment(rig):
     _, _, root = rig
     (root / "config" / "agent-memory").mkdir(parents=True)
@@ -221,6 +230,7 @@ def test_session_start_sync_takes_the_store_from_the_config_file_or_the_environm
     assert "MEM_STORE=/ambient\n" in ambient.child
 
 
+@POSIX
 def test_session_start_sync_with_no_store_starts_nothing_and_needs_no_python(mem_binary, tmp_path):
     lone = tmp_path / "lone"
     lone.mkdir()
@@ -233,6 +243,7 @@ def test_session_start_sync_with_no_store_starts_nothing_and_needs_no_python(mem
     assert (python.returncode, python.stdout, python.stderr) == (0, b"", b"")
 
 
+@POSIX
 @pytest.mark.parametrize("value", ACCEPTED)
 @pytest.mark.parametrize("event", [SYNC, PRE])
 def test_a_protocol_python_serves_starts_natively(event, value, rig):
@@ -247,6 +258,7 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
     assert done.code == 0
 
 
+@POSIX
 @pytest.mark.parametrize(
     ("args", "env"),
     [
@@ -270,6 +282,7 @@ def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
     assert_nothing_started(folder)
 
 
+@POSIX
 def test_a_start_where_the_interpreter_is_unknown_goes_to_python_before_it_runs_anything(
     mem_binary, tmp_path
 ):
@@ -284,22 +297,26 @@ def test_a_start_where_the_interpreter_is_unknown_goes_to_python_before_it_runs_
     assert_nothing_started(folder)
 
 
-def test_pre_compact_prints_the_handoff_instruction(mem_binary, tmp_path):
+@pytest.mark.parametrize("value", [None, "", "false", "TRUE", "1"])
+def test_pre_compact_prints_the_handoff_instruction(value, mem_binary, tmp_path):
+    """Only the exact `true` starts a capture, so every other value is answered by the binary alone, on Windows too."""
     lone = tmp_path / "lone"
     lone.mkdir()
-    shutil.copy2(mem_binary, lone / "mem")
+    shutil.copy2(mem_binary, lone / MEM_NAME)
     root = tmp_path / "run"
     root.mkdir()
-    done = call([str(lone / "mem")], PRE, root, stdin="not json")
+    env = {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": value}
+    done = call([str(lone / MEM_NAME)], PRE, root, stdin="not json", **env)
     assert (done.returncode, done.stdout, done.stderr) == (
         0,
         (handoff.INSTRUCTION + "\n").encode(),
         b"",
     )
-    python = call([str(LAUNCHER)], PRE, root, stdin="not json")
+    python = call([str(LAUNCHER)], PRE, root, stdin="not json", **env)
     assert (python.returncode, python.stdout, python.stderr) == (0, done.stdout, b"")
 
 
+@POSIX
 def test_pre_compact_with_auto_capture_starts_the_capture_with_the_input(rig):
     done = both(
         rig,
@@ -319,12 +336,7 @@ def test_pre_compact_with_auto_capture_starts_the_capture_with_the_input(rig):
     assert done.child_stdin == b'{"a": 1}\n'
 
 
-@pytest.mark.parametrize("value", ["false", "TRUE", "1", ""])
-def test_any_other_auto_capture_value_starts_nothing(value, rig):
-    done = both(rig, PRE, "x", child=False, CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE=value)
-    assert done.out == (handoff.INSTRUCTION + "\n").encode()
-
-
+@POSIX
 def test_pre_compact_with_a_capture_and_no_interpreter_goes_to_python_unread(mem_binary, tmp_path):
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False)
@@ -430,6 +442,7 @@ def end_rig(mem_binary, tmp_path):
     return folder, install(folder, mem_binary, script=KEYED), tmp_path / "run"
 
 
+@POSIX
 def test_session_end_starts_the_capture_and_the_tail_as_python_does(end_rig):
     done = both_end(end_rig, '{"a": 1}\n\n\n', count=2, env={**FULL, "PYTHONPATH": "/keep::/more"})
     assert (done.code, done.out, done.err) == (0, b"", b"")
@@ -449,6 +462,7 @@ def test_session_end_starts_the_capture_and_the_tail_as_python_does(end_rig):
     assert "MEM_RUNNER_OPTION=mine\n" in seen
 
 
+@POSIX
 def test_session_end_without_capture_starts_only_the_tail(end_rig):
     done = both_end(
         end_rig, "x", env={"CLAUDE_PLUGIN_OPTION_STORE": "/s", "CLAUDE_CODE_EXECPATH": "/c"}
@@ -456,6 +470,7 @@ def test_session_end_without_capture_starts_only_the_tail(end_rig):
     assert set(done.children) == {"args: -P -m memory_cli hook session-end --tail --claude /c"}
 
 
+@POSIX
 @pytest.mark.parametrize(
     ("env", "flags"),
     [
@@ -475,6 +490,7 @@ def test_the_automatic_runs_follow_only_with_a_store_and_the_exact_option(env, f
     assert set(both_end(end_rig, "", env=base).children) == {tail}
 
 
+@POSIX
 def test_session_end_takes_the_store_from_the_config_file_or_the_environment(end_rig):
     _, _, root = end_rig
     (root / "config" / "agent-memory").mkdir(parents=True)
@@ -490,12 +506,14 @@ def test_session_end_takes_the_store_from_the_config_file_or_the_environment(end
     assert "MEM_STORE=/ambient\n" in seen
 
 
+@POSIX
 @pytest.mark.parametrize("value", ACCEPTED)
 def test_session_end_serves_the_protocols_python_serves(value, end_rig):
     done = both_end(end_rig, "{}", count=2, env={**FULL, "MEM_REQUIRE_PROTOCOL": value})
     assert done.code == 0
 
 
+@POSIX
 @pytest.mark.parametrize(
     ("args", "env"),
     [
@@ -520,6 +538,7 @@ def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(ar
     assert tree(root, folder) == before  # no lock, folder or file was created
 
 
+@POSIX
 def test_session_end_with_no_claude_found_starts_a_tail_without_the_option(end_rig, tmp_path):
     path = "/usr/bin:/bin"
     if shutil.which("claude", path=path):
@@ -528,6 +547,7 @@ def test_session_end_with_no_claude_found_starts_a_tail_without_the_option(end_r
     assert set(done.children) == {"args: -P -m memory_cli hook session-end --tail"}
 
 
+@POSIX
 def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_binary, tmp_path):
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False, script=KEYED)
@@ -540,3 +560,61 @@ def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_
     assert done.returncode != 0
     assert not finished(folder, 1, GRACE)
     assert tree(root, folder) == before
+
+
+# --- Windows: the binary cannot learn the interpreter of the launcher, so a call that must start a child is Python's
+
+
+@pytest.fixture(scope="module")
+def windows_commands(mem_binary, tmp_path_factory):
+    """Python's launcher, the binary with its `mem-py.exe` beside it, and the lone binary."""
+    if not LAUNCHER.is_file():
+        pytest.skip("no mem-py launcher in this environment")
+    beside, lone = tmp_path_factory.mktemp("win-bin"), tmp_path_factory.mktemp("win-lone")
+    shutil.copy2(mem_binary, beside / MEM_NAME)
+    shutil.copy2(LAUNCHER, beside)
+    shutil.copy2(mem_binary, lone / MEM_NAME)
+    return {
+        "python": [str(LAUNCHER)],
+        "rust": [str(beside / MEM_NAME)],
+        "lone": [str(lone / MEM_NAME)],
+    }
+
+
+STORE = "C:/nowhere/store"  # a store the child Python starts finds nothing in
+STARTS = {
+    "session-start-sync": (SYNC, {"CLAUDE_PLUGIN_OPTION_STORE": STORE}),
+    "session-end": (END, {"CLAUDE_PLUGIN_OPTION_STORE": STORE}),
+    "pre-compact-capture": (PRE, {"CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE": "true"}),
+}
+
+
+@WINDOWS
+@pytest.mark.parametrize("case", STARTS, ids=list(STARTS))
+def test_a_start_goes_to_python_and_nothing_is_written_before(case, windows_commands, tmp_path):
+    args, env = STARTS[case]
+    root = tmp_path / "lone"
+    root.mkdir()
+    done = call(windows_commands["lone"], args, root, **env)
+    assert done.returncode != 0 and done.stdout == b"" and b"mem-py" in done.stderr
+    assert not any(root.rglob("*"))
+
+
+@WINDOWS
+@pytest.mark.parametrize("case", ["session-start-sync", "session-end"])
+def test_a_start_that_python_answers_has_python_s_output(case, windows_commands, tmp_path):
+    """Both print nothing and exit 0; the call that starts a capture is left out, Python would run `claude` for it.
+    `rust` runs the binary with `mem-py.exe` beside it, so equality alone cannot tell a hand-over from a bypass: the
+    lone binary, which only hands over, must also fail naming `mem-py`."""
+    args, env = STARTS[case]
+    answers = {}
+    for name in ("python", "rust"):
+        root = tmp_path / name
+        root.mkdir()
+        done = call(windows_commands[name], args, root, **env)
+        answers[name] = (done.returncode, done.stdout, done.stderr)
+    assert answers["rust"] == answers["python"] == (0, b"", b"")
+    root = tmp_path / "lone"
+    root.mkdir()
+    lone = call(windows_commands["lone"], args, root, **env)
+    assert lone.returncode != 0 and lone.stdout == b"" and b"mem-py" in lone.stderr

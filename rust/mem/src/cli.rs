@@ -1,5 +1,5 @@
 //! What the native commands share: the top-level command line (`[--root ROOT] COMMAND ...`), the environments
-//! in which Python's own checks must speak first, the clap preamble and the one way output is written.
+//! in which Python's own checks must speak first, the clap preamble and the one way output is written (text mode, as Python's `print`: `\n` is `\r\n` on Windows).
 //!
 //! Environment that hands a call to Python (`MEM_IMPL=python` does so for every command, in `main.rs`):
 //!
@@ -19,6 +19,7 @@
 
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
+use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -114,7 +115,12 @@ pub(crate) enum Step<T> {
 
 /// Prints the help clap made and returns the exit status.
 pub(crate) fn print_help(error: &clap::Error) -> i32 {
-    let _ = error.print();
+    // argparse prints help with `print`: a text-mode stream
+    let mut out = std::io::stdout().lock();
+    let text = error.render().to_string();
+    let _ = out
+        .write_all(&text_mode::native(text.as_bytes()))
+        .and_then(|()| out.flush());
     0
 }
 
@@ -122,10 +128,16 @@ pub(crate) fn print_help(error: &clap::Error) -> i32 {
 /// a reader that closed standard output, as `common.broken_pipe_status`.
 pub(crate) fn emit(stdout: &[u8], stderr: &[u8]) -> Result<(), i32> {
     let mut out = std::io::stdout().lock();
-    if out.write_all(stdout).and_then(|()| out.flush()).is_err() {
+    if out
+        .write_all(&text_mode::native(stdout))
+        .and_then(|()| out.flush())
+        .is_err()
+    {
         return Err(BROKEN_PIPE);
     }
-    let _ = std::io::stderr().lock().write_all(stderr);
+    let _ = std::io::stderr()
+        .lock()
+        .write_all(&text_mode::native(stderr));
     Ok(())
 }
 
