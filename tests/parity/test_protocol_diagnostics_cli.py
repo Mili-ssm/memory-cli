@@ -150,8 +150,8 @@ def run(
         check=False,
         stdin=subprocess.DEVNULL,
     )
-    world.unlock()
     after = world.snapshot()
+    world.unlock()  # the snapshot locks them again; pytest must be able to remove the folders
     out = done.stdout.decode("utf-8", "replace").replace(str(root), "<root>")
     return (
         done.returncode,
