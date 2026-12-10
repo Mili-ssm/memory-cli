@@ -7,9 +7,9 @@
 //! read as Python does (`mem_core::notes::summarize`).
 //!
 //! The command line is `mem [--root ROOT] stats [--orphans] [PATH...]`; `PATH` words stand before or after
-//! `--orphans`, never on both sides (argparse refuses the second group). `--help` comes from clap.
+//! `--orphans`, never on both sides (argparse refuses the second group). `--help` goes to Python, which words it as argparse does.
 
-use crate::cli::{self, Parsed, Step};
+use crate::cli::{self, Parsed};
 use clap::{Arg, ArgAction, Command};
 use mem::installation;
 use mem_core::config::{self, Env};
@@ -53,15 +53,15 @@ fn paths_on_both_sides(words: &[&str]) -> bool {
 }
 
 /// What `mem stats WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
+fn plan(rest: &[OsString], env: &Env) -> Option<Request> {
     if cli::defers_for_sandbox_clock_or_protocol(env) {
         return None;
     }
     let words = cli::plain_words(rest)?;
     let matches = match cli::parse(command(), &words) {
-        Parsed::Help(error) => return Some(Step::Help(error)),
+        // argparse words its own help
+        Parsed::Help(_) | Parsed::Defer => return None,
         Parsed::Matches(matches) => matches,
-        Parsed::Defer => return None,
     };
     let orphans = matches.get_flag("orphans");
     let paths: Vec<String> = matches
@@ -72,7 +72,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
     if (!orphans && !paths.is_empty()) || paths_on_both_sides(&words) {
         return None;
     }
-    Some(Step::Run(Request { orphans, paths }))
+    Some(Request { orphans, paths })
 }
 
 /// `str(Path(root))` when it is the text the root was given in: no empty or `.` component, no trailing separator.
@@ -141,7 +141,7 @@ fn render(report: &Report<'_>) -> String {
 fn usage_entries(env: &Env) -> usize {
     config::data_dir(env)
         .and_then(|data| std::fs::read(data.join("usage").join("log.jsonl")).ok())
-        .map_or(0, |bytes| bytes.iter().filter(|b| **b == b'\n').count())
+        .map_or(0, |bytes| bytes.split(|b| *b == b'\n').count() - 1)
 }
 
 /// The lines of `memory_cli/mem.py` of this installation; `None` when the installation or the file is not exact.
@@ -157,7 +157,11 @@ fn script_lines(env: &Env) -> Option<usize> {
 fn orphans(root: &Path, paths: &[String]) -> Option<i32> {
     match notes::orphans_in(root, paths) {
         Ok(found) => {
-            let out: String = found.iter().map(|rel| format!("{rel}\n")).collect();
+            let out = found.iter().fold(String::new(), |mut out, rel| {
+                out.push_str(rel);
+                out.push('\n');
+                out
+            });
             Some(cli::emit(out.as_bytes(), b"").err().unwrap_or(0))
         }
         Err(Stop::Message(message)) => {
@@ -198,10 +202,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["stats"])?;
     let env = Env::from_process();
-    let request = match plan(rest, &env)? {
-        Step::Help(error) => return Some(cli::print_help(&error)),
-        Step::Run(request) => request,
-    };
+    let request = plan(rest, &env)?;
     if !cli::environment_is_text() {
         return None;
     }

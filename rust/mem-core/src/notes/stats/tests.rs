@@ -53,7 +53,7 @@ fn a_note_is_an_orphan_until_a_file_other_than_an_index_links_to_it() {
     let found = orphans_in(root, &[]).expect("a readable store");
     assert_eq!(found, ["knowledge/ops/c.md"]);
     let scoped = orphans_in(root, &["literature".to_owned()]).expect("a scope");
-    assert!(scoped.is_empty());
+    assert_eq!(scoped, Vec::<String>::new());
     assert_eq!(
         orphans_in(root, &["nowhere".to_owned()]),
         Err(Stop::Message(

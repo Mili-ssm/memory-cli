@@ -1,5 +1,4 @@
 use super::{Report, Request, plan, render, run, shown};
-use crate::cli::Step;
 use mem_core::config::Env;
 use mem_core::notes::{Domain, Summary};
 use std::ffi::OsString;
@@ -10,10 +9,7 @@ fn os(args: &[&str]) -> Vec<OsString> {
 }
 
 fn request(rest: &[&str]) -> Option<Request> {
-    match plan(&os(rest), &Env::default())? {
-        Step::Run(request) => Some(request),
-        Step::Help(_) => None,
-    }
+    plan(&os(rest), &Env::default())
 }
 
 #[test]
@@ -36,22 +32,12 @@ fn the_words_decide_before_any_store_is_read() {
         &["--orph"],              // an abbreviation
         &["--orphans=1"],
         &["--bogus"],
+        &["--help"],
+        &["-h"],
         &["--"],
         &["--orphans", "--"],
     ] {
         assert!(plan(&os(rest), &Env::default()).is_none(), "{rest:?}");
-    }
-    assert!(matches!(
-        plan(&os(&["--help"]), &Env::default()),
-        Some(Step::Help(_))
-    ));
-}
-
-#[test]
-fn the_environment_decides_before_the_help() {
-    for pair in [("MEM_SANDBOX", "1"), ("MEM_REQUIRE_PROTOCOL", "2")] {
-        let env = Env::from_pairs([pair]);
-        assert!(plan(&os(&["--help"]), &env).is_none(), "{pair:?}");
     }
 }
 
