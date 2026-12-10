@@ -708,14 +708,16 @@ def test_every_command_of_main_is_in_one_class_of_this_module():
 
 
 def test_each_class_names_what_its_source_does_about_the_sandbox():
-    """A refusing command calls its gate, a scoped one passes `sandbox::active`, a deferring one asks
+    """A refusing command calls its gate, a scoped one passes `sandboxed: sandbox::active(..)`, a deferring one asks
     `defers_for_sandbox`, an unchanged one none of them."""
     for command in commands_of_main():
         text = source_of(command)
         if command in REFUSING:
             assert f"cli::{REFUSING[command]}(" in text, command
         elif command in SCOPED:
-            assert "sandbox::active(" in source_with_submodules(command), command
+            assert re.search(r"sandboxed:\s*sandbox::active\(", source_with_submodules(command)), (
+                command
+            )
             assert "defers_for_sandbox(" not in text, command
         elif command in DEFERRING:
             assert "defers_for_sandbox(" in text and "sandbox_gate(" not in text, command

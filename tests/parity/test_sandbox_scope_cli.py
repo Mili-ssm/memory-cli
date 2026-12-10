@@ -146,7 +146,7 @@ def test_only_the_value_1_sandboxes(name, beside, machine):
         assert expected != python(machine, CALLS[name], SANDBOX | LINK)
 
 
-def test_a_project_scope_is_refused_as_python_refuses_it(lone, beside, machine):
+def test_a_project_scope_is_refused_as_python_refuses_it(lone, machine):
     args = ["memories", "--project", "kid-a"]
     expected = python(machine, args, SANDBOX)
     assert expected[0] == 2
@@ -163,6 +163,21 @@ def test_sandboxed_rules_read_the_projects_own_lessons(lone, rules_machine):
     assert python(rules_machine, args, LINK) != python(rules_machine, args, SANDBOX | LINK)
 
 
+@pytest.mark.parametrize(
+    ("handle", "extra"),
+    [("m:probe-2-00", {}), ("m:probe-9-00", LINK)],
+    ids=["parent", "linked"],
+)
+def test_show_of_a_handle_the_sandbox_drops_answers_as_python_does(handle, extra, lone, machine):
+    """The handle lives in a parent or the linked folder: found unsandboxed, unknown in the sandbox (Python's line)."""
+    args = ["show", handle]
+    wide = python(machine, args, extra)
+    assert wide[0] == 0, wide
+    expected = python(machine, args, SANDBOX | extra)
+    assert expected != wide
+    assert run(lone, machine, args, SANDBOX | extra) == expected
+
+
 @pytest.mark.skipif(os.name == "nt", reason="native stats needs the POSIX installation lookup")
 @pytest.mark.parametrize("extra", [SANDBOX, SANDBOX | LINK], ids=["plain", "linked"])
 def test_sandboxed_stats_count_the_projects_own_memories(installed, machine, extra):
@@ -171,3 +186,15 @@ def test_sandboxed_stats_count_the_projects_own_memories(installed, machine, ext
     assert expected[0] == 0, expected
     found = run(installed.mem, machine, ["stats"], env)
     assert found == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="native stats needs the POSIX installation lookup")
+@pytest.mark.parametrize("extra", [{}, LINK], ids=["plain", "linked"])
+def test_the_sandbox_changes_what_stats_counts(installed, machine, extra):
+    """The control: unsandboxed, stats counts the parents' or the link's memories too, and the binary matches."""
+    env = {"PYTHONPATH": str(installed.site)}
+    wide = python(machine, ["stats"], env | extra)
+    narrow = python(machine, ["stats"], env | extra | SANDBOX)
+    assert wide[0] == 0, wide
+    assert wide != narrow
+    assert run(installed.mem, machine, ["stats"], env | extra | SANDBOX) == narrow
