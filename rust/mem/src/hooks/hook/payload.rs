@@ -1,7 +1,7 @@
 //! The hook's input as `hooks/input.py` reads it: the decoded text, the JSON object in it and the folder it names.
 
-pub(super) use super::super::input::decode;
-use super::super::session_env::prints_as_written;
+pub(super) use super::input::decode;
+use super::session_env::prints_as_written;
 use mem_core::py::json::{OnlyPython, parse};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};

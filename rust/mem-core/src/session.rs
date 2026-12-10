@@ -5,6 +5,8 @@
 //! Reads only. Where Python would write (the day's due-count cache, the registry while it resolves a link) or print
 //! a line, the answer is [`Unsupported`] and the caller hands the command to Python.
 
+pub mod compact_log;
+pub mod handoff;
 mod index;
 mod project;
 pub mod settle;

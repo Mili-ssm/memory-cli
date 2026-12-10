@@ -17,7 +17,6 @@ mod check_cache;
 mod child;
 mod log;
 mod options;
-mod payload;
 mod record;
 mod sweep;
 
@@ -42,8 +41,8 @@ pub(super) fn needs_python(env: &Env) -> bool {
 
 /// The text the engine's reads answer, with the log line written for it; `None` when Python must give it.
 fn native(env: &Env, input: &str) -> Option<String> {
-    let payload = payload::object(input).ok()?;
-    let cwd = payload::project_folder(payload.as_ref(), &std::env::current_dir().ok()?)?;
+    let payload = super::payload::object(input).ok()?;
+    let cwd = super::payload::project_folder(payload.as_ref(), &std::env::current_dir().ok()?)?;
     let store = config::resolve_store(None, env).ok()?;
     if !record::is_current(env) {
         return None;
@@ -61,7 +60,7 @@ fn native(env: &Env, input: &str) -> Option<String> {
         env,
         &log::Entry {
             host: "claude",
-            source: payload::source(payload.as_ref()),
+            source: super::payload::source(payload.as_ref()),
             millis: i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX),
             chars: text.chars().count(),
             stats,
@@ -104,7 +103,7 @@ fn text_within(
 
 /// What the hook prints for `started` (the instant it began) and `env`; reads standard input.
 pub(super) fn output(env: &Env, started: Instant) -> Vec<u8> {
-    let input = payload::decode(&input::read_stdin(input::DEADLINE));
+    let input = super::payload::decode(&input::read_stdin(input::DEADLINE));
     let env = options::exported(env);
     if env.get_exact(options::AUTO_CAPTURE) == Some("true")
         && let Some(install) = mem::installation::install(&env)
