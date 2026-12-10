@@ -224,7 +224,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "week-date": (all_three, ["--today", "2021-W01-1"], {}),
     "empty-date": (all_three, ["--today", ""], {}),
     "non-ascii-digits": (all_three, ["--today", "٢021-06-01"], {}),
-    "sandbox": (all_three, ["--today", "2021-06-01"], {"MEM_SANDBOX": "1"}),
     "yaml-error-in-topics": (
         lambda r: (all_three(r), write(r, "topics.yaml", "a: [\n")),
         ["--today", "2021-06-01"],
@@ -354,6 +353,10 @@ def test_nothing_due_prints_nothing(commands, tmp_path):
 @pytest.mark.parametrize("args", [[], ["--today", "2020-03-05"]], ids=["pin", "option-over-pin"])
 def test_a_pinned_clock_is_the_day_unless_the_option_names_one(env, args, commands, tmp_path):
     same(commands, (tmp_path, all_three), args, "lone", env=env)
+
+
+def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
+    same(commands, (tmp_path, all_three), ["--today", "2021-06-01"], "lone", env={"MEM_SANDBOX": "1"})
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

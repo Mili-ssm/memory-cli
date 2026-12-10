@@ -166,14 +166,14 @@ def masked(snap: dict[str, Any], group: str | None) -> dict[str, Any]:
 
 
 def run_both(  # ruff: ignore[too-many-arguments]
-    lone, machine, tmp_path, args, setup, *, random_group=False, journal_left=False
+    lone, machine, tmp_path, args, setup, *, random_group=False, journal_left=False, env=None
 ):
     """Python, then the lone binary, on fresh copies; the two must leave the same machine and say the same."""
     outcomes = []
     for command in ([str(LAUNCHER)], lone):
         work = reset(machine, tmp_path / "m")
         setup(work)
-        [(code, out, err)] = execute(command, machine, work, [Call(args)])
+        [(code, out, err)] = execute(command, machine, work, [Call(args, env=env)])
         group = out.strip() if random_group and code == 0 else None
         if group is not None:
             assert re.fullmatch(r"[0-9a-f]{32}", group), out
@@ -495,8 +495,10 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, lone, m
     defers((lone, machine, tmp_path), args, setup)
 
 
-def test_a_sandboxed_session_goes_to_python(lone, machine, tmp_path):
-    defers((lone, machine, tmp_path), apply(), proposal_file(machine), env={"MEM_SANDBOX": "1"})
+def test_a_sandboxed_session_is_answered_as_python_answers(lone, machine, tmp_path):
+    run_both(
+        lone, machine, tmp_path, apply(), proposal_file(machine), random_group=True, env={"MEM_SANDBOX": "1"}
+    )
 
 
 # --- the checks that decide between the two answers -------------------------------------------------------------

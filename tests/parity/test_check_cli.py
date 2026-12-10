@@ -405,13 +405,8 @@ def test_a_store_python_judges_is_handed_over(name, commands, tmp_path):
     assert "mem-py" in err
 
 
-def test_a_sandboxed_session_is_handed_over(commands, tmp_path):
-    env = {"MEM_SANDBOX": "1"}
-    same(commands, (tmp_path, NATIVE["valid"]), [], "rust", env=env)
-    root = hub(tmp_path / "lone", NATIVE["valid"])
-    code, _, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], env)
-    assert code != 0
-    assert "mem-py" in err
+def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
+    same(commands, (tmp_path, NATIVE["valid"]), [], "lone", env={"MEM_SANDBOX": "1"})
 
 
 @pytest.mark.parametrize("args", [["--help"], ["--bogus"], ["--", "a"], ["-x"]], ids=str)
