@@ -91,24 +91,20 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::{RowsWords, is_candidates, rows_words};
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn only_the_bare_listing_is_native() {
-        assert!(is_candidates(&words(&["integrate", "--candidates"])));
+        assert!(is_candidates(&argv(&["integrate", "--candidates"])));
         for other in [
-            words(&["integrate"]),
-            words(&["integrate", "--candidate"]),
-            words(&["integrate", "--candidates=1"]),
-            words(&["integrate", "--candidates", "--group", "g"]),
-            words(&["integrate", "--candidates", "rows.txt"]),
-            words(&["integrate", "--recover"]),
-            words(&["integrate", "--help"]),
-            words(&["split", "--status"]),
+            argv(&["integrate"]),
+            argv(&["integrate", "--candidate"]),
+            argv(&["integrate", "--candidates=1"]),
+            argv(&["integrate", "--candidates", "--group", "g"]),
+            argv(&["integrate", "--candidates", "rows.txt"]),
+            argv(&["integrate", "--recover"]),
+            argv(&["integrate", "--help"]),
+            argv(&["split", "--status"]),
         ] {
             assert!(!is_candidates(&other), "{other:?}");
         }
@@ -116,7 +112,7 @@ mod tests {
 
     #[test]
     fn a_rows_file_with_its_two_options_is_native() {
-        let given = words(&["integrate", "r.txt", "--group", "g", "--expect-notes", "j"]);
+        let given = argv(&["integrate", "r.txt", "--group", "g", "--expect-notes", "j"]);
         let found = rows_words(&given);
         assert_eq!(
             found,
@@ -126,20 +122,20 @@ mod tests {
                 expect_notes: Some("j")
             })
         );
-        assert!(rows_words(&words(&["integrate", "--group", "g", "r.txt"])).is_some());
+        assert!(rows_words(&argv(&["integrate", "--group", "g", "r.txt"])).is_some());
         for other in [
-            words(&["integrate"]),
-            words(&["integrate", "--group", "g"]),
-            words(&["integrate", "a", "b"]),
-            words(&["integrate", "r", "--group"]),
-            words(&["integrate", "r", "--group", "--expect-notes"]),
-            words(&["integrate", "r", "--group", "a", "--group", "b"]),
-            words(&["integrate", "r", "--group=a"]),
-            words(&["integrate", "r", "--recover"]),
-            words(&["integrate", "r", "--grou", "a"]),
-            words(&["integrate", "--help"]),
-            words(&["integrate", "-"]),
-            words(&["split", "r"]),
+            argv(&["integrate"]),
+            argv(&["integrate", "--group", "g"]),
+            argv(&["integrate", "a", "b"]),
+            argv(&["integrate", "r", "--group"]),
+            argv(&["integrate", "r", "--group", "--expect-notes"]),
+            argv(&["integrate", "r", "--group", "a", "--group", "b"]),
+            argv(&["integrate", "r", "--group=a"]),
+            argv(&["integrate", "r", "--recover"]),
+            argv(&["integrate", "r", "--grou", "a"]),
+            argv(&["integrate", "--help"]),
+            argv(&["integrate", "-"]),
+            argv(&["split", "r"]),
         ] {
             assert!(rows_words(&other).is_none(), "{other:?}");
         }

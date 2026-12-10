@@ -151,15 +151,16 @@ pub(crate) fn answer(outcome: Outcome) -> Option<i32> {
     }
 }
 
+/// Test helper shared by every unit test that builds an argv.
+#[cfg(test)]
+pub(crate) fn argv(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{defers_for_sandbox, plain_words};
+    use super::{argv, defers_for_sandbox, plain_words};
     use mem_core::config::Env;
-    use std::ffi::OsString;
-
-    fn os(args: &[&str]) -> Vec<OsString> {
-        args.iter().map(OsString::from).collect()
-    }
 
     #[test]
     fn only_a_sandboxed_session_hands_a_call_to_python() {
@@ -174,13 +175,14 @@ mod tests {
 
     #[test]
     fn words_are_text_and_never_a_bare_double_dash() {
-        assert_eq!(plain_words(&os(&["a", "--b"])), Some(vec!["a", "--b"]));
-        assert_eq!(plain_words(&os(&["a", "--"])), None);
+        assert_eq!(plain_words(&argv(&["a", "--b"])), Some(vec!["a", "--b"]));
+        assert_eq!(plain_words(&argv(&["a", "--"])), None);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_word_that_is_not_text_is_refused() {
+        use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
         assert_eq!(plain_words(&[OsString::from_vec(vec![0xff])]), None);
     }

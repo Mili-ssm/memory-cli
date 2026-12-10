@@ -89,15 +89,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn the_options_of_an_edit_are_taken_once_each() {
-        let call = words(&[
+        let call = argv(&[
             "m:a",
             "--claim",
             "new",
@@ -128,7 +124,7 @@ mod tests {
             vec!["a", "--load", "--load"],
             vec!["a", "-h"],
         ] {
-            assert!(parse(&words(&other)).is_none(), "{other:?}");
+            assert!(parse(&argv(&other)).is_none(), "{other:?}");
         }
     }
 }

@@ -175,16 +175,12 @@ pub(super) fn run_due_counts(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn today_is_required_and_flags_take_values() {
-        assert!(parse(&args(&["a"])).is_none());
-        let found = parse(&args(&[
+        assert!(parse(&argv(&["a"])).is_none());
+        let found = parse(&argv(&[
             "--today",
             "2026-12-05",
             "--among",
@@ -198,8 +194,8 @@ mod tests {
         .expect("parsed");
         assert_eq!(found.among, Some(vec!["x".to_owned(), "y".to_owned()]));
         assert_eq!((found.budget, found.folders.len()), (Some(7), 1));
-        assert!(parse(&args(&["--today", "2026-13-05"])).is_none());
-        assert!(parse(&args(&["--today", "2026-12-05", "--floor", "1.5"])).is_none());
-        assert!(parse(&args(&["--today", "2026-12-05", "--budget"])).is_none());
+        assert!(parse(&argv(&["--today", "2026-13-05"])).is_none());
+        assert!(parse(&argv(&["--today", "2026-12-05", "--floor", "1.5"])).is_none());
+        assert!(parse(&argv(&["--today", "2026-12-05", "--budget"])).is_none());
     }
 }

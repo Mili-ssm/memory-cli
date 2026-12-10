@@ -82,11 +82,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn a_call_with_every_word_is_native_in_any_order() {
@@ -94,7 +90,7 @@ mod tests {
             ["add", "plans", "Head", "--paths", "a,b", "--body-file", "-"],
             ["add", "--body-file", "-", "plans", "--paths", "a,b", "Head"],
         ] {
-            let call = words(&call);
+            let call = argv(&call);
             let Some(parsed) = parse(&call) else {
                 panic!("native");
             };
@@ -114,22 +110,22 @@ mod tests {
             "--body-file",
             "b.md",
         ];
-        let with = |more: &[&str]| words(&[&ADD[..], more].concat());
+        let with = |more: &[&str]| argv(&[&ADD[..], more].concat());
         for other in [
-            words(&[]),
-            words(&["list"]),
-            words(&["confirm", "p:plans#x"]),
-            words(&ADD[..6]),
-            words(&["add", "plans", "Head", "--paths", "a"]),
-            words(&["add", "plans", "--paths", "a", "--body-file", "b.md"]),
+            argv(&[]),
+            argv(&["list"]),
+            argv(&["confirm", "p:plans#x"]),
+            argv(&ADD[..6]),
+            argv(&["add", "plans", "Head", "--paths", "a"]),
+            argv(&["add", "plans", "--paths", "a", "--body-file", "b.md"]),
             with(&["extra"]),
             with(&["--paths", "b"]),
             with(&["--body-file", "-"]),
             with(&["--help"]),
             with(&["--path=a"]),
             with(&["--pa", "a"]),
-            words(&["add", "plans", "-H", "--paths", "a", "--body-file", "b.md"]),
-            words(&[
+            argv(&["add", "plans", "-H", "--paths", "a", "--body-file", "b.md"]),
+            argv(&[
                 "add",
                 "plans",
                 "Head",
@@ -138,8 +134,8 @@ mod tests {
                 "--body-file",
                 "b.md",
             ]),
-            words(&["add", "plans", "Head", "--paths", "a", "--body-file", "-x"]),
-            words(&[
+            argv(&["add", "plans", "Head", "--paths", "a", "--body-file", "-x"]),
+            argv(&[
                 "add",
                 "plans",
                 "Head",

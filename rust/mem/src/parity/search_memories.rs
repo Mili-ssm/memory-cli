@@ -123,16 +123,12 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn today_is_required_and_flags_take_values() {
-        assert!(parse(&args(&["--query", "a"])).is_none());
-        let found = parse(&args(&[
+        assert!(parse(&argv(&["--query", "a"])).is_none());
+        let found = parse(&argv(&[
             "--today",
             "2026-12-05",
             "--cap",
@@ -148,7 +144,7 @@ mod tests {
             (found.cap, found.all_memories, found.queries.len()),
             (2, true, 2)
         );
-        assert!(parse(&args(&["--today", "2026-13-05"])).is_none());
-        assert!(parse(&args(&["--today", "2026-12-05", "--cap"])).is_none());
+        assert!(parse(&argv(&["--today", "2026-13-05"])).is_none());
+        assert!(parse(&argv(&["--today", "2026-12-05", "--cap"])).is_none());
     }
 }

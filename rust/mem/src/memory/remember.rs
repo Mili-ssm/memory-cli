@@ -143,17 +143,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn only_the_options_the_engine_writes_like_python_are_native() {
         let base = ["--kind", "lesson", "--claim", "A claim"];
-        assert!(parse(&words(&base)).is_some());
-        let with = |extra: &[&str]| words(&[&base[..], extra].concat());
+        assert!(parse(&argv(&base)).is_some());
+        let with = |extra: &[&str]| argv(&[&base[..], extra].concat());
         for good in [
             vec!["--force"],
             vec!["--topic", "api", "--weight", "light", "--reach", "general"],
@@ -195,6 +191,6 @@ mod tests {
         ] {
             assert!(parse(&with(&other)).is_none(), "{other:?}");
         }
-        assert!(parse(&words(&["--kind", "lesson"])).is_none());
+        assert!(parse(&argv(&["--kind", "lesson"])).is_none());
     }
 }

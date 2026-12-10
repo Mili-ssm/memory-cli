@@ -1,11 +1,7 @@
 use super::{Asked, Hook, finish, parse};
+use crate::cli::argv;
 use mem_core::config::Env;
 use mem_core::store_history::commit::{IN_PROGRESS_TEXT, Report};
-use std::ffi::OsString;
-
-fn words(items: &[&str]) -> Vec<OsString> {
-    items.iter().map(OsString::from).collect()
-}
 
 fn manual(text: &str) -> Asked<'_> {
     Asked { text, hook: None }
@@ -20,24 +16,24 @@ fn session<'a>(text: &'a str, point: &'static str, detached: bool) -> Asked<'a> 
 
 #[test]
 fn only_commit_with_an_optional_message_is_native() {
-    assert_eq!(parse(&words(&["commit"])), Some(manual("")));
+    assert_eq!(parse(&argv(&["commit"])), Some(manual("")));
     assert_eq!(
-        parse(&words(&["commit", "-m", "text"])),
+        parse(&argv(&["commit", "-m", "text"])),
         Some(manual("text"))
     );
-    assert_eq!(parse(&words(&["commit", "-m", ""])), Some(manual("")));
+    assert_eq!(parse(&argv(&["commit", "-m", ""])), Some(manual("")));
     for other in [
-        words(&[]),
-        words(&["log"]),
-        words(&["commit", "-m"]),
-        words(&["commit", "-m", "-x"]),
-        words(&["commit", "-mtext"]),
-        words(&["commit", "--message", "x"]),
-        words(&["commit", "-m", "x", "--point", "end"]),
-        words(&["commit", "--point", "end"]),
-        words(&["commit", "--detached"]),
-        words(&["-n", "3", "commit"]),
-        words(&["commit", "extra"]),
+        argv(&[]),
+        argv(&["log"]),
+        argv(&["commit", "-m"]),
+        argv(&["commit", "-m", "-x"]),
+        argv(&["commit", "-mtext"]),
+        argv(&["commit", "--message", "x"]),
+        argv(&["commit", "-m", "x", "--point", "end"]),
+        argv(&["commit", "--point", "end"]),
+        argv(&["commit", "--detached"]),
+        argv(&["-n", "3", "commit"]),
+        argv(&["commit", "extra"]),
     ] {
         assert_eq!(parse(&other), None, "{other:?}");
     }
@@ -46,11 +42,11 @@ fn only_commit_with_an_optional_message_is_native() {
 #[test]
 fn the_session_hook_form_is_native_in_its_exact_spelling() {
     assert_eq!(
-        parse(&words(&["commit", "--hook"])),
+        parse(&argv(&["commit", "--hook"])),
         Some(session("", "end", false))
     );
     assert_eq!(
-        parse(&words(&[
+        parse(&argv(&[
             "commit",
             "--hook",
             "--detached",
@@ -60,16 +56,16 @@ fn the_session_hook_form_is_native_in_its_exact_spelling() {
         Some(session("", "start", true))
     );
     assert_eq!(
-        parse(&words(&["commit", "--point", "start", "-m", "x", "--hook"])),
+        parse(&argv(&["commit", "--point", "start", "-m", "x", "--hook"])),
         Some(session("x", "start", false))
     );
     for other in [
-        words(&["commit", "--hook", "--point", "middle"]),
-        words(&["commit", "--hook", "--point"]),
-        words(&["commit", "--hook", "--point=start"]),
-        words(&["commit", "--hook", "--hook"]),
-        words(&["commit", "--hook", "--detach"]),
-        words(&["commit", "--hook", "--point", "end", "--point", "end"]),
+        argv(&["commit", "--hook", "--point", "middle"]),
+        argv(&["commit", "--hook", "--point"]),
+        argv(&["commit", "--hook", "--point=start"]),
+        argv(&["commit", "--hook", "--hook"]),
+        argv(&["commit", "--hook", "--detach"]),
+        argv(&["commit", "--hook", "--point", "end", "--point", "end"]),
     ] {
         assert_eq!(parse(&other), None, "{other:?}");
     }

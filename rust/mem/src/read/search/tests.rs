@@ -1,11 +1,7 @@
 use super::{Options, Where, command, plan, run};
 use crate::cli::Step;
+use crate::cli::argv;
 use mem_core::config::Env;
-use std::ffi::OsString;
-
-fn os(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
 
 fn options(words: &[&str]) -> Option<Options> {
     let matches = command()
@@ -17,7 +13,7 @@ fn options(words: &[&str]) -> Option<Options> {
 #[test]
 fn only_search_with_an_exact_root_is_taken() {
     for other in [&["show", "a"][..], &["--ro", "/s", "search", "x"], &[]] {
-        assert_eq!(run(&os(other)), None, "{other:?}");
+        assert_eq!(run(&argv(other)), None, "{other:?}");
     }
 }
 
@@ -37,17 +33,26 @@ fn the_plan_hands_what_argparse_words_to_python_before_the_store_is_resolved() {
         let mut args = vec!["search", "q"];
         args.extend(rest);
         // a query word first, so a refusal can only come from the guard on the options
-        assert!(plan(&os(&args[1..]), &Env::default()).is_none(), "{rest:?}");
+        assert!(
+            plan(&argv(&args[1..]), &Env::default()).is_none(),
+            "{rest:?}"
+        );
     }
 }
 
 #[test]
 fn a_query_help_and_the_environment_are_planned_without_a_store() {
     let env = Env::default();
-    assert!(matches!(plan(&os(&["--", "-x"]), &env), Some(Step::Run(_))));
-    assert!(matches!(plan(&os(&["q", "-h"]), &env), Some(Step::Help(_))));
+    assert!(matches!(
+        plan(&argv(&["--", "-x"]), &env),
+        Some(Step::Run(_))
+    ));
+    assert!(matches!(
+        plan(&argv(&["q", "-h"]), &env),
+        Some(Step::Help(_))
+    ));
     let sandbox = Env::from_pairs([("MEM_SANDBOX", "1")]);
-    assert!(plan(&os(&["q"]), &sandbox).is_none());
+    assert!(plan(&argv(&["q"]), &sandbox).is_none());
 }
 
 #[test]

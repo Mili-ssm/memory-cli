@@ -80,35 +80,31 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::{Form, parse};
+    use crate::cli::argv;
     use mem_core::memories::CurateOnly;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
 
     #[test]
     fn only_the_scope_words_are_native() {
-        assert_eq!(parse(&words(&[])), Some(Form::Queue(CurateOnly::Both)));
+        assert_eq!(parse(&argv(&[])), Some(Form::Queue(CurateOnly::Both)));
         assert_eq!(
-            parse(&words(&["--project"])),
+            parse(&argv(&["--project"])),
             Some(Form::Queue(CurateOnly::Project))
         );
         assert_eq!(
-            parse(&words(&["--global"])),
+            parse(&argv(&["--global"])),
             Some(Form::Queue(CurateOnly::Global))
         );
-        assert_eq!(parse(&words(&["--notes"])), Some(Form::Notes));
+        assert_eq!(parse(&argv(&["--notes"])), Some(Form::Notes));
         assert_eq!(
-            parse(&words(&["--done"])),
+            parse(&argv(&["--done"])),
             Some(Form::Done(CurateOnly::Both))
         );
         assert_eq!(
-            parse(&words(&["--project", "--done"])),
+            parse(&argv(&["--project", "--done"])),
             Some(Form::Done(CurateOnly::Project))
         );
         assert_eq!(
-            parse(&words(&["--done", "--global"])),
+            parse(&argv(&["--done", "--global"])),
             Some(Form::Done(CurateOnly::Global))
         );
         for other in [
@@ -122,7 +118,7 @@ mod tests {
             vec!["--project=1"],
             vec!["--all"],
         ] {
-            assert_eq!(parse(&words(&other)), None, "{other:?}");
+            assert_eq!(parse(&argv(&other)), None, "{other:?}");
         }
     }
 }

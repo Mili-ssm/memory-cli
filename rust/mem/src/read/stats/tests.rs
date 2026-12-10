@@ -1,21 +1,17 @@
 use super::{Report, Request, plan, render, run, shown};
+use crate::cli::argv;
 use mem_core::config::Env;
 use mem_core::notes::{Domain, Summary};
-use std::ffi::OsString;
 use std::path::Path;
 
-fn os(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
-
 fn request(rest: &[&str]) -> Option<Request> {
-    plan(&os(rest), &Env::default())
+    plan(&argv(rest), &Env::default())
 }
 
 #[test]
 fn only_stats_with_an_exact_root_is_taken() {
     for other in [&["show", "a"][..], &["--ro", "/s", "stats"], &[]] {
-        assert_eq!(run(&os(other)), None, "{other:?}");
+        assert_eq!(run(&argv(other)), None, "{other:?}");
     }
 }
 
@@ -37,7 +33,7 @@ fn the_words_decide_before_any_store_is_read() {
         &["--"],
         &["--orphans", "--"],
     ] {
-        assert!(plan(&os(rest), &Env::default()).is_none(), "{rest:?}");
+        assert!(plan(&argv(rest), &Env::default()).is_none(), "{rest:?}");
     }
 }
 

@@ -190,12 +190,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::{Call, parse};
+    use crate::cli::argv;
     use mem_core::notes::Verb;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
 
     const CALL: [&str; 8] = [
         "new",
@@ -212,32 +208,32 @@ mod tests {
 
     #[test]
     fn a_call_with_every_option_once_is_native() {
-        let call = words(&CALL);
+        let call = argv(&CALL);
         let Some(Call::New(parsed)) = parse(&call) else {
             panic!("native");
         };
         assert_eq!((parsed.title, parsed.topics, parsed.slug), ("T", "a", "s"));
         assert!(parsed.approved);
-        let call = words(&CALL[..7]);
+        let call = argv(&CALL[..7]);
         assert!(matches!(parse(&call), Some(Call::New(w)) if !w.approved));
     }
 
     #[test]
     fn a_summary_file_is_a_path_or_standard_input() {
         for (given, kept) in [("x.md", "x.md"), ("-", "-")] {
-            let call = words(&[&CALL[..7], &["--summary-file", given]].concat());
+            let call = argv(&[&CALL[..7], &["--summary-file", given]].concat());
             let Some(Call::New(parsed)) = parse(&call) else {
                 panic!("native");
             };
             assert_eq!(parsed.summary_file, Some(kept));
         }
-        let call = words(&CALL[..7]);
+        let call = argv(&CALL[..7]);
         assert!(matches!(parse(&call), Some(Call::New(w)) if w.summary_file.is_none()));
     }
 
     #[test]
     fn a_part_is_native_with_its_words_in_any_order() {
-        let add = words(&[
+        let add = argv(&[
             "add",
             "--section",
             "H",
@@ -253,7 +249,7 @@ mod tests {
         assert_eq!((parsed.target, parsed.heading), ("s:a", Some("H")));
         assert_eq!(parsed.body_file, "b.md");
         assert!(parsed.approved);
-        let append = words(&APPEND);
+        let append = argv(&APPEND);
         let Some(Call::Part(parsed)) = parse(&append) else {
             panic!("native");
         };
@@ -263,27 +259,27 @@ mod tests {
 
     #[test]
     fn standard_input_is_the_one_value_that_starts_with_a_dash() {
-        let add = words(&["add", "--body-file", "-", "s:a", "--section", "H"]);
+        let add = argv(&["add", "--body-file", "-", "s:a", "--section", "H"]);
         let Some(Call::Part(parsed)) = parse(&add) else {
             panic!("native");
         };
         assert_eq!((parsed.body_file, parsed.target), ("-", "s:a"));
-        let append = words(&["append", "s:a#h", "--body-file", "-"]);
+        let append = argv(&["append", "s:a#h", "--body-file", "-"]);
         assert!(matches!(parse(&append), Some(Call::Part(w)) if w.body_file == "-"));
     }
 
     #[test]
     fn an_attach_is_native_with_its_two_words_and_no_option() {
-        let call = words(&["attach", "lru", "s:a#h"]);
+        let call = argv(&["attach", "lru", "s:a#h"]);
         assert!(matches!(parse(&call), Some(Call::Attach("lru", "s:a#h"))));
         for other in [
-            words(&["attach"]),
-            words(&["attach", "lru"]),
-            words(&["attach", "lru", "s:a#h", "x"]),
-            words(&["attach", "lru", "--owner-approved", "s:a#h"]),
-            words(&["attach", "-lru", "s:a#h"]),
-            words(&["attach", "lru", "--help"]),
-            words(&["attach", "", "s:a#h"]),
+            argv(&["attach"]),
+            argv(&["attach", "lru"]),
+            argv(&["attach", "lru", "s:a#h", "x"]),
+            argv(&["attach", "lru", "--owner-approved", "s:a#h"]),
+            argv(&["attach", "-lru", "s:a#h"]),
+            argv(&["attach", "lru", "--help"]),
+            argv(&["attach", "", "s:a#h"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }
@@ -291,13 +287,13 @@ mod tests {
 
     #[test]
     fn any_other_shape_goes_to_python() {
-        let with = |more: &[&str]| words(&[&CALL[..7], more].concat());
-        let add_with = |more: &[&str]| words(&[&ADD[..], more].concat());
-        let append_with = |more: &[&str]| words(&[&APPEND[..], more].concat());
+        let with = |more: &[&str]| argv(&[&CALL[..7], more].concat());
+        let add_with = |more: &[&str]| argv(&[&ADD[..], more].concat());
+        let append_with = |more: &[&str]| argv(&[&APPEND[..], more].concat());
         for other in [
-            words(&[]),
-            words(&["add", "--title", "T"]),
-            words(&CALL[..5]),
+            argv(&[]),
+            argv(&["add", "--title", "T"]),
+            argv(&CALL[..5]),
             with(&["--summary-file", "x", "--summary-file", "y"]),
             with(&["--summary-file", "-x"]),
             add_with(&["--summary-file", "x"]),
@@ -307,21 +303,21 @@ mod tests {
             with(&["--sl", "x"]),
             with(&["--help"]),
             with(&["extra"]),
-            words(&["add", "s:a", "--section", "-H", "--body-file", "b.md"]),
-            words(&["add", "s:a", "--section", "H", "--body-file", "-x"]),
-            words(&["add", "s:a", "--section", "-", "--body-file", "b.md"]),
-            words(&["append", "s:a#h", "-", "--body-file", "b.md"]),
-            words(&["new", "--title", "-t", "--topics", "a", "--slug", "s"]),
-            words(&["new", "--title", "T", "--topics", "a", "--slug"]),
-            words(&ADD[..5]),
-            words(&["add", "s:a", "--body-file", "b.md"]),
-            words(&["add", "--section", "H", "--body-file", "b.md"]),
+            argv(&["add", "s:a", "--section", "-H", "--body-file", "b.md"]),
+            argv(&["add", "s:a", "--section", "H", "--body-file", "-x"]),
+            argv(&["add", "s:a", "--section", "-", "--body-file", "b.md"]),
+            argv(&["append", "s:a#h", "-", "--body-file", "b.md"]),
+            argv(&["new", "--title", "-t", "--topics", "a", "--slug", "s"]),
+            argv(&["new", "--title", "T", "--topics", "a", "--slug"]),
+            argv(&ADD[..5]),
+            argv(&["add", "s:a", "--body-file", "b.md"]),
+            argv(&["add", "--section", "H", "--body-file", "b.md"]),
             add_with(&["--note-slug", "n"]),
             add_with(&["--origin", "research"]),
             add_with(&["--section", "again"]),
             add_with(&["s:b"]),
             add_with(&["--sec", "x"]),
-            words(&["append", "s:a#h"]),
+            argv(&["append", "s:a#h"]),
             append_with(&["--section", "H"]),
             append_with(&["--help"]),
             append_with(&["--body-file", "c.md"]),

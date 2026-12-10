@@ -65,15 +65,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn two_handles_and_the_flag_in_any_order_are_native() {
-        let given = words(&["--global", "m:a", "b"]);
+        let given = argv(&["--global", "m:a", "b"]);
         let parsed = parse(&given).expect("native");
         assert_eq!(
             (parsed.old, parsed.new, parsed.is_global),
@@ -94,7 +90,7 @@ mod tests {
             vec!["--", "a", "b"],
             vec!["-h"],
         ] {
-            assert!(parse(&words(&other)).is_none(), "{other:?}");
+            assert!(parse(&argv(&other)).is_none(), "{other:?}");
         }
     }
 }

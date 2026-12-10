@@ -1,14 +1,10 @@
 use super::parse;
+use crate::cli::argv;
 use mem_core::memories::Which;
-use std::ffi::OsString;
-
-fn words(items: &[&str]) -> Vec<OsString> {
-    items.iter().map(OsString::from).collect()
-}
 
 #[test]
 fn the_exact_spellings_are_native() {
-    let all = parse(&words(&[
+    let all = parse(&argv(&[
         "--all", "--dead", "--names", "--kind", "state", "--limit", "5", "--offset", "2",
     ]))
     .expect("native");
@@ -18,9 +14,9 @@ fn the_exact_spellings_are_native() {
         (all.kind.as_deref(), all.limit, all.offset),
         (Some("state"), Some(5), 2)
     );
-    let named = parse(&words(&["--project", "demo", "--pretty"])).expect("native");
+    let named = parse(&argv(&["--project", "demo", "--pretty"])).expect("native");
     assert_eq!(named.which, Which::Named("demo".to_owned()));
-    assert_eq!(parse(&words(&[])).expect("native").which, Which::Project);
+    assert_eq!(parse(&argv(&[])).expect("native").which, Which::Project);
 }
 
 #[test]
@@ -42,6 +38,6 @@ fn everything_else_goes_to_python() {
         vec!["extra"],
         vec!["--help"],
     ] {
-        assert!(parse(&words(&other)).is_none(), "{other:?}");
+        assert!(parse(&argv(&other)).is_none(), "{other:?}");
     }
 }

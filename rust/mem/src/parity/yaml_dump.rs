@@ -118,20 +118,16 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{decode, layout};
+    use crate::cli::argv;
     use mem_core::yaml::{Layout, Value, to_json};
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
 
     #[test]
     fn only_a_known_style_is_accepted() {
-        assert_eq!(layout(&args(&["--style", "A"])), Some(Layout::Block));
-        assert_eq!(layout(&args(&["--style", "B"])), Some(Layout::LeafFlow));
-        assert_eq!(layout(&args(&["--style", "C"])), Some(Layout::Flow));
-        assert_eq!(layout(&args(&["--style", "D"])), None);
-        assert_eq!(layout(&args(&[])), None);
+        assert_eq!(layout(&argv(&["--style", "A"])), Some(Layout::Block));
+        assert_eq!(layout(&argv(&["--style", "B"])), Some(Layout::LeafFlow));
+        assert_eq!(layout(&argv(&["--style", "C"])), Some(Layout::Flow));
+        assert_eq!(layout(&argv(&["--style", "D"])), None);
+        assert_eq!(layout(&argv(&[])), None);
     }
 
     #[test]

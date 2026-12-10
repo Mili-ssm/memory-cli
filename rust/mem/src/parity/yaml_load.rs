@@ -46,18 +46,14 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::profile;
+    use crate::cli::argv;
     use mem_core::yaml::Profile;
-    use std::ffi::OsString;
-
-    fn args(words: &[&str]) -> Vec<OsString> {
-        words.iter().map(OsString::from).collect()
-    }
 
     #[test]
     fn only_a_known_profile_is_accepted() {
-        assert_eq!(profile(&args(&["--profile", "safe"])), Some(Profile::Safe));
-        assert_eq!(profile(&args(&["--profile", "hub"])), Some(Profile::Hub));
-        assert_eq!(profile(&args(&["--profile", "x"])), None);
-        assert_eq!(profile(&args(&[])), None);
+        assert_eq!(profile(&argv(&["--profile", "safe"])), Some(Profile::Safe));
+        assert_eq!(profile(&argv(&["--profile", "hub"])), Some(Profile::Hub));
+        assert_eq!(profile(&argv(&["--profile", "x"])), None);
+        assert_eq!(profile(&argv(&[])), None);
     }
 }

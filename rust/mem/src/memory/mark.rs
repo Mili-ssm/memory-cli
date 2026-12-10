@@ -100,15 +100,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::parse;
-    use std::ffi::OsString;
-
-    fn words(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
+    use crate::cli::argv;
 
     #[test]
     fn a_handle_and_the_options_of_the_command_are_native() {
-        let given = words(&["--global", "a", "--because", "", "--owner-approved"]);
+        let given = argv(&["--global", "a", "--because", "", "--owner-approved"]);
         let parsed = parse(&given, true).expect("native");
         assert_eq!(
             (
@@ -119,7 +115,7 @@ mod tests {
             ),
             ("a", true, Some(""), true)
         );
-        let plain = words(&["m:a"]);
+        let plain = argv(&["m:a"]);
         assert_eq!(parse(&plain, false).expect("native").handle, "m:a");
     }
 
@@ -139,7 +135,7 @@ mod tests {
             (vec!["-h"], true),
         ] {
             assert!(
-                parse(&words(&other), takes_reason).is_none(),
+                parse(&argv(&other), takes_reason).is_none(),
                 "{other:?} {takes_reason}"
             );
         }
