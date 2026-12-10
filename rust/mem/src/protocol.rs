@@ -3,7 +3,7 @@
 //! runs a command: would Python accept the value? Python reads it with `int()` and serves the revisions in `SERVED`; for
 //! any other value it prints its refusal (exit 78), so the call goes to it unchanged.
 
-use mem_core::config::Env;
+use mem_core::config::{Env, is_day};
 
 const VARIABLE: &str = "MEM_REQUIRE_PROTOCOL";
 /// `PROTOCOLS` of `core/protocol.py`.
@@ -41,6 +41,13 @@ fn python_int(text: &str) -> Option<u32> {
     digits.replace('_', "").parse().ok()
 }
 
+/// Whether `MEM_TEST_CLOCK=1` pins `MEM_TODAY` to something that is not a day: `core/today.py` refuses it at start
+/// (exit 2), where a valid pin, or none, changes nothing for a command that prints no date.
+#[must_use]
+pub fn bad_clock_pin(env: &Env) -> bool {
+    env.get("MEM_TEST_CLOCK") == Some("1") && env.get("MEM_TODAY").is_some_and(|day| !is_day(day))
+}
+
 /// Whether the environment lets the binary run a hook: the variable is unset or empty (Python then checks nothing), or
 /// it names a revision Python serves.
 #[must_use]
@@ -53,7 +60,7 @@ pub fn accepted(env: &Env) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{accepted, python_int};
+    use super::{accepted, bad_clock_pin, python_int};
     use mem_core::config::Env;
 
     fn with(value: &str) -> Env {
@@ -98,6 +105,19 @@ mod tests {
         ] {
             assert_eq!(python_int(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn only_a_pin_that_is_not_a_day_is_bad() {
+        let bad = |pairs: &[(&str, &str)]| bad_clock_pin(&Env::from_pairs(pairs.iter().copied()));
+        assert!(bad(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "tomorrow")]));
+        assert!(!bad(&[
+            ("MEM_TEST_CLOCK", "1"),
+            ("MEM_TODAY", "2026-12-07")
+        ]));
+        assert!(!bad(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "")]));
+        assert!(!bad(&[("MEM_TEST_CLOCK", "1")]));
+        assert!(!bad(&[("MEM_TODAY", "tomorrow")]));
     }
 
     #[test]

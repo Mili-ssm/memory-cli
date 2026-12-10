@@ -18,7 +18,7 @@
 //! argparse's abbreviation and prefix rules decide and clap would word or read them differently.
 
 use clap::{ArgMatches, Command, error::ErrorKind};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::io::Write;
@@ -54,11 +54,7 @@ pub(crate) fn split_args<'a>(
 /// Whether a sandboxed session or a clock pin that is not a day makes Python answer first: a read command prints no
 /// date, so a valid pin changes nothing, but `protocol.require` rejects a bad one in its words.
 pub(crate) fn defers_for_sandbox_or_clock(env: &Env) -> bool {
-    let clock_pinned = env.get("MEM_TEST_CLOCK") == Some("1")
-        && env
-            .get("MEM_TODAY")
-            .is_some_and(|day| !day.is_empty() && !config::is_day(day));
-    env.get("MEM_SANDBOX") == Some("1") || clock_pinned
+    env.get("MEM_SANDBOX") == Some("1") || protocol::bad_clock_pin(env)
 }
 
 /// Whether a protocol-pinned session, a sandboxed one, or a clock pin that is not a day makes Python answer first.

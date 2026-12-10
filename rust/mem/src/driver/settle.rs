@@ -4,7 +4,8 @@
 //! deferral that has created nothing) for what Python alone answers. Native: `run`, `status`, `ack` with the
 //! options of [`cli`], the `claude` runner, a protocol Python accepts, an installation the binary can read. Left to
 //! Python: `--dry-run`, `--self-check`, every other argv form, the `codex` runner or a runner value that is not
-//! valid (Python writes a `failed` status for it), `MEM_IMPL=python`, a clock pin, a state it cannot read as Python
+//! valid (Python writes a `failed` status for it), `MEM_IMPL=python`, a clock pin that is not a day (a valid pin changes
+//! nothing here: `entry/settle.py` never reads the day, and the `mem` it starts reads the pin itself), a state it cannot read as Python
 //! does.
 
 mod child;
@@ -24,7 +25,9 @@ use std::ffi::OsString;
 /// `entry/settle.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
 pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python") || !protocol::accepted(env) || clock_pinned(env)
+    if env.get_exact("MEM_IMPL") == Some("python")
+        || !protocol::accepted(env)
+        || protocol::bad_clock_pin(env)
     {
         return None;
     }
@@ -38,11 +41,6 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Command::Ack => status::ack(&store, env),
         Command::Run => Some(run::start(&plan::run_plan(&store, &given, env)?)),
     }
-}
-
-/// A clock pin of the test suite (`MEM_TEST_CLOCK=1` with a `MEM_TODAY`): Python validates it at start.
-fn clock_pinned(env: &Env) -> bool {
-    env.get("MEM_TEST_CLOCK") == Some("1") && env.get("MEM_TODAY").is_some()
 }
 
 /// `_no_store`: `run` is silent and exits 0 (it starts from a hook); the others tell it on stderr and exit 2.
