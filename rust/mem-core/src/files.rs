@@ -157,6 +157,18 @@ pub fn is_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file())
 }
 
+/// Whether `path.is_file()` / `is_dir()` raises in Python 3.12: any failure of `stat` other than a missing path or a
+/// parent that is not a folder (3.13 reads it as `false`), so the caller leaves it to Python.
+#[must_use]
+pub fn stat_raises(path: &Path) -> bool {
+    fs::metadata(path).is_err_and(|error| {
+        !matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+    })
+}
+
 /// `path.is_dir()`: a directory, symlinks followed.
 #[must_use]
 pub fn is_dir(path: &Path) -> bool {
@@ -220,18 +232,6 @@ pub fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
             is_dir(&path).then_some((name, path))
         })
         .collect()
-}
-
-/// Whether `Path.is_file()` raises on `path` in Python 3.12: `stat` fails with anything but "not found" or "not a
-/// folder" (a folder that cannot be searched, say). The caller leaves such a call to Python.
-#[must_use]
-pub fn stat_raises(path: &Path) -> bool {
-    fs::metadata(path).is_err_and(|error| {
-        !matches!(
-            error.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-        )
-    })
 }
 
 /// Whether a file or folder name equals `wanted` as `pathlib` compares it on this platform.

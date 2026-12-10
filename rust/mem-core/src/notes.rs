@@ -24,7 +24,7 @@ mod topics;
 pub use check::{Problem, check, check_scoped};
 pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json};
-pub use due::due_counts;
+pub use due::{due_counts, review_lines};
 pub use find::{
     Detail, Filters, HitOptions, Matched, Stop, format_hit, format_hit_with, matching_notes,
     short_handles,
