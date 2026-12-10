@@ -1,4 +1,9 @@
 {
+ "help compact-log": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem compact-log [-h] [--hook]\n\noptions:\n  -h, --help  show this help message and exit\n  --hook      read the hook's JSON from standard input\n"
+ },
  "help find": {
   "code": 0,
   "stderr": "",

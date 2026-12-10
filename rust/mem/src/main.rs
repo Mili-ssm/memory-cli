@@ -1,4 +1,4 @@
-//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` / `mem move` / `mem merge` / `mem supersede` / `mem distinct` of memory handles, `mem settle log` and `due` (the state file exists), `pending`, `undo` and `apply --verdicts` (merge and nothing rows), `mem triage hold` and `accept`, `mem curate` (the queue, `--project` or `--global`), `mem memories` and `mem rules` (the plain listings), `mem memory edit`, `mem new`, `mem synthesis new`, `add`, `append` and `attach`, `mem synthesis split --status`, `--candidate`, `--preview` and `--apply`, `mem synthesis integrate --candidates`, `mem remember` in the project scope, `mem show` of notes, `mem check`, `mem history commit` (no `--hook`, no push), `mem init`, `mem projects link` and `unlink`, `mem terms list` and `add`, `mem project-synthesis add`, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`) and `mem hook offload-policy` / `session-env` / `session-index` / `subagent-start` are native; every other argv runs the Python engine of the same installation.
+//! The `mem` command. `mem confirm` / `mem observe` / `mem refute` / `mem forget` / `mem restore` / `mem move` / `mem merge` / `mem supersede` / `mem distinct` of memory handles, `mem settle log` and `due` (the state file exists), `pending`, `undo` and `apply --verdicts` (merge and nothing rows), `mem triage hold` and `accept`, `mem curate` (the queue, `--project` or `--global`), `mem memories` and `mem rules` (the plain listings), `mem memory edit`, `mem new`, `mem synthesis new`, `add`, `append` and `attach`, `mem synthesis split --status`, `--candidate`, `--preview` and `--apply`, `mem synthesis integrate --candidates`, `mem remember` in the project scope, `mem show` of notes, `mem check`, `mem history commit` (no `--hook`, no push), `mem init`, `mem projects link` and `unlink`, `mem terms list` and `add`, `mem project-synthesis add`, `mem find`, `mem index`, `mem search` and `mem session-index` (without `--hook`), `mem compact-log` and `mem hook offload-policy` / `session-env` / `session-index` / `subagent-start` are native; every other argv runs the Python engine of the same installation.
 //! The binary answers only what Python answers: the CLI surface does not change.
 //!
 //! `MEM_IMPL=python` forces the Python engine for every command, ported or not (the escape hatch, and the way the
@@ -11,7 +11,7 @@
 )]
 
 use admin::{history_commit, init, projects_link, projects_unlink, terms};
-use hooks::{hook, session_index};
+use hooks::{compact_log, hook, session_index};
 use mem::fallback;
 use mem_core::config::Env;
 use memory::{
@@ -33,7 +33,7 @@ mod stdin;
 type Command = fn(&[OsString]) -> Option<i32>;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
-const COMMANDS: [Command; 30] = [
+const COMMANDS: [Command; 31] = [
     hook::run,
     confirm::run,
     curate::run,
@@ -64,6 +64,7 @@ const COMMANDS: [Command; 30] = [
     terms::run,
     search::run,
     session_index::run,
+    compact_log::run,
 ];
 
 /// Runs a ported command and returns its exit code; `None` when the command is not ported. The hidden test-only
