@@ -1,0 +1,220 @@
+//! Mirrors `memory_cli/commands/read.py` (`cmd_stats`).
+//!
+//! `mem stats`, native. As `index.rs`: the binary prints only what the Python engine prints, and any other call
+//! returns `None` and goes to `mem-py` unchanged: a parse error or an abbreviation, `PATH` without `--orphans`
+//! (argparse prints the top-level usage), a sandboxed or protocol-pinned session, an environment or a path that is
+//! not text, a store that is not a folder, a path of the store Python words itself, and any store this port does not
+//! read as Python does (`mem_core::notes::summarize`).
+//!
+//! The command line is `mem [--root ROOT] stats [--orphans] [PATH...]`; `PATH` words stand before or after
+//! `--orphans`, never on both sides (argparse refuses the second group). `--help` comes from clap.
+
+use crate::cli::{self, Parsed, Step};
+use clap::{Arg, ArgAction, Command};
+use mem::installation;
+use mem_core::config::{self, Env};
+use mem_core::memories::{StatsCall, memory_line};
+use mem_core::notes::{self, KINDS, Stop, Summary};
+use mem_core::py;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+
+fn command() -> Command {
+    Command::new("stats")
+        .bin_name("mem stats")
+        .about("print note, topic and size counts")
+        .disable_version_flag(true)
+        .arg(
+            Arg::new("orphans")
+                .long("orphans")
+                .action(ArgAction::SetTrue)
+                .help("list notes no other file links to"),
+        )
+        .arg(
+            Arg::new("paths")
+                .value_name("PATH")
+                .num_args(0..)
+                .help("with --orphans: only these notes or folders"),
+        )
+}
+
+/// What `mem stats` was asked.
+struct Request {
+    orphans: bool,
+    paths: Vec<String>,
+}
+
+/// Whether `--orphans` has `PATH` words on both sides: argparse takes the first group and refuses the second.
+fn paths_on_both_sides(words: &[&str]) -> bool {
+    words
+        .iter()
+        .position(|word| *word == "--orphans")
+        .is_some_and(|at| at > 0 && at + 1 < words.len())
+}
+
+/// What `mem stats WORDS...` asks, `None` when Python must answer it before any store is read.
+fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
+    if cli::defers_for_sandbox_clock_or_protocol(env) {
+        return None;
+    }
+    let words = cli::plain_words(rest)?;
+    let matches = match cli::parse(command(), &words) {
+        Parsed::Help(error) => return Some(Step::Help(error)),
+        Parsed::Matches(matches) => matches,
+        Parsed::Defer => return None,
+    };
+    let orphans = matches.get_flag("orphans");
+    let paths: Vec<String> = matches
+        .get_many::<String>("paths")
+        .map(|paths| paths.cloned().collect())
+        .unwrap_or_default();
+    // `PATH needs --orphans` is a usage error that argparse prints with the usage of `mem`
+    if (!orphans && !paths.is_empty()) || paths_on_both_sides(&words) {
+        return None;
+    }
+    Some(Step::Run(Request { orphans, paths }))
+}
+
+/// `str(Path(root))` when it is the text the root was given in: no empty or `.` component, no trailing separator.
+/// `None` for any other spelling, which pathlib would write differently.
+fn shown(root: &Path) -> Option<&str> {
+    let text = root.to_str().filter(|text| !text.contains('\0'))?;
+    let normal: PathBuf = root.components().collect();
+    let plain = normal.as_os_str() == root.as_os_str()
+        && !root.components().any(|part| part == Component::CurDir)
+        && !(cfg!(windows) && text.contains('/'));
+    plain.then_some(text)
+}
+
+/// `store: ROOT (from SOURCE)` names where the store came from, as `common.store_source` words it.
+fn source_name(root_arg: Option<&str>, env: &Env) -> Option<&'static str> {
+    Some(
+        match config::store_source_for(cfg!(windows), root_arg, env)? {
+            config::StoreSource::Root => "--root",
+            config::StoreSource::MemStore => "MEM_STORE",
+            config::StoreSource::ConfigFile => "config file",
+            config::StoreSource::Default => "default",
+        },
+    )
+}
+
+/// Everything the default mode prints, read.
+struct Report<'a> {
+    store: &'a str,
+    source: &'a str,
+    memory_line: Option<String>,
+    summary: Summary,
+    script_lines: usize,
+    usage_entries: usize,
+}
+
+/// The text of the default mode, in Python's order of lines.
+fn render(report: &Report<'_>) -> String {
+    let summary = &report.summary;
+    let mut lines = vec![format!("store: {} (from {})", report.store, report.source)];
+    lines.extend(report.memory_line.clone());
+    lines.extend(
+        KINDS
+            .iter()
+            .zip(summary.kinds)
+            .map(|(kind, count)| format!("{kind}: {count}")),
+    );
+    if let Some((syntheses, parts)) = summary.syntheses {
+        lines.push(format!("syntheses: {syntheses} ({parts} parts)"));
+    }
+    lines.extend(
+        summary
+            .domains
+            .iter()
+            .map(|d| format!("{}/{}: {}", d.kind, d.name, d.notes)),
+    );
+    lines.push(format!("orphans: {}", summary.orphans));
+    lines.push(format!("topics: {}", summary.topics));
+    lines.push(format!("characters: {}", summary.chars));
+    lines.push(format!("tokens: {}", summary.chars / 4));
+    lines.push(format!("mem.py lines: {}", report.script_lines));
+    lines.push(format!("usage log entries: {}", report.usage_entries));
+    lines.join("\n") + "\n"
+}
+
+/// `_stats_usage_entries`: the newlines of the usage log, none when it cannot be read.
+fn usage_entries(env: &Env) -> usize {
+    config::data_dir(env)
+        .and_then(|data| std::fs::read(data.join("usage").join("log.jsonl")).ok())
+        .map_or(0, |bytes| bytes.iter().filter(|b| **b == b'\n').count())
+}
+
+/// The lines of `memory_cli/mem.py` of this installation; `None` when the installation or the file is not exact.
+fn script_lines(env: &Env) -> Option<usize> {
+    let script = installation::install(env)?
+        .package_parent()
+        .join("memory_cli/mem.py");
+    let text = String::from_utf8(std::fs::read(script).ok()?).ok()?;
+    Some(py::line_count(&text))
+}
+
+/// `mem stats --orphans`: the orphan notes inside `paths`, one per line.
+fn orphans(root: &Path, paths: &[String]) -> Option<i32> {
+    match notes::orphans_in(root, paths) {
+        Ok(found) => {
+            let out: String = found.iter().map(|rel| format!("{rel}\n")).collect();
+            Some(cli::emit(out.as_bytes(), b"").err().unwrap_or(0))
+        }
+        Err(Stop::Message(message)) => {
+            eprintln!("mem: {message}");
+            Some(2)
+        }
+        Err(Stop::Unsupported) => None,
+    }
+}
+
+/// The default mode, or `None` for a store Python must count.
+fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
+    let (store, source) = (shown(root)?, source_name(root_arg, env)?);
+    let cwd = std::env::current_dir().ok()?;
+    let today = config::today(env);
+    let call = StatsCall {
+        env,
+        cwd: &cwd,
+        store: Some(root),
+        today: &today,
+    };
+    let report = Report {
+        store,
+        source,
+        memory_line: memory_line(&call).ok()?,
+        summary: notes::summarize(root).ok()?,
+        script_lines: script_lines(env)?,
+        usage_entries: usage_entries(env),
+    };
+    Some(
+        cli::emit(render(&report).as_bytes(), b"")
+            .err()
+            .unwrap_or(0),
+    )
+}
+
+/// Runs `mem stats` and returns its exit code; `None` when the call is not one this binary handles by itself.
+pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+    let (root_arg, rest) = cli::split_args(args, &["stats"])?;
+    let env = Env::from_process();
+    let request = match plan(rest, &env)? {
+        Step::Help(error) => return Some(cli::print_help(&error)),
+        Step::Run(request) => request,
+    };
+    if !cli::environment_is_text() {
+        return None;
+    }
+    let root = config::resolve_store(root_arg, &env).ok()??;
+    if !root.is_dir() {
+        return None;
+    }
+    if request.orphans {
+        orphans(&root, &request.paths)
+    } else {
+        counts(&root, root_arg, &env)
+    }
+}
+
+#[cfg(test)]
+mod tests;

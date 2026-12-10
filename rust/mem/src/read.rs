@@ -1,4 +1,4 @@
-//! The commands that read the store: `mem check`, `mem find`, `mem index`, `mem search` and `mem show`. As
+//! The commands that read the store: `mem check`, `mem find`, `mem index`, `mem search`, `mem show` and `mem stats`. As
 //! `memory_cli/commands/read.py`, which holds their Python handlers.
 
 mod args;
@@ -7,3 +7,4 @@ pub(crate) mod find;
 pub(crate) mod index;
 pub(crate) mod search;
 pub(crate) mod show;
+pub(crate) mod stats;

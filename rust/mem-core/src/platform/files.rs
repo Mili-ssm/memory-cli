@@ -312,7 +312,10 @@ pub fn relpath(path: &Path, start: &Path) -> io::Result<PathBuf> {
 }
 
 /// `os.path.abspath`: absolute and lexically cleaned (`.` and `..` resolved without touching the disk).
-fn normalize(path: &Path) -> io::Result<PathBuf> {
+///
+/// # Errors
+/// No current folder to make a relative path absolute.
+pub fn normalize(path: &Path) -> io::Result<PathBuf> {
     let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
