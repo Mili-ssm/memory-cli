@@ -10,7 +10,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{HandleCall, Outcome, forget, refute, restore};
+use mem_core::memories::{HandleCall, forget, refute, restore};
 use mem_core::notes::{Resolved, resolve_note};
 use std::ffi::OsString;
 use std::path::Path;
@@ -94,18 +94,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         "forget" => forget(&call),
         _ => restore(&call),
     };
-    match outcome {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(outcome)
 }
 
 #[cfg(test)]

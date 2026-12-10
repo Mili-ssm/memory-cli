@@ -6,7 +6,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{More, Outcome, RulesCall, rules_listing};
+use mem_core::memories::{More, RulesCall, rules_listing};
 use std::ffi::OsString;
 
 const LAYOUTS: [&str; 3] = ["flat", "grouped", "digest"];
@@ -53,18 +53,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         more,
         layout,
     };
-    match rules_listing(&call) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(rules_listing(&call))
 }
 
 #[cfg(test)]

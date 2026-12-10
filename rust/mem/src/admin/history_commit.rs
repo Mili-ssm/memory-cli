@@ -244,11 +244,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     };
     let report = commit_with(&root, &runner, &message);
     let (stdout, stderr, code) = finish(&root, &env, &report);
-    Some(
-        cli::emit(stdout.as_bytes(), stderr.as_bytes())
-            .err()
-            .unwrap_or(code),
-    )
+    Some(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
 }
 
 #[cfg(test)]

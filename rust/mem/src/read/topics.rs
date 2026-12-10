@@ -64,8 +64,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Ok(tree) => {
             let warnings =
                 tree.warnings.join("\n") + if tree.warnings.is_empty() { "" } else { "\n" };
-            let sent = cli::emit(render(&tree.rows).as_bytes(), warnings.as_bytes());
-            Some(sent.err().unwrap_or(0))
+            Some(cli::finish(
+                render(&tree.rows).as_bytes(),
+                warnings.as_bytes(),
+                0,
+            ))
         }
         Err(Stop::Message(message)) => {
             eprintln!("mem: cannot find: {message}");

@@ -6,7 +6,7 @@
 
 use crate::cli;
 use mem_core::config::Env;
-use mem_core::memories::{Outcome, TermsRequest, terms_command};
+use mem_core::memories::{TermsRequest, terms_command};
 use std::ffi::OsString;
 
 /// The request of the call; `None` for any other shape.
@@ -39,18 +39,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if cli::defers_for_sandbox(&env) {
         return None;
     }
-    match terms_command(&env, &request) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(terms_command(&env, &request))
 }
 
 #[cfg(test)]

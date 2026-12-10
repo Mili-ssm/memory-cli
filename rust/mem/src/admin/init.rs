@@ -116,9 +116,5 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if code == 0 {
         let _ = ensure_terms_list(&env);
     }
-    Some(
-        cli::emit(stdout.as_bytes(), stderr.as_bytes())
-            .err()
-            .unwrap_or(code),
-    )
+    Some(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
 }

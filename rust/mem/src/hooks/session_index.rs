@@ -111,11 +111,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         // Python's `register_project` swallows a failed write: the text is printed all the same
         let _ = register::write(&planned);
     }
-    Some(
-        cli::emit(format!("{text}\n").as_bytes(), b"")
-            .err()
-            .unwrap_or(0),
-    )
+    Some(cli::finish(format!("{text}\n").as_bytes(), b"", 0))
 }
 
 #[cfg(test)]

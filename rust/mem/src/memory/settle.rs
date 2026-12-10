@@ -8,7 +8,6 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::Outcome;
 use mem_core::py;
 use mem_core::session::settle::{Request, Subcommand, settle};
 use std::ffi::OsString;
@@ -64,18 +63,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         now: wall_clock(),
         subcommand,
     };
-    match settle(&request) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(settle(&request))
 }
 
 #[cfg(test)]

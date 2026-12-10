@@ -61,11 +61,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
                 out.push('\n');
                 out
             });
-            let sent = cli::emit(out.as_bytes(), b"");
-            Some(
-                sent.err()
-                    .unwrap_or_else(|| i32::from(!problems.is_empty())),
-            )
+            Some(cli::finish(
+                out.as_bytes(),
+                b"",
+                i32::from(!problems.is_empty()),
+            ))
         }
         Err(Stop::Message(message)) => {
             text_mode::write_stderr(&format!("mem: {message}\n"));

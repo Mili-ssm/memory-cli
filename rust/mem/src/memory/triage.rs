@@ -9,7 +9,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{HandleCall, Outcome, TriageVerb, triage};
+use mem_core::memories::{HandleCall, TriageVerb, triage};
 use std::ffi::OsString;
 
 /// The verb, the handle and the options of a call this binary answers.
@@ -78,18 +78,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         approved: false,
         today: &today,
     };
-    match triage(words.verb, &call) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(triage(words.verb, &call))
 }
 
 #[cfg(test)]

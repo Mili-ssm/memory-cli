@@ -7,7 +7,6 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::Outcome;
 use mem_core::notes::{RenameRequest, rename_note};
 use std::ffi::OsString;
 
@@ -35,18 +34,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         new_stem,
         new_group: &cli::new_group,
     };
-    match rename_note(&request) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(rename_note(&request))
 }
 
 #[cfg(test)]

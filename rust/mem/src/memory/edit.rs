@@ -11,7 +11,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{EditLoad, EditOptions, HandleCall, Outcome, edit};
+use mem_core::memories::{EditLoad, EditOptions, HandleCall, edit};
 use std::ffi::OsString;
 
 /// The handle and the options of a call this binary answers.
@@ -83,18 +83,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         approved: words.approved,
         today: &today,
     };
-    match edit(&call, &words.options) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(edit(&call, &words.options))
 }
 
 #[cfg(test)]

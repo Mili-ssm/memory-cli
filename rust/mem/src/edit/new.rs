@@ -10,7 +10,6 @@
 
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
-use mem_core::memories::Outcome;
 use mem_core::notes::{NewRequest, new_note};
 use std::ffi::OsString;
 
@@ -120,18 +119,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         approved: words.approved,
         today: &today,
     };
-    match new_note(&request) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(new_note(&request))
 }
 
 #[cfg(test)]

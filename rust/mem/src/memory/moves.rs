@@ -8,7 +8,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{HandleCall, Outcome, move_memory};
+use mem_core::memories::{HandleCall, move_memory};
 use std::ffi::OsString;
 
 /// The handle and the target of a call; `None` for any other shape.
@@ -50,18 +50,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         approved: false,
         today: &today,
     };
-    match move_memory(&call, to) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(move_memory(&call, to))
 }
 
 #[cfg(test)]

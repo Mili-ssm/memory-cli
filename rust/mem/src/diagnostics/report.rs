@@ -528,7 +528,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Asked::Report { host } => host,
     };
     let text = build(host, root_arg, &env).ok()?.to_pretty() + "\n";
-    Some(cli::emit(text.as_bytes(), b"").err().unwrap_or(0))
+    Some(cli::finish(text.as_bytes(), b"", 0))
 }
 
 #[cfg(test)]

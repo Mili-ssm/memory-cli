@@ -11,7 +11,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::memories::{self, Outcome, RememberCall, Scope};
+use mem_core::memories::{self, RememberCall, Scope};
 use std::ffi::OsString;
 
 const COMMAND: &str = "remember";
@@ -137,18 +137,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         seen_on: options.seen_on,
         until: options.until,
     };
-    match memories::remember(&call) {
-        Outcome::Defer(_) => None,
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => Some(
-            cli::emit(stdout.as_bytes(), stderr.as_bytes())
-                .err()
-                .unwrap_or(code),
-        ),
-    }
+    cli::answer(memories::remember(&call))
 }
 
 #[cfg(test)]
