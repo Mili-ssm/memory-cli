@@ -165,8 +165,8 @@ PRE_STDIN = {
 }
 
 PREFLIGHT = {
-    "bad-clock": {"env": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"}},
-    "protocol": {"env": {"MEM_REQUIRE_PROTOCOL": "3"}},
+    "bad-clock": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"},
+    "protocol": {"MEM_REQUIRE_PROTOCOL": "3"},
 }
 
 
@@ -174,11 +174,11 @@ PREFLIGHT = {
 def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin(
     case, commands, tmp_path
 ):
-    kw = PREFLIGHT[case]
+    env = PREFLIGHT[case]
     stdin = INPUTS["plain-agent"]
-    python = side(commands["python"], tmp_path / "python", stdin, **kw)
+    python = side(commands["python"], tmp_path / "python", stdin, env=env)
     assert python[0] in {2, 78}
-    assert side(commands["lone"], tmp_path / "lone", stdin, **kw) == python
+    assert side(commands["lone"], tmp_path / "lone", stdin, env=env) == python
 
 
 @pytest.mark.parametrize("case", PRE_STDIN, ids=list(PRE_STDIN))
