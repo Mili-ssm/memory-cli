@@ -22,7 +22,8 @@ pub(in crate::memories) struct Scopes<'a> {
     pub(in crate::memories) global: Vec<Memory>,
 }
 
-/// Loads both scopes; `Defer` for a project root, a linked project folder or a global folder Python resolves
+/// Loads both scopes; `sandboxed` (a `MEM_SANDBOX=1` session) narrows the project scope to its own `.memory/`, with no
+/// link, parents or children. `Defer` for a project root, a linked project folder or a global folder Python resolves
 /// with side effects or differently.
 pub(in crate::memories) fn load<'a>(
     env: &'a Env,

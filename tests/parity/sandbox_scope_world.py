@@ -43,11 +43,13 @@ PENDING = {
     "triage": "pending",
     "triage_reason": "'looks local'",
 }
+TRANSCRIPT = {"origin": "transcript", "sources": "\n- session s1"}
 OWN = {
     "own-lesson": record("A lesson of the project itself"),
     "own-two": record("A second lesson of the project"),
     "own-edit": record("A lesson that gets reworded"),
     "own-pending": record("A project lesson awaiting triage", **PENDING),
+    "own-transcript": record("A transcript lesson of the project", **TRANSCRIPT),
 }
 PARENT = {"parent-lesson": record("A lesson of the parent project")}
 CHILD = {"child-lesson": record("A lesson of the child project")}
@@ -55,6 +57,7 @@ LINKED = {
     "linked-lesson": record("A lesson of the linked store folder"),
     "linked-two": record("A second lesson of the linked store folder"),
     "linked-pending": record("A linked lesson awaiting triage", **PENDING),
+    "linked-transcript": record("A transcript lesson of the linked store folder", **TRANSCRIPT),
 }
 GLOBAL = {
     "g-lesson": record("A global lesson"),
@@ -62,9 +65,9 @@ GLOBAL = {
 }
 
 
-def _put(folder: Path, records: dict[str, str]) -> None:
+def _put(folder: Path, texts: dict[str, str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    for name, text in records.items():
+    for name, text in texts.items():
         (folder / f"{name}.md").write_bytes(text.encode("utf-8"))
 
 

@@ -217,7 +217,12 @@ WRITES = {
     "confirm": ([["confirm", "own-lesson"]], 0),
     "observe": ([["observe", "own-lesson"]], 0),
     "confirm-global": ([["confirm", "--global", "g-lesson"]], 0),
+    "confirm-by-owner": ([["confirm", "own-transcript", "--by-owner"]], 0),
+    "confirm-global-by-owner": ([["confirm", "--global", "g-lesson", "--by-owner"]], 2),
     "refute": ([["refute", "own-lesson", "--because", "stale"]], 0),
+    "refute-global": ([["refute", "--global", "g-lesson", "--because", "stale"]], 0),
+    "forget-global": ([["forget", "--global", "g-lesson"]], 0),
+    "memory-edit-global": ([["memory", "edit", "--global", "g-lesson", "--claim", NEW_CLAIM]], 0),
     "forget-restore": ([["forget", "own-lesson"], ["restore", "own-lesson"]], 0),
     "distinct": ([["distinct", "m:own-lesson", "m:own-two"]], 0),
     "supersede": ([["supersede", "own-lesson", "own-two"]], 0),
@@ -230,15 +235,34 @@ WRITES = {
 }
 # the handle lives in the linked store folder: found when the session is not sandboxed, unknown (or the pair refused)
 # in the sandbox, which Python words and the binary must word alike
+# (`restore` needs a logged text, so the forget before it runs first; both are refused in the sandbox)
 HIDDEN = {
-    "confirm": ["confirm", "linked-lesson"],
-    "refute": ["refute", "linked-lesson"],
-    "forget": ["forget", "linked-lesson"],
-    "distinct": ["distinct", "m:linked-lesson", "m:linked-two"],
-    "supersede": ["supersede", "linked-lesson", "linked-two"],
-    "merge": ["merge", "linked-lesson", "linked-two"],
-    "triage": ["triage", "accept", "--project-scope", "linked-pending"],
-    "memory-edit": ["memory", "edit", "linked-lesson", "--claim", NEW_CLAIM],
+    "confirm": [["confirm", "linked-lesson"]],
+    "confirm-by-owner": [["confirm", "linked-transcript", "--by-owner"]],
+    "refute": [["refute", "linked-lesson"]],
+    "forget": [["forget", "linked-lesson"]],
+    "restore": [["forget", "linked-lesson"], ["restore", "linked-lesson"]],
+    "distinct": [["distinct", "m:linked-lesson", "m:linked-two"]],
+    "supersede": [["supersede", "linked-lesson", "linked-two"]],
+    "merge": [["merge", "linked-lesson", "linked-two"]],
+    "triage": [["triage", "accept", "--project-scope", "linked-pending"]],
+    "memory-edit": [["memory", "edit", "linked-lesson", "--claim", NEW_CLAIM]],
+}
+
+
+# a parent's or child's record is refused unsandboxed too: a parent's ("belongs to the parent project") reads
+# differently in the sandbox, where the handle is unknown; a child's is unknown to these writes either way
+RELATED = {
+    "refute-parent": [["refute", "parent-lesson"]],
+    "forget-parent": [["forget", "parent-lesson"]],
+    "supersede-parent": [["supersede", "parent-lesson", "own-lesson"]],
+    "merge-parent": [["merge", "parent-lesson", "own-lesson"]],
+    "distinct-parent": [["distinct", "m:parent-lesson", "m:own-lesson"]],
+    "refute-child": [["refute", "child-lesson"]],
+    "forget-child": [["forget", "child-lesson"]],
+    "supersede-child": [["supersede", "child-lesson", "own-lesson"]],
+    "merge-child": [["merge", "child-lesson", "own-lesson"]],
+    "distinct-child": [["distinct", "m:child-lesson", "m:own-lesson"]],
 }
 
 
@@ -268,10 +292,20 @@ def test_a_sandboxed_write_writes_what_python_writes(name, lone, writes, tmp_pat
 def test_a_handle_the_sandbox_hides_is_refused_as_python_refuses_it(name, beside, writes, tmp_path):
     """The control: without the sandbox the command acts on the linked folder's record. An unknown handle is Python's
     to word (the binary hands it over, as it does unsandboxed), so this runs beside `mem-py`."""
-    wide, _ = python_run(writes, tmp_path, [HIDDEN[name]], {})
+    wide, _ = python_run(writes, tmp_path, HIDDEN[name], {})
     assert wide[-1][0] == 0, wide
-    [(code, _, err)] = compare(beside, writes, tmp_path, calls_of([HIDDEN[name]], SANDBOX))
+    *_, (code, _, err) = compare(beside, writes, tmp_path, calls_of(HIDDEN[name], SANDBOX))
     assert (code, err.startswith("mem: ")) == (2, True)
+
+
+@pytest.mark.parametrize("name", RELATED)
+def test_a_parent_or_child_handle_is_unknown_in_the_sandbox(name, beside, writes, tmp_path):
+    wide, _ = python_run(writes, tmp_path, RELATED[name], {})
+    assert wide[-1][0] == 2, wide
+    results = compare(beside, writes, tmp_path, calls_of(RELATED[name], SANDBOX))
+    assert results[-1][0] == 2, results
+    if name.endswith("parent"):  # a child is unknown to these writes either way
+        assert results[-1] != wide[-1]
 
 
 @pytest.mark.parametrize("name", ["confirm", "forget-restore", "memory-edit", "triage-accept"])
