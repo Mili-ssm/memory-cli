@@ -445,10 +445,17 @@ DEFERRED = {
         {},
     ),
     "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
-    "sandbox": (UNLINK, linked(), {"env": {"MEM_SANDBOX": "1"}}),
-    "sandbox-drop": ([*DROP, "acme-app"], linked(unlinked=MARKED), {"env": {"MEM_SANDBOX": "1"}}),
     "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
 }
+
+
+@pytest.mark.parametrize(
+    ("args", "setup"),
+    [(UNLINK, linked()), ([*DROP, "acme-app"], linked(unlinked=MARKED))],
+    ids=["unlink", "drop"],
+)
+def test_a_sandboxed_unlink_is_answered_as_python_answers(args, setup, lone, machine, tmp_path):
+    run(lone, machine, tmp_path, args, setup, env={"MEM_SANDBOX": "1"})
 
 
 @pytest.mark.parametrize("case", sorted(DEFERRED))

@@ -390,7 +390,6 @@ DEFERRED_ADD = {
     "dash-heading": (add("s:queues", "- dash"), part(), {}),
     "missing-body-file": ([*add()[:-1], "nowhere.md"], part(), {}),
     "help": (["synthesis", "add", "--help"], part(), {}),
-    "sandbox": (add(), part(), {"env": {"MEM_SANDBOX": "1"}}),
     "hard-term": (add(), part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
     "hard-term-in-the-heading": (
         add("s:queues", "Zebra"),
@@ -425,6 +424,14 @@ DEFERRED_ADD = {
     "log-is-a-folder": (add(), part(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (add(), part(), {"setup": log_is_a_link}),
 }
+
+
+@pytest.mark.parametrize(
+    ("args", "text"), [(add(), part()), (append(), "More.\n")], ids=["add", "append"]
+)
+def test_a_sandboxed_session_writes_what_python_writes(args, text, lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, args, text, env={"MEM_SANDBOX": "1"})
+    assert code == 0
 
 
 @pytest.mark.parametrize("case", list(DEFERRED_ADD))
@@ -477,7 +484,6 @@ DEFERRED_APPEND = {
         {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
     ),
     "log-is-a-folder": (append(), "More.\n", {"setup": log_is_a_folder, "oracle": False}),
-    "sandbox": (append(), "More.\n", {"env": {"MEM_SANDBOX": "1"}}),
     "equals-form": (
         ["synthesis", "append", "s:queues#basics", "--body-file=body.md"],
         "More.\n",

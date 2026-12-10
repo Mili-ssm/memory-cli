@@ -324,7 +324,6 @@ DEFERRED = {
     "three-words": (attach("lru", "s:queues#basics", "extra"), {}),
     "dash-note": (attach("-lru"), {}),
     "empty-note": (attach(""), {}),
-    "sandbox": (attach(), {"env": {"MEM_SANDBOX": "1"}}),
     "no-frontmatter": (attach(), {"setup": stored("knowledge/cache/lru.md", "Body only.\n")}),
     "open-frontmatter": (
         attach(),
@@ -362,6 +361,11 @@ DEFERRED = {
     "log-is-a-folder": (attach(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (attach(), {"setup": log_is_a_link}),
 }
+
+
+def test_a_sandboxed_attach_writes_what_python_writes(lone, machine, tmp_path):
+    code, _, _ = attached((lone, machine, tmp_path), attach(), env={"MEM_SANDBOX": "1"})
+    assert code == 0
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

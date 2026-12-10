@@ -344,8 +344,12 @@ DEFERRED = {
     "equals-form": (["synthesis", "new", "--title=a"], {}, None, None),
     "help": (["synthesis", "new", "--help"], {}, None, None),
     "list-is-not-ported-here": (["synthesis", "list"], {}, None, None),
-    "sandbox": (new(), {"MEM_SANDBOX": "1"}, None, None),
 }
+
+
+def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, new(), env={"MEM_SANDBOX": "1"})
+    assert code == 0
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

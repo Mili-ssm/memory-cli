@@ -378,10 +378,13 @@ DEFERRED = {
     "unreadable-store-project": (LINK, broken_link, {}),
     "read-only-store": (LINK, no_marker, {}),
     "outside-a-project": (LINK, None, {"where": "elsewhere"}),
-    "sandbox": (LINK, None, {"env": {"MEM_SANDBOX": "1"}}),
     "no-store": (LINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
     "temporary-file-of-a-killed-move": (LINK, None, {}),
 }
+
+
+def test_a_sandboxed_link_is_answered_as_python_answers(lone, machine, tmp_path):
+    run(lone, machine, tmp_path, LINK, env={"MEM_SANDBOX": "1"})
 
 
 @pytest.mark.parametrize("case", sorted(DEFERRED))

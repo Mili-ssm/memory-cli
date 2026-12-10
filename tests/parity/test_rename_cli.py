@@ -575,7 +575,6 @@ DEFERRED = {
     "stem-with-a-folder-below": (rename("lonely-note", "a/b"), {"oracle": False}),
     "double-dash": (["rename", "--", "lonely-note", "alone-note"], {}),
     "abbreviated-command": (["renam", "lonely-note", "alone-note"], {}),
-    "sandbox": (rename("lonely-note", "alone-note"), {"env": {"MEM_SANDBOX": "1"}}),
     "no-store-marker": (rename("lonely-note", "alone-note"), {"setup": without_the_marker}),
     "no-store-folder": (
         rename("lonely-note", "alone-note"),
@@ -613,6 +612,13 @@ DEFERRED = {
     "log-is-a-folder": (rename(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (rename(), {"setup": skip_on_windows(linked_log)}),
 }
+
+
+def test_a_sandboxed_rename_writes_what_python_writes(lone, machine, tmp_path):
+    code, _, _ = renamed(
+        (lone, machine, tmp_path), rename("lonely-note", "alone-note"), env={"MEM_SANDBOX": "1"}
+    )
+    assert code == 0
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
