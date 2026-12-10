@@ -20,6 +20,7 @@ use crate::config::{Env, data_dir, resolve_store};
 use crate::files::{os_message, resolve};
 use crate::platform::locks;
 use crate::platform::safe_io::replace_file;
+use crate::platform::sandbox;
 use crate::platform::write_lock::{self, LockError};
 use crate::store_history::auto_state::run_lock_held;
 use mover::{MAX_NAME_BYTES, Rel, Report};
@@ -150,7 +151,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     if !crate::config::is_store(&store) || store.join(".git").exists() {
         return defer("a store Python refuses or merges by git");
     }
-    let Ok(locations) = Locations::new(env) else {
+    let Ok(locations) = Locations::new(env, sandbox::active(env)) else {
         return defer("a store path this port does not resolve");
     };
     let Ok(Some(project)) = locations.project_root(cwd, None) else {

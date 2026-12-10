@@ -11,6 +11,7 @@ use crate::memories::command::{Outcome, defer};
 use crate::memories::search::Folders;
 use crate::memories::sightings::{session_like, sighting, standing_changes};
 use crate::memories::{Memory, Scope, WEIGHTS};
+use crate::platform::sandbox;
 use crate::yaml::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -114,7 +115,9 @@ pub(super) fn edge_entries(
         };
         let mut env: Env = call.env.clone();
         env.set("MEM_PROJECT", text);
-        let Ok(parents) = Folders::new(&env).and_then(|own| own.parents(folder)) else {
+        let Ok(parents) =
+            Folders::new(&env, sandbox::active(&env)).and_then(|own| own.parents(folder))
+        else {
             return defer("parents Python reads differently");
         };
         for parent in parents {

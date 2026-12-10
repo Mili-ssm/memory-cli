@@ -176,7 +176,6 @@ DEFERRED = {
     "help": ("layouts", ["rules", "--help"], {}),
     "broken-file": ("layouts", ["rules"], {"setup": with_broken_file}),
     "broken-store": ("raw", ["rules"], {}),
-    "sandbox": ("layouts", ["rules"], {"env": {"MEM_SANDBOX": "1"}}),
 }
 
 

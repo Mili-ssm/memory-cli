@@ -43,6 +43,8 @@ pub(crate) struct Child {
 /// The resolver of one search: the environment and the locations it reads once.
 pub(crate) struct Folders<'a> {
     env: &'a Env,
+    /// A sandboxed session has no parents and no children (`find_parents`, `find_children`) and no links.
+    sandboxed: bool,
     locations: Locations<'a>,
 }
 
@@ -55,10 +57,11 @@ fn refused(refusal: Refusal) -> Unsupported {
 }
 
 impl<'a> Folders<'a> {
-    pub(crate) fn new(env: &'a Env) -> Result<Self, Unsupported> {
+    pub(crate) fn new(env: &'a Env, sandboxed: bool) -> Result<Self, Unsupported> {
         Ok(Self {
             env,
-            locations: Locations::new(env).map_err(refused)?,
+            sandboxed,
+            locations: Locations::new(env, sandboxed).map_err(refused)?,
         })
     }
 
@@ -170,7 +173,7 @@ impl<'a> Folders<'a> {
 
     /// `find_parents`: the parent folders of the project found from `cwd`, nearest first.
     pub(crate) fn parents(&self, cwd: &Path) -> Result<Vec<PathBuf>, Unsupported> {
-        if self.env.get("MEM_SANDBOX") == Some("1") {
+        if self.sandboxed {
             return Ok(Vec::new());
         }
         let home = self
@@ -222,7 +225,7 @@ impl<'a> Folders<'a> {
 
     /// `find_children`: the registered projects strictly inside `project` that have a memory folder, by path.
     pub(crate) fn children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
-        if self.env.get("MEM_SANDBOX") == Some("1") {
+        if self.sandboxed {
             return Ok(Vec::new());
         }
         let root = resolve(project);

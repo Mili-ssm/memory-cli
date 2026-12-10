@@ -19,6 +19,7 @@ use crate::memories::command::exclude::{self, Exclude};
 use crate::memories::command::{Outcome, defer, done};
 use crate::memories::locations::{Locations, git_remotes, register};
 use crate::platform::safe_io::replace_file;
+use crate::platform::sandbox;
 use crate::platform::write_lock::{self, LockError};
 use std::path::{Path, PathBuf};
 
@@ -135,7 +136,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         return defer("no working folder");
     };
     let links = store_and_links(env)?;
-    let Ok(locations) = Locations::new(env) else {
+    let Ok(locations) = Locations::new(env, sandbox::active(env)) else {
         return defer("a store path this port does not resolve");
     };
     let Ok(Some(project)) = locations.project_root(cwd, None) else {

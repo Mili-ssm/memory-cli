@@ -2,7 +2,7 @@
 //!
 //! `mem show` (alias `read`) for notes, or for memory handles (`m:...`) alone, native. The binary handles the call
 //! only when it can print exactly what the Python engine prints; any other call (a synthesis or a project handle,
-//! notes mixed with handles, a store that does not exist, `--project`, a sandboxed or protocol-pinned session)
+//! notes mixed with handles, a store that does not exist, `--project`, a protocol-pinned session)
 //! returns `None` and goes to `mem-py` unchanged.
 //!
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
@@ -12,6 +12,7 @@ use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
 use mem_core::memories::{ShowCall, show_memories};
 use mem_core::notes::{self, Answer, Flags, Mode, Resolved, synthesis_block};
+use mem_core::platform::sandbox;
 use mem_core::platform::text_mode;
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
@@ -97,11 +98,7 @@ fn note_shaped(path: &str) -> bool {
 }
 
 /// What `mem show WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Step<Request>> {
     let matches = match cli::parse(command(), &cli::plain_words(rest)?) {
         Parsed::Help(error) => return Some(Step::Help(error)),
         Parsed::Matches(matches) => matches,
@@ -144,7 +141,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Step<Request>> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = split_args(args)?;
     let env = Env::from_process();
-    let request = match plan(rest, &env)? {
+    let request = match plan(rest)? {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(request) => request,
     };
@@ -201,6 +198,7 @@ fn show_handles(
     let today = config::today(env);
     let call = ShowCall {
         env,
+        sandboxed: sandbox::active(env),
         cwd: &cwd,
         store: root,
         today: &today,

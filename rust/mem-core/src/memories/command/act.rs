@@ -17,6 +17,7 @@ use crate::memories::locations::register;
 use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::platform::safe_io;
+use crate::platform::sandbox;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
@@ -338,7 +339,7 @@ pub(in crate::memories) fn run_with(
         prepare(
             call,
             command,
-            &scope::load(call.env, call.cwd, call.store)?,
+            &scope::load(call.env, call.cwd, call.store, sandbox::active(call.env))?,
             &steps,
         )
     };

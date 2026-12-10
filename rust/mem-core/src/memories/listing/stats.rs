@@ -8,6 +8,8 @@ use std::path::Path;
 /// What the line needs: the environment, the working folder, the store when it is a folder, and the day.
 pub struct Call<'a> {
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1`: no links, parents or children.
+    pub sandboxed: bool,
     pub cwd: &'a Path,
     pub store: Option<&'a Path>,
     pub today: &'a str,
@@ -19,7 +21,7 @@ pub struct Call<'a> {
 /// # Errors
 /// [`Outcome::Defer`] for a location Python resolves with side effects or differently.
 pub fn memory_line(call: &Call<'_>) -> Result<Option<String>, Outcome> {
-    let scopes = scope::load(call.env, call.cwd, call.store)?;
+    let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
     if scopes.project.is_empty() && scopes.global.is_empty() {
         return Ok(None);
     }

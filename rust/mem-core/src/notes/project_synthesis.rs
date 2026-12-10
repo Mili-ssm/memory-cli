@@ -16,6 +16,7 @@ use crate::files;
 use crate::memories::locations::Locations;
 use crate::memories::{Outcome, defer, done, screen};
 use crate::platform::safe_io;
+use crate::platform::sandbox;
 use crate::py;
 use std::path::{Path, PathBuf};
 
@@ -48,7 +49,10 @@ fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String>
 
 /// The project's memory folder and the working tree its paths are in.
 fn locate(call: &Request) -> Result<(PathBuf, PathBuf, Option<String>), Outcome> {
-    let (Some(cwd), Ok(folders)) = (call.cwd, Locations::new(call.env)) else {
+    let (Some(cwd), Ok(folders)) = (
+        call.cwd,
+        Locations::new(call.env, sandbox::active(call.env)),
+    ) else {
         return defer("a place Python resolves differently");
     };
     let Ok(Some(root)) = folders.project_root(cwd, None) else {

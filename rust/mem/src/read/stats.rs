@@ -2,7 +2,7 @@
 //!
 //! `mem stats`, native. As `index.rs`: the binary prints only what the Python engine prints, and any other call
 //! returns `None` and goes to `mem-py` unchanged: a parse error or an abbreviation, `PATH` without `--orphans`
-//! (argparse prints the top-level usage), a sandboxed or protocol-pinned session, an environment or a path that is
+//! (argparse prints the top-level usage), a protocol-pinned session, an environment or a path that is
 //! not text, a store that is not a folder, a path of the store Python words itself, and any store this port does not
 //! read as Python does (`mem_core::notes::summarize`).
 //!
@@ -15,6 +15,7 @@ use mem::installation;
 use mem_core::config::{self, Env};
 use mem_core::memories::{StatsCall, memory_line};
 use mem_core::notes::{self, KINDS, Stop, Summary};
+use mem_core::platform::sandbox;
 use mem_core::py;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -53,11 +54,7 @@ fn paths_on_both_sides(words: &[&str]) -> bool {
 }
 
 /// What `mem stats WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Request> {
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Request> {
     let words = cli::plain_words(rest)?;
     let matches = match cli::parse(command(), &words) {
         // argparse words its own help
@@ -180,6 +177,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
     let today = config::today(env);
     let call = StatsCall {
         env,
+        sandboxed: sandbox::active(env),
         cwd: &cwd,
         store: Some(root),
         today: &today,
@@ -199,7 +197,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["stats"])?;
     let env = Env::from_process();
-    let request = plan(rest, &env)?;
+    let request = plan(rest)?;
     if !cli::environment_is_text() {
         return None;
     }

@@ -79,7 +79,7 @@ fn positional<'a>(words: &[&'a str]) -> Vec<&'a str> {
 
 /// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
 fn plan(words: &[&str], env: &Env) -> Option<Native> {
-    // sandbox narrows the read scope (G2b)
+    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
     if cli::defers_for_sandbox(env) {
         return None;
     }

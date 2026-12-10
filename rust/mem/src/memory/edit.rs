@@ -66,7 +66,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["memory"])?;
     let words = parse(rest.strip_prefix(&[OsString::from("edit")])?)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope (G2b)
+    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
     if cli::defers_for_sandbox(&env) {
         return None;
     }

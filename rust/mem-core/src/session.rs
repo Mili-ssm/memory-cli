@@ -20,6 +20,7 @@ use crate::config::{Env, data_dir};
 use crate::files::is_dir;
 pub use crate::memories::Unsupported;
 use crate::memories::search::Folders;
+use crate::platform::sandbox;
 use std::path::Path;
 
 /// What a session start is asked from.
@@ -46,7 +47,7 @@ pub struct Notices {
 /// [`Unsupported`] for a case Python must answer.
 pub fn notices(request: &Request) -> Result<Notices, Unsupported> {
     let env = request.env;
-    let folders = Folders::new(env)?;
+    let folders = Folders::new(env, sandbox::active(env))?;
     let project = folders.project_root(request.cwd, None)?;
     let store_dir = request.store.filter(|s| is_dir(s));
     let memories = folders.memories_root(store_dir)?;

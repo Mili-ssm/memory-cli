@@ -37,6 +37,7 @@ use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
+use crate::platform::sandbox;
 use crate::py::{line_count, squash, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
@@ -695,7 +696,7 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
 
 fn settle(call: &Call) -> Result<Plan, Outcome> {
     parsed(call)?;
-    let Ok(folders) = Folders::new(call.env) else {
+    let Ok(folders) = Folders::new(call.env, sandbox::active(call.env)) else {
         return defer("a location Python resolves with side effects");
     };
     prepare(call, &folders)

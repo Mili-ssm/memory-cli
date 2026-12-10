@@ -1,7 +1,6 @@
 use super::{command, contiguous, note_shaped, plan, split_args};
 use crate::cli::Step;
 use crate::cli::argv;
-use mem_core::config::Env;
 
 #[test]
 fn only_show_and_read_with_an_exact_root_are_taken() {
@@ -62,8 +61,7 @@ fn positionals_split_by_an_option_are_not_contiguous() {
 
 #[test]
 fn a_call_that_only_python_prints_is_left_to_it_before_any_store_is_read() {
-    let env = Env::default();
-    let planned = |rest: &[&str]| plan(&argv(rest), &env);
+    let planned = |rest: &[&str]| plan(&argv(rest));
     // a path after an option is argparse's
     assert!(planned(&["a.md", "--section", "X", "b"]).is_none());
     match planned(&["a", "b", "--outline", "--ranges"]) {
@@ -86,7 +84,6 @@ fn a_call_that_only_python_prints_is_left_to_it_before_any_store_is_read() {
     }
     assert!(matches!(planned(&["m:x"]), Some(Step::Run(_))));
     assert!(matches!(planned(&["s:x#y"]), Some(Step::Run(_))));
-    assert!(plan(&argv(&["a"]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }
 
 #[test]

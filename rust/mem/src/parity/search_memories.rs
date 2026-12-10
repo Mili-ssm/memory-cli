@@ -10,6 +10,7 @@ use mem_core::config::Env;
 use mem_core::files::escape_json;
 use mem_core::memories::search::{Request, Shown, load};
 use mem_core::memories::tokenize;
+use mem_core::platform::sandbox;
 use mem_core::py::dates::iso_date;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -78,6 +79,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     let request = Request {
         cwd: cwd.as_deref(),
         env: &env,
+        sandboxed: sandbox::active(&env),
         store,
         children: args.children,
         exclude: &args.exclude,

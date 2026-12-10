@@ -210,7 +210,6 @@ DEFERRED = {
     "twice": (["memories", "--dead", "--dead"], {}),
     "help": (["memories", "--help"], {}),
     "broken-file": (["memories"], {"setup": with_broken_file}),
-    "sandbox": (["memories"], {"env": {"MEM_SANDBOX": "1"}}),
 }
 
 

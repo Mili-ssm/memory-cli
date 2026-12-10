@@ -6,7 +6,7 @@ native cases run a binary whose installation stub (`mem-py`) exits 97, so a defe
 deferral cases check that the binary wrote nothing (files and folders as before) and handed the call over.
 
 Native: the default counts and `--orphans [PATH...]` (`--orphans` on POSIX only). Python's: `--help` (clap words it differently), `PATH` without `--orphans` (argparse prints
-the usage of `mem`), abbreviations and `=` forms, the sandbox, protocol and clock environments, a store that is not a
+the usage of `mem`), abbreviations and `=` forms, protocol and clock environments, a store that is not a
 folder or whose path pathlib would write differently (on Windows, any `/`), a synthesis or a topics file Python words an error for.
 """
 
@@ -307,7 +307,6 @@ DEFERRALS = {
     "abbreviation": (["stats", "--orph"], {}, notes),
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
-    "sandbox": (["stats"], {"MEM_SANDBOX": "1"}, notes),
     "store-missing": (["stats"], {"MEM_STORE": "WORK/home/nothing"}, None),
     "store-with-a-trailing-slash": (["stats"], {"MEM_STORE": "WORK/home/store/"}, notes),
     "store-is-a-file": (["stats"], {"MEM_STORE": "WORK/home/proj/.git/HEAD"}, None),

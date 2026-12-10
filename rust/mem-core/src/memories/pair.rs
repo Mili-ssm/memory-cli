@@ -9,6 +9,7 @@ use super::command::{Outcome, defer, done, in_read_only_store, log_usage_line, r
 use super::{Memory, UpdateError};
 use crate::files::oserror_text;
 use crate::memories::locations::register;
+use crate::platform::sandbox;
 use crate::py::PyError;
 use crate::usage::Json;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
     if name(call.handle) == name(other) {
         return defer("the same memory twice: Python words the refusal");
     }
-    let scopes = scope::load(call.env, call.cwd, call.store)?;
+    let scopes = scope::load(call.env, call.cwd, call.store, sandbox::active(call.env))?;
     let list = if call.is_global {
         &scopes.global
     } else {

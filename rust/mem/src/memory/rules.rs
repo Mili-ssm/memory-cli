@@ -7,6 +7,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{More, RulesCall, rules_listing};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 const LAYOUTS: [&str; 3] = ["flat", "grouped", "digest"];
@@ -38,16 +39,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["rules"])?;
     let (more, layout) = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = std::env::current_dir().ok()?;
     let today = config::today(&env);
     let call = RulesCall {
         env: &env,
+        sandboxed: sandbox::active(&env),
         cwd: &cwd,
         store,
         today: &today,

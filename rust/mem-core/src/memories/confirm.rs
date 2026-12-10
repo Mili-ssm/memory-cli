@@ -25,6 +25,7 @@ use super::command::{
 use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
 use crate::memories::locations::register;
+use crate::platform::sandbox;
 use crate::usage::{self, Json};
 use plan::{Plan, Report, manual_end_note, plan};
 use std::path::{Path, PathBuf};
@@ -183,5 +184,8 @@ pub fn run(call: &Call) -> Outcome {
 
 fn decide(call: &Call) -> Result<Decision, Outcome> {
     call.options.parsed()?;
-    prepare(call, &scope::load(call.env, call.cwd, call.store)?)
+    prepare(
+        call,
+        &scope::load(call.env, call.cwd, call.store, sandbox::active(call.env))?,
+    )
 }

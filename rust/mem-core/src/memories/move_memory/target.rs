@@ -7,6 +7,7 @@ use crate::files::{is_dir, is_link, resolve};
 use crate::memories::command::{Outcome, defer};
 use crate::memories::search::Folders;
 use crate::memories::{Memory, Unsupported};
+use crate::platform::sandbox;
 use std::path::{Component, Path, PathBuf};
 
 const PARENT: &str = "parent";
@@ -90,7 +91,7 @@ pub(super) fn resolve_target(
     memory: &Memory,
     to: &str,
 ) -> Result<Target, Outcome> {
-    let folders = unsupported(Folders::new(env))?;
+    let folders = unsupported(Folders::new(env, sandbox::active(env)))?;
     let Some(here) = unsupported(folders.project_root(cwd, None))? else {
         return defer("no project");
     };

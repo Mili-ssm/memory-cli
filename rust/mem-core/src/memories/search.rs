@@ -53,6 +53,8 @@ pub struct Request<'a> {
     /// The working folder; `None` when it cannot be read.
     pub cwd: Option<&'a Path>,
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1`: no links, parents or children.
+    pub sandboxed: bool,
     /// The store named by `--root` when it is a folder.
     pub store: Option<&'a Path>,
     /// Also search the projects inside this one.
@@ -106,7 +108,7 @@ pub struct Lists {
 /// # Errors
 /// [`Unsupported`] for a case Python must answer.
 pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
-    let folders = Folders::new(request.env)?;
+    let folders = Folders::new(request.env, request.sandboxed)?;
     let root = match request.cwd {
         Some(cwd) => folders.project_root(cwd, None)?,
         None => None,

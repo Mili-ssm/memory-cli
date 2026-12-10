@@ -5,7 +5,7 @@
 //!
 //! | Variable | Effect | Where |
 //! |---|---|---|
-//! | `MEM_SANDBOX=1` | a command that resolves memory locations is deferred (the sandbox narrows its read scope); the others apply Python's refusal table natively | `defers_for_sandbox`, `sandbox_gate` |
+//! | `MEM_SANDBOX=1` | the read commands pass `sandboxed` to the location resolution (no links, parents or children); the write commands that resolve locations are deferred; the others apply Python's refusal table natively | `sandbox::active`, `defers_for_sandbox`, `sandbox_gate` |
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
 //! | a spelling of either that only Python judges exactly | the call is deferred | the same |
@@ -58,8 +58,9 @@ pub(crate) fn new_group() -> Option<String> {
     Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-/// Whether a sandboxed session makes Python answer first. A command that resolves memory locations, parents or
-/// children keeps this: the sandbox narrows its read scope (G2b); the others ask [`sandbox_gate`].
+/// Whether a sandboxed session makes Python answer first. A write command that resolves memory locations, parents
+/// or children keeps this until its read scope is ported with `sandboxed` (G2b); the read commands pass
+/// `sandbox::active` to the resolution, and the others ask [`sandbox_gate`].
 pub(crate) fn defers_for_sandbox(env: &Env) -> bool {
     sandbox::active(env)
 }

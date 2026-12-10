@@ -79,7 +79,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 
 /// What `mem session-index WORDS...` asks, `None` when Python must answer it before any store is read.
 fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    // sandbox narrows the read scope (G2b)
+    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
     if cli::defers_for_sandbox(env) {
         return None;
     }

@@ -25,6 +25,8 @@ pub enum More<'a> {
 /// `--layout`.
 pub struct Call<'a> {
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1`: no links, parents or children.
+    pub sandboxed: bool,
     pub cwd: &'a Path,
     pub store: Option<&'a Path>,
     pub today: &'a str,
@@ -50,7 +52,7 @@ fn lines_of(lines: &[String]) -> String {
 
 /// The memories of both scopes, the project's marked `from repository` where git tracks them.
 fn load(call: &Call<'_>) -> Result<(Vec<Memory>, Vec<Memory>), Outcome> {
-    let scopes = scope::load(call.env, call.cwd, call.store)?;
+    let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
     no_read_errors(&scopes.project)?;
     no_read_errors(&scopes.global)?;
     let mut project = scopes.project;

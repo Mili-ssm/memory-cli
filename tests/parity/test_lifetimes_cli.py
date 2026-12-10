@@ -3,7 +3,7 @@
 One machine (a git project, a store, a config folder) is copied per case; each case runs through `mem-py` and the
 lone Rust binary (no `mem-py` beside it, so an unexpected hand-over fails), and exit code, stdout, stderr and every
 file are compared. The deferral cases show the binary prints and writes nothing before it hands the call over: a
-sandboxed session, a bad clock pin, a refused protocol, a settings file only Python can word, odd argv forms.
+a bad clock pin, a refused protocol, a settings file only Python can word, odd argv forms.
 """
 
 from __future__ import annotations
@@ -198,7 +198,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = 
     "invalid-yaml-in-the-project": (put(PROJECT, "lifetimes: [\n"), ["lifetimes"], {}),
     "a-key-that-is-not-text": (put(USER, "lifetimes:\n  1: 3\n  null: 2\n"), ["lifetimes"], {}),
     "crlf-file": (put(USER, b"lifetimes:\r\n  state: 3\r\n"), ["lifetimes"], {}),
-    "sandbox": (put(STORE, GOOD), ["lifetimes"], {"MEM_SANDBOX": "1"}),
     "abbreviated-command-option": (put(STORE, GOOD), ["lifetimes", "--he"], {}),
     "stray-word": (put(STORE, GOOD), ["lifetimes", "now"], {}),
     "double-dash": (put(STORE, GOOD), ["lifetimes", "--"], {}),

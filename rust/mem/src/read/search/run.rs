@@ -12,6 +12,7 @@ use mem_core::notes::{
     Corpus, Detail, Filters, Hit, HitOptions, Library, Note, SectionHit, Stop, format_hit_with,
     short_handles, split_by_cutoff,
 };
+use mem_core::platform::sandbox;
 use mem_core::usage::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -561,6 +562,7 @@ fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loade
     let request = Request {
         cwd: cwd.as_deref(),
         env,
+        sandboxed: sandbox::active(env),
         store: root,
         children: options.children,
         exclude: &HashSet::new(),

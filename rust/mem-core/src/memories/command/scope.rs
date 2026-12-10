@@ -28,8 +28,9 @@ pub(in crate::memories) fn load<'a>(
     env: &'a Env,
     cwd: &Path,
     store: Option<&Path>,
+    sandboxed: bool,
 ) -> Result<Scopes<'a>, Outcome> {
-    let Ok(folders) = Folders::new(env) else {
+    let Ok(folders) = Folders::new(env, sandboxed) else {
         return defer("a location Python resolves with side effects");
     };
     let Ok(root) = folders.project_root(cwd, None) else {
