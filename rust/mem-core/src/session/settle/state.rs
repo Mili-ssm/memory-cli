@@ -8,6 +8,7 @@
 use super::STATE_NAME;
 use crate::files::{code_points, is_link};
 use crate::memories::{Outcome, defer};
+use crate::py::json::{self as py_json, Mode};
 use crate::py::repr::repr_float;
 use crate::py::universal_newlines;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
@@ -176,27 +177,12 @@ fn number_tokens(text: &str) -> HashSet<&str> {
 /// `json.dumps` of a string: `ensure_ascii=True` escapes every other character as UTF-16 units, `False` keeps
 /// those from U+0020 up and escapes the C0 controls only.
 pub(in crate::session::settle) fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            c if !ensure_ascii && c >= ' ' => out.push(c),
-            _ => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-        }
-    }
-    out.push('"');
+    let mode = if ensure_ascii {
+        Mode::Ascii
+    } else {
+        Mode::Utf8
+    };
+    py_json::write_string(out, text, mode);
 }
 
 /// The settle state: the keys of its object in Python's order.

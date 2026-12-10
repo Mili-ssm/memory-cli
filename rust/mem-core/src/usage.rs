@@ -5,6 +5,7 @@ pub mod hook_log;
 
 use crate::config::{self, Env};
 use crate::files::resolve;
+use crate::py::json::{self as py_json, Mode};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
@@ -22,36 +23,11 @@ pub enum Json {
 }
 
 fn write_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            _ => {
-                let n = u32::from(c);
-                if let Some(surrogate) = crate::files::surrogate_of(c) {
-                    let _ = write!(out, "\\u{surrogate:04x}");
-                } else if n > 0xffff {
-                    let m = n - 0x1_0000;
-                    let _ = write!(
-                        out,
-                        "\\u{:04x}\\u{:04x}",
-                        0xd800 + (m >> 10),
-                        0xdc00 + (m & 0x3ff)
-                    );
-                } else {
-                    let _ = write!(out, "\\u{n:04x}");
-                }
-            }
-        }
-    }
-    out.push('"');
+    py_json::write_string(
+        out,
+        text,
+        Mode::AsciiSurrogateEscape(crate::files::surrogate_of),
+    );
 }
 
 impl Json {

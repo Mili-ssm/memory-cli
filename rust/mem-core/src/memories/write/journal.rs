@@ -4,32 +4,10 @@ use super::super::model::Memory;
 use crate::files::{decode_utf8, io_error};
 use crate::platform::safe_io;
 use crate::py::PyError;
-use std::fmt::Write as _;
+use crate::py::json::{Mode, write_string};
 use std::path::Path;
 
 pub(in crate::memories) const CURATION_LOG: &str = ".curation-log";
-
-/// `json.dumps` of a string with `ensure_ascii=False`: quotes, backslashes and C0 controls are escaped, nothing
-/// else.
-fn json_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
 
 /// `json.dumps` of an object whose values are all strings: `{"k": "v", ...}` and a newline.
 fn object(pairs: &[(&str, &str)]) -> String {
@@ -38,9 +16,9 @@ fn object(pairs: &[(&str, &str)]) -> String {
         if i > 0 {
             out.push_str(", ");
         }
-        json_string(&mut out, key);
+        write_string(&mut out, key, Mode::Utf8);
         out.push_str(": ");
-        json_string(&mut out, value);
+        write_string(&mut out, value, Mode::Utf8);
     }
     out.push_str("}\n");
     out

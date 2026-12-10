@@ -2,7 +2,7 @@
 //! keys (a rewritten status file keeps every key where it was), `json.dumps` separators with ASCII escapes, and
 //! floats as `repr` prints them. `serde_json::Value` sorts its keys, so it cannot carry a file back to disk.
 
-use mem_core::py::json::{self as py_json, OnlyPython};
+use mem_core::py::json::{self as py_json, Mode, OnlyPython};
 use mem_core::py::repr_float;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt::{self, Write as _};
@@ -132,32 +132,9 @@ fn write_items<'a>(
     out.push(close);
 }
 
-/// `json.encoder`'s string: `\n`-style escapes and `\u00XX` for control characters; with `ascii`, everything
-/// above `~` as `\uXXXX` (a surrogate pair past the BMP).
 fn write_string(out: &mut String, text: &str, ascii: bool) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c if ascii && (c as u32) > 0x7e => {
-                let mut units = [0_u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    let mode = if ascii { Mode::Ascii } else { Mode::Utf8 };
+    py_json::write_string(out, text, mode);
 }
 
 impl<'de> Deserialize<'de> for Json {
