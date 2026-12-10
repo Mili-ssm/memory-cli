@@ -167,6 +167,21 @@ pub fn state_dir_for(windows: bool, env: &Env) -> Option<PathBuf> {
     })
 }
 
+/// `resources.plugin_root`: the plugin folder, first that holds `hooks/`: `MEM_PLUGIN_ROOT`, else the folder the
+/// first line of `<state dir>/plugin-root` names; `None` when neither does (or no state folder exists).
+#[must_use]
+pub fn plugin_root(env: &Env) -> Option<PathBuf> {
+    let recorded = || {
+        let bytes = std::fs::read(state_dir(env)?.join("plugin-root")).ok()?;
+        let line = py::first_line(std::str::from_utf8(&bytes).ok()?);
+        (!line.is_empty()).then(|| PathBuf::from(line))
+    };
+    [env.get("MEM_PLUGIN_ROOT").map(PathBuf::from), recorded()]
+        .into_iter()
+        .flatten()
+        .find(|root| root.join("hooks").is_dir())
+}
+
 /// `Path.home()` (`expanduser("~")`): `HOME` when the variable exists, even empty (then `/`, as `posixpath` strips
 /// the trailing slashes and falls back to the root), else the account's home; on Windows `USERPROFILE`, else
 /// `HOMEDRIVE` + `HOMEPATH`.

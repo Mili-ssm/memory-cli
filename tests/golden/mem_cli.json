@@ -92,7 +92,7 @@
  "help compact-log": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem compact-log [-h] [--hook]\n\noptions:\n  -h, --help  show this help message and exit\n  --hook      read the hook's JSON from standard input\n"
+  "stdout": "check the handoff block of a compaction summary and log counts\n\nUsage: mem compact-log [OPTIONS]\n\nOptions:\n      --hook  read the hook's JSON from standard input\n  -h, --help  Print help\n"
  },
  "help confirm": {
   "code": 0,
@@ -107,7 +107,7 @@
  "help diagnostics": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem diagnostics [-h] [--host {claude,codex}]\n\noptions:\n  -h, --help            show this help message and exit\n  --host {claude,codex}\n                        host to inspect (otherwise detected where possible)\n"
+  "stdout": "report local host configuration and observed hook delivery\n\nUsage: mem diagnostics [OPTIONS]\n\nOptions:\n      --host <HOST>  host to inspect (otherwise detected where possible) [possible values: claude, codex]\n  -h, --help         Print help\n"
  },
  "help distinct": {
   "code": 0,
@@ -317,7 +317,7 @@
  "help protocol": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem protocol [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+  "stdout": "print the memory-cli version and the protocols it speaks as JSON\n\nUsage: mem protocol\n\nOptions:\n  -h, --help  Print help\n"
  },
  "help read": {
   "code": 0,

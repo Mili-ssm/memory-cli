@@ -17,22 +17,27 @@ use mem_core::session::compact_log;
 use std::time::Instant;
 
 /// Why the call goes to Python after standard input is read.
-pub(super) struct Forward;
+pub(in crate::hooks) struct Forward;
 
 /// Whether the call goes to Python before standard input is read.
-pub(super) fn needs_python(windows: bool, current_dir_gone: bool) -> bool {
+pub(in crate::hooks) fn needs_python(windows: bool, current_dir_gone: bool) -> bool {
     windows || current_dir_gone
 }
 
 /// [`needs_python`] for this machine.
-pub(super) fn needs_python_here() -> bool {
+pub(in crate::hooks) fn needs_python_here() -> bool {
     needs_python(WINDOWS, std::env::current_dir().is_err())
 }
 
 /// What the hook prints for the raw input; appends the log line. `Err` writes nothing.
 pub(super) fn output(env: &Env, raw: &[u8]) -> Result<Vec<u8>, Forward> {
+    output_for_text(env, &payload::decode(raw))
+}
+
+/// [`output`] for the input text already decoded (`mem compact-log --hook` decodes it as `sys.stdin` does).
+pub(in crate::hooks) fn output_for_text(env: &Env, text: &str) -> Result<Vec<u8>, Forward> {
     let started = Instant::now();
-    let payload = payload::object(&payload::decode(raw)).map_err(|_| Forward)?;
+    let payload = payload::object(text).map_err(|_| Forward)?;
     let current = std::env::current_dir().map_err(|_| Forward)?;
     let cwd = payload::project_folder(payload.as_ref(), &current).ok_or(Forward)?;
     let data = payload.unwrap_or_default();
