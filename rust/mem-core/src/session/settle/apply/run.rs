@@ -11,9 +11,10 @@ use crate::files::io_error;
 use crate::memories::{
     Memory, Outcome, PairFailure, distinct_pair, done, merge_pair, screen, supersede_pair,
 };
+use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
 use crate::session::settle::state::Json;
-use crate::session::settle::{LOG_NAME, Request, sha_hex};
+use crate::session::settle::{LOG_NAME, Request};
 use crate::usage;
 use std::collections::HashSet;
 use std::path::Path;
@@ -55,7 +56,7 @@ fn raised(message: &str) -> Outcome {
 fn sha_of(memory: &Memory) -> Result<String, Outcome> {
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     std::fs::read(path)
-        .map(|bytes| sha_hex(&bytes))
+        .map(|bytes| sha256_hex(&bytes))
         .map_err(|error| io_failure(path, &error))
 }
 

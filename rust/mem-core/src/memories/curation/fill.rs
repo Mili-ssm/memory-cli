@@ -10,7 +10,6 @@ use super::super::search::Marks;
 use crate::files::store_hash;
 use crate::py::json;
 use serde_json::{Map, Value};
-use sha2::{Digest as _, Sha256};
 use std::path::Path;
 
 /// Failed fills on one claim after which the fill gives up.
@@ -77,7 +76,7 @@ fn huge_count(count: &Value) -> bool {
 
 /// `claim_digest`: the SHA-256 of the claim as stored.
 fn claim_digest(claim: &str) -> String {
-    format!("{:x}", Sha256::digest(claim.as_bytes()))
+    crate::platform::file_journal::sha256_hex(claim.as_bytes())
 }
 
 /// `project_key`: the first 12 hexadecimal characters of the SHA-1 of the resolved path; `None` for a path Python

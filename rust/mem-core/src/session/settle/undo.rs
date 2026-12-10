@@ -9,9 +9,10 @@
 //! decided from a read before the lock is opened; the read is repeated under the locks and a deferral there leaves
 //! only the lock file, which Python takes too. A refusal is only answered under the locks.
 
-use super::{integer, lock, read_log_lines, sha_hex, shown, truthy};
+use super::{integer, lock, read_log_lines, shown, truthy};
 use crate::files::{io_error, is_file};
 use crate::memories::{Logged, Outcome, defer, done, last_logged, put_back, run_locked};
+use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
 use crate::session::settle::Request;
 use crate::usage;
@@ -209,7 +210,7 @@ fn checked(
     } else {
         None
     };
-    let Some(bytes) = bytes.filter(|bytes| sha_hex(bytes) == after) else {
+    let Some(bytes) = bytes.filter(|bytes| sha256_hex(bytes) == after) else {
         return Ok(Err(refuse(
             2,
             &format!(
@@ -218,8 +219,9 @@ fn checked(
         )));
     };
     drop(bytes);
-    let own = last_logged(folder, handle)?
-        .filter(|logged| logged.action == decision && sha_hex(logged.before.as_bytes()) == before);
+    let own = last_logged(folder, handle)?.filter(|logged| {
+        logged.action == decision && sha256_hex(logged.before.as_bytes()) == before
+    });
     Ok(match own {
         Some(logged) => Ok(Item {
             handle: handle.to_owned(),

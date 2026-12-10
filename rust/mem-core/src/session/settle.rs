@@ -155,9 +155,6 @@ fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
     Ok(found)
 }
 
-/// The lower-case hex of the SHA-256 of `bytes` (`hashlib.sha256(...).hexdigest()`).
-pub(super) use crate::platform::file_journal::sha256_hex as sha_hex;
-
 fn odd() -> Unsupported {
     Unsupported::new("a settle value whose Python text this port does not reproduce")
 }
