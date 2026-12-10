@@ -120,6 +120,21 @@ def test_non_ascii_handles_are_written_as_json_dumps_writes_them(lone, tmp_path_
     assert "recorded" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file name that is not UTF-8 needs POSIX")
+def test_an_invalid_byte_in_a_handle_is_written_as_json_dumps_writes_it(
+    lone, tmp_path_factory, tmp_path
+):
+    machine = build(tmp_path_factory.mktemp("curate-done-bytes"), UNICODE, {})
+    odd = os.fsencode(machine.project / ".memory") + b"/caf\xe9-b.md"
+    try:
+        with open(odd, "wb") as handle:
+            handle.write(UNICODE["café-a"].encode("utf-8"))
+    except OSError:
+        pytest.skip("this file system refuses a name that is not UTF-8")
+    [(_, out, _)] = compare(lone, machine, tmp_path, [Call(DONE)])
+    assert "recorded" in out
+
+
 def test_without_a_project_only_the_global_folder_is_covered(lone, tmp_path_factory, tmp_path):
     machine = build(tmp_path_factory.mktemp("curate-done-away"), FIVE, GLOBAL_QUEUE)
     [(_, out, _)] = compare(lone, machine, tmp_path, [Call(DONE, where="elsewhere")])

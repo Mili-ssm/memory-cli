@@ -50,7 +50,7 @@ impl Json {
     #[must_use]
     pub(crate) fn dumps(&self) -> String {
         let mut out = String::new();
-        self.write(&mut out, Mode::Ascii, None, 0);
+        self.write(&mut out, Mode::AsciiSurrogateEscape, None, 0);
         out
     }
 
@@ -231,6 +231,12 @@ mod tests {
             value.dumps(),
             r#"{"t": "\u00e9\ud83d\ude00\"\n\u0001", "f": 1.5e-05, "g": 0.0, "n": [null, true, -2], "e": []}"#
         );
+    }
+
+    #[test]
+    fn the_stand_in_of_an_invalid_byte_is_one_lone_surrogate() {
+        let value = Json::Obj(vec![("\u{10ffe9}".into(), Json::Str("\u{10ffe9}".into()))]);
+        assert_eq!(value.dumps(), r#"{"\udce9": "\udce9"}"#);
     }
 
     #[test]

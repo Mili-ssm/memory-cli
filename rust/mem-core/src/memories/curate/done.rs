@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// `json.dumps` of a string with `ensure_ascii`: anything outside the printable ASCII is an escape.
 fn quote(text: &str) -> String {
     let mut out = String::new();
-    write_string(&mut out, text, Mode::Ascii);
+    write_string(&mut out, text, Mode::AsciiSurrogateEscape);
     out
 }
 
@@ -57,6 +57,11 @@ mod tests {
             quote("a\"b\\c\n\t\u{7f}\u{e9}\u{1f600}"),
             "\"a\\\"b\\\\c\\n\\t\\u007f\\u00e9\\ud83d\\ude00\""
         );
+    }
+
+    #[test]
+    fn the_stand_in_of_an_invalid_byte_is_one_lone_surrogate() {
+        assert_eq!(quote("/a\u{10ffe9}"), "\"/a\\udce9\"");
     }
 
     #[test]

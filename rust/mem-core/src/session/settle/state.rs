@@ -108,7 +108,7 @@ impl Json {
                 let _ = write!(out, "{number}");
             }
             Json::Float(number) => out.push_str(&repr_float(*number)),
-            Json::Str(text) => py_json::write_string(out, text, Mode::Ascii),
+            Json::Str(text) => py_json::write_string(out, text, Mode::AsciiSurrogateEscape),
             Json::List(items) => {
                 out.push('[');
                 for (at, item) in items.iter().enumerate() {
@@ -125,7 +125,7 @@ impl Json {
                     if at > 0 {
                         out.push_str(", ");
                     }
-                    py_json::write_string(out, key, Mode::Ascii);
+                    py_json::write_string(out, key, Mode::AsciiSurrogateEscape);
                     out.push_str(": ");
                     item.write(out);
                 }
@@ -282,5 +282,17 @@ pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Ou
     match State::parse(&universal_newlines(&text)) {
         Ok(state) => Ok(Stored::Existing(state)),
         Err(Unreadable) => defer(NOT_READ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Json;
+
+    #[test]
+    fn the_stand_in_of_an_invalid_byte_is_one_lone_surrogate() {
+        let mut out = String::new();
+        Json::Obj(vec![("\u{10ffe9}".into(), Json::Str("\u{10ffe9}".into()))]).write(&mut out);
+        assert_eq!(out, r#"{"\udce9": "\udce9"}"#);
     }
 }
