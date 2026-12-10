@@ -29,6 +29,12 @@ pytestmark = [
 def machine(tmp_path_factory) -> Machine:
     machine = Machine(tmp_path_factory.mktemp("init-handover"))
     machine.env = pinned_env(machine)
+    home = machine.env["HOME"]  # Windows expands `~` from USERPROFILE: keep it inside the test root
+    machine.env |= {
+        "USERPROFILE": home,
+        "APPDATA": f"{home}/appdata",
+        "LOCALAPPDATA": f"{home}/local",
+    }
     init_project(machine)
     return machine
 
