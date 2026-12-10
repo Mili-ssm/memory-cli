@@ -400,6 +400,19 @@ fn pending(root: &Path) -> Result<Vec<(Target, String)>, Stop> {
     Ok(pending)
 }
 
+/// The paths of every README that carries a generated block (`index_targets`), existing or not.
+///
+/// # Errors
+/// As [`apply_index`] up to its first write.
+pub(super) fn listing_paths(root: &Path) -> Result<Vec<PathBuf>, Stop> {
+    let topics = Topics::load(root)?;
+    let notes = discover_notes(root);
+    Ok(targets(root, &notes, &topics)?
+        .into_iter()
+        .map(|target| target.path)
+        .collect())
+}
+
 /// Renders every index block without writing: what [`apply_index`] would answer before its first write.
 ///
 /// # Errors

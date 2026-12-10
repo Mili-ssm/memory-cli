@@ -14,7 +14,6 @@ use mem_core::notes::{
     SplitApplyRequest, split_apply, split_candidate, split_preview, split_status,
 };
 use std::ffi::OsString;
-use std::fmt::Write;
 
 /// What the words after `synthesis split` ask for.
 #[derive(Debug, PartialEq, Eq)]
@@ -61,16 +60,6 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     }
 }
 
-/// 32 lowercase hexadecimal digits from the system's randomness (`uuid.uuid4().hex`).
-fn new_group() -> Option<String> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).ok()?;
-    Some(bytes.iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    }))
-}
-
 /// Runs `mem synthesis split` and returns the exit code; `None` when the call is not one this binary answers by
 /// itself.
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
@@ -98,7 +87,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             file,
             group,
             today: &config::today(&env),
-            new_group: &new_group,
+            new_group: &cli::new_group,
         }),
     };
     match outcome {

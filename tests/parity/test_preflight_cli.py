@@ -68,6 +68,7 @@ ARGV = {
     "compact_log::run": ("compact-log",),
     "protocol::run": ("protocol",),
     "report::run": ("diagnostics",),
+    "edit::rename::run": ("rename", "note", "new-note"),
     "review::run": ("review",),
     "stats::run": ("stats",),
     "topics::run": ("topics",),

@@ -46,7 +46,7 @@ pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize
     Ok((data, parts.body.to_owned(), parts.body_line()))
 }
 
-fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
+pub(super) fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
     let failed = |error: String, body: String, text: String, error_line: usize| Note {
         kind,
         rel: rel.clone(),
