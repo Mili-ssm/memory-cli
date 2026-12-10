@@ -5,7 +5,7 @@
 //! `lifetimes.merged` does. A case Python words with an exception this port cannot name, or resolves by writing
 //! (the registry of projects), is [`Outcome::Defer`].
 
-use super::lifetimes::{Layer, builtin, keys, layers};
+use super::lifetimes::{Layer, Row, forget_below_lapsed, layers, merged};
 use super::locations::Locations;
 use super::{Outcome, Scope, done};
 use crate::config::Env;
@@ -20,39 +20,32 @@ pub struct LifetimesCall<'a> {
 
 /// The lifetimes of one scope, key by key: days, and the file each comes from.
 struct Found {
-    rows: Vec<(&'static str, Option<i64>, String)>,
+    rows: Vec<Row>,
     problems: Vec<String>,
 }
 
 /// `lifetimes.load`: the layers merged, highest first, and every problem in Python's order (the files that could
 /// not be read, what each layer holds from the lowest, then the forget-after check). `None` where a problem is one
 /// only Python can word.
-fn merged(layers: &[Layer]) -> Option<Found> {
-    if layers.iter().any(|layer| layer.unworded) {
+fn load(layers: &[Layer]) -> Option<Found> {
+    if layers
+        .iter()
+        .any(|layer| layer.unworded || layer.carriage_return)
+    {
         return None;
     }
     let mut problems: Vec<String> = layers
         .iter()
         .filter_map(|layer| layer.read_problem.clone())
         .collect();
-    let mut rows: Vec<_> = keys()
-        .map(|key| (key, builtin(key), "built-in".to_owned()))
-        .collect();
     for layer in layers.iter().rev() {
         problems.extend(layer.problems.iter().cloned());
-        for (key, days) in &layer.entries {
-            if let Some(row) = rows.iter_mut().find(|row| row.0 == *key) {
-                *row = (key, *days, layer.name.clone());
-            }
-        }
     }
-    let of = |key: &str| rows.iter().find(|row| row.0 == key);
-    if let (Some((_, Some(forget), source)), Some((_, Some(lapsed), _))) =
-        (of("forget_after"), of("lapsed"))
-        && forget < lapsed
-    {
+    let rows = merged(layers);
+    if let Some((forget, lapsed)) = forget_below_lapsed(&rows) {
+        let (days, source) = (forget.days.unwrap_or_default(), &forget.source);
         problems.push(format!(
-            "{source}: forget_after ({forget}) is below lapsed ({lapsed}): capture and corroboration still read \
+            "{source}: forget_after ({days}) is below lapsed ({lapsed}): capture and corroboration still read \
              memories that search treats as forgotten"
         ));
     }
@@ -62,7 +55,7 @@ fn merged(layers: &[Layer]) -> Option<Found> {
 /// `_table`: the title and one line per key.
 fn table(title: &str, found: &Found) -> Vec<String> {
     let mut lines = vec![title.to_owned()];
-    for (key, days, source) in &found.rows {
+    for Row { key, days, source } in &found.rows {
         let days = days.map_or_else(|| "none".to_owned(), |days| days.to_string());
         lines.push(format!("{key}\t{days}\t{source}"));
     }
@@ -98,7 +91,7 @@ pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
     let (mut out, mut problems): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for (scope, title, folder) in scopes {
         let layers: Vec<_> = layers(call.env, call.store, folder.as_deref(), scope).collect();
-        let Some(found) = merged(&layers) else {
+        let Some(found) = load(&layers) else {
             return Outcome::Defer("a settings problem only Python can word".to_owned());
         };
         out.extend(table(&title, &found));
@@ -233,6 +226,20 @@ mod tests {
         let world = world();
         std::fs::write(world.store.join("mem-store.yaml"), "lifetimes: {state: 3\n")
             .expect("written");
+        assert_eq!(
+            printed(&world.env(), &world.project, Some(&world.store)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_carriage_return_is_left_to_python() {
+        let world = world();
+        std::fs::write(
+            world.store.join("mem-store.yaml"),
+            "lifetimes:\r\n  finding: 10\r\n",
+        )
+        .expect("written");
         assert_eq!(
             printed(&world.env(), &world.project, Some(&world.store)),
             None

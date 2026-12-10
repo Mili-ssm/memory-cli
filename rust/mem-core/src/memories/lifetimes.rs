@@ -24,6 +24,8 @@ pub(in crate::memories) use crate::config::STORE_MARKER;
 pub(in crate::memories) const FORGET_AFTER_DAYS: i64 = 60;
 /// `lifetimes.LAPSED_DAYS`.
 const LAPSED_DAYS: i64 = 60;
+/// `model.UNCONFIRMED_DAYS`.
+const UNCONFIRMED_DAYS: i64 = 30;
 /// The keys besides the kinds (`lifetimes.KEYS`).
 const OTHER_KEYS: [&str; 3] = ["unconfirmed", "lapsed", "forget_after"];
 const NEEDS_NUMBER: [&str; 2] = ["unconfirmed", "lapsed"];
@@ -32,7 +34,8 @@ const NEEDS_NUMBER: [&str; 2] = ["unconfirmed", "lapsed"];
 pub(in crate::memories) fn builtin(key: &str) -> Option<i64> {
     match key {
         "finding" => Some(90),
-        "state" | "unconfirmed" => Some(30),
+        "state" => Some(30),
+        "unconfirmed" => Some(UNCONFIRMED_DAYS),
         "lapsed" => Some(LAPSED_DAYS),
         "forget_after" => Some(FORGET_AFTER_DAYS),
         _ => None,
@@ -56,6 +59,8 @@ pub(in crate::memories) struct Layer {
     /// A problem whose text names a Python exception this port cannot name (a YAML error, an I/O error), or a
     /// name that is not text: the layer has a problem, but only Python can word it.
     pub unworded: bool,
+    /// The text holds a carriage return: the callers that word what they print leave it to Python.
+    pub carriage_return: bool,
 }
 
 impl Layer {
@@ -66,6 +71,7 @@ impl Layer {
             read_problem: None,
             problems: Vec::new(),
             unworded: false,
+            carriage_return: false,
         }
     }
 
@@ -137,9 +143,6 @@ fn entry(key: &str, value: &Value) -> Result<(&'static str, Option<i64>), String
 
 /// `parse`: the entries of the `lifetimes:` mapping of one settings text, and a problem for each thing skipped.
 fn parse(text: &str, name: String) -> Layer {
-    if text.contains('\r') {
-        return Layer::unworded(name);
-    }
     let Ok(doc) = load(text, Profile::Safe) else {
         return Layer::unworded(name);
     };
@@ -180,7 +183,10 @@ fn read_layer(path: &Path) -> Layer {
         return Layer::unworded(path.to_string_lossy().into_owned());
     };
     match read_small(path) {
-        Read::Text(text) => parse(&text, name),
+        Read::Text(text) => Layer {
+            carriage_return: text.contains('\r'),
+            ..parse(&text, name)
+        },
         Read::Missing => Layer::empty(name),
         Read::Problem(Some(why)) => Layer {
             read_problem: Some(format!("{name}: {why}")),
@@ -209,6 +215,44 @@ pub(in crate::memories) fn layers(
         .collect::<Vec<_>>()
         .into_iter()
         .map(|path| read_layer(&path))
+}
+
+/// One key of the merged table: its days (`None` is for ever) and the file it comes from.
+pub(in crate::memories) struct Row {
+    pub key: &'static str,
+    pub days: Option<i64>,
+    pub source: String,
+}
+
+/// The built-in table overridden by `layers` (highest precedence first), applied from the lowest, each row
+/// naming the file its value comes from (`lifetimes.merged`).
+pub(in crate::memories) fn merged(layers: &[Layer]) -> Vec<Row> {
+    let mut rows: Vec<Row> = keys()
+        .map(|key| Row {
+            key,
+            days: builtin(key),
+            source: "built-in".to_owned(),
+        })
+        .collect();
+    for layer in layers.iter().rev() {
+        for (key, days) in &layer.entries {
+            if let Some(row) = rows.iter_mut().find(|row| row.key == *key) {
+                row.days = *days;
+                row.source.clone_from(&layer.name);
+            }
+        }
+    }
+    rows
+}
+
+/// The row of `merged` that sets `forget_after` below `lapsed` (a problem Python reports), with `lapsed`.
+pub(in crate::memories) fn forget_below_lapsed(rows: &[Row]) -> Option<(&Row, i64)> {
+    let of = |key: &str| rows.iter().find(|row| row.key == key);
+    let (forget, lapsed) = (of("forget_after")?, of("lapsed")?.days?);
+    forget
+        .days
+        .filter(|days| *days < lapsed)
+        .map(|_| (forget, lapsed))
 }
 
 #[cfg(test)]
@@ -276,7 +320,7 @@ mod tests {
 
     #[test]
     fn what_only_python_can_word_is_marked() {
-        for text in ["lifetimes: {state: 3\n", "lifetimes:\n  1: 3\n", "a: 1\r\n"] {
+        for text in ["lifetimes: {state: 3\n", "lifetimes:\n  1: 3\n"] {
             assert!(parsed(text).unworded, "{text:?}");
         }
     }

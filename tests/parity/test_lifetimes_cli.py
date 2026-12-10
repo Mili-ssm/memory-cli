@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
@@ -230,3 +231,18 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_output(
     assert not out
     assert "mem-py" in err
     assert code != 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot remove the folder a process stands in")
+def test_a_deleted_working_folder_is_left_to_python(beside, machine, tmp_path):
+    """The binary cannot name the working folder, so Python answers (it drops the project scope or refuses): same
+    streams, code and files as Python run from the same place."""
+    gone = 'rmdir "$PWD" && exec "$@"'
+    runs = []
+    for name, command in (("py", [str(LAUNCHER)]), ("rs", beside)):
+        work = reset(machine, tmp_path / name)
+        (work / "home" / "gone").mkdir()
+        call = Call(["lifetimes"], where="gone")
+        [result] = execute(["sh", "-c", gone, "sh", *command], machine, work, [call])
+        runs.append((result, snapshot(work)))
+    assert runs[0] == runs[1]
