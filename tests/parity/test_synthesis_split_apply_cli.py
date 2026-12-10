@@ -173,7 +173,7 @@ def run_both(  # ruff: ignore[too-many-arguments]
     for command in ([str(LAUNCHER)], lone):
         work = reset(machine, tmp_path / "m")
         setup(work)
-        [(code, out, err)] = execute(command, machine, work, [Call(args, env=env)])
+        [(code, out, err)] = execute(command, machine, work, [Call(args, env=env or {})])
         group = out.strip() if random_group and code == 0 else None
         if group is not None:
             assert re.fullmatch(r"[0-9a-f]{32}", group), out
