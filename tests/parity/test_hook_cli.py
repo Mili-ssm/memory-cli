@@ -467,3 +467,29 @@ def test_an_environment_python_refuses_goes_to_python(case, args, commands, tmp_
     assert "mem-py" in lone[2]
     if "PROTOCOL" in next(iter(REFUSED[case])):
         assert (expected[0], expected[2].startswith("memory: this mem")) == (78, True)
+
+
+# `cli::environment_is_text` and the argv check: what Python reads as bytes the binary leaves to Python, whole, before
+# anything is written. The surrogate `\udcff` is the raw byte `\xff` of a POSIX environment or argument.
+RAW_BYTES = {
+    "environment-variable": ({"NOT_TEXT": "caf\udcff"}, []),
+    "environment-name": ({"NOT\udcff_TEXT": "x"}, []),
+    "argument": ({}, ["caf\udcff"]),
+}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a raw-byte environment is POSIX")
+@pytest.mark.parametrize("case", RAW_BYTES, ids=list(RAW_BYTES))
+def test_a_call_with_raw_bytes_in_the_environment_or_argv_goes_whole_to_python(
+    case, commands, tmp_path
+):
+    env, extra = RAW_BYTES[case]
+    args = ["offload-policy", *extra]
+    expected = compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env)
+    assert expected[:3] == (0, POLICY, "")
+    lone = side(commands["lone"], tmp_path / "lone", args, env=env)
+    assert lone[0] != 0
+    assert "mem-py" in lone[2]
+    assert lone[1] == b""  # nothing written before the hand-over
+    machine(tmp_path / "before", {})
+    assert lone[3] == snapshot(tmp_path / "before")
