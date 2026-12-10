@@ -1,7 +1,7 @@
 //! The driver binaries (`mem-settle`, ...): each is a Rust entry that for now defers every argv to the Python entry of
 //! the same name, `<python> -P -m memory_cli --bin NAME ARGS`, with `MEM_IMPL=python` so `memory_cli/__main__.py`
 //! runs that entry itself and does not hand the start back to this binary (no loop). Python checks
-//! `MEM_REQUIRE_PROTOCOL` and everything else, so the binary behaves exactly as the Python entry did.
+//! the clock pin, `MEM_REQUIRE_PROTOCOL` and everything else, so the binary behaves exactly as the Python entry did.
 //!
 //! The interpreter is the one the sibling `mem-py` names (`installation::interpreter`, Unix), else the `python` of the
 //! installation this binary sits in (`python_of`), never one searched on `PATH`. The stub takes no decision from where

@@ -7,9 +7,8 @@
 //! `--point` or `--detached` without `--hook`, a store that is not a repository (or whose `.git` is a file; the hook
 //! form is silent there, but Python says so), a store listed for push (a `push` config file exists), a stopped merge
 //! recovery marker (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the
-//! tree that is not text, no git on `PATH`, a sandboxed session, and (without `--hook`) a protocol-pinned one: the
-//! hook form runs under a
-//! `MEM_REQUIRE_PROTOCOL` Python serves, as the plugin sets it (`mem::protocol`).
+//! tree that is not text, no git on `PATH`, a sandboxed session. A clock pin or a `MEM_REQUIRE_PROTOCOL` Python
+//! refuses is answered before any command runs (`mem::protocol::preflight`).
 //!
 //! `mem check` runs here once, before the lock, only to decide native or deferred: a store it cannot judge must be
 //! handed over before the lock is taken. The validation that holds files back runs again after the staging (the
@@ -227,12 +226,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["history"])?;
     let asked = parse(rest)?;
     let env = Env::from_process();
-    let defers = if asked.hook.is_some() {
-        cli::defers_for_sandbox_clock_or_refused_protocol(&env)
-    } else {
-        cli::defers_for_sandbox_clock_or_protocol(&env)
-    };
-    if defers {
+    if cli::defers_for_sandbox(&env) {
         return None;
     }
     let root: PathBuf = config::resolve_store(root_arg, &env).ok()??;

@@ -15,7 +15,7 @@ mod run;
 mod status;
 mod verdicts;
 
-use crate::protocol;
+use crate::protocol::{self, Preflight};
 use cli::Command;
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
@@ -25,11 +25,13 @@ use std::ffi::OsString;
 /// `entry/settle.py::main` for the argv `args`: the exit code, or `None` when Python must answer.
 #[must_use]
 pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
-    if env.get_exact("MEM_IMPL") == Some("python")
-        || !protocol::accepted(env)
-        || protocol::bad_clock_pin(env)
-    {
+    if env.get_exact("MEM_IMPL") == Some("python") {
         return None;
+    }
+    match protocol::preflight(env) {
+        Preflight::Go => {}
+        Preflight::Refused(refusal) => return Some(refusal.print()),
+        Preflight::Defer => return None,
     }
     let (command, given) = cli::parse(args)?;
     let store = match plan::store_of(&given, env)? {

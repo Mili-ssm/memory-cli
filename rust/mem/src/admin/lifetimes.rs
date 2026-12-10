@@ -3,8 +3,7 @@
 //! `mem [--root R] lifetimes`, native: the lifetimes in force for the current project and for global memories, the
 //! file each value comes from and the problems in the settings files. It only reads.
 //!
-//! Handed to `mem-py` before anything is printed: a sandboxed session, a bad clock pin, a refused
-//! `MEM_REQUIRE_PROTOCOL`, an environment or a working folder that is not text or does not exist, a project or a
+//! Handed to `mem-py` before anything is printed: a sandboxed session, an environment or a working folder that is not text or does not exist, a project or a
 //! settings file Python words with an exception only it can name (`mem_core::memories::lifetimes_report`), and
 //! every shape but the exact words (an abbreviated `--he`, a stray word, `--`). `--help` comes from clap.
 
@@ -42,7 +41,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 
 /// What `mem lifetimes WORDS...` asks, `None` when Python must answer it.
 fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox_clock_or_refused_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     parse(&cli::plain_words(rest)?)
@@ -104,16 +103,6 @@ mod tests {
     fn the_environment_decides_before_anything_is_printed() {
         let none: [OsString; 0] = [];
         assert_eq!(plan(&none, &Env::default()), Some(Asked::Print));
-        for pairs in [
-            vec![("MEM_SANDBOX", "1")],
-            vec![("MEM_REQUIRE_PROTOCOL", "3")],
-            vec![("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", "tomorrow")],
-        ] {
-            assert_eq!(
-                plan(&none, &Env::from_pairs(pairs.clone())),
-                None,
-                "{pairs:?}"
-            );
-        }
+        assert_eq!(plan(&none, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
     }
 }

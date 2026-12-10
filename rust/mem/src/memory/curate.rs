@@ -48,7 +48,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["curate"])?;
     let form = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox_clock_or_protocol(&env) {
+    if cli::defers_for_sandbox(&env) {
         return None;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;

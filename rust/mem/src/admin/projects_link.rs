@@ -45,7 +45,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     let words = parse(options)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox_clock_or_protocol(&env) {
+    if cli::defers_for_sandbox(&env) {
         return None;
     }
     let cwd = std::env::current_dir().ok();

@@ -79,7 +79,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 
 /// What `mem session-index WORDS...` asks, `None` when Python must answer it before any store is read.
 fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox_clock_or_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;

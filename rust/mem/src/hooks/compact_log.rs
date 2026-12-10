@@ -6,7 +6,7 @@
 //! and checked as `mem hook post-compact` checks it (`post_compact`, one copy of the logic): the mismatch lines are
 //! printed and the log line is appended. The command never fails.
 //!
-//! Handed over to `mem-py` before standard input is read: a sandboxed, clock-pinned or protocol-refused session, a
+//! Handed over to `mem-py` before standard input is read: a sandboxed session, a
 //! non-text environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
 //! Windows, a current folder that is gone, and a terminal on standard input. After the read, bytes Python would decode
 //! differently and the inputs `post_compact` forwards go to `mem-py` as a child with the bytes on its stdin
@@ -56,7 +56,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 
 /// What `mem compact-log WORDS...` asks, `None` when Python must answer it before anything is read.
 fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox_clock_or_refused_protocol(env) {
+    if cli::defers_for_sandbox(env) {
         return None;
     }
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
@@ -122,15 +122,7 @@ mod tests {
     fn the_environment_decides_before_anything_is_read() {
         let hook = [OsString::from("--hook")];
         assert!(plan(&hook, &Env::default()).is_some());
-        for pairs in [
-            [("MEM_SANDBOX", "1")],
-            [("MEM_REQUIRE_PROTOCOL", "3")],
-            [("MEM_REQUIRE_PROTOCOL", "x")],
-        ] {
-            assert_eq!(plan(&hook, &Env::from_pairs(pairs)), None, "{pairs:?}");
-        }
-        let served = Env::from_pairs([("MEM_REQUIRE_PROTOCOL", "2")]);
-        assert!(plan(&hook, &served).is_some());
+        assert_eq!(plan(&hook, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
     }
 
     #[test]

@@ -6,7 +6,7 @@ pub mod dates;
 pub mod json;
 pub(crate) mod repr;
 
-pub use repr::repr_float;
+pub use repr::{repr, repr_float};
 
 /// A Python exception as an error record carries it: its class name and message.
 #[derive(Debug, Clone, PartialEq, Eq)]

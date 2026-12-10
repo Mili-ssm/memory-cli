@@ -19,6 +19,14 @@ fn printable(c: char) -> bool {
         || (n & 0xfffe) == 0xfffe)
 }
 
+/// `repr(text)` for a Python `str`.
+#[must_use]
+pub fn repr(text: &str) -> String {
+    let mut out = String::new();
+    repr_str(&mut out, text);
+    out
+}
+
 pub(crate) fn repr_str(out: &mut String, text: &str) {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
