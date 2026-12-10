@@ -247,6 +247,21 @@ def test_the_orphans_are_what_python_prints(name, native, machine, tmp_path):
     assert code == 0 or not out
 
 
+@install_only
+@pytest.mark.parametrize("args", [["stats", "--orphans"], ["stats"]], ids=["orphans", "counts"])
+def test_a_relative_root_compares_links_as_python_does(args, native, machine, tmp_path):
+    # from `docs/` the link climbs out of the store and back in: the unresolved root keeps the `..`, abspath would not
+    setup = both(
+        notes,
+        put("docs/page.md", "[b](../../../home/store/knowledge/computing/b.md)\n"),
+        put("knowledge/computing/b.md", NOTE.format(links="")),
+    )
+    calls = [Call(["--root", "../store", *args], where="project")]
+    [(code, out, err)] = compare(native, machine, tmp_path, calls, setup)
+    assert (code, err) == (0, "")
+    assert "knowledge/computing/b.md\n" in out or args == ["stats"]
+
+
 def lone_run(command, machine, tmp_path, args, setup=None, **env):
     work = reset(machine, tmp_path / "m")
     if setup is not None:

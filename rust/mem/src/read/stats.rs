@@ -206,6 +206,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if !cli::environment_is_text() {
         return None;
     }
+    // Python words the paths of a Windows hub its own way
+    if request.orphans && cfg!(windows) {
+        return None;
+    }
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !root.is_dir() {
         return None;

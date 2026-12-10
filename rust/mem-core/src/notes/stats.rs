@@ -9,7 +9,7 @@ use super::synthesis::Library;
 use super::topics::{Topics, TopicsError};
 use super::{Note, Stop};
 use crate::files;
-use crate::platform::files::normalize;
+use crate::platform::files::normpath;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -122,11 +122,10 @@ fn orphans_among(root: &Path, notes: &[Note]) -> Result<Vec<String>, Stop> {
         if !text_is_judged(&text) {
             return Err(Stop::Unsupported);
         }
-        let own = normalize(&path).map_err(|_| Stop::Unsupported)?;
+        let own = normpath(&path);
         let folder = path.parent().unwrap_or(root);
         for link in relative_links(&text, false) {
-            let mut target =
-                normalize(&folder.join(&link.file_part)).map_err(|_| Stop::Unsupported)?;
+            let mut target = normpath(&folder.join(&link.file_part));
             if is_folder(&target, &link.file_part)? {
                 target.push("README.md");
             }
@@ -137,7 +136,7 @@ fn orphans_among(root: &Path, notes: &[Note]) -> Result<Vec<String>, Stop> {
     }
     let mut found = Vec::new();
     for note in notes {
-        let own = normalize(&root.join(&note.rel)).map_err(|_| Stop::Unsupported)?;
+        let own = normpath(&root.join(&note.rel));
         if !linked.contains(&own) {
             found.push(note.rel.clone());
         }
