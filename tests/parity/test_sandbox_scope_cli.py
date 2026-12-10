@@ -81,7 +81,9 @@ def installed(mem_binary, tmp_path_factory):
     return build_install(tmp_path_factory.mktemp("sandbox-scope-install"), mem_binary)
 
 
-def run(command: list[str], machine, args: list[str], extra: dict[str, str], cwd: Path | None = None):
+def run(
+    command: list[str], machine, args: list[str], extra: dict[str, str], cwd: Path | None = None
+):
     env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
     env |= machine.env | {
         "MEM_TODAY": matching_store.TODAY.isoformat(),
