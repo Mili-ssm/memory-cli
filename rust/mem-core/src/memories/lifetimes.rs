@@ -3,8 +3,9 @@
 //! memory, the user file, the store marker.
 //!
 //! Python prints a line on stderr for every problem it finds in a layer (a bad entry, a file it cannot read). The
-//! reader prints nothing: it hands each layer's valid entries and whether the layer had a problem, and each caller
-//! applies its own policy (`command::lifetimes` refuses the whole load, `search::lifetimes` skips what is bad).
+//! reader prints nothing: it hands each layer's valid entries and its problems, and each caller applies its own
+//! policy (`command::lifetimes` refuses the whole load, `search::lifetimes` skips what is bad, `lifetimes_report`
+//! words the problems as Python does).
 
 use crate::config::{Env, config_dir};
 use crate::memories::{KINDS, Scope};
@@ -21,30 +22,69 @@ const USER_FILE: &str = "settings.yaml";
 pub(in crate::memories) use crate::config::STORE_MARKER;
 /// The default `forget_after` (`lifetimes.DEFAULTS`), shared by the strict and the lenient reader.
 pub(in crate::memories) const FORGET_AFTER_DAYS: i64 = 60;
+/// `lifetimes.LAPSED_DAYS`.
+const LAPSED_DAYS: i64 = 60;
+/// `model.UNCONFIRMED_DAYS`.
+const UNCONFIRMED_DAYS: i64 = 30;
 /// The keys besides the kinds (`lifetimes.KEYS`).
 const OTHER_KEYS: [&str; 3] = ["unconfirmed", "lapsed", "forget_after"];
 const NEEDS_NUMBER: [&str; 2] = ["unconfirmed", "lapsed"];
 
-/// One settings file: its valid entries in file order (`None` days is for ever), and whether Python would print a
-/// problem about it.
+/// The built-in days of a key (`lifetimes.BUILTIN`); `None` is for ever.
+pub(in crate::memories) fn builtin(key: &str) -> Option<i64> {
+    match key {
+        "finding" => Some(90),
+        "state" => Some(30),
+        "unconfirmed" => Some(UNCONFIRMED_DAYS),
+        "lapsed" => Some(LAPSED_DAYS),
+        "forget_after" => Some(FORGET_AFTER_DAYS),
+        _ => None,
+    }
+}
+
+/// `lifetimes.KEYS`: the kinds, then the other keys.
+pub(in crate::memories) fn keys() -> impl Iterator<Item = &'static str> {
+    KINDS.iter().chain(OTHER_KEYS.iter()).copied()
+}
+
+/// One settings file: its name (`str(path)`), its valid entries in file order (`None` days is for ever), and
+/// the problems Python would print about it.
 pub(in crate::memories) struct Layer {
+    pub name: String,
     pub entries: Vec<(&'static str, Option<i64>)>,
-    pub problem: bool,
+    /// `read_small_file`'s problem: the file could not be read.
+    pub read_problem: Option<String>,
+    /// The problems of its content, in the order `parse` finds them.
+    pub problems: Vec<String>,
+    /// A problem whose text names a Python exception this port cannot name (a YAML error, an I/O error), or a
+    /// name that is not text: the layer has a problem, but only Python can word it.
+    pub unworded: bool,
+    /// The text holds a carriage return: the callers that word what they print leave it to Python.
+    pub carriage_return: bool,
 }
 
 impl Layer {
-    fn empty() -> Self {
+    fn empty(name: String) -> Self {
         Self {
+            name,
             entries: Vec::new(),
-            problem: false,
+            read_problem: None,
+            problems: Vec::new(),
+            unworded: false,
+            carriage_return: false,
         }
     }
 
-    fn problem() -> Self {
+    fn unworded(name: String) -> Self {
         Self {
-            entries: Vec::new(),
-            problem: true,
+            unworded: true,
+            ..Self::empty(name)
         }
+    }
+
+    /// Whether Python would print any problem about this layer.
+    pub(in crate::memories) fn problem(&self) -> bool {
+        self.unworded || self.read_problem.is_some() || !self.problems.is_empty()
     }
 }
 
@@ -55,64 +95,115 @@ fn lookup<'a>(map: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|(k, v)| matches!(k, Value::Str(name) if name == key).then_some(v))
 }
 
-/// `read_small_file`: the text of a settings file; `Ok(None)` when it is missing, `Err` for what Python reports
-/// as a problem (not a regular file, too large, unreadable, not UTF-8).
-fn read_small(path: &Path) -> Result<Option<String>, ()> {
+/// What `read_small_file` found.
+enum Read {
+    Text(String),
+    Missing,
+    /// The problem text, `None` where it names a Python exception this port cannot name.
+    Problem(Option<&'static str>),
+}
+
+/// `read_small_file`: the text of a settings file. The problem is the tail of Python's line (after `{path}: `).
+fn read_small(path: &Path) -> Read {
     match read_bounded(path, MAX_BYTES, false) {
-        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| ()),
-        Err(SafeIoError::Io(e)) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(()),
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => Read::Text(text),
+            Err(_) => Read::Problem(Some("unreadable (UnicodeDecodeError)")),
+        },
+        Err(SafeIoError::Io(e)) if e.kind() == ErrorKind::NotFound => Read::Missing,
+        Err(SafeIoError::Unsafe(_)) => Read::Problem(Some("not a regular file, not read")),
+        Err(SafeIoError::TooLarge(_)) => Read::Problem(Some("larger than 4 KiB, not read")),
+        Err(SafeIoError::Io(_)) => Read::Problem(None),
     }
 }
 
-/// One entry of the `lifetimes:` mapping, or `None` when it is not valid.
-fn entry(key: &Value, value: &Value) -> Option<(&'static str, Option<i64>)> {
-    let Value::Str(name) = key else { return None };
-    let key = KINDS
-        .iter()
-        .chain(OTHER_KEYS.iter())
-        .find(|known| **known == name)?;
+/// `_entry`: one entry of the `lifetimes:` mapping, or why it is not valid.
+fn entry(key: &str, value: &Value) -> Result<(&'static str, Option<i64>), String> {
+    let range = format!("must be a whole number of days from 1 to {MAX_DAYS}, or none");
+    let Some(key) = keys().find(|known| *known == key) else {
+        return Err("unknown key".to_owned());
+    };
     match value {
-        Value::Str(word) if word == "none" && !NEEDS_NUMBER.contains(key) => Some((*key, None)),
+        Value::Str(word) if word == "none" => {
+            if NEEDS_NUMBER.contains(&key) {
+                Err("needs a number of days".to_owned())
+            } else {
+                Ok((key, None))
+            }
+        }
         Value::Int(digits) => digits
             .parse::<i64>()
             .ok()
             .filter(|days| (1..=MAX_DAYS).contains(days))
-            .map(|days| (*key, Some(days))),
-        _ => None,
+            .map(|days| (key, Some(days)))
+            .ok_or(range),
+        _ => Err(range),
     }
 }
 
-/// `parse`: the entries of the `lifetimes:` mapping of one settings text.
-fn parse(text: &str) -> Layer {
+/// `parse`: the entries of the `lifetimes:` mapping of one settings text, and a problem for each thing skipped.
+fn parse(text: &str, name: String) -> Layer {
     let Ok(doc) = load(text, Profile::Safe) else {
-        return Layer::problem();
+        return Layer::unworded(name);
     };
+    let mut layer = Layer::empty(name);
     let table = match &doc {
-        Value::Null => return Layer::empty(),
+        Value::Null => return layer,
         Value::Map(_) => lookup(&doc, "lifetimes"),
-        _ => return Layer::problem(),
+        _ => {
+            layer.problems = vec![format!("{}: the document must be a mapping", layer.name)];
+            return layer;
+        }
     };
     let pairs = match table {
-        None | Some(Value::Null) => return Layer::empty(),
+        None | Some(Value::Null) => return layer,
         Some(Value::Map(pairs)) => pairs,
-        Some(_) => return Layer::problem(),
+        Some(_) => {
+            layer.problems = vec![format!("{}: `lifetimes` must be a mapping", layer.name)];
+            return layer;
+        }
     };
-    let mut layer = Layer::empty();
     for (key, value) in pairs {
+        let Value::Str(key) = key else {
+            layer.unworded = true;
+            continue;
+        };
         match entry(key, value) {
-            Some(found) => layer.entries.push(found),
-            None => layer.problem = true,
+            Ok(found) => layer.entries.push(found),
+            Err(why) => layer
+                .problems
+                .push(format!("{}: lifetimes.{key}: {why}", layer.name)),
         }
     }
     layer
 }
 
+/// `str(path)` of the `Path` Python holds: on Windows `/` is a separator that `WindowsPath` prints as `\`.
+/// `None` where the path is not text.
+pub(in crate::memories) fn path_text(windows: bool, path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    Some(if windows {
+        text.replace('/', "\\")
+    } else {
+        text.to_owned()
+    })
+}
+
 fn read_layer(path: &Path) -> Layer {
+    let Some(name) = path_text(cfg!(windows), path) else {
+        return Layer::unworded(path.to_string_lossy().into_owned());
+    };
     match read_small(path) {
-        Ok(Some(text)) => parse(&text),
-        Ok(None) => Layer::empty(),
-        Err(()) => Layer::problem(),
+        Read::Text(text) => Layer {
+            carriage_return: text.contains('\r'),
+            ..parse(&text, name)
+        },
+        Read::Missing => Layer::empty(name),
+        Read::Problem(Some(why)) => Layer {
+            read_problem: Some(format!("{name}: {why}")),
+            ..Layer::empty(name)
+        },
+        Read::Problem(None) => Layer::unworded(name),
     }
 }
 
@@ -137,17 +228,72 @@ pub(in crate::memories) fn layers(
         .map(|path| read_layer(&path))
 }
 
+/// One key of the merged table: its days (`None` is for ever) and the file it comes from.
+pub(in crate::memories) struct Row {
+    pub key: &'static str,
+    pub days: Option<i64>,
+    pub source: String,
+}
+
+/// The built-in table overridden by `layers` (highest precedence first), applied from the lowest, each row
+/// naming the file its value comes from (`lifetimes.merged`).
+pub(in crate::memories) fn merged(layers: &[Layer]) -> Vec<Row> {
+    let mut rows: Vec<Row> = keys()
+        .map(|key| Row {
+            key,
+            days: builtin(key),
+            source: "built-in".to_owned(),
+        })
+        .collect();
+    for layer in layers.iter().rev() {
+        for (key, days) in &layer.entries {
+            if let Some(row) = rows.iter_mut().find(|row| row.key == *key) {
+                row.days = *days;
+                row.source.clone_from(&layer.name);
+            }
+        }
+    }
+    rows
+}
+
+/// The row of `merged` that sets `forget_after` below `lapsed` (a problem Python reports), with `lapsed`.
+pub(in crate::memories) fn forget_below_lapsed(rows: &[Row]) -> Option<(&Row, i64)> {
+    let of = |key: &str| rows.iter().find(|row| row.key == key);
+    let (forget, lapsed) = (of("forget_after")?, of("lapsed")?.days?);
+    forget
+        .days
+        .filter(|days| *days < lapsed)
+        .map(|_| (forget, lapsed))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    #[test]
+    fn a_path_prints_as_python_prints_it_on_each_platform() {
+        let path = std::path::Path::new("W/home/store\\mem-store.yaml");
+        assert_eq!(
+            super::path_text(true, path).as_deref(),
+            Some("W\\home\\store\\mem-store.yaml")
+        );
+        assert_eq!(
+            super::path_text(false, path).as_deref(),
+            Some("W/home/store\\mem-store.yaml")
+        );
+    }
+
+    use super::{builtin, keys, parse};
+
+    fn parsed(text: &str) -> super::Layer {
+        parse(text, "f".to_owned())
+    }
 
     #[test]
     fn a_settings_text_gives_its_valid_entries_and_flags_every_problem() {
-        let good = parse("lifetimes:\n  state: 5\n  pitfall: none\n");
+        let good = parsed("lifetimes:\n  state: 5\n  pitfall: none\n");
         assert_eq!(good.entries, vec![("state", Some(5)), ("pitfall", None)]);
-        assert!(!good.problem);
-        let empty = parse("");
-        assert_eq!((empty.entries.is_empty(), empty.problem), (true, false));
+        assert!(!good.problem());
+        let empty = parsed("");
+        assert_eq!((empty.entries.is_empty(), empty.problem()), (true, false));
         for bad in [
             "lifetimes:\n  state: 0\n",
             "lifetimes:\n  state: 36501\n",
@@ -158,14 +304,57 @@ mod tests {
             "- a\n",
             "lifetimes: {state: 3\n",
         ] {
-            assert!(parse(bad).problem, "{bad:?}");
+            assert!(parsed(bad).problem(), "{bad:?}");
         }
     }
 
     #[test]
     fn a_bad_entry_does_not_hide_the_valid_ones() {
-        let layer = parse("lifetimes:\n  bogus: 3\n  forget_after: 9\n");
-        assert!(layer.problem);
+        let layer = parsed("lifetimes:\n  bogus: 3\n  forget_after: 9\n");
+        assert!(layer.problem());
         assert_eq!(layer.entries, vec![("forget_after", Some(9))]);
+    }
+
+    #[test]
+    fn the_problems_are_worded_as_python_words_them() {
+        let range = "must be a whole number of days from 1 to 36500, or none";
+        let layer = parsed(
+            "lifetimes:\n  bogus: 3\n  state: 0\n  lapsed: none\n  finding: 1.5\n  pitfall: \"none\"\n",
+        );
+        assert_eq!(
+            layer.problems,
+            vec![
+                "f: lifetimes.bogus: unknown key".to_owned(),
+                format!("f: lifetimes.state: {range}"),
+                "f: lifetimes.lapsed: needs a number of days".to_owned(),
+                format!("f: lifetimes.finding: {range}"),
+            ]
+        );
+        assert_eq!(layer.entries, vec![("pitfall", None)]);
+        assert!(!layer.unworded);
+        assert_eq!(
+            parsed("- a\n").problems,
+            vec!["f: the document must be a mapping".to_owned()]
+        );
+        assert_eq!(
+            parsed("lifetimes: 4\n").problems,
+            vec!["f: `lifetimes` must be a mapping".to_owned()]
+        );
+    }
+
+    #[test]
+    fn what_only_python_can_word_is_marked() {
+        for text in ["lifetimes: {state: 3\n", "lifetimes:\n  1: 3\n"] {
+            assert!(parsed(text).unworded, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_built_in_table_has_every_key() {
+        let days: Vec<_> = keys().map(builtin).collect();
+        assert_eq!(days.len(), 7 + 3);
+        assert_eq!(builtin("finding"), Some(90));
+        assert_eq!(builtin("lapsed"), Some(60));
+        assert_eq!(builtin("pitfall"), None);
     }
 }

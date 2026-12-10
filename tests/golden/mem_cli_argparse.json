@@ -19,6 +19,11 @@
   "stderr": "",
   "stdout": "usage: mem index [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
+ "help lifetimes": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem lifetimes [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
  "help protocol": {
   "code": 0,
   "stderr": "",
