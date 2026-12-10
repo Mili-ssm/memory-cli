@@ -4,6 +4,11 @@
   "stderr": "",
   "stdout": "usage: mem compact-log [-h] [--hook]\n\noptions:\n  -h, --help  show this help message and exit\n  --hook      read the hook's JSON from standard input\n"
  },
+ "help diagnostics": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem diagnostics [-h] [--host {claude,codex}]\n\noptions:\n  -h, --help            show this help message and exit\n  --host {claude,codex}\n                        host to inspect (otherwise detected where possible)\n"
+ },
  "help find": {
   "code": 0,
   "stderr": "",
@@ -13,6 +18,11 @@
   "code": 0,
   "stderr": "",
   "stdout": "usage: mem index [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
+ "help protocol": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem protocol [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
  "help read": {
   "code": 0,

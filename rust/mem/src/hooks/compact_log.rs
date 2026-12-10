@@ -15,7 +15,7 @@
 //!
 //! `--help` comes from clap.
 
-use super::hook::{environment_is_text, post_compact};
+use super::hook::post_compact;
 use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
@@ -79,7 +79,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if !hook {
         return Some(0);
     }
-    if !environment_is_text() || post_compact::needs_python_here() {
+    if !cli::environment_is_text() || post_compact::needs_python_here() {
         return None; // before standard input is read
     }
     let bytes = stdin::read_all()?;

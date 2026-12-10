@@ -89,6 +89,43 @@ impl Json {
     }
 }
 
+impl Json {
+    /// `json.dumps(value, indent=2)`: ASCII escapes, one item per line, `[]` and `{}` for the empty ones.
+    #[must_use]
+    pub fn to_pretty(&self) -> String {
+        let mut out = String::new();
+        self.write_pretty(&mut out, 0);
+        out
+    }
+
+    fn write_pretty(&self, out: &mut String, depth: usize) {
+        let inner = "  ".repeat(depth + 1);
+        match self {
+            Json::List(items) if !items.is_empty() => {
+                out.push_str("[\n");
+                for (i, item) in items.iter().enumerate() {
+                    out.push_str(if i > 0 { ",\n" } else { "" });
+                    out.push_str(&inner);
+                    item.write_pretty(out, depth + 1);
+                }
+                let _ = write!(out, "\n{}]", "  ".repeat(depth));
+            }
+            Json::Obj(pairs) if !pairs.is_empty() => {
+                out.push_str("{\n");
+                for (i, (key, value)) in pairs.iter().enumerate() {
+                    out.push_str(if i > 0 { ",\n" } else { "" });
+                    out.push_str(&inner);
+                    write_string(out, key);
+                    out.push_str(": ");
+                    value.write_pretty(out, depth + 1);
+                }
+                let _ = write!(out, "\n{}}}", "  ".repeat(depth));
+            }
+            scalar_or_empty => scalar_or_empty.write(out),
+        }
+    }
+}
+
 /// `json.dumps` of an object with the default separators and ASCII escapes.
 #[must_use]
 pub fn dumps(entry: &[(&str, Json)]) -> String {
@@ -215,6 +252,26 @@ mod tests {
     fn an_unreadable_working_folder_counts_as_outside() {
         // Python's `_is_outside` answers True when `Path.cwd()` raises.
         assert!(outside(Path::new("/any/store"), None));
+    }
+
+    #[test]
+    fn to_pretty_is_json_dumps_with_indent_two() {
+        let value = Json::Obj(vec![
+            ("a".into(), Json::List(vec![])),
+            ("b".into(), Json::Obj(vec![])),
+            (
+                "c".into(),
+                Json::Obj(vec![
+                    ("d\u{e9}".into(), Json::Null),
+                    ("e".into(), Json::List(vec![Json::Int(1), Json::Bool(true)])),
+                ]),
+            ),
+        ]);
+        // json.dumps({"a": [], "b": {}, "c": {"d\u00e9": None, "e": [1, True]}}, indent=2)
+        assert_eq!(
+            value.to_pretty(),
+            "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": {\n    \"d\\u00e9\": null,\n    \"e\": [\n      1,\n      true\n    ]\n  }\n}"
+        );
     }
 
     #[test]

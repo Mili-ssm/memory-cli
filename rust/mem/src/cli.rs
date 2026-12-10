@@ -72,6 +72,12 @@ pub(crate) fn defers_for_sandbox_clock_or_refused_protocol(env: &Env) -> bool {
     defers_for_sandbox_or_clock(env) || !protocol::accepted(env)
 }
 
+/// Whether every variable of the environment is text: `Env` reads one that is not as unset, where Python keeps its
+/// bytes.
+pub(crate) fn environment_is_text() -> bool {
+    std::env::vars_os().all(|(name, value)| name.to_str().is_some() && value.to_str().is_some())
+}
+
 /// What the clap preamble of a command decided.
 pub(crate) enum Parsed {
     /// `--help`: the text clap prints (`print_help`), the exit status 0.
