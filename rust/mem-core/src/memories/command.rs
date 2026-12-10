@@ -35,6 +35,17 @@ pub fn defer<T>(why: &str) -> Result<T, Outcome> {
     Err(Outcome::Defer(why.to_owned()))
 }
 
+/// The store to write to, or the deferral when there is none or it lacks the marker.
+///
+/// # Errors
+/// The [`Outcome::Defer`] for a missing or unmarked store.
+pub fn writable_store(store: Option<&Path>) -> Result<&Path, Outcome> {
+    match store {
+        Some(root) if crate::config::is_store(root) => Ok(root),
+        _ => defer("no writable store"),
+    }
+}
+
 #[must_use]
 pub fn done(stdout: String, stderr: String, code: i32) -> Outcome {
     Outcome::Done {

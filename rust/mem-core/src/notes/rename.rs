@@ -23,14 +23,13 @@ use super::meta::get;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::log_is_usable;
 use crate::files::{self, Win32Error};
-use crate::memories::{Outcome, defer, done, moved_group_line};
+use crate::memories::{Outcome, defer, done, moved_group_line, writable_store};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::{files as platform_files, safe_io};
 use crate::py::repr::repr_str;
 use crate::usage;
 use std::path::{Path, PathBuf};
 
-const STORE_MARKER: &str = "mem-store.yaml";
 const SOURCES_DIR: &str = ".sources";
 const CURATION_LOG: &str = ".curation-log";
 const LISTED: usize = 10;
@@ -255,12 +254,7 @@ fn sources_of(
 
 /// The decisions: the plan the writes follow, or the answer.
 fn decide(call: &Request) -> Result<Plan, Outcome> {
-    let Some(root) = call
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return defer("no writable store");
-    };
+    let root = writable_store(call.store)?;
     let Ok(root) = files::real_path(root) else {
         return defer("a store Python resolves differently");
     };

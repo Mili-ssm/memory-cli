@@ -12,8 +12,6 @@ use mem_core::config::{self, Env};
 use mem_core::notes;
 use std::ffi::OsString;
 
-const STORE_MARKER: &str = "mem-store.yaml";
-
 fn command() -> Command {
     Command::new("review")
         .bin_name("mem review")
@@ -42,7 +40,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let env = Env::from_process();
     let today = plan(rest, &env)?;
     let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() || !root.join(STORE_MARKER).is_file() {
+    if !config::is_store(&root) {
         return None;
     }
     let lines = notes::review_lines(&root, &today)?;

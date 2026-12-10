@@ -260,6 +260,12 @@ pub fn default_store_path_for(windows: bool, env: &Env) -> Option<PathBuf> {
     )
 }
 
+/// Whether `path` is a store folder: a directory holding the marker.
+#[must_use]
+pub fn is_store(path: &Path) -> bool {
+    path.is_dir() && path.join(STORE_MARKER).is_file()
+}
+
 /// The default store when it holds the marker; a folder without it is not ours to write to.
 #[must_use]
 pub fn default_store_for(windows: bool, env: &Env) -> Option<PathBuf> {

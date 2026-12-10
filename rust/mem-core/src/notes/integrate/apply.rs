@@ -11,7 +11,7 @@ use super::plan::{FileChange, Plan, Unjudged, find_note, plan};
 use super::rows::{Row, parse_rows};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer, done, group_line};
+use crate::memories::{Outcome, defer, done, group_line, writable_store};
 use crate::notes::synthesis::short_digest;
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
@@ -20,7 +20,6 @@ use crate::usage::{self, Json};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const STORE_MARKER: &str = "mem-store.yaml";
 const JOURNAL_FOLDER: &str = ".integrate-recovery";
 const CURATION_LOG: &str = ".curation-log";
 const BUSY: &str = "another file operation or recovery is running";
@@ -337,11 +336,9 @@ fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
 /// Runs `mem synthesis integrate FILE`: the answer, or `Defer` before the lock for a call Python must answer.
 #[must_use]
 pub fn integrate_rows(req: &Request) -> Outcome {
-    let Some(store) = req
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return Outcome::Defer("no writable store".to_owned());
+    let store = match writable_store(req.store) {
+        Ok(root) => root,
+        Err(outcome) => return outcome,
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {

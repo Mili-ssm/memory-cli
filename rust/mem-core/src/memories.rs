@@ -38,7 +38,9 @@ mod write;
 pub use command::Outcome;
 pub use command::act::Call as HandleCall;
 pub use command::screen::{Screened, make_terms_list, screen};
-pub use command::{READ_ONLY_MEMORIES, defer, done, in_read_only_store, run_locked};
+pub use command::{
+    READ_ONLY_MEMORIES, defer, done, in_read_only_store, run_locked, writable_store,
+};
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curate::{Call as CurateCall, Only as CurateOnly, curate, curate_done};
 pub use curation::{

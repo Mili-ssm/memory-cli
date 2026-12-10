@@ -13,8 +13,6 @@ use mem_core::notes::{self, Stop};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
-const STORE_MARKER: &str = "mem-store.yaml";
-
 fn command() -> Command {
     Command::new("index")
         .bin_name("mem index")
@@ -42,7 +40,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return Some(cli::print_help(&error));
     }
     let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() || !root.join(STORE_MARKER).is_file() {
+    if !config::is_store(&root) {
         return None;
     }
     match notes::apply_index(&root) {

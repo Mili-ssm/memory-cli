@@ -51,12 +51,11 @@ pub(in crate::notes) use self::plan::{is_handle, render};
 use super::topics::Topics;
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer, done, screen};
+use crate::memories::{Outcome, defer, done, screen, writable_store};
 use crate::usage::{self, Json};
 use std::io::Write;
 use std::path::Path;
 
-const STORE_MARKER: &str = "mem-store.yaml";
 const FOLDER: &str = "syntheses";
 
 /// What the call asks: the three options and the day.
@@ -128,11 +127,9 @@ fn write(root: &Path, planned: &Plan) -> Result<(), Outcome> {
 /// Runs `mem synthesis new`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn new_synthesis(call: &Request) -> Outcome {
-    let Some(root) = call
-        .store
-        .filter(|s| s.is_dir() && s.join(STORE_MARKER).is_file())
-    else {
-        return Outcome::Defer("no writable store".to_owned());
+    let root = match writable_store(call.store) {
+        Ok(root) => root,
+        Err(outcome) => return outcome,
     };
     let Some(summary) = call
         .summary_file
