@@ -502,6 +502,9 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let name = name_text(OsStr::from_bytes(b"bad\xff\xe2\x82x.md")).expect("a name");
         assert_eq!(escape_json(&name), "bad\\udcff\\udce2\\udc82x.md");
+        // a sequence cut off at the end of the name: each of its bytes is escaped
+        let cut = name_text(OsStr::from_bytes(b"a\xe2\x82")).expect("a name");
+        assert_eq!(escape_json(&cut), "a\\udce2\\udc82");
         // U+DCFF sorts after every valid character below it, as in Python.
         assert!(code_points(&name).any(|n| n == 0xdcff));
         assert_eq!(name_text(OsStr::new("ünï.md")).as_deref(), Some("ünï.md"));
