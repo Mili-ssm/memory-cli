@@ -533,7 +533,13 @@ def test_session_end_with_an_environment_that_is_not_text_goes_to_python_whole(e
         [str(command), *END], input=b"{}", capture_output=True, env=env, cwd=root, check=False
     )
     # `mem-py` stands in for Python: it ran once with the call and its input; the binary started no capture, no tail
-    (seen,) = finished(folder, 1, 5)
+    started = finished(folder, 1, 5)
+    assert len(started) == 1, (
+        done.returncode,
+        done.stderr,
+        sorted(p.name for p in folder.iterdir()),
+    )
+    (seen,) = started
     assert "-P -m memory_cli" not in seen.read_text(encoding="utf-8")
     assert (
         folder / seen.name.replace("seen-", "stdin-").replace(".txt", ".bin")
