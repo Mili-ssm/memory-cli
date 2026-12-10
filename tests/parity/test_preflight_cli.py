@@ -206,9 +206,7 @@ REFUSED_ROWS = pytest.mark.parametrize("name", ROWS)
 
 
 def test_every_native_command_has_an_argv_here():
-    listed = re.search(
-        r"const COMMANDS: &\[Command\] = &\[(.*?)\];", MAIN.read_text(), re.DOTALL
-    )
+    listed = re.search(r"const COMMANDS: &\[Command\] = &\[(.*?)\];", MAIN.read_text(), re.DOTALL)
     assert listed, "the COMMANDS table of main.rs moved"
     names = re.findall(r"^\s*([\w:]+),$", listed.group(1), re.MULTILINE)
     assert set(names) == set(ARGV)
