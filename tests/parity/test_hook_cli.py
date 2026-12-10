@@ -443,7 +443,7 @@ def test_a_call_that_is_not_native_goes_whole_to_python(case, commands, tmp_path
     assert lone[1] == b""
 
 
-REFUSED = {
+JUDGED = {
     "three": {"MEM_REQUIRE_PROTOCOL": "3"},
     "text": {"MEM_REQUIRE_PROTOCOL": "x"},
     "blank": {"MEM_REQUIRE_PROTOCOL": " "},
@@ -451,22 +451,28 @@ REFUSED = {
     "zero": {"MEM_REQUIRE_PROTOCOL": "0"},
     "trailing-underscore": {"MEM_REQUIRE_PROTOCOL": "2_"},
     "float": {"MEM_REQUIRE_PROTOCOL": "2.0"},
-    "sandbox": {"MEM_SANDBOX": "1"},
     "bad-clock-pin": {"MEM_TEST_CLOCK": "1", "MEM_TODAY": "tomorrow"},
 }
 
 
-@pytest.mark.parametrize("case", REFUSED, ids=list(REFUSED))
+@pytest.mark.parametrize("case", JUDGED, ids=list(JUDGED))
 @pytest.mark.parametrize("args", [["offload-policy"], ["session-index", "status"]])
-def test_an_environment_python_refuses_goes_to_python(case, args, commands, tmp_path):
-    expected = compare(
-        commands, tmp_path / "py", args, names=("python", "rust"), env=REFUSED[case], stdin=b"{}"
-    )
-    lone = side(commands["lone"], tmp_path / "lone", args, env=REFUSED[case], stdin=b"{}")
+def test_a_protocol_or_clock_pin_python_refuses_is_refused_natively(case, args, commands, tmp_path):
+    """The preflight (tests/parity/test_preflight_cli.py) judges it before the hook reads its stdin."""
+    code, out, err, after = compare(commands, tmp_path, args, env=JUDGED[case], stdin=b"{}")
+    assert (code, out) == (78 if "PROTOCOL" in next(iter(JUDGED[case])) else 2, b"")
+    assert err
+    machine(tmp_path / "before", {})
+    assert after == snapshot(tmp_path / "before")
+
+
+@pytest.mark.parametrize("args", [["offload-policy"], ["session-index", "status"]])
+def test_a_sandbox_goes_to_python(args, commands, tmp_path):
+    env = {"MEM_SANDBOX": "1"}
+    compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env, stdin=b"{}")
+    lone = side(commands["lone"], tmp_path / "lone", args, env=env, stdin=b"{}")
     assert lone[0] != 0
     assert "mem-py" in lone[2]
-    if "PROTOCOL" in next(iter(REFUSED[case])):
-        assert (expected[0], expected[2].startswith("memory: this mem")) == (78, True)
 
 
 # `cli::environment_is_text` and the argv check: what Python reads as bytes the binary leaves to Python, whole, before

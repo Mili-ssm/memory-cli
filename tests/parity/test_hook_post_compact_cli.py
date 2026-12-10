@@ -24,6 +24,7 @@ from parity.post_compact_world import (
     DEFERRED,
     HELD_LIMIT,
     NATIVE,
+    PREFLIGHT,
     block,
     environment,
     project,
@@ -224,6 +225,20 @@ def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(
     assert "mem-py" in err
     assert not any(name.endswith("log.jsonl") for name in files)
     assert files == untouched(tmp_path / "fresh")
+
+
+@POSIX
+@pytest.mark.parametrize("case", PREFLIGHT, ids=list(PREFLIGHT))
+def test_a_refused_protocol_or_clock_pin_is_answered_natively_before_stdin_is_read(
+    case, post_commands, tmp_path
+):
+    data, kw, _ = PREFLIGHT[case]
+    expected = side(post_commands["python"], tmp_path / "python", data, **kw)
+    assert expected[0] in {2, 78}
+    assert side(post_commands["lone"], tmp_path / "lone", data, **kw) == expected
+    held = side(post_commands["lone"], tmp_path / "held", data, hold=True, **kw)
+    assert held[:3] == expected[:3]
+    assert not any(name.endswith("log.jsonl") for name in expected[3])
 
 
 @POSIX

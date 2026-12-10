@@ -416,6 +416,14 @@ def test_a_protocol_python_serves_runs_native(value, commands, tmp_path):
     native(commands, tmp_path, env={**ENV_FILE, "MEM_REQUIRE_PROTOCOL": value, OPTION_STORE: "/s"})
 
 
+def test_a_protocol_python_refuses_is_refused_natively(commands, tmp_path):
+    env = {**ENV_FILE, "MEM_REQUIRE_PROTOCOL": "3", OPTION_STORE: "/s"}
+    python = side(commands["python"], tmp_path / "python", [], env=env)
+    assert python[0] == 78
+    assert side(commands["lone"], tmp_path / "lone", [], env=env) == python
+    assert "session.env" not in python[3]
+
+
 def test_standard_input_is_never_read(commands, tmp_path):
     """A host that leaves the pipe open costs the hook nothing: the handler does not wait on it."""
     for name in ("python", "lone"):
@@ -451,7 +459,6 @@ DEFERRED: dict[str, tuple[dict[str, str | None], Files, bool]] = {
     "default-store-spelled-differently": ({"XDG_DATA_HOME": "<root>/home//data"}, {}, False),
     "default-store-dot-component": ({"XDG_DATA_HOME": "<root>/home/./data"}, {}, False),
     "deleted-current-folder": ({OPTION_STORE: "/s"}, {}, True),
-    "protocol-three": ({"MEM_REQUIRE_PROTOCOL": "3", OPTION_STORE: "/s"}, {}, False),
     "sandbox": ({"MEM_SANDBOX": "1", OPTION_STORE: "/s"}, {}, False),
     "bad-host": ({OPTION_STORE: "/s"}, {}, False),
 }
@@ -474,7 +481,6 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
     if case in {
         "deleted-current-folder",
         "default-store-spelled-differently",
-        "protocol-three",
         "sandbox",
         "bad-host",
         "default-store-dot-component",
