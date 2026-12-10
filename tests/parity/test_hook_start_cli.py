@@ -89,7 +89,7 @@ def site_of(folder: Path) -> Path:
     return (folder.parent / "lib" / "python3.12" / "site-packages").resolve()
 
 
-def environment(root: Path, extra: dict[str, str | None]) -> dict[str, str]:
+def environment(root: Path, extra: Mapping[str, str | None]) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MEM_", "CLAUDE_"))}
     env |= {
         "HOME": str(root / "home"),
@@ -364,6 +364,15 @@ class Children(NamedTuple):
     data: dict[str, bytes]
 
 
+def tree(*folders: Path) -> dict[str, bytes | None]:
+    """Every file (its bytes) and folder (None) under the folders: a deferral must leave them as they were."""
+    return {
+        str(path): None if path.is_dir() else path.read_bytes()
+        for top in folders
+        for path in [top, *sorted(top.rglob("*"))]
+    }
+
+
 def finished(folder: Path, count: int, seconds: float) -> list[Path]:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -503,10 +512,48 @@ def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(ar
     folder, command, root = end_rig
     root.mkdir()
     (folder / "mem-py").unlink()
+    before = tree(root, folder)
     done = call([str(command)], args, root, **FULL, **env)
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
     assert not finished(folder, 1, GRACE)
+    assert tree(root, folder) == before  # no lock, folder or file was created
+
+
+@pytest.mark.skipif(os.name == "nt", reason="an environment of raw bytes is POSIX")
+def test_session_end_with_an_environment_that_is_not_text_goes_to_python_whole(end_rig):
+    folder, command, root = end_rig
+    root.mkdir()
+    before = tree(root, folder)
+    env = environment(root, FULL)
+    env["NOT_TEXT"] = (
+        "caf\udcff"  # the bytes `caf\xff`: Python passes them on, the binary's child env could not
+    )
+    done = subprocess.run(
+        [str(command), *END], input=b"{}", capture_output=True, env=env, cwd=root, check=False
+    )
+    # `mem-py` stands in for Python: it ran once with the call and its input; the binary started no capture, no tail
+    (seen,) = finished(folder, 1, 5)
+    assert "-P -m memory_cli" not in seen.read_text(encoding="utf-8")
+    assert (
+        folder / seen.name.replace("seen-", "stdin-").replace(".txt", ".bin")
+    ).read_bytes() == b"{}"
+    assert len(finished(folder, 2, GRACE)) == 1
+    assert done.returncode == 0
+    recorded = {
+        key: value
+        for key, value in tree(root, folder).items()
+        if not Path(key).name.startswith(("seen-", "stdin-"))
+    }
+    assert recorded == before  # no lock, folder or file besides what the stand-in recorded
+
+
+def test_session_end_with_no_claude_found_starts_a_tail_without_the_option(end_rig, tmp_path):
+    path = "/usr/bin:/bin"
+    if shutil.which("claude", path=path):
+        pytest.skip("a claude command is on the minimal path")
+    done = both_end(end_rig, "", env={"CLAUDE_PLUGIN_OPTION_STORE": "/s", "PATH": path})
+    assert set(done.children) == {"args: -P -m memory_cli hook session-end --tail"}
 
 
 def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_binary, tmp_path):
@@ -515,7 +562,9 @@ def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_
     (folder / "mem-py").unlink()
     root = tmp_path / "run"
     root.mkdir()
+    before = tree(root, folder)
     done = call([str(command)], END, root, **FULL)
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
     assert not finished(folder, 1, GRACE)
+    assert tree(root, folder) == before
