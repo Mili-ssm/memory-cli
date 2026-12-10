@@ -7,17 +7,17 @@
 
 use super::command::act::Call;
 use super::command::{Outcome, decided_then_locked, defer};
-use super::merge::writable_records;
-use super::pair::{Located, PairFailure, finish, locate, of_py, of_update, stamp};
+use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
+use crate::usage;
 use crate::yaml::Value;
 use std::path::Path;
 
 /// Everything `cmd_supersede` decides before its first write; `Err` is a deferral, or the refusal Python gives.
-fn decide(call: &Call, new: &str) -> Result<Located, Outcome> {
+fn decide(call: &Call, new: &str) -> Result<Pair, Outcome> {
     let pair = locate(call, new)?;
     rewritable(&pair.first)?;
-    pair.with_registry(call)
+    pair.planned(call)
 }
 
 /// Whether the old record can be marked, decided before any lock: both are readable and outside a read-only
@@ -63,8 +63,13 @@ pub fn supersede_pair(
     Ok(format!("m:{}\tsuperseded by m:{}", old.handle, new.handle))
 }
 
-fn apply(call: &Call, pair: &Located) -> Outcome {
-    let written = supersede_pair(&pair.first, &pair.second, call.today, &stamp(call));
+fn apply(call: &Call, pair: &Pair) -> Outcome {
+    let written = supersede_pair(
+        &pair.first,
+        &pair.second,
+        call.today,
+        &usage::utc_stamp(call.env),
+    );
     finish(call, "supersede", pair, written)
 }
 

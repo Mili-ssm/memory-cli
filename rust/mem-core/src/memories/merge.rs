@@ -10,20 +10,21 @@
 
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::load_for;
-use super::command::{Outcome, decided_then_locked, defer, in_read_only_store};
+use super::command::{Outcome, decided_then_locked, defer};
 use super::mark::with_note;
 use super::matching::flagged_words;
-use super::pair::{Located, PairFailure, finish, locate, of_py, of_update, stamp};
+use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::sightings::{merged_log, merged_versions};
 use super::{Memory, Scope, log_before, update, writable};
 use crate::config::Env;
 use crate::py::strip;
+use crate::usage;
 use crate::yaml::Value;
 use std::path::Path;
 
 /// The pair and the observed count the merge writes, decided and not written.
 struct Decision {
-    pair: Located,
+    pair: Pair,
     observed: u64,
 }
 
@@ -32,20 +33,6 @@ fn count(memory: &Memory) -> Result<u64, Outcome> {
         .observed
         .parse()
         .or_else(|_| defer("an observed count that is not a number"))
-}
-
-/// Both records are readable and outside a read-only store.
-pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
-    for memory in both {
-        let path = memory.path.as_deref().unwrap_or(Path::new(""));
-        if memory.error.is_some() {
-            return defer("an unreadable record");
-        }
-        if in_read_only_store(store, &[path]) {
-            return defer("a record in a read-only store");
-        }
-    }
-    Ok(())
 }
 
 fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
@@ -102,7 +89,7 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
     }
     let observed = rewritable(keep, drop)?;
     Ok(Decision {
-        pair: pair.with_registry(call)?,
+        pair: pair.planned(call)?,
         observed,
     })
 }
@@ -178,7 +165,7 @@ pub fn merge_pair(
 /// The writes of `mem merge`, then the registry and the usage line.
 fn apply(call: &Call, decision: &Decision) -> Outcome {
     let pair = &decision.pair;
-    let now = stamp(call);
+    let now = usage::utc_stamp(call.env);
     let written = merge_pair(
         &pair.first,
         &pair.second,

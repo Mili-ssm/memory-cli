@@ -1,16 +1,17 @@
-//! How a pair action of `settle apply` fails: the text Python prints for the exception and whether Python would
-//! stop the command instead of turning it into a `failed` row (`verdicts._is_fatal`).
+//! What `merge`, `supersede` and `distinct` share: finding and checking the two records, the registry change and the
+//! tail every pair command runs after its writes, and how a pair action of `settle apply` fails (the text Python
+//! prints for the exception and whether Python would stop the command instead of turning it into a `failed` row,
+//! `verdicts._is_fatal`).
 
 use super::command::act::{Call, refusal};
 use super::command::scope::{self, held};
-use super::command::{Outcome, defer, done, log_usage_line, refresh_registry};
-use super::merge::writable_records;
+use super::command::{Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry};
 use super::{Memory, UpdateError};
 use crate::files::oserror_text;
 use crate::memories::locations::register;
 use crate::py::PyError;
-use crate::usage::{self, Json};
-use std::path::PathBuf;
+use crate::usage::Json;
+use std::path::{Path, PathBuf};
 
 /// Why a pair action (`merge_pair`, `supersede_pair`, `distinct_pair`) stopped after the writes that came before it.
 pub struct PairFailure {
@@ -23,16 +24,24 @@ pub struct PairFailure {
     pub raised: bool,
 }
 
-/// The two records a pair command acts on, and the registry change that goes with them, decided and not written.
+/// The two records a pair command acts on, checked and not yet planned against the registry.
 pub(super) struct Located {
     pub first: Memory,
     pub second: Memory,
-    pub registry: Option<register::Planned>,
-    pub root: Option<PathBuf>,
+    root: Option<PathBuf>,
+}
+
+/// The two records and the registry change that goes with them, decided and not written. `registry` is `None`
+/// only when the first record's scope needs none.
+pub(super) struct Pair {
+    pub first: Memory,
+    pub second: Memory,
+    registry: Option<register::Planned>,
+    root: Option<PathBuf>,
 }
 
 /// A handle without its `m:` prefix.
-pub(super) fn name(handle: &str) -> &str {
+fn name(handle: &str) -> &str {
     handle.strip_prefix("m:").unwrap_or(handle)
 }
 
@@ -60,18 +69,36 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
     Ok(Located {
         first: first.clone(),
         second: second.clone(),
-        registry: None,
         root: scopes.root.clone(),
     })
 }
 
 impl Located {
     /// The pair with the registry change its first record's scope needs.
-    pub(super) fn with_registry(self, call: &Call) -> Result<Self, Outcome> {
+    pub(super) fn planned(self, call: &Call) -> Result<Pair, Outcome> {
         let registry =
             scope::registry(call.env, self.root.as_deref(), self.first.scope, call.today)?;
-        Ok(Self { registry, ..self })
+        Ok(Pair {
+            first: self.first,
+            second: self.second,
+            registry,
+            root: self.root,
+        })
     }
+}
+
+/// Both records are readable and outside a read-only store.
+pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
+    for memory in both {
+        let path = memory.path.as_deref().unwrap_or(Path::new(""));
+        if memory.error.is_some() {
+            return defer("an unreadable record");
+        }
+        if in_read_only_store(store, &[path]) {
+            return defer("a record in a read-only store");
+        }
+    }
+    Ok(())
 }
 
 /// What every pair command does after its writes: the refusal of a failed write, else the registry refresh, the
@@ -79,7 +106,7 @@ impl Located {
 pub(super) fn finish(
     call: &Call,
     command: &str,
-    pair: &Located,
+    pair: &Pair,
     written: Result<String, PairFailure>,
 ) -> Outcome {
     let line = match written {
@@ -95,11 +122,6 @@ pub(super) fn finish(
     ];
     log_usage_line(call.store, &entry, call.env, call.cwd);
     done(format!("{line}\n"), String::new(), 0)
-}
-
-/// `usage::utc_stamp` of the call's environment, for the log lines a pair command writes.
-pub(super) fn stamp(call: &Call) -> String {
-    usage::utc_stamp(call.env)
 }
 
 /// Whether Python's exception of this class is an `OSError` or a `ValueError` (`UnicodeDecodeError` is one).

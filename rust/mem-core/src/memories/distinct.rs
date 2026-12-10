@@ -12,20 +12,20 @@
 
 use super::command::act::Call;
 use super::command::{Outcome, decided_then_locked, defer};
-use super::merge::writable_records;
-use super::pair::{Located, PairFailure, finish, locate, of_py, of_update, stamp};
+use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
+use crate::usage;
 use crate::yaml::Value;
 use std::path::Path;
 
 /// Everything `cmd_distinct` decides before its first write; `Err` is a deferral, or the refusal Python gives.
-fn decide(call: &Call, other: &str) -> Result<Located, Outcome> {
+fn decide(call: &Call, other: &str) -> Result<Pair, Outcome> {
     if !call.handle.starts_with("m:") && !other.starts_with("m:") {
         return defer("two names without `m:`: they may be notes");
     }
     let pair = locate(call, other)?;
     rewritable([&pair.first, &pair.second])?;
-    pair.with_registry(call)
+    pair.planned(call)
 }
 
 /// `_distinct_pair`'s change to `memory`: its `distinct_from` with `other` added, sorted, without repeats.
@@ -84,8 +84,13 @@ pub fn distinct_pair(
     ))
 }
 
-fn apply(call: &Call, pair: &Located) -> Outcome {
-    let written = distinct_pair(&pair.first, &pair.second, call.today, &stamp(call));
+fn apply(call: &Call, pair: &Pair) -> Outcome {
+    let written = distinct_pair(
+        &pair.first,
+        &pair.second,
+        call.today,
+        &usage::utc_stamp(call.env),
+    );
     finish(call, "distinct", pair, written)
 }
 
