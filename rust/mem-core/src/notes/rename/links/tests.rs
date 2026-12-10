@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 /// A store with `knowledge/cache/old.md` and a folder of notes beside it; the resolved path of the note.
 fn store() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("a temporary folder");
-    let root = std::fs::canonicalize(dir.path()).expect("a resolved root");
+    // `files::resolve`, as the command does: `canonicalize` adds a `\\?\` prefix on Windows that no link resolves to
+    let root = crate::files::resolve(dir.path());
     std::fs::create_dir_all(root.join("knowledge/cache")).expect("folders");
     std::fs::create_dir_all(root.join("knowledge/queue")).expect("folders");
     let old = root.join("knowledge/cache/old.md");
