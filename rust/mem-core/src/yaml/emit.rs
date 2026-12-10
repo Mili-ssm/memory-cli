@@ -189,7 +189,19 @@ mod tests {
 
     #[test]
     fn quotes_exactly_the_strings_that_would_read_back_as_another_type() {
-        let quoted = ["2026-11-07", "yes", "1234", "0x1f", "", "- a", "a: b"];
+        let quoted = [
+            "2026-11-07",
+            "yes",
+            "null",
+            "1234",
+            "1.5",
+            "0x1f",
+            "12:30",
+            "",
+            " ",
+            "- a",
+            "a: b",
+        ];
         for text in quoted {
             assert_eq!(
                 block(&map(vec![("k", s(text))])),
@@ -197,7 +209,7 @@ mod tests {
                 "{text:?}"
             );
         }
-        for text in ["a:b", "it's", "2026-11", "café ✓"] {
+        for text in ["a:b", "a#b", "it's", "?a", "2026-11", "1.5.0", "café ✓"] {
             assert_eq!(
                 block(&map(vec![("k", s(text))])),
                 format!("k: {text}\n"),

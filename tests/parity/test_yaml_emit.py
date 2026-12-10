@@ -196,7 +196,19 @@ def test_generated_records_are_written_within_the_contract(rust_dump, value, sty
 @example(
     value={"a": 70368744177664.62}, style="A"
 )  # an exact tie: Python's repr rounds to even, Rust's shortest up
+@example(
+    value={"a": 1e15, "b": 1e16, "c": 0.00001, "d": 1e22, "e": 1.5e22}, style="A"
+)  # repr switches to exponent
+@example(value={"a": -0.0, "b": 0.0001, "c": 123456789.125}, style="B")
 @given(value=FLOAT_RECORDS, style=st.sampled_from(sorted(STYLES)))
 def test_floats_are_written_exactly_as_pyyaml_does(rust_dump, value, style):
+    ours, theirs = check_contract(rust_dump, value, style)
+    assert ours == theirs
+
+
+@pytest.mark.parametrize("style", ["A", "B"])
+def test_a_long_string_is_never_folded_and_matches_pyyaml_bytes(rust_dump, style):
+    long = "word " * 400
+    value = {"k": long.rstrip(), "pad": long, "u": "café ✓ 日本"}
     ours, theirs = check_contract(rust_dump, value, style)
     assert ours == theirs
