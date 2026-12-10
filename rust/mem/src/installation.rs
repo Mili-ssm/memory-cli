@@ -8,7 +8,7 @@ use mem_core::platform::executables::resolve;
 use std::path::{Path, PathBuf};
 
 /// The interpreter the first line of `launcher` names: `#!<path>`, or `#!<path to env> <name>` with `name` looked up
-/// in `path` as the kernel's `env` would. Nothing else on the line. The Windows launcher is read by `trampoline`.
+/// in `path` as the kernel's `env` would. Nothing else on the line. The Windows launcher is not read: `venv_python`.
 fn shebang(launcher: &Path, path: Option<&str>) -> Option<PathBuf> {
     let bytes = std::fs::read(launcher).ok()?;
     let first = bytes.split(|b| *b == b'\n').next()?;
@@ -34,67 +34,30 @@ fn shebang(launcher: &Path, path: Option<&str>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The Python the Windows launcher `launcher_bytes` (an `.exe` trampoline) names, when it is an existing absolute
-/// file. Two trailer formats exist: uv's and pip's (distlib); anything else is unknown.
-fn trampoline(launcher_bytes: &[u8]) -> Option<PathBuf> {
-    if !launcher_bytes.starts_with(b"MZ") {
-        return None;
-    }
-    uv_trailer(launcher_bytes).or_else(|| distlib_shebang(launcher_bytes))
+/// The Python of the venv the Windows launcher sits in: `launcher` is in a folder named `Scripts` (any case) whose
+/// parent holds `pyvenv.cfg`, as uv and pip write it, and the interpreter is that folder's `python.exe`, which must
+/// exist. Anything else (the launcher's own bytes are not read) is unknown.
+fn venv_python(launcher: &Path) -> Option<PathBuf> {
+    let scripts = launcher.parent()?;
+    let named = scripts.file_name()?.eq_ignore_ascii_case("Scripts");
+    let python = scripts.join("python.exe");
+    (named && scripts.parent()?.join("pyvenv.cfg").is_file() && python.is_file()).then_some(python)
 }
 
-/// An existing absolute file named by `bytes` (UTF-8, no control characters).
-fn existing_absolute(bytes: &[u8]) -> Option<PathBuf> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty() || text.contains(char::is_control) {
-        return None;
-    }
-    let path = PathBuf::from(text);
-    (path.is_absolute() && path.is_file()).then_some(path)
-}
-
-/// uv's launcher ends with the Python path (UTF-8), its length as `u32` little-endian, then the magic `UVSC`.
-fn uv_trailer(bytes: &[u8]) -> Option<PathBuf> {
-    let body = bytes.strip_suffix(b"UVSC")?;
-    let (rest, length) = body.split_at_checked(body.len().checked_sub(4)?)?;
-    let length = usize::try_from(u32::from_le_bytes(length.try_into().ok()?)).ok()?;
-    let start = rest.len().checked_sub(length)?;
-    existing_absolute(&rest[start..])
-}
-
-/// pip's (distlib) launcher is a stub, then the line `#!<python>` (the path quoted when it has a space), then the
-/// zip of the script (`PK\x03\x04`). Nothing else on the line.
-fn distlib_shebang(bytes: &[u8]) -> Option<PathBuf> {
-    const ZIP: &[u8] = b"PK\x03\x04";
-    let zip = bytes.windows(ZIP.len()).position(|window| window == ZIP)?;
-    let before = &bytes[..zip];
-    let before = before.strip_suffix(b"\n")?;
-    let before = before.strip_suffix(b"\r").unwrap_or(before);
-    let line_start = before
-        .iter()
-        .rposition(|b| *b == b'\n')
-        .map_or(0, |at| at + 1);
-    let line = &before[line_start..];
-    let shebang = line.windows(2).rposition(|window| window == b"#!")?;
-    let named = &line[shebang + 2..];
-    let path = match named.strip_prefix(b"\"") {
-        Some(quoted) => quoted.strip_suffix(b"\"")?,
-        None => named,
-    };
-    let bare = !path.iter().any(|b| matches!(b, b'"' | b' ' | b'\t'));
-    if (!bare && named.first() != Some(&b'"')) || path.contains(&b'"') {
-        return None;
-    }
-    existing_absolute(path)
+/// `path` without the `\\?\` prefix Windows' `canonicalize` adds: Python gets and joins plain paths (`/` after a
+/// verbatim prefix is a literal character, and `PYTHONPATH` entries are not read in that form). Unchanged on POSIX.
+fn plain(path: PathBuf) -> PathBuf {
+    mem_core::files::without_verbatim(path)
 }
 
 /// The folder that holds the package `memory_cli` as `PACKAGE_DIR.parent` is in Python, when `root` (a `sys.path`
 /// entry) has it: `None` when it does not.
 fn parent_in(root: &Path) -> Option<PathBuf> {
-    let real = root
-        .join("memory_cli/core/resources.py")
-        .canonicalize()
-        .ok()?;
+    let real = plain(
+        root.join("memory_cli/core/resources.py")
+            .canonicalize()
+            .ok()?,
+    );
     root.join("memory_cli/__init__.py")
         .is_file()
         .then_some(())?;
@@ -152,20 +115,14 @@ fn package_parent(python: &Path) -> Option<PathBuf> {
     found.is_empty().then_some(first)
 }
 
-/// The `site-packages` folders of the installation of `python`: those under `<prefix>/lib/pythonX.Y` (POSIX), or
-/// the one `<venv>\Lib\site-packages` when `python` is `<venv>\Scripts\python.exe` of a venv (Windows has no
-/// `pythonX.Y` level, and only a venv's layout is known there). `None` when the folder cannot be listed.
+/// The `site-packages` folders of the installation of `python`: those under `<prefix>/lib/pythonX.Y` on POSIX, the
+/// one of a venv on Windows (`venv_site`). `None` when the folder cannot be listed.
 fn site_packages(python: &Path) -> Option<Vec<PathBuf>> {
-    let scripts = python.parent()?;
-    let prefix = scripts.parent()?;
-    if scripts
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("Scripts"))
-    {
-        let site = prefix.join("Lib/site-packages");
-        return (prefix.join("pyvenv.cfg").is_file() && site.is_dir()).then(|| vec![site]);
+    if cfg!(windows) {
+        return venv_site(python).map(|site| vec![site]);
     }
-    let sites = std::fs::read_dir(prefix.join("lib"))
+    let lib = python.parent()?.parent()?.join("lib");
+    let sites = std::fs::read_dir(lib)
         .ok()?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_string_lossy().starts_with("python"))
@@ -173,6 +130,12 @@ fn site_packages(python: &Path) -> Option<Vec<PathBuf>> {
         .filter(|site| site.is_dir())
         .collect();
     Some(sites)
+}
+
+/// `<venv>\Lib\site-packages` for `python` = `<venv>\Scripts\python.exe` (Windows has no `pythonX.Y` level).
+fn venv_site(python: &Path) -> Option<PathBuf> {
+    let site = python.parent()?.parent()?.join("Lib").join("site-packages");
+    site.is_dir().then_some(site)
 }
 
 /// The Python that runs the engine of this installation and the folder that holds its `memory_cli`.
@@ -195,7 +158,7 @@ impl Install {
     /// The package data folder of the engine (`resources.TEMPLATES`).
     #[must_use]
     pub fn templates(&self) -> PathBuf {
-        self.package_parent.join("memory_cli/templates")
+        self.package_parent.join("memory_cli").join("templates")
     }
 }
 
@@ -204,7 +167,7 @@ impl Install {
 pub fn interpreter(env: &Env) -> Option<PathBuf> {
     let launcher = fallback::launcher()?;
     if cfg!(windows) {
-        trampoline(&std::fs::read(launcher).ok()?)
+        venv_python(&launcher)
     } else {
         shebang(&launcher, env.get_exact("PATH"))
     }
@@ -221,7 +184,7 @@ pub fn install(env: &Env) -> Option<Install> {
         std::env::split_paths(value).find(|entry| entry.join("memory_cli/__init__.py").is_file())
     });
     if let Some(entry) = first_on_path
-        && entry.canonicalize().ok().as_ref() != Some(&package_parent)
+        && entry.canonicalize().ok().map(plain).as_ref() != Some(&package_parent)
     {
         return None;
     }
@@ -235,7 +198,8 @@ pub fn install(env: &Env) -> Option<Install> {
 mod tests {
     #[cfg(unix)]
     use super::shebang;
-    use super::{package_parent, trampoline};
+    use super::{package_parent, venv_python, venv_site};
+    use std::path::Path;
 
     #[test]
     #[cfg(unix)]
@@ -343,103 +307,63 @@ mod tests {
         assert_eq!(package_parent(&python), None);
     }
 
-    /// A launcher file the way uv writes it: a stub, then the path, its length and the magic.
-    fn uv_launcher(path: &[u8], length: u32, magic: &[u8]) -> Vec<u8> {
-        [b"MZ stub".as_slice(), path, &length.to_le_bytes(), magic].concat()
-    }
-
-    /// A launcher file the way distlib writes it: a stub, the shebang line, then the zip.
-    fn distlib_launcher(line: &[u8]) -> Vec<u8> {
-        [b"MZ stub".as_slice(), line, b"PK\x03\x04 zip data"].concat()
+    #[test]
+    fn a_windows_launcher_names_the_python_of_its_venv() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let venv = dir.path().join("venv");
+        let launcher = |folder: &str| venv.join(folder).join("mem-py.exe");
+        let make = |folder: &str| {
+            std::fs::create_dir_all(venv.join(folder)).expect("scripts");
+            std::fs::write(venv.join(folder).join("python.exe"), "").expect("python");
+        };
+        make("Scripts");
+        // no `pyvenv.cfg`: not known to be a venv
+        assert_eq!(venv_python(&launcher("Scripts")), None);
+        std::fs::write(venv.join("pyvenv.cfg"), "").expect("cfg");
+        assert_eq!(
+            venv_python(&launcher("Scripts")),
+            Some(venv.join("Scripts/python.exe"))
+        );
+        // the folder name is compared without case; another name is not a venv layout
+        make("scripts");
+        assert_eq!(
+            venv_python(&launcher("scripts")),
+            Some(venv.join("scripts/python.exe"))
+        );
+        make("bin");
+        assert_eq!(venv_python(&launcher("bin")), None);
+        // the interpreter must exist
+        std::fs::remove_file(venv.join("Scripts/python.exe")).expect("remove");
+        assert_eq!(venv_python(&launcher("Scripts")), None);
+        assert_eq!(venv_python(Path::new("mem-py.exe")), None);
     }
 
     #[test]
-    fn a_uv_launcher_names_its_python_by_the_trailer() {
+    #[cfg(unix)]
+    fn a_posix_folder_named_scripts_is_an_ordinary_prefix() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let python = dir.path().join("python.exe");
-        std::fs::write(&python, "").expect("python");
-        let path = python.to_str().expect("utf-8").as_bytes();
-        let size = u32::try_from(path.len()).expect("short");
+        let python = dir.path().join("Scripts/python3");
+        package_at(&dir.path().join("lib/python3.12/site-packages"));
+        // `Scripts` here is the prefix's own `bin` stand-in: the POSIX layout `<prefix>/lib/pythonX.Y` still rules
+        std::fs::create_dir_all(dir.path().join("Scripts")).expect("folder");
         assert_eq!(
-            trampoline(&uv_launcher(path, size, b"UVSC")),
-            Some(python.clone())
+            package_parent(&python),
+            Some(
+                dir.path()
+                    .join("lib/python3.12/site-packages")
+                    .canonicalize()
+                    .expect("real")
+            )
         );
-        // the other magic, a wrong or too long length, a cut trailer, a relative or missing path
-        assert_eq!(trampoline(&uv_launcher(path, size, b"UVPY")), None);
-        assert_eq!(trampoline(&uv_launcher(path, size - 1, b"UVSC")), None);
-        assert_eq!(trampoline(&uv_launcher(path, size + 1, b"UVSC")), None);
-        assert_eq!(trampoline(&uv_launcher(path, u32::MAX, b"UVSC")), None);
-        assert_eq!(trampoline(&uv_launcher(path, size, b"UVSC")[..14]), None);
-        assert_eq!(trampoline(b"MZUVSC"), None);
-        assert_eq!(trampoline(&uv_launcher(b"python.exe", 10, b"UVSC")), None);
-        let missing = dir.path().join("none.exe");
-        let missing = missing.to_str().expect("utf-8").as_bytes();
-        let size = u32::try_from(missing.len()).expect("short");
-        assert_eq!(trampoline(&uv_launcher(missing, size, b"UVSC")), None);
-        // not an executable
-        let mut text = uv_launcher(path, size, b"UVSC");
-        text[0] = b'#';
-        assert_eq!(trampoline(&text), None);
-    }
-
-    #[test]
-    fn a_distlib_launcher_names_its_python_by_the_shebang_before_the_zip() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let python = dir.path().join("with space/python.exe");
-        std::fs::create_dir_all(python.parent().expect("parent")).expect("folder");
-        std::fs::write(&python, "").expect("python");
-        let plain = dir.path().join("python.exe");
-        std::fs::write(&plain, "").expect("python");
-        let (spaced, plain) = (
-            python.to_str().expect("utf-8"),
-            plain.to_str().expect("utf-8"),
-        );
-        let at = |line: String| trampoline(&distlib_launcher(line.as_bytes()));
-        assert_eq!(
-            at(format!("#!{plain}\r\n")),
-            Some(dir.path().join("python.exe"))
-        );
-        assert_eq!(
-            at(format!("#!{plain}\n")),
-            Some(dir.path().join("python.exe"))
-        );
-        assert_eq!(at(format!("#!\"{spaced}\"\r\n")), Some(python.clone()));
-        assert_eq!(
-            at(format!("#!\"{plain}\"\n")),
-            Some(dir.path().join("python.exe"))
-        );
-        // unquoted with a space, extra words, an unclosed or inner quote, no newline, relative, missing
-        assert_eq!(at(format!("#!{spaced}\n")), None);
-        assert_eq!(at(format!("#!{plain} -E\n")), None);
-        assert_eq!(at(format!("#!\"{plain}\" -E\n")), None);
-        assert_eq!(at(format!("#!\"{plain}\n")), None);
-        assert_eq!(at(format!("#!{plain}")), None);
-        assert_eq!(at("#!python.exe\n".to_owned()), None);
-        assert_eq!(at(format!("#!{plain}.missing\n")), None);
-        assert_eq!(at("\n".to_owned()), None);
-        assert_eq!(trampoline(b"MZ stub without a zip"), None);
     }
 
     #[test]
     fn a_venv_on_windows_has_one_site_packages_under_lib() {
         let dir = tempfile::tempdir().expect("temp dir");
         let python = dir.path().join("venv/Scripts/python.exe");
+        assert_eq!(venv_site(&python), None);
         let site = dir.path().join("venv/Lib/site-packages");
         package_at(&site);
-        // without `pyvenv.cfg` it is not known to be a venv
-        assert_eq!(package_parent(&python), None);
-        std::fs::write(dir.path().join("venv/pyvenv.cfg"), "").expect("cfg");
-        assert_eq!(
-            package_parent(&python),
-            Some(site.canonicalize().expect("real"))
-        );
-        // an editable folder together with the wheel is two folders
-        std::fs::write(
-            site.join("_x.pth"),
-            dir.path().join("venv").to_str().expect("utf-8"),
-        )
-        .expect("pth");
-        package_at(&dir.path().join("venv"));
-        assert_eq!(package_parent(&python), None);
+        assert_eq!(venv_site(&python), Some(site));
     }
 }

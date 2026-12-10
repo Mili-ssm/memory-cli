@@ -3,7 +3,7 @@
 //! runs that entry itself and does not hand the start back to this binary (no loop). Python checks
 //! the clock pin, `MEM_REQUIRE_PROTOCOL` and everything else, so the binary behaves exactly as the Python entry did.
 //!
-//! The interpreter is the one the sibling `mem-py` names (`installation::interpreter`, Unix), else the `python` of the
+//! The interpreter is the one the sibling `mem-py` names (`installation::interpreter`), else the `python` of the
 //! installation this binary sits in (`python_of`), never one searched on `PATH`. The stub takes no decision from where
 //! `memory_cli` is (`installation::install` does, for the native paths of `mem`): `python -m memory_cli` imports
 //! whatever Python itself would, as the console script it replaces did.

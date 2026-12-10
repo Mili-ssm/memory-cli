@@ -8,7 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Rust port, step 1: the wheel ships a native `mem` binary, built with Rust 1.99 when you build from source. It runs every command through the Python engine of the same installation, so behavior is unchanged. The Python entry point is also installed as `mem-py`. The wheel is now platform-specific (one per OS and architecture).
 - Rust port: `mem-settle` is now a native binary (a console script before) that runs the Python `mem-settle` of the same installation; behavior is unchanged. `python -m memory_cli --bin mem-settle` hands over to the binary beside its interpreter, and `MEM_IMPL=python` runs the Python entry directly. An editable install has no binary and keeps running Python.
-- Rust port: on Windows the binary now reads the `mem-py` launcher (uv or pip trampoline) of a venv install and answers natively the hooks `session-start-sync`, `session-end`, `pre-compact` and `session-index`, the `init` templates and the `mem-settle` plan, which Python ran there before. It still hands over when it cannot learn the installation exactly (a non-venv Python, an unknown launcher).
+- Rust port: on Windows the binary now finds the installation of a venv (the `mem-py` launcher sits in the venv's `Scripts` folder, next to `pyvenv.cfg`) and answers natively the hooks `session-start-sync`, `session-end`, `pre-compact` and `session-index` and the `mem-settle` plan, which Python ran there before. It still hands over when it cannot learn the installation exactly (a non-venv Python). `init` still runs in Python on Windows.
 
 ### Added
 

@@ -24,15 +24,15 @@ fn arguments<'a>(entry: Option<&'a str>, args: &[&'a str]) -> Vec<&'a str> {
 }
 
 /// `child_env` of `core/resources.py`: the folder with `memory_cli` first on `PYTHONPATH`.
-fn python_path(package_parent: &Path, current: &str) -> String {
+fn python_path(package_parent: &Path, current: &str, separator: &str) -> String {
     let mut parts = vec![package_parent.to_string_lossy().into_owned()];
     parts.extend(
         current
-            .split(':')
+            .split(separator)
             .filter(|part| !part.is_empty())
             .map(str::to_owned),
     );
-    parts.join(":")
+    parts.join(separator)
 }
 
 /// Starts `entry` (a console script, `None` for `mem`) with `args` and does not wait on it; its output is discarded
@@ -78,6 +78,7 @@ fn spawn(
             python_path(
                 install.package_parent(),
                 env.get_exact("PYTHONPATH").unwrap_or_default(),
+                if cfg!(windows) { ";" } else { ":" },
             ),
         )
         .stdin(stdin)
@@ -105,7 +106,13 @@ mod tests {
     #[test]
     fn the_package_folder_comes_first_on_the_python_path() {
         let folder = std::path::Path::new("/site");
-        assert_eq!(python_path(folder, ""), "/site");
-        assert_eq!(python_path(folder, "/a::/b"), "/site:/a:/b");
+        assert_eq!(python_path(folder, "", ":"), "/site");
+        assert_eq!(python_path(folder, "/a::/b", ":"), "/site:/a:/b");
+        // Windows separates with `;`, and a `:` there is a drive
+        let folder = std::path::Path::new(r"C:\site");
+        assert_eq!(
+            python_path(folder, r"D:\a;;E:\b", ";"),
+            r"C:\site;D:\a;E:\b"
+        );
     }
 }
