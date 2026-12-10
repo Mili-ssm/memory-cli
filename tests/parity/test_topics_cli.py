@@ -252,6 +252,33 @@ def test_a_call_python_must_answer_is_handed_over_before_any_write(name, command
     assert not (tmp_path / "lone-data").exists()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="a folder cannot be made unsearchable here (Windows, or root)",
+)
+def test_a_note_folder_that_cannot_be_searched_is_handed_over(commands, tmp_path):
+    # Python 3.12 raises on the failed stat of a note (`mem: cannot find: [Errno ...]`); the binary leaves it to Python.
+    def unsearchable(root: Path) -> None:
+        store(root)
+        (root / "knowledge" / "alpha").chmod(0o444)
+
+    folder = tmp_path / "lone" / "hub" / "knowledge" / "alpha"
+    try:
+        same(commands, (tmp_path / "both", unsearchable), [], "rust")
+        root = build(tmp_path / "lone", unsearchable)
+        folder.chmod(0o755)
+        before = snapshot(root)
+        folder.chmod(0o444)
+        code, _, err, _ = run(commands["lone"], root, tmp_path / "lone-data", [], {})
+        assert code != 0
+        assert "mem-py" in err
+        folder.chmod(0o755)
+        assert snapshot(root) == before
+    finally:
+        for hidden in tmp_path.glob("*/hub/knowledge/alpha"):
+            hidden.chmod(0o755)
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="other systems refuse the bytes")
 def test_a_non_text_environment_or_argument_is_handed_over(commands, tmp_path):
     root = build(tmp_path, store)

@@ -76,13 +76,12 @@ fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
     }
 }
 
-/// `(kind, path, rel)` of the typed notes: `literature/*/*.md` and `knowledge/*/*.md` (not `README.md`),
-/// `research/*/README.md`; regular files, no hidden component.
-pub(super) fn note_files(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
+/// `(kind, path, rel)` of what the note globs match, before Python's `is_file` and hidden checks.
+fn candidates(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
     let mut found = Vec::new();
     for kind in ["literature", "knowledge", "research"] {
         for (folder, dir) in files::subfolders(&root.join(kind)) {
-            let candidates = if kind == "research" {
+            let matches = if kind == "research" {
                 files::glob_suffix(&dir, "README.md")
                     .into_iter()
                     .filter(|(name, _)| files::is_named(name, "README.md"))
@@ -93,15 +92,31 @@ pub(super) fn note_files(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
                     .filter(|(name, _)| !files::is_named(name, "README.md"))
                     .collect::<Vec<_>>()
             };
-            for (name, path) in candidates {
-                let hidden = folder.starts_with('.') || name.starts_with('.');
-                if !hidden && files::is_file(&path) {
-                    found.push((kind, path, format!("{kind}/{folder}/{name}")));
-                }
+            for (name, path) in matches {
+                found.push((kind, path, format!("{kind}/{folder}/{name}")));
             }
         }
     }
     found
+}
+
+/// `(kind, path, rel)` of the typed notes: `literature/*/*.md` and `knowledge/*/*.md` (not `README.md`),
+/// `research/*/README.md`; regular files, no hidden component.
+pub(super) fn note_files(root: &Path) -> Vec<(&'static str, PathBuf, String)> {
+    candidates(root)
+        .into_iter()
+        .filter(|(_, path, rel)| {
+            let hidden = rel.split('/').skip(1).any(|part| part.starts_with('.'));
+            !hidden && files::is_file(path)
+        })
+        .collect()
+}
+
+/// Whether Python's `is_file` on a note candidate raises (see [`files::stat_raises`]).
+pub(super) fn stat_raises(root: &Path) -> bool {
+    candidates(root)
+        .iter()
+        .any(|(_, path, _)| files::stat_raises(path))
 }
 
 /// The typed notes below `root`, sorted by path.

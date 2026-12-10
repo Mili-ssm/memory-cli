@@ -222,6 +222,18 @@ pub fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// Whether `Path.is_file()` raises on `path` in Python 3.12: `stat` fails with anything but "not found" or "not a
+/// folder" (a folder that cannot be searched, say). The caller leaves such a call to Python.
+#[must_use]
+pub fn stat_raises(path: &Path) -> bool {
+    fs::metadata(path).is_err_and(|error| {
+        !matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+    })
+}
+
 /// Whether a file or folder name equals `wanted` as `pathlib` compares it on this platform.
 #[must_use]
 pub fn is_named(name: &str, wanted: &str) -> bool {

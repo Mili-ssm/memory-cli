@@ -24,7 +24,7 @@ fn command() -> Command {
         )
 }
 
-/// What `mem topics WORDS...` asks: the subtree to print (`None`: all), `None` when Python must answer it first.
+/// What `mem topics [ID]` asks: the subtree to print (`None`: all), `None` when Python must answer it first.
 fn plan(rest: &[OsString], env: &Env) -> Option<Step<Option<String>>> {
     if cli::defers_for_sandbox_clock_or_protocol(env) || !cli::environment_is_text() {
         return None;

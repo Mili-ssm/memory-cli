@@ -1,6 +1,7 @@
 //! `mem topics`: the topic tree with note counts (`commands.read.topic_tree`). The command layer (printing) lives in
 //! the binary.
 
+use super::discover;
 use super::find::{Filters, Stop, matching_notes};
 use super::meta::get;
 use super::topics::{Topics, unknown_topic_message};
@@ -27,8 +28,13 @@ pub struct Tree {
 /// The tree below `topic`, or below every domain when there is none (an empty id is none).
 ///
 /// # Errors
-/// [`Stop`]: an unknown topic or a topics file Python rejects (its message), or a case left to Python.
+/// [`Stop`]: an unknown topic or a topics file Python rejects (its message), or a case left to Python (among them a
+/// path whose `stat` fails for another reason than being missing).
 pub fn topic_tree(root: &Path, topic: Option<&str>) -> Result<Tree, Stop> {
+    // Python 3.12 raises on a stat that fails for another reason than a missing path; its text is not reproduced.
+    if files::stat_raises(&root.join("topics.yaml")) || discover::stat_raises(root) {
+        return Err(Stop::Unsupported);
+    }
     let known = Topics::load(root)?;
     let topic = topic.filter(|t| !t.is_empty());
     if let Some(topic) = topic
