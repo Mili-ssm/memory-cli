@@ -58,8 +58,9 @@ pub(crate) fn new_group() -> Option<String> {
     Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-/// Whether a sandboxed session makes Python answer first. Only `hook`, `curate`, `remember`, `settle`,
-/// `project-synthesis`, `session-index` and `projects link`/`unlink` ask this: they have no native sandboxed path.
+/// Whether a sandboxed session makes Python answer first. `hook`, `curate`, `remember`, `settle`,
+/// `project-synthesis` and `session-index` ask this: they have no native sandboxed path. `projects link`/`unlink`
+/// ask it too, then refuse natively ([`projects_refusal`]).
 /// The commands that resolve memory locations (`memories`, `search`, `show`, the handle-based writes) do not ask:
 /// they pass `sandbox::active` to the location resolution, which drops the link, parents and children. `memories`,
 /// `new` and `synthesis` also ask [`sandbox_gate`] for Python's refusal table.
