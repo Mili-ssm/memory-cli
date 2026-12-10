@@ -216,6 +216,9 @@ fn configured(manifest: &Path) -> Facts<Vec<(&'static str, bool)>> {
 /// `datetime.fromisoformat(t).isoformat()` for the times the hook log writes (`...Z`) and the same with an offset or
 /// none; `None` for any other spelling (Python accepts more forms, and refuses some that look alike).
 fn iso_stamp(text: &str) -> Option<String> {
+    if !text.is_ascii() {
+        return None; // before any byte slicing: a cut inside a multi-byte character would panic
+    }
     let (stamp, offset) = match text.len() {
         19 => (text, ""),
         20 if text.ends_with('Z') => (&text[..19], "+00:00"),
@@ -229,8 +232,7 @@ fn iso_stamp(text: &str) -> Option<String> {
             .all(|b| b.is_ascii_digit())
             .then(|| pair.parse::<u32>().ok())?
     };
-    let shaped = text.is_ascii()
-        && bytes[10] == b'T'
+    let shaped = bytes[10] == b'T'
         && bytes[13] == b':'
         && bytes[16] == b':'
         && dates::iso_date(&stamp[..10]).is_ok_and(|day| day == stamp[..10]);
@@ -535,6 +537,21 @@ mod tests {
     use mem_core::config::Env;
     use serde_json::json;
     use std::path::Path;
+
+    #[test]
+    fn a_non_ascii_stamp_of_any_length_is_skipped() {
+        for text in [
+            "2026-01-02T03:04:05\u{e9}+00:00",
+            "2026-01-02T03:04:\u{e9}Z",
+            "\u{e9}026-01-02T03:04:05Z",
+        ] {
+            assert_eq!(iso_stamp(text), None, "{text}");
+        }
+        assert_eq!(
+            iso_stamp("2026-01-02T03:04:05Z").as_deref(),
+            Some("2026-01-02T03:04:05+00:00")
+        );
+    }
 
     #[test]
     fn only_the_exact_spellings_are_native() {

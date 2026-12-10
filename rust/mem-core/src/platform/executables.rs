@@ -55,9 +55,8 @@ fn lower_suffix(path: &Path) -> String {
 }
 
 /// `is_executable`: `path` is a file the system can run: an execute bit on Unix, an `.exe`/`.cmd`/`.bat` name on
-/// Windows. Unix tests the mode bits (`0o111`), where Python asks `os.access(X_OK)`. The two differ only for a file
-/// whose execute bit belongs to another user or that sits on a `noexec` mount; matching Python there needs libc
-/// `access()` (an `unsafe` call or a new dependency), so the port accepts the gap.
+/// Windows. Unix asks `access(2)` with `X_OK`, as Python's `os.access` does (an execute bit
+/// of another user or a `noexec` mount counts the same way).
 #[must_use]
 pub fn is_executable(path: &Path) -> bool {
     is_executable_for(WINDOWS, path)
@@ -73,9 +72,7 @@ pub fn is_executable_for(windows: bool, path: &Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|info| info.permissions().mode() & 0o111 != 0)
+        rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
     }
     #[cfg(not(unix))]
     {
@@ -366,6 +363,19 @@ mod tests {
         std::env::set_current_dir(folder).unwrap();
         body();
         std::env::set_current_dir(before).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_posix_executable_means_access_x_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool");
+        fs::write(&file, "x").unwrap();
+        for (mode, expected) in [(0o644, false), (0o755, true)] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(is_executable_for(false, &file), expected, "{mode:o}");
+        }
     }
 
     #[cfg(unix)]

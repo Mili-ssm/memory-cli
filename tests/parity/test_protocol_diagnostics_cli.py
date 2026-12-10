@@ -605,6 +605,14 @@ DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
         lambda w: w.log(stamp("signal"), stamp(t="2026-02-30T10:00:00Z")),
         {},
     ),
+    "log-time-non-ascii-of-25-bytes": (
+        (*HOST, "claude"),
+        lambda w: w.log(
+            stamp("signal"),
+            '{"t": "2026-12-10T10:00:0é+00:0", "hook": "session-end", "host": "claude"}',
+        ),
+        {},
+    ),
     "log-line-nan": ((*HOST, "claude"), lambda w: w.log(stamp(), '{"x": NaN}'), {}),
     "log-line-lone-surrogate": (
         (*HOST, "claude"),
