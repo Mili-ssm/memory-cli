@@ -12,6 +12,7 @@ use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
 use mem_core::memories::{ShowCall, show_memories};
 use mem_core::notes::{self, Answer, Flags, Mode, Resolved, synthesis_block};
+use mem_core::platform::text_mode;
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
 use std::path::Path;
@@ -157,7 +158,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         flags,
     } = request;
     if mode.outline && !sections.is_empty() {
-        eprintln!("mem: --outline and --section cannot be used together");
+        text_mode::write_stderr("mem: --outline and --section cannot be used together\n");
         return Some(2);
     }
     let with_prefix = |prefix: &str| paths.iter().filter(|p| p.starts_with(prefix)).count();
@@ -266,9 +267,12 @@ fn show(root: &Path, paths: &[String], mode: &Mode) -> Result<Vec<String>, i32> 
                 ok &= readable;
             }
             Resolved::Many(found) => {
-                eprintln!("ambiguous: {arg} matches {} notes:", found.len());
+                text_mode::write_stderr(&format!(
+                    "ambiguous: {arg} matches {} notes:\n",
+                    found.len()
+                ));
                 for rel in found.iter().take(AMBIGUOUS_LISTED) {
-                    eprintln!("{rel}");
+                    text_mode::write_stderr(&format!("{rel}\n"));
                 }
                 blocks.push(format!(
                     "== {arg}\n(ambiguous: {} notes match)",
@@ -277,7 +281,9 @@ fn show(root: &Path, paths: &[String], mode: &Mode) -> Result<Vec<String>, i32> 
                 ok = false;
             }
             Resolved::None => {
-                eprintln!("mem: no note {arg}; find it with: mem search \"<words>\"");
+                text_mode::write_stderr(&format!(
+                    "mem: no note {arg}; find it with: mem search \"<words>\"\n"
+                ));
                 ok = false;
             }
         }

@@ -10,6 +10,7 @@ use mem_core::config::local_time;
 use mem_core::files::io_error;
 use mem_core::headless::{self, Errors, ParseError, Parsed, RunError, Session};
 use mem_core::platform::file_journal::take_run_lock;
+use mem_core::platform::text_mode;
 use mem_core::platform::{files, locks};
 use mem_core::py::{self, PyError};
 use serde_json::Value;
@@ -470,7 +471,7 @@ pub(super) fn start(plan: &RunPlan) -> i32 {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(error) => {
-            eprintln!("mem-settle: {}", error.text());
+            text_mode::write_stderr(&format!("mem-settle: {}\n", error.text()));
             return 1;
         }
     };

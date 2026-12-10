@@ -17,6 +17,7 @@ mod verdicts;
 use crate::protocol;
 use cli::Command;
 use mem_core::config::Env;
+use mem_core::platform::text_mode;
 use plan::Store;
 use std::ffi::OsString;
 
@@ -49,6 +50,9 @@ fn no_store(command: Command, shown: Option<&str>) -> i32 {
     if command == Command::Run {
         return 0;
     }
-    eprintln!("mem-settle: no store at {}", shown.unwrap_or("None"));
+    text_mode::write_stderr(&format!(
+        "mem-settle: no store at {}\n",
+        shown.unwrap_or("None")
+    ));
     2
 }
