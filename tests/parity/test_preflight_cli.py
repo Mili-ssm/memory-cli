@@ -73,6 +73,8 @@ ARGV = {
 }
 # argv forms that name no command: the preflight still runs before the command line is read
 EXTRA_ARGV = {"help": ("--help",), "version": ("--version",), "empty": ()}
+# commands that share one entry of COMMANDS with the one ARGV names (`pairs::run`)
+SHARED_ARGV = {"distinct": ("distinct", "a", "b"), "supersede": ("supersede", "a", "b")}
 HOOK_PAYLOAD = b'{"session_id": "s", "hook_event_name": "SessionStart"}'
 BAD_PINS = [
     "tomorrow",
@@ -198,7 +200,11 @@ def python() -> list[str]:
 
 
 COMMANDS = pytest.mark.parametrize("name", ARGV)
-ROWS = {**ARGV, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
+ROWS = {
+    **ARGV,
+    **{f"pairs::{key}": value for key, value in SHARED_ARGV.items()},
+    **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()},
+}
 REFUSED_ROWS = pytest.mark.parametrize("name", ROWS)
 
 
