@@ -407,7 +407,7 @@ def _slow_run(command: list[str], root: Path, files: Files) -> Result:
 
 # --- what goes to Python ------------------------------------------------------------------------------------------
 
-# `session-start-sync` and `pre-compact` are native on the Claude host (Task 11d): their plain forms are compared with
+# `session-start-sync`, `pre-compact` and `session-end` are native on the Claude host (Task 11d): their plain forms are compared with
 # Python in `test_hook_start_cli.py`; only the Codex forms, which Python reads config files for, are deferred here.
 # `post-compact` is native on both hosts: `test_hook_post_compact_cli.py`.
 DEFERRED = {
@@ -417,7 +417,8 @@ DEFERRED = {
     "session-index-status-with-bad-host": ["session-index", "status", "--host", "x"],
     "session-start-sync-codex": ["session-start-sync", "--host", "codex"],
     "pre-compact-codex": ["pre-compact", "--host", "codex"],
-    "session-end": ["session-end"],
+    "session-end-codex": ["session-end", "--host", "codex"],
+    "session-end-tail": ["session-end", "--tail"],
     "subagent-start-codex": ["subagent-start", "--host", "codex"],
     "subagent-start-bad-host": ["subagent-start", "--host", "x"],
     "unknown-event": ["no-such-event"],

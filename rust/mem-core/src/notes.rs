@@ -18,6 +18,7 @@ mod show;
 mod split;
 mod stats;
 mod synthesis;
+mod topic_tree;
 mod topics;
 
 pub use check::{Problem, check, check_scoped};
@@ -45,6 +46,7 @@ pub use synthesis::{
     AttachRequest, Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb,
     attach_note, new_synthesis, write_part,
 };
+pub use topic_tree::{Row as TopicRow, Tree as TopicTree, topic_tree};
 pub use topics::{Topics, TopicsError, unknown_topic_message};
 
 use crate::yaml::Value;

@@ -10,6 +10,7 @@ mod curation;
 mod distinct;
 mod edit;
 mod lifetimes;
+mod lifetimes_report;
 mod listing;
 mod load;
 pub mod locations;
@@ -46,6 +47,7 @@ pub use curation::{
 };
 pub use distinct::{distinct, distinct_deferral, distinct_pair};
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
+pub use lifetimes_report::{LifetimesCall, lifetimes_report};
 pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, StatsCall, Which, memories, memory_line,
     rules as rules_listing,

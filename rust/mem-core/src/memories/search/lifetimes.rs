@@ -90,4 +90,12 @@ mod tests {
             Some(9)
         );
     }
+
+    #[test]
+    fn a_crlf_settings_file_is_read_as_on_lf() {
+        assert_eq!(
+            forget_after_of("lifetimes:\r\n  forget_after: 9\r\n"),
+            Some(9)
+        );
+    }
 }

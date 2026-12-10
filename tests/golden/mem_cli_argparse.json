@@ -19,6 +19,11 @@
   "stderr": "",
   "stdout": "usage: mem index [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
  },
+ "help lifetimes": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem lifetimes [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+ },
  "help protocol": {
   "code": 0,
   "stderr": "",
@@ -43,5 +48,10 @@
   "code": 0,
   "stderr": "",
   "stdout": "usage: mem show [-h] [--section SECTION] [--outline] [--ranges] [--all]\n                [--project NAME] [--stored]\n                PATH [PATH ...]\n\npositional arguments:\n  PATH\n\noptions:\n  -h, --help         show this help message and exit\n  --section SECTION  a `## ` section to print (repeatable)\n  --outline          list headings with line numbers\n  --ranges           with --outline: print start-end lines and word count per\n                     heading\n  --all              a synthesis: print the whole file, not its outline\n  --project NAME     read a memory of this registered project\n  --stored           a synthesis: print each reference as stored, not as\n                     `[n]`, the place of its note on the `Sources:` line\n"
+ },
+ "help topics": {
+  "code": 0,
+  "stderr": "",
+  "stdout": "usage: mem topics [-h] [ID]\n\npositional arguments:\n  ID          print only this topic's subtree\n\noptions:\n  -h, --help  show this help message and exit\n"
  }
 }

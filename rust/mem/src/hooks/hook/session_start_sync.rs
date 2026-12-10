@@ -26,7 +26,7 @@ const COMMAND: [&str; 6] = [
 
 /// `env` with `MEM_STORE` / `MEM_MEMORIES` as `store_env.store_env` exports them; `None` when Python would spell the
 /// default store in a way this port does not.
-fn exported(env: &Env) -> Option<Env> {
+pub(super) fn exported(env: &Env) -> Option<Env> {
     let mut out = env.clone();
     let from_option = env
         .get_exact(OPTION_STORE)
