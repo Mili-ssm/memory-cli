@@ -23,6 +23,7 @@ from parity import yaml_canon
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+MEM_NAME = "mem.exe" if os.name == "nt" else "mem"  # Windows starts a program by its suffix
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 TODAY = datetime.date(2026, 12, 6)
 NOW = "1796544000"  # 2026-12-06T08:00:00Z

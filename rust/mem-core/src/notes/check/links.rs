@@ -66,7 +66,7 @@ fn windows_odd(file_part: &str) -> bool {
 }
 
 /// Whether the rule of broken links judges the links of `text` as Python does (none reads differently).
-pub(super) fn text_is_judged(text: &str) -> bool {
+pub(in crate::notes) fn text_is_judged(text: &str) -> bool {
     !relative_links(text, false)
         .iter()
         .any(|link| windows_odd(&link.file_part))

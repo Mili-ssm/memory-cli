@@ -458,12 +458,17 @@ def unlocked_on_reset(monkeypatch):
 @pytest.mark.usefixtures("unlocked_on_reset")
 def test_a_read_only_target_refuses_before_any_write(setup, message, lone, machine, tmp_path):
     work = reset(machine, tmp_path / "m")
-    setup(work)
-    before = snapshot(work)
-    code, out, err = renamed((lone, machine, tmp_path), rename(), setup)
-    assert (code, out) == (1, "")
-    assert err.startswith("mem: not writable: ") and message in err
-    assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
+    try:
+        setup(work)
+        before = snapshot(work)
+        code, out, err = renamed((lone, machine, tmp_path), rename(), setup)
+        assert (code, out) == (1, "")
+        assert err.startswith("mem: not writable: ") and message in err
+        assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
+    finally:  # give write access back, so pytest can delete the folders
+        for folder in (tmp_path / "m", *(tmp_path / "m").rglob("*")):
+            if folder.is_dir() and not folder.is_symlink():
+                folder.chmod(folder.stat().st_mode | 0o700)
 
 
 # --- what Python answers -------------------------------------------------------------------------------------------

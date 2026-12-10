@@ -7,9 +7,11 @@
 
 mod memories;
 mod rules;
+mod stats;
 
 pub use memories::{Call as MemoriesCall, Options as MemoriesOptions, Shape, Which, memories};
 pub use rules::{Call as RulesCall, More, rules};
+pub use stats::{Call as StatsCall, memory_line};
 
 use super::{Memory, Outcome, defer};
 

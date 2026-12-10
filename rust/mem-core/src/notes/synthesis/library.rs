@@ -1,6 +1,6 @@
 //! The syntheses a `--deep` search lists (`syntheses/edit.py::match_sections`, over `document.load`).
 
-use super::verdict::{Loaded, load};
+use super::verdict::{Loaded, is_summary, load};
 use crate::memories::{is_stopword, tokenize};
 use crate::notes::Stop;
 use crate::py;
@@ -29,6 +29,18 @@ impl Library {
     /// [`Stop::Unsupported`] for a file that does not load cleanly or that this port reads differently.
     pub fn load(root: &Path) -> Result<Self, Stop> {
         load(root).map(Self)
+    }
+
+    /// The syntheses, and the parts of them all: every section but the summary (`_stats_note_lines`).
+    #[must_use]
+    pub fn counts(&self) -> (usize, usize) {
+        let parts = self
+            .0
+            .iter()
+            .flat_map(|synthesis| &synthesis.sections)
+            .filter(|section| !is_summary(&section.handle))
+            .count();
+        (self.0.len(), parts)
     }
 
     /// Sections holding at least half (rounded up) of the query's non-stop-word terms in heading and first

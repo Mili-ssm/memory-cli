@@ -49,7 +49,8 @@ pub use distinct::{distinct, distinct_deferral, distinct_pair};
 pub use edit::{Load as EditLoad, Options as EditOptions, edit};
 pub use lifetimes_report::{LifetimesCall, lifetimes_report};
 pub use listing::{
-    MemoriesCall, MemoriesOptions, More, RulesCall, Shape, Which, memories, rules as rules_listing,
+    MemoriesCall, MemoriesOptions, More, RulesCall, Shape, StatsCall, Which, memories, memory_line,
+    rules as rules_listing,
 };
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};

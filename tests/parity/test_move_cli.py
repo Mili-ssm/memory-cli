@@ -16,6 +16,8 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -33,7 +35,6 @@ from parity.write_cli_world import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
@@ -387,3 +388,62 @@ def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(
         hold.wait(timeout=30)
     assert done.returncode == 6
     assert done.stderr.startswith("mem: another mem command is writing memories")
+
+
+# --- Windows paths (#179): `ntpath.relpath` ignores case and raises across drives ----------------------------------
+
+WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="`ntpath.relpath` rules are Windows-only")
+
+
+def swap_case(path: Path, keep: Path) -> str:
+    """`path` with the part below `keep` (the work copy's home, whose spelling the machine uses) in upper case."""
+    return str(keep / str(path.relative_to(keep)).upper())
+
+
+def registry_at(child: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "data" / "projects.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"child": {"path": child, "seen": "2026-12-01"}}, indent=2) + "\n"
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+@WINDOWS_ONLY
+def test_a_project_path_that_differs_only_in_case_goes_to_python(lone, beside, machine, tmp_path):
+    """The registered child is spelled in upper case below the home: Python's `relpath` calls it the same folder."""
+
+    def setup(work: Path) -> None:
+        home = work / "home"
+        registry_at(swap_case(home / "ws" / "proj" / "child", home))(work)
+
+    defers((lone, beside, machine, tmp_path), ["move", "decision", "--to", "child"], setup=setup)
+
+
+@pytest.fixture
+def other_drive(tmp_path_factory):
+    """A project folder (with `.memory`) on a drive other than the temporary folder's, as a Windows runner may have."""
+    own = os.path.splitdrive(str(tmp_path_factory.getbasetemp()))[0].upper()
+    for letter in "DEFGHIJ":
+        root = f"{letter}:\\"
+        if f"{letter}:" == own or not os.path.isdir(root):
+            continue
+        try:
+            folder = Path(tempfile.mkdtemp(prefix="mem-12gp-", dir=root))
+        except OSError:
+            continue
+        (folder / ".memory").mkdir()
+        yield folder
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    pytest.skip("this runner has no second writable drive")
+
+
+@WINDOWS_ONLY
+def test_a_project_on_another_drive_goes_to_python(lone, beside, machine, tmp_path, other_drive):
+    defers(
+        (lone, beside, machine, tmp_path),
+        ["move", "decision", "--to", str(other_drive)],
+        setup=registry_at(str(other_drive)),
+    )
