@@ -3,7 +3,7 @@
 //! `mem review [--today DATE]`, native and read only: the requirements due for review, then the notes due for
 //! re-testing, then those due for re-reading. As `check.rs`: the binary prints only what the Python engine prints,
 //! and any other call (`--help`, a parse error, a `--today` that is not a real day, a store that does not exist or
-//! is read-only, a sandboxed or protocol-pinned session, a store with a case `mem_core::notes::review_lines` leaves
+//! is read-only, a protocol-pinned session, a store with a case `mem_core::notes::review_lines` leaves
 //! to Python) returns `None` and goes to `mem-py` unchanged.
 
 use crate::cli::{self, Parsed};
@@ -21,7 +21,7 @@ fn command() -> Command {
 
 /// The day `mem review WORDS...` reads as today; `None` when Python must answer the call first.
 fn plan(rest: &[OsString], env: &Env) -> Option<String> {
-    if cli::defers_for_sandbox(env) || !cli::environment_is_text() {
+    if !cli::environment_is_text() {
         return None;
     }
     match cli::parse(command(), &cli::plain_words(rest)?) {

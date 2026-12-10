@@ -1,7 +1,6 @@
 use super::{command, plan, render};
 use crate::cli::Step;
 use crate::cli::argv;
-use mem_core::config::Env;
 use mem_core::notes::TopicRow;
 
 #[test]
@@ -15,21 +14,16 @@ fn topics_takes_one_optional_id_and_no_option() {
 }
 
 #[test]
-fn the_environment_and_the_words_decide_before_any_store_is_read() {
-    let env = Env::default();
-    assert!(matches!(plan(&argv(&[]), &env), Some(Step::Run(None))));
+fn the_words_decide_before_any_store_is_read() {
+    assert!(matches!(plan(&argv(&[])), Some(Step::Run(None))));
     assert!(matches!(
-        plan(&argv(&["a"]), &env),
+        plan(&argv(&["a"])),
         Some(Step::Run(Some(id))) if id == "a"
     ));
-    assert!(matches!(
-        plan(&argv(&["--help"]), &env),
-        Some(Step::Help(_))
-    ));
+    assert!(matches!(plan(&argv(&["--help"])), Some(Step::Help(_))));
     for rest in [&["--"][..], &["a", "b"], &["--bogus"], &["-1"]] {
-        assert!(plan(&argv(rest), &env).is_none(), "{rest:?}");
+        assert!(plan(&argv(rest)).is_none(), "{rest:?}");
     }
-    assert!(plan(&argv(&[]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }
 
 #[test]

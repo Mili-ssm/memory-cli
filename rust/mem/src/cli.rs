@@ -5,7 +5,7 @@
 //!
 //! | Variable | Effect | Where |
 //! |---|---|---|
-//! | `MEM_SANDBOX=1` | every command is deferred | `defers_for_sandbox` |
+//! | `MEM_SANDBOX=1` | a command that resolves memory locations is deferred (the sandbox narrows its read scope); the others apply Python's refusal table natively | `defers_for_sandbox`, `sandbox_gate` |
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
 //! | a spelling of either that only Python judges exactly | the call is deferred | the same |
@@ -18,8 +18,9 @@
 //! argparse's abbreviation and prefix rules decide and clap would word or read them differently.
 
 use clap::{ArgMatches, Command, error::ErrorKind};
-use mem_core::config::Env;
+use mem_core::config::{self, Env};
 use mem_core::memories::Outcome;
+use mem_core::platform::sandbox::{self, Verdict};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::io::Write;
@@ -57,9 +58,43 @@ pub(crate) fn new_group() -> Option<String> {
     Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-/// Whether a sandboxed session makes Python answer first: its refusals and narrowed read scope are not ported.
+/// Whether a sandboxed session makes Python answer first. A command that resolves memory locations, parents or
+/// children keeps this: the sandbox narrows its read scope (G2b); the others ask [`sandbox_gate`].
 pub(crate) fn defers_for_sandbox(env: &Env) -> bool {
-    env.get("MEM_SANDBOX") == Some("1")
+    sandbox::active(env)
+}
+
+/// The sandbox's refusal table, which Python runs once the command line is parsed (`mem.py` `_dispatch`): `Ok` when
+/// the call goes on, `Err(Some(code))` when the refusal is printed (`mem: <reason>`, exit 2), `Err(None)` when
+/// Python must answer. `options` are the parsed options that can matter, as `sandbox::refusal` takes them.
+pub(crate) fn sandbox_gate(
+    env: &Env,
+    command: &str,
+    options: &[(&str, &str)],
+) -> Result<(), Option<i32>> {
+    if !sandbox::active(env) {
+        return Ok(());
+    }
+    let cwd = std::env::current_dir().map_err(|_| None)?;
+    match sandbox::refusal(command, options, env, &cwd) {
+        Verdict::Allowed => Ok(()),
+        Verdict::Refused(reason) => Err(Some(refuse(&reason))),
+        Verdict::Defer => Err(None),
+    }
+}
+
+/// `mem projects link` and `unlink` in a sandboxed session (`_store_for_projects`, after `cmd_projects` found a data
+/// folder): the refusal printed and its exit status; `None` when the session is not sandboxed or Python must say why
+/// there is no data folder.
+pub(crate) fn projects_refusal(env: &Env) -> Option<i32> {
+    (sandbox::active(env) && config::data_dir(env).is_some())
+        .then(|| refuse(sandbox::PROJECTS_REFUSAL))
+}
+
+/// Prints `mem: <reason>` on stderr as `print(..., file=sys.stderr)` does and returns the exit status 2.
+pub(crate) fn refuse(reason: &str) -> i32 {
+    text_mode::write_stderr(&format!("mem: {reason}\n"));
+    2
 }
 
 /// Whether every variable of the environment is text: `Env` reads one that is not as unset, where Python keeps its

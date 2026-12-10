@@ -1,5 +1,5 @@
-//! Writes into memory folders that never follow a symlink (`core/safe_io.py`, without its sandbox part, which is
-//! not platform code).
+//! Writes into memory folders that never follow a symlink (`core/safe_io.py`; its sandbox part lives in
+//! `platform::sandbox`).
 //!
 //! A cloned repository can ship a `.memory/` folder with planted symlinks; a write that follows one would
 //! overwrite a file elsewhere. Files are replaced through an unpredictable temporary name (a replace swaps a

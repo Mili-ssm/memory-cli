@@ -8,7 +8,8 @@
 //! - `modes`: umask, mode bits, owner checks (`platform/modes.py`).
 //! - `file_journal`: the private rollback journal of an interrupted file operation (`core/file_journal.py`).
 //! - `locks`: `flock` / `LockFileEx` through `std::fs::File` locks (`platform/locks.py`).
-//! - `safe_io`: bounded reads, atomic replace, appends (`core/safe_io.py`, without the sandbox part).
+//! - `safe_io`: bounded reads, atomic replace, appends (`core/safe_io.py`; the sandbox part is `sandbox`).
+//! - `sandbox`: the refusal table of a sandboxed session (`core/safe_io.py` `sandbox_refusal`).
 //! - `write_lock`: the memory write lock and `run_retrying` (`core/write_lock.py`).
 //! - `executables`: PATH rules, `resolve`, launchers (`platform/executables.py`) and `find_claude`
 //!   (`hooks/find_claude.py`).
@@ -30,6 +31,7 @@ pub mod processes;
 #[cfg(unix)]
 pub mod relay;
 pub mod safe_io;
+pub mod sandbox;
 pub mod text_mode;
 pub mod write_lock;
 

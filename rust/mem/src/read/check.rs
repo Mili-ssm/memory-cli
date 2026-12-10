@@ -1,7 +1,7 @@
 //! Mirrors `memory_cli/commands/read.py` (`cmd_check`).
 //!
 //! `mem check`, native and read only. As `index.rs`: the binary prints only what the Python engine prints, and any
-//! other call (a parse error, a store that does not exist or is read-only, a sandboxed or protocol-pinned session,
+//! other call (a parse error, a store that does not exist or is read-only, a protocol-pinned session,
 //! a store with a case `mem_core::notes::check` leaves to Python) returns `None` and goes to `mem-py` unchanged.
 //!
 //! The command line is `mem [--root ROOT] check [PATH...]`. `--help` goes to Python, which words it as argparse does.
@@ -27,10 +27,7 @@ fn command() -> Command {
 }
 
 /// What `mem check WORDS...` asks: the paths to limit the problems to; `None` when Python must answer it first.
-fn plan(rest: &[OsString], env: &Env) -> Option<Vec<String>> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Vec<String>> {
     match cli::parse(command(), &cli::plain_words(rest)?) {
         // argparse words its own help
         Parsed::Help(_) | Parsed::Defer => None,
@@ -47,7 +44,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Vec<String>> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["check"])?;
     let env = Env::from_process();
-    let paths = plan(rest, &env)?;
+    let paths = plan(rest)?;
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !config::is_store(&root) {
         return None;

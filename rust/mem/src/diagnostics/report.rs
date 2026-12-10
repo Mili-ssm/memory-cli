@@ -4,8 +4,7 @@
 //! Codex roles, the store, the last observed hook and the programs found on `PATH`. It only reads: no lock, no
 //! folder, no write, so any answer can still be left to Python before the first byte is printed.
 //!
-//! Handed to `mem-py` (before anything is printed) for: Windows (`os.access` there is another question), a sandboxed
-//! session, an environment that is not text, a `~user` store
+//! Handed to `mem-py` (before anything is printed) for: Windows (`os.access` there is another question), an environment that is not text, a `~user` store
 //! path, a path Python would raise on or print another way (a NUL, a file whose `stat` fails for a reason other than a
 //! missing path, which Python 3.12's `Path.is_file` raises), a manifest or log line only Python's JSON reader reads, a
 //! log time that is not `YYYY-MM-DDTHH:MM:SS` with `Z` or `+HH:MM` (`datetime.fromisoformat` takes more forms), the
@@ -115,10 +114,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 }
 
 /// What `mem diagnostics WORDS...` asks, `None` when Python must answer it.
-fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Asked> {
     // help is the native text everywhere; only the report itself defers on Windows
     parse(&cli::plain_words(rest)?).filter(|asked| *asked == Asked::Help || !WINDOWS)
 }
@@ -520,7 +516,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None;
     }
     let env = Env::from_process();
-    let host = match plan(rest, &env)? {
+    let host = match plan(rest)? {
         Asked::Help => return Some(cli::help(command())),
         Asked::Report { host } => host,
     };

@@ -6,8 +6,8 @@
 //! and checked as `mem hook post-compact` checks it (`post_compact`, one copy of the logic): the mismatch lines are
 //! printed and the log line is appended. The command never fails.
 //!
-//! Handed over to `mem-py` before standard input is read: a sandboxed session, a
-//! non-text environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
+//! Handed over to `mem-py` before standard input is read: a non-text
+//! environment, a store the port cannot resolve, a parse error or any option shape but the exact `--hook`,
 //! Windows, a current folder that is gone, and a terminal on standard input. After the read, bytes Python would decode
 //! differently and the inputs `post_compact` forwards go to `mem-py` as a child with the bytes on its stdin
 //! (`main` does it with the kept input), before anything is written. Input that starts with a byte order mark is no
@@ -55,10 +55,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 }
 
 /// What `mem compact-log WORDS...` asks, `None` when Python must answer it before anything is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
 }
@@ -67,7 +64,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["compact-log"])?;
     let env = Env::from_process();
-    let hook = match plan(rest, &env)? {
+    let hook = match plan(rest)? {
         Asked::Help => return Some(cli::help(command())),
         Asked::Check { hook } => hook,
     };
@@ -92,7 +89,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 mod tests {
     use super::{Asked, command, parse, plan};
     use clap::error::ErrorKind;
-    use mem_core::config::Env;
     use std::ffi::OsString;
 
     #[test]
@@ -116,10 +112,9 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_decides_before_anything_is_read() {
+    fn the_hook_option_is_native() {
         let hook = [OsString::from("--hook")];
-        assert!(plan(&hook, &Env::default()).is_some());
-        assert_eq!(plan(&hook, &Env::from_pairs([("MEM_SANDBOX", "1")])), None);
+        assert!(plan(&hook).is_some());
     }
 
     #[test]

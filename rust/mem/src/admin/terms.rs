@@ -36,9 +36,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     };
     let request = parse(rest)?;
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     cli::answer(terms_command(&env, &request))
 }
 

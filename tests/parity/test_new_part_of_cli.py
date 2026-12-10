@@ -261,8 +261,12 @@ DEFERRED = {
     ),
     "existing-note": (linked(slug="retry-with-a-token", topics="cache"), {}),
     "secret": (linked(claim="password: hunter2hunter2"), {}),
-    "sandbox": (linked(), {"env": {"MEM_SANDBOX": "1"}}),
 }
+
+
+def test_a_sandboxed_session_writes_what_python_writes_with_part_of(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, linked(), env={"MEM_SANDBOX": "1"})
+    assert code == 0
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

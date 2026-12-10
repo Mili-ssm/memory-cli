@@ -257,6 +257,7 @@ impl Options {
 
 /// What `mem search WORDS...` asks, `None` when Python must answer it before any store is read.
 fn plan(rest: &[OsString], env: &Env) -> Option<Step<Options>> {
+    // sandbox narrows the read scope (G2b)
     if cli::defers_for_sandbox(env) {
         return None;
     }

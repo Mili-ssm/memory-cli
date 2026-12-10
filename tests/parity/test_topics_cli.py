@@ -138,7 +138,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "end-of-options": (store, ["--", "alpha"], {}),
     "abbreviated-help": (store, ["--he"], {}),
     "negative-number-id": (store, ["-1"], {}),
-    "sandbox": (store, [], {"MEM_SANDBOX": "1"}),
 }
 
 
@@ -235,6 +234,10 @@ def test_an_unknown_id_and_a_broken_note_are_reported_as_python_does(commands, t
         err
         == "mem: skipping knowledge/alpha/broken.md: missing frontmatter block (file must start with '---')\n"
     )
+
+
+def test_a_sandboxed_session_is_answered_as_python_answers(commands, tmp_path):
+    same(commands, (tmp_path, store), [], "lone", {"MEM_SANDBOX": "1"})
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

@@ -437,7 +437,6 @@ DEFERRED = {
     "equals-form": (["new", "research", "--slug=a"], {}, None),
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
-    "sandbox": (knowledge(), {"MEM_SANDBOX": "1"}, None),
 }
 
 
@@ -447,6 +446,11 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 ):
     args, env, setup = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, env=env, setup=setup)
+
+
+def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, knowledge(), env={"MEM_SANDBOX": "1"})
+    assert code == 0
 
 
 @pytest.mark.parametrize("blank", ["", "\n", " \r\n\t\n"], ids=["empty", "newline", "whitespace"])

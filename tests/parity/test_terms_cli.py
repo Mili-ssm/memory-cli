@@ -182,8 +182,11 @@ DEFERRED = {
     "dash-term": (["terms", "add", "-x"], {}),
     "no-subcommand": (["terms"], {}),
     "root-option": (["--root", "STORE", "terms", "list"], {}),
-    "sandbox": (["terms", "list"], {"MEM_SANDBOX": "1"}),
 }
+
+
+def test_a_sandboxed_list_prints_what_python_prints(lone, machine, tmp_path):
+    run(lone, machine, tmp_path, ["terms", "list"], listed(LIST), env={"MEM_SANDBOX": "1"})
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

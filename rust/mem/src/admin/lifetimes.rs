@@ -25,6 +25,7 @@ fn command() -> Command {
 
 /// What `mem lifetimes WORDS...` asks, `None` when Python must answer it.
 fn plan(rest: &[OsString], env: &Env) -> Option<cli::Bare> {
+    // sandbox narrows the read scope (G2b)
     if cli::defers_for_sandbox(env) {
         return None;
     }

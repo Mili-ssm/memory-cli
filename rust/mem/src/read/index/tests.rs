@@ -1,7 +1,6 @@
 use super::{command, plan};
 use crate::cli::Step;
 use crate::cli::argv;
-use mem_core::config::Env;
 
 #[test]
 fn index_takes_no_arguments() {
@@ -13,15 +12,10 @@ fn index_takes_no_arguments() {
 }
 
 #[test]
-fn the_environment_and_the_words_decide_before_any_store_is_read() {
-    let env = Env::default();
-    assert!(matches!(plan(&argv(&[]), &env), Some(Step::Run(()))));
-    assert!(matches!(
-        plan(&argv(&["--help"]), &env),
-        Some(Step::Help(_))
-    ));
+fn the_words_decide_before_any_store_is_read() {
+    assert!(matches!(plan(&argv(&[])), Some(Step::Run(()))));
+    assert!(matches!(plan(&argv(&["--help"])), Some(Step::Help(_))));
     for rest in [&["--"][..], &["extra"], &["--bogus"]] {
-        assert!(plan(&argv(rest), &env).is_none(), "{rest:?}");
+        assert!(plan(&argv(rest)).is_none(), "{rest:?}");
     }
-    assert!(plan(&argv(&[]), &Env::from_pairs([("MEM_SANDBOX", "1")])).is_none());
 }

@@ -65,8 +65,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         return None;
     }
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return None;
+    let file = rows.as_ref().map(|words| ("file", words.file));
+    if let Err(done) = cli::sandbox_gate(&env, "synthesis", file.as_slice()) {
+        return done;
     }
     let root = config::resolve_store(root_arg, &env).ok()??;
     if !files::is_dir(&root) {
