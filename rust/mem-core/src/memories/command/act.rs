@@ -9,7 +9,7 @@
 use super::scope::{self, Scopes};
 use super::screen::{Screened, screen};
 use super::{
-    Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry, run_locked,
+    Outcome, decided_then_locked, defer, done, in_read_only_store, log_usage_line, refresh_registry,
 };
 use crate::config::Env;
 use crate::files::io_error;
@@ -342,12 +342,7 @@ pub(in crate::memories) fn run_with(
             &steps,
         )
     };
-    if let Err(Outcome::Defer(why)) = decide() {
-        return Outcome::Defer(why);
-    }
-    run_locked(call.env, || {
-        decide().map(|decision| apply(call, command, decision))
-    })
+    decided_then_locked(call.env, decide, |decision| apply(call, command, decision))
 }
 
 #[cfg(test)]

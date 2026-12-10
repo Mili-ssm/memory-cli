@@ -77,6 +77,19 @@ pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) 
     }
 }
 
+/// The shape every locked command shares: `decide` once, so a deferral leaves no lock file, then again under the
+/// write lock (another writer may have changed a record), then `apply` the decision.
+pub(super) fn decided_then_locked<D>(
+    env: &Env,
+    decide: impl Fn() -> Result<D, Outcome>,
+    apply: impl FnOnce(D) -> Outcome,
+) -> Outcome {
+    if let Err(Outcome::Defer(why)) = decide() {
+        return Outcome::Defer(why);
+    }
+    run_locked(env, || decide().map(apply))
+}
+
 /// `date + days` as an ISO date; `None` past year 9999 (Python raises there).
 pub(super) fn plus_days(today: &str, days: i64) -> Option<String> {
     let day: jiff::civil::Date = today.parse().ok()?;
