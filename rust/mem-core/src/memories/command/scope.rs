@@ -122,14 +122,16 @@ pub(in crate::memories) fn moved(memory: &Memory) -> Option<Outcome> {
     )))
 }
 
-/// The registry write after a command, as `_act` does for a project memory: `Ok(None)` when none is made.
+/// The registry write after a command, as `_act` does for a project memory: `Ok(None)` when none is made (a
+/// sandboxed session writes no registry: `shared.register_project`).
 pub(in crate::memories) fn registry(
     env: &Env,
     root: Option<&Path>,
     scope: Scope,
     today: &str,
+    sandboxed: bool,
 ) -> Result<Option<register::Planned>, Outcome> {
-    let Some(root) = root.filter(|_| scope == Scope::Project) else {
+    let Some(root) = root.filter(|_| scope == Scope::Project && !sandboxed) else {
         return Ok(None);
     };
     plan_registry(env, root, today)

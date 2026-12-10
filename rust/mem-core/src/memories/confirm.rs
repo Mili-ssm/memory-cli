@@ -25,7 +25,6 @@ use super::command::{
 use super::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::config::Env;
 use crate::memories::locations::register;
-use crate::platform::sandbox;
 use crate::usage::{self, Json};
 use plan::{Plan, Report, manual_end_note, plan};
 use std::path::{Path, PathBuf};
@@ -46,6 +45,8 @@ pub struct Call<'a> {
     pub options: Options<'a>,
     /// Today as `YYYY-MM-DD`.
     pub today: &'a str,
+    /// `MEM_SANDBOX=1` (`platform::sandbox::active`): no links, parents, children or registry write.
+    pub sandboxed: bool,
 }
 
 /// `_reason_allowed` for `--note`: no secret in it and, for a global memory, no forbidden term. A text that is
@@ -106,7 +107,13 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
         other => other,
     };
     let registry = if verdict.is_ok() {
-        scope::registry(call.env, root.as_deref(), kind_scope, call.today)?
+        scope::registry(
+            call.env,
+            root.as_deref(),
+            kind_scope,
+            call.today,
+            call.sandboxed,
+        )?
     } else {
         None
     };
@@ -186,6 +193,6 @@ fn decide(call: &Call) -> Result<Decision, Outcome> {
     call.options.parsed()?;
     prepare(
         call,
-        &scope::load(call.env, call.cwd, call.store, sandbox::active(call.env))?,
+        &scope::load(call.env, call.cwd, call.store, call.sandboxed)?,
     )
 }

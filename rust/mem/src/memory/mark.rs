@@ -12,6 +12,7 @@ use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{HandleCall, forget, refute, restore};
 use mem_core::notes::{Resolved, resolve_note};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -69,10 +70,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
     let words = parse(rest, command != "restore")?;
     let env = Env::from_process();
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     if command == "restore" && names_other_record(words.handle, store) {
@@ -89,6 +86,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         because: words.because,
         approved: words.approved,
         today: &today,
+        sandboxed: sandbox::active(&env),
     };
     let outcome = match command {
         "refute" => refute(&call),

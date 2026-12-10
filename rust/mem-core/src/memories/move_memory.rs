@@ -43,7 +43,8 @@ fn plan(call: &Call, memory: &Memory, to: &str) -> Result<Plan, Outcome> {
             "m:{handle} is superseded: only a live memory moves"
         )));
     }
-    let Target { here, root, folder } = resolve_target(call.env, call.cwd, memory, to)?;
+    let Target { here, root, folder } =
+        resolve_target(call.env, call.cwd, memory, to, call.sandboxed)?;
     let copy = folder.join(format!("{handle}.md"));
     if std::fs::symlink_metadata(&copy).is_ok() {
         return defer("a record already at the target: Python tells which one");
