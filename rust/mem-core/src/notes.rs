@@ -16,6 +16,7 @@ mod resolve;
 mod search;
 mod show;
 mod split;
+mod stats;
 mod synthesis;
 mod topic_tree;
 mod topics;
@@ -40,6 +41,7 @@ pub use split::{
     SplitApplyRequest, candidate as split_candidate, split_apply, split_preview,
     status as split_status,
 };
+pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
 pub use synthesis::{
     AttachRequest, Library, PartRequest, Request as NewSynthesisRequest, SectionHit, Verb,
     attach_note, new_synthesis, write_part,

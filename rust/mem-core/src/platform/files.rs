@@ -312,7 +312,10 @@ pub fn relpath(path: &Path, start: &Path) -> io::Result<PathBuf> {
 }
 
 /// `os.path.abspath`: absolute and lexically cleaned (`.` and `..` resolved without touching the disk).
-fn normalize(path: &Path) -> io::Result<PathBuf> {
+///
+/// # Errors
+/// No current folder to make a relative path absolute.
+pub fn normalize(path: &Path) -> io::Result<PathBuf> {
     let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -334,6 +337,30 @@ fn normalize(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(out)
+}
+
+/// `os.path.normpath`: lexically cleaned, a relative path staying relative (a leading `..` is kept, an empty
+/// result is `.`); an absolute path loses the `..` above its root.
+#[must_use]
+pub fn normpath(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(".."),
+            },
+            other => out.push(other),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
 }
 
 /// `files.replace`: `os.replace`; on Windows retried up to `RETRIES` times, `RETRY_DELAY` apart, while
@@ -386,6 +413,25 @@ mod tests {
     use super::*;
     use crate::files::is_link;
     use std::io::{Read, Write};
+
+    #[test]
+    fn normpath_keeps_a_relative_path_relative_like_python() {
+        let cases = [
+            ("a/b/../../../x", "../x"),
+            ("../../a/./b//c", "../../a/b/c"),
+            ("a/..", "."),
+            ("", "."),
+        ];
+        for (given, want) in cases {
+            assert_eq!(normpath(Path::new(given)), Path::new(want), "{given}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normpath_drops_a_parent_above_the_root() {
+        assert_eq!(normpath(Path::new("/../a/../b")), Path::new("/b"));
+    }
 
     fn denied() -> io::Error {
         io::Error::from(io::ErrorKind::PermissionDenied)
