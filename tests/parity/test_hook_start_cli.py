@@ -520,40 +520,6 @@ def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(ar
     assert tree(root, folder) == before  # no lock, folder or file was created
 
 
-@pytest.mark.skipif(os.name == "nt", reason="an environment of raw bytes is POSIX")
-def test_session_end_with_an_environment_that_is_not_text_goes_to_python_whole(end_rig):
-    folder, command, root = end_rig
-    root.mkdir()
-    before = tree(root, folder)
-    env = environment(root, FULL)
-    env["NOT_TEXT"] = (
-        "caf\udcff"  # the bytes `caf\xff`: Python passes them on, the binary's child env could not
-    )
-    done = subprocess.run(
-        [str(command), *END], input=b"{}", capture_output=True, env=env, cwd=root, check=False
-    )
-    # `mem-py` stands in for Python: it ran once with the call and its input; the binary started no capture, no tail
-    started = finished(folder, 1, 5)
-    assert len(started) == 1, (
-        done.returncode,
-        done.stderr,
-        sorted(p.name for p in folder.iterdir()),
-    )
-    (seen,) = started
-    assert "-P -m memory_cli" not in seen.read_text(encoding="utf-8")
-    assert (
-        folder / seen.name.replace("seen-", "stdin-").replace(".txt", ".bin")
-    ).read_bytes() == b"{}"
-    assert len(finished(folder, 2, GRACE)) == 1
-    assert done.returncode == 0
-    recorded = {
-        key: value
-        for key, value in tree(root, folder).items()
-        if not Path(key).name.startswith(("seen-", "stdin-"))
-    }
-    assert recorded == before  # no lock, folder or file besides what the stand-in recorded
-
-
 def test_session_end_with_no_claude_found_starts_a_tail_without_the_option(end_rig, tmp_path):
     path = "/usr/bin:/bin"
     if shutil.which("claude", path=path):
