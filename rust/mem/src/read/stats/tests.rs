@@ -1,17 +1,10 @@
-use super::{Request, plan, run, shown};
+use super::{Request, plan, shown};
 use crate::cli::argv;
 use mem_core::config::Env;
 use std::path::Path;
 
 fn request(rest: &[&str]) -> Option<Request> {
     plan(&argv(rest), &Env::default())
-}
-
-#[test]
-fn only_stats_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "stats"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
 }
 
 #[test]

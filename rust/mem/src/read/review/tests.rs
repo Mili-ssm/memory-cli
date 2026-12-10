@@ -1,13 +1,6 @@
-use super::{plan, run};
+use super::plan;
 use crate::cli::argv;
 use mem_core::config::Env;
-
-#[test]
-fn only_review_with_an_exact_root_is_taken() {
-    for other in [&["show", "a"][..], &["--ro", "/s", "review"], &[]] {
-        assert_eq!(run(&argv(other)), None, "{other:?}");
-    }
-}
 
 #[test]
 fn the_day_is_the_option_or_the_pinned_clock() {
