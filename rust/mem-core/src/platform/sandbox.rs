@@ -130,6 +130,8 @@ fn within(windows: bool, target: &Path, root: &Path) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], Verdict);
+
     use super::{Verdict, refusal_for, within};
     use crate::config::Env;
     use std::path::Path;
@@ -164,7 +166,7 @@ mod tests {
     #[test]
     fn the_option_table_in_python_s_order() {
         let cwd = Path::new("/");
-        let table: [(&str, &[(&str, &str)], Verdict); 9] = [
+        let table: [Case; 9] = [
             ("import", &[], refused("import is off in this session")),
             (
                 "fetch-sources",
