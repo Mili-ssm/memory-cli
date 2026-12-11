@@ -97,12 +97,12 @@ SCOPED |= {
     "pairs::run": ("merge", "a", "b"),
     "triage::run": ("triage", "hold", "x"),
     "memory::edit::run": ("memory", "edit", "x"),
+    "curate::run": ("curate",),
+    "remember::run": ("remember", "a note"),
 }
 # class (b), writing: the sandbox narrows what they read or write beyond the location resolution, so Python answers first
 DEFERRING = {
     "hook::run": ("hook", "offload-policy"),
-    "curate::run": ("curate",),
-    "remember::run": ("remember", "a note"),
     "settle::run": ("settle", "log"),
     "edit::project_synthesis::run": ("project-synthesis", "add"),
     "session_index::run": ("session-index",),

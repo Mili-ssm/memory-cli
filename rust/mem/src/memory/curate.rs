@@ -10,6 +10,7 @@ use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done};
 use mem_core::notes::curate_notes;
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 /// What the words ask for.
@@ -48,10 +49,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["curate"])?;
     let form = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let (only, writes) = match form {
         Form::Queue(only) => (only, false),
@@ -70,6 +67,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         store,
         only,
         today: &today,
+        sandboxed: sandbox::active(&env),
     };
     cli::answer(if writes {
         curate_done(&call)

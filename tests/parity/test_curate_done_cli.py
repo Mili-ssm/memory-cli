@@ -210,7 +210,6 @@ DEFERRED = {
     "new-since": (["curate", "--done", "--new-since", "0"], {}),
     "twice": (["curate", "--done", "--done"], {}),
     "abbreviated": (["curate", "--do"], {}),
-    "sandbox": (DONE, {"env": {"MEM_SANDBOX": "1"}}),
 }
 
 

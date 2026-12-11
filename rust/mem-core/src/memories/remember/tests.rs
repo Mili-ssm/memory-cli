@@ -31,6 +31,7 @@ fn world() -> World {
 fn call<'a>(env: &'a Env, cwd: &'a Path, kind: &'a str, claim: &'a str) -> Call<'a> {
     Call {
         env,
+        sandboxed: false,
         cwd,
         store: None,
         today: "2026-12-06",
