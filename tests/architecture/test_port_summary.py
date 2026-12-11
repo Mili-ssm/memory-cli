@@ -55,4 +55,7 @@ def test_an_incomplete_base_gives_no_delta():
     out = port_summary.render(
         {"Linux": summary(4, 2, {})}, {"Linux": summary(4, 1, {}, complete=False)}, ["Linux"]
     )
-    assert "| Linux | 4 | 2 | 50.0 | n/a | the base run's shard set is incomplete |" in out.splitlines()
+    assert (
+        "| Linux | 4 | 2 | 50.0 | n/a | the base run's shard set is incomplete |"
+        in out.splitlines()
+    )
