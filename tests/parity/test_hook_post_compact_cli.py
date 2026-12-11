@@ -144,6 +144,12 @@ def test_post_compact_is_native_and_byte_equal(case, post_commands, tmp_path):
 
 
 @POSIX
+@pytest.mark.parametrize("case", ["complete-block", "missing-plan"])
+def test_a_sandboxed_session_runs_it_natively(case, post_commands, tmp_path):
+    native(post_commands, tmp_path, NATIVE[case], env={"MEM_SANDBOX": "1"})
+
+
+@POSIX
 @pytest.mark.parametrize(
     "raw",
     [

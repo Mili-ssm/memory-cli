@@ -87,8 +87,14 @@ def installed(mem_binary, tmp_path_factory):
     return build_install(tmp_path_factory.mktemp("sandbox-scope-install"), mem_binary)
 
 
-def run(
-    command: list[str], machine, args: list[str], extra: dict[str, str], cwd: Path | None = None
+def run(  # ruff: ignore[too-many-arguments] - the call, its environment, folder and input
+    command: list[str],
+    machine,
+    args: list[str],
+    extra: dict[str, str],
+    cwd: Path | None = None,
+    *,
+    stdin: bytes = b"",
 ):
     env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
     env |= machine.env | {
@@ -100,6 +106,7 @@ def run(
     done = subprocess.run(
         [*command, *args],
         capture_output=True,
+        input=stdin,
         env=env | extra,
         cwd=cwd or machine.project,
         check=False,
@@ -108,8 +115,8 @@ def run(
     return done.returncode, done.stdout.decode(), done.stderr.decode()
 
 
-def python(machine, args, extra, cwd=None):
-    return run([str(LAUNCHER)], machine, args, extra, cwd)
+def python(machine, args, extra, cwd=None, stdin=b""):
+    return run([str(LAUNCHER)], machine, args, extra, cwd, stdin=stdin)
 
 
 @pytest.mark.parametrize("name", CALLS)
@@ -204,6 +211,43 @@ def test_the_sandbox_changes_what_stats_counts(installed, machine, extra):
     assert wide[0] == 0, wide
     assert wide != narrow
     assert run(installed.mem, machine, ["stats"], env | extra | SANDBOX) == narrow
+
+
+# --- the session start ---------------------------------------------------------------------------------------------
+
+STARTS = {
+    "session-index": (["session-index"], b""),
+    "session-index-list": (["session-index", "--list", "3"], b""),
+    "hook-session-index": (["hook", "session-index"], b"{}"),
+}
+
+
+def machine_registry(machine) -> bytes | None:
+    path = machine.home / "state" / "agent-memory" / "projects.json"
+    return path.read_bytes() if path.is_file() else None
+
+
+@pytest.mark.parametrize("name", STARTS)
+def test_a_sandboxed_session_start_prints_what_python_prints(name, lone, machine):
+    """Python caches the day's due counts at its first start, which the binary then reads: the warming call is
+    Python's, and the registry stays as it was (a sandboxed session writes none)."""
+    args, stdin = STARTS[name]
+    for extra in (SANDBOX, SANDBOX | LINK):
+        expected = python(machine, args, extra, stdin=stdin)
+        before = machine_registry(machine)
+        found = run(lone, machine, args, extra, stdin=stdin)
+        assert found == expected
+        assert expected[0] == 0, expected
+        assert machine_registry(machine) == before
+
+
+@pytest.mark.parametrize("name", STARTS)
+def test_the_sandbox_changes_what_a_session_start_reads(name, machine):
+    """The control: the linked project's memories and its parents show without the sandbox, not with it."""
+    args, stdin = STARTS[name]
+    narrow = python(machine, args, SANDBOX | LINK, stdin=stdin)
+    wide = python(machine, args, LINK, stdin=stdin)
+    assert narrow[1] != wide[1]
 
 
 # --- the handle-based writes --------------------------------------------------------------------------------------

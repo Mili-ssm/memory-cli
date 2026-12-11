@@ -5,7 +5,7 @@
 //!
 //! | Variable | Effect | Where |
 //! |---|---|---|
-//! | `MEM_SANDBOX=1` | the commands that resolve locations pass `sandboxed` to the resolution (no links, parents or children, no registry write) except `hook` and `session-index`, which are deferred; `memories`, `new`, `synthesis` and `project-synthesis` apply Python's refusal table natively | `sandbox::active`, `defers_for_sandbox`, `sandbox_gate` |
+//! | `MEM_SANDBOX=1` | the commands that resolve locations pass `sandboxed` to the resolution (no links, parents or children, no registry write) including `hook` and `session-index` (the session start in `mem-core`; `session-start-sync` starts nothing); `memories`, `new`, `synthesis` and `project-synthesis` apply Python's refusal table natively | `sandbox::active`, `defers_for_sandbox`, `sandbox_gate` |
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
 //! | a spelling of either that only Python judges exactly | the call is deferred | the same |
@@ -58,10 +58,9 @@ pub(crate) fn new_group() -> Option<String> {
     Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
-/// Whether a sandboxed session makes Python answer first. `hook` and
-/// `session-index` ask this: they have no native sandboxed path. `projects link`/`unlink`
-/// ask it too, then refuse natively ([`projects_refusal`]).
-/// The commands that resolve memory locations (`memories`, `search`, `show`, `curate`, `remember`, `settle`, `project-synthesis`, the handle-based writes) do not ask:
+/// Whether a sandboxed session makes Python answer first. Only `projects link`/`unlink` ask it now, and then refuse
+/// natively ([`projects_refusal`]).
+/// The commands that resolve memory locations (`memories`, `search`, `show`, `curate`, `remember`, `settle`, `project-synthesis`, the handle-based writes, `hook`, `session-index`) do not ask:
 /// they pass `sandbox::active` to the location resolution, which drops the link, parents and children. `memories`,
 /// `new`, `synthesis` and `project-synthesis` also ask [`sandbox_gate`] for Python's refusal table.
 pub(crate) fn defers_for_sandbox(env: &Env) -> bool {

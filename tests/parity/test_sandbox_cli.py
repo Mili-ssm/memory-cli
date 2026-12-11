@@ -9,8 +9,8 @@ a hand-over fails); a call whose answer is Python's (a parse error, a store-less
 
 Class (b) commands (the sandbox narrows what they read, G2b): the ones whose Python path reaches only the narrowed
 locations and the registry write (`SCOPED`: the read commands and the handle-based writes) pass `sandboxed` and answer
-natively (`test_sandbox_scope_cli.py` compares what they print and write); the
-others keep deferring (`DEFERRING`). A guard fails when a command of `main.rs` is in no table.
+natively (`test_sandbox_scope_cli.py` compares what they print and write); `hook` and `session-index` read the
+sandbox inside the engine (`ENGINE`). A guard fails when a command of `main.rs` is in no table.
 """
 
 from __future__ import annotations
@@ -80,6 +80,12 @@ UNCHANGED = {
     "review::run": ("review",),
     "topics::run": ("topics",),
 }
+# class (b): the engine (`mem-core`'s session start) reads `MEM_SANDBOX` itself, so these sources never name it
+# (`test_sandbox_scope_cli.py` compares what they print and write over a store with links, parents and children)
+ENGINE = {
+    "hook::run": ("hook", "offload-policy"),
+    "session_index::run": ("session-index",),
+}
 # class (b), read-only: the sandbox narrows the read scope (no links, parents or children), which the resolution takes
 # as `sandboxed`
 SCOPED = {
@@ -101,11 +107,6 @@ SCOPED |= {
     "curate::run": ("curate",),
     "remember::run": ("remember", "a note"),
     "settle::run": ("settle", "log"),
-}
-# class (b), writing: the sandbox narrows what they read or write beyond the location resolution, so Python answers first
-DEFERRING = {
-    "hook::run": ("hook", "offload-policy"),
-    "session_index::run": ("session-index",),
 }
 
 
@@ -656,6 +657,13 @@ def test_a_command_with_nothing_to_refuse_answers_as_python_does(tmp_path, hande
     same(handed, machine, tmp_path, list(UNCHANGED[name]), SANDBOX)
 
 
+@pytest.mark.parametrize("name", ENGINE)
+def test_a_command_whose_engine_reads_the_sandbox_answers_as_python_does(
+    tmp_path, handed, machine, name
+):
+    same(handed, machine, tmp_path, list(ENGINE[name]), SANDBOX)
+
+
 @pytest.mark.parametrize("name", SCOPED)
 def test_a_command_that_reads_the_sandbox_scope_answers_as_python_does_here_too(
     tmp_path, handed, machine, name
@@ -663,13 +671,6 @@ def test_a_command_that_reads_the_sandbox_scope_answers_as_python_does_here_too(
     """The calls are bare: `show x` and `stats` need a note or an installation. `test_sandbox_scope_cli.py` runs each
     of these natively over a store with links, parents and children."""
     same(handed, machine, tmp_path, list(SCOPED[name]), SANDBOX)
-
-
-@pytest.mark.parametrize("name", DEFERRING)
-def test_a_command_that_reads_the_sandbox_scope_answers_as_python_does(
-    tmp_path, handed, machine, name
-):
-    same(handed, machine, tmp_path, list(DEFERRING[name]), SANDBOX)
 
 
 # --- guards -----------------------------------------------------------------------------------------------------------------
@@ -713,14 +714,14 @@ def source_with_submodules(command: str) -> str:
 
 def test_every_command_of_main_is_in_one_class_of_this_module():
     names = commands_of_main()
-    classes = [REFUSING, UNCHANGED, SCOPED, DEFERRING]
+    classes = [REFUSING, UNCHANGED, SCOPED, ENGINE]
     assert sorted(names) == sorted(name for table in classes for name in table)
     assert len(names) == len(set(names))
 
 
 def test_each_class_names_what_its_source_does_about_the_sandbox():
-    """A refusing command calls its gate, a scoped one passes `sandboxed: sandbox::active(..)`, a deferring one asks
-    `defers_for_sandbox`, an unchanged one none of them."""
+    """A refusing command calls its gate, a scoped one passes `sandboxed: sandbox::active(..)`, an unchanged one or one
+    whose engine reads the sandbox none of them."""
     for command in commands_of_main():
         text = source_of(command)
         if command in REFUSING:
@@ -730,8 +731,6 @@ def test_each_class_names_what_its_source_does_about_the_sandbox():
                 command
             )
             assert "defers_for_sandbox(" not in text, command
-        elif command in DEFERRING:
-            assert "defers_for_sandbox(" in text and "sandbox_gate(" not in text, command
-        else:
+        else:  # unchanged, or an engine that reads the sandbox itself
             assert "defers_for_sandbox(" not in text and "sandbox::active(" not in text, command
             assert "sandbox_gate(" not in text, command

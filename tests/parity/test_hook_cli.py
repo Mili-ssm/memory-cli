@@ -1,7 +1,7 @@
 """Differential test of the native `mem hook` against the Python launcher (Task 11a of the Rust port plan).
 
 The binary runs `offload-policy` and `session-index status` by itself; every other event, an unknown event, a bad
-`--host`, a sandboxed session and a `MEM_REQUIRE_PROTOCOL` Python would refuse go whole to `mem-py`, chosen before
+`--host`, a `MEM_REQUIRE_PROTOCOL` Python would refuse go whole to `mem-py`, chosen before
 standard input is read. Each case builds one deterministic machine (home, plugin folder) afresh for each side, runs the
 binary and `mem-py` on it, and compares exit code, stdout bytes, stderr and every file the run left behind.
 
@@ -467,12 +467,8 @@ def test_a_protocol_or_clock_pin_python_refuses_is_refused_natively(case, args, 
 
 
 @pytest.mark.parametrize("args", [["offload-policy"], ["session-index", "status"]])
-def test_a_sandbox_goes_to_python(args, commands, tmp_path):
-    env = {"MEM_SANDBOX": "1"}
-    compare(commands, tmp_path / "py", args, names=("python", "rust"), env=env, stdin=b"{}")
-    lone = side(commands["lone"], tmp_path / "lone", args, env=env, stdin=b"{}")
-    assert lone[0] != 0
-    assert "mem-py" in lone[2]
+def test_a_sandboxed_call_is_answered_natively(args, commands, tmp_path):
+    native(commands, tmp_path, args, env={"MEM_SANDBOX": "1"}, stdin=b"{}")
 
 
 # `cli::environment_is_text` and the argv check: what Python reads as bytes the binary leaves to Python, whole, before

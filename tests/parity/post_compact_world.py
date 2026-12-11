@@ -131,7 +131,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "unknown-word-class-after-none": (summary("not yet recorded: noneא\n"), {}, False),
     "nul-in-plan": (summary(block("a\x00.md")), {}, False),
     "json-nan": ({"compact_summary": "x", "n": float("nan")}, {}, False),
-    "sandbox": (summary("x"), {"env": {"MEM_SANDBOX": "1"}}, True),
     "host-other": (summary("x"), {"args": ("post-compact", "--host", "other")}, True),
     "host-missing-value": (summary("x"), {"args": ("post-compact", "--host")}, True),
     "gone-cwd": (summary(block("exists.md")), GONE, True),

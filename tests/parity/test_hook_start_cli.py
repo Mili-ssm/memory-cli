@@ -223,6 +223,20 @@ def test_session_start_sync_starts_the_history_commit_detached(rig):
 
 
 @POSIX
+def test_a_sandboxed_session_starts_no_sync(rig):
+    done = both(rig, SYNC, child=False, CLAUDE_PLUGIN_OPTION_STORE="/the/store", MEM_SANDBOX="1")
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+
+
+@POSIX
+def test_a_sandboxed_pre_compact_still_starts_the_capture(rig):
+    done = both(rig, PRE, '{"a": 1}', CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true", MEM_SANDBOX="1")
+    assert (done.code, done.out) == (0, (handoff.INSTRUCTION + "\n").encode())
+    assert done.child is not None
+    assert "MEM_SANDBOX=1\n" in done.child
+
+
+@POSIX
 def test_session_start_sync_takes_the_store_from_the_config_file_or_the_environment(rig):
     _, _, root = rig
     (root / "config" / "agent-memory").mkdir(parents=True)
@@ -270,10 +284,8 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
     [
         ([*SYNC, "--host", "codex"], {}),
         (SYNC, {"MEM_HOST": "codex"}),
-        (SYNC, {"MEM_SANDBOX": "1"}),
         ([*PRE, "--host", "codex"], {}),
         (PRE, {"MEM_HOST": "codex"}),
-        (PRE, {"MEM_SANDBOX": "1"}),
         (["hook", "session-start-sync", "--host", "other"], {}),
     ],
 )
@@ -485,6 +497,13 @@ def test_session_end_starts_the_capture_and_the_tail_as_python_does(end_rig):
 
 
 @POSIX
+def test_a_sandboxed_session_end_starts_the_same_children(end_rig):
+    done = both_end(end_rig, "{}", count=2, env={**FULL, "MEM_SANDBOX": "1"})
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+    assert all("MEM_SANDBOX=1\n" in seen for seen, _ in done.children.values())
+
+
+@POSIX
 def test_session_end_without_capture_starts_only_the_tail(end_rig):
     done = both_end(
         end_rig, "x", env={"CLAUDE_PLUGIN_OPTION_STORE": "/s", "CLAUDE_CODE_EXECPATH": "/c"}
@@ -549,7 +568,6 @@ def test_session_end_refuses_the_protocols_python_refuses_and_starts_nothing(val
     [
         ([*END, "--host", "codex"], {}),
         (END, {"MEM_HOST": "codex"}),
-        (END, {"MEM_SANDBOX": "1"}),
         ([*END, "--host", "other"], {}),
         ([*END, "--tail"], {}),
         ([*END, "--tail", "--claude", "/c", "--auto"], {}),

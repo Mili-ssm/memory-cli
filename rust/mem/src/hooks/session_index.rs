@@ -8,7 +8,7 @@
 //! prints after.
 //!
 //! Left to Python, by design: `--hook` (the hook's input, log and plugin-root record: Task 11), `MEM_HOST=codex` with no
-//! `mem` launcher on PATH (Python then names the absolute command), a sandboxed or protocol-pinned session, a parse
+//! `mem` launcher on PATH (Python then names the absolute command), a protocol-pinned session, a parse
 //! error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for (Python would write the due-count
 //! cache, or print what the port does not reproduce). Every line is gathered before any is written, so a call that
 //! turns out to need Python has printed nothing.
@@ -78,11 +78,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 }
 
 /// What `mem session-index WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Asked> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     parse(&words)
 }
@@ -91,7 +87,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Asked> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["session-index"])?;
     let env = Env::from_process();
-    let limit = match plan(rest, &env)? {
+    let limit = match plan(rest)? {
         Asked::Help => return Some(cli::help(command())),
         Asked::List(limit) => limit,
     };
@@ -116,19 +112,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
 mod tests {
     use super::{Asked, command, limit_of, parse, plan};
     use clap::error::ErrorKind;
-    use mem_core::config::Env;
     use std::ffi::OsString;
 
     #[test]
-    fn the_environment_and_the_words_decide_before_any_store_is_read() {
+    fn the_words_decide_before_any_store_is_read() {
         let os = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
-        assert_eq!(
-            plan(&os(&["--list", "2"]), &Env::default()),
-            Some(Asked::List(2))
-        );
-        let sandbox = Env::from_pairs([("MEM_SANDBOX", "1")]);
-        assert_eq!(plan(&os(&[]), &sandbox), None);
-        assert_eq!(plan(&os(&["--hook"]), &Env::default()), None);
+        assert_eq!(plan(&os(&["--list", "2"])), Some(Asked::List(2)));
+        assert_eq!(plan(&os(&["--hook"])), None);
     }
 
     #[test]

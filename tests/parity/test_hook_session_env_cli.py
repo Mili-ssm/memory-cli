@@ -308,6 +308,7 @@ CASES: dict[str, tuple[dict[str, str | None], Files]] = {
         {},
     ),
     "auto-settle-not-exactly-true": ({"CLAUDE_PLUGIN_OPTION_AUTO_SETTLE": "True"}, {}),
+    "sandbox": ({"MEM_SANDBOX": "1", OPTION_STORE: "<root>/s"}, {}),
 }
 
 
@@ -459,7 +460,6 @@ DEFERRED: dict[str, tuple[dict[str, str | None], Files, bool]] = {
     "default-store-spelled-differently": ({"XDG_DATA_HOME": "<root>/home//data"}, {}, False),
     "default-store-dot-component": ({"XDG_DATA_HOME": "<root>/home/./data"}, {}, False),
     "deleted-current-folder": ({OPTION_STORE: "/s"}, {}, True),
-    "sandbox": ({"MEM_SANDBOX": "1", OPTION_STORE: "/s"}, {}, False),
     "bad-host": ({OPTION_STORE: "/s"}, {}, False),
 }
 
@@ -481,7 +481,6 @@ def test_a_call_python_must_answer_goes_whole_to_python_and_writes_nothing_first
     if case in {
         "deleted-current-folder",
         "default-store-spelled-differently",
-        "sandbox",
         "bad-host",
         "default-store-dot-component",
     }:
