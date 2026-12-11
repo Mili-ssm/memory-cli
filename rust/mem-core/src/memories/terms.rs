@@ -91,7 +91,7 @@ pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
                 path.display()
             ));
         }
-        Err(ListError::Uncertain(why)) => return Outcome::Defer(why.0.to_owned()),
+        Err(ListError::Uncertain(why)) => return Outcome::deferred(why.0),
     };
     match request {
         Request::List => {

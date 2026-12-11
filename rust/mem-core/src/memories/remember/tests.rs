@@ -62,7 +62,7 @@ fn done(outcome: Outcome) -> (String, String, i32) {
             stderr,
             code,
         } => (stdout, stderr, code),
-        Outcome::Defer(why) => panic!("deferred: {why}"),
+        Outcome::Defer(why) => panic!("deferred: {why:?}"),
     }
 }
 

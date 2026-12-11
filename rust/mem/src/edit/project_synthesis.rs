@@ -7,6 +7,7 @@
 //! refusal of Python's go to `mem-py` unchanged (`mem_core::notes::add_project_part`): the decision is made before the
 //! first write.
 
+use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::notes::{ProjectPartRequest, add_project_part};
@@ -57,9 +58,9 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 
 /// Runs `mem project-synthesis add` and returns its exit code; `None` when the call is not one this binary answers
 /// by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["project-synthesis"])?;
-    let words = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["project-synthesis"]).or_defer()?;
+    let words = parse(rest).or_defer()?;
     let env = Env::from_process();
     // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line
     if let Err(done) =
@@ -67,7 +68,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     {
         return done;
     }
-    config::resolve_store(root_arg, &env).ok()?;
+    config::resolve_store(root_arg, &env).ok().or_defer()?;
     let cwd = std::env::current_dir().ok();
     let outcome = add_project_part(&ProjectPartRequest {
         env: &env,

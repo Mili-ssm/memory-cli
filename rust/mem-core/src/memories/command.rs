@@ -15,13 +15,70 @@ use crate::files::resolve;
 use crate::memories::locations::register;
 use crate::platform::write_lock::{self, LockError};
 use crate::usage::{self, Json};
+use std::borrow::Cow;
 use std::path::Path;
+
+/// Why a call is handed to Python, so a metric can tell a behavior that is not ported from one deferred only to copy
+/// Python's exact text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The behavior itself is not ported.
+    Unported,
+    /// The behavior is ported in substance; only Python's exact bytes (a message, a layout) are not reproduced.
+    ByteExact,
+    /// Not yet judged: the honest default.
+    Unclassified,
+}
+
+impl Kind {
+    /// The word `mem: hand-over (<word>)` prints.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Unported => "unported",
+            Self::ByteExact => "byte-exact",
+            Self::Unclassified => "unclassified",
+        }
+    }
+}
+
+/// A hand-over to Python: its [`Kind`] and, when known, the reason (empty when none was given).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deferral {
+    pub kind: Kind,
+    pub why: Cow<'static, str>,
+}
+
+impl Deferral {
+    #[must_use]
+    pub fn new(kind: Kind, why: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            kind,
+            why: why.into(),
+        }
+    }
+
+    /// A hand-over nobody has classified, with its reason.
+    #[must_use]
+    pub fn unclassified(why: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(Kind::Unclassified, why)
+    }
+
+    /// A hand-over with neither a kind nor a reason.
+    #[must_use]
+    pub const fn bare() -> Self {
+        Self {
+            kind: Kind::Unclassified,
+            why: Cow::Borrowed(""),
+        }
+    }
+}
 
 /// What a write command printed, or why Python must run it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Nothing was written: Python answers.
-    Defer(String),
+    Defer(Deferral),
     Done {
         stdout: String,
         stderr: String,
@@ -29,10 +86,30 @@ pub enum Outcome {
     },
 }
 
+impl Outcome {
+    /// The unclassified hand-over for `why`.
+    #[must_use]
+    pub fn deferred(why: &str) -> Self {
+        Self::Defer(Deferral::unclassified(why.to_owned()))
+    }
+}
+
 /// # Errors
-/// Always: the [`Outcome::Defer`] that hands the call to Python.
+/// Always: the [`Outcome::Defer`] that hands the call to Python (unclassified).
 pub fn defer<T>(why: &str) -> Result<T, Outcome> {
-    Err(Outcome::Defer(why.to_owned()))
+    Err(Outcome::deferred(why))
+}
+
+/// # Errors
+/// Always: a hand-over because the behavior is not ported.
+pub fn defer_unported<T>(why: &'static str) -> Result<T, Outcome> {
+    Err(Outcome::Defer(Deferral::new(Kind::Unported, why)))
+}
+
+/// # Errors
+/// Always: a hand-over made only to reproduce Python's exact bytes.
+pub fn defer_byte_exact<T>(why: &'static str) -> Result<T, Outcome> {
+    Err(Outcome::Defer(Deferral::new(Kind::ByteExact, why)))
 }
 
 /// The store to write to, or the deferral when there is none or it lacks the marker.
@@ -72,7 +149,7 @@ pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) 
             write_lock::BUSY_EXIT,
         ),
         Err(LockError::Io(_) | LockError::NoStateFolder) => {
-            Outcome::Defer("the write lock cannot be taken".to_owned())
+            Outcome::deferred("the write lock cannot be taken")
         }
     }
 }

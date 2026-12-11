@@ -299,9 +299,7 @@ pub fn edit(call: &Call, options: &Options) -> Outcome {
         && options.topic.is_none()
         && options.load.is_none()
     {
-        return Outcome::Defer(
-            "a call that asks for nothing: Python words the usage error".to_owned(),
-        );
+        return Outcome::deferred("a call that asks for nothing: Python words the usage error");
     }
     let cleaned = Cleaned {
         claim: options.claim.map(squash),
@@ -316,7 +314,7 @@ pub fn edit(call: &Call, options: &Options) -> Outcome {
         .filter_map(|text| text.as_deref().filter(|text| !text.is_empty()))
         .collect();
     if secret_in(&texts).is_some() {
-        return Outcome::Defer("a text the secret scan refuses".to_owned());
+        return Outcome::deferred("a text the secret scan refuses");
     }
     run_with(
         call,

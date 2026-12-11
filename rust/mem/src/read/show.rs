@@ -8,6 +8,7 @@
 //! The command line is `mem [--root ROOT] show [options] PATH...`. `--help` comes from clap; a parse error is left to `mem-py`, so argparse words it.
 
 use crate::cli::{self, Parsed, Step};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
 use mem_core::memories::{ShowCall, show_memories};
@@ -138,17 +139,17 @@ fn plan(rest: &[OsString]) -> Option<Step<Request>> {
 }
 
 /// Runs `mem show` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = split_args(args)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = split_args(args).or_defer()?;
     let env = Env::from_process();
-    let request = match plan(rest)? {
-        Step::Help(error) => return Some(cli::print_help(&error)),
+    let request = match plan(rest).or_defer()? {
+        Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(request) => request,
     };
     // without a store Python still shows `m:`/`p:` handles and bare names that find a memory
     // (`mem._memories_need_no_store`, `common._find_memory`): only it can tell those from a refusal
     if matches!(config::resolve_store(root_arg, &env), Ok(None)) {
-        return None;
+        return cli::hand_over();
     }
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
@@ -162,32 +163,36 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     } = request;
     if mode.outline && !sections.is_empty() {
         text_mode::write_stderr("mem: --outline and --section cannot be used together\n");
-        return Some(2);
+        return Ok(2);
     }
     let with_prefix = |prefix: &str| paths.iter().filter(|p| p.starts_with(prefix)).count();
     // notes and handles of several kinds in one call are shown one by one by Python
     if with_prefix("m:") > 0 {
-        return (with_prefix("m:") == paths.len())
-            .then(|| show_handles(&root, &env, &paths, &sections, &mode))
-            .flatten();
+        return if with_prefix("m:") == paths.len() {
+            show_handles(&root, &env, &paths, &sections, &mode)
+        } else {
+            cli::hand_over()
+        };
     }
     if with_prefix("s:") > 0 {
-        return (with_prefix("s:") == paths.len())
-            .then(|| show_syntheses(&root, &env, &paths, &mode, flags))
-            .flatten();
+        return if with_prefix("s:") == paths.len() {
+            show_syntheses(&root, &env, &paths, &mode, flags)
+        } else {
+            cli::hand_over()
+        };
     }
     let note_like = |p: &String| {
         note_shaped(p) || !matches!(notes::resolve_note(&root, p, true), Resolved::None)
     };
     if !paths.iter().all(note_like) {
-        return None;
+        return cli::hand_over();
     }
     match show(&root, &paths, &mode) {
         Ok(shown) => {
             log_usage(&root, &env, (&shown, &[]), &sections, &mode);
-            Some(0)
+            Ok(0)
         }
-        Err(code) => Some(code),
+        Err(code) => Ok(code),
     }
 }
 
@@ -198,8 +203,8 @@ fn show_handles(
     handles: &[String],
     sections: &[String],
     mode: &Mode,
-) -> Option<i32> {
-    let cwd = std::env::current_dir().ok()?;
+) -> Handled {
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(env);
     let call = ShowCall {
         env,
@@ -210,9 +215,9 @@ fn show_handles(
         args: handles,
         sections,
     };
-    let shown = show_memories(&call).ok()?;
+    let shown = show_memories(&call).ok().or_defer()?;
     if let Err(code) = cli::emit(shown.stdout.as_bytes(), shown.stderr.as_bytes()) {
-        return Some(code);
+        return Ok(code);
     }
     if shown.code == 0 {
         let mut opened: Vec<String> = Vec::new();
@@ -223,7 +228,7 @@ fn show_handles(
         }
         log_usage(root, env, (&[], &opened), sections, mode);
     }
-    Some(shown.code)
+    Ok(shown.code)
 }
 
 /// Prints the syntheses the `s:` arguments name; `None` when Python must answer.
@@ -233,7 +238,7 @@ fn show_syntheses(
     references: &[String],
     mode: &Mode,
     flags: Flags,
-) -> Option<i32> {
+) -> Handled {
     let (mut blocks, mut messages) = (Vec::new(), Vec::<String>::new());
     for reference in references {
         match synthesis_block(root, reference, mode, flags) {
@@ -242,18 +247,18 @@ fn show_syntheses(
                 messages.push(format!("mem: {message}\n"));
                 blocks.push(block);
             }
-            Answer::Defer => return None,
+            Answer::Defer => return cli::hand_over(),
         }
     }
     let found = messages.is_empty();
     let stdout = format!("{}\n", blocks.join("\n\n"));
     if let Err(code) = cli::emit(stdout.as_bytes(), messages.concat().as_bytes()) {
-        return Some(code);
+        return Ok(code);
     }
     if found {
         log_usage(root, env, (&[], &[]), &mode.sections, mode);
     }
-    Some(i32::from(!found))
+    Ok(i32::from(!found))
 }
 
 /// Prints the notes asked for; the notes shown, once each, when every one was found and readable, else the exit

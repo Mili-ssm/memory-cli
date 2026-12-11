@@ -6,6 +6,7 @@
 //! go to `mem-py` unchanged: the decision is made before the first write.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{ProjectLinkRequest, link_project};
 use std::ffi::OsString;
@@ -35,15 +36,15 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 }
 
 /// Runs `mem projects link` and returns its exit code; `None` when the call is not one this binary answers.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (None, rest) = cli::split_args(args, &["projects"])? else {
-        return None;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (None, rest) = cli::split_args(args, &["projects"]).or_defer()? else {
+        return cli::hand_over();
     };
-    let (link, options) = rest.split_first()?;
+    let (link, options) = rest.split_first().or_defer()?;
     if link != "link" {
-        return None;
+        return cli::hand_over();
     }
-    let words = parse(options)?;
+    let words = parse(options).or_defer()?;
     let env = Env::from_process();
     if cli::defers_for_sandbox(&env) {
         return cli::projects_refusal(&env);

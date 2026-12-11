@@ -6,6 +6,7 @@
 //! decision is made before the first write.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{ProjectUnlinkRequest, unlink_project};
 use std::ffi::OsString;
@@ -24,15 +25,15 @@ fn parse(rest: &[OsString]) -> Result<Option<&str>, ()> {
 }
 
 /// Runs `mem projects unlink` and returns its exit code; `None` when the call is not one this binary answers.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (None, rest) = cli::split_args(args, &["projects"])? else {
-        return None;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (None, rest) = cli::split_args(args, &["projects"]).or_defer()? else {
+        return cli::hand_over();
     };
-    let (unlink, options) = rest.split_first()?;
+    let (unlink, options) = rest.split_first().or_defer()?;
     if unlink != "unlink" {
-        return None;
+        return cli::hand_over();
     }
-    let drop = parse(options).ok()?;
+    let drop = parse(options).ok().or_defer()?;
     let env = Env::from_process();
     if cli::defers_for_sandbox(&env) {
         return cli::projects_refusal(&env);

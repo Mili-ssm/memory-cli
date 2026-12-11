@@ -107,7 +107,11 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
         return (yield)
     finally:
         rust, python = process_mode.starts()
-        item.user_properties.extend([("rust_starts", rust), ("python_starts", python)])
+        item.user_properties.extend([
+            ("rust_starts", rust),
+            ("python_starts", python),
+            ("handover_kinds", ",".join(process_mode.handover_kinds())),
+        ])
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

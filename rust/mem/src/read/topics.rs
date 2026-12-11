@@ -7,6 +7,7 @@
 //! The command line is `mem [--root ROOT] topics [ID]`. `--help` comes from clap.
 
 use crate::cli::{self, Parsed, Step};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, Command};
 use mem_core::config::Env;
 use mem_core::notes::{self, Stop, TopicRow};
@@ -49,11 +50,11 @@ fn render(rows: &[TopicRow]) -> String {
 }
 
 /// Runs `mem topics` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["topics"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["topics"]).or_defer()?;
     let env = Env::from_process();
-    let topic = match plan(rest)? {
-        Step::Help(error) => return Some(cli::print_help(&error)),
+    let topic = match plan(rest).or_defer()? {
+        Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(topic) => topic,
     };
     let root = match cli::store_folder(root_arg, &env) {
@@ -64,7 +65,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Ok(tree) => {
             let warnings =
                 tree.warnings.join("\n") + if tree.warnings.is_empty() { "" } else { "\n" };
-            Some(cli::finish(
+            Ok(cli::finish(
                 render(&tree.rows).as_bytes(),
                 warnings.as_bytes(),
                 0,
@@ -72,9 +73,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         }
         Err(Stop::Message(message)) => {
             eprintln!("mem: cannot find: {message}");
-            Some(1)
+            Ok(1)
         }
-        Err(Stop::Unsupported) => None,
+        Err(Stop::Unsupported) => cli::hand_over(),
     }
 }
 

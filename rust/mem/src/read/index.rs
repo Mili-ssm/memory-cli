@@ -7,6 +7,7 @@
 //! The command line is `mem [--root ROOT] index`. `--help` comes from clap.
 
 use crate::cli::{self, Parsed, Step};
+use crate::cli::{Handled, OrDefer};
 use clap::Command;
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Stop};
@@ -30,18 +31,18 @@ fn plan(rest: &[OsString]) -> Option<Step<()>> {
 }
 
 /// Runs `mem index` and returns its exit code; `None` when the call is not one this binary handles by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["index"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["index"]).or_defer()?;
     let env = Env::from_process();
-    if let Step::Help(error) = plan(rest)? {
-        return Some(cli::print_help(&error));
+    if let Step::Help(error) = plan(rest).or_defer()? {
+        return Ok(cli::print_help(&error));
     }
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
     if !config::is_store(&root) {
-        return None;
+        return cli::hand_over();
     }
     match notes::apply_index(&root) {
         Ok(changed) => {
@@ -51,13 +52,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
                 out.push('\n');
                 out
             });
-            Some(cli::finish(out.as_bytes(), b"", 0))
+            Ok(cli::finish(out.as_bytes(), b"", 0))
         }
         Err(Stop::Message(message)) => {
             text_mode::write_stderr(&format!("mem: cannot build the index: {message}\n"));
-            Some(1)
+            Ok(1)
         }
-        Err(Stop::Unsupported) => None,
+        Err(Stop::Unsupported) => cli::hand_over(),
     }
 }
 

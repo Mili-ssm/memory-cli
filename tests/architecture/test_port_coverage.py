@@ -139,3 +139,46 @@ def test_json_summary_holds_the_headline_and_failures_by_group(tmp_path):
     assert (data["native"], data["passed"], data["percent"]) == (2, 1, 50.0)
     assert data["complete"] is False and "incomplete" in data["warning"]
     assert data["failures"] == {"a/test_a.py": 1, "mem init": 1}
+
+
+def kinds(*names: str) -> str:
+    return f'<properties><property name="handover_kinds" value="{",".join(names)}"/></properties>'
+
+
+def test_failures_are_also_grouped_by_the_kind_of_hand_over_they_saw():
+    def failed(name: str, *seen: str) -> str:
+        return (
+            f'<testcase classname="a.test_a" name="{name}">{started(1)}{kinds(*seen)}'
+            "<failure message=\"m\">mem.main(['x'])</failure></testcase>"
+        )
+
+    body = (
+        failed("a", "unported")
+        + failed("b", "byte-exact", "unported")  # the most telling kind wins; a test counts once
+        + failed("c", "byte-exact")
+        + failed("d", "unclassified", "byte-exact")
+        + failed("e")
+        + f'<testcase classname="a.test_a" name="ok">{started(1)}{kinds("unported")}</testcase>'
+    )
+    cases = port_coverage.parse(junit(body)).cases
+    assert port_coverage.summary(cases, None)["handover_kinds"] == {
+        "unported": 2,
+        "unclassified": 1,
+        "byte-exact": 1,
+        "none": 1,
+    }
+    out = port_coverage.report(cases)
+    assert out.split("failures by hand-over kind:\n")[1].split("\n\n")[0].splitlines() == [
+        "     2  unported",
+        "     1  unclassified",
+        "     1  byte-exact",
+        "     1  none",
+    ]
+    assert port_coverage.summary(cases, None)["failures"] == {
+        "mem x": 5
+    }  # the old grouping is unchanged
+
+
+def test_a_report_without_kinds_counts_every_failure_as_none():
+    cases = port_coverage.parse(JUNIT).cases
+    assert port_coverage.summary(cases, None)["handover_kinds"]["none"] == 3

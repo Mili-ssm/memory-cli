@@ -10,6 +10,7 @@
 //! before it writes (a transcript origin with an end date or a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{self, RememberCall, Scope};
 use mem_core::platform::sandbox::{self, Verdict};
@@ -100,23 +101,23 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
 }
 
 /// Runs `mem remember` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &[COMMAND])?;
-    let options = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &[COMMAND]).or_defer()?;
+    let options = parse(rest).or_defer()?;
     let env = Env::from_process();
     // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line, which
     // this binary has not checked yet: Python answers a refused call
     if let Some(path) = options.body_file
         && sandbox::active(&env)
     {
-        let cwd = std::env::current_dir().ok()?;
+        let cwd = std::env::current_dir().ok().or_defer()?;
         if sandbox::refusal(COMMAND, &[("body_file", path)], &env, &cwd) != Verdict::Allowed {
-            return None;
+            return cli::hand_over();
         }
     }
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(&env);
     let call = RememberCall {
         env: &env,
@@ -124,8 +125,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         cwd: &cwd,
         store,
         today: &today,
-        kind: options.kind?,
-        claim: options.claim?,
+        kind: options.kind.or_defer()?,
+        claim: options.claim.or_defer()?,
         context: options.context,
         topic: options.topic,
         reach: options.reach,

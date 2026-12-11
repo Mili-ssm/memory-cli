@@ -661,19 +661,18 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
     if candidates.iter().any(|m| {
         uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
     }) {
-        return Some(Outcome::Defer(
-            "a memory with characters whose Unicode tables may differ".to_owned(),
+        return Some(Outcome::deferred(
+            "a memory with characters whose Unicode tables may differ",
         ));
     }
     if !call.force && !same_claims(&candidates, &plan.claim).is_empty() {
         // a claim a session shows again is counted as a sighting by Python
-        return transcript::is_from(call).then(|| {
-            Outcome::Defer("a claim a record from a transcript already holds".to_owned())
-        });
+        return transcript::is_from(call)
+            .then(|| Outcome::deferred("a claim a record from a transcript already holds"));
     }
     related(&readable(&live), &plan.claim)
         .is_none()
-        .then(|| Outcome::Defer("a count this port cannot order".to_owned()))
+        .then(|| Outcome::deferred("a count this port cannot order"))
 }
 
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a

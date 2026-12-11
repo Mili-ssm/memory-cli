@@ -9,6 +9,7 @@
 //! After the read, an input nested so deeply that Python's JSON reader may raise `RecursionError` (`MAY_RECURSE`
 //! brackets) runs `mem-py hook ...` as a child with the bytes on its stdin: the read-then-forward fallback.
 
+use mem_core::memories::Deferral;
 use mem_core::platform::WINDOWS;
 use std::ffi::OsString;
 
@@ -74,7 +75,7 @@ pub(super) fn output(text: &str) -> Vec<u8> {
 /// Runs `mem-py ARGS` (`hook` and what follows) with `input` on its standard input and the parent's output; its exit code, or 1 without
 /// a launcher.
 pub(super) fn forward(args: &[OsString], input: &[u8]) -> i32 {
-    mem::fallback::run(args, Some(input))
+    mem::fallback::run(args, Some(input), &Deferral::bare())
 }
 
 #[cfg(test)]

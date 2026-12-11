@@ -269,7 +269,7 @@ pub fn new_note(call: &Request) -> Outcome {
         None => None,
         Some(source) => match read_body(source, call.stdin) {
             Some(text) => Some(text),
-            None => return Outcome::Defer("a body Python reads differently or refuses".to_owned()),
+            None => return Outcome::deferred("a body Python reads differently or refuses"),
         },
     };
     let secret: Vec<&str> = SECRET_FIELDS

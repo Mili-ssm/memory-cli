@@ -6,7 +6,9 @@ Run the suite with `--junitxml=OUT.xml` (one file per CI shard), then
 and the shard once per report and, per test, how many Rust binaries and Python `mem-*` entries it started through
 `process_mode`. Prints the whole-suite totals, then the headline: of the tests that started the Rust binary at least
 once, the share that passed (a test that never started it proves nothing about the port). Failures are grouped by the
-`mem` command they invoked (the first call in the failure text; else the test file), largest group first. A report whose
+`mem` command they invoked (the first call in the failure text; else the test file), largest group first, and also
+by the kind of hand-over the test saw (`mem: hand-over (KIND)` on stderr, recorded as `handover_kinds`): a failed
+test counts once, under `unported` if it saw one, else `unclassified`, else `byte-exact`, else `none`. A report whose
 mode is not `rust-only` is refused, and a shard set that is not complete is warned about. `--passing` writes the sorted
 node ids of the passing tests, one per line: the list a ratchet gate compares between runs (a test on it must keep
 passing). Standard library only."""
@@ -32,6 +34,9 @@ class Case:
     text: str  # failure message and traceback, empty otherwise
     rust_starts: int = 0  # Rust binaries the test started through `process_mode`
     python_starts: int = 0  # Python `mem-*` entries it started
+    handovers: frozenset[str] = (
+        frozenset()
+    )  # kinds of hand-over the binary reported (no `mem-py` laid out)
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,7 @@ def parse(xml_text: str) -> Run:
                 text,
                 int(own.get("rust_starts", 0)),
                 int(own.get("python_starts", 0)),
+                frozenset(k for k in own.get("handover_kinds", "").split(",") if k),
             )
         )
     return Run(cases, suite_properties.get("mem_impl"), suite_properties.get("shard"))
@@ -96,12 +102,28 @@ def group_of(case: Case) -> str:
     return case.node_id.split("::")[0]
 
 
+# Most telling first: a test that hit an unported behavior is a functional gap whatever else it saw.
+KIND_ORDER = ("unported", "unclassified", "byte-exact")
+NO_KIND = "none"
+
+
+def kind_of(case: Case) -> str:
+    """The hand-over kind a test counts under (`NO_KIND` when it saw no hand-over line)."""
+    return next((k for k in KIND_ORDER if k in case.handovers), NO_KIND)
+
+
 def percent(part: int, whole: int) -> float:
     return 100 * part / whole if whole else 0.0
 
 
 def failure_groups(cases: list[Case]) -> Counter[str]:
     return Counter(group_of(c) for c in cases if c.outcome == "failed")
+
+
+def failure_kinds(cases: list[Case]) -> dict[str, int]:
+    """Failed tests by hand-over kind, every kind present (zero when none)."""
+    counts = Counter(kind_of(c) for c in cases if c.outcome == "failed")
+    return {kind: counts[kind] for kind in (*KIND_ORDER, NO_KIND)}
 
 
 def summary(cases: list[Case], warning: str | None) -> dict[str, object]:
@@ -115,6 +137,7 @@ def summary(cases: list[Case], warning: str | None) -> dict[str, object]:
         "complete": warning is None,
         "warning": warning,
         "failures": dict(sorted(failure_groups(cases).items())),
+        "handover_kinds": failure_kinds(cases),
     }
 
 
@@ -135,6 +158,9 @@ def report(cases: list[Case]) -> str:
         "whole suite:",
         f"total {len(cases)}  passed {counts['passed']}  failed {counts['failed']}  skipped {counts['skipped']}",
         f"passed {percent(counts['passed'], ran):.1f}% of the {ran} that ran, whether or not they started the binary",
+        "",
+        "failures by hand-over kind:",
+        *[f"{count:6d}  {kind}" for kind, count in failure_kinds(cases).items()],
         "",
         "failures by command (else test file):",
     ]

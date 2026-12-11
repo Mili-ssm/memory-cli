@@ -342,7 +342,7 @@ pub fn integrate_rows(req: &Request) -> Outcome {
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {
-        return Outcome::Defer("a store path that is not UTF-8".to_owned());
+        return Outcome::deferred("a store path that is not UTF-8");
     }
     let rows = match decide(req, &root) {
         Ok(rows) => rows,
@@ -355,14 +355,14 @@ pub fn integrate_rows(req: &Request) -> Outcome {
         .map(str::to_owned)
         .or_else(req.new_group)
     else {
-        return Outcome::Defer("no source of randomness".to_owned());
+        return Outcome::deferred("no source of randomness");
     };
     let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
-        return Outcome::Defer("a journal Python refuses".to_owned());
+        return Outcome::deferred("a journal Python refuses");
     };
     // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
     if journal.pending().is_err() {
-        return Outcome::Defer("a journal path Python refuses".to_owned());
+        return Outcome::deferred("a journal path Python refuses");
     }
     let step = match journal.locked(|| locked(req, &root, &journal, &rows, &group)) {
         Ok(step) => step,
@@ -370,7 +370,7 @@ pub fn integrate_rows(req: &Request) -> Outcome {
         Err(_) => Step::Defer("a lock Python words itself"),
     };
     match step {
-        Step::Defer(why) => Outcome::Defer(why.to_owned()),
+        Step::Defer(why) => Outcome::deferred(why),
         Step::Stop {
             stdout,
             stderr,

@@ -109,7 +109,7 @@ fn summary_of(call: &Request) -> Result<String, Outcome> {
         None | Some("") => Ok(String::new()),
         Some(source) => body_text(source, call.stdin).map_err(|why| match why {
             Unread::Refused(message) => failed(&message),
-            Unread::Unjudged => Outcome::Defer("a summary Python reads differently".to_owned()),
+            Unread::Unjudged => Outcome::deferred("a summary Python reads differently"),
         }),
     }
 }
@@ -184,7 +184,7 @@ pub fn new_synthesis(call: &Request) -> Outcome {
     let planned = match plan(&options, &listed) {
         Ok(planned) => planned,
         Err(Stop::Refused(message)) => return refusal(&screened, &message),
-        Err(Stop::Unjudged(why)) => return Outcome::Defer(why.to_owned()),
+        Err(Stop::Unjudged(why)) => return Outcome::deferred(why),
     };
     if let Err(outcome) = screened.make_list() {
         return outcome;

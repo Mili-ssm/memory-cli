@@ -103,7 +103,7 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
         return defer("settings Python reports problems about");
     };
     let verdict = match plan(memory, &call.options, &lifetimes, call.today) {
-        Err(Outcome::Defer(why)) => return defer(&why),
+        Err(Outcome::Defer(why)) => return Err(Outcome::Defer(why)),
         other => other,
     };
     let registry = if verdict.is_ok() {

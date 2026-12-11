@@ -21,6 +21,7 @@ import contextlib
 import functools
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -52,6 +53,11 @@ _IMPL = os.environ.get(VARIABLE)  # read once: the per-test environment drops ev
 _ENABLED = _IMPL in {MODE, RUST_MODE, RUST_ONLY_MODE}
 _RUST = {"dir": os.environ.get(RUST_DIR_VAR)}  # a holder, not a global the controller rebinds
 _STARTS = {"rust": 0, "python": 0}  # what `mem_command` handed out since `reset_starts`
+_HANDOVERS: set[str] = (
+    set()
+)  # the kinds of the hand-over lines the binary printed since `reset_starts`
+# The line the binary prints, after its own first line, when `mem-py` is not beside it (`fallback::handover_line`).
+HANDOVER_LINE = re.compile(r"^mem: hand-over \((unported|byte-exact|unclassified)\)", re.MULTILINE)
 
 
 def mode() -> str | None:
@@ -61,6 +67,12 @@ def mode() -> str | None:
 
 def reset_starts() -> None:
     _STARTS.update(rust=0, python=0)
+    _HANDOVERS.clear()
+
+
+def handover_kinds() -> list[str]:
+    """The sorted, distinct kinds of hand-over the binary reported since `reset_starts` (`rust-only` runs only)."""
+    return sorted(_HANDOVERS)
 
 
 def starts() -> tuple[int, int]:
@@ -68,19 +80,26 @@ def starts() -> tuple[int, int]:
     return _STARTS["rust"], _STARTS["python"]
 
 
-def note_direct_start(argv: object) -> None:
+def note_handovers(stderr: bytes | str | None) -> None:
+    """Records the hand-over kinds named in what a Rust binary wrote to stderr."""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    _HANDOVERS.update(HANDOVER_LINE.findall(stderr or ""))
+
+
+def note_direct_start(argv: object) -> bool:
     """Counts a start that a test made by its own path, not through `mem_command`. A Rust binary (a program named
     like one of `RUST_BINARIES`, outside this installation's scripts folder and the session's folder, which
     `mem_command` already counts) is a Rust start. A Python start is this interpreter (`python -m memory_cli`,
     `-c`) or a `mem*` script of this installation (Python's `mem` or the `mem-py` launcher, so the Python oracle of a
     parity comparison too); `mem_command`'s own `-P -m memory_cli` form is skipped, it counted itself. Python
-    starts are informational: the headline is the tests that started Rust."""
+    starts are informational: the headline is the tests that started Rust. Returns whether it was a Rust start."""
     if not rust() or not isinstance(argv, list | tuple) or not argv:
-        return
+        return False
     try:
         program = Path(os.fspath(argv[0]))
     except TypeError:
-        return
+        return False
     scripts = Path(sysconfig.get_path("scripts")).resolve()
     stem = program.name.removesuffix(".exe")
     if _is_python_start(argv, program, scripts):
@@ -89,6 +108,8 @@ def note_direct_start(argv: object) -> None:
         folders = {scripts, Path(_RUST["dir"] or "\0").resolve()}
         if program.parent.resolve() not in folders:
             _STARTS["rust"] += 1
+            return True
+    return False
 
 
 def _is_python_start(argv: list | tuple, program: Path, scripts: Path) -> bool:
@@ -279,9 +300,9 @@ def run(
     def text(data: bytes) -> str:
         return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
-    return subprocess.CompletedProcess(
-        done.args, done.returncode, text(done.stdout), text(done.stderr)
-    )
+    shown = text(done.stderr)
+    note_handovers(shown)
+    return subprocess.CompletedProcess(done.args, done.returncode, text(done.stdout), shown)
 
 
 def _kill_tree(child: subprocess.Popen[bytes]) -> None:

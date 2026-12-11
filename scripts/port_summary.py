@@ -40,6 +40,25 @@ def row(name: str, now: dict | None, before: dict | None) -> str:
     return f"| {name} | {now['native']} | {now['passed']} | {share} | {delta} | {note} |"
 
 
+def kind_table(current: dict[str, dict], present: list[str]) -> list[str]:
+    """Failed tests by the kind of hand-over they saw; empty when no summary records kinds (an older run)."""
+    kinds = [current[n].get("handover_kinds") for n in present]
+    if not any(kinds):
+        return []
+    names = list(dict.fromkeys(k for found in kinds if found for k in found))
+    lines = [
+        "",
+        "Failed tests by hand-over kind (unported = a behavior not ported):",
+        "",
+        "| kind | " + " | ".join(present) + " |",
+        "|---|" + "---:|" * len(present),
+    ]
+    for kind in names:
+        counts = " | ".join(str((found or {}).get(kind, 0)) for found in kinds)
+        lines.append(f"| {kind} | {counts} |")
+    return lines
+
+
 def render(current: dict[str, dict], base: dict[str, dict], expect: list[str]) -> str:
     oses = list(dict.fromkeys([*expect, *sorted(current)]))
     lines = [
@@ -63,6 +82,7 @@ def render(current: dict[str, dict], base: dict[str, dict], expect: list[str]) -
     for group in ranked:
         counts = " | ".join(str(current[n]["failures"].get(group, 0)) for n in present)
         lines.append(f"| {group} | {counts} |")
+    lines += kind_table(current, present)
     return "\n".join(lines) + "\n"
 
 

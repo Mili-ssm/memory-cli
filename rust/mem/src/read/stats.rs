@@ -10,6 +10,7 @@
 //! `--orphans`, never on both sides (argparse refuses the second group). `--help` goes to Python, which words it as argparse does.
 
 use crate::cli::{self, Parsed};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem::installation;
 use mem_core::config::{self, Env};
@@ -152,7 +153,7 @@ fn script_lines(env: &Env) -> Option<usize> {
 }
 
 /// `mem stats --orphans`: the orphan notes inside `paths`, one per line.
-fn orphans(root: &Path, paths: &[String]) -> Option<i32> {
+fn orphans(root: &Path, paths: &[String]) -> Handled {
     match notes::orphans_in(root, paths) {
         Ok(found) => {
             let out = found.iter().fold(String::new(), |mut out, rel| {
@@ -160,20 +161,23 @@ fn orphans(root: &Path, paths: &[String]) -> Option<i32> {
                 out.push('\n');
                 out
             });
-            Some(cli::finish(out.as_bytes(), b"", 0))
+            Ok(cli::finish(out.as_bytes(), b"", 0))
         }
         Err(Stop::Message(message)) => {
             eprintln!("mem: {message}");
-            Some(2)
+            Ok(2)
         }
-        Err(Stop::Unsupported) => None,
+        Err(Stop::Unsupported) => cli::hand_over(),
     }
 }
 
 /// The default mode, or `None` for a store Python must count.
-fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
-    let (store, source) = (shown(root)?, source_name(root_arg, env)?);
-    let cwd = std::env::current_dir().ok()?;
+fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
+    let (store, source) = (
+        shown(root).or_defer()?,
+        source_name(root_arg, env).or_defer()?,
+    );
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(env);
     let call = StatsCall {
         env,
@@ -185,25 +189,25 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
     let report = Report {
         store,
         source,
-        memory_line: memory_line(&call).ok()?,
-        summary: notes::summarize(root).ok()?,
-        script_lines: script_lines(env)?,
+        memory_line: memory_line(&call).ok().or_defer()?,
+        summary: notes::summarize(root).ok().or_defer()?,
+        script_lines: script_lines(env).or_defer()?,
         usage_entries: usage_entries(env),
     };
-    Some(cli::finish(render(&report).as_bytes(), b"", 0))
+    Ok(cli::finish(render(&report).as_bytes(), b"", 0))
 }
 
 /// Runs `mem stats` and returns its exit code; `None` when the call is not one this binary handles by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["stats"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["stats"]).or_defer()?;
     let env = Env::from_process();
-    let request = plan(rest)?;
+    let request = plan(rest).or_defer()?;
     if !cli::environment_is_text() {
-        return None;
+        return cli::hand_over();
     }
     // Python words the paths of a Windows hub its own way
     if request.orphans && cfg!(windows) {
-        return None;
+        return cli::hand_over();
     }
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,

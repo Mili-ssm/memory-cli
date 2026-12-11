@@ -132,3 +132,17 @@ def test_python_starts_by_a_tests_own_path_count_once(monkeypatch):
     scripts = Path(sysconfig.get_path("scripts"))
     process_mode.note_direct_start([str(scripts / "mem-py")])  # the Python oracle's launcher
     assert process_mode.starts() == (0, 3)
+
+
+def test_the_hand_over_lines_of_a_run_are_recorded_by_kind(monkeypatch):
+    shown = (
+        "import sys; sys.stderr.write('mem: the Python launcher `mem-py` is not next to this binary\\n"
+        "mem: hand-over (unported): a flag\\nmem: hand-over (unclassified)\\n')"
+    )
+    monkeypatch.setattr(process_mode, "mem_command", python_command(shown))
+    process_mode.reset_starts()
+    done = process_mode.run(None, [], dict(os.environ), None, "")
+    assert "hand-over (unported)" in done.stderr  # the text is passed on unchanged
+    assert process_mode.handover_kinds() == ["unclassified", "unported"]
+    process_mode.reset_starts()
+    assert process_mode.handover_kinds() == []

@@ -33,16 +33,16 @@ fn read_log(folder: &Path) -> Result<Option<String>, Outcome> {
     match safe_io::read_tail(&folder.join(LOG_FILE), LOG_TAIL_BYTES) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| Outcome::Defer("a log that is not UTF-8".to_owned())),
+            .map_err(|_| Outcome::deferred("a log that is not UTF-8")),
         Err(SafeIoError::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(Outcome::Defer("a log this port cannot read".to_owned())),
+        Err(_) => Err(Outcome::deferred("a log this port cannot read")),
     }
 }
 
 /// `last_log_entry` for the handle's record in `folder`: the newest logged entry no restore has used.
 fn last_entry(folder: &Path, handle: &str) -> Result<Option<log::Found>, Outcome> {
     match read_log(folder)? {
-        Some(text) => log::last_entry(&text, handle).map_err(|why| Outcome::Defer(why.to_owned())),
+        Some(text) => log::last_entry(&text, handle).map_err(Outcome::deferred),
         None => Ok(None),
     }
 }
@@ -81,11 +81,11 @@ pub fn put_back(path: &Path, handle: &str, logged: &Logged, now: &str) -> Result
 /// `_restore_memory_text`: the plan, or the refusal Python gives.
 fn plan(memory: &Memory) -> Result<Plan, Outcome> {
     if memory.moved_to.is_some() || memory.moved_from.is_some() {
-        return Err(Outcome::Defer("the undo of a move".to_owned()));
+        return Err(Outcome::deferred("the undo of a move"));
     }
     let handle = &memory.handle;
     let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {
-        return Err(Outcome::Defer("a memory with no file".to_owned()));
+        return Err(Outcome::deferred("a memory with no file"));
     };
     let found = last_entry(folder, handle)?;
     let Some(found) = found else {

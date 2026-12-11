@@ -91,7 +91,7 @@ fn drop_link(env: &Env, slug: &str) -> Outcome {
     }
     // `shutil.rmtree` refuses a symlink with a message of its own.
     if std::fs::symlink_metadata(&link.folder).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Outcome::Defer("a store folder that is a symlink".to_owned());
+        return Outcome::deferred("a store folder that is a symlink");
     }
     match std::fs::remove_dir_all(&link.folder) {
         Ok(()) => done(format!("dropped {}\n", link.slug), String::new(), 0),
@@ -207,12 +207,12 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
     let env = req.env;
     // a store folder that vanished since the plan: Python copies nothing back and words the rest itself
     if !plan.link.folder.is_dir() {
-        return Outcome::Defer("the store folder of the link is gone".to_owned());
+        return Outcome::deferred("the store folder of the link is gone");
     }
     if let Exclude::Write(path, text) = &plan.exclude
         && !exclude::write(path, text)
     {
-        return Outcome::Defer("the exclude file cannot be written".to_owned());
+        return Outcome::deferred("the exclude file cannot be written");
     }
     let copied = write_lock::held_in_state(env, None, || copy_back(plan));
     let report = match copied {

@@ -13,6 +13,7 @@
 //! a child with the bytes on its stdin, the same argv and environment and the same stdout and stderr, and this process
 //! ends with its exit code (a child killed by a signal makes this process die by the same signal, `platform::relay`; `128 + signal` only if that fails). A mid-stream read error of standard input forwards nothing that was read so far (`stdin.rs`).
 
+use mem_core::memories::Deferral;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -37,13 +38,27 @@ pub fn launcher() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Runs the engine with `args`, feeding it `input` (what this process already read from standard input) when there
-/// is some. Returns the code to end with: the engine's, or a failure when it cannot be started; on Unix without
-/// `input` it returns only on failure.
+/// The line that tells why a call was handed over; printed only when the launcher is missing, so a hand-over that
+/// works stays silent.
 #[must_use]
-pub fn run(args: &[OsString], input: Option<&[u8]>) -> i32 {
+pub fn handover_line(why: &Deferral) -> String {
+    let reason = if why.why.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", why.why)
+    };
+    format!("mem: hand-over ({}){reason}", why.kind.word())
+}
+
+/// Runs the engine with `args`, feeding it `input` (what this process already read from standard input) when there
+/// is some. `why` is the reason of the hand-over, told only when the engine cannot be found. Returns the code to
+/// end with: the engine's, or a failure when it cannot be started; on Unix without `input` it returns only on
+/// failure.
+#[must_use]
+pub fn run(args: &[OsString], input: Option<&[u8]>, why: &Deferral) -> i32 {
     let Some(launcher) = launcher() else {
         eprintln!("mem: the Python launcher `{LAUNCHER}` is not next to this binary");
+        eprintln!("{}", handover_line(why));
         return EXIT_FAILURE;
     };
     launch(&launcher, args, input)
@@ -141,7 +156,8 @@ fn ignore_interrupts() {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::launch;
+    use super::{handover_line, launch};
+    use mem_core::memories::{Deferral, Kind};
     use std::ffi::OsString;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -163,6 +179,27 @@ mod tests {
 
     fn words(items: &[&std::path::Path]) -> Vec<OsString> {
         items.iter().map(|p| p.as_os_str().to_owned()).collect()
+    }
+
+    #[test]
+    fn the_handover_line_names_the_kind_and_the_reason_when_there_is_one() {
+        let line = |kind, why: &'static str| handover_line(&Deferral::new(kind, why));
+        assert_eq!(
+            line(Kind::Unported, "a flag"),
+            "mem: hand-over (unported): a flag"
+        );
+        assert_eq!(
+            line(Kind::ByteExact, "a message"),
+            "mem: hand-over (byte-exact): a message"
+        );
+        assert_eq!(
+            line(Kind::Unclassified, "x"),
+            "mem: hand-over (unclassified): x"
+        );
+        assert_eq!(
+            handover_line(&Deferral::bare()),
+            "mem: hand-over (unclassified)"
+        );
     }
 
     #[test]

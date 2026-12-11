@@ -275,9 +275,7 @@ fn group_of(req: &Request, root: &Path) -> Result<String, Outcome> {
             ));
         }
         Some(group) => group.to_owned(),
-        None => {
-            (req.new_group)().ok_or_else(|| Outcome::Defer("no source of randomness".to_owned()))?
-        }
+        None => (req.new_group)().ok_or_else(|| Outcome::deferred("no source of randomness"))?,
     };
     match receipt_path(root, &group) {
         Some(_) => Ok(group),
@@ -294,7 +292,7 @@ pub fn apply(req: &Request) -> Outcome {
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {
-        return Outcome::Defer("a store path that is not UTF-8".to_owned());
+        return Outcome::deferred("a store path that is not UTF-8");
     }
     let proposal = match read(req.file) {
         Ok(proposal) => proposal,
@@ -308,19 +306,19 @@ pub fn apply(req: &Request) -> Outcome {
     match prepare(&root, &proposal, req.today, req.env) {
         Err(Outcome::Defer(why)) => return Outcome::Defer(why),
         Ok(plan) if !plan.changes.iter().all(|c| is_member(&root, &c.rel)) => {
-            return Outcome::Defer("a member path Python refuses with its own text".to_owned());
+            return Outcome::deferred("a member path Python refuses with its own text");
         }
         Ok(plan) if !write_targets_are_clear(&root, &plan, &group) => {
-            return Outcome::Defer("a link on a path Python refuses at write time".to_owned());
+            return Outcome::deferred("a link on a path Python refuses at write time");
         }
         _ => {}
     }
     let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
-        return Outcome::Defer("a journal Python refuses".to_owned());
+        return Outcome::deferred("a journal Python refuses");
     };
     // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
     if journal.pending().is_err() {
-        return Outcome::Defer("a journal path Python refuses".to_owned());
+        return Outcome::deferred("a journal path Python refuses");
     }
     let step = match journal.locked(|| locked(req, &root, &journal, (&proposal, &group))) {
         Ok(step) => step,
@@ -328,7 +326,7 @@ pub fn apply(req: &Request) -> Outcome {
         Err(_) => Step::Defer("a lock Python words itself"),
     };
     match step {
-        Step::Defer(why) => Outcome::Defer(why.to_owned()),
+        Step::Defer(why) => Outcome::deferred(why),
         Step::Stop(stderr) => done(String::new(), stderr, 2),
         Step::Written => done(format!("{group}\n"), String::new(), 0),
     }

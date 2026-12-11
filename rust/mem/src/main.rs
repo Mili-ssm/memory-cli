@@ -11,11 +11,13 @@
 )]
 
 use admin::{history_commit, init, lifetimes, projects_link, projects_unlink, terms};
+use cli::Handled;
 use diagnostics::{protocol, report};
 use hooks::{compact_log, hook, session_index};
 use mem::fallback;
 use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
+use mem_core::memories::Deferral;
 use memory::{confirm, curate, mark, memories, moves, pairs, remember, rules, settle, triage};
 use read::{check, find, index, review, search, show, stats, topics};
 use std::ffi::OsString;
@@ -30,7 +32,7 @@ mod parity;
 mod read;
 mod stdin;
 
-type Command = fn(&[OsString]) -> Option<i32>;
+type Command = fn(&[OsString]) -> Handled;
 
 /// The native commands, tried in this order; each module documents what it answers and hands back the rest.
 const COMMANDS: &[Command] = &[
@@ -72,10 +74,19 @@ const COMMANDS: &[Command] = &[
     topics::run,
 ];
 
-/// Runs a ported command and returns its exit code; `None` when the command is not ported. The hidden test-only
-/// probes (`parity.rs`) take precedence over the native commands.
-fn ported(args: &[OsString]) -> Option<i32> {
-    parity::run(args).or_else(|| COMMANDS.iter().find_map(|command| command(args)))
+/// Runs a ported command and returns its exit code, or why Python runs the call. The hidden test-only probes
+/// (`parity.rs`) take precedence over the native commands. A command that does not know the call hands it over bare,
+/// so the first deferral that says something is the one reported (and a call nobody knows is reported bare).
+fn ported(args: &[OsString]) -> Handled {
+    let mut why = Deferral::bare();
+    for command in std::iter::once::<Command>(parity::run).chain(COMMANDS.iter().copied()) {
+        match command(args) {
+            Ok(code) => return Ok(code),
+            Err(deferral) if why == Deferral::bare() => why = deferral,
+            Err(_) => {}
+        }
+    }
+    Err(why)
 }
 
 /// Whether `MEM_IMPL=python` forces the Python engine (a value that is not text is no `python`).
@@ -86,18 +97,21 @@ fn python_forced(env: &Env) -> bool {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let env = Env::from_process();
-    if !python_forced(&env) {
+    let why = if python_forced(&env) {
+        Deferral::unclassified("MEM_IMPL=python forces the Python engine")
+    } else {
         match preflight(&env) {
-            Preflight::Go => {
-                if let Some(code) = ported(&args) {
-                    std::process::exit(code);
-                }
-            }
+            Preflight::Go => match ported(&args) {
+                Ok(code) => std::process::exit(code),
+                Err(why) => why,
+            },
             Preflight::Refused(refusal) => std::process::exit(refusal.print()),
-            Preflight::Defer => {}
+            Preflight::Defer => {
+                Deferral::unclassified("a clock or protocol pin the preflight cannot judge")
+            }
         }
-    }
-    std::process::exit(fallback::run(&args, stdin::kept()));
+    };
+    std::process::exit(fallback::run(&args, stdin::kept(), &why));
 }
 
 #[cfg(test)]

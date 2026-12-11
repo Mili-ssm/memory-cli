@@ -78,9 +78,7 @@ pub fn rules(call: &Call<'_>) -> Outcome {
     let choice = choose(&project, &global, call.today);
     let off = call.env.get_exact("MEM_LOADED_RULES") == Some("off");
     if choice.unready > 0 && !off {
-        return Outcome::Defer(
-            "lessons without a short form: Python asks the automatic fill".into(),
-        );
+        return Outcome::deferred("lessons without a short form: Python asks the automatic fill");
     }
     let unready = unready_sentence(choice.unready);
     let mut out = String::new();
@@ -91,7 +89,7 @@ pub fn rules(call: &Call<'_>) -> Outcome {
     match call.more {
         More::No => {
             let Ok(parts) = parts(&choice, &global, call.layout, call.today, call.env) else {
-                return Outcome::Defer("a digest Python reads differently".into());
+                return Outcome::deferred("a digest Python reads differently");
             };
             if parts.block.is_empty() {
                 out.push_str("No rules loaded.\n");
