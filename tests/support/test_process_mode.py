@@ -58,3 +58,16 @@ def test_an_entry_without_a_binary_runs_python_in_rust_mode(monkeypatch, tmp_pat
     monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
     monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path))
     assert process_mode.mem_command("mem-auto")[-2:] == ["--bin", "mem-auto"]
+
+
+def test_rust_only_is_rust_without_a_launcher(monkeypatch, tmp_path):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    assert process_mode.rust() and not process_mode.handover_allowed()
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
+    assert process_mode.rust() and process_mode.handover_allowed()
+    binary = tmp_path / "mem"
+    binary.write_text("")
+    folder = tmp_path / "lay"
+    folder.mkdir()
+    process_mode._lay_out(str(folder), {"mem": binary}, None)
+    assert [p.name for p in folder.iterdir()] == ["mem"]
