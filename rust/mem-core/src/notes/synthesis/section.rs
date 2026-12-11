@@ -159,7 +159,9 @@ pub(super) fn add(
     today: &str,
     check: Check,
 ) -> Result<Edited, Refused> {
-    check(body)?;
+    if !py::strip(body).is_empty() {
+        check(body)?; // `_synthesis_require_valid_section`: a blank text has no problem, only the empty-text refusal
+    }
     let doc = parse(file).map_err(|_| "a file Python reads differently")?;
     let heading = py::squash(heading);
     if !heading.is_ascii() {

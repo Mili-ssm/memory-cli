@@ -15,8 +15,11 @@
 //! what this port cannot judge as Python does: the note options of `add`; a text with a lone carriage return, one
 //! Python decodes differently or one it can only read; a file with a carriage return, an accent in a heading or
 //! another it does not load (`section::parse`); a heading with an accent; code, a `%` escape or an accent beside a
-//! reference in a part (`sources.rs`); a `##` line that Python does not take for a heading; a forbidden-terms list
-//! that cannot be read; a curation log Python cannot append to.
+//! reference in a part (`sources.rs`); a `##` line that Python does not take for a heading; a synthesis file that
+//! cannot be read as UTF-8; a curation log Python cannot append to. Three more are Python refusals (exit 2, its
+//! words) left deferred in `screen.rs`: no place for the forbidden-terms list (neither `XDG_CONFIG_HOME` nor `HOME`; not
+//! ported, no command needs it yet), and a list that cannot be read or made (their message carries the operating
+//! system's error text). An empty `--body-file` name is an empty text, which the section checks refuse natively.
 
 use super::FOLDER;
 use super::section::{self, Refused};
@@ -234,6 +237,15 @@ fn fits<'a>(call: &PartRequest, section: Option<&'a str>) -> Result<Option<&'a s
     }
 }
 
+/// `_synthesis_text`: no text file named (`--body-file ""`) is an empty text, which the section checks then refuse.
+fn text_of(call: &PartRequest) -> Result<String, Unread> {
+    if call.body_file.is_empty() {
+        Ok(String::new())
+    } else {
+        body_text(call.body_file, call.stdin)
+    }
+}
+
 /// A refusal after the scans: Python made the forbidden-terms list before the scans read it, so the call does too.
 fn refusal(screened: &Screened, message: &str) -> Outcome {
     match screened.make_list() {
@@ -253,10 +265,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         Ok(found) => found,
         Err(outcome) => return outcome,
     };
-    if call.body_file.is_empty() {
-        return Outcome::Defer("an empty name for the text file".to_owned());
-    }
-    let body = match body_text(call.body_file, call.stdin) {
+    let body = match text_of(call) {
         Ok(body) => body,
         Err(Unread::Refused(message)) => return failed(&message),
         Err(Unread::Unjudged) => {
