@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.hooks.session_index import fallback
 from parity import matching_store, memory_search_store, search_store
+from parity.write_cli_world import place_launcher, write_launcher
 
 if TYPE_CHECKING:
     from parity.memory_search_store import Machine
@@ -53,7 +54,7 @@ def commands(mem_binary, tmp_path_factory):
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("bin")
     shutil.copy2(mem_binary, bin_dir / "mem")
-    shutil.copy2(LAUNCHER, bin_dir)
+    place_launcher(bin_dir)
     lone_dir = tmp_path_factory.mktemp("lone-bin")
     shutil.copy2(mem_binary, lone_dir / "mem")
     return {
@@ -401,8 +402,7 @@ def fake_python(  # ruff: ignore[too-many-arguments] - one keyword per way a cas
         interpreter.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
         interpreter.chmod(interpreter.stat().st_mode | stat.S_IXUSR)
         launcher = f"#!{shebang or interpreter}\n"
-    (folder / "mem-py").write_text(launcher, newline="\n")
-    (folder / "mem-py").chmod(0o755)
+    write_launcher(folder / "mem-py", launcher)
     if package:
         root = editable_source(folder) if editable else site_of(folder)
         resources = root / "memory_cli" / "core" / "resources.py"

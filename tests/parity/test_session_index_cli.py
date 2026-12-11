@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from memory_cli.digest import lessons as digest_lessons
 from parity import matching_store, memory_search_store, rules_store, search_store
+from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,7 +59,7 @@ def commands(mem_binary, tmp_path_factory):
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("bin")
     shutil.copy2(mem_binary, bin_dir / "mem")
-    shutil.copy2(LAUNCHER, bin_dir)
+    place_launcher(bin_dir)
     return {"python": [str(LAUNCHER)], "rust": [str(bin_dir / "mem")]}
 
 

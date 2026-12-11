@@ -25,6 +25,7 @@ from parity.write_cli_world import (
     pinned_env,
     reset,
     snapshot,
+    write_launcher,
 )
 
 if TYPE_CHECKING:
@@ -59,9 +60,7 @@ def build_install(root: Path, binary: Path, *, package: bool, editable: bool = F
     (root / "bin").mkdir(parents=True)
     python = root / "bin" / "python"
     python.symlink_to("/bin/sh")
-    launcher = root / "bin" / "mem-py"
-    launcher.write_text(f"#!{python}\nexit 97\n")
-    launcher.chmod(0o755)
+    write_launcher(root / "bin" / "mem-py", f"#!{python}\nexit 97\n")
     shutil.copy2(binary, root / "bin" / "mem")
     site = root / "lib" / "python3.99" / "site-packages"
     if package:

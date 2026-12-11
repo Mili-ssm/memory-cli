@@ -90,19 +90,29 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         xml.add_global_property("shard", os.environ.get(shard.SHARD_VARIABLE, "1/1"))
 
 
+def _record_starts(item: pytest.Item) -> None:
+    """The phase report copies `user_properties`: how many Rust and Python processes this test started so far.
+    Setup records too, so a fixture that fails (an `init` that hands over) still shows as a test that started Rust;
+    the call's record, later in the list, is the total."""
+    rust, python = process_mode.starts()
+    item.user_properties.extend([("rust_starts", rust), ("python_starts", python)])
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item: pytest.Item):
     process_mode.reset_starts()  # counts the starts of setup and call together
-    return (yield)
+    try:
+        return (yield)
+    finally:
+        _record_starts(item)
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item):
     try:
         return (yield)
-    finally:  # the call report copies `user_properties`: how many Rust and Python processes this test started
-        rust, python = process_mode.starts()
-        item.user_properties.extend([("rust_starts", rust), ("python_starts", python)])
+    finally:
+        _record_starts(item)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

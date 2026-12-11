@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -147,7 +148,7 @@ def commands(mem_binary, tmp_path_factory):
         pytest.skip("no mem-py launcher in this environment")
     bin_dir = tmp_path_factory.mktemp("topics-bin")
     shutil.copy2(mem_binary, bin_dir / "mem")
-    shutil.copy2(LAUNCHER, bin_dir)
+    place_launcher(bin_dir)
     lone_dir = tmp_path_factory.mktemp("topics-lone")
     shutil.copy2(mem_binary, lone_dir / "mem")
     return {

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from parity import matching_store, memory_search_store
+from parity.write_cli_world import place_launcher
 
 pytestmark = pytest.mark.slow
 
@@ -39,7 +40,7 @@ def commands(mem_binary, tmp_path_factory):
     shutil.copy2(mem_binary, lone / "mem")
     handed = tmp_path_factory.mktemp("nostore-handed")
     shutil.copy2(mem_binary, handed / "mem")
-    shutil.copy2(LAUNCHER, handed)
+    place_launcher(handed)
     return {"python": [str(LAUNCHER)], "rust": [str(lone / "mem")], "handed": [str(handed / "mem")]}
 
 

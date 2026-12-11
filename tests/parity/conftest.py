@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -14,19 +12,8 @@ from typing import Any
 import pytest
 from memory_cli.core import frontmatter
 from parity import corpus
-from parity.write_cli_world import LAUNCHER, MEM_NAME
+from parity.write_cli_world import LAUNCHER, MEM_NAME, place_launcher
 from support import process_mode
-
-# What brings its own `mem-py` (the real launcher, a stub, or a laid-out install): such a module tests or compares
-# through the hand-over, which `MEM_IMPL=rust-only` removes. Read from the module's code: a `mem-py` named in an
-# assertion about a refusal is not one.
-_OWN_LAUNCHER = re.compile(
-    r"""\bLAUNCHER\b|sysconfig\.get_path\(["']scripts|/ ["']mem-py|\b(?:settle_run_world|install_world|build_install)\b"""
-)
-_BYPASS_FIXTURES = {"beside", "handed", "installed"}  # each lays out a launcher itself
-HANDOVER_SKIP = (
-    "MEM_IMPL=rust-only has no mem-py: this test uses the hand-over (the PR gate runs it)"
-)
 
 _BINARY_ENV = os.environ.get(
     "MEM_RUST_BIN"
@@ -95,25 +82,20 @@ def beside(mem_binary, tmp_path_factory) -> list[str]:
         pytest.skip("no mem-py launcher in this environment")
     folder = tmp_path_factory.mktemp("bin")
     shutil.copy2(mem_binary, folder / MEM_NAME)
-    shutil.copy2(LAUNCHER, folder)
+    place_launcher(folder)
     return [str(folder / MEM_NAME)]
 
 
-@functools.cache
-def _brings_launcher(module_file: str) -> bool:
-    return bool(_OWN_LAUNCHER.search(Path(module_file).read_text(encoding="utf-8")))
+@pytest.fixture(autouse=True, scope="session")
+def _count_direct_rust_starts():
+    """A test that runs a Rust binary itself (`lone`, `beside`, an install of its own) bypasses `process_mode`:
+    count those starts too, so `MEM_IMPL=rust-only` sees which tests started the binary."""
+    original = subprocess.Popen.__init__
 
+    def counting(self, args, *rest, **named):
+        process_mode.note_direct_start(args)
+        original(self, args, *rest, **named)
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """`MEM_IMPL=rust-only`: skip the tests that lay out their own launcher, once for the folder. They bypass
-    `process_mode`, so their pass would count as native coverage when Python stood behind it."""
-    if process_mode.handover_allowed():
-        return
-    here = Path(__file__).parent
-    skip = pytest.mark.skip(reason=HANDOVER_SKIP)
-    for item in items:
-        if not item.path.is_relative_to(here):
-            continue
-        fixtures = set(getattr(item, "fixturenames", ()))
-        if fixtures & _BYPASS_FIXTURES or _brings_launcher(str(item.path)):
-            item.add_marker(skip)
+    subprocess.Popen.__init__ = counting  # type: ignore[method-assign]
+    yield
+    subprocess.Popen.__init__ = original  # type: ignore[method-assign]

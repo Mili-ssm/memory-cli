@@ -98,3 +98,20 @@ def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkey
     finally:
         shutil.rmtree(folder)
         os.environ.pop(process_mode.RUST_DIR_VAR, None)
+
+
+def test_a_binary_run_by_its_own_path_counts_as_a_rust_start(monkeypatch, tmp_path):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path / "session"))
+    process_mode.reset_starts()
+    elsewhere = tmp_path / "lone"
+    elsewhere.mkdir()
+    process_mode.note_direct_start([str(elsewhere / process_mode._exe("mem")), "stats"])
+    process_mode.note_direct_start([str(elsewhere / "mem-py")])  # the launcher is not a binary
+    process_mode.note_direct_start([sys.executable, "-c", "pass"])
+    session = tmp_path / "session"
+    session.mkdir()
+    process_mode.note_direct_start([
+        str(session / process_mode._exe("mem"))
+    ])  # `mem_command` counted it
+    assert process_mode.starts() == (1, 0)

@@ -30,6 +30,7 @@ from parity.write_cli_world import (
     pinned_env,
     reset,
     snapshot,
+    write_launcher,
 )
 
 if TYPE_CHECKING:
@@ -733,13 +734,10 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     folder = tmp_path / "stubbed"
     folder.mkdir()
     shutil.copy2(lone[0], folder / "mem")
-    stub = folder / "mem-py"
-    stub.write_text(
+    write_launcher(
+        folder / "mem-py",
         '#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_OUT.args"\ncat > "$STUB_OUT.stdin"\necho from-python >&2\nexit 5\n',
-        encoding="utf-8",
-        newline="\n",
     )
-    stub.chmod(0o755)
     work = reset(machine, tmp_path / "work")
     before = snapshot(work)
     text = part("x" * (1 << 20) + " password: hunter2hunter2")

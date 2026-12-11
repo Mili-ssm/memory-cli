@@ -79,6 +79,15 @@ def test_headline_counts_only_tests_that_started_the_rust_binary():
     assert "total 5  passed 4  failed 1  skipped 0" in out
 
 
+def test_a_setup_error_after_a_rust_start_is_a_native_failure():
+    body = (
+        f'<testcase classname="a.test_a" name="ok">{started(1)}</testcase>'
+        f'<testcase classname="a.test_a" name="fixture">{started(1)}<error message="init handed over"/></testcase>'
+    )
+    out = port_coverage.report(port_coverage.parse(junit(body)).cases)
+    assert out.startswith("HEADLINE: 50.0% of the 2 tests that started the Rust binary passed")
+
+
 def test_a_report_of_another_mode_is_refused(tmp_path, capsys):
     xml = tmp_path / "r.xml"
     xml.write_text(junit("", mode="rust"), encoding="utf-8")

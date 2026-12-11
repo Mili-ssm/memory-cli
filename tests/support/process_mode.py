@@ -68,6 +68,25 @@ def starts() -> tuple[int, int]:
     return _STARTS["rust"], _STARTS["python"]
 
 
+def note_direct_start(argv: object) -> None:
+    """Counts a start of a Rust binary that a test ran by its own path (not through `mem_command`): the program is
+    named like one of `RUST_BINARIES` and lives neither in this installation's scripts folder (Python's `mem`) nor
+    in the session's folder (already counted by `mem_command`)."""
+    if not rust() or not isinstance(argv, list | tuple) or not argv:
+        return
+    try:
+        program = Path(os.fspath(argv[0]))
+    except TypeError:
+        return
+    stem = program.name.removesuffix(".exe")
+    if stem not in RUST_BINARIES:
+        return
+    folders = (Path(sysconfig.get_path("scripts")), Path(_RUST["dir"] or "\0"))
+    if program.parent.resolve() in {f.resolve() for f in folders}:
+        return
+    _STARTS["rust"] += 1
+
+
 def enabled() -> bool:
     return _ENABLED
 

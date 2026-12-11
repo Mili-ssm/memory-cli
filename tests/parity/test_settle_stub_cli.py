@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from memory_cli.core.platform import executables
+from parity.write_cli_world import write_launcher
 from support import driver_install, process_mode
 from support.isolation import child_basics
 
@@ -105,9 +106,7 @@ def make_install(root: Path) -> Install:
     log = root.parent / f"{root.name}-starts.log"
     scripts = driver_install.create(root, log)
     if os.name != "nt":
-        launcher = scripts / "mem-py"
-        launcher.write_text(f"#!{scripts / 'python'}\n", encoding="utf-8", newline="\n")
-        launcher.chmod(0o755)
+        write_launcher(scripts / "mem-py", f"#!{scripts / 'python'}\n")
     home = root / "home"
     home.mkdir()
     env = {
