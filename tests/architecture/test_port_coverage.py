@@ -13,6 +13,22 @@ port_coverage = importlib.util.module_from_spec(_spec)
 sys.modules["port_coverage"] = port_coverage
 _spec.loader.exec_module(port_coverage)
 
+
+def junit(body: str, mode: str = "rust-only", shard: str = "1/1") -> str:
+    return (
+        f'<testsuites><testsuite><properties><property name="mem_impl" value="{mode}"/>'
+        f'<property name="shard" value="{shard}"/></properties>{body}</testsuite></testsuites>'
+    )
+
+
+def started(rust: int, python: int = 0) -> str:
+    return (
+        f'<properties><property name="rust_starts" value="{rust}"/>'
+        f'<property name="python_starts" value="{python}"/>'
+        f'<property name="rust_starts" value="{rust}"/></properties>'  # a teardown report repeats them
+    )
+
+
 JUNIT = """<testsuites><testsuite>
 <testcase classname="commands.test_b" name="test_two"/>
 <testcase classname="commands.test_a" name="test_one[x-y]"/>
@@ -25,7 +41,7 @@ JUNIT = """<testsuites><testsuite>
 
 
 def test_totals_and_groups():
-    cases = port_coverage.parse(JUNIT)
+    cases = port_coverage.parse(JUNIT).cases
     out = port_coverage.report(cases)
     assert "total 7  passed 3  failed 3  skipped 1" in out
     assert "passed 50.0% of the 6 that ran" in out
@@ -34,8 +50,56 @@ def test_totals_and_groups():
 
 
 def test_passing_ids_are_sorted_pytest_node_ids():
-    assert port_coverage.passing(port_coverage.parse(JUNIT)) == [
+    assert port_coverage.passing(port_coverage.parse(JUNIT).cases) == [
         "commands/test_a.py::TestK::test_in_class",
         "commands/test_a.py::test_one[x-y]",
         "commands/test_b.py::test_two",
     ]
+
+
+def test_a_class_not_named_test_stays_a_class_in_the_node_id():
+    assert port_coverage.node_id("commands.test_a.Checks.Inner", "test_x") == (
+        "commands/test_a.py::Checks::Inner::test_x"
+    )
+
+
+def test_headline_counts_only_tests_that_started_the_rust_binary():
+    body = (
+        f'<testcase classname="a.test_a" name="ok">{started(2)}</testcase>'
+        f'<testcase classname="a.test_a" name="ok_with_python">{started(1, 1)}</testcase>'
+        f'<testcase classname="a.test_a" name="bad">{started(1)}<failure message="m">mem.main([\'x\'])</failure></testcase>'
+        f'<testcase classname="a.test_a" name="no_process">{started(0)}</testcase>'
+        '<testcase classname="a.test_a" name="unrecorded"/>'
+    )
+    run = port_coverage.parse(junit(body))
+    assert (run.mode, run.shard) == ("rust-only", "1/1")
+    out = port_coverage.report(run.cases)
+    assert out.startswith("HEADLINE: 66.7% of the 3 tests that started the Rust binary passed")
+    assert "1 of them also started a Python" in out
+    assert "total 5  passed 4  failed 1  skipped 0" in out
+
+
+def test_a_report_of_another_mode_is_refused(tmp_path, capsys):
+    xml = tmp_path / "r.xml"
+    xml.write_text(junit("", mode="rust"), encoding="utf-8")
+    assert port_coverage.main([str(xml)]) == 2
+    assert "not rust-only" in capsys.readouterr().err
+
+
+def test_shards_merge_and_an_incomplete_set_warns(tmp_path, capsys):
+    one, two = tmp_path / "1.xml", tmp_path / "2.xml"
+    one.write_text(
+        junit(f'<testcase classname="a.test_a" name="x">{started(1)}</testcase>', shard="1/2"),
+        encoding="utf-8",
+    )
+    two.write_text(
+        junit(f'<testcase classname="a.test_b" name="y">{started(1)}</testcase>', shard="2/2"),
+        encoding="utf-8",
+    )
+    passing = tmp_path / "p.txt"
+    assert port_coverage.main([str(one), str(two), "--passing", str(passing)]) == 0
+    captured = capsys.readouterr()
+    assert "2 tests that started" in captured.out and "warning" not in captured.err
+    assert passing.read_text(encoding="utf-8") == "a/test_a.py::x\na/test_b.py::y\n"
+    assert port_coverage.main([str(one)]) == 0
+    assert "shard set is incomplete" in capsys.readouterr().err

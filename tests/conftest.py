@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from _pytest.junitxml import xml_key  # ruff: ignore[import-private-name] - pytest's public stash key sits in a private module
 from support.paths import ENGINE, FIXTURE, PACKAGE
 
 # Resolved on purpose: `pythonpath = ..` in pytest.ini keeps a literal `tests/..`, and `core/resources.py` derives
@@ -76,6 +77,32 @@ def pytest_configure(config: pytest.Config) -> None:
         config.stash[_CACHE_KEY] = tempfile.mkdtemp(prefix="mem-tests-uv-cache-")
         os.environ[UV_CACHE_VAR] = config.stash[_CACHE_KEY]
         config.stash[_RUST_KEY] = process_mode.prepare()  # MEM_IMPL=rust: build and lay out `mem`
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """The junit report names the mode and the shard once (`scripts/port_coverage.py` reads them). The controller
+    writes the report, so it alone sets them; the key is pytest's own, absent without `--junitxml`."""
+    if hasattr(session.config, "workerinput"):
+        return
+    xml = session.config.stash.get(xml_key, None)
+    if xml is not None:
+        xml.add_global_property("mem_impl", process_mode.mode() or "")
+        xml.add_global_property("shard", os.environ.get(shard.SHARD_VARIABLE, "1/1"))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item):
+    process_mode.reset_starts()  # counts the starts of setup and call together
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    try:
+        return (yield)
+    finally:  # the call report copies `user_properties`: how many Rust and Python processes this test started
+        rust, python = process_mode.starts()
+        item.user_properties.extend([("rust_starts", rust), ("python_starts", python)])
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

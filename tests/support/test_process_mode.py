@@ -1,9 +1,11 @@
 """The process-mode runner itself: bytes pass through unchanged, and a hung run ends with its whole tree."""
 
 import os
+import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from support import process_mode
@@ -71,3 +73,28 @@ def test_rust_only_is_rust_without_a_launcher(monkeypatch, tmp_path):
     folder.mkdir()
     process_mode._lay_out(str(folder), {"mem": binary}, None)
     assert [p.name for p in folder.iterdir()] == ["mem"]
+
+
+def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkeypatch, tmp_path):
+    built = tmp_path / "built"
+    built.mkdir()
+    binaries = {}
+    for name in process_mode.RUST_BINARIES:
+        binaries[name] = built / process_mode._exe(name)
+        binaries[name].write_text("")
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    monkeypatch.setattr(process_mode, "_rust_binaries", lambda: binaries)
+    monkeypatch.setitem(process_mode._RUST, "dir", None)
+    monkeypatch.delenv(process_mode.RUST_DIR_VAR, raising=False)  # `prepare` sets it
+    folder = process_mode.prepare()
+    assert folder
+    try:
+        assert not any(p.name.startswith("mem-py") for p in Path(folder).rglob("*"))
+        process_mode.reset_starts()
+        assert process_mode.mem_command(None) == [str(process_mode._binary_path(folder, "mem"))]
+        assert process_mode.starts() == (1, 0)
+        process_mode.mem_command("mem-auto")  # no binary of its own: Python
+        assert process_mode.starts() == (1, 1)
+    finally:
+        shutil.rmtree(folder)
+        os.environ.pop(process_mode.RUST_DIR_VAR, None)

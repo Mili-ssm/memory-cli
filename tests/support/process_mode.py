@@ -51,6 +51,21 @@ KILL_GRACE = 10  # seconds to wait for a killed tree and its pipes
 _IMPL = os.environ.get(VARIABLE)  # read once: the per-test environment drops every `MEM_*` variable
 _ENABLED = _IMPL in {MODE, RUST_MODE, RUST_ONLY_MODE}
 _RUST = {"dir": os.environ.get(RUST_DIR_VAR)}  # a holder, not a global the controller rebinds
+_STARTS = {"rust": 0, "python": 0}  # what `mem_command` handed out since `reset_starts`
+
+
+def mode() -> str | None:
+    """The `MEM_IMPL` this process started with (None: tests call the engine in process)."""
+    return _IMPL
+
+
+def reset_starts() -> None:
+    _STARTS.update(rust=0, python=0)
+
+
+def starts() -> tuple[int, int]:
+    """(Rust binaries, Python `mem-*` entries) started through `mem_command` since `reset_starts`."""
+    return _STARTS["rust"], _STARTS["python"]
 
 
 def enabled() -> bool:
@@ -185,7 +200,9 @@ def mem_command(entry: str | None) -> list[str]:
         assert _RUST["dir"], "process_mode.prepare() did not run"
         binary = _binary_path(_RUST["dir"], name)
         assert binary.is_file(), f"MEM_IMPL=rust: the binary {binary} is missing"
+        _STARTS["rust"] += 1
         return [str(binary)]
+    _STARTS["python"] += 1
     return resources.mem_command(entry)
 
 
