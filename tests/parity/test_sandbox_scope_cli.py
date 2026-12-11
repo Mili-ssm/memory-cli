@@ -12,7 +12,9 @@ fails). `MEM_PROJECT_ID` names the link so that no run writes the registry.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -391,17 +393,54 @@ SETTLE = {
 }
 
 
+STATE_CLOCK = re.compile(rb'"last_apply": [0-9][0-9.e+-]*')
+JUDGED = {
+    "old-m": "Cache the build output between runs",
+    "new-m": "Cache the build output between runs always",
+}
+VERDICT = [{"a": "old-m", "b": "new-m", "decision": "merge", "reason": "same lesson"}]
+
+
+def settled_once(machine, work: Path) -> None:
+    """The store is a git repository (so `.gitignore` gets the settle lines) and Python settled one pair, so that
+    `undo` has a settling to put back and the logs exist."""
+    home = work / "home"
+    (home / "store" / ".git").mkdir()
+    folder = home / "store" / "memories"
+    for name, claim in JUDGED.items():
+        (folder / f"{name}.md").write_bytes(world.record(claim).encode("utf-8"))
+    state = {"judged": ["old-m"], "last_apply": None, "acked": 0, "offered": None}
+    (folder / ".settle-state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
+    verdicts = home / "verdicts.json"
+    verdicts.write_text(json.dumps(VERDICT), encoding="utf-8", newline="\n")
+    calls = [Call(["settle", "pending"], where=world.HERE)]
+    calls.append(Call(["settle", "apply", "--verdicts", str(verdicts)], where=world.HERE))
+    done = execute([str(LAUNCHER)], machine, work, calls)
+    assert [code for code, _, _ in done] == [0, 0], done
+    verdicts.unlink()
+
+
 @pytest.mark.parametrize("name", SETTLE)
 def test_a_sandboxed_settle_answers_what_python_answers(name, lone, writes, tmp_path):
     """`settle` works on the global memories, which the sandbox does not narrow: the answer is the same as without
-    the sandbox. The state file holds the wall clock of the run, so only what the commands print is compared (the
-    files are, by `test_settle_*_cli.py`)."""
-    # the first use makes the state that `log` and `due` need
+    the sandbox (the files are compared by the next test)."""
     args = [["settle", "pending"], SETTLE[name]]
     wide, _ = python_run(writes, tmp_path, args, {})
     expected, _ = python_run(writes, tmp_path, args, SANDBOX)
     found = execute(lone, writes, reset(writes, tmp_path / "native"), calls_of(args, SANDBOX))
     assert found == expected == wide
+
+
+@pytest.mark.parametrize("name", SETTLE)
+def test_a_sandboxed_settle_writes_what_python_writes(name, lone, writes, tmp_path):
+    args = [["settle", "pending"], SETTLE[name]]
+
+    def setup(work: Path) -> None:
+        settled_once(writes, work)
+
+    calls = calls_of(args, SANDBOX)
+    results = compare(lone, writes, tmp_path, calls, setup, mask_files=STATE_CLOCK)
+    assert results[0][0] == 0, results
 
 
 PROJECT_PART = ["project-synthesis", "add", "plans", "The plan", "--paths", "src/a.py"]

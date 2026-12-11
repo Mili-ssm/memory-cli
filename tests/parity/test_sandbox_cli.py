@@ -150,6 +150,10 @@ FILE_COMMANDS: dict[str, Callable[[str], list[str]]] = {
         path,
     ],
     "synthesis-integrate": lambda path: ["synthesis", "integrate", path],
+    "project-synthesis": lambda path: [
+        *("project-synthesis", "add", "plans", "The plan", "--paths", "src/a.py"),
+        *("--body-file", path),
+    ],
 }
 
 
@@ -172,6 +176,8 @@ def build(root: Path) -> Machine:
     for folder in ("proj", "elsewhere", "elsewhere2", "elsewhere/sub"):
         (home / folder).mkdir(exist_ok=True)
         (home / folder / "body.md").write_text(BODY, encoding="utf-8", newline="\n")
+    (home / "proj" / "src").mkdir()  # the path `project-synthesis add` points at
+    (home / "proj" / "src" / "a.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
     return machine
 
 
@@ -278,6 +284,7 @@ OPTION_OF = {
     "synthesis-add": "body-file",
     "synthesis-append": "body-file",
     "synthesis-integrate": "file",
+    "project-synthesis": "body-file",
 }
 COMMAND = pytest.mark.parametrize("name", FILE_COMMANDS)
 
