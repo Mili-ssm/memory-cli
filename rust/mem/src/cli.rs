@@ -9,7 +9,7 @@
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
 //! | a spelling of either that only Python judges exactly | the call is deferred | the same |
-//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2; a sandboxed session or a default folder without its marker is left to Python | each command |
+//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2; a sandboxed session or a default folder without its marker is left to Python; `history commit --hook` exits 0 silently | each command, `no_store_exit` |
 //!
 //! Reading the command line: `show`, `find` and `index` use clap (`parse`), whose inferred long options, `=` forms
 //! and help match argparse's for their options; `search` uses clap too, after a hand pre-scan that hands abbreviated

@@ -145,6 +145,14 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(request) => request,
     };
+    // Python shows memory handles and project memories without a store; only it knows what they name
+    let memories_only = request
+        .paths
+        .iter()
+        .all(|p| p.starts_with("m:") || p.starts_with("p:"));
+    if memories_only && matches!(config::resolve_store(root_arg, &env), Ok(None)) {
+        return None;
+    }
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
