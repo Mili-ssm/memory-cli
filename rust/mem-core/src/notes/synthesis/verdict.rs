@@ -5,7 +5,7 @@
 //! error Python words itself, a name or text that is not UTF-8, a carriage return, a heading with an accent) is
 //! [`Stop::Unsupported`], and the command that asked goes to Python.
 
-use super::covered::{front_of, is_markdown};
+use super::covered::{broken_reason, front_of, is_markdown};
 use super::part::note_path;
 use super::references;
 use super::section::{self, SUMMARY};
@@ -104,6 +104,28 @@ pub(in crate::notes) fn load(root: &Path) -> Result<Vec<Loaded>, Stop> {
     }
     loaded.sort_by(|a, b| a.handle.cmp(&b.handle));
     Ok(loaded)
+}
+
+/// Some synthesis of the store certainly has an error for `document.load` (`broken_reason`): the store holds only
+/// files this port reads as UTF-8, and at least one is no valid synthesis. `false` also when it cannot say.
+pub(in crate::notes) fn has_invalid(root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(root.join("syntheses")) else {
+        return false;
+    };
+    let mut broken = false;
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let path = entry.path();
+        let named = entry.file_name().to_str().is_some_and(is_markdown);
+        if !named || !files::is_file(&path) {
+            continue;
+        }
+        let Ok(text) = read_text(&path) else {
+            return false;
+        };
+        broken |= matches!(broken_reason(&text), Ok(Some(_)));
+    }
+    broken
 }
 
 /// Whether text with no code, no carriage return and only ASCII is one this port judges as Python does.

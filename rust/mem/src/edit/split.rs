@@ -3,8 +3,9 @@
 //! `mem [--root ROOT] synthesis split` is native for `--status`, `--candidate PART TOPIC`, `--preview FILE` and
 //! `--apply FILE [--group ID]`, spelled in full with their values in the next word and not starting with a dash
 //! (`mem_core::notes::{split_status, split_candidate, split_preview, split_apply}`). `--undo`, `--recover`, a
-//! `--group` without `--apply`, a `=` form, an abbreviation, `--help`, every other shape and every refusal this
-//! port does not word go to `mem-py` unchanged, decided before the first side effect.
+//! `--group` without `--apply`, a `=` form, an abbreviation, `--help` and every other shape go to `mem-py`
+//! unchanged, decided before the first side effect (argparse's usage errors and help are not reproduced). The four
+//! native forms refuse as Python does; what they still hand over is named in `mem_core::notes::split`.
 
 use crate::cli;
 use mem_core::config::{self, Env};

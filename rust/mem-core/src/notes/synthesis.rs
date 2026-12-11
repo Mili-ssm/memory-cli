@@ -41,8 +41,8 @@ pub(in crate::notes) use self::join::{
     with_section,
 };
 pub use self::library::{Library, SectionHit};
-pub(in crate::notes) use self::link::section_ref;
 pub use self::link::{AttachRequest, attach_note};
+pub(in crate::notes) use self::link::{Unlinked, section_ref};
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::part::{log_is_usable, read_body};
 pub(in crate::notes) use self::section::bumped;
@@ -50,7 +50,8 @@ pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
 };
 pub(in crate::notes) use self::verdict::{
-    Loaded, Part as Section, is_summary, load, load_one, part_is_clean, summary_is_clean,
+    Loaded, Part as Section, has_invalid, is_summary, load, load_one, part_is_clean,
+    summary_is_clean,
 };
 
 use self::covered::covered_by;

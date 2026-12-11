@@ -420,11 +420,9 @@ def a_symlinked_history(work: Path) -> None:
 
 
 DEFERRED = {
-    "an-absent-file": (preview(), together()),
     "an-unreadable-json": (preview(), raw_proposal("{not json")),
     "a-json-python-reads-more-of": (preview(), raw_proposal('{"a": NaN}')),
     "a-child-heading-with-an-accent": (preview(), "heading-with-accent"),
-    "a-secret-in-the-child": (preview(), "secret"),
     "a-lost-figure": (preview(), "lost-figure"),
     "a-lost-reference": (preview(), "lost-reference"),
     "sources-that-miss-a-moved-note": (preview(), "short-sources"),
@@ -433,8 +431,6 @@ DEFERRED = {
     "a-synthesis-with-crlf": (preview(), "crlf-synthesis"),
     "a-note-with-a-byte-order-mark": (preview(), "bom-note"),
     "a-link-for-the-history": (apply(), "history-link"),
-    "no-such-candidate": (preview(), "no-candidate"),
-    "an-occupied-destination": (preview(), "occupied"),
     "a-group-with-a-dash": (apply("--group", "-x"), "proposal"),
     "a-group-without-apply": (
         ["synthesis", "split", "--preview", PROPOSAL, "--group", GROUP],
@@ -442,6 +438,27 @@ DEFERRED = {
     ),
     "a-joined-value": (["synthesis", "split", f"--apply={PROPOSAL}"], "proposal"),
     "an-abbreviation": (["synthesis", "split", "--prev", PROPOSAL], "proposal"),
+}
+
+
+# What Python refuses and the binary words itself: the same answer and files as Python, an error line.
+REFUSED_NATIVELY = {
+    "an-absent-file": (preview(), together()),
+    "a-folder-for-a-file": (
+        preview(),
+        together(lambda work: (work / "home" / "proj" / PROPOSAL).mkdir()),
+    ),
+    "a-file-that-is-not-utf8": (
+        apply(),
+        lambda work: (work / "home" / "proj" / PROPOSAL).write_bytes(b'{"a": "\xff"}'),
+    ),
+    "a-secret-in-the-child": (preview(), "secret"),
+    "no-such-candidate": (preview(), "no-candidate"),
+    "an-occupied-destination": (preview(), "occupied"),
+    "an-apply-with-an-occupied-destination": (apply(), "occupied"),
+    "a-part-that-is-a-summary": (preview(), "summary-part"),
+    "a-missing-synthesis": (preview(), "missing-synthesis"),
+    "sources-that-miss-a-moved-note": (preview(), "unsupported-note"),
 }
 
 
@@ -467,13 +484,18 @@ def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
         "short-sources": {"child_text": CHILD.replace(f", {LINKS[5]}", "")},
         "heading-in-text": {"child_text": "## Extra\n\n" + CHILD},
         "accent-in-parent": parent,
+        "no-candidate": {"topic": "vault"},
+        "summary-part": {"part": "s:queues#summary"},
+        "missing-synthesis": {"part": "s:nowhere#basics"},
+        # the reference is kept by the parent: only the moved note's source is missing
+        "unsupported-note": parent_with(
+            f"Queues order work.\n\nSources: {LINKS[5]}", CHILD.replace(f", {LINKS[5]}", "")
+        ),
     }
     if case in fields:
         return proposal_file(machine, fields[case])
     if case == "proposal":
         return proposal_file(machine)
-    if case == "no-candidate":
-        return proposal_file(machine, {"topic": "vault"})
     extra = {
         "crlf-synthesis": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n")),
         "bom-note": a_note_with_a_byte_order_mark,
@@ -485,6 +507,15 @@ def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
     # made first (Python's `--candidate` refuses some of these stores), then the digests are renewed, so the
     # snapshot matches and the named trigger is what sends the call to Python
     return together(proposal_file(machine), extra, renewed)
+
+
+@pytest.mark.parametrize("case", REFUSED_NATIVELY, ids=str)
+def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
+    args, setup = REFUSED_NATIVELY[case]
+    if isinstance(setup, str):
+        setup = deferral_setup(machine, setup)
+    (code, out, err), _ = run_both(lone, machine, tmp_path, args, setup, journal_left=True)
+    assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

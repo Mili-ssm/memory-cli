@@ -1,4 +1,4 @@
-use super::{is_summary, load, summary_is_clean};
+use super::{has_invalid, is_summary, load, summary_is_clean};
 use crate::notes::Stop;
 
 const HEAD: &str =
@@ -45,4 +45,21 @@ fn a_summary_is_clean_without_a_reference_or_code() {
     assert!(summary_is_clean("Plain words."));
     assert!(!summary_is_clean("A `code` word."));
     assert!(!summary_is_clean("It. [n](../knowledge/a/b.md)"));
+}
+
+#[test]
+fn a_store_with_a_synthesis_python_gives_an_error_is_invalid() {
+    let root = store_with("one.md", &format!("{HEAD}## Intro\n\nx\n"));
+    assert!(has_invalid(root.path()));
+    let clean = store_with("one.md", &format!("{HEAD}## Summary\n\nx\n"));
+    assert!(!has_invalid(clean.path()));
+    // `one.md` is broken, so only the early return on `two.md` keeps the answer `false`.
+    let unreadable = store_with("one.md", &format!("{HEAD}## Intro\n\nx\n"));
+    std::fs::write(unreadable.path().join("syntheses/two.md"), b"\xff").expect("file");
+    assert!(
+        !has_invalid(unreadable.path()),
+        "a file that is not UTF-8 is Python's to word"
+    );
+    let none = tempfile::tempdir().expect("temp dir");
+    assert!(!has_invalid(none.path()));
 }
