@@ -53,7 +53,8 @@ fn a_store_with_a_synthesis_python_gives_an_error_is_invalid() {
     assert!(has_invalid(root.path()));
     let clean = store_with("one.md", &format!("{HEAD}## Summary\n\nx\n"));
     assert!(!has_invalid(clean.path()));
-    let unreadable = store_with("one.md", "---\n- a\n---\n");
+    // `one.md` is broken, so only the early return on `two.md` keeps the answer `false`.
+    let unreadable = store_with("one.md", &format!("{HEAD}## Intro\n\nx\n"));
     std::fs::write(unreadable.path().join("syntheses/two.md"), b"\xff").expect("file");
     assert!(
         !has_invalid(unreadable.path()),
