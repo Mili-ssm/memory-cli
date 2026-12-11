@@ -55,6 +55,10 @@ class Install(NamedTuple):
     site: Path
 
 
+# in the platform's spelling: on Windows the binary hands a root written with `/` to Python, which prints it with `\`
+RELATIVE_STORE = os.path.join("..", "store")
+
+
 def build_install(root: Path, binary: Path) -> Install:
     """`mem-py` exits 97, so a call the binary hands over shows as that exit code."""
     if os.name == "nt":
@@ -221,7 +225,7 @@ COUNTS = {
 def test_the_counts_are_what_python_prints(name, native, machine, tmp_path):
     [(code, out, err)] = compare(native, machine, tmp_path, [Call(["stats"])], COUNTS[name])
     assert (code, err) == (0, "")
-    assert out.startswith("store: WORK/home/store (from MEM_STORE)\n")
+    assert out.startswith(f"store: {os.path.join('WORK', 'home', 'store')} (from MEM_STORE)\n")
 
 
 def test_the_memory_line_counts_live_dead_and_quarantined(native, machine, tmp_path):
@@ -232,9 +236,9 @@ def test_the_memory_line_counts_live_dead_and_quarantined(native, machine, tmp_p
 @pytest.mark.parametrize(
     ("args", "where"),
     [
-        (["--root", "../store", "stats"], "project"),
+        (["--root", RELATIVE_STORE, "stats"], "project"),
         (["stats"], "elsewhere"),
-        (["--root=../store", "stats"], "project"),
+        ([f"--root={RELATIVE_STORE}", "stats"], "project"),
     ],
     ids=["root-option", "outside-a-project", "root-joined"],
 )
@@ -281,7 +285,7 @@ def test_a_relative_root_compares_links_as_python_does(args, native, machine, tm
         put("docs/page.md", "[b](../../../home/store/knowledge/computing/b.md)\n"),
         put("knowledge/computing/b.md", NOTE.format(links="")),
     )
-    calls = [Call(["--root", "../store", *args], where="project")]
+    calls = [Call(["--root", RELATIVE_STORE, *args], where="project")]
     [(code, out, err)] = compare(native, machine, tmp_path, calls, setup)
     assert (code, err) == (0, "")
     assert "knowledge/computing/b.md\n" in out or args == ["stats"]
