@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rust/port]  # `rust/port` pushes publish the ratchet baseline
+    branches: [main, rust/port]  # only `rust/port` pushes publish the ratchet baseline (not `main`)
   pull_request:
   workflow_dispatch:
   schedule:
@@ -339,9 +339,11 @@ jobs:
         run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
 
   # The ratchet (docs: README § CI): the whole suite as the Rust binary alone (`MEM_IMPL=rust-only`), where failures are
-  # expected. A push uploads the passing ids per OS and shard; a pull request compares with the ids of the base
-  # branch's latest successful push run (`scripts/ratchet.py`) and fails only for a test that was green there and
-  # fails twice here. It runs next to `parity` until the fallback suite leaves the pull requests.
+  # expected. A push to `rust/port` (not `main`) uploads the passing ids per OS and shard; a pull request compares
+  # with the newest push run of its base branch (of the last 10 completed) that holds the artifacts of every shard of
+  # the OS (`scripts/ratchet.py`) and fails for a test that was green there and fails twice here, or for a module
+  # that no longer collects. A pull request whose base has no such run (e.g. `main`) passes with a notice. It runs
+  # next to `parity` until the fallback suite leaves the pull requests.
   ratchet:
     name: ratchet, MEM_IMPL=rust-only (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
     needs: select
@@ -396,12 +398,12 @@ jobs:
         run: uv sync --group dev --python 3.12
       - name: Tests (failures are expected, the ratchet decides)
         if: needs.select.outputs.rust == 'true'
-        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --ignore=tests/packaging --junitxml=ratchet-junit.xml || true
+        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --ignore=tests/packaging --continue-on-collection-errors --junitxml=ratchet-junit.xml || true
       - name: Passing ids
         if: needs.select.outputs.rust == 'true'
         run: uv run --group dev python scripts/port_coverage.py ratchet-junit.xml --passing passing.txt
       - name: Publish the baseline
-        if: needs.select.outputs.rust == 'true' && github.event_name != 'pull_request'
+        if: needs.select.outputs.rust == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/rust/port'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ${{ env.ARTIFACT }}
@@ -412,11 +414,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_BRANCH: ${{ github.base_ref }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           mkdir baseline
-          id=$(gh run list --workflow ci.yml --branch "$BASE_BRANCH" --event push --status success -L 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -z "$id" ]; then echo "::notice::No successful push run of ci.yml on $BASE_BRANCH yet"; exit 0; fi
-          gh run download "$id" -p "ratchet-$RUNNER_OS-*" -D baseline || echo "::notice::Run $id has no ratchet baseline for $RUNNER_OS"
+          # Only "no usable baseline run exists" passes (with a notice); any gh failure fails the step (bash -e).
+          wanted=()
+          for k in $(seq 1 "$SHARDS"); do wanted+=("ratchet-$RUNNER_OS-${k}of${SHARDS}"); done
+          runs=$(gh run list --workflow ci.yml --branch "$BASE_BRANCH" --event push --status completed -L 10 --json databaseId --jq '.[].databaseId')
+          found=""
+          for id in $runs; do
+            names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.expired | not) | .name' | tr -d '\r')
+            complete=1
+            for name in "${wanted[@]}"; do
+              grep -qxF "$name" <<<"$names" || { complete=0; break; }
+            done
+            if [ "$complete" = 1 ]; then found=$id; break; fi
+          done
+          if [ -z "$found" ]; then
+            echo "::notice::No push run of ci.yml on $BASE_BRANCH among the last 10 holds all ${SHARDS} ratchet shards for $RUNNER_OS: nothing to compare"
+            exit 0
+          fi
+          echo "Baseline: run $found"
+          for name in "${wanted[@]}"; do gh run download "$found" -n "$name" -D "baseline/$name"; done
       - name: Ratchet
         if: needs.select.outputs.rust == 'true' && github.event_name == 'pull_request'
         run: |

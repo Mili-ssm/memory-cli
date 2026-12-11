@@ -7,18 +7,25 @@
 - baseline: the passing node ids of the base branch (`scripts/port_coverage.py --passing`), one file per shard of one
   OS; several files are unioned. No file, or only empty ones, means there is no baseline: the gate passes with a notice.
 - junit: this run's `--junitxml` files (this shard; the rerun of the regressions too, a test passes when any file says so).
-- regression = (baseline ∩ ids this run collected) - passed - flaky. A baseline id this run did not collect (another
-  shard, a renamed or deleted test) is not one. Newly green = passed here, not in the baseline.
+- regression = (baseline ∩ ids this run collected) - passed - flaky; a skipped test is not passed, so a test green on
+  the base that is skipped here is one. A baseline id this run did not collect (another shard, a renamed or deleted
+  test) is not one, except in one case: a *collection error* in any junit (a module that no longer imports, so its
+  tests are no longer collected) fails the gate on its own (exit 1, the module named). The summary also lists baseline
+  ids missing from a test file this run did collect (renamed or removed tests, or a silently lost parametrization):
+  reported, not failed. Newly green = passed here, not in the baseline.
 - flaky: a text file, one node id per line; `# reason` allowed (a whole-line comment, or after the id behind two spaces).
-Exit 1 with the regression ids when there are any (`--no-fail`: exit 0, for the step that only collects them for one
-rerun). The summary goes to `$GITHUB_STEP_SUMMARY` when set, else stdout. Standard library only."""
+Exit 1 with the regression ids when there are any (`--no-fail`: exit 0 despite regressions, never despite collection
+errors, for the step that only collects them for one rerun). The summary goes to `$GITHUB_STEP_SUMMARY` when set, else stdout. Standard library only."""
 
 import argparse
 import os
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import port_coverage
+
+LIST_LIMIT = 50
 
 
 def read_baseline(path: Path) -> set[str]:
@@ -55,8 +62,33 @@ def regressions(
     return sorted((baseline & collected) - passed - flaky)
 
 
+def collection_errors(xml_text: str) -> list[str]:
+    """Names of the modules pytest could not collect: it records each as a `<testcase classname="">` holding an
+    `<error message="collection failure">`."""
+    root = ET.fromstring(xml_text)
+    return sorted(
+        case.get("name", "?")
+        for case in root.iter("testcase")
+        if not case.get("classname")
+        and any(
+            e.get("message", "").startswith("collection failure") for e in case.findall("error")
+        )
+    )
+
+
+def lost_from_collected_files(baseline: set[str], collected: set[str]) -> list[str]:
+    """Baseline ids not collected although their test file was (shards split by file, so the rest of the file ran
+    here): a renamed or removed test, or a parametrization that vanished."""
+    files = {n.split("::")[0] for n in collected}
+    return sorted(n for n in baseline - collected if n.split("::")[0] in files)
+
+
 def summary(
-    baseline: set[str], cases: list[port_coverage.Case], regressed: list[str], flaky: set[str]
+    baseline: set[str],
+    cases: list[port_coverage.Case],
+    regressed: list[str],
+    flaky: set[str],
+    broken: list[str],
 ) -> str:
     passed = {c.node_id for c in cases if c.outcome == "passed"}
     collected = {c.node_id for c in cases}
@@ -72,6 +104,21 @@ def summary(
             f" tests); {len(baseline & collected & flaky - passed)} failing flaky ids excused"
         ),
     ]
+    if broken:
+        lines += [
+            "",
+            "Collection errors (the module no longer imports, so its tests did not run):",
+            *(f"- `{n}`" for n in broken),
+        ]
+    lost = lost_from_collected_files(baseline, collected)
+    if lost:
+        lines += [
+            "",
+            f"{len(lost)} baseline ids missing from test files that did run (renamed, removed or lost parameters):",
+            *(f"- `{n}`" for n in lost[:LIST_LIMIT]),
+        ]
+        if len(lost) > LIST_LIMIT:
+            lines.append(f"- ... and {len(lost) - LIST_LIMIT} more")
     if regressed:
         lines += [
             "",
@@ -110,7 +157,8 @@ def main(argv: list[str]) -> int:  # ruff: ignore[complex-structure]
             args.regressions_out.write_text("", encoding="utf-8")
         return 0
 
-    runs = [port_coverage.parse(path.read_text(encoding="utf-8")) for path in args.junit]
+    texts = [path.read_text(encoding="utf-8") for path in args.junit]
+    runs = [port_coverage.parse(text) for text in texts]
     for path, run in zip(args.junit, runs, strict=True):
         if run.mode != "rust-only":
             sys.stderr.write(
@@ -123,7 +171,8 @@ def main(argv: list[str]) -> int:  # ruff: ignore[complex-structure]
     passed = {c.node_id for c in cases if c.outcome == "passed"}
     regressed = regressions(baseline, set(merged), passed, flaky)
 
-    text = summary(baseline, cases, regressed, flaky)
+    broken = sorted({name for text in texts for name in collection_errors(text)})
+    text = summary(baseline, cases, regressed, flaky, broken)
     target = os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
         with open(target, "a", encoding="utf-8") as out:
@@ -131,7 +180,7 @@ def main(argv: list[str]) -> int:  # ruff: ignore[complex-structure]
     sys.stdout.write(text)
     if args.regressions_out:
         args.regressions_out.write_text("".join(f"{n}\n" for n in regressed), encoding="utf-8")
-    return 1 if regressed and not args.no_fail else 0
+    return 1 if broken or (regressed and not args.no_fail) else 0
 
 
 if __name__ == "__main__":

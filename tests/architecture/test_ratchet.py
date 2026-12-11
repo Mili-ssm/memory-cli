@@ -34,6 +34,16 @@ def junit(outcomes: dict[str, str], mode: str = "rust-only") -> str:
     )
 
 
+COLLECTION_ERROR = (
+    '<testcase classname="" name="commands/test_a"><error message="collection failure">'
+    "ImportError</error></testcase>"
+)
+
+
+def with_collection_error(xml: str) -> str:
+    return xml.replace("</testsuite>", COLLECTION_ERROR + "</testsuite>")
+
+
 def ids(*names: str) -> str:
     return "".join(f"commands/test_{n.split('::')[0]}.py::{n.split('::')[1]}\n" for n in names)
 
@@ -129,3 +139,31 @@ def test_a_run_that_is_not_rust_only_is_refused(tmp_path: Path):
     (tmp_path / "b.txt").write_text(ids("a::t1"))
     code = ratchet.main(["--junit", str(tmp_path / "j.xml"), "--baseline", str(tmp_path / "b.txt")])
     assert code == 2
+
+
+def test_a_collection_error_fails_even_when_every_collected_test_passes(run):
+    xml = with_collection_error(junit({"b::t1": "passed"}))
+    code, reg, out = run({"b1.txt": ids("a::t1")}, {"b::t1": "passed"}, extra=[xml])
+    assert (code, reg) == (
+        1,
+        [],
+    )  # a::t1 is no longer collected, so it is not a regression by itself
+    assert "Collection errors" in out
+    assert "`commands/test_a`" in out
+
+
+def test_a_collection_error_fails_the_collecting_step_despite_no_fail(tmp_path: Path):
+    (tmp_path / "j.xml").write_text(with_collection_error(junit({"b::t1": "passed"})))
+    (tmp_path / "b.txt").write_text(ids("a::t1"))
+    args = ["--junit", str(tmp_path / "j.xml"), "--baseline", str(tmp_path / "b.txt"), "--no-fail"]
+    assert ratchet.main(args) == 1
+
+
+def test_baseline_ids_missing_from_a_file_that_ran_are_listed_not_failed(run):
+    code, reg, out = run(
+        {"b1.txt": ids("a::t1", "a::renamed", "b::elsewhere")}, {"a::t1": "passed"}
+    )
+    assert (code, reg) == (0, [])
+    assert "1 baseline ids missing from test files that did run" in out
+    assert "`commands/test_a.py::renamed`" in out
+    assert "elsewhere" not in out
