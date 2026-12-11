@@ -314,7 +314,6 @@ DEFERRED = {
     "session-keep": (["merge", "session", "keep"], {}),
     "broken-record": (["merge", "keep", "broken"], {}),
     "datetime-value": (["merge", "datetime-record", "keep"], {}),
-    "sandbox": (["merge", "keep", "drop"], {"MEM_SANDBOX": "1"}),
 }
 
 

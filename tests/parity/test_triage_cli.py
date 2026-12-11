@@ -311,7 +311,6 @@ DEFERRED = {
     "broken-record": (["triage", "accept", "g-broken"], {}),
     "datetime-value": (["triage", "accept", "g-datetime"], {}),
     "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),
-    "sandbox": (["triage", "accept", "g-pending"], {"MEM_SANDBOX": "1"}),
 }
 
 

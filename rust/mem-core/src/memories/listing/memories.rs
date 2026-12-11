@@ -45,6 +45,8 @@ pub struct Shape {
 /// What a call needs: the environment, the working folder, the store when it is a folder, and the day.
 pub struct Call<'a> {
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1`: no links, parents or children.
+    pub sandboxed: bool,
     pub cwd: &'a Path,
     pub store: Option<&'a Path>,
     pub today: &'a str,
@@ -55,7 +57,7 @@ pub struct Call<'a> {
 fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
     let loaded = match &call.options.which {
         Which::Named(name) => {
-            let Ok(folders) = Folders::new(call.env) else {
+            let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
                 return defer("a location Python resolves with side effects");
             };
             let Ok(Some(folder)) = folders.registered_folder(name) else {
@@ -67,7 +69,7 @@ fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
             load_memories(&folder, Scope::Project)
         }
         which => {
-            let scopes = scope::load(call.env, call.cwd, call.store)?;
+            let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
             let (project, global) = (scopes.project, scopes.global);
             match which {
                 Which::Project => project,

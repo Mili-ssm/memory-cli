@@ -14,6 +14,8 @@ use std::path::Path;
 /// What the command reads: the environment, the working folder and the store that `--root` names (a folder).
 pub struct LifetimesCall<'a> {
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1`: no project is linked.
+    pub sandboxed: bool,
     pub cwd: &'a Path,
     pub store: Option<&'a Path>,
 }
@@ -65,7 +67,7 @@ fn table(title: &str, found: &Found) -> Vec<String> {
 /// `cmd_lifetimes`: what it prints, or why Python must run it.
 #[must_use]
 pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
-    let Ok(locations) = Locations::new(call.env) else {
+    let Ok(locations) = Locations::new(call.env, call.sandboxed) else {
         return Outcome::Defer("a ~user store path".to_owned());
     };
     let Ok(root) = locations.project_root(call.cwd, None) else {
@@ -119,7 +121,12 @@ mod tests {
     use std::path::Path;
 
     fn printed(env: &Env, cwd: &Path, store: Option<&Path>) -> Option<String> {
-        match lifetimes_report(&LifetimesCall { env, cwd, store }) {
+        match lifetimes_report(&LifetimesCall {
+            env,
+            sandboxed: false,
+            cwd,
+            store,
+        }) {
             Outcome::Done {
                 stdout,
                 stderr,

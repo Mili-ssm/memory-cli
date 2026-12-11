@@ -10,6 +10,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{HandleCall, distinct, merge, supersede};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 const COMMANDS: [&str; 3] = ["distinct", "supersede", "merge"];
@@ -53,10 +54,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
     let words = parse(rest, command == "merge")?;
     let env = Env::from_process();
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = std::env::current_dir().ok()?;
@@ -70,6 +67,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         because: None,
         approved: false,
         today: &today,
+        sandboxed: sandbox::active(&env),
     };
     let outcome = match command {
         "distinct" => distinct(&call, words.second),

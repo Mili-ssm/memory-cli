@@ -20,6 +20,7 @@ use crate::memories::{
     self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer, done, in_read_only_store,
     load_memories,
 };
+use crate::platform::sandbox;
 use crate::py::{json::parse, universal_newlines};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -66,7 +67,7 @@ pub fn settle(request: &Request) -> Outcome {
 
 fn answer(request: &Request) -> Result<Outcome, Outcome> {
     let unsupported = |_| Outcome::Defer(NOT_REPRODUCED.to_owned());
-    let folders = Folders::new(request.env).map_err(unsupported)?;
+    let folders = Folders::new(request.env, sandbox::active(request.env)).map_err(unsupported)?;
     let folder = folders.memories_root(request.store).map_err(unsupported)?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
         // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due

@@ -36,6 +36,8 @@ pub struct Call<'a> {
     pub approved: bool,
     /// Today as `YYYY-MM-DD`.
     pub today: &'a str,
+    /// `MEM_SANDBOX=1` (`platform::sandbox::active`): no links, parents, children or registry write.
+    pub sandboxed: bool,
 }
 
 /// One write, in the order Python makes them.
@@ -142,7 +144,13 @@ where
         if rewrites_yaml && writable(memory).is_err() {
             return defer("a record whose YAML this port does not write back");
         }
-        registry = scope::registry(call.env, root.as_deref(), memory.scope, call.today)?;
+        registry = scope::registry(
+            call.env,
+            root.as_deref(),
+            memory.scope,
+            call.today,
+            call.sandboxed,
+        )?;
     }
     Ok(Decision {
         memory: memory.clone(),
@@ -338,7 +346,7 @@ pub(in crate::memories) fn run_with(
         prepare(
             call,
             command,
-            &scope::load(call.env, call.cwd, call.store)?,
+            &scope::load(call.env, call.cwd, call.store, call.sandboxed)?,
             &steps,
         )
     };

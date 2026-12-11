@@ -6,7 +6,7 @@ native cases run a binary whose installation stub (`mem-py`) exits 97, so a defe
 deferral cases check that the binary wrote nothing (files and folders as before) and handed the call over.
 
 Native: the default counts and `--orphans [PATH...]` (`--orphans` on POSIX only). Python's: `--help` (clap words it differently), `PATH` without `--orphans` (argparse prints
-the usage of `mem`), abbreviations and `=` forms, the sandbox, protocol and clock environments, a store that is not a
+the usage of `mem`), abbreviations and `=` forms, protocol and clock environments, a store that is not a
 folder or whose path pathlib would write differently (on Windows, any `/`), a synthesis or a topics file Python words an error for.
 """
 
@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
-import memory_cli
 import pytest
+from parity.install_world import DEFERRED, build_install
 from parity.rules_store import day, write
 from parity.write_cli_world import (
     LAUNCHER,
@@ -37,65 +36,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from parity.install_world import Install
+
 pytestmark = pytest.mark.slow
 
-DEFERRED = 97  # the exit code of the stub `mem-py` beside the binary
 orphans_native = pytest.mark.skipif(
     os.name == "nt",
     reason="`stats --orphans` goes to Python on Windows, which words hub paths its own way",
 )
-STUB_SOURCE = f"fn main() {{ std::process::exit({DEFERRED}); }}\n"
-
-
-class Install(NamedTuple):
-    """A wheel-style installation: POSIX `bin/{mem,mem-py,python}` over `lib/python3.99/site-packages/memory_cli`,
-    Windows a venv (`Scripts/{mem,mem-py,python}.exe`, `pyvenv.cfg`, `Lib/site-packages/memory_cli`)."""
-
-    mem: list[str]
-    site: Path
 
 
 # in the platform's spelling: on Windows the binary hands a root written with `/` to Python, which prints it with `\`
 RELATIVE_STORE = os.path.join("..", "store")
-
-
-def build_install(root: Path, binary: Path) -> Install:
-    """`mem-py` exits 97, so a call the binary hands over shows as that exit code."""
-    if os.name == "nt":
-        scripts, site = root / "Scripts", root / "Lib" / "site-packages"
-        scripts.mkdir(parents=True)
-        (root / "pyvenv.cfg").write_text("include-system-site-packages = false\n", encoding="utf-8")
-        shutil.copy2(binary, scripts / "mem.exe")
-        stub = compile_stub(root, scripts / "mem-py.exe")
-        shutil.copy2(stub, scripts / "python.exe")  # the binary only needs the interpreter to exist
-        mem = scripts / "mem.exe"
-    else:
-        (root / "bin").mkdir(parents=True)
-        python = root / "bin" / "python"
-        python.symlink_to("/bin/sh")
-        launcher = root / "bin" / "mem-py"
-        launcher.write_text(f"#!{python}\nexit {DEFERRED}\n")
-        launcher.chmod(0o755)
-        shutil.copy2(binary, root / "bin" / "mem")
-        site = root / "lib" / "python3.99" / "site-packages"
-        mem = root / "bin" / "mem"
-    shutil.copytree(
-        os.path.dirname(memory_cli.__file__),
-        site / "memory_cli",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    return Install([str(mem)], site)
-
-
-def compile_stub(work: Path, target: Path) -> Path:
-    """A real executable that exits 97 (Windows cannot run a script as `mem-py.exe`), built with the `rustc` on `PATH`."""
-    rustc = shutil.which("rustc")
-    if rustc is None:
-        pytest.skip("no rustc to build the stub mem-py.exe")
-    source = work / "stub.rs"
-    source.write_text(STUB_SOURCE, encoding="utf-8")
-    subprocess.run([rustc, "-o", str(target), str(source)], check=True, capture_output=True)
-    return target
 
 
 @pytest.fixture(scope="module")
@@ -307,7 +259,6 @@ DEFERRALS = {
     "abbreviation": (["stats", "--orph"], {}, notes),
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
-    "sandbox": (["stats"], {"MEM_SANDBOX": "1"}, notes),
     "store-missing": (["stats"], {"MEM_STORE": "WORK/home/nothing"}, None),
     "store-with-a-trailing-slash": (["stats"], {"MEM_STORE": "WORK/home/store/"}, notes),
     "store-is-a-file": (["stats"], {"MEM_STORE": "WORK/home/proj/.git/HEAD"}, None),

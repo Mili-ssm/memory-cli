@@ -22,6 +22,8 @@ const AMBIGUOUS_LISTED: usize = 10;
 /// What `mem show` of memory handles is asked.
 pub struct Call<'a> {
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1`: no links, parents or children.
+    pub sandboxed: bool,
     pub cwd: &'a Path,
     /// The store folder `--root` names.
     pub store: &'a Path,
@@ -214,6 +216,7 @@ pub fn show(call: &Call) -> Result<Shown, String> {
     let request = Request {
         cwd: Some(call.cwd),
         env: call.env,
+        sandboxed: call.sandboxed,
         store: Some(call.store),
         children: false,
         exclude: &HashSet::new(),

@@ -101,7 +101,9 @@ def link_folder(
     lines = ["link:", f"  remotes: {json.dumps(remotes)}"]
     if unlinked is not None:
         lines.append(f"  unlinked: {unlinked}")
-    (folder / "mem-project.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (folder / "mem-project.yaml").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+    )
     return folder
 
 
@@ -121,7 +123,7 @@ def flag(machine: Machine, project: Path, slug: str | None, *, name: str = "flag
 
 def _settings(path: Path, days: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"lifetimes:\n  forget_after: {days}\n", encoding="utf-8")
+    path.write_text(f"lifetimes:\n  forget_after: {days}\n", encoding="utf-8", newline="\n")
 
 
 def build(

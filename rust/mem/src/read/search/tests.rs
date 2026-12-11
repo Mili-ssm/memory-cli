@@ -1,7 +1,6 @@
 use super::{Options, Where, command, plan};
 use crate::cli::Step;
 use crate::cli::argv;
-use mem_core::config::Env;
 
 fn options(words: &[&str]) -> Option<Options> {
     let matches = command()
@@ -26,26 +25,14 @@ fn the_plan_hands_what_argparse_words_to_python_before_the_store_is_resolved() {
         let mut args = vec!["search", "q"];
         args.extend(rest);
         // a query word first, so a refusal can only come from the guard on the options
-        assert!(
-            plan(&argv(&args[1..]), &Env::default()).is_none(),
-            "{rest:?}"
-        );
+        assert!(plan(&argv(&args[1..])).is_none(), "{rest:?}");
     }
 }
 
 #[test]
 fn a_query_help_and_the_environment_are_planned_without_a_store() {
-    let env = Env::default();
-    assert!(matches!(
-        plan(&argv(&["--", "-x"]), &env),
-        Some(Step::Run(_))
-    ));
-    assert!(matches!(
-        plan(&argv(&["q", "-h"]), &env),
-        Some(Step::Help(_))
-    ));
-    let sandbox = Env::from_pairs([("MEM_SANDBOX", "1")]);
-    assert!(plan(&argv(&["q"]), &sandbox).is_none());
+    assert!(matches!(plan(&argv(&["--", "-x"])), Some(Step::Run(_))));
+    assert!(matches!(plan(&argv(&["q", "-h"])), Some(Step::Help(_))));
 }
 
 #[test]

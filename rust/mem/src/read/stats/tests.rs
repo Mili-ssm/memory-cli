@@ -1,10 +1,9 @@
 use super::{Request, plan, shown};
 use crate::cli::argv;
-use mem_core::config::Env;
 use std::path::Path;
 
 fn request(rest: &[&str]) -> Option<Request> {
-    plan(&argv(rest), &Env::default())
+    plan(&argv(rest))
 }
 
 #[test]
@@ -25,7 +24,7 @@ fn the_words_decide_before_any_store_is_read() {
         &["--"],
         &["--orphans", "--"],
     ] {
-        assert!(plan(&argv(rest), &Env::default()).is_none(), "{rest:?}");
+        assert!(plan(&argv(rest)).is_none(), "{rest:?}");
     }
 }
 

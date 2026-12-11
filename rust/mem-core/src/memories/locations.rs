@@ -46,6 +46,8 @@ type Found = Result<Option<Link>, Refusal>;
 /// answer for each project).
 pub struct Locations<'a> {
     env: &'a Env,
+    /// A sandboxed session (`MEM_SANDBOX=1`) links no project: every project keeps its own `.memory/`.
+    sandboxed: bool,
     store: Option<PathBuf>,
     registry: OnceCell<Result<Vec<Entry>, Invalid>>,
     /// `None` when the store is not a folder.
@@ -54,12 +56,15 @@ pub struct Locations<'a> {
 }
 
 impl<'a> Locations<'a> {
+    /// `sandboxed` is `MEM_SANDBOX=1` (`platform::sandbox::active`), passed by the command that reads the environment.
+    ///
     /// # Errors
     /// [`Refusal::Python`] for a `~user` store path.
-    pub fn new(env: &'a Env) -> Result<Self, Refusal> {
+    pub fn new(env: &'a Env, sandboxed: bool) -> Result<Self, Refusal> {
         let store = resolve_store(None, env).map_err(|_| python("a ~user store path"))?;
         Ok(Self {
             env,
+            sandboxed,
             store,
             registry: OnceCell::new(),
             links: OnceCell::new(),
@@ -142,7 +147,7 @@ impl<'a> Locations<'a> {
         project: &Path,
         remotes_of: &dyn Fn() -> Result<Option<Vec<String>>, Refusal>,
     ) -> Found {
-        if self.env.get("MEM_SANDBOX") == Some("1") {
+        if self.sandboxed {
             return Ok(None);
         }
         let found = self.links()?;

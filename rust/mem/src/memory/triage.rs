@@ -10,6 +10,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{HandleCall, TriageVerb, triage};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 /// The verb, the handle and the options of a call this binary answers.
@@ -61,10 +62,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["triage"])?;
     let words = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = std::env::current_dir().ok()?;
@@ -78,6 +75,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         because: words.because,
         approved: false,
         today: &today,
+        sandboxed: sandbox::active(&env),
     };
     cli::answer(triage(words.verb, &call))
 }

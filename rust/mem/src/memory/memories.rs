@@ -8,6 +8,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Shape, Which, memories};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 /// A count as argparse reads it for `--limit` and `--offset`: plain ASCII digits, small enough not to overflow.
@@ -73,9 +74,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["memories"])?;
     let options = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
+    // `--project NAME` is off in a sandboxed session (`sandbox_refusal`, once the line is parsed)
+    if let Which::Named(name) = &options.which
+        && let Err(done) = cli::sandbox_gate(&env, "memories", &[("project", name)])
+    {
+        return done;
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
@@ -83,6 +86,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let today = config::today(&env);
     let call = MemoriesCall {
         env: &env,
+        sandboxed: sandbox::active(&env),
         cwd: &cwd,
         store,
         today: &today,

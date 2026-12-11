@@ -11,6 +11,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{Call, ConfirmOptions, confirm};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 const COMMANDS: [&str; 2] = ["confirm", "observe"];
@@ -60,10 +61,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
     let (handle, is_global, options) = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = std::env::current_dir().ok()?;
@@ -77,6 +74,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         is_global,
         options,
         today: &today,
+        sandboxed: sandbox::active(&env),
     };
     cli::answer(confirm(&call))
 }

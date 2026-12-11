@@ -22,6 +22,7 @@ use crate::memories::{
     due_counts, due_line, load_memories,
 };
 use crate::platform::executables;
+use crate::platform::sandbox;
 use crate::py::{squash, universal_newlines};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -268,7 +269,7 @@ struct Places {
 /// folders' memories, the project's marked `from repository` where git tracks them.
 fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
     let env = request.env;
-    let folders = Folders::new(env)?;
+    let folders = Folders::new(env, sandbox::active(env))?;
     let project = folders.project_root(request.cwd, None)?;
     let store_dir = request.store.filter(|s| is_dir(s)).map(Path::to_owned);
     let memories_root = folders.memories_root(store_dir.as_deref())?;

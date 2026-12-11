@@ -52,8 +52,17 @@ fn folder(
     extra: &[(&str, &str)],
     remotes: Option<&[&str]>,
 ) -> Result<PathBuf, Refusal> {
+    folder_in(machine, extra, remotes, false)
+}
+
+fn folder_in(
+    machine: &Machine,
+    extra: &[(&str, &str)],
+    remotes: Option<&[&str]>,
+    sandboxed: bool,
+) -> Result<PathBuf, Refusal> {
     let env = env(machine, extra);
-    let locations = Locations::new(&env)?;
+    let locations = Locations::new(&env, sandboxed)?;
     let remotes = remotes.map(|r| r.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
     locations
         .decide(&machine.project, &|| Ok(remotes.clone()))
@@ -76,10 +85,32 @@ fn a_project_with_no_link_keeps_its_memory_folder() {
         folder(&m, &[], Some(&["x.org/a"])),
         Ok(m.project.join(".memory"))
     );
+}
+
+#[test]
+fn a_sandboxed_session_links_no_project() {
+    let m = machine();
+    link(&m, "demo", "  remotes: [x.org/a]\n");
+    let remotes = Some(&["x.org/a"][..]);
+    let own = m.project.join(".memory");
+    let id = [("MEM_PROJECT_ID", "demo")];
     assert_eq!(
-        folder(&m, &[("MEM_SANDBOX", "1")], None),
-        Ok(m.project.join(".memory"))
+        folder_in(&m, &id, remotes, false),
+        Ok(slug_folder(&m, "demo"))
     );
+    // the parameter decides, not the environment: the variable alone changes nothing
+    assert_eq!(
+        folder_in(
+            &m,
+            &[("MEM_PROJECT_ID", "demo"), ("MEM_SANDBOX", "1")],
+            remotes,
+            false
+        ),
+        Ok(slug_folder(&m, "demo"))
+    );
+    assert_eq!(folder_in(&m, &id, remotes, true), Ok(own.clone()));
+    // unreadable remotes of a linked project are no refusal either: nothing is read
+    assert_eq!(folder_in(&m, &id, None, true), Ok(own));
 }
 
 #[test]
@@ -167,7 +198,7 @@ fn a_link_found_by_remote_is_recorded_by_python_only_when_there_is_a_registry_to
         ("MEM_STORE", m.store.to_str().unwrap()),
         ("MEM_SANDBOX", "0"),
     ]);
-    let locations = Locations::new(&none).unwrap();
+    let locations = Locations::new(&none, false).unwrap();
     let found = locations.decide(&m.project, &|| Ok(Some(vec!["x.org/a".to_owned()])));
     assert_eq!(found.unwrap().unwrap().slug, "aaa"); // slug order; no data folder, so nothing to write
 }
@@ -200,7 +231,12 @@ fn a_registry_that_cannot_be_used_is_left_to_python() {
         r#"{"a": {"path": "/x"}, "b": {"path": "/x"}}"#,
     )
     .unwrap();
-    assert!(Locations::new(&env(&m, &[])).unwrap().registry().is_ok());
+    assert!(
+        Locations::new(&env(&m, &[]), false)
+            .unwrap()
+            .registry()
+            .is_ok()
+    );
     let path = serde_json::to_string(&super::resolve(&m.project).display().to_string()).unwrap();
     let both = format!(r#"{{"a": {{"path": {path}}}, "b": {{"path": {path}}}}}"#);
     fs::write(m.data.join("projects.json"), both).unwrap();

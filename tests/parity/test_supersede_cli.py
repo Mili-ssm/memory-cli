@@ -252,7 +252,6 @@ DEFERRED = {
     "broken-record": (["supersede", "old", "broken"], {}),
     "broken-old": (["supersede", "broken", "old"], {}),
     "datetime-value": (["supersede", "datetime-record", "old"], {}),
-    "sandbox": (["supersede", "old", "new"], {"MEM_SANDBOX": "1"}),
 }
 
 

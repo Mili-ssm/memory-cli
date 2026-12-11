@@ -51,7 +51,7 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
     if name(call.handle) == name(other) {
         return defer("the same memory twice: Python words the refusal");
     }
-    let scopes = scope::load(call.env, call.cwd, call.store)?;
+    let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
     let list = if call.is_global {
         &scopes.global
     } else {
@@ -76,8 +76,13 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
 impl Located {
     /// The pair with the registry change its first record's scope needs.
     pub(super) fn planned(self, call: &Call) -> Result<Pair, Outcome> {
-        let registry =
-            scope::registry(call.env, self.root.as_deref(), self.first.scope, call.today)?;
+        let registry = scope::registry(
+            call.env,
+            self.root.as_deref(),
+            self.first.scope,
+            call.today,
+            call.sandboxed,
+        )?;
         Ok(Pair {
             first: self.first,
             second: self.second,

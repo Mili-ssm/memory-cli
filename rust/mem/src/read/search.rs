@@ -7,7 +7,7 @@
 //!
 //! Left to Python, by design: `--project` and `--all-projects` (other projects' memories); a parse error, an abbreviated option or a `--` that is not `[options] -- QUERY` (a `--` after an option
 //! that wants a value, a second `--`, words after the query, no query: argparse words and reads those its own way); a query
-//! without words, `--links` with `--offset`; a store that is not a folder (a memories-only search runs without one); a sandboxed or protocol-pinned session;
+//! without words, `--links` with `--offset`; a store that is not a folder (a memories-only search runs without one); a protocol-pinned session;
 //! whatever the loaders of `mem-core` return `Unsupported` for (a linked project Python would write, a note with a
 //! YAML error PyYAML words, a memory file that cannot be read, a parent dropped for size, a parent or child record
 //! that git tracks and Python marks `from repository`).
@@ -256,11 +256,7 @@ impl Options {
 }
 
 /// What `mem search WORDS...` asks, `None` when Python must answer it before any store is read.
-fn plan(rest: &[OsString], env: &Env) -> Option<Step<Options>> {
-    // sandbox narrows the read scope (G2b)
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
+fn plan(rest: &[OsString]) -> Option<Step<Options>> {
     let mut words = Vec::with_capacity(rest.len());
     let mut after_dashes = 0;
     for word in rest {
@@ -301,7 +297,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<Step<Options>> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["search"])?;
     let env = Env::from_process();
-    let options = match plan(rest, &env)? {
+    let options = match plan(rest)? {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(options) => options,
     };
