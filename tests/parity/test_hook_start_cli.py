@@ -222,10 +222,22 @@ def test_session_start_sync_starts_the_history_commit_detached(rig):
     assert done.child_stdin == b""  # closed, as Python's `DEVNULL`
 
 
+def without_mem_py(rig, args: list[str], stdin: str = "", **env: str | None):
+    """The binary alone (no `mem-py` to hand the call to): a hand-over would fail naming it."""
+    folder, command, root = rig
+    root.mkdir(exist_ok=True)
+    (folder / "mem-py").unlink()
+    return call([str(command)], args, root, stdin, **env)
+
+
 @POSIX
 def test_a_sandboxed_session_starts_no_sync(rig):
-    done = both(rig, SYNC, child=False, CLAUDE_PLUGIN_OPTION_STORE="/the/store", MEM_SANDBOX="1")
+    env = {"CLAUDE_PLUGIN_OPTION_STORE": "/the/store", "MEM_SANDBOX": "1"}
+    done = both(rig, SYNC, child=False, **env)
     assert (done.code, done.out, done.err) == (0, b"", b"")
+    alone = without_mem_py(rig, SYNC, **env)
+    assert (alone.returncode, alone.stdout, alone.stderr) == (0, b"", b"")
+    assert_nothing_started(rig[0])
 
 
 @POSIX
@@ -234,6 +246,8 @@ def test_a_sandboxed_pre_compact_still_starts_the_capture(rig):
     assert (done.code, done.out) == (0, (handoff.INSTRUCTION + "\n").encode())
     assert done.child is not None
     assert "MEM_SANDBOX=1\n" in done.child
+    # a hand-over would run `mem-py hook pre-compact` in the interpreter: only the binary's own start has these arguments
+    assert "args: -P -m memory_cli --bin mem-capture auto --trigger pre-compact" in done.child
 
 
 @POSIX

@@ -738,15 +738,22 @@ def test_a_pinned_protocol_goes_to_python(commands, lone_commands, shared, tmp_p
 
 @pytest.mark.parametrize("args", [[], ["--list", "3"]], ids=["plain", "list"])
 def test_a_sandboxed_start_is_native_and_writes_no_registry(args, lone_commands, shared, tmp_path):
-    """Python registers no project in a sandbox: from an empty registry both sides leave it empty."""
+    """Python writes no registry in a sandbox: a registry that lists the project, with an older `seen` date that a
+    start outside a sandbox would refresh, keeps its bytes (the same on both sides, `compare` checks)."""
+    listed = {
+        "demo": {"path": str(shared.project.resolve()), "seen": "2026-12-01", "link": None},
+    }
 
-    def no_registry(data: Path) -> None:
-        (data / "projects.json").unlink(missing_ok=True)
+    def list_the_project(data: Path) -> None:
+        content = json.dumps(listed, indent=2, ensure_ascii=False) + "\n"
+        (data / "projects.json").write_text(content, encoding="utf-8", newline="\n")
 
     code, _, _, before, after = compare(
-        lone_commands, shared, tmp_path, args, env={"MEM_SANDBOX": "1"}, mutate=no_registry
+        lone_commands, shared, tmp_path, args, env={"MEM_SANDBOX": "1"}, mutate=list_the_project
     )
-    assert (code, before, after) == (0, None, None)
+    assert code == 0
+    assert before is not None
+    assert after == before
 
 
 MEM_NAMES = ("mem.exe", "mem.cmd", "mem.bat", "mem.com") if os.name == "nt" else ("mem",)

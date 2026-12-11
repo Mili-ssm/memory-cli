@@ -80,11 +80,18 @@ UNCHANGED = {
     "review::run": ("review",),
     "topics::run": ("topics",),
 }
-# class (b): the engine (`mem-core`'s session start) reads `MEM_SANDBOX` itself, so these sources never name it
-# (`test_sandbox_scope_cli.py` compares what they print and write over a store with links, parents and children)
+# class (b): the sandbox reaches the command below its own refusal gate. `ENGINE_REACH` names where, and a guard checks
+# it in the command's source tree (`test_sandbox_scope_cli.py` compares what these print and write over a store with
+# links, parents and children): `hook` has one handler reading the sandbox itself (`session_start_sync`: a sandboxed
+# session starts no sync), the other events differ only through the scope resolution of `mem-core`'s session start;
+# `session-index` calls that session start directly.
 ENGINE = {
     "hook::run": ("hook", "offload-policy"),
     "session_index::run": ("session-index",),
+}
+ENGINE_REACH = {
+    "hook::run": r"sandbox::active\(",
+    "session_index::run": r"mem_core::session::\{[^}]*session_start",
 }
 # class (b), read-only: the sandbox narrows the read scope (no links, parents or children), which the resolution takes
 # as `sandboxed`
@@ -657,11 +664,13 @@ def test_a_command_with_nothing_to_refuse_answers_as_python_does(tmp_path, hande
     same(handed, machine, tmp_path, list(UNCHANGED[name]), SANDBOX)
 
 
-@pytest.mark.parametrize("name", ENGINE)
+@pytest.mark.parametrize("name", ["hook::run"])
 def test_a_command_whose_engine_reads_the_sandbox_answers_as_python_does(
-    tmp_path, handed, machine, name
+    tmp_path, native, machine, name
 ):
-    same(handed, machine, tmp_path, list(ENGINE[name]), SANDBOX)
+    """On the lone binary: a call it hands over to Python fails. `session-index` is left out: it reads the counts
+    Python cached at a first start, so `test_sandbox_scope_cli.py` warms and then runs it on the lone binary."""
+    same(native, machine, tmp_path, list(ENGINE[name]), SANDBOX)
 
 
 @pytest.mark.parametrize("name", SCOPED)
@@ -721,7 +730,7 @@ def test_every_command_of_main_is_in_one_class_of_this_module():
 
 def test_each_class_names_what_its_source_does_about_the_sandbox():
     """A refusing command calls its gate, a scoped one passes `sandboxed: sandbox::active(..)`, an unchanged one or one
-    whose engine reads the sandbox none of them."""
+    whose engine reads the sandbox none of them (the sandbox reaches it through `ENGINE_REACH`)."""
     for command in commands_of_main():
         text = source_of(command)
         if command in REFUSING:
@@ -731,6 +740,10 @@ def test_each_class_names_what_its_source_does_about_the_sandbox():
                 command
             )
             assert "defers_for_sandbox(" not in text, command
-        else:  # unchanged, or an engine that reads the sandbox itself
+        elif command in ENGINE:
+            assert re.search(ENGINE_REACH[command], source_with_submodules(command)), command
+            assert "defers_for_sandbox(" not in text, command
+            assert "sandbox_gate(" not in text, command
+        else:  # unchanged
             assert "defers_for_sandbox(" not in text and "sandbox::active(" not in text, command
             assert "sandbox_gate(" not in text, command

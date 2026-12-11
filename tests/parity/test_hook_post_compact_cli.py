@@ -146,7 +146,12 @@ def test_post_compact_is_native_and_byte_equal(case, post_commands, tmp_path):
 @POSIX
 @pytest.mark.parametrize("case", ["complete-block", "missing-plan"])
 def test_a_sandboxed_session_runs_it_natively(case, post_commands, tmp_path):
-    native(post_commands, tmp_path, NATIVE[case], env={"MEM_SANDBOX": "1"})
+    """The sandbox does not defer any more (it was a `DEFERRED` case): the log file the handler writes is compared too,
+    and the lone binary wrote it."""
+    _, out, _, files = native(post_commands, tmp_path, NATIVE[case], env={"MEM_SANDBOX": "1"})
+    assert b'"hook": "post-compact"' in files["data/hooks/log.jsonl"]
+    if case == "missing-plan":
+        assert out.startswith(b"The handoff names a plan file that does not exist")
 
 
 @POSIX
