@@ -126,6 +126,12 @@ fn write(root: &Path, planned: &Plan) -> Result<(), Outcome> {
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
     if let Err(error) = std::fs::create_dir_all(folder) {
+        // Python's `Path.mkdir` fails with a Win32 error on Windows (`[WinError N]`), unlike `open` below.
+        let error = if cfg!(windows) {
+            files::Win32Error::wrap(error)
+        } else {
+            error
+        };
         return Err(failed(&files::io_error(folder, &error).message));
     }
     let mut options = std::fs::OpenOptions::new();
