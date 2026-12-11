@@ -4,19 +4,18 @@
 //! folders, the four templates, `mem-store.yaml` and `topics.yaml` of what is missing, then the forbidden-terms list
 //! of the machine. Everything else goes to `mem-py` unchanged, before any side effect: `--root`, an option, an empty
 //! folder or one that starts with a dash, a folder that is not text, `~user`, no folder to default to, Windows, the
-//! protocol and clock environments, and an installation whose templates folder cannot be found exactly
-//! (`installation`; an editable install). From the first write on nothing is handed over: a failing write ends the
+//! protocol and clock environments. From the first write on nothing is handed over: a failing write ends the
 //! call as Python does (`mem: {error}`, exit 2), because Python refuses a folder that holds part of a store.
 //!
-//! The templates are copied from the installed package with `copytree`'s result: bytes, permission bits and times.
+//! The templates come from the binary (embedded from `memory_cli/templates/` at build time), not from the installed
+//! package: same names and content, but not the permission bits and times `copytree` copied (owner ruling 2026-12-11).
 
 mod create;
 mod plan;
 mod pytext;
 
 use crate::cli;
-use create::{Source, create};
-use mem::installation;
+use create::create;
 use mem_core::config::{self, Env};
 use mem_core::memories::make_terms_list;
 use plan::{Kind, Seen, Verdict, decide, normalize};
@@ -100,18 +99,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (stdout, stderr, code) = match decide(&text, &look(&folder)?) {
         Verdict::Refuse(message) => (String::new(), format!("mem: {message}\n"), 2),
         Verdict::Existing => (format!("{text}\n"), String::new(), 0),
-        Verdict::Create => {
-            // the installed templates are learned now, before any write: unknown, the call goes to Python
-            let source = if folder.join("templates").exists() {
-                None
-            } else {
-                Some(Source::find(&installation::install(&env)?)?)
-            };
-            match create(&folder, source.as_ref()) {
-                Ok(()) => (format!("{text}\n"), String::new(), 0),
-                Err(message) => (String::new(), format!("mem: {message}\n"), 2),
-            }
-        }
+        Verdict::Create => match create(&folder) {
+            Ok(()) => (format!("{text}\n"), String::new(), 0),
+            Err(message) => (String::new(), format!("mem: {message}\n"), 2),
+        },
     };
     if code == 0 {
         let _ = ensure_terms_list(&env);

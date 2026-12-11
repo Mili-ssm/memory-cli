@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
@@ -30,7 +31,6 @@ from parity.write_cli_world import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 pytestmark = [
     pytest.mark.slow,
@@ -96,20 +96,17 @@ def machine(installed, tmp_path_factory) -> Machine:
 
 
 def modes(work: Path) -> dict[str, int]:
+    """The modes of the work tree, but the made templates: the binary embeds them and sets no `copytree` modes."""
     return {
         path.relative_to(work).as_posix(): stat.S_IMODE(path.lstat().st_mode)
         for path in sorted(work.rglob("*"))
-        if ".git" not in path.relative_to(work).parts
+        if ".git" not in path.relative_to(work).parts and not is_made_template(path)
     }
 
 
-def times(work: Path) -> dict[str, int]:
-    """The modification times of what `copytree` copies: the templates and their folder."""
-    return {
-        path.relative_to(work).as_posix(): path.stat().st_mtime_ns
-        for path in sorted(work.rglob("*"))
-        if path.name in TEMPLATES or (path.name == "templates" and (path / TEMPLATES[0]).exists())
-    }
+def is_made_template(path: Path) -> bool:
+    """A made template or its folder: content and names are compared, not modes or times (owner ruling 2026-12-11)."""
+    return path.name in TEMPLATES or (path.name == "templates" and (path / TEMPLATES[0]).exists())
 
 
 def unlock(work: Path) -> None:
@@ -127,10 +124,10 @@ def run_both(command, machine, tmp_path, args, setup=None, **env):
             setup(work)
         results = execute(launcher, machine, work, [Call(args, env=env)])
         unlock(work)
-        outcomes.append((results, snapshot(work), modes(work), times(work), work))
+        outcomes.append((results, snapshot(work), modes(work), work))
     (py_results, *py_state, _), (rs_results, *rs_state, work) = outcomes
     assert rs_results == py_results
-    assert rs_state == py_state  # files, modes, times
+    assert rs_state == py_state  # files and content, modes (the made templates aside)
     return py_results[0], work
 
 
@@ -183,29 +180,6 @@ def test_the_modes_follow_the_umask_as_python_does(umask, native, machine, tmp_p
     store = home(work) / "private" / "store"
     assert stat.S_IMODE(store.stat().st_mode) == 0o777 & ~umask
     assert stat.S_IMODE((store / "topics.yaml").stat().st_mode) == 0o666 & ~umask
-
-
-def test_the_templates_keep_the_modes_and_times_of_the_installed_ones(
-    installed, native, machine, tmp_path
-):
-    files = [installed.templates / name for name in TEMPLATES]
-    saved = [(path, path.stat()) for path in [*files, installed.templates]]
-    for path in files:
-        path.chmod(0o664)
-        os.utime(path, ns=(1_500_000_000_123_456_789, 1_600_000_000_987_654_321))
-    installed.templates.chmod(0o775)
-    os.utime(installed.templates, ns=(1_500_000_000_000_000_001, 1_600_000_000_000_000_002))
-    try:
-        (code, _, _), work = run_both(native, machine, tmp_path, ["init", "~/fresh"])
-    finally:
-        for path, before in saved:
-            path.chmod(stat.S_IMODE(before.st_mode))
-            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
-    assert code == 0
-    made = home(work) / "fresh" / "templates"
-    assert stat.S_IMODE((made / "knowledge.md").stat().st_mode) == 0o664
-    assert (made / "knowledge.md").stat().st_mtime_ns == 1_600_000_000_987_654_321
-    assert stat.S_IMODE(made.stat().st_mode) == 0o775
 
 
 def test_the_default_store_is_made_without_a_folder(native, machine, tmp_path):
@@ -337,32 +311,17 @@ def test_a_failing_write_ends_as_python_does_after_the_same_writes(
     assert [n for n in names if n != "templates"] == left
 
 
-@pytest.mark.skipif(os.name == "nt", reason="modes are POSIX")
-def test_a_template_that_cannot_be_read_ends_as_the_copy_of_python_does(
-    installed, native, machine, tmp_path
-):
-    broken = installed.templates / "research.md"
-    mode = stat.S_IMODE(broken.stat().st_mode)
-    broken.chmod(0)
-    try:
-        (code, out, err), work = run_both(native, machine, tmp_path, ["init", "~/fresh"])
-    finally:
-        broken.chmod(mode)
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: [('") and "Permission denied" in err
-    assert not (home(work) / "fresh" / "mem-store.yaml").exists()
-
-
-def test_templates_that_cannot_be_found_exactly_are_left_to_python_before_any_write(
-    mem_binary, machine, tmp_path
-):
-    """An installation with no `site-packages` (an editable one): `mem-py` here exits 97."""
+def test_the_templates_come_from_the_binary_without_the_installation(mem_binary, machine, tmp_path):
+    """An installation with no `site-packages` (`mem-py` here exits 97): the call is answered natively."""
     bare = build_install(tmp_path / "bare", mem_binary, package=False)
     work = reset(machine, tmp_path / "m")
-    before = (snapshot(work), modes(work))
     [(code, _, _)] = execute(bare.mem, machine, work, [Call(["init", "~/fresh"])])
-    assert code == 97
-    assert (snapshot(work), modes(work)) == before
+    assert code == 0
+    made = home(work) / "fresh" / "templates"
+    for name in TEMPLATES:
+        assert (made / name).read_bytes() == (
+            Path(memory_cli.__file__).parent / "templates" / name
+        ).read_bytes()
 
 
 def test_an_editable_install_gives_its_templates_as_a_wheel_does(mem_binary, machine, tmp_path):
@@ -400,8 +359,16 @@ DEFERRED = {
     "other-user": (["init", "~root/x"], {}),
     "abbreviated-help": (["init", "--he"], {}),
     "no-folder-to-default-to": (["init"], {"HOME": "", "XDG_DATA_HOME": ""}),
-    "sandbox": (["init", "~/fresh"], {"MEM_SANDBOX": "1"}),
 }
+
+
+def test_the_sandbox_no_longer_needs_the_installation_to_make_the_templates(
+    native, machine, tmp_path
+):
+    """`MEM_SANDBOX` made the installation unknown, so `init` went to Python; the embedded templates need none."""
+    (code, _, _), work = run_both(native, machine, tmp_path, ["init", "~/fresh"], MEM_SANDBOX="1")
+    assert code == 0
+    assert (home(work) / "fresh" / "templates" / "knowledge.md").is_file()
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
