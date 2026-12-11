@@ -145,10 +145,11 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_not_mine()?;
-    // Another module (integrate, attach, split...) owns the other verbs: their hand-over reason must win.
+    // Another module (integrate, split...) owns the other verbs: their hand-over reason must win. Keep in step
+    // with the verbs `parse` matches.
     if !matches!(
         rest.first().and_then(|verb| verb.to_str()),
-        Some("new" | "add" | "append")
+        Some("new" | "add" | "append" | "attach")
     ) {
         return cli::not_mine();
     }
