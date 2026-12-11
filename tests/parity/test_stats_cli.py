@@ -5,9 +5,9 @@ command through `mem-py` and through the Rust binary, and compares exit code, st
 native cases run a binary whose installation stub (`mem-py`) exits 97, so a deferral shows as that exit code; the
 deferral cases check that the binary wrote nothing (files and folders as before) and handed the call over.
 
-Native: the default counts and `--orphans [PATH...]`. Python's: `--help` (clap words it differently), `PATH` without `--orphans` (argparse prints
+Native: the default counts and `--orphans [PATH...]` (`--orphans` on POSIX only). Python's: `--help` (clap words it differently), `PATH` without `--orphans` (argparse prints
 the usage of `mem`), abbreviations and `=` forms, the sandbox, protocol and clock environments, a store that is not a
-folder or whose path pathlib would write differently, a synthesis or a topics file Python words an error for.
+folder or whose path pathlib would write differently (on Windows, any `/`), a synthesis or a topics file Python words an error for.
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def build_install(root: Path, binary: Path) -> Install:
 
 
 def compile_stub(work: Path, target: Path) -> Path:
-    """A real executable that exits 97 (Windows cannot run a script as `mem-py.exe`), built with the `rustc` that built the binary."""
+    """A real executable that exits 97 (Windows cannot run a script as `mem-py.exe`), built with the `rustc` on `PATH`."""
     rustc = shutil.which("rustc")
     if rustc is None:
         pytest.skip("no rustc to build the stub mem-py.exe")
@@ -288,7 +288,8 @@ def test_a_relative_root_compares_links_as_python_does(args, native, machine, tm
     calls = [Call(["--root", RELATIVE_STORE, *args], where="project")]
     [(code, out, err)] = compare(native, machine, tmp_path, calls, setup)
     assert (code, err) == (0, "")
-    assert "knowledge/computing/b.md\n" in out or args == ["stats"]
+    if "--orphans" in args:
+        assert "knowledge/computing/b.md\n" in out
 
 
 def lone_run(command, machine, tmp_path, args, setup=None, **env):
@@ -313,6 +314,12 @@ DEFERRALS = {
     "broken-synthesis": (["stats"], {}, both(notes, put("syntheses/bad.md", "no frontmatter\n"))),
     "topics-with-a-yaml-error": (["stats"], {}, both(notes, put("topics.yaml", "a: [\n"))),
 }
+if os.name == "nt":
+    DEFERRALS |= {
+        # pathlib prints a `/` as `\`, which the binary leaves to Python
+        "store-spelled-with-slashes": (["stats"], {"MEM_STORE": "WORK/home/store"}, notes),
+        "orphans-on-windows": (["stats", "--orphans"], {}, notes),
+    }
 
 
 @pytest.mark.parametrize("name", list(DEFERRALS))
