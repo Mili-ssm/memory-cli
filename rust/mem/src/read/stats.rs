@@ -174,8 +174,7 @@ fn orphans(root: &Path, paths: &[String]) -> Option<i32> {
 
 /// The default mode, or `None` for a store Python must count.
 fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
-    let Some(store) = shown(root) else { eprintln!("DEBUG shown {root:?}"); return None; };
-    let Some(source) = source_name(root_arg, env) else { eprintln!("DEBUG source"); return None; };
+    let (store, source) = (shown(root)?, source_name(root_arg, env)?);
     let cwd = std::env::current_dir().ok()?;
     let today = config::today(env);
     let call = StatsCall {
@@ -187,9 +186,9 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
     let report = Report {
         store,
         source,
-        memory_line: match memory_line(&call) { Ok(l) => l, Err(_) => { eprintln!("DEBUG memory_line"); return None; } },
-        summary: match notes::summarize(root) { Ok(s) => s, Err(_) => { eprintln!("DEBUG summarize"); return None; } },
-        script_lines: match script_lines(env) { Some(n) => n, None => { eprintln!("DEBUG script_lines interp={:?} pkg={:?} pp={:?}", installation::interpreter(env), installation::install(env).map(|i| i.package_parent().to_path_buf()), env.get("PYTHONPATH")); return None; } },
+        memory_line: memory_line(&call).ok()?,
+        summary: notes::summarize(root).ok()?,
+        script_lines: script_lines(env)?,
         usage_entries: usage_entries(env),
     };
     Some(cli::finish(render(&report).as_bytes(), b"", 0))
@@ -199,7 +198,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Option<i32> {
 pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["stats"])?;
     let env = Env::from_process();
-    let Some(request) = plan(rest, &env) else { eprintln!("DEBUG plan"); return None; };
+    let request = plan(rest, &env)?;
     if !cli::environment_is_text() {
         return None;
     }
@@ -207,9 +206,8 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if request.orphans && cfg!(windows) {
         return None;
     }
-    let Some(root) = config::resolve_store(root_arg, &env).ok().flatten() else { eprintln!("DEBUG resolve"); return None; };
+    let root = config::resolve_store(root_arg, &env).ok()??;
     if !root.is_dir() {
-        eprintln!("DEBUG not dir {root:?}");
         return None;
     }
     if request.orphans {
