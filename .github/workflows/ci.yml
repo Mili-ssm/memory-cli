@@ -439,7 +439,7 @@ jobs:
         if: needs.select.outputs.rust == 'true' && github.event_name == 'pull_request'
         run: |
           find baseline -name passing.txt | sort > baseline-files.txt
-          mapfile -t baseline < <(tr -d '\r' < baseline-files.txt)
+          baseline=(); while IFS= read -r line; do [ -n "$line" ] && baseline+=("$line"); done < <(tr -d '\r' < baseline-files.txt)  # no mapfile: macOS /bin/bash is 3.2
           check() { uv run --group dev python scripts/ratchet.py --baseline "${baseline[@]}" --flaky tests/ratchet-flaky.txt "$@"; }
           check --junit ratchet-junit.xml --regressions-out regressions.txt --no-fail
           ids=()
