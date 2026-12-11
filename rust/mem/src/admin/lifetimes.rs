@@ -8,6 +8,7 @@
 //! every shape but the exact words (an abbreviated `--he`, a stray word, `--`). `--help` comes from clap.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use clap::Command;
 use mem_core::config::{self, Env};
 use mem_core::memories::{LifetimesCall, lifetimes_report};
@@ -30,17 +31,17 @@ fn plan(rest: &[OsString]) -> Option<cli::Bare> {
 }
 
 /// Runs `mem lifetimes` and returns its exit code; `None` when Python must answer.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["lifetimes"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["lifetimes"]).or_defer()?;
     let env = Env::from_process();
-    match plan(rest)? {
-        cli::Bare::Help => Some(cli::help(command())),
+    match plan(rest).or_defer()? {
+        cli::Bare::Help => Ok(cli::help(command())),
         cli::Bare::Print => {
             if !cli::environment_is_text() {
-                return None;
+                return cli::hand_over();
             }
-            let store = config::resolve_store(root_arg, &env).ok()?;
-            let cwd = std::env::current_dir().ok()?;
+            let store = config::resolve_store(root_arg, &env).ok().or_defer()?;
+            let cwd = std::env::current_dir().ok().or_defer()?;
             let call = LifetimesCall {
                 env: &env,
                 sandboxed: sandbox::active(&env),

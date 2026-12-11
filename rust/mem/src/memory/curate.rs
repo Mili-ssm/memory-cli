@@ -6,6 +6,7 @@
 //! unchanged, and so does a queue this port does not word like Python.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done};
@@ -45,21 +46,21 @@ fn parse(rest: &[OsString]) -> Option<Form> {
 }
 
 /// Runs `mem curate` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["curate"])?;
-    let form = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["curate"]).or_defer()?;
+    let form = parse(rest).or_defer()?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let (only, writes) = match form {
         Form::Queue(only) => (only, false),
         Form::Done(only) => (only, true),
         Form::Notes => {
-            let root = root.filter(|folder| files::is_dir(folder))?;
+            let root = root.filter(|folder| files::is_dir(folder)).or_defer()?;
             return cli::answer(curate_notes(&root));
         }
     };
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(&env);
     let call = CurateCall {
         env: &env,

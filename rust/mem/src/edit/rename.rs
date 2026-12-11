@@ -6,6 +6,7 @@
 //! the first write. Help is Python's on every system.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::notes::{RenameRequest, rename_note};
 use std::ffi::OsString;
@@ -20,11 +21,11 @@ fn words(rest: &[OsString]) -> Option<(&str, &str)> {
 }
 
 /// Runs `mem rename` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["rename"])?;
-    let (note, new_stem) = words(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["rename"]).or_defer()?;
+    let (note, new_stem) = words(rest).or_defer()?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     if root.is_none() {
         return cli::refuse_no_store(&env);
     }

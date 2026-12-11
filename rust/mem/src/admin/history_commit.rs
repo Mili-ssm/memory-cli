@@ -18,6 +18,7 @@ mod hook;
 
 use self::hook::Hook;
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::notes::check;
 use mem_core::store_history::commit::{
@@ -220,19 +221,19 @@ fn run_hook(
 }
 
 /// Runs `mem history commit` and returns its exit code; `None` when the call is not one this binary handles by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+pub(crate) fn run(args: &[OsString]) -> Handled {
     // `cmd_history`'s `time.monotonic()`: before the store is resolved and judged, as the hook log's `ms` counts it
     let started = Instant::now();
-    let (root_arg, rest) = cli::split_args(args, &["history"])?;
-    let asked = parse(rest)?;
+    let (root_arg, rest) = cli::split_args(args, &["history"]).or_defer()?;
+    let asked = parse(rest).or_defer()?;
     let env = Env::from_process();
-    let Some(root): Option<PathBuf> = config::resolve_store(root_arg, &env).ok()? else {
+    let Some(root): Option<PathBuf> = config::resolve_store(root_arg, &env).ok().or_defer()? else {
         // no store: the session hook is silent, the command says so
         return cli::no_store_exit(&env, asked.hook.is_some());
     };
-    let runner = decide(&root, &env)?;
+    let runner = decide(&root, &env).or_defer()?;
     if let Some(hook) = asked.hook {
-        return Some(run_hook(&root, &env, &runner, &asked, hook, started));
+        return Ok(run_hook(&root, &env, &runner, &asked, hook, started));
     }
     let stamp = local_stamp();
     let message = |files: usize| {
@@ -244,7 +245,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     };
     let report = commit_with(&root, &runner, &message);
     let (stdout, stderr, code) = finish(&root, &env, &report);
-    Some(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
+    Ok(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
 }
 
 #[cfg(test)]

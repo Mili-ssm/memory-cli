@@ -16,6 +16,7 @@
 //! `--help` comes from clap.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
 use mem_core::memories::locations::register;
@@ -84,15 +85,15 @@ fn plan(rest: &[OsString]) -> Option<Asked> {
 }
 
 /// Runs `mem session-index` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["session-index"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["session-index"]).or_defer()?;
     let env = Env::from_process();
-    let limit = match plan(rest)? {
-        Asked::Help => return Some(cli::help(command())),
+    let limit = match plan(rest).or_defer()? {
+        Asked::Help => return Ok(cli::help(command())),
         Asked::List(limit) => limit,
     };
-    let store = config::resolve_store(root_arg, &env).ok()?;
-    let cwd = std::env::current_dir().ok()?;
+    let store = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let Started { text, registry, .. } = session_start(&Index {
         cwd: &cwd,
         env: &env,
@@ -100,12 +101,13 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         limit,
         writes_registry: true,
     })
-    .ok()?;
+    .ok()
+    .or_defer()?;
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
         let _ = register::write(&planned);
     }
-    Some(cli::finish(format!("{text}\n").as_bytes(), b"", 0))
+    Ok(cli::finish(format!("{text}\n").as_bytes(), b"", 0))
 }
 
 #[cfg(test)]

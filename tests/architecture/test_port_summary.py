@@ -59,3 +59,13 @@ def test_an_incomplete_base_gives_no_delta():
         "| Linux | 4 | 2 | 50.0 | n/a | the base run's shard set is incomplete |"
         in out.splitlines()
     )
+
+
+def test_failed_tests_are_tabled_by_hand_over_kind_when_a_summary_records_them():
+    with_kinds = summary(10, 5, {"mem a": 5})
+    with_kinds["handover_kinds"] = {"unported": 3, "byte-exact": 2}
+    out = port_summary.render({"Linux": with_kinds}, {}, ["Linux"])
+    assert "| unported | 3 |" in out
+    assert "| byte-exact | 2 |" in out
+    older = port_summary.render({"Linux": summary(10, 5, {"mem a": 5})}, {}, ["Linux"])
+    assert "hand-over kind" not in older

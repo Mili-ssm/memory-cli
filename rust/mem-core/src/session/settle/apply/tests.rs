@@ -55,7 +55,7 @@ fn a_reason_the_scans_refuse_is_python_s() {
     let set: HashSet<&str> = judged.iter().map(String::as_str).collect();
     let listing = pending(&memories, &set, TODAY);
     let judge = Judge::new(&memories, &listing, judged.clone(), None);
-    let mut hit = |_: &str| Err(Outcome::Defer("a hit".to_owned()));
+    let mut hit = |_: &str| Err(Outcome::deferred("a hit"));
     let outcome = judge.judge(
         1,
         &row("old-m", "new-m", "merge", "r"),

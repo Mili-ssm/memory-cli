@@ -2,6 +2,7 @@
 //! binary with the Python engine. They are not in `--help` and not a supported surface; each module documents its
 //! probe and names the test that uses it. Only `main.rs` reaches this module (`tests/architecture`).
 
+use crate::cli::{Handled, OrDefer};
 use std::ffi::OsString;
 
 mod load_records;
@@ -40,10 +41,11 @@ const PROBES: [(&str, Probe); 16] = [
 ];
 
 /// Runs the probe `args` names and returns its exit code; `None` when the first word is not a probe.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (command, rest) = args.split_first()?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (command, rest) = args.split_first().or_defer()?;
     PROBES
         .iter()
         .find(|(name, _)| command == name)
         .map(|(_, probe)| probe(rest))
+        .or_defer()
 }

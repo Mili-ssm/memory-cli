@@ -9,6 +9,7 @@
 //! and every store this port reads differently go to `mem-py` unchanged, decided before the first side effect.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::notes::{IntegrateRowsRequest, integrate_candidates, integrate_rows};
 use std::ffi::OsString;
@@ -56,12 +57,12 @@ fn is_candidates(rest: &[OsString]) -> bool {
 
 /// Runs `mem synthesis integrate --candidates` and returns the exit code; `None` when the call is not one this
 /// binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["synthesis"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_defer()?;
     let candidates = is_candidates(rest);
     let rows = rows_words(rest);
     if !candidates && rows.is_none() {
-        return None;
+        return cli::hand_over();
     }
     let env = Env::from_process();
     let file = rows.as_ref().map(|words| ("file", words.file));

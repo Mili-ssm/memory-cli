@@ -15,6 +15,7 @@ mod plan;
 mod pytext;
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use create::create;
 use mem_core::config::{self, Env};
 use mem_core::memories::make_terms_list;
@@ -87,16 +88,16 @@ fn ensure_terms_list(env: &Env) -> std::io::Result<()> {
 }
 
 /// Runs `mem init` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["init"])?;
-    let target = parse(rest).filter(|_| root_arg.is_none())?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["init"]).or_defer()?;
+    let target = parse(rest).filter(|_| root_arg.is_none()).or_defer()?;
     let env = Env::from_process();
     if cfg!(windows) {
-        return None;
+        return cli::hand_over();
     }
-    let text = folder_text(target, &env)?;
+    let text = folder_text(target, &env).or_defer()?;
     let folder = PathBuf::from(&text);
-    let (stdout, stderr, code) = match decide(&text, &look(&folder)?) {
+    let (stdout, stderr, code) = match decide(&text, &look(&folder).or_defer()?) {
         Verdict::Refuse(message) => (String::new(), format!("mem: {message}\n"), 2),
         Verdict::Existing => (format!("{text}\n"), String::new(), 0),
         Verdict::Create => match create(&folder) {
@@ -107,5 +108,5 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if code == 0 {
         let _ = ensure_terms_list(&env);
     }
-    Some(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
+    Ok(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
 }

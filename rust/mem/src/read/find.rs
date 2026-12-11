@@ -8,6 +8,7 @@
 
 use super::args::{count, detail, filter_arguments};
 use crate::cli::{self, Parsed, Step};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgMatches, Command};
 use mem_core::config::Env;
 use mem_core::notes::{self, Filters, Stop};
@@ -62,15 +63,15 @@ fn plan(rest: &[OsString]) -> Option<Step<Request>> {
 }
 
 /// Runs `mem find` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["find"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["find"]).or_defer()?;
     let env = Env::from_process();
     let Request {
         matches,
         limit,
         offset,
-    } = match plan(rest)? {
-        Step::Help(error) => return Some(cli::print_help(&error)),
+    } = match plan(rest).or_defer()? {
+        Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(request) => request,
     };
     let root = match cli::store_folder(root_arg, &env) {
@@ -91,9 +92,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Ok(found) => found,
         Err(Stop::Message(message)) => {
             text_mode::write_stderr(&format!("mem: cannot find: {message}\n"));
-            return Some(1);
+            return Ok(1);
         }
-        Err(Stop::Unsupported) => return None,
+        Err(Stop::Unsupported) => return cli::hand_over(),
     };
     for warning in &found.warnings {
         text_mode::write_stderr(&format!("{warning}\n"));
@@ -114,7 +115,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
             out.push('\n');
         }
     }
-    Some(cli::finish(
+    Ok(cli::finish(
         out.as_bytes(),
         footer(offset, page.len(), total).as_bytes(),
         0,

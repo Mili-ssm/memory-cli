@@ -11,6 +11,7 @@
 //! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
 //! decision is made before the first write.
 
+use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::notes::{
@@ -142,9 +143,9 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
 
 /// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
 /// binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["synthesis"])?;
-    let call = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_defer()?;
+    let call = parse(rest).or_defer()?;
     let env = Env::from_process();
     let files: Vec<(&str, &str)> = match &call {
         Call::New(words) => words
@@ -158,7 +159,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
         return done;
     }
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let today = config::today(&env);
     let cwd = std::env::current_dir().ok();
     let outcome = match call {

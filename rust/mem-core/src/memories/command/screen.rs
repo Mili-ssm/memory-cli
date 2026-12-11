@@ -134,8 +134,8 @@ pub fn screen(
     approved: bool,
 ) -> Result<Screened, Outcome> {
     scans(env, texts, kind, global, approved).map_err(|stop| match stop {
-        Stop::Refused { .. } => Outcome::Defer("a text the scans refuse".to_owned()),
-        Stop::Unjudged(why) => Outcome::Defer(why.to_owned()),
+        Stop::Refused { .. } => Outcome::deferred("a text the scans refuse"),
+        Stop::Unjudged(why) => Outcome::deferred(why),
     })
 }
 
@@ -154,6 +154,6 @@ pub fn screen_refusing(
 ) -> Result<Screened, Outcome> {
     scans(env, texts, kind, global, approved).map_err(|stop| match stop {
         Stop::Refused { message, code } => done(String::new(), message, code),
-        Stop::Unjudged(why) => Outcome::Defer(why.to_owned()),
+        Stop::Unjudged(why) => Outcome::deferred(why),
     })
 }

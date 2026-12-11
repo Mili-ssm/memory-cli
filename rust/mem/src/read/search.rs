@@ -19,6 +19,7 @@ mod run;
 
 use super::args::{count, detail, filter_arguments};
 use crate::cli::{self, BROKEN_PIPE, Parsed, Step};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser};
 use mem_core::config::{self, Env};
 use mem_core::memories::tokenize;
@@ -294,22 +295,22 @@ fn plan(rest: &[OsString]) -> Option<Step<Options>> {
 }
 
 /// Runs `mem search` and returns its exit code; `None` when the call is not one this binary prints by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["search"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["search"]).or_defer()?;
     let env = Env::from_process();
-    let options = match plan(rest)? {
-        Step::Help(error) => return Some(cli::print_help(&error)),
+    let options = match plan(rest).or_defer()? {
+        Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(options) => options,
     };
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     // `_memories_need_no_store`: a memories-only search runs without a store folder; any other call needs one
     let store = match root.as_deref() {
         Some(folder) if folder.is_dir() => Some(folder),
         _ if options.scope == Where::Memories => None,
         None => return cli::refuse_no_store(&env),
-        _ => return None,
+        _ => return cli::hand_over(),
     };
-    let done = run::execute(&options, store, &env)?;
+    let done = run::execute(&options, store, &env).or_defer()?;
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
@@ -321,17 +322,17 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
                 .and_then(|()| stderr.write_all(&text_mode::native(text.as_bytes()))),
         };
         if written.is_err() && *stream == Stream::Out {
-            return Some(BROKEN_PIPE);
+            return Ok(BROKEN_PIPE);
         }
     }
     if stdout.flush().is_err() {
-        return Some(BROKEN_PIPE);
+        return Ok(BROKEN_PIPE);
     }
     let cwd = std::env::current_dir().ok();
     for entry in &done.log {
         usage::log_usage(store, entry, &env, &usage::utc_stamp(&env), cwd.as_deref());
     }
-    Some(done.code)
+    Ok(done.code)
 }
 
 #[cfg(test)]

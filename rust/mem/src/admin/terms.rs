@@ -5,6 +5,7 @@
 //! shape go to `mem-py` unchanged, as does what `mem_core::memories::terms_command` cannot say like Python.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
 use mem_core::memories::{TermsRequest, terms_command};
 use std::ffi::OsString;
@@ -30,11 +31,11 @@ fn parse(rest: &[OsString]) -> Option<TermsRequest<'_>> {
 }
 
 /// Runs `mem terms` and returns its exit code; `None` when the call is not one this binary answers.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (None, rest) = cli::split_args(args, &["terms"])? else {
-        return None;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (None, rest) = cli::split_args(args, &["terms"]).or_defer()? else {
+        return cli::hand_over();
     };
-    let request = parse(rest)?;
+    let request = parse(rest).or_defer()?;
     let env = Env::from_process();
     cli::answer(terms_command(&env, &request))
 }

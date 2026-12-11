@@ -9,6 +9,7 @@
 //! names one memory.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{HandleCall, forget, refute, restore};
 use mem_core::notes::{Resolved, resolve_note};
@@ -64,18 +65,19 @@ fn names_other_record(handle: &str, store: Option<&Path>) -> bool {
 
 /// Runs `mem refute` / `forget` / `restore` and returns its exit code; `None` when the call is not one this binary
 /// answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
+pub(crate) fn run(args: &[OsString]) -> Handled {
     let (command, (root_arg, rest)) = COMMANDS
         .into_iter()
-        .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))?;
-    let words = parse(rest, command != "restore")?;
+        .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))
+        .or_defer()?;
+    let words = parse(rest, command != "restore").or_defer()?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     if command == "restore" && names_other_record(words.handle, store) {
-        return None;
+        return cli::hand_over();
     }
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(&env);
     let call = HandleCall {
         env: &env,

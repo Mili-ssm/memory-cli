@@ -7,6 +7,7 @@
 //! The command line is `mem [--root ROOT] check [PATH...]`. `--help` goes to Python, which words it as argparse does.
 
 use crate::cli::{self, Parsed};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, Command};
 use mem_core::config::{self, Env};
 use mem_core::notes::{self, Stop};
@@ -41,16 +42,16 @@ fn plan(rest: &[OsString]) -> Option<Vec<String>> {
 }
 
 /// Runs `mem check` and returns its exit code; `None` when the call is not one this binary handles by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["check"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["check"]).or_defer()?;
     let env = Env::from_process();
-    let paths = plan(rest)?;
+    let paths = plan(rest).or_defer()?;
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
     if !config::is_store(&root) {
-        return None;
+        return cli::hand_over();
     }
     match notes::check_scoped(&root, &paths) {
         Ok(problems) => {
@@ -59,7 +60,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
                 out.push('\n');
                 out
             });
-            Some(cli::finish(
+            Ok(cli::finish(
                 out.as_bytes(),
                 b"",
                 i32::from(!problems.is_empty()),
@@ -67,9 +68,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         }
         Err(Stop::Message(message)) => {
             text_mode::write_stderr(&format!("mem: {message}\n"));
-            Some(2)
+            Ok(2)
         }
-        Err(Stop::Unsupported) => None,
+        Err(Stop::Unsupported) => cli::hand_over(),
     }
 }
 

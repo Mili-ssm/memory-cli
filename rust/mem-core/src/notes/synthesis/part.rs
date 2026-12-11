@@ -272,7 +272,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         Ok(body) => body,
         Err(Unread::Refused(message)) => return failed(&message),
         Err(Unread::Unjudged) => {
-            return Outcome::Defer("a text Python reads differently".to_owned());
+            return Outcome::deferred("a text Python reads differently");
         }
     };
     let heading = call.heading.unwrap_or("");
@@ -294,7 +294,7 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
-        return Outcome::Defer("a synthesis that cannot be read".to_owned());
+        return Outcome::deferred("a synthesis that cannot be read");
     };
     let check = check_in(root);
     let edited = match (call.verb, section, call.heading) {
@@ -309,10 +309,10 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     let edited = match edited {
         Ok(edited) => edited,
         Err(Refused::Message(message)) => return refusal(&screened, &message),
-        Err(Refused::Unjudged(why)) => return Outcome::Defer(why.to_owned()),
+        Err(Refused::Unjudged(why)) => return Outcome::deferred(why),
     };
     if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
-        return Outcome::Defer("a curation log Python cannot append to".to_owned());
+        return Outcome::deferred("a curation log Python cannot append to");
     }
     if let Err(outcome) = screened.make_list() {
         return outcome;

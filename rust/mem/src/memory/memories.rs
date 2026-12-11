@@ -6,6 +6,7 @@
 //! error) goes to `mem-py` unchanged, and so does a project that is not registered.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Shape, Which, memories};
 use mem_core::platform::sandbox;
@@ -70,9 +71,9 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
 }
 
 /// Runs `mem memories` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["memories"])?;
-    let options = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["memories"]).or_defer()?;
+    let options = parse(rest).or_defer()?;
     let env = Env::from_process();
     // `--project NAME` is off in a sandboxed session (`sandbox_refusal`, once the line is parsed)
     if let Which::Named(name) = &options.which
@@ -80,9 +81,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     {
         return done;
     }
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(&env);
     let call = MemoriesCall {
         env: &env,

@@ -8,6 +8,7 @@
 //! native forms refuse as Python does; what they still hand over is named in `mem_core::notes::split`.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::notes::{
     SplitApplyRequest, split_apply, split_candidate, split_preview, split_status,
@@ -61,13 +62,13 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
 
 /// Runs `mem synthesis split` and returns the exit code; `None` when the call is not one this binary answers by
 /// itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["synthesis"])?;
-    let (verb, rest) = rest.split_first()?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_defer()?;
+    let (verb, rest) = rest.split_first().or_defer()?;
     if verb != "split" {
-        return None;
+        return cli::hand_over();
     }
-    let call = parse(rest)?;
+    let call = parse(rest).or_defer()?;
     let env = Env::from_process();
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,

@@ -7,6 +7,7 @@
 //! to Python) returns `None` and goes to `mem-py` unchanged.
 
 use crate::cli::{self, Parsed};
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, Command};
 use mem_core::config::{self, Env};
 use mem_core::notes;
@@ -35,24 +36,24 @@ fn plan(rest: &[OsString], env: &Env) -> Option<String> {
 }
 
 /// Runs `mem review` and returns its exit code; `None` when the call is not one this binary handles by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["review"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["review"]).or_defer()?;
     let env = Env::from_process();
-    let today = plan(rest, &env)?;
+    let today = plan(rest, &env).or_defer()?;
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
     if !config::is_store(&root) {
-        return None;
+        return cli::hand_over();
     }
-    let lines = notes::review_lines(&root, &today)?;
+    let lines = notes::review_lines(&root, &today).or_defer()?;
     let out = lines.iter().fold(String::new(), |mut out, line| {
         out.push_str(line);
         out.push('\n');
         out
     });
-    Some(cli::finish(out.as_bytes(), b"", 0))
+    Ok(cli::finish(out.as_bytes(), b"", 0))
 }
 
 #[cfg(test)]

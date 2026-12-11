@@ -117,7 +117,7 @@ fn under_lock(folder: &Path, request: &Request, number: i64) -> Result<Outcome, 
 
 /// `_undoable` and `_checked_entry` over what is on disk. `Err` is a deferral.
 fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
-    let unsupported = |_| Outcome::Defer("a settle log value Python words itself".to_owned());
+    let unsupported = |_| Outcome::deferred("a settle log value Python words itself");
     let log = read_log_lines(folder)?;
     let mut undone: HashMap<i64, Value> = HashMap::new();
     for (_, entry) in &log {

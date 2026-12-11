@@ -21,7 +21,7 @@
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::Outcome;
+use mem_core::memories::{Deferral, Outcome};
 use mem_core::platform::sandbox::{self, Verdict};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
@@ -61,6 +61,26 @@ pub(crate) fn new_group() -> Option<String> {
     Some(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
+/// What a command that may be asked to run says: the exit code it ended with, or why Python must run the call.
+pub(crate) type Handled = Result<i32, Deferral>;
+
+/// Turns the absence of a value into a hand-over nobody has classified or explained (the default until a site says
+/// more).
+pub(crate) trait OrDefer<T> {
+    fn or_defer(self) -> Result<T, Deferral>;
+}
+
+impl<T> OrDefer<T> for Option<T> {
+    fn or_defer(self) -> Result<T, Deferral> {
+        self.ok_or_else(Deferral::bare)
+    }
+}
+
+/// A hand-over with neither a kind nor a reason.
+pub(crate) const fn hand_over<T>() -> Result<T, Deferral> {
+    Err(Deferral::bare())
+}
+
 /// Whether a sandboxed session makes Python answer first. Only `projects link`/`unlink` ask it now, and then refuse
 /// natively ([`projects_refusal`]).
 /// The commands that resolve memory locations (`memories`, `search`, `show`, `curate`, `remember`, `settle`, `project-synthesis`, the handle-based writes, `hook`, `session-index`) do not ask:
@@ -77,24 +97,29 @@ pub(crate) fn sandbox_gate(
     env: &Env,
     command: &str,
     options: &[(&str, &str)],
-) -> Result<(), Option<i32>> {
+) -> Result<(), Handled> {
     if !sandbox::active(env) {
         return Ok(());
     }
-    let cwd = std::env::current_dir().map_err(|_| None)?;
+    let cwd = std::env::current_dir().map_err(|_| Err(Deferral::bare()))?;
     match sandbox::refusal(command, options, env, &cwd) {
         Verdict::Allowed => Ok(()),
-        Verdict::Refused(reason) => Err(Some(refuse(&reason))),
-        Verdict::Defer => Err(None),
+        Verdict::Refused(reason) => Err(Ok(refuse(&reason))),
+        Verdict::Defer => Err(Err(Deferral::unclassified(
+            "a sandbox refusal Python words",
+        ))),
     }
 }
 
 /// `mem projects link` and `unlink` in a sandboxed session (`_store_for_projects`, after `cmd_projects` found a data
 /// folder): the refusal printed and its exit status; `None` when the session is not sandboxed or Python must say why
 /// there is no data folder.
-pub(crate) fn projects_refusal(env: &Env) -> Option<i32> {
-    (sandbox::active(env) && config::data_dir(env).is_some())
-        .then(|| refuse(sandbox::PROJECTS_REFUSAL))
+pub(crate) fn projects_refusal(env: &Env) -> Handled {
+    if sandbox::active(env) && config::data_dir(env).is_some() {
+        Ok(refuse(sandbox::PROJECTS_REFUSAL))
+    } else {
+        hand_over()
+    }
 }
 
 /// `common.NO_STORE`: what Python says when no rung of the store precedence names a store.
@@ -103,28 +128,28 @@ const NO_STORE: &str = "mem: no store is set. Run \"mem init\" to create the def
 /// The store folder a command that needs one opens (`mem.py` `_dispatch_store`), or what the command returns instead:
 /// `Some(2)` after the refusal for a call that names no store is printed, `None` when Python must answer (a store
 /// that is no folder, a default folder without its marker, a sandboxed session, a `~user` path).
-pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Option<i32>> {
-    match config::resolve_store(root_arg, env).map_err(|_| None)? {
+pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
+    match config::resolve_store(root_arg, env).map_err(|_| Err(Deferral::bare()))? {
         Some(root) if root.is_dir() => Ok(root),
-        Some(_) => Err(None),
+        Some(_) => Err(hand_over()),
         None => Err(refuse_no_store(env)),
     }
 }
 
 /// The refusal of a call that names no store: Python's line on stderr and the exit status 2; `None` when Python must
 /// answer (a sandboxed session, a default folder it words further).
-pub(crate) fn refuse_no_store(env: &Env) -> Option<i32> {
+pub(crate) fn refuse_no_store(env: &Env) -> Handled {
     if sandbox::active(env) || default_folder_is_unmarked(env) {
-        return None;
+        return hand_over();
     }
     text_mode::write_stderr(&format!("{NO_STORE}\n"));
-    Some(2)
+    Ok(2)
 }
 
 /// [`refuse_no_store`], or for a `silent` caller (the session hook of `history`) exit 0 without a word.
-pub(crate) fn no_store_exit(env: &Env, silent: bool) -> Option<i32> {
+pub(crate) fn no_store_exit(env: &Env, silent: bool) -> Handled {
     if silent && !sandbox::active(env) {
-        return Some(0);
+        return Ok(0);
     }
     refuse_no_store(env)
 }
@@ -240,15 +265,15 @@ pub(crate) fn finish(stdout: &[u8], stderr: &[u8], code: i32) -> i32 {
     emit(stdout, stderr).err().unwrap_or(code)
 }
 
-/// Prints what the engine answered and returns its exit code; `None` for a deferral.
-pub(crate) fn answer(outcome: Outcome) -> Option<i32> {
+/// Prints what the engine answered and returns its exit code, or the deferral with its reason.
+pub(crate) fn answer(outcome: Outcome) -> Handled {
     match outcome {
-        Outcome::Defer(_) => None,
+        Outcome::Defer(why) => Err(why),
         Outcome::Done {
             stdout,
             stderr,
             code,
-        } => Some(finish(stdout.as_bytes(), stderr.as_bytes(), code)),
+        } => Ok(finish(stdout.as_bytes(), stderr.as_bytes(), code)),
     }
 }
 

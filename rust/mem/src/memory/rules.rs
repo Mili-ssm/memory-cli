@@ -5,6 +5,7 @@
 //! error go to `mem-py` unchanged, and so does a store with lessons that wait for a short form.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{More, RulesCall, rules_listing};
 use mem_core::platform::sandbox;
@@ -35,13 +36,13 @@ fn parse(rest: &[OsString]) -> Option<(More<'_>, Option<&str>)> {
 }
 
 /// Runs `mem rules` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["rules"])?;
-    let (more, layout) = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["rules"]).or_defer()?;
+    let (more, layout) = parse(rest).or_defer()?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = std::env::current_dir().ok().or_defer()?;
     let today = config::today(&env);
     let call = RulesCall {
         env: &env,

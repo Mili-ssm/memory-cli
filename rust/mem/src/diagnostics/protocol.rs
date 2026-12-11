@@ -8,6 +8,7 @@
 //! shape but the exact words (an abbreviated `--he`, a stray word, `--`). `--help` comes from clap.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use clap::Command;
 use mem::protocol::{HOOK_EVENTS, SERVED};
 use mem_core::usage::{Json, dumps};
@@ -40,11 +41,11 @@ fn plan(rest: &[OsString]) -> Option<cli::Bare> {
 }
 
 /// Runs `mem protocol` and returns its exit code; `None` when Python must answer.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (_root, rest) = cli::split_args(args, &["protocol"])?;
-    match plan(rest)? {
-        cli::Bare::Help => Some(cli::help(command())),
-        cli::Bare::Print => Some(cli::finish(output().as_bytes(), b"", 0)),
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (_root, rest) = cli::split_args(args, &["protocol"]).or_defer()?;
+    match plan(rest).or_defer()? {
+        cli::Bare::Help => Ok(cli::help(command())),
+        cli::Bare::Print => Ok(cli::finish(output().as_bytes(), b"", 0)),
     }
 }
 

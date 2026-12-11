@@ -67,7 +67,7 @@ pub fn settle(request: &Request) -> Outcome {
 }
 
 fn answer(request: &Request) -> Result<Outcome, Outcome> {
-    let unsupported = |_| Outcome::Defer(NOT_REPRODUCED.to_owned());
+    let unsupported = |_| Outcome::deferred(NOT_REPRODUCED);
     let folders = Folders::new(request.env, request.sandboxed).map_err(unsupported)?;
     let folder = folders.memories_root(request.store).map_err(unsupported)?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {

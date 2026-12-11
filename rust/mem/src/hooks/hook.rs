@@ -24,6 +24,7 @@ mod status;
 mod subagent_start;
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
 use std::ffi::OsString;
 use std::io::Write;
@@ -115,31 +116,35 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
 }
 
 /// Runs `mem hook` natively and returns its exit code (always 0); `None` when Python must run it.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (hook, rest) = args.split_first()?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (hook, rest) = args.split_first().or_defer()?;
     if hook != "hook" || !cli::environment_is_text() {
-        return None; // an environment that is not text: Python reads it as bytes, this port does not
+        return cli::hand_over(); // an environment that is not text: Python reads it as bytes, this port does not
     }
-    let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
+    let words: Vec<&str> = rest
+        .iter()
+        .map(|w| w.to_str())
+        .collect::<Option<_>>()
+        .or_defer()?;
     let started = Instant::now();
     let env = Env::from_process();
-    let native = plan(&words, &env)?;
+    let native = plan(&words, &env).or_defer()?;
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
         Native::SessionEnd => {
             // never reads standard input before it knows: Python answers where the store or interpreter is unknown
-            return session_end::run(&env).map(|()| 0);
+            return session_end::run(&env).or_defer().map(|()| 0);
         }
         Native::SessionEnv => {
             if session_env::needs_python(&env) {
-                return None; // before the first write, and standard input is never read
+                return cli::hand_over(); // before the first write, and standard input is never read
             }
             session_env::run(&env);
-            return Some(0);
+            return Ok(0);
         }
         Native::SessionIndex => {
             if session_index::needs_python(&env) {
-                return None; // before standard input is read or anything is written
+                return cli::hand_over(); // before standard input is read or anything is written
             }
             session_index::output(&env, started)
         }
@@ -149,38 +154,38 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         }
         Native::SessionStartSync => {
             // never reads standard input; Python answers where the store or the interpreter is unknown
-            return session_start_sync::run(&env).map(|()| 0);
+            return session_start_sync::run(&env).or_defer().map(|()| 0);
         }
         Native::PostCompact => {
             if post_compact::needs_python_here() {
-                return None; // before standard input is read
+                return cli::hand_over(); // before standard input is read
             }
             let raw = input::read_stdin(input::DEADLINE);
             match post_compact::output(&env, &raw) {
                 Ok(output) => output,
-                Err(post_compact::Forward) => return Some(subagent_start::forward(args, &raw)),
+                Err(post_compact::Forward) => return Ok(subagent_start::forward(args, &raw)),
             }
         }
         Native::PreCompact => {
             if pre_compact::needs_python(&env) {
-                return None; // before standard input is read
+                return cli::hand_over(); // before standard input is read
             }
             pre_compact::output(&env)
         }
         Native::SubagentStart => {
             if subagent_start::needs_python_here() {
-                return None; // before standard input is read
+                return cli::hand_over(); // before standard input is read
             }
             let raw = input::read_stdin(input::DEADLINE);
             if subagent_start::may_recurse(&raw) {
-                return Some(subagent_start::forward(args, &raw)); // the bytes are read: a child, never exec
+                return Ok(subagent_start::forward(args, &raw)); // the bytes are read: a child, never exec
             }
             subagent_start::output(&input::decode(&raw))
         }
     };
     let mut stdout = std::io::stdout().lock();
     let _ = stdout.write_all(&output).and_then(|()| stdout.flush()); // a closed pipe changes no exit code
-    Some(0)
+    Ok(0)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 //! `--help`, a value that starts with a dash and a parse error go to `mem-py` unchanged.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::platform::sandbox;
 use mem_core::py;
@@ -47,11 +48,11 @@ fn wall_clock() -> f64 {
 }
 
 /// Runs `mem settle log`, `due`, `pending` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["settle"])?;
-    let subcommand = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["settle"]).or_defer()?;
+    let subcommand = parse(rest).or_defer()?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let today = config::today(&env);
     let request = Request {

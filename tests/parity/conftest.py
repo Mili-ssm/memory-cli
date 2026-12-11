@@ -91,11 +91,20 @@ def _count_direct_rust_starts():
     """A test that runs a Rust binary itself (`lone`, `beside`, an install of its own) bypasses `process_mode`:
     count those starts too, so `MEM_IMPL=rust-only` sees which tests started the binary."""
     original = subprocess.Popen.__init__
+    original_communicate = subprocess.Popen.communicate
 
     def counting(self, args, *rest, **named):
-        process_mode.note_direct_start(args)
+        self.mem_rust_start = process_mode.note_direct_start(args)
         original(self, args, *rest, **named)
 
+    def communicating(self, *args, **named):
+        stdout, stderr = original_communicate(self, *args, **named)
+        if getattr(self, "mem_rust_start", False):
+            process_mode.note_handovers(stderr)  # the hand-over lines of a `lone` run
+        return stdout, stderr
+
     subprocess.Popen.__init__ = counting  # type: ignore[method-assign]
+    subprocess.Popen.communicate = communicating  # type: ignore[method-assign]
     yield
     subprocess.Popen.__init__ = original  # type: ignore[method-assign]
+    subprocess.Popen.communicate = original_communicate  # type: ignore[method-assign]

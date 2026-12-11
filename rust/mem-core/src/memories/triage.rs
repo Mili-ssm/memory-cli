@@ -110,8 +110,8 @@ fn decide(verb: Verb, memory: &Memory, today: &str) -> Result<Plan, Outcome> {
         return Err(unawaited(memory));
     }
     if verb == Verb::Reject {
-        return Err(Outcome::Defer(
-            "a reject unlinks the project records of every counted project".to_owned(),
+        return Err(Outcome::deferred(
+            "a reject unlinks the project records of every counted project",
         ));
     }
     Ok(plan(

@@ -12,6 +12,7 @@
 //! every option shape but `--host claude|codex` and `-h` (abbreviations, `=`, repeats). `--help` comes from clap.
 
 use crate::cli;
+use crate::cli::{Handled, OrDefer};
 use clap::{Arg, Command};
 use mem_core::config::{self, Env, StoreSource};
 use mem_core::platform::{WINDOWS, executables, files as platform_files};
@@ -510,18 +511,18 @@ fn build(flag: Option<Host>, root_arg: Option<&str>, env: &Env) -> Facts<Json> {
 }
 
 /// Runs `mem diagnostics` and returns its exit code; `None` when Python must answer.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["diagnostics"])?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["diagnostics"]).or_defer()?;
     if !cli::environment_is_text() {
-        return None;
+        return cli::hand_over();
     }
     let env = Env::from_process();
-    let host = match plan(rest)? {
-        Asked::Help => return Some(cli::help(command())),
+    let host = match plan(rest).or_defer()? {
+        Asked::Help => return Ok(cli::help(command())),
         Asked::Report { host } => host,
     };
-    let text = build(host, root_arg, &env).ok()?.to_pretty() + "\n";
-    Some(cli::finish(text.as_bytes(), b"", 0))
+    let text = build(host, root_arg, &env).ok().or_defer()?.to_pretty() + "\n";
+    Ok(cli::finish(text.as_bytes(), b"", 0))
 }
 
 #[cfg(test)]

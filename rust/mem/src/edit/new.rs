@@ -8,6 +8,7 @@
 //! or abbreviated option, a `=` form, `--help` and every refusal of Python's go to `mem-py` unchanged
 //! (`mem_core::notes::new_note`): the decision is made before the first write.
 
+use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::notes::{NewRequest, new_note};
@@ -99,9 +100,9 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 }
 
 /// Runs `mem new` and returns its exit code; `None` when the call is not one this binary answers by itself.
-pub(crate) fn run(args: &[OsString]) -> Option<i32> {
-    let (root_arg, rest) = cli::split_args(args, &["new"])?;
-    let words = parse(rest)?;
+pub(crate) fn run(args: &[OsString]) -> Handled {
+    let (root_arg, rest) = cli::split_args(args, &["new"]).or_defer()?;
+    let words = parse(rest).or_defer()?;
     let env = Env::from_process();
     let url = words
         .fields
@@ -113,7 +114,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if let Err(done) = cli::sandbox_gate(&env, "new", &given) {
         return done;
     }
-    let root = config::resolve_store(root_arg, &env).ok()?;
+    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
     let today = config::today(&env);
     let request = NewRequest {
         env: &env,
