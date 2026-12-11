@@ -200,7 +200,10 @@ pub(crate) fn finish(stdout: &[u8], stderr: &[u8], code: i32) -> i32 {
 /// Prints what the engine answered and returns its exit code; `None` for a deferral.
 pub(crate) fn answer(outcome: Outcome) -> Option<i32> {
     match outcome {
-        Outcome::Defer(_) => None,
+        Outcome::Defer(why) => {
+            eprintln!("DEBUG defer: {why}");
+            None
+        }
         Outcome::Done {
             stdout,
             stderr,
