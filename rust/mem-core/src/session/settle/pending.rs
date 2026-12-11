@@ -18,7 +18,7 @@ use super::found::{self, Found, pair_key, pending, sides, unjudged};
 use super::state::{Json, State, Stored, read_state, sorted_unique};
 use super::{Request, STATE_NAME, lock};
 use crate::files::is_link;
-use crate::memories::{Outcome, Scope, defer, done, load_memories};
+use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
 use crate::platform::safe_io;
 use crate::py::{splitlines, universal_newlines};
 use std::collections::HashSet;
@@ -53,7 +53,7 @@ pub(super) fn run(folder: &Path, request: &Request, json: bool) -> Result<Outcom
 fn under_lock(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
     let plan = plan(folder, request, json)?;
     if write(folder, &plan).is_err() {
-        return defer("a write Python words the failure of");
+        return defer_unported("a write Python words the failure of");
     }
     Ok(done(plan.stdout, String::new(), 0))
 }
@@ -80,15 +80,15 @@ fn ignore_append(folder: &Path) -> Result<Option<(PathBuf, String)>, Outcome> {
     };
     let path = store.join(".gitignore");
     if is_link(&path) {
-        return defer(NOT_READ);
+        return defer_unported(NOT_READ);
     }
     let text = match std::fs::read(&path) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(text) => universal_newlines(&text),
-            Err(_) => return defer(NOT_READ),
+            Err(_) => return defer_unported(NOT_READ),
         },
         Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-        Err(_) => return defer(NOT_READ),
+        Err(_) => return defer_unported(NOT_READ),
     };
     let have = splitlines(&text);
     let missing: Vec<&str> = IGNORED
@@ -159,7 +159,7 @@ fn offer(
     let before = match state.get("offers") {
         None | Some(Json::Null) => &[][..],
         Some(Json::Obj(pairs)) => pairs.as_slice(),
-        Some(_) => return defer("offers that are not a table of counts"),
+        Some(_) => return defer_unported("offers that are not a table of counts"),
     };
     let mut offers = Vec::new();
     for pair in found {
@@ -167,10 +167,10 @@ fn offer(
         let count = match before.iter().find(|(name, _)| *name == key) {
             None => 0,
             Some((_, Json::Int(count))) => *count,
-            Some(_) => return defer("an offer count that is not an integer"),
+            Some(_) => return defer_unported("an offer count that is not an integer"),
         };
         let Some(next) = count.checked_add(1) else {
-            return defer("an offer count too large");
+            return defer_unported("an offer count too large");
         };
         offers.push((key, Json::Int(next)));
     }

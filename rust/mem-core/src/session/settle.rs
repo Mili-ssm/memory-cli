@@ -17,8 +17,8 @@ use crate::config::Env;
 use crate::files::is_dir;
 use crate::memories::search::Folders;
 use crate::memories::{
-    self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer, done, in_read_only_store,
-    load_memories,
+    self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer_unported, done,
+    in_read_only_store, load_memories,
 };
 use crate::py::{json::parse, universal_newlines};
 use serde_json::{Map, Value};
@@ -67,7 +67,7 @@ pub fn settle(request: &Request) -> Outcome {
 }
 
 fn answer(request: &Request) -> Result<Outcome, Outcome> {
-    let unsupported = |_| Outcome::deferred(NOT_REPRODUCED);
+    let unsupported = |_| Outcome::unported(NOT_REPRODUCED);
     let folders = Folders::new(request.env, request.sandboxed).map_err(unsupported)?;
     let folder = folders.memories_root(request.store).map_err(unsupported)?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
@@ -116,13 +116,13 @@ fn load_state(folder: &Path) -> Result<Map<String, Value>, Outcome> {
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let Some(text) = read else {
-        return defer("no settle state to read: Python writes it on first use");
+        return defer_unported("no settle state to read: Python writes it on first use");
     };
     match parse(&universal_newlines(&text)) {
         Ok(Some(Value::Object(state))) if matches!(state.get("judged"), Some(Value::Array(_))) => {
             Ok(state)
         }
-        _ => defer("a settle state Python words itself"),
+        _ => defer_unported("a settle state Python words itself"),
     }
 }
 
@@ -144,14 +144,14 @@ fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
         return Ok(Vec::new());
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return defer(NOT_REPRODUCED);
+        return defer_unported(NOT_REPRODUCED);
     };
     let mut found = Vec::new();
     for line in universal_newlines(&text).split('\n') {
         match parse(line) {
             Ok(Some(Value::Object(entry))) => found.push((line.to_owned(), entry)),
             Ok(_) => {}
-            Err(_) => return defer(NOT_REPRODUCED),
+            Err(_) => return defer_unported(NOT_REPRODUCED),
         }
     }
     Ok(found)

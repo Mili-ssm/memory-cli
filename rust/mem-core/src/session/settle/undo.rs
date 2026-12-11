@@ -11,7 +11,7 @@
 
 use super::{integer, lock, read_log_lines, shown, truthy};
 use crate::files::{io_error, is_file};
-use crate::memories::{Logged, Outcome, defer, done, last_logged, put_back, run_locked};
+use crate::memories::{Logged, Outcome, defer_unported, done, last_logged, put_back, run_locked};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
 use crate::session::settle::Request;
@@ -117,7 +117,7 @@ fn under_lock(folder: &Path, request: &Request, number: i64) -> Result<Outcome, 
 
 /// `_undoable` and `_checked_entry` over what is on disk. `Err` is a deferral.
 fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
-    let unsupported = |_| Outcome::deferred("a settle log value Python words itself");
+    let unsupported = |_| Outcome::unported("a settle log value Python words itself");
     let log = read_log_lines(folder)?;
     let mut undone: HashMap<i64, Value> = HashMap::new();
     for (_, entry) in &log {
@@ -128,7 +128,7 @@ fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
     let mut found = None;
     for (line, entry) in &log {
         if matches!(entry.get("seq"), Some(Value::Bool(_))) {
-            return defer("a settling numbered by a truth value");
+            return defer_unported("a settling numbered by a truth value");
         }
         if integer(entry.get("seq")).map_err(unsupported)? == Some(number) {
             found = Some((line, entry));
@@ -149,19 +149,19 @@ fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
         None => return Ok(nothing(number)),
         Some(files) if !truthy(files) => return Ok(nothing(number)),
         Some(Value::Object(_)) => {}
-        Some(_) => return defer("a settling whose files are not a table"),
+        Some(_) => return defer_unported("a settling whose files are not a table"),
     }
     let Some(decision) = entry.get("decision").and_then(Value::as_str) else {
-        return defer("a settling without a decision in text");
+        return defer_unported("a settling without a decision in text");
     };
     if !DECISIONS.contains(&decision) {
-        return defer("a settling of a decision other than merge, supersede or distinct");
+        return defer_unported("a settling of a decision other than merge, supersede or distinct");
     }
     let Ok(Line {
         files: Ordered(files),
     }) = serde_json::from_str(line)
     else {
-        return defer("a settling whose files this port cannot read in order");
+        return defer_unported("a settling whose files this port cannot read in order");
     };
     let mut items = Vec::new();
     for (handle, shas) in &files {
@@ -196,15 +196,15 @@ fn checked(
         shas.get("before").and_then(Value::as_str),
         shas.get("after").and_then(Value::as_str),
     ) else {
-        return defer("a settling whose hashes are not text");
+        return defer_unported("a settling whose hashes are not text");
     };
     if !plain(handle) {
-        return defer("a settling that names a record outside the folder");
+        return defer_unported("a settling that names a record outside the folder");
     }
     let path = folder.join(format!("{handle}.md"));
     let bytes = if is_file(&path) {
         let Ok(bytes) = std::fs::read(&path) else {
-            return defer("a record this port cannot read");
+            return defer_unported("a record this port cannot read");
         };
         Some(bytes)
     } else {

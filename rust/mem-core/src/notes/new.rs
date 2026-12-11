@@ -26,7 +26,9 @@ use super::{check_index, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
-use crate::memories::{Outcome, defer, done, screen, tokenize, writable_store};
+use crate::memories::{
+    Outcome, defer_byte_exact, defer_unported, done, screen, tokenize, writable_store,
+};
 use crate::platform::safe_io;
 use crate::yaml::Value;
 use std::fmt::Write as _;
@@ -169,10 +171,11 @@ fn link_of(root: &Path, part_of: Option<&str>) -> Result<Option<Link>, Outcome> 
     let Some(reference) = part_of else {
         return Ok(None);
     };
-    let linked = section_ref(root, reference)
-        .or_else(|_| defer("a section reference Python answers or this port does not judge"))?;
-    let stamp =
-        fingerprint(&linked.text).map_or_else(|| defer("a part this port does not judge"), Ok)?;
+    let linked = section_ref(root, reference).or_else(|_| {
+        defer_unported("a section reference Python answers or this port does not judge")
+    })?;
+    let stamp = fingerprint(&linked.text)
+        .map_or_else(|| defer_unported("a part this port does not judge"), Ok)?;
     Ok(Some(Link {
         part_of: linked.part_of,
         stamp,
@@ -186,18 +189,18 @@ fn restamped(link: &Link, planned: &plan::Plan) -> Result<Option<String>, Outcom
     // Python re-reads the note it wrote (BOM dropped, CRLF folded): the text in memory stands for it only when
     // that changes nothing.
     if planned.text.contains('\r') || planned.text.starts_with('\u{feff}') {
-        return defer("a note text Python reads differently from what it wrote");
+        return defer_unported("a note text Python reads differently from what it wrote");
     }
     let target = format!("../{}", planned.rel);
     let Some(stamp) = note_fingerprint(&link.text, &target) else {
-        return defer("a part this port does not judge");
+        return defer_unported("a part this port does not judge");
     };
     if stamp == link.stamp {
         return Ok(None);
     }
     set_field(&planned.text, "part_of_hash", Some(&Value::Str(stamp)))
         .map(Some)
-        .or_else(|_| defer("a stamp Python writes in its own way"))
+        .or_else(|_| defer_unported("a stamp Python writes in its own way"))
 }
 
 /// The decisions that need the store: the topics, the template, the paths, the index, the syntheses, the hint
@@ -208,17 +211,17 @@ fn decide(
     args: &Args,
     (body, link): (Option<&str>, Option<&Link>),
 ) -> Result<Decided, Outcome> {
-    let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
+    let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
     let template = root.join("templates").join(format!("{}.md", call.kind));
     let template_body = read_text(&template)
         .ok()
         .and_then(|text| split(&text).ok())
         .map_or_else(
-            || defer("a template that cannot be read"),
+            || defer_unported("a template that cannot be read"),
             |(_, body, _)| Ok(body),
         )?;
     let text_body = body.unwrap_or(&template_body);
-    let planned = plan(call.kind, args, &known, text_body, call.today).or_else(defer)?;
+    let planned = plan(call.kind, args, &known, text_body, call.today).or_else(defer_unported)?;
     let target = root.join(&planned.rel);
     let folder = target.parent().unwrap_or(root);
     let folder_ok = match std::fs::symlink_metadata(folder) {
@@ -228,7 +231,7 @@ fn decide(
     let research_folder_taken =
         call.kind == "research" && std::fs::symlink_metadata(folder).is_ok();
     if !folder_ok || research_folder_taken || std::fs::symlink_metadata(&target).is_ok() {
-        return defer("a path Python refuses or cannot make");
+        return defer_unported("a path Python refuses or cannot make");
     }
     let restamped = link
         .map(|link| restamped(link, &planned))
@@ -236,19 +239,22 @@ fn decide(
         .flatten();
     let covering = match (call.kind, args.find("topics")) {
         ("knowledge", Some(topics)) if link.is_none() => covering_hint(root, &known, topics)
-            .map_or_else(|| defer("a synthesis Python reads differently"), Ok)?,
+            .map_or_else(
+                || defer_unported("a synthesis Python reads differently"),
+                Ok,
+            )?,
         _ => String::new(),
     };
     if body.is_some() && (!text_is_judged(&planned.text) || check(root).is_err()) {
-        return defer("a store whose check Python words itself");
+        return defer_unported("a store whose check Python words itself");
     }
     if check_index(root).is_err() {
-        return defer("an index Python words itself");
+        return defer_byte_exact("an index Python words itself");
     }
     if similar_query(call.kind, args).is_some()
         && !Corpus::build(root, &Filters::default()).is_ok_and(|(_, warnings)| warnings.is_empty())
     {
-        return defer("notes Python skips with a warning");
+        return defer_byte_exact("notes Python skips with a warning");
     }
     Ok(Decided {
         plan: planned,
@@ -269,7 +275,7 @@ pub fn new_note(call: &Request) -> Outcome {
         None => None,
         Some(source) => match read_body(source, call.stdin) {
             Some(text) => Some(text),
-            None => return Outcome::deferred("a body Python reads differently or refuses"),
+            None => return Outcome::unported("a body Python reads differently or refuses"),
         },
     };
     let secret: Vec<&str> = SECRET_FIELDS

@@ -15,7 +15,7 @@ use super::meta::get;
 use super::synthesis::{Loaded, fingerprint, is_summary, load, short_digest, unit_texts};
 use super::topics::{Topics, TopicsError};
 use super::{Note, discover_notes};
-use crate::memories::{Outcome, defer, done};
+use crate::memories::{Outcome, defer_unported, done};
 use crate::py;
 use crate::yaml::Value;
 use std::fmt::Write;
@@ -76,7 +76,7 @@ fn loose_notes<'a>(notes: &'a [Note], known: &Topics) -> Result<Vec<Loose<'a>>, 
     let mut found = Vec::new();
     for note in notes.iter().filter(|note| note.kind == "knowledge") {
         if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
-            return defer("a knowledge note that does not load");
+            return defer_unported("a knowledge note that does not load");
         }
         let refused = ["part_of", "superseded_by", "disputed"]
             .iter()
@@ -89,7 +89,7 @@ fn loose_notes<'a>(notes: &'a [Note], known: &Topics) -> Result<Vec<Loose<'a>>, 
             continue;
         }
         let Some(topics) = topics_of(&note.meta) else {
-            return defer("topics that are not a list");
+            return defer_unported("topics that are not a list");
         };
         found.push(Loose {
             note,
@@ -112,8 +112,8 @@ fn string(text: &str) -> String {
 
 /// The first ten hex digits of the SHA-256 of the note's file.
 fn digest(root: &Path, note: &Note) -> Result<String, Outcome> {
-    let bytes =
-        std::fs::read(root.join(&note.rel)).or_else(|_| defer("a note that cannot be read"))?;
+    let bytes = std::fs::read(root.join(&note.rel))
+        .or_else(|_| defer_unported("a note that cannot be read"))?;
     Ok(short_digest(&bytes))
 }
 
@@ -132,7 +132,7 @@ fn parts_json(syn: &Loaded) -> Result<String, Outcome> {
         }
         let (Some(print), Some(units)) = (fingerprint(&section.text), unit_texts(&section.text))
         else {
-            return defer("a part the units parser does not read as Python does");
+            return defer_unported("a part the units parser does not read as Python does");
         };
         let units: Vec<String> = units
             .iter()
@@ -153,12 +153,12 @@ fn candidates_json(root: &Path) -> Result<String, Outcome> {
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(_)) => Topics::default(),
-        Err(TopicsError::Unsupported) => return defer("topics Python words itself"),
+        Err(TopicsError::Unsupported) => return defer_unported("topics Python words itself"),
     };
     let notes = discover_notes(root);
     let loose = loose_notes(&notes, &known)?;
-    let syntheses =
-        load(root).or_else(|_| defer("a synthesis that does not load as Python reads it"))?;
+    let syntheses = load(root)
+        .or_else(|_| defer_unported("a synthesis that does not load as Python reads it"))?;
     let mut taken: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for syn in &syntheses {

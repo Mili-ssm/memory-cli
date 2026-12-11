@@ -1,6 +1,6 @@
 //! `.settle-lock` (`settle/verdicts.py::locked`): two settle commands never change the settle files at once.
 
-use crate::memories::{Outcome, defer, done};
+use crate::memories::{Outcome, defer_unported, done};
 use crate::platform::locks;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -16,7 +16,7 @@ pub(super) fn held(
     body: impl FnOnce() -> Result<Outcome, Outcome>,
 ) -> Result<Outcome, Outcome> {
     let Ok(lock) = locks::open_lock(&folder.join(LOCK_NAME), 0o600) else {
-        return defer("a settle lock Python words the failure of");
+        return defer_unported("a settle lock Python words the failure of");
     };
     match locks::try_lock(&lock, false) {
         Ok(()) => {}
@@ -26,7 +26,7 @@ pub(super) fn held(
         }
         Err(_) => {
             locks::release(lock);
-            return defer("a settle lock that cannot be taken");
+            return defer_unported("a settle lock that cannot be taken");
         }
     }
     let outcome = body();
