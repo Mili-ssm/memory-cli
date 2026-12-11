@@ -227,7 +227,21 @@ def machine_registry(machine) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
-@pytest.mark.parametrize("name", STARTS)
+# `hook session-index` hands every Windows call to Python (`needs_python` in rust/mem/src/hooks/hook/session_index.rs),
+# a separate Windows port: the lone binary cannot answer it there
+NATIVE_STARTS = [
+    pytest.param(
+        name,
+        marks=pytest.mark.skipif(
+            os.name == "nt" and name == "hook-session-index",
+            reason="hook session-index goes to Python on Windows",
+        ),
+    )
+    for name in STARTS
+]
+
+
+@pytest.mark.parametrize("name", NATIVE_STARTS)
 def test_a_sandboxed_session_start_prints_what_python_prints(name, lone, machine):
     """Python caches the day's due counts at its first start, which the binary then reads: the warming call is
     Python's, and the registry stays as it was (a sandboxed session writes none)."""
