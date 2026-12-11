@@ -3,16 +3,27 @@
 //!
 //! Native for the call that gives the reference and the text file (and the heading, for `add`). The steps: the
 //! decisions (the reference, the text file, the scans of the texts, the plan in `section.rs`, the notes the text
-//! cites in `sources.rs`, the curation log) come first and any of them can hand the call to Python; the writes
-//! follow in Python's order (the forbidden-terms list when there was none, the log line holding the file as it was,
-//! the file), then the usage line. The note options of `add` and every refusal of Python's go to Python; a text on
-//! standard input is the caller's, already read and decoded as Python decodes it. Python takes no write lock and touches no index for these commands.
+//! cites in `sources.rs`, the curation log) come first; the writes follow in Python's order (the forbidden-terms
+//! list when there was none, the log line holding the file as it was, the file), then the usage line. A text on
+//! standard input is the caller's, already read and decoded as Python decodes it. Python takes no write lock and
+//! touches no index for these commands.
+//!
+//! Every refusal of Python's for the call is answered here with its words and exit code, and nothing is written
+//! (but the forbidden-terms list, which Python makes before it scans): no such synthesis, a text it cannot read, an
+//! empty one or one that opens with a frontmatter fence, a secret or a forbidden term, a reference that does not fit
+//! the command, and what the edit or the part's `Sources:` line refuses. What goes to Python before any write is
+//! what this port cannot judge as Python does: the note options of `add`; a text with a lone carriage return, one
+//! Python decodes differently or one it can only read; a file with a carriage return, an accent in a heading or
+//! another it does not load (`section::parse`); a heading with an accent; code, a `%` escape or an accent beside a
+//! reference in a part (`sources.rs`); a `##` line that Python does not take for a heading; a forbidden-terms list
+//! that cannot be read; a curation log Python cannot append to.
 
 use super::FOLDER;
-use super::section::{self, Edited};
+use super::section::{self, Refused};
+use super::sources::{self, State, Target};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, done, log_text_before, screen, writable_store};
+use crate::memories::{Outcome, Screened, done, log_text_before, screen_refusing, writable_store};
 use crate::notes::discover::read_text;
 use crate::platform::safe_io;
 use crate::py;
@@ -74,17 +85,37 @@ pub(super) fn split_ref(reference: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The handle of the synthesis and the section the command works on: the new heading's for `add`, the named one's
-/// for `append`. `Err` for a reference Python refuses.
-fn named<'a>(call: &PartRequest<'a>) -> Result<(&'a str, Option<&'a str>), &'static str> {
-    let (handle, section) = split_ref(call.target);
-    if !super::plan::is_handle(handle) {
-        return Err("a reference that names no synthesis");
+/// Why a body gives no text.
+enum Unread {
+    /// Python refuses it, with this message.
+    Refused(String),
+    /// Only Python can say: the caller cannot vouch for the text.
+    Unjudged,
+}
+
+/// `common._read_body`: the text of a file or of standard input with LF ends and one at the end, or why not.
+fn body_text(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<String, Unread> {
+    let text = if source == "-" {
+        stdin().ok_or(Unread::Unjudged)?
+    } else {
+        read_text(Path::new(source))
+            .map_err(|why| Unread::Refused(format!("cannot read the body: {why}")))?
+    };
+    let first = text.split('\n').next().unwrap_or("");
+    if py::strip(&text).is_empty() {
+        return Err(Unread::Refused("the body is empty".to_owned()));
     }
-    match (call.verb, section, call.heading) {
-        (Verb::Add, None, Some(_)) | (Verb::Append, Some(_), None) => Ok((handle, section)),
-        _ => Err("a reference that does not fit the command"),
+    if py::strip(first) == "---" {
+        return Err(Unread::Refused(
+            "the body starts with a frontmatter fence: pass the text after the frontmatter"
+                .to_owned(),
+        ));
     }
+    Ok(if text.ends_with('\n') {
+        text
+    } else {
+        text + "\n"
+    })
 }
 
 /// `common._read_body` of a file or of standard input: its text with LF ends and one at the end; `None` for what Python refuses.
@@ -92,56 +123,49 @@ pub(in crate::notes) fn read_body(
     source: &str,
     stdin: &dyn Fn() -> Option<String>,
 ) -> Option<String> {
-    let text = if source == "-" {
-        stdin()?
-    } else {
-        read_text(Path::new(source)).ok()?
-    };
-    let first = text.split('\n').next().unwrap_or("");
-    if py::strip(&text).is_empty() || py::strip(first) == "---" {
-        return None;
-    }
-    Some(if text.ends_with('\n') {
-        text
-    } else {
-        text + "\n"
-    })
+    body_text(source, stdin).ok()
 }
 
-/// The file a link of a part names, when `_target_problem` finds none for it: an existing note of the store. A
-/// target this port cannot resolve as Python does gives `None`, as one that names no note.
-pub(super) fn note_path(root: &Path, target: &str) -> Option<PathBuf> {
-    if target.contains(['%', '\\']) {
+/// The file a link of a part names, as `_target_problem` sees it: where it resolves and whether that is a note of
+/// the store. `None` for a target this port cannot resolve as Python does.
+pub(super) fn target_of(root: &Path, target: &str) -> Option<Target> {
+    if target.contains(['%', '\\', '\0']) {
         return None;
     }
     let file = target.split('#').next().unwrap_or("");
     let base = files::resolve(&root.join(FOLDER));
     let resolved = files::resolve(&base.join(file));
-    let inside = resolved.strip_prefix(files::resolve(root)).ok()?;
+    let Ok(inside) = resolved.strip_prefix(files::resolve(root)) else {
+        return Some(Target {
+            path: resolved,
+            state: State::Outside,
+        });
+    };
     let kind = inside
         .components()
         .next()
         .and_then(|c| c.as_os_str().to_str());
     let name = resolved.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    (kind.is_some_and(|k| NOTE_FOLDERS.contains(&k))
+    let note = kind.is_some_and(|k| NOTE_FOLDERS.contains(&k))
         && name.len() > ".md".len()
         && name.as_bytes().ends_with(b".md") // exactly: `Path.suffix == ".md"`
-        && files::is_file(&resolved))
-    .then_some(resolved)
+        && files::is_file(&resolved);
+    Some(Target {
+        path: resolved,
+        state: if note { State::Note } else { State::Missing },
+    })
 }
 
-fn plan(
-    call: &PartRequest,
-    root: &Path,
-    file: &str,
-    (section, body): (Option<&str>, &str),
-) -> Result<Edited, &'static str> {
-    let accepts = |text: &str| super::sources::accepts(text, &|target| note_path(root, target));
-    match (call.verb, section, call.heading) {
-        (Verb::Add, _, Some(heading)) => section::add(file, (heading, body), call.today, &accepts),
-        (_, Some(handle), _) => section::append(file, (handle, body), call.today, &accepts),
-        _ => Err("a reference that does not fit the command"),
-    }
+/// The file a link of a part names, when `_target_problem` finds none for it: an existing note of the store.
+pub(super) fn note_path(root: &Path, target: &str) -> Option<PathBuf> {
+    target_of(root, target)
+        .filter(|found| found.state == State::Note)
+        .map(|found| found.path)
+}
+
+/// `document.validate_section` for the parts of `root`, as the verdict an edit asks for.
+pub(super) fn check_in(root: &Path) -> impl Fn(&str) -> Result<(), Refused> {
+    move |text| sources::check(text, &|target| target_of(root, target))
 }
 
 /// The log, which must be absent or a regular file: Python's append fails otherwise and says it its own way.
@@ -188,6 +212,36 @@ fn write(
         .map_err(|error| failed(&files::io_error(path, &error).message))
 }
 
+/// The synthesis the reference names and, for `append`, the section: `Err` is Python's refusal.
+fn named<'a>(
+    call: &PartRequest<'a>,
+    root: &Path,
+) -> Result<(&'a str, Option<&'a str>, PathBuf), Outcome> {
+    let (handle, section) = split_ref(call.target);
+    let path = root.join(FOLDER).join(format!("{handle}.md"));
+    if !super::plan::is_handle(handle) || !files::is_file(&path) {
+        return Err(failed(&format!("no synthesis named {}", call.target)));
+    }
+    Ok((handle, section, path))
+}
+
+/// The refusal of a reference that does not fit the command (`_synthesis_add`, `_synthesis_section_of`).
+fn fits<'a>(call: &PartRequest, section: Option<&'a str>) -> Result<Option<&'a str>, &'static str> {
+    match (call.verb, section) {
+        (Verb::Add, Some(_)) => Err("add takes s:<handle>, not a section"),
+        (Verb::Append, None) => Err("append takes s:<handle>#<section handle>"),
+        _ => Ok(section),
+    }
+}
+
+/// A refusal after the scans: Python made the forbidden-terms list before the scans read it, so the call does too.
+fn refusal(screened: &Screened, message: &str) -> Outcome {
+    match screened.make_list() {
+        Ok(()) => failed(message),
+        Err(outcome) => outcome,
+    }
+}
+
 /// Runs `mem synthesis add` or `append`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn write_part(call: &PartRequest) -> Outcome {
@@ -195,19 +249,22 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         Ok(root) => root,
         Err(outcome) => return outcome,
     };
-    let (handle, section) = match named(call) {
+    let (handle, section, path) = match named(call, root) {
         Ok(found) => found,
-        Err(why) => return Outcome::Defer(why.to_owned()),
+        Err(outcome) => return outcome,
     };
-    let path = root.join(FOLDER).join(format!("{handle}.md"));
-    if !files::is_file(&path) {
-        return Outcome::Defer("no such synthesis".to_owned());
+    if call.body_file.is_empty() {
+        return Outcome::Defer("an empty name for the text file".to_owned());
     }
-    let Some(body) = read_body(call.body_file, call.stdin) else {
-        return Outcome::Defer("a text Python reads differently or refuses".to_owned());
+    let body = match body_text(call.body_file, call.stdin) {
+        Ok(body) => body,
+        Err(Unread::Refused(message)) => return failed(&message),
+        Err(Unread::Unjudged) => {
+            return Outcome::Defer("a text Python reads differently".to_owned());
+        }
     };
     let heading = call.heading.unwrap_or("");
-    let screened = match screen(
+    let screened = match screen_refusing(
         call.env,
         (&[heading, &body], &[heading, &body]),
         "synthesis",
@@ -217,15 +274,30 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
+    let section = match fits(call, section) {
+        Ok(section) => section,
+        Err(message) => return refusal(&screened, message),
+    };
     let Some(file) = std::fs::read(&path)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
     else {
         return Outcome::Defer("a synthesis that cannot be read".to_owned());
     };
-    let edited = match plan(call, root, &file, (section, &body)) {
+    let check = check_in(root);
+    let edited = match (call.verb, section, call.heading) {
+        (Verb::Add, _, Some(heading)) => section::add(&file, (heading, &body), call.today, &check),
+        (_, Some(section), _) => {
+            section::append(&file, (handle, section, &body), call.today, &check)
+        }
+        _ => Err(Refused::Unjudged(
+            "a reference that does not fit the command",
+        )),
+    };
+    let edited = match edited {
         Ok(edited) => edited,
-        Err(why) => return Outcome::Defer(why.to_owned()),
+        Err(Refused::Message(message)) => return refusal(&screened, &message),
+        Err(Refused::Unjudged(why)) => return Outcome::Defer(why.to_owned()),
     };
     if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
         return Outcome::Defer("a curation log Python cannot append to".to_owned());

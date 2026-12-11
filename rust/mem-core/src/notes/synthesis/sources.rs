@@ -1,12 +1,37 @@
-//! Whether a part is one Python accepts (`syntheses/document.py` `validate_section`), for the parts this port can
-//! judge: no code, a closing `Sources:` line of ASCII whose citations hold and, when the body has `[`, an ASCII
-//! body whose references (`references.rs`) are all on that line. A part that is refused, or that this port cannot judge, gives `false` and the command
-//! hands the call to Python, which says why.
+//! The problems of a part (`syntheses/document.py` `validate_section`), for the parts this port can judge: no code,
+//! a closing `Sources:` line of ASCII and, when the body has `[` and non-ASCII text, none that this port cannot
+//! read. [`problems`] words each problem as Python does, in its order; [`check`] is the verdict an edit needs;
+//! [`accepts`] only whether there is none. A part this port cannot judge is `Unjudged`: the command hands the call
+//! to Python.
 
+use super::covered::Unjudged;
 use super::references;
+use super::section::Refused;
 use crate::py;
 use crate::py::dates::iso_date;
 use std::path::PathBuf;
+
+const NO_SOURCES: &str = "the part must end with a `Sources:` line citing a note link, an https URL or `experience <date>`";
+const NO_CITATION: &str =
+    "the `Sources:` line has no relative Markdown link to a note, https URL or `experience <date>`";
+
+/// What a link target names (`document._resolved`, `_target_problem`): the file it resolves to and whether that is
+/// a note of the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Target {
+    pub path: PathBuf,
+    pub state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum State {
+    /// An existing note of the store.
+    Note,
+    /// Inside the store, but no note.
+    Missing,
+    /// Not inside the store.
+    Outside,
+}
 
 const SOURCES: &str = "Sources:";
 
@@ -45,15 +70,6 @@ pub(super) fn is_relative(target: &str) -> bool {
         && chars.find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
             == Some(':');
     !scheme
-}
-
-/// `document._number_problems` finds none in a line: no `[3]` that is not the label of a link.
-fn without_shown_number(line: &str) -> bool {
-    !line.match_indices('[').any(|(at, _)| {
-        let rest = &line[at + 1..];
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        digits > 0 && rest[digits..].starts_with(']') && !rest[digits + 1..].starts_with(['(', '['])
-    })
 }
 
 fn is_word(byte: u8) -> bool {
@@ -110,36 +126,112 @@ fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: u
         || has_bare_url(&loose)
 }
 
-/// `document._unlisted_problems` and `_orphan_problems` find none: every reference of the body names a note the
-/// `Sources:` line lists, and none stands without a sentence. A target this port cannot judge counts as a problem.
-fn references_hold(
-    body: &str,
-    listed: &[PathBuf],
-    resolve: &dyn Fn(&str) -> Option<PathBuf>,
-) -> bool {
-    let found = references::parse(body);
-    !found.orphan
-        && !found.unjudged
-        && found
-            .targets
-            .iter()
-            .all(|target| resolve(target).is_some_and(|note| listed.contains(&note)))
+/// `document._number_problems`: each `[3]` that is not the label of a link, as written, once. For text with no code.
+fn shown_numbers(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        for (at, _) in line.match_indices('[') {
+            let rest = &line[at + 1..];
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if digits > 0
+                && rest[digits..].starts_with(']')
+                && !rest[digits + 1..].starts_with(['(', '['])
+            {
+                let number = format!("[{}]", &rest[..digits]);
+                if !found.contains(&number) {
+                    found.push(number);
+                }
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|number| {
+            format!(
+                "{number} is how `mem show` prints a reference, not text to store: write the note's link in its place (`mem show <part> --stored` prints the part with its links)"
+            )
+        })
+        .collect()
 }
 
-/// Whether Python finds no problem in the part. `resolve` gives the file a relative link names when it is an
-/// existing note of the store (`_target_problem`), `None` for a link it cannot judge or that names none.
-pub(super) fn accepts(text: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> bool {
+/// The file part of a link target (no `%` escape reaches here).
+fn file_part(target: &str) -> &str {
+    target.split('#').next().unwrap_or("")
+}
+
+/// The target of the reference `span` of `text`.
+fn target_of<'a>(text: &'a str, span: &references::RefSpan) -> &'a str {
+    &text[span.label_end + 2..span.end - 1]
+}
+
+/// `document._unlisted_problems` and `_orphan_problems` for a part with `[` in its body: the references on no
+/// `Sources:` line and those with no sentence. `Unjudged` for a target this port cannot resolve.
+fn reference_problems(
+    text: &str,
+    listed: &[PathBuf],
+    resolve: &dyn Fn(&str) -> Option<Target>,
+) -> Result<Vec<String>, Unjudged> {
+    let found = references::parse(text);
+    if found.unjudged {
+        return Err(Unjudged);
+    }
+    let mut every: Vec<&references::RefSpan> = found.refs.iter().collect();
+    every.sort_by_key(|span| span.start);
+    let mut out = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for span in &every {
+        let file = file_part(target_of(text, span));
+        if seen.contains(&file) {
+            continue;
+        }
+        seen.push(file);
+        if !listed.contains(&resolve(file).ok_or(Unjudged)?.path) {
+            out.push(format!(
+                "reference {file} names a note that is not on the `Sources:` line: add the note to the `Sources:` line or remove the reference"
+            ));
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for span in every
+        .iter()
+        .filter(|span| found.orphan_starts.contains(&span.start))
+    {
+        let file = file_part(target_of(text, span));
+        if !seen.contains(&file) {
+            seen.push(file);
+            out.push(format!(
+                "reference {file} has no sentence before it on its line: a reference stands after the sentence it supports, on the same line"
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The problems of a part, as `document.validate_section` words them and in its order. `resolve` gives what a link
+/// target names (`None` for one this port cannot judge). `Unjudged` for a part this port cannot judge.
+pub(super) fn problems(
+    text: &str,
+    resolve: &dyn Fn(&str) -> Option<Target>,
+) -> Result<Vec<String>, Unjudged> {
     if text.contains(['`', '\r']) || text.contains("~~~") {
-        return false;
+        return Err(Unjudged);
     }
     let lines: Vec<&str> = text.split('\n').collect();
-    let Some(last) = lines.iter().rposition(|line| !py::strip(line).is_empty()) else {
-        return false;
-    };
+    let last = lines
+        .iter()
+        .rposition(|line| !py::strip(line).is_empty())
+        .ok_or(Unjudged)?;
     let line = lines[last];
+    let closed = line.starts_with(SOURCES);
     let linked = lines[..last].iter().any(|l| l.contains('['));
-    if !line.starts_with(SOURCES) || !line.is_ascii() || (linked && !text.is_ascii()) {
-        return false;
+    let bracket_unread = linked || (!closed && line.contains('['));
+    if !text.is_ascii() && (bracket_unread || (closed && !line.is_ascii())) {
+        return Err(Unjudged);
+    }
+    let mut out = shown_numbers(text);
+    if !closed {
+        out.push(NO_SOURCES.to_owned());
+        return Ok(out);
     }
     let found = links(line);
     let targets: Vec<&str> = found
@@ -147,16 +239,50 @@ pub(super) fn accepts(text: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> 
         .map(|(_, target)| *target)
         .filter(|target| is_relative(target))
         .collect();
-    let Some(listed) = targets
+    if !has_citation(line, &found, targets.len()) {
+        out.push(NO_CITATION.to_owned());
+        return Ok(out);
+    }
+    let named = targets
         .iter()
-        .map(|t| resolve(t))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
+        .map(|t| resolve(t).ok_or(Unjudged))
+        .collect::<Result<Vec<_>, _>>()?;
+    if linked {
+        let listed: Vec<PathBuf> = named.iter().map(|n| n.path.clone()).collect();
+        out.extend(reference_problems(text, &listed, resolve)?);
+    }
+    for (target, named) in targets.iter().zip(&named) {
+        match named.state {
+            State::Note => {}
+            State::Missing => out.push(format!(
+                "source {target} is not an existing note of the store"
+            )),
+            State::Outside => out.push(format!("source {target} points outside the store")),
+        }
+    }
+    Ok(out)
+}
+
+/// `document.validate_section` as the verdict of an edit: `Ok` for a part with no problem, the problems joined as
+/// Python joins them, or `Unjudged`.
+pub(super) fn check(text: &str, resolve: &dyn Fn(&str) -> Option<Target>) -> Result<(), Refused> {
+    match problems(text, resolve) {
+        Ok(found) if found.is_empty() => Ok(()),
+        Ok(found) => Err(Refused::Message(found.join("; "))),
+        Err(Unjudged) => Err(Refused::Unjudged("a part this port does not judge")),
+    }
+}
+
+/// Whether Python finds no problem in the part. `resolve` gives the file a relative link names when it is an
+/// existing note of the store, `None` for a link it cannot judge or that names none.
+pub(super) fn accepts(text: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> bool {
+    let notes = |target: &str| {
+        resolve(target).map(|path| Target {
+            path,
+            state: State::Note,
+        })
     };
-    lines.iter().all(|l| without_shown_number(l))
-        && has_citation(line, &found, targets.len())
-        && (!linked || references_hold(text, &listed, resolve))
+    check(text, &notes).is_ok()
 }
 
 #[cfg(test)]

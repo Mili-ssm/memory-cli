@@ -3,7 +3,7 @@
 
 use super::FOLDER;
 use super::change::{self, Added};
-use super::part::note_path;
+use super::part::{check_in, note_path};
 use super::section::{self, Refused};
 use super::sources;
 use crate::frontmatter;
@@ -22,8 +22,7 @@ pub(in crate::notes) fn append_claim(
     text: &str,
     add: &str,
 ) -> Result<String, Refused> {
-    let accepts = |part: &str| sources::accepts(part, &|target| note_path(root, target));
-    section::appended(text, add, false, &accepts)
+    section::appended(text, add, false, &check_in(root))
 }
 
 /// `document.validate_section(text, root)` finds no problem. `false` also for a part this port does not judge.
@@ -50,8 +49,7 @@ pub(in crate::notes) fn with_section(
     (heading, body): (&str, &str),
     today: &str,
 ) -> Option<String> {
-    let accepts = |text: &str| sources::accepts(text, &|target| note_path(root, target));
-    section::add(file, (heading, body), today, &accepts)
+    section::add(file, (heading, body), today, &check_in(root))
         .ok()
         .map(|edited| edited.text)
 }
