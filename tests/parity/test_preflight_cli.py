@@ -279,8 +279,14 @@ PYTHON_WORDS_THE_CALL = {
 }
 
 
+# `diagnostics` answers only `--help` natively on Windows (`report.rs`: every other call goes to Python there)
+WINDOWS_HANDS_OVER = {"report::run"}
+
+
 @pytest.mark.parametrize("name", [name for name in NATIVE if name not in PYTHON_WORDS_THE_CALL])
 def test_a_world_without_a_store_is_answered_by_the_binary_alone(tmp_path, python, lone, name):
+    if os.name == "nt" and name in WINDOWS_HANDS_OVER:
+        pytest.skip("the binary hands this command to Python on Windows")
     compare((python, lone), tmp_path, NATIVE[name], protocol_of("2"), wrote_nothing=False)
 
 
