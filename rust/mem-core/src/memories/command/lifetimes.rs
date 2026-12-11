@@ -4,7 +4,7 @@
 //! Python prints a line on stderr for every problem it finds; this port reads the same files and answers `None`
 //! as soon as one layer would have a problem, so that the command goes to Python before it has written anything.
 
-use super::{Outcome, defer, plus_days};
+use super::{Outcome, defer_unported, plus_days};
 use crate::config::Env;
 use crate::memories::Scope;
 use crate::memories::lifetimes::{Layer, forget_below_lapsed, layers, merged};
@@ -34,7 +34,7 @@ impl Lifetimes {
         };
         match plus_days(today, days) {
             Some(end) => Ok(Some(end)),
-            None => defer("an end date past the year 9999"),
+            None => defer_unported("an end date past the year 9999"),
         }
     }
 }

@@ -11,7 +11,7 @@
 //! lookup, for the commands that decide a pair (`settle apply`).
 
 use super::command::act::Call;
-use super::command::{Outcome, decided_then_locked, defer};
+use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
 use crate::usage;
@@ -21,7 +21,7 @@ use std::path::Path;
 /// Everything `cmd_distinct` decides before its first write; `Err` is a deferral, or the refusal Python gives.
 fn decide(call: &Call, other: &str) -> Result<Pair, Outcome> {
     if call.store.is_some() && !call.handle.starts_with("m:") && !other.starts_with("m:") {
-        return defer("two names without `m:`: they may be notes");
+        return defer_unported("two names without `m:`: they may be notes");
     }
     let pair = locate(call, other)?;
     rewritable([&pair.first, &pair.second])?;
@@ -56,7 +56,7 @@ pub fn distinct_deferral(
 
 fn rewritable(both: [&Memory; 2]) -> Result<(), Outcome> {
     if both.iter().any(|memory| writable(memory).is_err()) {
-        return defer("a record whose YAML this port does not write back");
+        return defer_unported("a record whose YAML this port does not write back");
     }
     Ok(())
 }

@@ -24,8 +24,8 @@ use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
-    Outcome, READ_ONLY_MEMORIES, defer, done, in_read_only_store, log_usage_line, plan_registry,
-    plus_days, refresh_registry, run_locked, strict_date,
+    Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_unported, done, in_read_only_store,
+    log_usage_line, plan_registry, plus_days, refresh_registry, run_locked, strict_date,
 };
 use super::model::short_is_backed;
 use super::{
@@ -103,10 +103,10 @@ fn body_path_of(path: Option<&str>) -> Result<Option<&str>, Outcome> {
         return Ok(None);
     };
     if path == "-" {
-        return defer("a body on standard input");
+        return defer_unported("a body on standard input");
     }
     if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return defer("a body file that is not a regular file");
+        return defer_unported("a body file that is not a regular file");
     }
     Ok(Some(path))
 }
@@ -118,10 +118,10 @@ fn read_body(path: Option<&str>) -> Result<String, Outcome> {
         return Ok(String::new());
     };
     let Ok(bytes) = std::fs::read(path) else {
-        return defer("a body that cannot be read");
+        return defer_unported("a body that cannot be read");
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return defer("a body that is not UTF-8");
+        return defer_unported("a body that is not UTF-8");
     };
     Ok(universal_newlines(&text))
 }
@@ -281,7 +281,7 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
         return Err(refused("mem: the claim is empty.", 2));
     }
     if uncertain(&claim) {
-        return defer("a claim with characters whose Unicode tables may differ");
+        return defer_unported("a claim with characters whose Unicode tables may differ");
     }
     let context = call.context.map(squash).filter(|text| !text.is_empty());
     if call.short.is_some_and(|short| line_count(short) > 1) {
@@ -319,7 +319,7 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
         && !call.user_read
         && !short_is_backed(&claim, short)
     {
-        return defer("a short form Python refuses or whose words this port cannot read");
+        return defer_unported("a short form Python refuses or whose words this port cannot read");
     }
     Ok(Stored {
         claim,
@@ -331,13 +331,13 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
 /// The project and its memory folder, unless Python resolves them with side effects or the store is read-only.
 fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
     let Ok(Some(project)) = folders.project_root(call.cwd, None) else {
-        return defer("no project Python resolves without side effects");
+        return defer_unported("no project Python resolves without side effects");
     };
     let Ok(folder) = folders.memory_folder(&project) else {
-        return defer("a linked project folder");
+        return defer_unported("a linked project folder");
     };
     if in_read_only_store(call.store, &[&project, &folder]) {
-        return defer("a read-only store");
+        return defer_unported("a read-only store");
     }
     Ok(Target {
         scope: Scope::Project,
@@ -349,7 +349,7 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
 /// The global folder, refused as Python refuses when there is none or it lies in a read-only store.
 fn locate_global(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
     let Ok(root) = folders.memories_root(call.store) else {
-        return defer("a global folder Python resolves differently");
+        return defer_unported("a global folder Python resolves differently");
     };
     let Some(folder) = root else {
         return Err(refused(
@@ -404,11 +404,11 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
             .and_then(|file| std::fs::metadata(file).ok())
             .is_some_and(|meta| meta.len() > 0)
     {
-        return defer("a link-remotes file the project may be linked by");
+        return defer_unported("a link-remotes file the project may be linked by");
     }
     let project_folder = target.project.is_some().then_some(target.folder.as_path());
     let Some(lifetimes) = load_for(call.env, call.store, project_folder, target.scope) else {
-        return defer("settings Python reports problems about");
+        return defer_unported("settings Python reports problems about");
     };
     let end = if let Some(date) = call.until {
         End {
@@ -419,7 +419,7 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
         let date = match lifetimes.of(call.kind) {
             Some(days) => match plus_days(call.today, days) {
                 Some(end) => Some(end),
-                None => return defer("an end date past the year 9999"),
+                None => return defer_unported("an end date past the year 9999"),
             },
             None => None,
         };
@@ -429,7 +429,7 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
         }
     };
     if files::is_link(&target.folder) || (target.folder.exists() && !target.folder.is_dir()) {
-        return defer("a memory folder Python refuses or cannot create");
+        return defer_unported("a memory folder Python refuses or cannot create");
     }
     Ok(Checked {
         body_path,
@@ -447,7 +447,7 @@ fn render_head(
 ) -> Result<String, Outcome> {
     let meta = record(call, claim, context, fields);
     yaml::dump(&Value::Map(meta), Layout::Block)
-        .or_else(|_| defer("a record whose YAML this port does not write"))
+        .or_else(|_| defer_unported("a record whose YAML this port does not write"))
 }
 
 /// The whole new file, once the scans have cleared its texts.
@@ -476,7 +476,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
     let checked = check_files(call, &target)?;
     let on = call.seen_on.unwrap_or(call.today);
     let Some((sources, log)) = stored_sources(call.sources, call.outcome, on) else {
-        return defer("a session source with characters whose lower case may differ");
+        return defer_unported("a session source with characters whose lower case may differ");
     };
     let mut fields = Fields {
         end: checked.end,
@@ -580,7 +580,7 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
         }
     }
     let Some(found) = related(&readable(&live), &plan.claim) else {
-        return defer("a count this port cannot order");
+        return defer_unported("a count this port cannot order");
     };
     // the last reason to hand the call over is behind us: Python makes the list before it reads it
     plan.screened.make_list()?;
@@ -661,18 +661,18 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
     if candidates.iter().any(|m| {
         uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
     }) {
-        return Some(Outcome::deferred(
+        return Some(Outcome::unported(
             "a memory with characters whose Unicode tables may differ",
         ));
     }
     if !call.force && !same_claims(&candidates, &plan.claim).is_empty() {
         // a claim a session shows again is counted as a sighting by Python
         return transcript::is_from(call)
-            .then(|| Outcome::deferred("a claim a record from a transcript already holds"));
+            .then(|| Outcome::unported("a claim a record from a transcript already holds"));
     }
     related(&readable(&live), &plan.claim)
         .is_none()
-        .then(|| Outcome::deferred("a count this port cannot order"))
+        .then(|| Outcome::unported("a count this port cannot order"))
 }
 
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
@@ -691,10 +691,10 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
             .flatten()
             .any(|date| strict_date(date).is_none())
     {
-        return defer("a value the parser refuses");
+        return defer_byte_exact("a value the parser refuses");
     }
     if call.scope == Scope::Global && call.env.get(SETTLE_FLAG) == Some("1") {
-        return defer("a global write that may start a settle run");
+        return defer_unported("a global write that may start a settle run");
     }
     Ok(())
 }
@@ -702,7 +702,7 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
 fn settle(call: &Call) -> Result<Plan, Outcome> {
     parsed(call)?;
     let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer("a location Python resolves with side effects");
+        return defer_unported("a location Python resolves with side effects");
     };
     prepare(call, &folders)
 }

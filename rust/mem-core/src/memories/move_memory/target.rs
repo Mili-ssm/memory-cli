@@ -4,7 +4,7 @@
 
 use crate::config::Env;
 use crate::files::{is_dir, is_link, resolve};
-use crate::memories::command::{Outcome, defer, refuse};
+use crate::memories::command::{Outcome, defer_byte_exact, defer_unported, refuse};
 use crate::memories::search::Folders;
 use crate::memories::{Memory, Unsupported};
 use std::path::{Component, Path, PathBuf};
@@ -59,7 +59,7 @@ pub(super) fn relative_path(of: &Path, start: &Path) -> Option<String> {
 }
 
 fn unsupported<T>(result: Result<T, Unsupported>) -> Result<T, Outcome> {
-    result.or_else(|_| defer("a location Python resolves with side effects"))
+    result.or_else(|_| defer_unported("a location Python resolves with side effects"))
 }
 
 /// What a sandboxed session says when the target is not there: it has no parents and no children, so Python's
@@ -71,7 +71,7 @@ fn sandboxed_target(to: &str) -> Result<PathBuf, Outcome> {
         ));
     }
     if to.contains(['/', '\\']) {
-        return defer("a target path that Python's message scrubs");
+        return defer_unported("a target path that Python's message scrubs");
     }
     Err(refuse(&format!(
         "{to} is not the parent or a registered child project of this project: mem projects children lists them"
@@ -94,7 +94,7 @@ fn target_root(
         return parents
             .into_iter()
             .next()
-            .map_or_else(|| defer("no parent project: Python refuses"), Ok);
+            .map_or_else(|| defer_byte_exact("no parent project: Python refuses"), Ok);
     }
     let wanted = resolve(&here.join(to));
     let children = unsupported(folders.children(here))?;
@@ -102,7 +102,7 @@ fn target_root(
         .into_iter()
         .find(|child| child.path == wanted || child.name == to)
         .map_or_else(
-            || defer("not a parent or a registered child project: Python refuses"),
+            || defer_byte_exact("not a parent or a registered child project: Python refuses"),
             |child| Ok(child.path),
         )
 }
@@ -117,20 +117,20 @@ pub(super) fn resolve_target(
 ) -> Result<Target, Outcome> {
     let folders = unsupported(Folders::new(env, sandboxed))?;
     let Some(here) = unsupported(folders.project_root(cwd, None))? else {
-        return defer("no project");
+        return defer_unported("no project");
     };
     let source = unsupported(folders.memory_folder(&here))?;
     let in_source = memory.path.as_deref().and_then(Path::parent) == Some(source.as_path());
     if source != here.join(LOCAL_FOLDER) || !in_source {
-        return defer("a project whose memories are linked");
+        return defer_unported("a project whose memories are linked");
     }
     let root = target_root(&folders, &here, to, sandboxed)?;
     if root == here {
-        return defer("the target is this project: Python refuses");
+        return defer_byte_exact("the target is this project: Python refuses");
     }
     let folder = unsupported(folders.memory_folder(&root))?;
     if folder != root.join(LOCAL_FOLDER) || is_link(&root) || is_link(&folder) || !is_dir(&folder) {
-        return defer("a target memory folder Python refuses or words differently");
+        return defer_unported("a target memory folder Python refuses or words differently");
     }
     Ok(Target { here, root, folder })
 }

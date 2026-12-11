@@ -2,7 +2,9 @@
 
 use super::super::command::scope;
 use super::super::search::{Folders, forget_after_of, status_label, unconfirmed};
-use super::super::{Memory, Outcome, Scope, defer, done, load_memories, quarantined};
+use super::super::{
+    Memory, Outcome, Scope, defer_byte_exact, defer_unported, done, load_memories, quarantined,
+};
 use super::no_read_errors;
 use crate::config::Env;
 use crate::py::squash;
@@ -58,13 +60,17 @@ fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
     let loaded = match &call.options.which {
         Which::Named(name) => {
             let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-                return defer("a location Python resolves with side effects");
+                return defer_unported("a location Python resolves with side effects");
             };
             let Ok(Some(folder)) = folders.registered_folder(name) else {
-                return defer("a project Python looks up in its links or words an error for");
+                return defer_unported(
+                    "a project Python looks up in its links or words an error for",
+                );
             };
             if !folder.is_dir() {
-                return defer("a project folder that is missing: Python words the error");
+                return defer_byte_exact(
+                    "a project folder that is missing: Python words the error",
+                );
             }
             load_memories(&folder, Scope::Project)
         }

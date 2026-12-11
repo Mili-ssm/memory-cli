@@ -5,7 +5,10 @@
 
 use super::command::act::{Call, refusal};
 use super::command::scope::{self, held};
-use super::command::{Outcome, defer, done, in_read_only_store, log_usage_line, refresh_registry};
+use super::command::{
+    Outcome, defer_byte_exact, defer_unported, done, in_read_only_store, log_usage_line,
+    refresh_registry,
+};
 use super::{Memory, UpdateError};
 use crate::files::oserror_text;
 use crate::memories::locations::register;
@@ -49,7 +52,7 @@ fn name(handle: &str) -> &str {
 /// moved. `Err` is a deferral, or the refusal Python gives.
 pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
     if name(call.handle) == name(other) {
-        return defer("the same memory twice: Python words the refusal");
+        return defer_byte_exact("the same memory twice: Python words the refusal");
     }
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
     let list = if call.is_global {
@@ -62,7 +65,7 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
         if let Some(refused) = scopes.nowhere(&[call.handle, other], call.is_global)? {
             return Err(refused);
         }
-        return defer("a handle that is not in the scope the call names");
+        return defer_unported("a handle that is not in the scope the call names");
     };
     let both = [first, second];
     writable_records(call.store, both)?;
@@ -100,10 +103,10 @@ pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Resu
     for memory in both {
         let path = memory.path.as_deref().unwrap_or(Path::new(""));
         if memory.error.is_some() {
-            return defer("an unreadable record");
+            return defer_unported("an unreadable record");
         }
         if in_read_only_store(store, &[path]) {
-            return defer("a record in a read-only store");
+            return defer_unported("a record in a read-only store");
         }
     }
     Ok(())

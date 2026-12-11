@@ -92,6 +92,18 @@ impl Outcome {
     pub fn deferred(why: &str) -> Self {
         Self::Defer(Deferral::unclassified(why.to_owned()))
     }
+
+    /// The hand-over for a behavior this port lacks.
+    #[must_use]
+    pub fn unported(why: &'static str) -> Self {
+        Self::Defer(Deferral::new(Kind::Unported, why))
+    }
+
+    /// The hand-over made only to reproduce Python's exact bytes.
+    #[must_use]
+    pub fn byte_exact(why: &'static str) -> Self {
+        Self::Defer(Deferral::new(Kind::ByteExact, why))
+    }
 }
 
 /// # Errors
@@ -119,7 +131,7 @@ pub fn defer_byte_exact<T>(why: &'static str) -> Result<T, Outcome> {
 pub fn writable_store(store: Option<&Path>) -> Result<&Path, Outcome> {
     match store {
         Some(root) if crate::config::is_store(root) => Ok(root),
-        _ => defer("no writable store"),
+        _ => defer_unported("no writable store"),
     }
 }
 
@@ -149,7 +161,7 @@ pub fn run_locked(env: &Env, decide: impl FnOnce() -> Result<Outcome, Outcome>) 
             write_lock::BUSY_EXIT,
         ),
         Err(LockError::Io(_) | LockError::NoStateFolder) => {
-            Outcome::deferred("the write lock cannot be taken")
+            Outcome::unported("the write lock cannot be taken")
         }
     }
 }
@@ -222,7 +234,7 @@ pub(super) fn plan_registry(
     today: &str,
 ) -> Result<Option<register::Planned>, Outcome> {
     register::plan(env, root, today)
-        .or_else(|_| defer("a registry of projects this port cannot write back"))
+        .or_else(|_| defer_unported("a registry of projects this port cannot write back"))
 }
 
 /// The registry write after the command: planned again, as a fresh read, and written when it changes anything.

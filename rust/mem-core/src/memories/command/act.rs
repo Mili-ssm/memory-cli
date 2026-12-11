@@ -9,7 +9,8 @@
 use super::scope::{self, Scopes};
 use super::screen::{Screened, screen};
 use super::{
-    Outcome, decided_then_locked, defer, done, in_read_only_store, log_usage_line, refresh_registry,
+    Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
+    refresh_registry,
 };
 use crate::config::Env;
 use crate::files::io_error;
@@ -124,11 +125,11 @@ where
 {
     let memory = scopes.chosen(call.handle, call.is_global, command.project_only)?;
     if memory.error.is_some() {
-        return defer("an unreadable record");
+        return defer_unported("an unreadable record");
     }
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     if in_read_only_store(call.store, &[path]) {
-        return defer("a record in a read-only store");
+        return defer_unported("a record in a read-only store");
     }
     if command.refuses_moved
         && let Some(refused) = scope::moved(memory)
@@ -149,7 +150,7 @@ where
             .iter()
             .any(|effect| matches!(effect, Effect::Update(_)));
         if rewrites_yaml && writable(memory).is_err() {
-            return defer("a record whose YAML this port does not write back");
+            return defer_unported("a record whose YAML this port does not write back");
         }
         registry = scope::registry(
             call.env,

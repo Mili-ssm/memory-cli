@@ -10,7 +10,7 @@
 mod target;
 
 use super::command::act::{Call, Command, Effect, Plan, run as act};
-use super::command::{Outcome, defer, refuse, scope};
+use super::command::{Outcome, defer_byte_exact, defer_unported, refuse, scope};
 use super::{Memory, Scope};
 use crate::yaml::Value;
 use std::path::Path;
@@ -33,7 +33,7 @@ fn reference(of: &Path, from: &Path, handle: &str) -> Option<String> {
 
 fn plan(call: &Call, memory: &Memory, to: &str) -> Result<Plan, Outcome> {
     if memory.scope != Scope::Project {
-        return defer("a global memory");
+        return defer_unported("a global memory");
     }
     let handle = &memory.handle;
     if let Some(refused) = scope::moved(memory) {
@@ -48,14 +48,14 @@ fn plan(call: &Call, memory: &Memory, to: &str) -> Result<Plan, Outcome> {
         resolve_target(call.env, call.cwd, memory, to, call.sandboxed)?;
     let copy = folder.join(format!("{handle}.md"));
     if std::fs::symlink_metadata(&copy).is_ok() {
-        return defer("a record already at the target: Python tells which one");
+        return defer_byte_exact("a record already at the target: Python tells which one");
     }
     let (Some(came_from), Some(moved_to), Some(shown)) = (
         reference(&here, &root, handle),
         reference(&root, &here, handle),
         relative_path(&root, &here),
     ) else {
-        return defer("a project path that is not plain");
+        return defer_unported("a project path that is not plain");
     };
     let text = |value: &str| Some(Value::Str(value.to_owned()));
     Ok(Plan {

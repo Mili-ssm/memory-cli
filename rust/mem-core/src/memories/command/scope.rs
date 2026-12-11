@@ -5,7 +5,7 @@
 //! What Python words differently (a handle in no scope, so parents and children must be read; a global one a
 //! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
-use super::{Outcome, defer, plan_registry, refuse};
+use super::{Outcome, defer_byte_exact, defer_unported, plan_registry, refuse};
 use crate::config::Env;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
@@ -32,22 +32,22 @@ pub(in crate::memories) fn load<'a>(
     sandboxed: bool,
 ) -> Result<Scopes<'a>, Outcome> {
     let Ok(folders) = Folders::new(env, sandboxed) else {
-        return defer("a location Python resolves with side effects");
+        return defer_unported("a location Python resolves with side effects");
     };
     let Ok(root) = folders.project_root(cwd, None) else {
-        return defer("a project root Python resolves with side effects");
+        return defer_unported("a project root Python resolves with side effects");
     };
     let project = match &root {
         Some(root) => match folders.memory_folder(root) {
             Ok(folder) => load_memories(&folder, Scope::Project),
-            Err(_) => return defer("a linked project folder"),
+            Err(_) => return defer_unported("a linked project folder"),
         },
         None => Vec::new(),
     };
     let global = match folders.memories_root(store) {
         Ok(Some(folder)) => load_memories(&folder, Scope::Global),
         Ok(None) => Vec::new(),
-        Err(_) => return defer("a global folder Python resolves differently"),
+        Err(_) => return defer_unported("a global folder Python resolves differently"),
     };
     Ok(Scopes {
         folders,
@@ -88,10 +88,10 @@ impl Scopes<'_> {
                     refused
                 });
             }
-            return defer("the handle is not in the chosen scope");
+            return defer_unported("the handle is not in the chosen scope");
         };
         if self.parent_holds(name)? {
-            return defer("a parent project holds the handle: Python names it");
+            return defer_byte_exact("a parent project holds the handle: Python names it");
         }
         Ok(memory)
     }
@@ -131,11 +131,11 @@ impl Scopes<'_> {
     /// `visible.parent_holders`: whether a parent project's memories hold the handle.
     fn parent_holds(&self, name: &str) -> Result<bool, Outcome> {
         let Ok(parents) = self.folders.parents(&self.cwd) else {
-            return defer("parents Python resolves with side effects");
+            return defer_unported("parents Python resolves with side effects");
         };
         for parent in parents {
             let Ok(folder) = self.folders.memory_folder(&parent) else {
-                return defer("a linked parent folder");
+                return defer_unported("a linked parent folder");
             };
             if load_memories(&folder, Scope::Project)
                 .iter()

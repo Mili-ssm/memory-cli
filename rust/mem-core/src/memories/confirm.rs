@@ -19,7 +19,7 @@ use super::command::lifetimes::load_for;
 use super::command::scope::{self, Scopes};
 use super::command::screen::{Screened, screen};
 use super::command::{
-    Outcome, decided_then_locked, defer, done, in_read_only_store, log_usage_line,
+    Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
     refresh_registry, refuse,
 };
 use super::{Memory, Scope, UpdateError, log_before, update, writable};
@@ -81,11 +81,11 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     let root = scopes.root.clone();
     let memory = scopes.chosen(call.handle, call.is_global, false)?;
     if memory.error.is_some() {
-        return defer("an unreadable record");
+        return defer_unported("an unreadable record");
     }
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     if in_read_only_store(call.store, &[path]) {
-        return defer("a record in a read-only store");
+        return defer_unported("a record in a read-only store");
     }
     if let Some(refused) = scope::moved(memory) {
         return Err(refused);
@@ -93,14 +93,14 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     let screened = scanned(call, memory)?;
     let kind_scope = memory.scope;
     if writable(memory).is_err() {
-        return defer("a record whose YAML this port does not write back");
+        return defer_unported("a record whose YAML this port does not write back");
     }
     let folder = match &root {
         Some(root) => scopes.folders.memory_folder(root).ok(),
         None => None,
     };
     let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), kind_scope) else {
-        return defer("settings Python reports problems about");
+        return defer_unported("settings Python reports problems about");
     };
     let verdict = match plan(memory, &call.options, &lifetimes, call.today) {
         Err(Outcome::Defer(why)) => return Err(Outcome::Defer(why)),

@@ -6,7 +6,7 @@
 //! port cannot write back) goes to Python before any write, as for `merge`, which this mirrors.
 
 use super::command::act::Call;
-use super::command::{Outcome, decided_then_locked, defer};
+use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
 use super::{Memory, log_before, update, writable};
 use crate::usage;
@@ -32,7 +32,7 @@ pub fn supersede_deferral(store: Option<&Path>, old: &Memory, new: &Memory) -> R
 
 fn rewritable(old: &Memory) -> Result<(), Outcome> {
     if writable(old).is_err() {
-        return defer("a record whose YAML this port does not write back");
+        return defer_unported("a record whose YAML this port does not write back");
     }
     Ok(())
 }

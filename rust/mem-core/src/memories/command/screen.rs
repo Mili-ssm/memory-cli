@@ -6,7 +6,7 @@
 //! that has ported its refusals. The one thing Python does on the way is to make the list
 //! when there is none; [`Screened::make_list`] says so and the command does it after its last decision to defer.
 
-use super::{Outcome, defer, done};
+use super::{Outcome, defer_unported, done};
 use crate::config::{self, Env};
 use crate::memories::scan::{ListError, read_terms, secret_in, term_hits};
 use std::path::PathBuf;
@@ -51,7 +51,7 @@ impl Screened {
         if made {
             Ok(())
         } else {
-            defer("a forbidden-terms list that cannot be made")
+            defer_unported("a forbidden-terms list that cannot be made")
         }
     }
 }
@@ -134,8 +134,8 @@ pub fn screen(
     approved: bool,
 ) -> Result<Screened, Outcome> {
     scans(env, texts, kind, global, approved).map_err(|stop| match stop {
-        Stop::Refused { .. } => Outcome::deferred("a text the scans refuse"),
-        Stop::Unjudged(why) => Outcome::deferred(why),
+        Stop::Refused { .. } => Outcome::unported("a text the scans refuse"),
+        Stop::Unjudged(why) => Outcome::unported(why),
     })
 }
 
@@ -154,6 +154,6 @@ pub fn screen_refusing(
 ) -> Result<Screened, Outcome> {
     scans(env, texts, kind, global, approved).map_err(|stop| match stop {
         Stop::Refused { message, code } => done(String::new(), message, code),
-        Stop::Unjudged(why) => Outcome::deferred(why),
+        Stop::Unjudged(why) => Outcome::unported(why),
     })
 }

@@ -16,7 +16,10 @@ mod queue;
 
 use super::curation::{Marks, Options, Passes, decisions, project_key};
 use super::search::{Folders, forget_after_of, marks_at_start};
-use super::{Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer, done, load_memories};
+use super::{
+    Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer_byte_exact, defer_unported, done,
+    load_memories,
+};
 use crate::config::{Env, STORE_MARKER, data_dir};
 use crate::files::{self, is_dir, is_link, resolve};
 use crate::platform::safe_io::replace_file;
@@ -57,20 +60,20 @@ struct Places {
 
 fn places(call: &Call<'_>) -> Result<Places, Outcome> {
     let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
-        return defer("a location Python resolves with side effects");
+        return defer_unported("a location Python resolves with side effects");
     };
     let Ok(root) = folders.project_root(call.cwd, None) else {
-        return defer("a project root Python resolves with side effects");
+        return defer_unported("a project root Python resolves with side effects");
     };
     let project = match root {
         Some(root) => match folders.memory_folder(&root) {
             Ok(folder) if folder == root.join(PROJECT_DIR) => Some((root, folder)),
-            Ok(_) | Err(_) => return defer("a linked project folder"),
+            Ok(_) | Err(_) => return defer_unported("a linked project folder"),
         },
         None => None,
     };
     let Ok(global) = folders.memories_root(call.store) else {
-        return defer("a global folder Python resolves differently");
+        return defer_unported("a global folder Python resolves differently");
     };
     Ok(Places { project, global })
 }
@@ -80,11 +83,11 @@ fn places(call: &Call<'_>) -> Result<Places, Outcome> {
 fn holds_no_synthesis(memory_folder: &Path) -> Result<bool, Outcome> {
     let folder = memory_folder.join(SYNTHESES_DIR);
     if is_link(&folder) {
-        return defer("a linked folder of project syntheses");
+        return defer_unported("a linked folder of project syntheses");
     }
     for name in SYNTHESIS_NAMES {
         if std::fs::symlink_metadata(folder.join(format!("{name}.md"))).is_ok() {
-            return defer("a project synthesis");
+            return defer_unported("a project synthesis");
         }
     }
     Ok(true)
@@ -126,7 +129,7 @@ fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
         .flat_map(|l| &l.memories)
         .any(|m| m.error.is_some())
     {
-        return defer("a memory file Python names on stderr");
+        return defer_byte_exact("a memory file Python names on stderr");
     }
     Ok(loaded)
 }
@@ -150,7 +153,7 @@ fn found<'a>(
         let key = match &each.root {
             Some(root) => match project_key(&resolve(root)) {
                 Some(key) => Some(key),
-                None => return defer("a project path that is not UTF-8"),
+                None => return defer_unported("a project path that is not UTF-8"),
             },
             None => None,
         };
@@ -168,7 +171,7 @@ fn found<'a>(
             },
         );
         let Ok(items) = items else {
-            return defer("a day Python's date arithmetic overflows on");
+            return defer_unported("a day Python's date arithmetic overflows on");
         };
         scopes.push(Scoped {
             scope: each.scope,
@@ -195,7 +198,7 @@ fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
     let loaded = load(call, &places)?;
     let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
-        return defer("a fill attempts file only Python's json reads");
+        return defer_unported("a fill attempts file only Python's json reads");
     };
     let no_project_synthesis = match (&places.project, call.only) {
         (Some((_, folder)), Only::Project | Only::Both) => holds_no_synthesis(folder)?,
@@ -210,7 +213,7 @@ fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
         no_project_synthesis,
     };
     let Ok(out) = lines(&scopes, &settings) else {
-        return defer("a lesson whose balance got worse");
+        return defer_unported("a lesson whose balance got worse");
     };
     let stdout = if out.is_empty() {
         String::new()
@@ -242,10 +245,10 @@ fn covered(
             continue;
         };
         let Some(path) = resolve(folder).to_str().map(str::to_owned) else {
-            return defer("a folder path that is not UTF-8");
+            return defer_unported("a folder path that is not UTF-8");
         };
         if out.iter().any(|c| c.path == path) {
-            return defer("two scopes in one folder");
+            return defer_unported("two scopes in one folder");
         }
         let keys = scoped.found.keys().into_keys().collect();
         out.push(Covered {
@@ -262,12 +265,12 @@ fn covered(
 fn state_file(dir: &Path, name: &str) -> Result<PathBuf, Outcome> {
     let path = dir.join(name);
     if is_link(&path) || is_link(dir) {
-        return defer("a linked state file");
+        return defer_unported("a linked state file");
     }
     match std::fs::read(&path) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return defer("a state file that cannot be read"),
+        Err(_) => return defer_unported("a state file that cannot be read"),
     }
     Ok(path)
 }
@@ -281,7 +284,7 @@ fn takes_files(dir: &Path) -> Result<(), Outcome> {
         .find(|p| std::fs::symlink_metadata(p).is_ok());
     match nearest {
         Some(folder) if folder.is_dir() && tempfile::tempfile_in(folder).is_ok() => Ok(()),
-        _ => defer("a data folder that takes no new file"),
+        _ => defer_unported("a data folder that takes no new file"),
     }
 }
 
@@ -312,29 +315,29 @@ fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
     let loaded = load(call, &places)?;
     let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
-        return defer("a fill attempts file only Python's json reads");
+        return defer_unported("a fill attempts file only Python's json reads");
     };
     let scopes = found(&loaded, &attempts, call.today)?;
     let covered = covered(&places, &loaded, &scopes)?;
     if let Some(store) = call.store {
         if std::fs::symlink_metadata(store.join(".git")).is_ok() {
-            return defer("a store that is committed after the pass");
+            return defer_unported("a store that is committed after the pass");
         }
         if !covered.is_empty() && !files::is_file(&store.join(STORE_MARKER)) {
-            return defer("a read-only store");
+            return defer_unported("a read-only store");
         }
     }
     if covered.is_empty() {
         return Ok(done(String::new(), String::new(), 0));
     }
     let Some(dir) = data_dir(call.env) else {
-        return defer("no data folder");
+        return defer_unported("no data folder");
     };
     takes_files(&dir)?;
     let marks_path = state_file(&dir, "curated-items.json")?;
     let passes_path = state_file(&dir, "curated.json")?;
     let (Ok(marks), Ok(passes)) = (Marks::read(call.env), Passes::read(call.env)) else {
-        return defer("a state file only Python's json reads");
+        return defer_unported("a state file only Python's json reads");
     };
     let keys: Vec<(&str, Vec<String>)> = covered
         .iter()
