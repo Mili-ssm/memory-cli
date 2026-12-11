@@ -12,6 +12,7 @@ node ids of the passing tests, one per line: the list a ratchet gate compares be
 passing). Standard library only."""
 
 import argparse
+import json
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -99,6 +100,24 @@ def percent(part: int, whole: int) -> float:
     return 100 * part / whole if whole else 0.0
 
 
+def failure_groups(cases: list[Case]) -> Counter[str]:
+    return Counter(group_of(c) for c in cases if c.outcome == "failed")
+
+
+def summary(cases: list[Case], warning: str | None) -> dict[str, object]:
+    """The headline figures as data: Rust-started tests, how many passed, and the failures by group."""
+    native = [c for c in cases if c.rust_starts and c.outcome != "skipped"]
+    passed = sum(c.outcome == "passed" for c in native)
+    return {
+        "native": len(native),
+        "passed": passed,
+        "percent": round(percent(passed, len(native)), 2),
+        "complete": warning is None,
+        "warning": warning,
+        "failures": dict(sorted(failure_groups(cases).items())),
+    }
+
+
 def report(cases: list[Case]) -> str:
     counts = Counter(c.outcome for c in cases)
     ran = counts["passed"] + counts["failed"]
@@ -119,7 +138,7 @@ def report(cases: list[Case]) -> str:
         "",
         "failures by command (else test file):",
     ]
-    groups = Counter(group_of(c) for c in cases if c.outcome == "failed")
+    groups = failure_groups(cases)
     ranked = sorted(groups.items(), key=lambda item: (-item[1], item[0]))
     lines += [f"{count:6d}  {name}" for name, count in ranked]
     return "\n".join(lines) + "\n"
@@ -153,6 +172,9 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("junit", type=Path, nargs="+", help="the pytest --junitxml files (shards)")
     parser.add_argument("--passing", type=Path, help="write the sorted passing node ids here")
+    parser.add_argument(
+        "--json", type=Path, help="write the machine summary of the merged reports here"
+    )
     args = parser.parse_args(argv)
     runs = [parse(path.read_text(encoding="utf-8")) for path in args.junit]
     for path, run in zip(args.junit, runs, strict=True):
@@ -161,11 +183,14 @@ def main(argv: list[str]) -> int:
                 f"error: {path} was recorded with MEM_IMPL={run.mode or '(unrecorded)'}, not rust-only\n"
             )
             return 2
-    if warning := shard_warning([run.shard for run in runs]):
+    warning = shard_warning([run.shard for run in runs])
+    if warning:
         sys.stderr.write(f"warning: {warning}\n")
     merged = {c.node_id: c for run in runs for c in run.cases}
     cases = list(merged.values())
     sys.stdout.write(report(cases))
+    if args.json:
+        args.json.write_text(json.dumps(summary(cases, warning), indent=2) + "\n", encoding="utf-8")
     if args.passing:
         args.passing.write_text("".join(f"{n}\n" for n in passing(cases)), encoding="utf-8")
     return 0

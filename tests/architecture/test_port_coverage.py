@@ -1,6 +1,7 @@
 """`scripts/port_coverage.py` reads a junit file: totals, failures grouped by command, the sorted passing ids."""
 
 import importlib.util
+import json
 import sys
 import xml.etree.ElementTree as ET
 
@@ -123,3 +124,18 @@ def test_shards_merge_and_an_incomplete_set_warns(tmp_path, capsys):
     assert passing.read_text(encoding="utf-8") == "a/test_a.py::x\na/test_b.py::y\n"
     assert port_coverage.main([str(one)]) == 0
     assert "shard set is incomplete" in capsys.readouterr().err
+
+
+def test_json_summary_holds_the_headline_and_failures_by_group(tmp_path):
+    body = (
+        f'<testcase classname="a.test_a" name="ok">{started(1)}</testcase>'
+        f'<testcase classname="a.test_a" name="bad">{started(1)}<failure message="m">mem.main([\'init\'])</failure></testcase>'
+        f'<testcase classname="a.test_a" name="none">{started(0)}<failure message="m">x</failure></testcase>'
+    )
+    xml, out = tmp_path / "r.xml", tmp_path / "o.json"
+    xml.write_text(junit(body, shard="1/2"), encoding="utf-8")
+    assert port_coverage.main([str(xml), "--json", str(out)]) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert (data["native"], data["passed"], data["percent"]) == (2, 1, 50.0)
+    assert data["complete"] is False and "incomplete" in data["warning"]
+    assert data["failures"] == {"a/test_a.py": 1, "mem init": 1}
