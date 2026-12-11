@@ -469,7 +469,6 @@ DEFERRED = {
     "dashes": (["settle", "--", "pending"], seeded(state_text())),
 }
 ENVIRONMENTS = {
-    "sandbox": {"MEM_SANDBOX": "1"},
     "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
     "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
 }
@@ -479,10 +478,6 @@ ENVIRONMENTS = {
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
     defers(rig, args, setup, crashes=case in {"state-judged-numbers", "offers-a-list"})
-
-
-def test_a_sandboxed_session_is_left_to_python(rig):
-    defers(rig, PENDING, seeded(state_text()), env=ENVIRONMENTS["sandbox"])
 
 
 @pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])

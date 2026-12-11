@@ -217,6 +217,15 @@ def assert_real_stamps(before: list[str], after: list[str]) -> None:
         assert f'"t": "{PINNED_STAMP}"' not in line, line
 
 
+def _masked(files: dict[str, Any], mask: re.Pattern[bytes] | None) -> dict[str, Any]:
+    if mask is None:
+        return files
+    return {
+        name: mask.sub(b"*", data) if isinstance(data, bytes) else data
+        for name, data in files.items()
+    }
+
+
 def compare(  # ruff: ignore[too-many-arguments]
     native: list[str],
     machine: Machine,
@@ -225,8 +234,10 @@ def compare(  # ruff: ignore[too-many-arguments]
     setup: Callable[[Path], None] | None = None,
     *,
     mask: re.Pattern[str] | None = None,
+    mask_files: re.Pattern[bytes] | None = None,
 ) -> list[Run]:
-    """`mask`: text of the output (both streams) that differs by chance, such as a temporary file's random name."""
+    """`mask`: text of the output (both streams) that differs by chance, such as a temporary file's random name.
+    `mask_files`: bytes of the files that differ by chance, such as a wall-clock value (each match becomes `*`)."""
     outcomes = []
     for command in ([str(LAUNCHER)], native):
         work = reset(machine, tmp_path / "m")
@@ -238,7 +249,7 @@ def compare(  # ruff: ignore[too-many-arguments]
         if mask is not None:
             results = [(code, mask.sub("*", out), mask.sub("*", err)) for code, out, err in results]
         assert_real_stamps(markers, restore_markers(work))
-        outcomes.append((results, snapshot(work), raw(work), before))
+        outcomes.append((results, _masked(snapshot(work), mask_files), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
     assert rs_results == py_results, (rs_results, py_results)
     assert rs_files == py_files

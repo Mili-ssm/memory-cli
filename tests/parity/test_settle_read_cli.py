@@ -490,7 +490,6 @@ CRASHES = {
     ),
 }
 ENVIRONMENTS = {
-    "sandbox": {"MEM_SANDBOX": "1"},
     "protocol": {"MEM_REQUIRE_PROTOCOL": "1"},
     "bad-clock-pin": {"MEM_TODAY": "not-a-day"},
 }
@@ -506,11 +505,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
 def test_what_makes_python_fail_is_left_to_python_before_any_write(case, rig):
     args, setup = CRASHES[case]
     defers(rig, args, setup, crashes=True)
-
-
-@pytest.mark.parametrize("args", [LOG_ARGS, DUE_ARGS], ids=["log", "due"])
-def test_a_sandboxed_session_is_left_to_python(args, rig):
-    defers(rig, args, seeded(state()), env=ENVIRONMENTS["sandbox"])
 
 
 @pytest.mark.parametrize("args", [LOG_ARGS, DUE_ARGS], ids=["log", "due"])

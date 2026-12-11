@@ -61,6 +61,7 @@ REFUSING = {
     "edit::new::run": "sandbox_gate",
     "edit::synthesis::run": "sandbox_gate",
     "edit::integrate::run": "sandbox_gate",
+    "edit::project_synthesis::run": "sandbox_gate",
     "projects_link::run": "projects_refusal",
     "projects_unlink::run": "projects_refusal",
 }
@@ -99,12 +100,11 @@ SCOPED |= {
     "memory::edit::run": ("memory", "edit", "x"),
     "curate::run": ("curate",),
     "remember::run": ("remember", "a note"),
+    "settle::run": ("settle", "log"),
 }
 # class (b), writing: the sandbox narrows what they read or write beyond the location resolution, so Python answers first
 DEFERRING = {
     "hook::run": ("hook", "offload-policy"),
-    "settle::run": ("settle", "log"),
-    "edit::project_synthesis::run": ("project-synthesis", "add"),
     "session_index::run": ("session-index",),
 }
 
@@ -150,6 +150,10 @@ FILE_COMMANDS: dict[str, Callable[[str], list[str]]] = {
         path,
     ],
     "synthesis-integrate": lambda path: ["synthesis", "integrate", path],
+    "project-synthesis": lambda path: [
+        *("project-synthesis", "add", "plans", "The plan", "--paths", "src/a.py"),
+        *("--body-file", path),
+    ],
 }
 
 
@@ -172,6 +176,8 @@ def build(root: Path) -> Machine:
     for folder in ("proj", "elsewhere", "elsewhere2", "elsewhere/sub"):
         (home / folder).mkdir(exist_ok=True)
         (home / folder / "body.md").write_text(BODY, encoding="utf-8", newline="\n")
+    (home / "proj" / "src").mkdir()  # the path `project-synthesis add` points at
+    (home / "proj" / "src" / "a.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
     return machine
 
 
@@ -278,6 +284,7 @@ OPTION_OF = {
     "synthesis-add": "body-file",
     "synthesis-append": "body-file",
     "synthesis-integrate": "file",
+    "project-synthesis": "body-file",
 }
 COMMAND = pytest.mark.parametrize("name", FILE_COMMANDS)
 

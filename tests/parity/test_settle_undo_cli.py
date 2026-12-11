@@ -466,10 +466,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     defers(rig, args, setup, crashes=case in CRASHES)
 
 
-def test_a_sandboxed_session_is_left_to_python(rig):
-    defers(rig, [*UNDO, "1"], None, env={"MEM_SANDBOX": "1"})
-
-
 def test_an_accepted_protocol_runs_native(lone, machine, tmp_path):
     env = {"MEM_REQUIRE_PROTOCOL": "1"}
     [(code, out, err)], _ = run_one(lone, machine, tmp_path, [[*UNDO, "1"]], env=env)

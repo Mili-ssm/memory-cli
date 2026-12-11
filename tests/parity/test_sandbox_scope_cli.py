@@ -12,7 +12,9 @@ fails). `MEM_PROJECT_ID` names the link so that no run writes the registry.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -376,3 +378,122 @@ def test_the_sandbox_changes_what_curate_reads(name, writes, tmp_path):
     wide, _ = python_run(writes, tmp_path, args, {})
     assert narrow[-1][0] == 0, narrow
     assert narrow != wide
+
+
+# --- settle and project-synthesis -------------------------------------------------------------------------------
+
+
+SETTLE = {
+    "log": ["settle", "log"],
+    "log-all": ["settle", "log", "--all"],
+    "pending": ["settle", "pending"],
+    "pending-json": ["settle", "pending", "--json"],
+    "due": ["settle", "due", "--minutes", "0"],
+    "undo": ["settle", "undo", "1"],
+}
+
+
+STATE_CLOCK = re.compile(rb'"last_apply": [0-9][0-9.e+-]*')
+JUDGED = {
+    "old-m": "Cache the build output between runs",
+    "new-m": "Cache the build output between runs always",
+}
+VERDICT = [{"a": "old-m", "b": "new-m", "decision": "merge", "reason": "same lesson"}]
+
+
+def settled_once(machine, work: Path) -> None:
+    """The store is a git repository (so `.gitignore` gets the settle lines) and Python settled one pair, so that
+    `undo` has a settling to put back and the logs exist."""
+    home = work / "home"
+    (home / "store" / ".git").mkdir()
+    folder = home / "store" / "memories"
+    for name, claim in JUDGED.items():
+        (folder / f"{name}.md").write_bytes(world.record(claim).encode("utf-8"))
+    state = {"judged": ["old-m"], "last_apply": None, "acked": 0, "offered": None}
+    (folder / ".settle-state.json").write_text(json.dumps(state), encoding="utf-8", newline="\n")
+    verdicts = home / "verdicts.json"
+    verdicts.write_text(json.dumps(VERDICT), encoding="utf-8", newline="\n")
+    calls = [Call(["settle", "pending"], where=world.HERE)]
+    calls.append(Call(["settle", "apply", "--verdicts", str(verdicts)], where=world.HERE))
+    done = execute([str(LAUNCHER)], machine, work, calls)
+    assert [code for code, _, _ in done] == [0, 0], done
+    verdicts.unlink()
+
+
+@pytest.mark.parametrize("name", SETTLE)
+def test_a_sandboxed_settle_answers_what_python_answers(name, lone, writes, tmp_path):
+    """`settle` works on the global memories, which the sandbox does not narrow: the answer is the same as without
+    the sandbox (the files are compared by the next test)."""
+    args = [["settle", "pending"], SETTLE[name]]
+    wide, _ = python_run(writes, tmp_path, args, {})
+    expected, _ = python_run(writes, tmp_path, args, SANDBOX)
+    found = execute(lone, writes, reset(writes, tmp_path / "native"), calls_of(args, SANDBOX))
+    assert found == expected == wide
+
+
+@pytest.mark.parametrize("name", SETTLE)
+def test_a_sandboxed_settle_writes_what_python_writes(name, lone, writes, tmp_path):
+    args = [["settle", "pending"], SETTLE[name]]
+
+    def setup(work: Path) -> None:
+        settled_once(writes, work)
+
+    calls = calls_of(args, SANDBOX)
+    results = compare(lone, writes, tmp_path, calls, setup, mask_files=STATE_CLOCK)
+    assert results[0][0] == 0, results
+
+
+PROJECT_PART = ["project-synthesis", "add", "plans", "The plan", "--paths", "src/a.py"]
+PART_BODY = "What the plan says.\n"
+
+
+def with_body(work: Path) -> None:
+    (work / "home" / world.HERE / "src").mkdir()
+    (work / "home" / world.HERE / "src" / "a.py").write_bytes(b"x = 1\n")
+    (work / "home" / world.HERE / "body.txt").write_bytes(PART_BODY.encode("utf-8"))
+
+
+def part_files(work: Path) -> list[str]:
+    return sorted(
+        path.relative_to(work).as_posix()
+        for path in work.rglob("*")
+        if "plans" in path.name and ".git" not in path.parts
+    )
+
+
+def test_a_sandboxed_project_part_is_written_where_python_writes_it(lone, writes, tmp_path):
+    args = [*PROJECT_PART, "--body-file", "body.txt"]
+    results = compare(lone, writes, tmp_path, calls_of([args], SANDBOX), with_body)
+    assert results[-1][0] == 0, results
+
+
+def test_a_sandboxed_project_part_reads_standard_input(lone, writes, tmp_path):
+    args = [*PROJECT_PART, "--body-file", "-"]
+    call = Call(args, env=SANDBOX, where=world.HERE, stdin=PART_BODY)
+    results = compare(lone, writes, tmp_path, [call], with_body)
+    assert results[-1][0] == 0, results
+
+
+def test_the_sandbox_changes_where_a_linked_project_keeps_its_part(writes, tmp_path):
+    """The control: unsandboxed, the part goes to the linked store folder; sandboxed, to the project's `.memory/`."""
+    args = [*PROJECT_PART, "--body-file", "body.txt"]
+    found = {}
+    for label, extra in (("narrow", SANDBOX), ("wide", {})):
+        work = reset(writes, tmp_path / label)
+        with_body(work)
+        results = execute([str(LAUNCHER)], writes, work, calls_of([args], extra))
+        assert results[-1][0] == 0, results
+        found[label] = part_files(work)
+    assert found["narrow"] != found["wide"]
+    assert any("proj/.memory" in path for path in found["narrow"]), found
+    assert any("projects/demo" in path for path in found["wide"]), found
+
+
+def test_a_project_part_body_outside_the_readable_folders_is_refused_as_python_refuses_it(
+    lone, writes, tmp_path
+):
+    args = [*PROJECT_PART, "--body-file", "../outside.md"]
+    results = compare(lone, writes, tmp_path, calls_of([args], SANDBOX))
+    code, _, err = results[-1]
+    assert code == 2
+    assert "--body-file is outside the folders this session may read" in err
