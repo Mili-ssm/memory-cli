@@ -39,9 +39,9 @@ def test_table_with_base_delta_missing_os_and_gaps(tmp_path):
     rows = out.splitlines()
     assert "| Linux | 10 | 6 | 60.0 | -10.0 |  |" in rows
     assert any(
-        r.startswith("| macOS | 10 | 5 | 50.0 | n/a | the shard set is incomplete") for r in rows
+        r.startswith("| macOS | 10 | 5 | n/a | n/a | the shard set is incomplete") for r in rows
     )
-    assert any(r.startswith("| Windows | n/a") and "no report" in r for r in rows)
+    assert any(r.startswith("| Windows | n/a") and "no summary" in r for r in rows)
     assert "| group | Linux | macOS |" in rows
     assert rows.index("| mem init | 3 | 5 |") < rows.index("| t.py | 1 | 0 |")
 
@@ -49,3 +49,10 @@ def test_table_with_base_delta_missing_os_and_gaps(tmp_path):
 def test_without_base_the_delta_is_n_a():
     out = port_summary.render({"Linux": summary(4, 1, {})}, {}, ["Linux"])
     assert "| Linux | 4 | 1 | 25.0 | n/a |  |" in out.splitlines()
+
+
+def test_an_incomplete_base_gives_no_delta():
+    out = port_summary.render(
+        {"Linux": summary(4, 2, {})}, {"Linux": summary(4, 1, {}, complete=False)}, ["Linux"]
+    )
+    assert "| Linux | 4 | 2 | 50.0 | n/a | the base run's shard set is incomplete |" in out.splitlines()

@@ -22,25 +22,31 @@ def load(paths: list[Path]) -> dict[str, dict]:
     return {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in files}
 
 
+def row(name: str, now: dict | None, before: dict | None) -> str:
+    """One OS's table row. A partial shard set measures only part of the suite: its counts show, its % and change
+    would mislead; a change against a partial base would too."""
+    if now is None:
+        return (
+            f"| {name} | n/a | n/a | n/a | n/a | no summary (its ratchet shards did not upload, or merging"
+            " them failed: see the Summarize step) |"
+        )
+    whole = now["complete"]
+    share = f"{now['percent']:.1f}" if whole else "n/a"
+    comparable = whole and before is not None and before["complete"]
+    delta = f"{now['percent'] - before['percent']:+.1f}" if comparable and before else "n/a"
+    note = "" if whole else now.get("warning") or "incomplete shard set"
+    if whole and before is not None and not before["complete"]:
+        note = "the base run's shard set is incomplete"
+    return f"| {name} | {now['native']} | {now['passed']} | {share} | {delta} | {note} |"
+
+
 def render(current: dict[str, dict], base: dict[str, dict], expect: list[str]) -> str:
     oses = list(dict.fromkeys([*expect, *sorted(current)]))
     lines = [
         "| OS | Rust-started tests | passed | % | Δ % vs base | note |",
         "|---|---:|---:|---:|---:|---|",
     ]
-    for name in oses:
-        now = current.get(name)
-        if now is None:
-            lines.append(
-                f"| {name} | n/a | n/a | n/a | n/a | no report (its ratchet shards did not upload) |"
-            )
-            continue
-        before = base.get(name)
-        delta = f"{now['percent'] - before['percent']:+.1f}" if before else "n/a"
-        note = "" if now["complete"] else now.get("warning") or "incomplete shard set"
-        lines.append(
-            f"| {name} | {now['native']} | {now['passed']} | {now['percent']:.1f} | {delta} | {note} |"
-        )
+    lines += [row(name, current.get(name), base.get(name)) for name in oses]
     present = [n for n in oses if n in current]
     totals: dict[str, int] = {}
     for name in present:
