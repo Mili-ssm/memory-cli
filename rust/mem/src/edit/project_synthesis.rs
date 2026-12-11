@@ -61,9 +61,11 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["project-synthesis"])?;
     let words = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
+    // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line
+    if let Err(done) =
+        cli::sandbox_gate(&env, "project-synthesis", &[("body_file", words.body_file)])
+    {
+        return done;
     }
     config::resolve_store(root_arg, &env).ok()?;
     let cwd = std::env::current_dir().ok();

@@ -8,6 +8,7 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
+use mem_core::platform::sandbox;
 use mem_core::py;
 use mem_core::session::settle::{Request, Subcommand, settle};
 use std::ffi::OsString;
@@ -50,10 +51,6 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["settle"])?;
     let subcommand = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
-    }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let today = config::today(&env);
@@ -61,6 +58,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         env: &env,
         store,
         today: &today,
+        sandboxed: sandbox::active(&env),
         now: wall_clock(),
         subcommand,
     };

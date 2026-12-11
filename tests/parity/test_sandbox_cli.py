@@ -61,6 +61,7 @@ REFUSING = {
     "edit::new::run": "sandbox_gate",
     "edit::synthesis::run": "sandbox_gate",
     "edit::integrate::run": "sandbox_gate",
+    "edit::project_synthesis::run": "sandbox_gate",
     "projects_link::run": "projects_refusal",
     "projects_unlink::run": "projects_refusal",
 }
@@ -99,12 +100,11 @@ SCOPED |= {
     "memory::edit::run": ("memory", "edit", "x"),
     "curate::run": ("curate",),
     "remember::run": ("remember", "a note"),
+    "settle::run": ("settle", "log"),
 }
 # class (b), writing: the sandbox narrows what they read or write beyond the location resolution, so Python answers first
 DEFERRING = {
     "hook::run": ("hook", "offload-policy"),
-    "settle::run": ("settle", "log"),
-    "edit::project_synthesis::run": ("project-synthesis", "add"),
     "session_index::run": ("session-index",),
 }
 

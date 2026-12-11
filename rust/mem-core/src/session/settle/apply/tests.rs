@@ -192,6 +192,7 @@ mod under_the_lock {
             env,
             store: None,
             today: TODAY,
+            sandboxed: false,
             now: 1.0,
             subcommand: Subcommand::Log { all: false },
         }
