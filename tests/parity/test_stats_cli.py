@@ -5,15 +5,16 @@ command through `mem-py` and through the Rust binary, and compares exit code, st
 native cases run a binary whose installation stub (`mem-py`) exits 97, so a deferral shows as that exit code; the
 deferral cases check that the binary wrote nothing (files and folders as before) and handed the call over.
 
-Native: the default counts and `--orphans [PATH...]`. Python's: `--help` (clap words it differently), `PATH` without `--orphans` (argparse prints
+Native: the default counts and `--orphans [PATH...]` (`--orphans` on POSIX only). Python's: `--help` (clap words it differently), `PATH` without `--orphans` (argparse prints
 the usage of `mem`), abbreviations and `=` forms, the sandbox, protocol and clock environments, a store that is not a
-folder or whose path pathlib would write differently, a synthesis or a topics file Python words an error for.
+folder or whose path pathlib would write differently (on Windows, any `/`), a synthesis or a topics file Python words an error for.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
@@ -39,34 +40,62 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.slow
 
 DEFERRED = 97  # the exit code of the stub `mem-py` beside the binary
-install_only = pytest.mark.skipif(
-    os.name == "nt", reason="native stats needs the POSIX installation lookup"
+orphans_native = pytest.mark.skipif(
+    os.name == "nt",
+    reason="`stats --orphans` goes to Python on Windows, which words hub paths its own way",
 )
+STUB_SOURCE = f"fn main() {{ std::process::exit({DEFERRED}); }}\n"
 
 
 class Install(NamedTuple):
-    """A wheel-style installation: `bin/{mem,mem-py,python}` over `lib/python3.99/site-packages/memory_cli`."""
+    """A wheel-style installation: POSIX `bin/{mem,mem-py,python}` over `lib/python3.99/site-packages/memory_cli`,
+    Windows a venv (`Scripts/{mem,mem-py,python}.exe`, `pyvenv.cfg`, `Lib/site-packages/memory_cli`)."""
 
     mem: list[str]
     site: Path
 
 
+# in the platform's spelling: on Windows the binary hands a root written with `/` to Python, which prints it with `\`
+RELATIVE_STORE = os.path.join("..", "store")
+
+
 def build_install(root: Path, binary: Path) -> Install:
     """`mem-py` exits 97, so a call the binary hands over shows as that exit code."""
-    (root / "bin").mkdir(parents=True)
-    python = root / "bin" / "python"
-    python.symlink_to("/bin/sh")
-    launcher = root / "bin" / "mem-py"
-    launcher.write_text(f"#!{python}\nexit {DEFERRED}\n")
-    launcher.chmod(0o755)
-    shutil.copy2(binary, root / "bin" / "mem")
-    site = root / "lib" / "python3.99" / "site-packages"
+    if os.name == "nt":
+        scripts, site = root / "Scripts", root / "Lib" / "site-packages"
+        scripts.mkdir(parents=True)
+        (root / "pyvenv.cfg").write_text("include-system-site-packages = false\n", encoding="utf-8")
+        shutil.copy2(binary, scripts / "mem.exe")
+        stub = compile_stub(root, scripts / "mem-py.exe")
+        shutil.copy2(stub, scripts / "python.exe")  # the binary only needs the interpreter to exist
+        mem = scripts / "mem.exe"
+    else:
+        (root / "bin").mkdir(parents=True)
+        python = root / "bin" / "python"
+        python.symlink_to("/bin/sh")
+        launcher = root / "bin" / "mem-py"
+        launcher.write_text(f"#!{python}\nexit {DEFERRED}\n")
+        launcher.chmod(0o755)
+        shutil.copy2(binary, root / "bin" / "mem")
+        site = root / "lib" / "python3.99" / "site-packages"
+        mem = root / "bin" / "mem"
     shutil.copytree(
         os.path.dirname(memory_cli.__file__),
         site / "memory_cli",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    return Install([str(root / "bin" / "mem")], site)
+    return Install([str(mem)], site)
+
+
+def compile_stub(work: Path, target: Path) -> Path:
+    """A real executable that exits 97 (Windows cannot run a script as `mem-py.exe`), built with the `rustc` on `PATH`."""
+    rustc = shutil.which("rustc")
+    if rustc is None:
+        pytest.skip("no rustc to build the stub mem-py.exe")
+    source = work / "stub.rs"
+    source.write_text(STUB_SOURCE, encoding="utf-8")
+    subprocess.run([rustc, "-o", str(target), str(source)], check=True, capture_output=True)
+    return target
 
 
 @pytest.fixture(scope="module")
@@ -192,27 +221,24 @@ COUNTS = {
 }
 
 
-@install_only
 @pytest.mark.parametrize("name", list(COUNTS))
 def test_the_counts_are_what_python_prints(name, native, machine, tmp_path):
     [(code, out, err)] = compare(native, machine, tmp_path, [Call(["stats"])], COUNTS[name])
     assert (code, err) == (0, "")
-    assert out.startswith("store: WORK/home/store (from MEM_STORE)\n")
+    assert out.startswith(f"store: {os.path.join('WORK', 'home', 'store')} (from MEM_STORE)\n")
 
 
-@install_only
 def test_the_memory_line_counts_live_dead_and_quarantined(native, machine, tmp_path):
     [(_, out, _)] = compare(native, machine, tmp_path, [Call(["stats"])], both(notes, memories))
     assert "memories: 1 live project, 1 live global (4 dead)\n" in out
 
 
-@install_only
 @pytest.mark.parametrize(
     ("args", "where"),
     [
-        (["--root", "../store", "stats"], "project"),
+        (["--root", RELATIVE_STORE, "stats"], "project"),
         (["stats"], "elsewhere"),
-        (["--root=../store", "stats"], "project"),
+        ([f"--root={RELATIVE_STORE}", "stats"], "project"),
     ],
     ids=["root-option", "outside-a-project", "root-joined"],
 )
@@ -234,7 +260,7 @@ ORPHAN_ARGS = {
 }
 
 
-@install_only
+@orphans_native
 @pytest.mark.parametrize("name", list(ORPHAN_ARGS))
 def test_the_orphans_are_what_python_prints(name, native, machine, tmp_path):
     setup = both(
@@ -247,8 +273,11 @@ def test_the_orphans_are_what_python_prints(name, native, machine, tmp_path):
     assert code == 0 or not out
 
 
-@install_only
-@pytest.mark.parametrize("args", [["stats", "--orphans"], ["stats"]], ids=["orphans", "counts"])
+@pytest.mark.parametrize(
+    "args",
+    [pytest.param(["stats", "--orphans"], marks=orphans_native), ["stats"]],
+    ids=["orphans", "counts"],
+)
 def test_a_relative_root_compares_links_as_python_does(args, native, machine, tmp_path):
     # from `docs/` the link climbs out of the store and back in: the unresolved root keeps the `..`, abspath would not
     setup = both(
@@ -256,10 +285,11 @@ def test_a_relative_root_compares_links_as_python_does(args, native, machine, tm
         put("docs/page.md", "[b](../../../home/store/knowledge/computing/b.md)\n"),
         put("knowledge/computing/b.md", NOTE.format(links="")),
     )
-    calls = [Call(["--root", "../store", *args], where="project")]
+    calls = [Call(["--root", RELATIVE_STORE, *args], where="project")]
     [(code, out, err)] = compare(native, machine, tmp_path, calls, setup)
     assert (code, err) == (0, "")
-    assert "knowledge/computing/b.md\n" in out or args == ["stats"]
+    if "--orphans" in args:
+        assert "knowledge/computing/b.md\n" in out
 
 
 def lone_run(command, machine, tmp_path, args, setup=None, **env):
@@ -284,9 +314,14 @@ DEFERRALS = {
     "broken-synthesis": (["stats"], {}, both(notes, put("syntheses/bad.md", "no frontmatter\n"))),
     "topics-with-a-yaml-error": (["stats"], {}, both(notes, put("topics.yaml", "a: [\n"))),
 }
+if os.name == "nt":
+    DEFERRALS |= {
+        # pathlib prints a `/` as `\`, which the binary leaves to Python
+        "store-spelled-with-slashes": (["stats"], {"MEM_STORE": "WORK/home/store"}, notes),
+        "orphans-on-windows": (["stats", "--orphans"], {}, notes),
+    }
 
 
-@install_only
 @pytest.mark.parametrize("name", list(DEFERRALS))
 def test_a_call_python_must_answer_is_handed_over_before_anything_is_written(
     name, native, machine, tmp_path
