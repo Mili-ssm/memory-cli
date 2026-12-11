@@ -145,6 +145,13 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_not_mine()?;
+    // Another module (integrate, attach, split...) owns the other verbs: their hand-over reason must win.
+    if !matches!(
+        rest.first().and_then(|verb| verb.to_str()),
+        Some("new" | "add" | "append")
+    ) {
+        return cli::not_mine();
+    }
     let call = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     let files: Vec<(&str, &str)> = match &call {

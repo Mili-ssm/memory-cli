@@ -101,6 +101,11 @@ pub(crate) fn unported<T>(why: &'static str) -> Result<T, Deferral> {
     Err(Deferral::new(Kind::Unported, why))
 }
 
+/// A hand-over made only to print Python's exact text.
+pub(crate) fn byte_exact<T>(why: &'static str) -> Result<T, Deferral> {
+    Err(Deferral::new(Kind::ByteExact, why))
+}
+
 /// The working folder, or the hand-over for one this port cannot read.
 pub(crate) fn current_dir() -> Result<PathBuf, Deferral> {
     std::env::current_dir()

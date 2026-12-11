@@ -42,7 +42,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let (link, options) = rest
         .split_first()
-        .or_byte_exact("a projects command line argparse words")?;
+        .or_byte_exact("a projects call with no subcommand")?;
     if link != "link" {
         return cli::not_mine();
     }

@@ -90,9 +90,10 @@ fn ensure_terms_list(env: &Env) -> std::io::Result<()> {
 /// Runs `mem init` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["init"]).or_not_mine()?;
-    let target = parse(rest)
-        .filter(|_| root_arg.is_none())
-        .or_unported(cli::UNPARSED)?;
+    if root_arg.is_some() {
+        return cli::unported("a --root before init");
+    }
+    let target = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     if cfg!(windows) {
         return cli::unported("a Windows folder this port does not create");

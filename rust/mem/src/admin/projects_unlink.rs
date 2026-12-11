@@ -31,7 +31,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let (unlink, options) = rest
         .split_first()
-        .or_byte_exact("a projects command line argparse words")?;
+        .or_byte_exact("a projects call with no subcommand")?;
     if unlink != "unlink" {
         return cli::not_mine();
     }
