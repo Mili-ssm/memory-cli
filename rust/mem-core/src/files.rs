@@ -110,6 +110,16 @@ fn crt_errno(code: i32) -> Option<(i32, &'static str)> {
     }
 }
 
+/// The `strerror` Python's `open` gives for an I/O error: on Windows the C runtime's text of the codes it maps
+/// ([`crt_errno`]), elsewhere and for any other code [`os_message`].
+#[must_use]
+pub fn open_message(error: &std::io::Error) -> String {
+    match error.raw_os_error().and_then(crt_errno) {
+        Some((_, text)) => text.to_owned(),
+        None => os_message(error),
+    }
+}
+
 /// The operating system's text of an I/O error (`strerror`), without Rust's ` (os error N)` suffix.
 #[must_use]
 pub fn os_message(error: &std::io::Error) -> String {

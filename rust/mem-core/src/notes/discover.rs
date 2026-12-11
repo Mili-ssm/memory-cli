@@ -21,7 +21,7 @@ pub(super) const NOT_UTF8: &str = "file is not valid UTF-8";
 
 pub(super) fn read_text(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path)
-        .map_err(|e| format!("file cannot be read ({})", files::os_message(&e)))?;
+        .map_err(|e| format!("file cannot be read ({})", files::open_message(&e)))?;
     let text = String::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
     Ok(normalized(&text))
 }
