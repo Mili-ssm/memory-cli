@@ -191,7 +191,6 @@ def test_show_of_a_handle_the_sandbox_drops_answers_as_python_does(handle, extra
     assert run(lone, machine, args, SANDBOX | extra) == expected
 
 
-@pytest.mark.skipif(os.name == "nt", reason="native stats needs the POSIX installation lookup")
 @pytest.mark.parametrize("extra", [SANDBOX, SANDBOX | LINK], ids=["plain", "linked"])
 def test_sandboxed_stats_count_the_projects_own_memories(installed, machine, extra):
     env = extra | {"PYTHONPATH": str(installed.site)}
@@ -201,7 +200,6 @@ def test_sandboxed_stats_count_the_projects_own_memories(installed, machine, ext
     assert found == expected
 
 
-@pytest.mark.skipif(os.name == "nt", reason="native stats needs the POSIX installation lookup")
 @pytest.mark.parametrize("extra", [{}, LINK], ids=["plain", "linked"])
 def test_the_sandbox_changes_what_stats_counts(installed, machine, extra):
     """The control: unsandboxed, stats counts the parents' or the link's memories too, and the binary matches."""
