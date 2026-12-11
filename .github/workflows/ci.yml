@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rust/port]  # only `rust/port` pushes publish the ratchet baseline (not `main`)
   pull_request:
   workflow_dispatch:
   schedule:
@@ -337,6 +337,118 @@ jobs:
         run: uv sync --group dev --python 3.12
       - if: needs.select.outputs.rust == 'true'
         run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
+
+  # The ratchet (docs: README § CI): the whole suite as the Rust binary alone (`MEM_IMPL=rust-only`), where failures are
+  # expected. A push to `rust/port` (not `main`) uploads the passing ids per OS and shard; a pull request compares
+  # with the newest push run of its base branch (of the last 10 completed) that holds the artifacts of every shard of
+  # the OS (`scripts/ratchet.py`) and fails for a test that was green there and fails twice here, or for a module
+  # that no longer collects. A pull request whose base has no such run (e.g. `main`) passes with a notice. It runs
+  # next to `parity` until the fallback suite leaves the pull requests.
+  ratchet:
+    name: ratchet, MEM_IMPL=rust-only (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: select
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read  # `gh run list` and `gh run download` of the base branch's baseline
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, shard: 1, shards: 1}
+          - {os: macos-latest, shard: 1, shards: 2}
+          - {os: macos-latest, shard: 2, shards: 2}
+          - {os: windows-latest, shard: 1, shards: 3}
+          - {os: windows-latest, shard: 2, shards: 3}
+          - {os: windows-latest, shard: 3, shards: 3}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MEM_IMPL: rust-only
+      PYTEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+    steps:
+      - name: Selection must have succeeded
+        if: needs.select.result != 'success'
+        run: |
+          echo "::error::The select job ended ${{ needs.select.result }}, so there is no test selection"
+          exit 1
+      - name: Not affected
+        if: needs.select.outputs.rust != 'true'
+        run: echo "::notice::Only documentation changed"
+      - if: needs.select.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - if: needs.select.outputs.rust == 'true'
+        uses: ./.github/actions/windows-no-defender
+      - if: needs.select.outputs.rust == 'true'
+        uses: ./.github/actions/rust-toolchain
+      - if: needs.select.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: rust
+      - if: needs.select.outputs.rust == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - if: needs.select.outputs.rust == 'true'
+        run: uv sync --group dev --python 3.12
+      - name: Tests (failures are expected, the ratchet decides)
+        if: needs.select.outputs.rust == 'true'
+        run: uv run --group dev pytest tests -q -n auto -p no:cacheprovider --ignore=tests/packaging --continue-on-collection-errors --junitxml=ratchet-junit.xml || true
+      - name: Passing ids
+        if: needs.select.outputs.rust == 'true'
+        run: uv run --group dev python scripts/port_coverage.py ratchet-junit.xml --passing passing.txt
+      - name: Publish the baseline
+        if: needs.select.outputs.rust == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/rust/port'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ratchet-${{ runner.os }}-${{ matrix.shard }}of${{ matrix.shards }}
+          path: passing.txt
+          retention-days: 30
+      - name: Fetch the base branch's baseline
+        if: needs.select.outputs.rust == 'true' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          mkdir baseline
+          # Only "no usable baseline run exists" passes (with a notice); any gh failure fails the step (bash -e).
+          wanted=()
+          for k in $(seq 1 "$SHARDS"); do wanted+=("ratchet-$RUNNER_OS-${k}of${SHARDS}"); done
+          runs=$(gh run list --workflow ci.yml --branch "$BASE_BRANCH" --event push --status completed -L 10 --json databaseId --jq '.[].databaseId')
+          found=""
+          for id in $runs; do
+            names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.expired | not) | .name' | tr -d '\r')
+            complete=1
+            for name in "${wanted[@]}"; do
+              grep -qxF "$name" <<<"$names" || { complete=0; break; }
+            done
+            if [ "$complete" = 1 ]; then found=$id; break; fi
+          done
+          if [ -z "$found" ]; then
+            echo "::notice::No push run of ci.yml on $BASE_BRANCH among the last 10 holds all ${SHARDS} ratchet shards for $RUNNER_OS: nothing to compare"
+            exit 0
+          fi
+          echo "Baseline: run $found"
+          for name in "${wanted[@]}"; do gh run download "$found" -n "$name" -D "baseline/$name"; done
+      - name: Ratchet
+        if: needs.select.outputs.rust == 'true' && github.event_name == 'pull_request'
+        run: |
+          find baseline -name passing.txt | sort > baseline-files.txt
+          baseline=(); while IFS= read -r line; do [ -n "$line" ] && baseline+=("$line"); done < <(tr -d '\r' < baseline-files.txt)  # no mapfile: macOS /bin/bash is 3.2
+          check() { uv run --group dev python scripts/ratchet.py --baseline "${baseline[@]}" --flaky tests/ratchet-flaky.txt "$@"; }
+          check --junit ratchet-junit.xml --regressions-out regressions.txt --no-fail
+          ids=()
+          while IFS= read -r line; do [ -n "$line" ] && ids+=("tests/$line"); done < <(tr -d '\r' < regressions.txt)
+          if [ "${#ids[@]}" -gt 0 ]; then
+            echo "Rerunning ${#ids[@]} regressions once"
+            env -u PYTEST_SHARD uv run --group dev pytest "${ids[@]}" -q -p no:cacheprovider --junitxml=ratchet-rerun.xml || true
+            check --junit ratchet-junit.xml ratchet-rerun.xml
+          fi
 
   # The wheel is a Rust binary (`mem`) plus the Python engine: it is built and installed with `uv tool install` on each OS,
   # because the binary finds the engine's Python from where uv puts it.
