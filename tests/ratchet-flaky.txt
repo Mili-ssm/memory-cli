@@ -1,1 +1,2 @@
 # Known-flaky node ids the ratchet excuses (scripts/ratchet.py): one id per line, relative to tests/, `# reason` allowed.
+commands/test_linked_project.py::test_unreachable_store_is_one_stderr_line_in_a_command  # not flaky: a false green in rust-only (the missing-launcher error was its one 'mem:' line, Python never ran); #235's hand-over line exposes it. Remove when remember answers a linked project folder natively.
