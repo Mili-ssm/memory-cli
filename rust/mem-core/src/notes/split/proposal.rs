@@ -1,13 +1,16 @@
 //! `split._proposal`: the JSON file of a proposal, read as Python reads it.
 //!
-//! A file that is not UTF-8 or not JSON as this port parses it (Python accepts more: `NaN`, deeper nesting) is
-//! [`Outcome::Defer`]; the three shapes Python refuses in its own words are printed with exit 2.
+//! A file that cannot be opened, one that is not UTF-8 and the three shapes Python refuses in its own words are
+//! printed with exit 2; text that is not JSON as this port parses it (Python accepts more: `NaN`, deeper nesting,
+//! and words its syntax errors itself) is [`Outcome::Defer`].
 
 use super::refusal;
+use crate::files;
 use crate::memories::{Outcome, defer};
 use crate::py;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 const KEYS: [&str; 6] = [
     "part",
@@ -81,20 +84,38 @@ pub(super) fn parse(text: &str) -> Result<Proposal, Outcome> {
     })
 }
 
-/// `_proposal(path)`: reads the file and parses it.
+/// Whether `Path(file)` prints as `file` does in Python's error texts (no doubled, trailing or `.` separators; on
+/// Windows only a bare name, since Python prints `\\` for `/` there).
+fn prints_as_given(file: &str) -> bool {
+    let odd = ["//", "/./", "\0"];
+    let windows_path = cfg!(windows) && file.contains(['/', '\\', ':']);
+    let normalized = !(file.starts_with("./") || file.ends_with('/') || file.ends_with("/."));
+    let named = !file.is_empty() && file != ".";
+    named && normalized && !windows_path && !odd.iter().any(|piece| file.contains(piece))
+}
+
+/// `_proposal(path)`: reads the file and parses it. A file that cannot be opened or is not UTF-8 is refused with
+/// Python's text; JSON Python words differently is left to it.
 pub(super) fn read(file: &str) -> Result<Proposal, Outcome> {
-    let Ok(bytes) = std::fs::read(file) else {
-        return defer("a proposal file Python reads or refuses in its own words");
+    if !prints_as_given(file) {
+        return defer("a file name Python prints differently");
+    }
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.raw_os_error().is_some() => {
+            return refusal(&files::io_error(Path::new(file), &error).message);
+        }
+        Err(_) => return defer("a proposal file Python words itself"),
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return defer("a proposal file that is not UTF-8");
-    };
-    parse(&py::universal_newlines(&text))
+    match files::decode_utf8(bytes) {
+        Ok(text) => parse(&py::universal_newlines(&text)),
+        Err(error) => refusal(&error.message),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Outcome, parse};
+    use super::{Outcome, parse, read};
 
     const FULL: &str = r#"{"part": "s:a#b", "topic": "t", "parent_text": "p", "child_heading": "h",
         "child_text": "c", "expected": {"x.md": "ab", "y.md": null}}"#;
@@ -129,6 +150,38 @@ mod tests {
             expected,
             "mem: expected must map paths to digests or null\n"
         );
+    }
+
+    fn read_said(name: &str) -> (i32, String) {
+        match read(name) {
+            Err(Outcome::Done { stderr, code, .. }) => (code, stderr),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_refused_with_pythons_text() {
+        let (code, text) = read_said("no-such-proposal.json");
+        assert_eq!(code, 2);
+        assert_eq!(
+            text,
+            "mem: [Errno 2] No such file or directory: 'no-such-proposal.json'\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_not_utf8_is_refused_and_an_odd_spelling_is_left_to_python() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let binary = dir.path().join("b.json");
+        std::fs::write(&binary, b"{\"a\": \"\xff\"}").expect("file");
+        let (_, text) = read_said(binary.to_str().expect("utf-8"));
+        assert_eq!(
+            text,
+            "mem: 'utf-8' codec can't decode byte 0xff in position 7: invalid start byte\n"
+        );
+        let doubled = format!("{}//b.json", dir.path().display());
+        assert!(matches!(read(&doubled), Err(Outcome::Defer(_))));
     }
 
     #[test]

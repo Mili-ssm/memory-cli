@@ -1,12 +1,14 @@
 //! `candidate_input`: the proposal a split starts from, with the snapshot of the files it would change.
 
 use super::find::{self, Candidate, Part};
-use super::{no_links, reply};
+use super::{no_links, refusal, reply};
 use crate::files;
 use crate::memories::{Outcome, defer};
 use crate::notes::discover::note_files;
 use crate::notes::meta::get;
-use crate::notes::synthesis::{Loaded, Section, is_handle, is_summary, load};
+use crate::notes::synthesis::{
+    Loaded, Section, Unlinked, has_invalid, is_handle, is_summary, load, load_one, section_ref,
+};
 use crate::notes::{Note, Topics, discover_notes};
 use crate::yaml::Value;
 use sha2::{Digest, Sha256};
@@ -34,29 +36,58 @@ pub(super) fn json_list<'a>(items: impl IntoIterator<Item = &'a str>) -> String 
     format!("[{}]", items.join(", "))
 }
 
-/// `document.split_ref` and the section it names: `Err` for what Python refuses in its words.
+/// `common._section_ref` and the uniqueness check that opens `_resolve`, before anything else is read: the part
+/// `s:<handle>#<section>` must name a synthesis that loads and one section that is no summary and has no twin.
+fn named_part(root: &Path, reference: &str) -> Result<(), Outcome> {
+    match section_ref(root, reference) {
+        Ok(_) => {}
+        Err(Unlinked::Refused(message)) => return refusal(&message),
+        Err(Unlinked::Defer(why)) => return defer(why),
+    }
+    let name = reference.strip_prefix("s:").unwrap_or(reference);
+    let (handle, section) = name.split_once('#').unwrap_or((name, ""));
+    let Ok(Some((syn, _))) = load_one(root, handle) else {
+        return defer("a synthesis Python reads differently");
+    };
+    let twins = syn.sections.iter().filter(|s| s.handle == section).count();
+    if is_summary(section) || twins != 1 {
+        return refusal("part must name a unique non-summary section");
+    }
+    Ok(())
+}
+
+/// The synthesis and the section the reference names; `named_part` has refused every other shape.
 fn section_of<'a>(
     library: &'a [Loaded],
     reference: &str,
 ) -> Result<(&'a Loaded, &'a Section), Outcome> {
     let name = reference.strip_prefix("s:").unwrap_or(reference);
-    let Some((handle, section)) = name.split_once('#').filter(|(_, s)| !s.is_empty()) else {
-        return defer("a reference without a section");
-    };
-    let Some(syn) = library.iter().find(|s| s.handle == handle) else {
-        return defer("no such synthesis");
-    };
-    if !is_handle(handle) || is_summary(section) {
-        return defer("a reference Python refuses");
-    }
-    let mut named = syn.sections.iter().filter(|s| s.handle == section);
-    match (named.next(), named.next()) {
-        (Some(found), None) => Ok((syn, found)),
-        _ => defer("a part that is missing or not unique"),
+    let (handle, section) = name.split_once('#').unwrap_or((name, ""));
+    let found = library.iter().find(|s| s.handle == handle).and_then(|syn| {
+        syn.sections
+            .iter()
+            .find(|s| s.handle == section)
+            .map(|s| (syn, s))
+    });
+    found.map_or_else(|| defer("a part this port does not find"), Ok)
+}
+
+/// `path.exists()` for the destination of a new synthesis: a dangling link (a failure Python words itself when
+/// it checks the links) and a path that cannot be read are Python's.
+fn occupied(path: &Path) -> Result<bool, Outcome> {
+    match std::fs::metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if std::fs::symlink_metadata(path).is_ok() {
+                return defer("a dangling link at the destination");
+            }
+            Ok(false)
+        }
+        Err(_) => defer("a destination Python cannot stat"),
     }
 }
 
-/// `_resolve`: every refusal of Python's is a deferral.
+/// `_resolve`: the refusals of Python's after the part, in its order; a link on a path it reads is Python's.
 pub(super) fn resolve<'a>(
     root: &Path,
     library: &'a [Loaded],
@@ -68,7 +99,7 @@ pub(super) fn resolve<'a>(
     let section = reference.rsplit_once('#').map_or("", |(_, s)| s);
     let name = format!("{}#{section}", syn.handle);
     let Some(candidate) = found.iter().find(|c| c.part == name && c.topic == topic) else {
-        return defer("no such split candidate");
+        return refusal("no such split candidate");
     };
     let mut conflicts: Vec<&str> = found
         .iter()
@@ -85,16 +116,23 @@ pub(super) fn resolve<'a>(
         .filter(|s| s.topics.iter().any(|t| t == topic));
     let destination = declaring.next();
     if declaring.next().is_some() {
-        return defer("several syntheses declare the destination topic");
+        return refusal("multiple syntheses declare the destination topic");
     }
     let path = match destination {
-        Some(dest) => dest.rel.clone(),
-        None if is_handle(topic) => format!("syntheses/{topic}.md"),
-        None => return defer("a destination that is no handle"),
+        Some(dest) => Some(dest.rel.clone()),
+        None => is_handle(topic).then(|| format!("syntheses/{topic}.md")),
     };
-    let occupied = destination.is_none() && std::fs::symlink_metadata(root.join(&path)).is_ok();
-    if path == syn.rel || occupied {
-        return defer("an invalid or occupied destination");
+    let invalid = |path: &str| {
+        if path == syn.rel {
+            return Ok(true);
+        }
+        Ok(destination.is_none() && occupied(&root.join(path))?)
+    };
+    let Some(path) = path else {
+        return refusal("invalid or occupied destination");
+    };
+    if invalid(&path)? {
+        return refusal("invalid or occupied destination");
     }
     let linked = |rel: &str| !no_links(root, &rel.split('/').collect::<Vec<_>>());
     if [syn.rel.as_str(), path.as_str(), "topics.yaml"]
@@ -201,9 +239,16 @@ pub(super) struct Context {
 }
 
 /// The reads `_resolve` starts from; every store this port reads differently is [`Outcome::Defer`].
-pub(super) fn context(root: &Path) -> Result<Context, Outcome> {
-    let library = load(root).or_else(|_| defer("a synthesis Python reads differently"))?;
+pub(super) fn context(root: &Path, reference: &str) -> Result<Context, Outcome> {
+    named_part(root, reference)?;
     let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
+    let library = match load(root) {
+        Ok(library) => library,
+        Err(_) if has_invalid(root) => {
+            return refusal("cannot resolve destinations with an invalid synthesis");
+        }
+        Err(_) => return defer("a synthesis Python reads differently"),
+    };
     lone_cr_free(root)?;
     let notes = discover_notes(root);
     let parts: Vec<Part> = library
@@ -231,7 +276,7 @@ fn answer(root: &Path, part: &str, topic: &str) -> Result<Outcome, Outcome> {
         library,
         notes,
         found,
-    } = context(root)?;
+    } = context(root, part)?;
     let resolved = resolve(root, &library, &found, part, topic)?;
     let expected = snapshot(root, &resolved, &notes)?;
     let destination = resolved

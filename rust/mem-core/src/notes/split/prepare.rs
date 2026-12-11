@@ -81,15 +81,22 @@ fn check_texts(
         return defer("an original part Python refuses");
     }
     let texts = [heading, parent, child];
-    let Some(list) = config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) else {
-        return defer("no forbidden-terms list");
-    };
-    let Ok(terms) = read_terms(&list) else {
-        return defer("a forbidden-terms list Python reads differently");
+    let refused = || refusal("secret or forbidden term in proposal");
+    if secret_in(&texts).is_some() {
+        return refused();
+    }
+    // no folder to look in (`forbidden_file` is `None`): Python reads no terms
+    let terms = match config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) {
+        Some(list) => match read_terms(&list) {
+            Ok(terms) => terms,
+            Err(_) => return defer("a forbidden-terms list Python reads differently"),
+        },
+        None => Vec::new(),
     };
     match term_hits(&texts, &terms, Some("synthesis")) {
-        Ok(hits) if secret_in(&texts).is_none() && hits.is_empty() => Ok(()),
-        _ => defer("a secret or forbidden term in the proposal"),
+        Ok(hits) if hits.is_empty() => Ok(()),
+        Ok(_) => refused(),
+        Err(_) => defer("terms Python scans differently"),
     }
 }
 
@@ -186,7 +193,7 @@ pub(super) fn prepare(
     today: &str,
     env: &Env,
 ) -> Result<Plan, Outcome> {
-    let ctx = context(root)?;
+    let ctx = context(root, &proposal.part)?;
     let resolved = resolve(
         root,
         &ctx.library,
@@ -220,10 +227,15 @@ pub(super) fn prepare(
     );
     check_texts(root, env, &section.text, (&heading, parent, child))?;
     let moves = &resolved.candidate.notes;
-    if conserves(root, &section.text, (parent, child)) != Some(true)
-        || supports(root, child, moves) != Some(true)
-    {
-        return defer("a split Python refuses or this port does not judge");
+    if conserves(root, &section.text, (parent, child)) != Some(true) {
+        return defer(
+            "a conservation problem Python words with paths and figures, or parts not judged",
+        );
+    }
+    match supports(root, child, moves) {
+        Some(true) => {}
+        Some(false) => return refusal("child sources must support every moved note"),
+        None => return defer("a source link this port does not resolve"),
     }
     let name_of = |rel: &str| rel.rsplit('/').next().unwrap_or("").to_owned();
     let (dest_name, syn_name) = (name_of(&resolved.path), name_of(&syn.rel));

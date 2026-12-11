@@ -5,8 +5,9 @@ Same method as `test_synthesis_add_cli.py`: one machine (a project, a store with
 has seven notes on a descendant topic, a data folder) is built once; each case resets a copy, runs the command through
 `mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under the
 machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral
-cases show that the binary writes nothing and hands the call over. `--undo`, `--recover`, a split history to
-check and every refusal of Python's that the port does not word are Python's; `--preview` and `--apply` are in
+cases show that the binary writes nothing and hands the call over. Every refusal of Python's
+for the four native modes is the binary's own, worded as Python words it; `--undo`, `--recover`, a split history to
+check and argparse's usage errors and help are Python's; `--preview` and `--apply` are in
 `test_synthesis_split_apply_cli.py`.
 """
 
@@ -266,21 +267,7 @@ DEFERRED = {
         candidate(),
         store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("\n", "\r")),
     ),
-    "no-such-part": (candidate("s:queues#nothing"), None),
-    "no-such-synthesis": (candidate("s:nothing#basics"), None),
-    "no-section": (candidate("s:queues"), None),
-    "empty-section": (candidate("s:queues#"), None),
-    "the-summary": (candidate("s:queues#summary"), None),
-    "no-such-topic": (candidate(topic="vault"), None),
-    "too-few-notes": (candidate("s:queues#last"), None),
-    "an-occupied-destination": (candidate(), store_file("syntheses/queue.md", SHARDS)),
-    "two-destinations": (candidate(topic="shard"), a_shared_destination),
-    "a-broken-synthesis": (candidate(), store_file("syntheses/broken.md", "no frontmatter\n")),
     "a-receipt": (STATUS, a_receipt),
-    "a-reference-that-is-no-handle": (candidate("s:Queues#basics"), None),
-    "preview-of-a-file-that-is-not-there": (["synthesis", "split", "--preview", "p.json"], None),
-    "apply": (["synthesis", "split", "--apply", "p.json"], None),
-    "apply-with-a-group": (["synthesis", "split", "--apply", "p.json", "--group", "0" * 32], None),
     "recover": (["synthesis", "split", "--recover"], None),
     "undo": (["synthesis", "split", "--undo", "0" * 32], None),
     "no-choice": (["synthesis", "split"], None),
@@ -292,6 +279,50 @@ DEFERRED = {
     "a-missing-topic": (["synthesis", "split", "--candidate", "s:queues#basics"], None),
     "a-store-that-is-not-there": (["--root", "NOWHERE", *STATUS], None),
 }
+
+
+# What Python refuses and the binary words itself: same code, output and files as Python, an error line.
+REFUSED_NATIVELY = {
+    "a-section-named-twice": (
+        candidate(),
+        store_file("syntheses/queues.md", QUEUES + "\n## Basics!\n\nAgain.\n"),
+    ),
+    "the-part-is-a-broken-synthesis": (
+        candidate("s:broken#x"),
+        store_file("syntheses/broken.md", "no frontmatter\n"),
+    ),
+    "another-synthesis-without-a-summary": (
+        candidate(),
+        store_file("syntheses/broken.md", QUEUES.replace("## Summary", "## Intro")),
+    ),
+    "an-unknown-topic-with-spaces": (candidate(topic="Loose Topic"), None),
+    "a-proposal-that-is-a-folder": (["synthesis", "split", "--preview", "home"], None),
+    "a-proposal-that-is-not-utf8": (
+        ["synthesis", "split", "--apply", "p.json"],
+        lambda work: (work / "home" / "proj" / "p.json").write_bytes(b'{"a": "\xff"}'),
+    ),
+    "no-such-part": (candidate("s:queues#nothing"), None),
+    "no-such-synthesis": (candidate("s:nothing#basics"), None),
+    "no-section": (candidate("s:queues"), None),
+    "empty-section": (candidate("s:queues#"), None),
+    "the-summary": (candidate("s:queues#summary"), None),
+    "no-such-topic": (candidate(topic="vault"), None),
+    "too-few-notes": (candidate("s:queues#last"), None),
+    "an-occupied-destination": (candidate(), store_file("syntheses/queue.md", SHARDS)),
+    "two-destinations": (candidate(topic="shard"), a_shared_destination),
+    "a-broken-synthesis": (candidate(), store_file("syntheses/broken.md", "no frontmatter\n")),
+    "a-reference-that-is-no-handle": (candidate("s:Queues#basics"), None),
+    "preview-of-a-file-that-is-not-there": (["synthesis", "split", "--preview", "p.json"], None),
+    "apply": (["synthesis", "split", "--apply", "p.json"], None),
+    "apply-with-a-group": (["synthesis", "split", "--apply", "p.json", "--group", "0" * 32], None),
+}
+
+
+@pytest.mark.parametrize("case", REFUSED_NATIVELY, ids=str)
+def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
+    args, setup = REFUSED_NATIVELY[case]
+    code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
