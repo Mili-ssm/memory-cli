@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import memory_cli
 import pytest
+from parity.write_cli_world import write_launcher
+from support import process_mode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,16 +34,17 @@ def build_install(root: Path, binary: Path) -> Install:
         scripts.mkdir(parents=True)
         (root / "pyvenv.cfg").write_text("include-system-site-packages = false\n", encoding="utf-8")
         shutil.copy2(binary, scripts / "mem.exe")
-        stub = compile_stub(root, scripts / "mem-py.exe")
-        shutil.copy2(stub, scripts / "python.exe")  # the binary only needs the interpreter to exist
+        stub = compile_stub(
+            root, scripts / "python.exe"
+        )  # the binary only needs the interpreter to exist
+        if process_mode.handover_allowed():
+            shutil.copy2(stub, scripts / "mem-py.exe")
         mem = scripts / "mem.exe"
     else:
         (root / "bin").mkdir(parents=True)
         python = root / "bin" / "python"
         python.symlink_to("/bin/sh")
-        launcher = root / "bin" / "mem-py"
-        launcher.write_text(f"#!{python}\nexit {DEFERRED}\n")
-        launcher.chmod(0o755)
+        write_launcher(root / "bin" / "mem-py", f"#!{python}\nexit {DEFERRED}\n")
         shutil.copy2(binary, root / "bin" / "mem")
         site = root / "lib" / "python3.99" / "site-packages"
         mem = root / "bin" / "mem"

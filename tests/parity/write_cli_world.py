@@ -19,12 +19,35 @@ from typing import TYPE_CHECKING, Any
 
 from memory_cli.core import frontmatter
 from parity import yaml_canon
+from support import process_mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 MEM_NAME = "mem.exe" if os.name == "nt" else "mem"  # Windows starts a program by its suffix
 LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+
+
+def place_launcher(folder: Path, launcher: Path = LAUNCHER) -> None:
+    """Lays `launcher` (the `mem-py` the binary hands over to) beside the Rust binary in `folder`. `MEM_IMPL=rust-only`
+    lays out nothing, so a test that only passes through Python fails there: it is not native."""
+    if process_mode.handover_allowed():
+        shutil.copy2(launcher, folder)
+
+
+def write_launcher(target: Path, text: str) -> None:
+    """A stub `mem-py` (a script) at `target`; `MEM_IMPL=rust-only` writes none, as `place_launcher` copies none."""
+    if process_mode.handover_allowed():
+        target.write_text(text, encoding="utf-8", newline="\n")
+        target.chmod(0o755)
+
+
+def drop_launcher(folder: Path) -> None:
+    """Removes the `mem-py` beside the binary. Strict where hand-overs are allowed (a missing one is a broken
+    precondition); `MEM_IMPL=rust-only` laid none out."""
+    (folder / "mem-py").unlink(missing_ok=not process_mode.handover_allowed())
+
+
 TODAY = datetime.date(2026, 12, 6)
 NOW = "1796544000"  # 2026-12-06T08:00:00Z
 PINNED_STAMP = "2026-12-06T08:00:00Z"

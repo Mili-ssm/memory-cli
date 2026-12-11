@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from memory_cli.core import frontmatter
 from parity import corpus
-from parity.write_cli_world import LAUNCHER, MEM_NAME
+from parity.write_cli_world import LAUNCHER, MEM_NAME, place_launcher
 from support import process_mode
 
 _BINARY_ENV = os.environ.get(
@@ -82,5 +82,20 @@ def beside(mem_binary, tmp_path_factory) -> list[str]:
         pytest.skip("no mem-py launcher in this environment")
     folder = tmp_path_factory.mktemp("bin")
     shutil.copy2(mem_binary, folder / MEM_NAME)
-    shutil.copy2(LAUNCHER, folder)
+    place_launcher(folder)
     return [str(folder / MEM_NAME)]
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _count_direct_rust_starts():
+    """A test that runs a Rust binary itself (`lone`, `beside`, an install of its own) bypasses `process_mode`:
+    count those starts too, so `MEM_IMPL=rust-only` sees which tests started the binary."""
+    original = subprocess.Popen.__init__
+
+    def counting(self, args, *rest, **named):
+        process_mode.note_direct_start(args)
+        original(self, args, *rest, **named)
+
+    subprocess.Popen.__init__ = counting  # type: ignore[method-assign]
+    yield
+    subprocess.Popen.__init__ = original  # type: ignore[method-assign]

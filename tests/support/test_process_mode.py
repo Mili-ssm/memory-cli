@@ -1,9 +1,12 @@
 """The process-mode runner itself: bytes pass through unchanged, and a hung run ends with its whole tree."""
 
 import os
+import shutil
 import subprocess
 import sys
+import sysconfig
 import time
+from pathlib import Path
 
 import pytest
 from support import process_mode
@@ -58,3 +61,74 @@ def test_an_entry_without_a_binary_runs_python_in_rust_mode(monkeypatch, tmp_pat
     monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
     monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path))
     assert process_mode.mem_command("mem-auto")[-2:] == ["--bin", "mem-auto"]
+
+
+def test_rust_only_is_rust_without_a_launcher(monkeypatch, tmp_path):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    assert process_mode.rust() and not process_mode.handover_allowed()
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_MODE)
+    assert process_mode.rust() and process_mode.handover_allowed()
+    binary = tmp_path / "mem"
+    binary.write_text("")
+    folder = tmp_path / "lay"
+    folder.mkdir()
+    process_mode._lay_out(str(folder), {"mem": binary}, None)
+    assert [p.name for p in folder.iterdir()] == [process_mode._exe("mem")]
+
+
+def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkeypatch, tmp_path):
+    built = tmp_path / "built"
+    built.mkdir()
+    binaries = {}
+    for name in process_mode.RUST_BINARIES:
+        binaries[name] = built / process_mode._exe(name)
+        binaries[name].write_text("")
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    monkeypatch.setattr(process_mode, "_rust_binaries", lambda: binaries)
+    monkeypatch.setitem(process_mode._RUST, "dir", None)
+    monkeypatch.delenv(process_mode.RUST_DIR_VAR, raising=False)  # `prepare` sets it
+    folder = process_mode.prepare()
+    assert folder
+    try:
+        assert not any(p.name.startswith("mem-py") for p in Path(folder).rglob("*"))
+        process_mode.reset_starts()
+        assert process_mode.mem_command(None) == [str(process_mode._binary_path(folder, "mem"))]
+        assert process_mode.starts() == (1, 0)
+
+        process_mode.mem_command("mem-auto")  # no binary of its own: Python
+        assert process_mode.starts() == (1, 1)
+    finally:
+        shutil.rmtree(folder)
+        os.environ.pop(process_mode.RUST_DIR_VAR, None)
+
+
+def test_a_binary_run_by_its_own_path_counts_as_a_rust_start(monkeypatch, tmp_path):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    monkeypatch.setitem(process_mode._RUST, "dir", str(tmp_path / "session"))
+    process_mode.reset_starts()
+    elsewhere = tmp_path / "lone"
+    elsewhere.mkdir()
+    process_mode.note_direct_start([str(elsewhere / process_mode._exe("mem")), "stats"])
+    process_mode.note_direct_start([str(elsewhere / "mem-py")])  # the launcher is not a binary
+    session = tmp_path / "session"
+    session.mkdir()
+    process_mode.note_direct_start([
+        str(session / process_mode._exe("mem"))
+    ])  # `mem_command` counted it
+    assert process_mode.starts() == (1, 0)
+
+
+def test_python_starts_by_a_tests_own_path_count_once(monkeypatch):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    process_mode.reset_starts()
+    process_mode.note_direct_start([sys.executable, "-m", "memory_cli", "stats"])
+    process_mode.note_direct_start([sys.executable, "-c", "pass"])
+    process_mode.note_direct_start([
+        sys.executable,
+        "-P",
+        "-m",
+        "memory_cli",
+    ])  # `mem_command` counted it
+    scripts = Path(sysconfig.get_path("scripts"))
+    process_mode.note_direct_start([str(scripts / "mem-py")])  # the Python oracle's launcher
+    assert process_mode.starts() == (0, 3)

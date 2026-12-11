@@ -14,7 +14,14 @@ import sys
 import time
 
 import pytest
-from parity.write_cli_world import Machine, environment, init_project, pinned_env, reset
+from parity.write_cli_world import (
+    Machine,
+    environment,
+    init_project,
+    pinned_env,
+    reset,
+    write_launcher,
+)
 
 if (
     os.name == "nt"
@@ -49,14 +56,11 @@ class Run:
         folder = tmp_path / "bin"
         folder.mkdir()
         shutil.copy2(mem_binary, folder / "mem")
-        stub = folder / "mem-py"
-        stub.write_text(
+        write_launcher(
+            folder / "mem-py",
             f'#!/bin/sh\ncat > /dev/null\ngrep SigIgn /proc/$$/status > "$STUB/ignored" 2>/dev/null\n'
             f': > "$STUB/started"\n{script}\n',
-            encoding="utf-8",
-            newline="\n",
         )
-        stub.chmod(0o755)
         self.out = tmp_path / "out"
         self.out.mkdir()
         work = reset(machine, tmp_path / "work")

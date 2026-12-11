@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from memory_cli.commands import read
 from parity import corpus
+from parity.write_cli_world import place_launcher
 
 pytestmark = pytest.mark.slow
 
@@ -185,7 +186,7 @@ def test_other_calls_run_through_python(args, env, prepare, mem_binary, tmp_path
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     shutil.copy2(mem_binary, bin_dir / "mem")
-    shutil.copy2(launcher, bin_dir)
+    place_launcher(bin_dir, launcher)
     source = edge_store(tmp_path / "source")
     results = []
     for name, command in (("python", [str(launcher)]), ("rust", [str(bin_dir / "mem")])):

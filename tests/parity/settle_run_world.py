@@ -27,6 +27,7 @@ from typing import NamedTuple
 
 from memory_cli.core import resources
 from memory_cli.settle import state as settle_state
+from parity.write_cli_world import place_launcher, write_launcher
 from support import process_mode
 from support.executables import WINDOWS, write_fake
 from support.fakes.claude import FakeClaude
@@ -82,7 +83,7 @@ def install(folder: Path) -> Install:
     bin_dir.mkdir(parents=True)
     for name in ("mem", "mem-settle"):
         shutil.copy2(found[name], bin_dir / name)
-    shutil.copy2(launcher, bin_dir / "mem-py")
+    place_launcher(bin_dir, launcher)
     hook = folder / "hook"
     hook.mkdir()
     (hook / "sitecustomize.py").write_text(HOOK, encoding="utf-8", newline="\n")
@@ -109,9 +110,7 @@ def deferral_install(folder: Path, log: Path) -> Install:
             f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\nexit 97\n', encoding="utf-8", newline="\n"
         )
         python.chmod(0o755)
-        launcher = bin_dir / "mem-py"
-        launcher.write_text(f"#!{python}\n", encoding="utf-8", newline="\n")
-        launcher.chmod(0o755)
+        write_launcher(bin_dir / "mem-py", f"#!{python}\n")
     for name in ("mem", "mem-settle"):
         shutil.copy2(found[name], bin_dir / found[name].name)
     package = Path(resources.__file__).resolve().parents[1]
