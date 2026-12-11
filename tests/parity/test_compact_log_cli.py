@@ -255,10 +255,7 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
 
 # What the binary hands to Python: `before` is true when it decides before standard input is read.
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
-    name: case
-    for name, case in hooks.DEFERRED.items()
-    if "args" not in case[1]
-    and name != "sandbox"  # the sandbox case of the other hooks stays theirs
+    name: case for name, case in hooks.DEFERRED.items() if "args" not in case[1]
 } | {
     "abbreviated-option": (hooks.summary("x"), {"args": ("compact-log", "--ho")}, True),
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),

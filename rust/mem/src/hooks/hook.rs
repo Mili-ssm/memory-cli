@@ -5,7 +5,7 @@
 //! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
 //! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
 //! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! a sandboxed session, and a `session-env` or `session-index` that its module hands over.
+//! and a `session-env` or `session-index` that its module hands over.
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -79,10 +79,6 @@ fn positional<'a>(words: &[&'a str]) -> Vec<&'a str> {
 
 /// What `mem hook WORDS...` runs natively, `None` when Python must (see the module text). `words` follows `hook`.
 fn plan(words: &[&str], env: &Env) -> Option<Native> {
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(env) {
-        return None;
-    }
     let codex = codex_host(words, env)?;
     let event = words.first().filter(|word| !word.starts_with('-'))?;
     match *event {
@@ -324,11 +320,17 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_can_hand_the_call_to_python() {
+    fn a_sandboxed_session_runs_the_same_events() {
         let sandboxed = env(&[("MEM_SANDBOX", "1")]);
-        assert!(plan(&["offload-policy"], &env(&[])).is_some());
-        assert_eq!(plan(&["offload-policy"], &sandboxed), None);
-        assert_eq!(plan(&["session-env"], &sandboxed), None);
+        assert_eq!(
+            plan(&["offload-policy"], &sandboxed),
+            Some(Native::OffloadPolicy { codex: false })
+        );
+        assert_eq!(plan(&["session-env"], &sandboxed), Some(Native::SessionEnv));
+        assert_eq!(
+            plan(&["session-index"], &sandboxed),
+            Some(Native::SessionIndex)
+        );
     }
 
     #[test]

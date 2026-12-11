@@ -1,7 +1,6 @@
 //! `mem hook session-start-sync`: the port of `hooks/session_start_sync.py`. Silent, always exit 0, and it never reads
 //! standard input (`NO_INPUT`). With a store configured it starts `mem history commit --hook --detached --point
-//! start` detached with its input closed; without one (or in the sandbox, which `plan` hands to Python) nothing
-//! starts.
+//! start` detached with its input closed; without one (or in the sandbox, as Python) nothing starts.
 //!
 //! The store is the one `store_env.store_env` exports: the option, else the first line of the `store` config file,
 //! else the marked default store; a store already in `MEM_STORE` also counts. Python spells the default store with
@@ -11,7 +10,7 @@
 use super::detached;
 use mem::installation;
 use mem_core::config::{self, Env};
-use mem_core::platform::WINDOWS;
+use mem_core::platform::{WINDOWS, sandbox};
 
 const OPTION_STORE: &str = "CLAUDE_PLUGIN_OPTION_STORE";
 const OPTION_MEMORIES: &str = "CLAUDE_PLUGIN_OPTION_MEMORIES";
@@ -57,6 +56,9 @@ pub(super) fn exported(env: &Env) -> Option<Env> {
 
 /// Runs the handler; `None` when Python must (nothing was started or written).
 pub(super) fn run(env: &Env) -> Option<()> {
+    if sandbox::active(env) {
+        return Some(());
+    }
     let exported = exported(env)?;
     if exported.get_exact("MEM_STORE").is_none_or(str::is_empty) {
         return Some(());

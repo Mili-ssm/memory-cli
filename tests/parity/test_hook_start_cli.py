@@ -222,6 +222,34 @@ def test_session_start_sync_starts_the_history_commit_detached(rig):
     assert done.child_stdin == b""  # closed, as Python's `DEVNULL`
 
 
+def without_mem_py(rig, args: list[str], stdin: str = "", **env: str | None):
+    """The binary alone (no `mem-py` to hand the call to): a hand-over would fail naming it."""
+    folder, command, root = rig
+    root.mkdir(exist_ok=True)
+    (folder / "mem-py").unlink()
+    return call([str(command)], args, root, stdin, **env)
+
+
+@POSIX
+def test_a_sandboxed_session_starts_no_sync(rig):
+    env = {"CLAUDE_PLUGIN_OPTION_STORE": "/the/store", "MEM_SANDBOX": "1"}
+    done = both(rig, SYNC, child=False, **env)
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+    alone = without_mem_py(rig, SYNC, **env)
+    assert (alone.returncode, alone.stdout, alone.stderr) == (0, b"", b"")
+    assert_nothing_started(rig[0])
+
+
+@POSIX
+def test_a_sandboxed_pre_compact_still_starts_the_capture(rig):
+    done = both(rig, PRE, '{"a": 1}', CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true", MEM_SANDBOX="1")
+    assert (done.code, done.out) == (0, (handoff.INSTRUCTION + "\n").encode())
+    assert done.child is not None
+    assert "MEM_SANDBOX=1\n" in done.child
+    # a hand-over would run `mem-py hook pre-compact` in the interpreter: only the binary's own start has these arguments
+    assert "args: -P -m memory_cli --bin mem-capture auto --trigger pre-compact" in done.child
+
+
 @POSIX
 def test_session_start_sync_takes_the_store_from_the_config_file_or_the_environment(rig):
     _, _, root = rig
@@ -270,10 +298,8 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
     [
         ([*SYNC, "--host", "codex"], {}),
         (SYNC, {"MEM_HOST": "codex"}),
-        (SYNC, {"MEM_SANDBOX": "1"}),
         ([*PRE, "--host", "codex"], {}),
         (PRE, {"MEM_HOST": "codex"}),
-        (PRE, {"MEM_SANDBOX": "1"}),
         (["hook", "session-start-sync", "--host", "other"], {}),
     ],
 )
@@ -485,6 +511,13 @@ def test_session_end_starts_the_capture_and_the_tail_as_python_does(end_rig):
 
 
 @POSIX
+def test_a_sandboxed_session_end_starts_the_same_children(end_rig):
+    done = both_end(end_rig, "{}", count=2, env={**FULL, "MEM_SANDBOX": "1"})
+    assert (done.code, done.out, done.err) == (0, b"", b"")
+    assert all("MEM_SANDBOX=1\n" in seen for seen, _ in done.children.values())
+
+
+@POSIX
 def test_session_end_without_capture_starts_only_the_tail(end_rig):
     done = both_end(
         end_rig, "x", env={"CLAUDE_PLUGIN_OPTION_STORE": "/s", "CLAUDE_CODE_EXECPATH": "/c"}
@@ -549,7 +582,6 @@ def test_session_end_refuses_the_protocols_python_refuses_and_starts_nothing(val
     [
         ([*END, "--host", "codex"], {}),
         (END, {"MEM_HOST": "codex"}),
-        (END, {"MEM_SANDBOX": "1"}),
         ([*END, "--host", "other"], {}),
         ([*END, "--tail"], {}),
         ([*END, "--tail", "--claude", "/c", "--auto"], {}),

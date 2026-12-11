@@ -269,7 +269,8 @@ struct Places {
 /// folders' memories, the project's marked `from repository` where git tracks them.
 fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
     let env = request.env;
-    let folders = Folders::new(env, sandbox::active(env))?;
+    let sandboxed = sandbox::active(env);
+    let folders = Folders::new(env, sandboxed)?;
     let project = folders.project_root(request.cwd, None)?;
     let store_dir = request.store.filter(|s| is_dir(s)).map(Path::to_owned);
     let memories_root = folders.memories_root(store_dir.as_deref())?;
@@ -285,6 +286,8 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         None => None,
     };
     let registry = match &project {
+        // a sandboxed session writes no registry (`shared.register_project`)
+        _ if sandboxed => None,
         Some(project) if request.writes_registry => {
             register::plan(env, project, day)?.filter(register::Planned::changes)
         }

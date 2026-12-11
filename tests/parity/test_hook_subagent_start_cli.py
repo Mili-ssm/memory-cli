@@ -131,6 +131,14 @@ def test_both_texts_are_seen(commands, tmp_path):
     assert said[1].endswith(b'needs."}}\n')
 
 
+@pytest.mark.parametrize("kind", ["Explore", "memory-curator"])
+def test_a_sandboxed_session_gets_the_same_text(kind, commands, tmp_path):
+    env = {"MEM_SANDBOX": "1"}
+    python = side(commands["python"], tmp_path / "python", agent(kind), env=env)
+    assert side(commands["lone"], tmp_path / "lone", agent(kind), env=env) == python
+    assert python[0] == 0
+
+
 @pytest.mark.parametrize("args", [[], ["--host", "claude"], ["--host=claude", "extra"]])
 def test_claude_host_arguments(args, commands, tmp_path):
     python = side(commands["python"], tmp_path / "python", INPUTS["plain-agent"], args)
@@ -161,7 +169,6 @@ PRE_STDIN = {
     "bad-host": {"args": ["--host", "other"]},
     "host-without-value": {"args": ["--host"]},
     "gone-cwd": {"gone_cwd": True},
-    "sandbox": {"env": {"MEM_SANDBOX": "1"}},
 }
 
 PREFLIGHT = {

@@ -8,7 +8,7 @@ refreshes the project's `seen` date), so a case that wants no write starts from 
 
 A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
 cases the binary hands over (the day's due-note count missing, `--hook`, the Codex host with no `mem` on PATH, a
-sandbox, a parse error)
+pinned protocol, a parse error)
 run against the binary with `mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
@@ -731,15 +731,29 @@ def test_a_call_the_binary_does_not_answer_goes_to_python(
         assert err
 
 
-@pytest.mark.parametrize(
-    "extra",
-    [{"MEM_SANDBOX": "1"}, {"MEM_REQUIRE_PROTOCOL": "2"}],
-    ids=["sandbox", "protocol"],
-)
-def test_a_sandbox_or_a_pinned_protocol_goes_to_python(
-    extra, commands, lone_commands, shared, tmp_path
-):
-    handed_over(commands, lone_commands, shared, tmp_path, ["--list", "2"], env=extra, warm=False)
+def test_a_pinned_protocol_goes_to_python(commands, lone_commands, shared, tmp_path):
+    env = {"MEM_REQUIRE_PROTOCOL": "2"}
+    handed_over(commands, lone_commands, shared, tmp_path, ["--list", "2"], env=env, warm=False)
+
+
+@pytest.mark.parametrize("args", [[], ["--list", "3"]], ids=["plain", "list"])
+def test_a_sandboxed_start_is_native_and_writes_no_registry(args, lone_commands, shared, tmp_path):
+    """Python writes no registry in a sandbox: a registry that lists the project, with an older `seen` date that a
+    start outside a sandbox would refresh, keeps its bytes (the same on both sides, `compare` checks)."""
+    listed = {
+        "demo": {"path": str(shared.project.resolve()), "seen": "2026-12-01", "link": None},
+    }
+
+    def list_the_project(data: Path) -> None:
+        content = json.dumps(listed, indent=2, ensure_ascii=False) + "\n"
+        (data / "projects.json").write_text(content, encoding="utf-8", newline="\n")
+
+    code, _, _, before, after = compare(
+        lone_commands, shared, tmp_path, args, env={"MEM_SANDBOX": "1"}, mutate=list_the_project
+    )
+    assert code == 0
+    assert before is not None
+    assert after == before
 
 
 MEM_NAMES = ("mem.exe", "mem.cmd", "mem.bat", "mem.com") if os.name == "nt" else ("mem",)
