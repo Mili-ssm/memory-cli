@@ -1,10 +1,18 @@
-//! `mem synthesis new` (`commands/synthesis.py` `_synthesis_create`): the file of a synthesis with an empty summary.
+//! `mem synthesis new` (`commands/synthesis.py` `_synthesis_create`): the file of a synthesis with its summary.
 //!
-//! Native for the call that gives the title, the topics and the slug. The steps: the decisions (the scans of the
-//! texts, the plan in `plan.rs`, the topics the other syntheses cover in `covered.rs`, the path) come first and
-//! any of them can hand the call to Python; the writes follow in Python's order (the forbidden-terms list when
-//! there was none, the folder, the file), then the usage line. The summary comes from `--summary-file` (a file or
-//! standard input, read as `add` reads its text); every refusal of Python's goes to Python. Python takes no write lock and touches no index for this command.
+//! Native for the call that gives the title, the topics and the slug, in Python's order: the topics (`plan.rs`,
+//! with the topics the other syntheses cover in `covered.rs`), the summary from `--summary-file` (a file or standard
+//! input, read as `add` reads its text), the scans of the texts, the slug and the plan, then the writes (the
+//! forbidden-terms list when there was none, the folder, the file) and the usage line. Every refusal of Python's
+//! for the call is answered here with its words and exit code (1, or 4 and 5 from the scans), and nothing is
+//! written but the forbidden-terms list, which Python makes before it scans. Python takes no write lock and
+//! touches no index for this command.
+//!
+//! Left to Python before any write, for what this port cannot judge as Python does: a summary on standard input
+//! Python decodes differently or one it can only read; a synthesis in the store that Python loads with an error it
+//! does not tell for certain (a YAML error, a heading with an accent, a carriage return, bytes that are not
+//! UTF-8; the others it skips as Python does); a `topics.yaml` Python words itself; a title or topic with a
+//! control character (Python dumps it escaped); no place for the forbidden-terms list, or one that cannot be read.
 //!
 //! `add` and `append` (a section added, text added to one) are in `part.rs`, with the edits of the file in
 //! `section.rs`, the part Python accepts in `sources.rs` and the headings of a file in `headings.rs`. What
@@ -46,12 +54,13 @@ pub(in crate::notes) use self::verdict::{
 };
 
 use self::covered::covered_by;
-use self::plan::{Options, Plan, plan};
+use self::part::{Unread, body_text};
+use self::plan::{Options, Plan, Stop, checked_topics, plan};
 pub(in crate::notes) use self::plan::{is_handle, render};
-use super::topics::Topics;
+use super::topics::{Topics, TopicsError};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer, done, screen, writable_store};
+use crate::memories::{Outcome, Screened, defer, done, screen_refusing, writable_store};
 use crate::usage::{self, Json};
 use std::io::Write;
 use std::path::Path;
@@ -75,32 +84,41 @@ pub struct Request<'a> {
     pub today: &'a str,
 }
 
-/// The decisions that need the store; `Defer` when Python must answer. Nothing has been written.
-fn decide(call: &Request, root: &Path, summary: &str) -> Result<Plan, Outcome> {
-    let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
-    let folder = root.join(FOLDER);
-    let covered = covered_by(&folder).or_else(|_| defer("a synthesis Python reads differently"))?;
-    let options = Options {
-        title: call.title,
-        topics: call.topics,
-        slug: call.slug,
-        summary,
-        today: call.today,
-    };
-    let planned = plan(&options, &known, &covered).or_else(defer)?;
-    let folder_ok = match std::fs::symlink_metadata(&folder) {
-        Ok(meta) => meta.is_dir(),
-        Err(_) => files::is_dir(root),
-    };
-    let target = root.join(&planned.rel);
-    if !folder_ok || std::fs::symlink_metadata(&target).is_ok() {
-        return defer("a path Python refuses or cannot make");
-    }
-    Ok(planned)
-}
-
+/// An answer of Python's: its message on standard error and exit code 1 (`cmd_synthesis`).
 fn failed(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 1)
+}
+
+/// `_synthesis_new_topics`: the topics of the call, or the refusal. `Defer` for a store this port reads
+/// differently.
+fn topics_of<'a>(call: &Request<'a>, root: &Path) -> Result<Vec<&'a str>, Outcome> {
+    let known = match Topics::load(root) {
+        Ok(known) => known,
+        Err(TopicsError::Message(message)) => return Err(failed(&message)),
+        Err(TopicsError::Unsupported) => return defer("topics Python words itself"),
+    };
+    let covered = covered_by(&root.join(FOLDER))
+        .or_else(|_| defer("a synthesis Python reads differently"))?;
+    checked_topics(call.topics, &known, &covered).map_err(|message| failed(&message))
+}
+
+/// `_synthesis_text`: the summary, empty without `--summary-file`.
+fn summary_of(call: &Request) -> Result<String, Outcome> {
+    match call.summary_file {
+        None | Some("") => Ok(String::new()),
+        Some(source) => body_text(source, call.stdin).map_err(|why| match why {
+            Unread::Refused(message) => failed(&message),
+            Unread::Unjudged => Outcome::Defer("a summary Python reads differently".to_owned()),
+        }),
+    }
+}
+
+/// A refusal after the scans: Python made the forbidden-terms list before the scans read it, so the call does too.
+fn refusal(screened: &Screened, message: &str) -> Outcome {
+    match screened.make_list() {
+        Ok(()) => failed(message),
+        Err(outcome) => outcome,
+    }
 }
 
 /// The side effects in Python's order: the folder, then the file, never over another.
@@ -131,14 +149,16 @@ pub fn new_synthesis(call: &Request) -> Outcome {
         Ok(root) => root,
         Err(outcome) => return outcome,
     };
-    let Some(summary) = call
-        .summary_file
-        .map_or(Some(String::new()), |source| read_body(source, call.stdin))
-    else {
-        return Outcome::Defer("a summary Python reads differently or refuses".to_owned());
+    let listed = match topics_of(call, root) {
+        Ok(listed) => listed,
+        Err(outcome) => return outcome,
+    };
+    let summary = match summary_of(call) {
+        Ok(summary) => summary,
+        Err(outcome) => return outcome,
     };
     // Python scans the title and the summary for a secret, the title, slug and summary for a forbidden term.
-    let screened = match screen(
+    let screened = match screen_refusing(
         call.env,
         (&[call.title, &summary], &[call.title, call.slug, &summary]),
         "synthesis",
@@ -148,9 +168,16 @@ pub fn new_synthesis(call: &Request) -> Outcome {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
-    let planned = match decide(call, root, &summary) {
+    let options = Options {
+        title: call.title,
+        slug: call.slug,
+        summary: &summary,
+        today: call.today,
+    };
+    let planned = match plan(&options, &listed) {
         Ok(planned) => planned,
-        Err(outcome) => return outcome,
+        Err(Stop::Refused(message)) => return refusal(&screened, &message),
+        Err(Stop::Unjudged(why)) => return Outcome::Defer(why.to_owned()),
     };
     if let Err(outcome) = screened.make_list() {
         return outcome;

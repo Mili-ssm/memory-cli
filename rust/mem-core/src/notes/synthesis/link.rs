@@ -1,13 +1,18 @@
 //! `mem synthesis attach NOTE s:HANDLE#SECTION` (`commands/edit.py` `_attach`) and the section a note is linked to
 //! (`commands/common.py` `_section_ref`, shared with `mem new --part-of`).
 //!
-//! Native for a knowledge note this port reads as Python does (UTF-8, LF, no byte order mark, a frontmatter block)
-//! and a synthesis it loads. The decisions (the note, the section, the new text, the log) come first and any of
-//! them can hand the call to Python; the refusals Python words before it writes (no note, ambiguous, not a
-//! knowledge note, no such section) are answered with exit code 2. The writes follow in Python's order: the log
+//! Native for a knowledge note this port reads as Python does (UTF-8, LF, no byte order mark) and a synthesis it
+//! loads or knows for certain that Python does not (`covered::broken_reason`). The decisions (the note, the
+//! section, the new text, the log) come first and any of them can hand the call to Python; every refusal of
+//! Python's is answered with exit code 2 and its words (no note, ambiguous, not a knowledge note, a synthesis that
+//! does not load, no such section) and, for a note with no frontmatter, after the log line Python writes first.
+//! Left to Python: a note with a carriage return or a byte order mark, a synthesis whose error is not one this
+//! port can tell, a log Python cannot append to (its message carries the system's error text), and the argparse
+//! answers (clap's own text comes later, owner ruling). The writes follow in Python's order: the log
 //! line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches no
 //! index for this command.
 
+use super::covered::broken_reason;
 use super::part::{log_is_usable, split_ref};
 use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
@@ -36,6 +41,20 @@ pub(in crate::notes) enum Unlinked {
     Defer(&'static str),
 }
 
+/// `_section_ref` for a synthesis that does not load: Python's message when the error is one this port sees for
+/// certain (`covered::broken_reason`), else a deferral.
+fn failed_to_load(root: &Path, name: &str) -> Unlinked {
+    let file = format!("{name}.md");
+    let reason = std::fs::read(root.join("syntheses").join(&file))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| broken_reason(&text).ok().flatten());
+    match reason {
+        Some(reason) => Unlinked::Refused(format!("{file}: ValueError: {reason}")),
+        None => Unlinked::Defer("a synthesis Python reads differently"),
+    }
+}
+
 /// `_section_ref`: the section `s:<handle>#<section>` names.
 pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Linked, Unlinked> {
     let (name, section) = split_ref(reference);
@@ -51,7 +70,7 @@ pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Link
         return Err(missing());
     };
     let Ok(found) = load_one(root, name) else {
-        return Err(Unlinked::Defer("a synthesis Python reads differently"));
+        return Err(failed_to_load(root, name));
     };
     let Some((loaded, _)) = found else {
         return Err(missing());
@@ -94,16 +113,36 @@ fn ambiguous(arg: &str, found: &[String]) -> Outcome {
     done(String::new(), text, 2)
 }
 
-/// The note as Python reads it (`_read_text` changes nothing in it) and its new text; `None` for what this port does
-/// not judge.
-fn linked_text(path: &Path, rel: &str, linked: &Linked) -> Option<(String, String)> {
-    let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
+/// The note as Python reads it (`_read_text` changes nothing in it) and what the call makes of it.
+enum Read {
+    /// The new text of the note.
+    Linked { before: String, after: String },
+    /// Python logs the note and then refuses: it has no frontmatter.
+    NoFrontmatter { before: String },
+    /// Something this port does not judge.
+    Unjudged,
+}
+
+fn read_note(path: &Path, rel: &str, linked: &Linked) -> Read {
+    let Some(text) = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+    else {
+        return Read::Unjudged;
+    };
     if text.contains('\r') || text.starts_with(BOM) {
-        return None;
+        return Read::Unjudged;
     }
-    let stamp = note_fingerprint(&linked.text, &format!("../{rel}"))?;
-    let new = set_part_of(&text, &linked.part_of, &stamp)?;
-    Some((text, new))
+    let Some(stamp) = note_fingerprint(&linked.text, &format!("../{rel}")) else {
+        return Read::Unjudged;
+    };
+    match set_part_of(&text, &linked.part_of, &stamp) {
+        Some(after) => Read::Linked {
+            before: text,
+            after,
+        },
+        None => Read::NoFrontmatter { before: text },
+    }
 }
 
 /// Runs `mem synthesis attach`: the answer, or `Defer` before anything was written.
@@ -128,17 +167,25 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
         Err(Unlinked::Refused(message)) => return refused(&message),
         Err(Unlinked::Defer(why)) => return Outcome::Defer(why.to_owned()),
     };
-    let Some((before, after)) = linked_text(&path, &rel, &linked) else {
+    let read = read_note(&path, &rel, &linked);
+    if matches!(read, Read::Unjudged) {
         return Outcome::Defer("a note Python reads or words differently".to_owned());
-    };
+    }
     let log = root.join(".curation-log");
     if !log_is_usable(&log) {
         return Outcome::Defer("a curation log Python cannot append to".to_owned());
     }
+    let (Read::Linked { before, .. } | Read::NoFrontmatter { before }) = &read else {
+        return Outcome::Defer("a note Python reads or words differently".to_owned());
+    };
     // `edit._log_note` stamps with the real clock, which no test pin changes (the usage line below does honor it).
-    if let Err(error) = log_text_before(&log, (&rel, "attach"), &before, &usage::utc_now()) {
+    if let Err(error) = log_text_before(&log, (&rel, "attach"), before, &usage::utc_now()) {
         return refused(&files::io_error(&log, &error).message);
     }
+    let Read::Linked { after, .. } = &read else {
+        // Python wrote the log line, then found no frontmatter to put the link in
+        return refused("the note has no frontmatter");
+    };
     if let Err(error) = safe_io::replace_file(&path, after.as_bytes(), None) {
         return refused(&files::io_error(&path, &error).message);
     }

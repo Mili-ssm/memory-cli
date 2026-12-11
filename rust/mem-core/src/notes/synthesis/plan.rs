@@ -2,11 +2,12 @@
 //! `syntheses/edit.py` `render_new`, `create`): from the options, the known topics and the topics the other
 //! syntheses cover to the file's path and text.
 //!
-//! The plan answers only what Python accepts. Every refusal of Python (no topic, an unknown topic, a topic another
-//! synthesis covers, a slug that is not a handle) and every input this port cannot vouch for is `Err` with the
-//! reason, and the command hands the call over before it writes.
+//! Every refusal of Python (no topic, an unknown topic, a topic another synthesis covers, a slug that is not a
+//! handle) is `Err` with Python's message; an input this port cannot vouch for is `Err` with the reason, and the
+//! command hands the call over before it writes.
 
 use super::super::topics::Topics;
+use super::covered::Covering;
 use crate::py;
 use crate::yaml::{Layout, Value, dump};
 
@@ -28,7 +29,6 @@ pub(super) struct Plan {
 /// The options of `mem synthesis new`; the summary is the text read from `--summary-file`, empty without it.
 pub(super) struct Options<'a> {
     pub title: &'a str,
-    pub topics: &'a str,
     pub slug: &'a str,
     pub summary: &'a str,
     pub today: &'a str,
@@ -48,28 +48,33 @@ fn text(value: &str) -> Value {
     Value::Str(value.to_owned())
 }
 
-/// The listed topics, each known and none covered by another synthesis (`covered` holds the topics of each).
-fn checked_topics<'a>(
+/// `_synthesis_new_topics`: the listed topics, each known and none covered by another synthesis (`covered`, by
+/// handle). `Err` is Python's message.
+pub(super) fn checked_topics<'a>(
     option: &'a str,
     known: &Topics,
-    covered: &[Vec<String>],
-) -> Result<Vec<&'a str>, Refused> {
+    covered: &[Covering],
+) -> Result<Vec<&'a str>, String> {
     let listed: Vec<&str> = option
         .split(',')
         .map(py::strip)
         .filter(|topic| !topic.is_empty())
         .collect();
     if listed.is_empty() {
-        return Err("no topic");
+        return Err("at least one topic is required".to_owned());
     }
-    if listed.iter().any(|topic| !known.contains(topic)) {
-        return Err("an unknown topic");
+    if let Some(topic) = listed.iter().find(|topic| !known.contains(topic)) {
+        return Err(format!(
+            "unknown topic '{topic}': use an id from topics.yaml or add it there"
+        ));
     }
-    let clash = covered
-        .iter()
-        .any(|other| listed.iter().any(|topic| other.iter().any(|t| t == topic)));
-    if clash {
-        return Err("a topic another synthesis covers");
+    for other in covered {
+        if let Some(topic) = listed.iter().find(|t| other.topics.iter().any(|o| o == *t)) {
+            return Err(format!(
+                "s:{} already covers the topic {topic}; add a part to it.",
+                other.handle
+            ));
+        }
     }
     Ok(listed)
 }
@@ -96,30 +101,37 @@ pub(in crate::notes) fn render(
         .replace(SUMMARY_SLOT, summary.trim_matches('\n')))
 }
 
-/// The plan of a synthesis: its file and text.
-pub(super) fn plan(
-    options: &Options,
-    known: &Topics,
-    covered: &[Vec<String>],
-) -> Result<Plan, Refused> {
+/// Why a synthesis has no plan.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Stop {
+    /// Python refuses it, with this message (`create`).
+    Refused(String),
+    /// Something this port does not write as Python does.
+    Unjudged(&'static str),
+}
+
+/// The plan of a synthesis: its file and text, for topics already checked by [`checked_topics`].
+pub(super) fn plan(options: &Options, listed: &[&str]) -> Result<Plan, Stop> {
     let Options {
         title,
-        topics,
         slug,
         summary,
         today,
+        ..
     } = *options;
-    if [title, topics, slug]
-        .iter()
-        .any(|value| value.chars().any(char::is_control))
-    {
-        return Err("a control character in a text");
-    }
-    let listed = checked_topics(topics, known, covered)?;
     if !is_handle(slug) {
-        return Err("a slug that is not a handle");
+        return Err(Stop::Refused(format!(
+            "invalid slug {}: use lowercase letters, digits and hyphens",
+            py::repr::repr(slug)
+        )));
     }
-    let rendered = render((title, &listed), summary, today)?;
+    // Python dumps a control character escaped; this emitter's escapes are not proven the same
+    if title.chars().any(char::is_control) || listed.iter().any(|t| t.chars().any(char::is_control))
+    {
+        return Err(Stop::Unjudged("a control character in a text"));
+    }
+    let rendered = render((title, listed), summary, today)
+        .map_err(|_| Stop::Unjudged("a value the emitter refuses"))?;
     Ok(Plan {
         rel: format!("syntheses/{slug}.md"),
         slug: slug.to_owned(),

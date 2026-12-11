@@ -5,9 +5,11 @@ syntheses, a data folder) is built once; each case resets a copy, runs the comma
 runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine (notes as their canonical
 tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with no `mem-py`
 beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call over.
-Python takes no write lock for this command, so none is tested. A note Python reads other than the binary does (no
-frontmatter, a carriage return, a byte order mark, bytes that are not UTF-8), a synthesis that does not load and every
-option are Python's.
+Python takes no write lock for this command, so none is tested. Every refusal of Python's is the binary's own, worded as
+Python words it (a note with no frontmatter after the log line Python writes first; a synthesis that does not load,
+with the error Python gives it). A note Python reads other than the binary does (a carriage return, a byte order
+mark, bytes that are not UTF-8), a synthesis whose error only Python can word (broken YAML, an accent in a heading), a
+log Python cannot append to and every option are Python's.
 """
 
 from __future__ import annotations
@@ -265,6 +267,11 @@ REFUSED = {
         f"mem: s:Bad Handle#a must name an existing synthesis section: {SECTION}\n",
     ),
     "unknown-section": (attach("lru", "s:queues#nowhere"), "mem: no section nowhere in s:queues\n"),
+    "empty-note": (attach(""), "mem: no note \n"),
+    "empty-target": (
+        attach("lru", ""),
+        f"mem:  must name an existing synthesis section: {SECTION}\n",
+    ),
     "empty-name": (
         attach("lru", "#"),
         f"mem: # must name an existing synthesis section: {SECTION}\n",
@@ -323,12 +330,6 @@ DEFERRED = {
     "one-word": (["synthesis", "attach", "lru"], {}),
     "three-words": (attach("lru", "s:queues#basics", "extra"), {}),
     "dash-note": (attach("-lru"), {}),
-    "empty-note": (attach(""), {}),
-    "no-frontmatter": (attach(), {"setup": stored("knowledge/cache/lru.md", "Body only.\n")}),
-    "open-frontmatter": (
-        attach(),
-        {"setup": stored("knowledge/cache/lru.md", "---\nclaim: x\n\nBody\n")},
-    ),
     "carriage-returns": (
         attach(),
         {"setup": stored("knowledge/cache/lru.md", NOTE.replace("\n", "\r\n").encode())},
@@ -338,10 +339,6 @@ DEFERRED = {
         {"setup": stored("knowledge/cache/lru.md", b"\xef\xbb\xbf" + NOTE.encode())},
     ),
     "broken-synthesis": (attach(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
-    "synthesis-without-summary": (
-        attach(),
-        {"setup": synthesis_is(QUEUES.replace("## Summary", "## Intro"))},
-    ),
     "accent-in-the-synthesis": (
         attach(),
         {"setup": synthesis_is(QUEUES + "\n## Résumé\n\ntext\n")},
@@ -361,6 +358,66 @@ DEFERRED = {
     "log-is-a-folder": (attach(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (attach(), {"setup": log_is_a_link}),
 }
+
+
+NO_FRONTMATTER = "mem: the note has no frontmatter\n"
+REFUSED_WITH_A_SETUP = {
+    # Python logs the note before it finds no frontmatter to put the link in
+    "no-frontmatter": (
+        attach(),
+        stored("knowledge/cache/lru.md", "Body only.\n"),
+        NO_FRONTMATTER,
+    ),
+    "open-frontmatter": (
+        attach(),
+        stored("knowledge/cache/lru.md", "---\nclaim: x\n\nBody\n"),
+        NO_FRONTMATTER,
+    ),
+    "synthesis-without-summary": (
+        attach(),
+        synthesis_is(QUEUES.replace("## Summary", "## Intro")),
+        "mem: queues.md: ValueError: the first section must be `## Summary`\n",
+    ),
+    "synthesis-without-frontmatter": (
+        attach(),
+        synthesis_is("## Summary\n\nx\n"),
+        "mem: queues.md: ValueError: no YAML frontmatter\n",
+    ),
+    "synthesis-with-a-list-as-frontmatter": (
+        attach(),
+        synthesis_is("---\n- a\n---\n\n## Summary\n"),
+        "mem: queues.md: ValueError: frontmatter is not a mapping\n",
+    ),
+    "synthesis-without-a-title": (
+        attach(),
+        synthesis_is(QUEUES.replace("title: Queues", "title: ''")),
+        "mem: queues.md: ValueError: title is missing\n",
+    ),
+    "synthesis-with-topics-that-are-not-ids": (
+        attach(),
+        synthesis_is(QUEUES.replace("[queue]", "[1]")),
+        "mem: queues.md: ValueError: topics must be a list of topic ids\n",
+    ),
+    "synthesis-without-a-date": (
+        attach(),
+        synthesis_is(QUEUES.replace("created: '2026-12-01'\n", "")),
+        "mem: queues.md: ValueError: created must be an ISO date\n",
+    ),
+    "synthesis-with-a-time": (
+        attach(),
+        synthesis_is(QUEUES.replace("updated: 2026-12-02", "updated: 2026-12-02 10:00:00")),
+        "mem: queues.md: ValueError: updated must be an ISO date\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_WITH_A_SETUP))
+def test_a_refusal_after_the_note_is_read_is_worded_as_python_words_it(
+    case, lone, machine, tmp_path
+):
+    args, setup, want = REFUSED_WITH_A_SETUP[case]
+    code, out, err = attached((lone, machine, tmp_path), args, setup)
+    assert (code, out, err) == (2, "", want)
 
 
 def test_a_sandboxed_attach_writes_what_python_writes(lone, machine, tmp_path):

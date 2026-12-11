@@ -58,6 +58,55 @@ fn a_reference_that_names_no_section_is_refused_in_pythons_words() {
 }
 
 #[test]
+fn a_note_with_no_frontmatter_is_logged_and_then_refused_as_python_does() {
+    let dir = store(b"Body only.\n");
+    let Outcome::Done {
+        stdout,
+        stderr,
+        code,
+    } = attach(dir.path(), "n", "s:t#basics")
+    else {
+        panic!("answered");
+    };
+    assert_eq!(
+        (stdout.as_str(), stderr.as_str(), code),
+        ("", "mem: the note has no frontmatter\n", 2)
+    );
+    let log = std::fs::read_to_string(dir.path().join(".curation-log")).expect("log");
+    assert!(log.contains("\"before\": \"Body only.\\n\""));
+    let note = std::fs::read(dir.path().join("knowledge/a/n.md")).expect("note");
+    assert_eq!(note, b"Body only.\n");
+}
+
+#[test]
+fn a_synthesis_that_does_not_load_is_refused_with_the_error_python_gives_it() {
+    let dir = store(NOTE.as_bytes());
+    let broken = SYNTHESIS.replace("## Summary", "## Intro");
+    std::fs::write(dir.path().join("syntheses/t.md"), broken).expect("synthesis");
+    let Err(Unlinked::Refused(message)) = section_ref(dir.path(), "s:t#basics") else {
+        panic!("refused");
+    };
+    assert_eq!(
+        message,
+        "t.md: ValueError: the first section must be `## Summary`"
+    );
+    std::fs::write(dir.path().join("syntheses/t.md"), "title: [oops\n").expect("synthesis");
+    let Err(Unlinked::Refused(message)) = section_ref(dir.path(), "s:t#basics") else {
+        panic!("refused");
+    };
+    assert_eq!(message, "t.md: ValueError: no YAML frontmatter");
+    std::fs::write(
+        dir.path().join("syntheses/t.md"),
+        "---\ntitle: [oops\n---\n",
+    )
+    .expect("synthesis");
+    assert!(matches!(
+        section_ref(dir.path(), "s:t#basics"),
+        Err(Unlinked::Defer(_))
+    ));
+}
+
+#[test]
 fn the_note_gets_the_link_and_the_log_the_old_text() {
     let dir = store(NOTE.as_bytes());
     let Outcome::Done { stdout, code, .. } = attach(dir.path(), "n", "s:t#basics") else {
@@ -78,7 +127,6 @@ fn a_note_this_port_does_not_read_as_python_does_is_left_unwritten() {
         b"---\nclaim: \xff\n---\n".to_vec(),
         NOTE.replace('\n', "\r\n").into_bytes(),
         [b"\xef\xbb\xbf", NOTE.as_bytes()].concat(),
-        b"Body only.\n".to_vec(),
     ] {
         let dir = store(&note);
         assert!(matches!(
