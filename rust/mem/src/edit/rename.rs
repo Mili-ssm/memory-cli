@@ -25,6 +25,9 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (note, new_stem) = words(rest)?;
     let env = Env::from_process();
     let root = config::resolve_store(root_arg, &env).ok()?;
+    if root.is_none() {
+        return cli::refuse_no_store(&env);
+    }
     let request = RenameRequest {
         store: root.as_deref(),
         note,

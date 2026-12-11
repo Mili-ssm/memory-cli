@@ -20,7 +20,7 @@ use std::path::Path;
 
 /// Everything `cmd_distinct` decides before its first write; `Err` is a deferral, or the refusal Python gives.
 fn decide(call: &Call, other: &str) -> Result<Pair, Outcome> {
-    if !call.handle.starts_with("m:") && !other.starts_with("m:") {
+    if call.store.is_some() && !call.handle.starts_with("m:") && !other.starts_with("m:") {
         return defer("two names without `m:`: they may be notes");
     }
     let pair = locate(call, other)?;

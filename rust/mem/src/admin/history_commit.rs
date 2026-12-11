@@ -226,7 +226,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["history"])?;
     let asked = parse(rest)?;
     let env = Env::from_process();
-    let root: PathBuf = config::resolve_store(root_arg, &env).ok()??;
+    let Some(root): Option<PathBuf> = config::resolve_store(root_arg, &env).ok()? else {
+        // no store: the session hook is silent, the command says so
+        return cli::no_store_exit(&env, asked.hook.is_some());
+    };
     let runner = decide(&root, &env)?;
     if let Some(hook) = asked.hook {
         return Some(run_hook(&root, &env, &runner, &asked, hook, started));

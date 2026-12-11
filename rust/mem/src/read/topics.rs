@@ -8,7 +8,7 @@
 
 use crate::cli::{self, Parsed, Step};
 use clap::{Arg, Command};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::notes::{self, Stop, TopicRow};
 use std::ffi::OsString;
 
@@ -56,10 +56,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(topic) => topic,
     };
-    let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() {
-        return None;
-    }
+    let root = match cli::store_folder(root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     match notes::topic_tree(&root, topic.as_deref()) {
         Ok(tree) => {
             let warnings =

@@ -59,6 +59,9 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
     };
     let (Some(first), Some(second)) = (held(list, name(call.handle)), held(list, name(other)))
     else {
+        if let Some(refused) = scopes.nowhere(&[call.handle, other], call.is_global)? {
+            return Err(refused);
+        }
         return defer("a handle that is not in the scope the call names");
     };
     let both = [first, second];

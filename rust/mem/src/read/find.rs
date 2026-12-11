@@ -9,7 +9,7 @@
 use super::args::{count, detail, filter_arguments};
 use crate::cli::{self, Parsed, Step};
 use clap::{Arg, ArgMatches, Command};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::notes::{self, Filters, Stop};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
@@ -73,10 +73,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
         Step::Help(error) => return Some(cli::print_help(&error)),
         Step::Run(request) => request,
     };
-    let root = config::resolve_store(root_arg, &env).ok()??;
-    if !root.is_dir() {
-        return None;
-    }
+    let root = match cli::store_folder(root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     let text = |id: &str| matches.get_one::<String>(id).map(String::as_str);
     let filters = Filters {
         kind_of_note: text("type"),

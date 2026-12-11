@@ -306,6 +306,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let store = match root.as_deref() {
         Some(folder) if folder.is_dir() => Some(folder),
         _ if options.scope == Where::Memories => None,
+        None => return cli::refuse_no_store(&env),
         _ => return None,
     };
     let done = run::execute(&options, store, &env)?;

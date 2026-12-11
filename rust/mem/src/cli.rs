@@ -9,6 +9,7 @@
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
 //! | a spelling of either that only Python judges exactly | the call is deferred | the same |
+//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2; a sandboxed session or a default folder without its marker is left to Python | each command |
 //!
 //! Reading the command line: `show`, `find` and `index` use clap (`parse`), whose inferred long options, `=` forms
 //! and help match argparse's for their options; `search` uses clap too, after a hand pre-scan that hands abbreviated
@@ -19,11 +20,13 @@
 
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
+use mem_core::files;
 use mem_core::memories::Outcome;
 use mem_core::platform::sandbox::{self, Verdict};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::PathBuf;
 
 /// The exit status of a reader that closed the pipe: 128 + SIGPIPE, as `common.broken_pipe_status`.
 pub(crate) const BROKEN_PIPE: i32 = 141;
@@ -92,6 +95,47 @@ pub(crate) fn sandbox_gate(
 pub(crate) fn projects_refusal(env: &Env) -> Option<i32> {
     (sandbox::active(env) && config::data_dir(env).is_some())
         .then(|| refuse(sandbox::PROJECTS_REFUSAL))
+}
+
+/// `common.NO_STORE`: what Python says when no rung of the store precedence names a store.
+const NO_STORE: &str = "mem: no store is set. Run \"mem init\" to create the default store, or set the plugin's \"store\" option, or pass --root <folder>, or set MEM_STORE.";
+
+/// The store folder a command that needs one opens (`mem.py` `_dispatch_store`), or what the command returns instead:
+/// `Some(2)` after the refusal for a call that names no store is printed, `None` when Python must answer (a store
+/// that is no folder, a default folder without its marker, a sandboxed session, a `~user` path).
+pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Option<i32>> {
+    match config::resolve_store(root_arg, env).map_err(|_| None)? {
+        Some(root) if root.is_dir() => Ok(root),
+        Some(_) => Err(None),
+        None => Err(refuse_no_store(env)),
+    }
+}
+
+/// The refusal of a call that names no store: Python's line on stderr and the exit status 2; `None` when Python must
+/// answer (a sandboxed session, a default folder it words further).
+pub(crate) fn refuse_no_store(env: &Env) -> Option<i32> {
+    if sandbox::active(env) || default_folder_is_unmarked(env) {
+        return None;
+    }
+    text_mode::write_stderr(&format!("{NO_STORE}\n"));
+    Some(2)
+}
+
+/// [`refuse_no_store`], or for a `silent` caller (the session hook of `history`) exit 0 without a word.
+pub(crate) fn no_store_exit(env: &Env, silent: bool) -> Option<i32> {
+    if silent && !sandbox::active(env) {
+        return Some(0);
+    }
+    refuse_no_store(env)
+}
+
+/// Whether the default store folder exists without its marker: Python adds a line about it (`no_store_message`), and
+/// an unreadable one it raises on.
+fn default_folder_is_unmarked(env: &Env) -> bool {
+    config::default_store_path_for(cfg!(windows), env).is_some_and(|folder| {
+        files::stat_raises(&folder)
+            || (files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)))
+    })
 }
 
 /// Prints `mem: <reason>` on stderr as `print(..., file=sys.stderr)` does and returns the exit status 2.

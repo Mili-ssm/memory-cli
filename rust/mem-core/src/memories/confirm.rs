@@ -79,7 +79,7 @@ struct Decision {
 
 fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     let root = scopes.root.clone();
-    let memory = scopes.chosen(call.handle, call.is_global)?;
+    let memory = scopes.chosen(call.handle, call.is_global, false)?;
     if memory.error.is_some() {
         return defer("an unreadable record");
     }

@@ -39,7 +39,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["review"])?;
     let env = Env::from_process();
     let today = plan(rest, &env)?;
-    let root = config::resolve_store(root_arg, &env).ok()??;
+    let root = match cli::store_folder(root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     if !config::is_store(&root) {
         return None;
     }

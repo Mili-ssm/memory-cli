@@ -64,6 +64,10 @@ pub(in crate::memories) struct Plan {
 }
 
 /// How a command differs from the others in what `_act` checks.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per way the commands of this shape differ; a state machine would hide them"
+)]
 pub(in crate::memories) struct Command {
     /// The name the usage line carries.
     pub(in crate::memories) name: &'static str,
@@ -75,6 +79,9 @@ pub(in crate::memories) struct Command {
     pub(in crate::memories) takes_approval: bool,
     /// A write that fails puts the record and its curation log back as they were (`_undo_failed_edit`).
     pub(in crate::memories) undoes_failure: bool,
+    /// A handle held by no memory of the project is refused as `no memory named m:H in this project` (`move`), with
+    /// no look at the parents, the children or the global scope.
+    pub(in crate::memories) project_only: bool,
 }
 
 /// Everything decided, nothing written.
@@ -115,7 +122,7 @@ where
     C: Fn(&Memory) -> Result<(), Outcome>,
     P: Fn(&Memory) -> Result<Plan, Outcome>,
 {
-    let memory = scopes.chosen(call.handle, call.is_global)?;
+    let memory = scopes.chosen(call.handle, call.is_global, command.project_only)?;
     if memory.error.is_some() {
         return defer("an unreadable record");
     }

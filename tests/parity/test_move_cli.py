@@ -312,12 +312,9 @@ def test_a_target_python_refuses_or_words_differently_goes_to_python(
     defers((lone, beside, machine, tmp_path), ["move", "decision", "--to", to], setup=setup)
 
 
-def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["move", "decision", "--to", "parent"],
-        where="elsewhere",
-    )
+def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, machine, tmp_path):
+    calls = [Call(["move", "decision", "--to", "parent"], where="elsewhere")]
+    compare(lone, machine, tmp_path / "lone", calls, registry())
 
 
 def test_a_copy_an_interrupted_move_left_goes_to_python(lone, beside, machine, tmp_path):
