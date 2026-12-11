@@ -1,5 +1,5 @@
 //! The installation of the sibling `mem-py` launcher: the Python it runs and the folder that holds its `memory_cli`.
-//! A command that needs either (the detached sweep, the templates of `init`) goes to Python before any side effect
+//! A command that needs either (the detached sweep) goes to Python before any side effect
 //! when this module cannot learn them exactly.
 
 use crate::fallback;
@@ -166,12 +166,6 @@ impl Install {
     #[must_use]
     pub fn package_parent(&self) -> &Path {
         &self.package_parent
-    }
-
-    /// The package data folder of the engine (`resources.TEMPLATES`).
-    #[must_use]
-    pub fn templates(&self) -> PathBuf {
-        self.package_parent.join("memory_cli").join("templates")
     }
 }
 

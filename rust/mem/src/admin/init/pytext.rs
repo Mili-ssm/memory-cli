@@ -1,5 +1,4 @@
-//! How Python words an `OSError` that `mem init` prints (`mem: {exc}`): `[Errno N] reason: 'path'`, and, for a
-//! failed template copy, the `shutil.Error` list of `(source, target, reason)` tuples.
+//! How Python words an `OSError` that `mem init` prints (`mem: {exc}`): `[Errno N] reason: 'path'`.
 
 use std::fmt::Write;
 use std::io::Error;
@@ -49,15 +48,6 @@ pub(super) fn os_error(error: &Error, path: &Path) -> String {
     format!("[Errno {code}] {reason}: {}", repr(&path.to_string_lossy()))
 }
 
-/// `str(shutil.Error(errors))`: the list of `(source, target, reason)` tuples.
-pub(super) fn copy_errors(errors: &[(String, String, String)]) -> String {
-    let tuples: Vec<String> = errors
-        .iter()
-        .map(|(from, to, why)| format!("({}, {}, {})", repr(from), repr(to), repr(why)))
-        .collect();
-    format!("[{}]", tuples.join(", "))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,18 +71,5 @@ mod tests {
         );
         let other = Error::other("odd");
         assert_eq!(os_error(&other, Path::new("/s/x")), "odd");
-    }
-
-    #[test]
-    fn the_copy_errors_are_a_list_of_tuples() {
-        let one = (
-            "/a".to_owned(),
-            "/b".to_owned(),
-            "[Errno 13] x: '/b'".to_owned(),
-        );
-        assert_eq!(
-            copy_errors(&[one.clone(), one]),
-            "[('/a', '/b', \"[Errno 13] x: '/b'\"), ('/a', '/b', \"[Errno 13] x: '/b'\")]"
-        );
     }
 }
