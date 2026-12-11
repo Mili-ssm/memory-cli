@@ -89,15 +89,20 @@ fn ensure_terms_list(env: &Env) -> std::io::Result<()> {
 
 /// Runs `mem init` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["init"]).or_defer()?;
-    let target = parse(rest).filter(|_| root_arg.is_none()).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["init"]).or_not_mine()?;
+    let target = parse(rest)
+        .filter(|_| root_arg.is_none())
+        .or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     if cfg!(windows) {
-        return cli::hand_over();
+        return cli::unported("a Windows folder this port does not create");
     }
-    let text = folder_text(target, &env).or_defer()?;
+    let text = folder_text(target, &env).or_unported("a folder path this port cannot spell")?;
     let folder = PathBuf::from(&text);
-    let (stdout, stderr, code) = match decide(&text, &look(&folder).or_defer()?) {
+    let (stdout, stderr, code) = match decide(
+        &text,
+        &look(&folder).or_unported("a folder this port cannot read")?,
+    ) {
         Verdict::Refuse(message) => (String::new(), format!("mem: {message}\n"), 2),
         Verdict::Existing => (format!("{text}\n"), String::new(), 0),
         Verdict::Create => match create(&folder) {

@@ -10,7 +10,7 @@
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use clap::Command;
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::memories::{LifetimesCall, lifetimes_report};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
@@ -32,16 +32,16 @@ fn plan(rest: &[OsString]) -> Option<cli::Bare> {
 
 /// Runs `mem lifetimes` and returns its exit code; `None` when Python must answer.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["lifetimes"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["lifetimes"]).or_not_mine()?;
     let env = Env::from_process();
-    match plan(rest).or_defer()? {
+    match plan(rest).or_unported(cli::UNPARSED)? {
         cli::Bare::Help => Ok(cli::help(command())),
         cli::Bare::Print => {
             if !cli::environment_is_text() {
-                return cli::hand_over();
+                return cli::unported("an environment that is not text");
             }
-            let store = config::resolve_store(root_arg, &env).ok().or_defer()?;
-            let cwd = std::env::current_dir().ok().or_defer()?;
+            let store = cli::resolve_store(root_arg, &env)?;
+            let cwd = cli::current_dir()?;
             let call = LifetimesCall {
                 env: &env,
                 sandboxed: sandbox::active(&env),

@@ -17,7 +17,7 @@ use hooks::{compact_log, hook, session_index};
 use mem::fallback;
 use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
-use mem_core::memories::Deferral;
+use mem_core::memories::{Deferral, Kind};
 use memory::{confirm, curate, mark, memories, moves, pairs, remember, rules, settle, triage};
 use read::{check, find, index, review, search, show, stats, topics};
 use std::ffi::OsString;
@@ -76,7 +76,7 @@ const COMMANDS: &[Command] = &[
 
 /// Runs a ported command and returns its exit code, or why Python runs the call. The hidden test-only probes
 /// (`parity.rs`) take precedence over the native commands. A command that does not know the call hands it over bare,
-/// so the first deferral that says something is the one reported (and a call nobody knows is reported bare).
+/// so the first deferral that says something is the one reported; a call nobody knows is `Unported`.
 fn ported(args: &[OsString]) -> Handled {
     let mut why = Deferral::bare();
     for command in std::iter::once::<Command>(parity::run).chain(COMMANDS.iter().copied()) {
@@ -86,7 +86,11 @@ fn ported(args: &[OsString]) -> Handled {
             Err(_) => {}
         }
     }
-    Err(why)
+    Err(if why == Deferral::bare() {
+        Deferral::new(Kind::Unported, "a command this port does not answer")
+    } else {
+        why
+    })
 }
 
 /// Whether `MEM_IMPL=python` forces the Python engine (a value that is not text is no `python`).
@@ -106,9 +110,7 @@ fn main() {
                 Err(why) => why,
             },
             Preflight::Refused(refusal) => std::process::exit(refusal.print()),
-            Preflight::Defer => {
-                Deferral::unclassified("a clock or protocol pin the preflight cannot judge")
-            }
+            Preflight::Defer(why) => Deferral::new(Kind::Unported, why),
         }
     };
     std::process::exit(fallback::run(&args, stdin::kept(), &why));
@@ -116,8 +118,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::python_forced;
+    use super::{ported, python_forced};
     use mem_core::config::Env;
+    use mem_core::memories::Kind;
+    use std::ffi::OsString;
+
+    #[test]
+    fn a_call_no_command_knows_is_unported() {
+        let why = ported(&[OsString::from("no-such-command")]).unwrap_err();
+        assert_eq!(why.kind, Kind::Unported);
+        assert!(!why.why.is_empty());
+    }
 
     #[test]
     fn only_the_value_python_forces_the_fallback() {

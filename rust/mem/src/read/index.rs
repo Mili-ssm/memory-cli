@@ -32,9 +32,9 @@ fn plan(rest: &[OsString]) -> Option<Step<()>> {
 
 /// Runs `mem index` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["index"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["index"]).or_not_mine()?;
     let env = Env::from_process();
-    if let Step::Help(error) = plan(rest).or_defer()? {
+    if let Step::Help(error) = plan(rest).or_unported(cli::UNPARSED)? {
         return Ok(cli::print_help(&error));
     }
     let root = match cli::store_folder(root_arg, &env) {
@@ -42,7 +42,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Err(done) => return done,
     };
     if !config::is_store(&root) {
-        return cli::hand_over();
+        return cli::unported("a folder without the store marker");
     }
     match notes::apply_index(&root) {
         Ok(changed) => {
@@ -58,7 +58,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             text_mode::write_stderr(&format!("mem: cannot build the index: {message}\n"));
             Ok(1)
         }
-        Err(Stop::Unsupported) => cli::hand_over(),
+        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
     }
 }
 

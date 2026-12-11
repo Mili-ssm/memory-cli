@@ -140,16 +140,16 @@ fn plan(rest: &[OsString]) -> Option<Step<Request>> {
 
 /// Runs `mem show` and returns its exit code; `None` when the call is not one this binary prints by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = split_args(args).or_defer()?;
+    let (root_arg, rest) = split_args(args).or_not_mine()?;
     let env = Env::from_process();
-    let request = match plan(rest).or_defer()? {
+    let request = match plan(rest).or_unported(cli::UNPARSED)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(request) => request,
     };
     // without a store Python still shows `m:`/`p:` handles and bare names that find a memory
     // (`mem._memories_need_no_store`, `common._find_memory`): only it can tell those from a refusal
     if matches!(config::resolve_store(root_arg, &env), Ok(None)) {
-        return cli::hand_over();
+        return cli::unported("a handle or bare name Python resolves without a store");
     }
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
@@ -171,21 +171,21 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return if with_prefix("m:") == paths.len() {
             show_handles(&root, &env, &paths, &sections, &mode)
         } else {
-            cli::hand_over()
+            cli::unported("handles of several kinds in one call")
         };
     }
     if with_prefix("s:") > 0 {
         return if with_prefix("s:") == paths.len() {
             show_syntheses(&root, &env, &paths, &mode, flags)
         } else {
-            cli::hand_over()
+            cli::unported("handles of several kinds in one call")
         };
     }
     let note_like = |p: &String| {
         note_shaped(p) || !matches!(notes::resolve_note(&root, p, true), Resolved::None)
     };
     if !paths.iter().all(note_like) {
-        return cli::hand_over();
+        return cli::unported("a path that is no note or handle");
     }
     match show(&root, &paths, &mode) {
         Ok(shown) => {
@@ -204,7 +204,7 @@ fn show_handles(
     sections: &[String],
     mode: &Mode,
 ) -> Handled {
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(env);
     let call = ShowCall {
         env,
@@ -247,7 +247,7 @@ fn show_syntheses(
                 messages.push(format!("mem: {message}\n"));
                 blocks.push(block);
             }
-            Answer::Defer => return cli::hand_over(),
+            Answer::Defer => return cli::unported("a shown memory this port cannot answer"),
         }
     }
     let found = messages.is_empty();

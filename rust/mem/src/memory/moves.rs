@@ -32,12 +32,12 @@ fn parse(rest: &[OsString]) -> Option<(&str, &str)> {
 
 /// Runs `mem move` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["move"]).or_defer()?;
-    let (handle, to) = parse(rest).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["move"]).or_not_mine()?;
+    let (handle, to) = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(&env);
     let call = HandleCall {
         env: &env,

@@ -99,8 +99,9 @@ pub enum Preflight {
     /// Nothing is refused: the command runs.
     Go,
     Refused(Refusal),
-    /// Python must answer the call (a spelling the port cannot judge exactly).
-    Defer,
+    /// Python must answer the call (a spelling the port cannot judge exactly), for the reason given: always
+    /// `Unported`, because which spellings Python accepts is validation this port does not do.
+    Defer(&'static str),
 }
 
 /// `core/today.py::pin_from_env`, then `core/protocol.py::require`, in that order: what Python does before it
@@ -108,14 +109,14 @@ pub enum Preflight {
 #[must_use]
 pub fn preflight(env: &Env) -> Preflight {
     if GUARDED.iter().any(|name| env.is_unreadable(name)) {
-        return Preflight::Defer;
+        return Preflight::Defer("an environment variable that is not text");
     }
     if env.get_exact("MEM_TEST_CLOCK") == Some("1")
         && let Some(day) = env.get("MEM_TODAY")
         && !is_day(day)
     {
         return if iso_spelling_python_may_read(day) {
-            Preflight::Defer
+            Preflight::Defer("a MEM_TODAY spelling only Python's date parser judges")
         } else {
             let shown = repr(day);
             Preflight::Refused(Refusal {
@@ -130,7 +131,9 @@ pub fn preflight(env: &Env) -> Preflight {
     };
     let fix = match wanted(raw) {
         Wanted::Served => return Preflight::Go,
-        Wanted::Unsure => return Preflight::Defer,
+        Wanted::Unsure => {
+            return Preflight::Defer("a MEM_REQUIRE_PROTOCOL spelling only Python's int() judges");
+        }
         Wanted::Below => "update the plugin or install an older memory-cli",
         Wanted::Other | Wanted::NotAnInteger => "run: uv tool install --upgrade memory-cli",
     };
@@ -236,7 +239,7 @@ mod tests {
         ] {
             assert_eq!(protocol(value), refused(78, &line(value, fix)), "{value:?}");
         }
-        assert_eq!(protocol("\u{662}"), Preflight::Defer);
+        assert!(matches!(protocol("\u{662}"), Preflight::Defer(_)));
     }
 
     #[test]
@@ -261,7 +264,7 @@ mod tests {
         assert_eq!(pin(""), Preflight::Go);
         // `date.fromisoformat` reads these (Python 3.11): only Python judges them
         for day in ["20261207", "2026-W50-1", "2026W501"] {
-            assert_eq!(pin(day), Preflight::Defer, "{day}");
+            assert!(matches!(pin(day), Preflight::Defer(_)), "{day}");
         }
         // gated by `MEM_TEST_CLOCK=1`
         assert_eq!(check(&[("MEM_TODAY", "tomorrow")]), Preflight::Go);
@@ -284,7 +287,7 @@ mod tests {
                 false,
                 [(name.into(), std::ffi::OsString::from_vec(vec![0xff]))],
             );
-            assert_eq!(preflight(&env), Preflight::Defer, "{name}");
+            assert!(matches!(preflight(&env), Preflight::Defer(_)), "{name}");
         }
     }
 }

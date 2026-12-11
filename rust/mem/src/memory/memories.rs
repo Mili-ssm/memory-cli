@@ -72,8 +72,8 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
 
 /// Runs `mem memories` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["memories"]).or_defer()?;
-    let options = parse(rest).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["memories"]).or_not_mine()?;
+    let options = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     // `--project NAME` is off in a sandboxed session (`sandbox_refusal`, once the line is parsed)
     if let Which::Named(name) = &options.which
@@ -81,9 +81,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     {
         return done;
     }
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(&env);
     let call = MemoriesCall {
         env: &env,

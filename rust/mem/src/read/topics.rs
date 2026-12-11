@@ -51,9 +51,9 @@ fn render(rows: &[TopicRow]) -> String {
 
 /// Runs `mem topics` and returns its exit code; `None` when the call is not one this binary prints by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["topics"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["topics"]).or_not_mine()?;
     let env = Env::from_process();
-    let topic = match plan(rest).or_defer()? {
+    let topic = match plan(rest).or_unported(cli::UNPARSED)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(topic) => topic,
     };
@@ -75,7 +75,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             eprintln!("mem: cannot find: {message}");
             Ok(1)
         }
-        Err(Stop::Unsupported) => cli::hand_over(),
+        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
     }
 }
 

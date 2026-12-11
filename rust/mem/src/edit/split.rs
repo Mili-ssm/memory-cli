@@ -63,12 +63,12 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
 /// Runs `mem synthesis split` and returns the exit code; `None` when the call is not one this binary answers by
 /// itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_defer()?;
-    let (verb, rest) = rest.split_first().or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_not_mine()?;
+    let (verb, rest) = rest.split_first().or_not_mine()?;
     if verb != "split" {
-        return cli::hand_over();
+        return cli::not_mine();
     }
-    let call = parse(rest).or_defer()?;
+    let call = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,

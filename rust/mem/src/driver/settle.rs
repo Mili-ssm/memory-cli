@@ -32,7 +32,7 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
     match protocol::preflight(env) {
         Preflight::Go => {}
         Preflight::Refused(refusal) => return Some(refusal.print()),
-        Preflight::Defer => return None,
+        Preflight::Defer(_) => return None,
     }
     let (command, given) = cli::parse(args)?;
     let store = match plan::store_of(&given, env)? {

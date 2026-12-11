@@ -59,8 +59,8 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 /// Runs `mem project-synthesis add` and returns its exit code; `None` when the call is not one this binary answers
 /// by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["project-synthesis"]).or_defer()?;
-    let words = parse(rest).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["project-synthesis"]).or_not_mine()?;
+    let words = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line
     if let Err(done) =
@@ -68,7 +68,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     {
         return done;
     }
-    config::resolve_store(root_arg, &env).ok().or_defer()?;
+    cli::resolve_store(root_arg, &env)?;
     let cwd = std::env::current_dir().ok();
     let outcome = add_project_part(&ProjectPartRequest {
         env: &env,

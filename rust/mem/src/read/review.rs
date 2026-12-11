@@ -37,17 +37,18 @@ fn plan(rest: &[OsString], env: &Env) -> Option<String> {
 
 /// Runs `mem review` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["review"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["review"]).or_not_mine()?;
     let env = Env::from_process();
-    let today = plan(rest, &env).or_defer()?;
+    let today = plan(rest, &env).or_unported(cli::UNPARSED)?;
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
     if !config::is_store(&root) {
-        return cli::hand_over();
+        return cli::unported("a folder without the store marker");
     }
-    let lines = notes::review_lines(&root, &today).or_defer()?;
+    let lines = notes::review_lines(&root, &today)
+        .or_unported("a store content the loaders do not support")?;
     let out = lines.iter().fold(String::new(), |mut out, line| {
         out.push_str(line);
         out.push('\n');

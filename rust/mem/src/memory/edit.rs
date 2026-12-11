@@ -65,12 +65,13 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 
 /// Runs `mem memory edit` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["memory"]).or_defer()?;
-    let words = parse(rest.strip_prefix(&[OsString::from("edit")]).or_defer()?).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["memory"]).or_not_mine()?;
+    let words = parse(rest.strip_prefix(&[OsString::from("edit")]).or_not_mine()?)
+        .or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(&env);
     let call = HandleCall {
         env: &env,

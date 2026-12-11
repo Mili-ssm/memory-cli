@@ -21,7 +21,7 @@
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::{Deferral, Outcome};
+use mem_core::memories::{Deferral, Kind, Outcome};
 use mem_core::platform::sandbox::{self, Verdict};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
@@ -64,21 +64,58 @@ pub(crate) fn new_group() -> Option<String> {
 /// What a command that may be asked to run says: the exit code it ended with, or why Python must run the call.
 pub(crate) type Handled = Result<i32, Deferral>;
 
-/// Turns the absence of a value into a hand-over nobody has classified or explained (the default until a site says
-/// more).
+/// How a command says "this call is not mine" (another command, or a `--root` shape [`split_args`] does not take):
+/// a hand-over with no kind and no reason, so `main::ported` lets the next command try and, when nobody answers,
+/// reports `Unported`. Every other hand-over names its kind and reason ([`unported`], [`OrDefer::or_byte_exact`]).
 pub(crate) trait OrDefer<T> {
-    fn or_defer(self) -> Result<T, Deferral>;
+    fn or_not_mine(self) -> Result<T, Deferral>;
+    fn or_unported(self, why: &'static str) -> Result<T, Deferral>;
+    fn or_byte_exact(self, why: &'static str) -> Result<T, Deferral>;
 }
 
 impl<T> OrDefer<T> for Option<T> {
-    fn or_defer(self) -> Result<T, Deferral> {
+    fn or_not_mine(self) -> Result<T, Deferral> {
         self.ok_or_else(Deferral::bare)
+    }
+
+    fn or_unported(self, why: &'static str) -> Result<T, Deferral> {
+        self.ok_or_else(|| Deferral::new(Kind::Unported, why))
+    }
+
+    fn or_byte_exact(self, why: &'static str) -> Result<T, Deferral> {
+        self.ok_or_else(|| Deferral::new(Kind::ByteExact, why))
     }
 }
 
-/// A hand-over with neither a kind nor a reason.
-pub(crate) const fn hand_over<T>() -> Result<T, Deferral> {
+/// Why a command line this command's parser rejects is handed over: an option form the port does not read (clap
+/// rejects it, or a form argparse accepts differently), so the gap is never hidden as byte-only.
+pub(crate) const UNPARSED: &str = "an option form this command does not parse";
+
+/// "Not this command's call": see [`OrDefer`].
+pub(crate) const fn not_mine<T>() -> Result<T, Deferral> {
     Err(Deferral::bare())
+}
+
+/// A hand-over because the behavior is not ported.
+pub(crate) fn unported<T>(why: &'static str) -> Result<T, Deferral> {
+    Err(Deferral::new(Kind::Unported, why))
+}
+
+/// The working folder, or the hand-over for one this port cannot read.
+pub(crate) fn current_dir() -> Result<PathBuf, Deferral> {
+    std::env::current_dir()
+        .ok()
+        .or_unported("a working folder that cannot be read")
+}
+
+/// [`config::resolve_store`], with the hand-over for a store path that does not resolve.
+pub(crate) fn resolve_store(
+    root_arg: Option<&str>,
+    env: &Env,
+) -> Result<Option<PathBuf>, Deferral> {
+    config::resolve_store(root_arg, env)
+        .ok()
+        .or_unported("a store path that does not resolve")
 }
 
 /// Whether a sandboxed session makes Python answer first. Only `projects link`/`unlink` ask it now, and then refuse
@@ -101,13 +138,11 @@ pub(crate) fn sandbox_gate(
     if !sandbox::active(env) {
         return Ok(());
     }
-    let cwd = std::env::current_dir().map_err(|_| Err(Deferral::bare()))?;
+    let cwd = current_dir().map_err(Err)?;
     match sandbox::refusal(command, options, env, &cwd) {
         Verdict::Allowed => Ok(()),
         Verdict::Refused(reason) => Err(Ok(refuse(&reason))),
-        Verdict::Defer => Err(Err(Deferral::unclassified(
-            "a sandbox refusal Python words",
-        ))),
+        Verdict::Defer => Err(unported("a sandbox refusal this port does not decide")),
     }
 }
 
@@ -118,7 +153,7 @@ pub(crate) fn projects_refusal(env: &Env) -> Handled {
     if sandbox::active(env) && config::data_dir(env).is_some() {
         Ok(refuse(sandbox::PROJECTS_REFUSAL))
     } else {
-        hand_over()
+        unported("a sandboxed projects call without a data folder")
     }
 }
 
@@ -129,9 +164,9 @@ const NO_STORE: &str = "mem: no store is set. Run \"mem init\" to create the def
 /// `Some(2)` after the refusal for a call that names no store is printed, `None` when Python must answer (a store
 /// that is no folder, a default folder without its marker, a sandboxed session, a `~user` path).
 pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
-    match config::resolve_store(root_arg, env).map_err(|_| Err(Deferral::bare()))? {
+    match resolve_store(root_arg, env).map_err(Err)? {
         Some(root) if root.is_dir() => Ok(root),
-        Some(_) => Err(hand_over()),
+        Some(_) => Err(unported("a store path that is no folder")),
         None => Err(refuse_no_store(env)),
     }
 }
@@ -140,7 +175,7 @@ pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf,
 /// answer (a sandboxed session, a default folder it words further).
 pub(crate) fn refuse_no_store(env: &Env) -> Handled {
     if sandbox::active(env) || default_folder_is_unmarked(env) {
-        return hand_over();
+        return unported("a sandboxed or unmarked default store Python words");
     }
     text_mode::write_stderr(&format!("{NO_STORE}\n"));
     Ok(2)
