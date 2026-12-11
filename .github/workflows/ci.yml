@@ -401,6 +401,13 @@ jobs:
       - name: Passing ids
         if: needs.select.outputs.rust == 'true'
         run: uv run --group dev python scripts/port_coverage.py ratchet-junit.xml --passing passing.txt
+      - name: Upload the junit report (read by port-coverage)
+        if: needs.select.outputs.rust == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: port-junit-${{ runner.os }}-${{ matrix.shard }}of${{ matrix.shards }}
+          path: ratchet-junit.xml
+          retention-days: 14
       - name: Publish the baseline
         if: needs.select.outputs.rust == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/rust/port'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -449,6 +456,70 @@ jobs:
             env -u PYTEST_SHARD uv run --group dev pytest "${ids[@]}" -q -p no:cacheprovider --junitxml=ratchet-rerun.xml || true
             check --junit ratchet-junit.xml ratchet-rerun.xml
           fi
+
+  # The Rust-port percentage per OS (docs: README § CI), informational: the ratchet guards regressions, this job never
+  # fails for a drop. It merges the shards of each OS (`scripts/port_coverage.py --json`) and renders the table with the
+  # change against the newest base-branch push run that kept a `port-coverage` artifact (`scripts/port_summary.py`).
+  port-coverage:
+    name: port coverage
+    needs: [select, ratchet]
+    if: always() && needs.select.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read  # `gh run list` and `gh run download` of the base branch's summary
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: port-junit-*
+          path: junit
+      - name: Summarize per OS
+        run: |
+          mkdir current
+          # A shard that failed before uploading leaves its OS without a complete set: the table says so.
+          for os in Linux macOS Windows; do
+            files=()
+            for f in junit/port-junit-"$os"-*/ratchet-junit.xml; do [ -f "$f" ] && files+=("$f"); done
+            if [ "${#files[@]}" -eq 0 ]; then echo "::warning::No junit report for $os"; continue; fi
+            python3 scripts/port_coverage.py "${files[@]}" --json "current/$os.json" > /dev/null || echo "::warning::port_coverage.py failed for $os"
+          done
+      - name: Publish the summary
+        if: github.event_name == 'push' && github.ref == 'refs/heads/rust/port'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: port-coverage
+          path: current/*.json
+          retention-days: 90
+          if-no-files-found: ignore
+      - name: Fetch the base branch's summary
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          mkdir base
+          # Only "no usable summary exists" passes (with a notice); any gh failure fails the step (bash -e).
+          runs=$(gh run list --workflow ci.yml --branch "$BASE_BRANCH" --event push --status completed -L 10 --json databaseId --jq '.[].databaseId')
+          found=""
+          for id in $runs; do
+            names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.expired | not) | .name' | tr -d '\r')
+            if grep -qxF port-coverage <<<"$names"; then found=$id; break; fi
+          done
+          if [ -z "$found" ]; then
+            echo "::notice::No push run of ci.yml on $BASE_BRANCH among the last 10 holds a port-coverage summary: no change to show"
+            exit 0
+          fi
+          echo "Base summary: run $found"
+          gh run download "$found" -n port-coverage -D base
+      - name: Render
+        run: |
+          mkdir -p base
+          python3 scripts/port_summary.py --current current --base base >> "$GITHUB_STEP_SUMMARY"
 
   # The wheel is a Rust binary (`mem`) plus the Python engine: it is built and installed with `uv tool install` on each OS,
   # because the binary finds the engine's Python from where uv puts it.
