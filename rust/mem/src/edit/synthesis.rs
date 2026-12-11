@@ -3,7 +3,7 @@
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]`,
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]` and `mem synthesis attach NOTE
-//! s:HANDLE#SECTION` (two words, no option; `mem_core::notes::attach_note`), native with each option given once,
+//! s:HANDLE#SECTION` (two words, empty or not, no option; `mem_core::notes::attach_note`), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
@@ -118,7 +118,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             let &[note, target] = words.as_slice() else {
                 return None;
             };
-            let plain = |w: &str| !w.is_empty() && !w.starts_with('-');
+            let plain = |w: &str| !w.starts_with('-');
             (plain(note) && plain(target)).then_some(Call::Attach(note, target))
         }
         _ => None,
@@ -282,6 +282,9 @@ mod tests {
     fn an_attach_is_native_with_its_two_words_and_no_option() {
         let call = argv(&["attach", "lru", "s:a#h"]);
         assert!(matches!(parse(&call), Some(Call::Attach("lru", "s:a#h"))));
+        // an empty word is a name Python refuses in its own words
+        let empty = argv(&["attach", "", ""]);
+        assert!(matches!(parse(&empty), Some(Call::Attach("", ""))));
         for other in [
             argv(&["attach"]),
             argv(&["attach", "lru"]),
@@ -289,7 +292,6 @@ mod tests {
             argv(&["attach", "lru", "--owner-approved", "s:a#h"]),
             argv(&["attach", "-lru", "s:a#h"]),
             argv(&["attach", "lru", "--help"]),
-            argv(&["attach", "", "s:a#h"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }

@@ -1,6 +1,8 @@
 //! The topics the syntheses of a store cover (`syntheses.document.load` and `load_one`, as far as a new synthesis
-//! needs them): a file that loads cleanly gives its topics; a file Python would load with an error, which it skips,
-//! or one this reader cannot judge the same way is [`Unjudged`], and the command goes to Python.
+//! needs them): a file that loads cleanly gives its topics; a file Python loads with an error is skipped by the
+//! caller (`covered_by`) when the error is one this reader can tell for certain (no frontmatter, a field that is
+//! not valid, no `## Summary` first); any other file this reader cannot judge the same way is [`Unjudged`], and
+//! the command goes to Python.
 
 use super::super::meta::get;
 use super::headings::{handle_of, headings};
@@ -14,8 +16,15 @@ use std::path::Path;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Unjudged;
 
-/// The topics of each synthesis in `folder` (a folder that is not there has none).
-pub(super) fn covered_by(folder: &Path) -> Result<Vec<Vec<String>>, Unjudged> {
+/// The topics a synthesis covers, with its handle (the file name without `.md`).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Covering {
+    pub handle: String,
+    pub topics: Vec<String>,
+}
+
+/// The topics of each synthesis that loads in `folder`, by handle (a folder that is not there has none).
+pub(super) fn covered_by(folder: &Path) -> Result<Vec<Covering>, Unjudged> {
     if !files::is_dir(folder) {
         return Ok(Vec::new());
     }
@@ -28,10 +37,62 @@ pub(super) fn covered_by(folder: &Path) -> Result<Vec<Vec<String>>, Unjudged> {
         if is_markdown(name) && files::is_file(&entry.path()) {
             let bytes = std::fs::read(entry.path()).map_err(|_| Unjudged)?;
             let text = String::from_utf8(bytes).map_err(|_| Unjudged)?;
-            found.push(topics_of(&text)?);
+            if let Some(topics) = covering(&text)? {
+                found.push(Covering {
+                    handle: name[..name.len() - ".md".len()].to_owned(),
+                    topics,
+                });
+            }
         }
     }
+    found.sort_by(|a, b| a.handle.cmp(&b.handle));
     Ok(found)
+}
+
+/// The topics of a synthesis that loads; `None` for a file `document.load_one` loads with an error, which
+/// `load` keeps and the callers skip.
+fn covering(text: &str) -> Result<Option<Vec<String>>, Unjudged> {
+    match topics_of(text) {
+        Ok(topics) => Ok(Some(topics)),
+        Err(unjudged) => match broken_reason(text) {
+            Ok(Some(_)) => Ok(None),
+            Ok(None) => Err(unjudged),
+            Err(other) => Err(other),
+        },
+    }
+}
+
+/// Why `document.load_one` gives the file an error (its text after `ValueError: `), when this reader sees it for
+/// certain: no frontmatter, a frontmatter that is not a mapping, a title, topics or dates that are not valid, or no
+/// `## Summary` as first section. `Ok(None)` for a file that loads, `Err` for one this reader cannot judge (a
+/// YAML error, a carriage return, a byte order mark, a heading with an accent).
+pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
+    // a carriage return or a byte order mark changes what Python sees of the frontmatter and the headings
+    if text.contains(['\r', '\u{feff}']) {
+        return Err(Unjudged);
+    }
+    let Some(parts) = frontmatter::split(text) else {
+        return Ok(Some("no YAML frontmatter".to_owned()));
+    };
+    let meta = yaml::load(&parts.head(), Profile::Safe).map_err(|_| Unjudged)?;
+    if !matches!(meta, Value::Map(_)) {
+        return Ok(Some("frontmatter is not a mapping".to_owned()));
+    }
+    if !is_title(get(&meta, "title")) {
+        return Ok(Some("title is missing".to_owned()));
+    }
+    let topics_ok = matches!(get(&meta, "topics"),
+        Some(Value::List(listed)) if listed.iter().all(|topic| matches!(topic, Value::Str(_))));
+    if !topics_ok {
+        return Ok(Some("topics must be a list of topic ids".to_owned()));
+    }
+    for key in ["created", "updated"] {
+        if !is_date(get(&meta, key)) {
+            return Ok(Some(format!("{key} must be an ISO date")));
+        }
+    }
+    let summary_first = starts_with_summary(text, parts.end())?;
+    Ok((!summary_first).then(|| "the first section must be `## Summary`".to_owned()))
 }
 
 /// `glob("*.md")`: the name ends with `.md` (in any case where the platform's file names ignore it).

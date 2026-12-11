@@ -89,7 +89,7 @@ pub(super) fn split_ref(reference: &str) -> (&str, Option<&str>) {
 }
 
 /// Why a body gives no text.
-enum Unread {
+pub(super) enum Unread {
     /// Python refuses it, with this message.
     Refused(String),
     /// Only Python can say: the caller cannot vouch for the text.
@@ -97,7 +97,10 @@ enum Unread {
 }
 
 /// `common._read_body`: the text of a file or of standard input with LF ends and one at the end, or why not.
-fn body_text(source: &str, stdin: &dyn Fn() -> Option<String>) -> Result<String, Unread> {
+pub(super) fn body_text(
+    source: &str,
+    stdin: &dyn Fn() -> Option<String>,
+) -> Result<String, Unread> {
     let text = if source == "-" {
         stdin().ok_or(Unread::Unjudged)?
     } else {

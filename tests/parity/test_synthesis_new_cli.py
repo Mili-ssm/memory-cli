@@ -5,7 +5,11 @@ is built once; each case resets a copy, runs the command through `mem-py`, reset
 exit code, stdout, stderr and every file and folder under the machine (syntheses as their canonical tagged form, the
 usage log as bytes) are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
 deferral cases show that the binary writes nothing and hands the call over. `--summary-file` (a file or standard
-input) is native for a text Python accepts; every refusal of Python's is Python's (Task 12d3 added the summary).
+input) is native, and so is every refusal of Python's for the call, worded as Python words it (exit code, message,
+and no write but the forbidden-terms list, which Python makes before it scans). What stays Python's: a synthesis in
+the store that Python loads with an error the binary cannot tell for certain (broken YAML, a heading with an accent),
+a title with a control character, and what argparse answers (a missing, repeated, abbreviated or `=` option, `--help`,
+another subcommand: clap's own text comes later, owner ruling).
 """
 
 from __future__ import annotations
@@ -266,7 +270,8 @@ def no_topics_file(work: Path) -> None:
     (store_of(work) / "topics.yaml").unlink()
 
 
-DEFERRED = {
+# What Python refuses, answered by the binary with Python's words, exit code and no write.
+REFUSED_NATIVELY = {
     "summary-missing": ([*new(), "--summary-file", "nowhere.txt"], {}, None, None),
     "summary-blank": ([*new(), "--summary-file", "summary.txt"], {}, summary_of("  \n\n"), None),
     "summary-fence": ([*new(), "--summary-file", "summary.txt"], {}, summary_of("---\nx\n"), None),
@@ -301,24 +306,37 @@ DEFERRED = {
     "bad-slug": (new(slug="Bad Slug"), {}, None, None),
     "double-hyphen-slug": (new(slug="a--b"), {}, None, None),
     "existing-file": (new(slug="queues", topics="cache"), {}, None, None),
-    "control-character": (new(title="two\nlines"), {}, None, None),
     "syntheses-is-a-file": (new(), {}, syntheses_is_a_file, None),
-    "broken-synthesis": (
-        new(),
+    "no-topics-file": (new(), {}, no_topics_file, None),
+    "empty-slug": (new(slug=""), {}, None, None),
+    "uppercase-slug-after-a-secret": (
+        new(title="password: hunter2hunter2", slug="Bad"),
         {},
-        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
+        None,
         None,
     ),
+    "bad-topic-before-a-secret": (
+        new(title="password: hunter2hunter2", topics="nowhere"),
+        {},
+        None,
+        None,
+    ),
+    "bad-slug-after-a-soft-term": (
+        new(title="The zebra", slug="Bad Slug"),
+        {},
+        terms("soft: zebra\n"),
+        None,
+    ),
+    "bad-slug-makes-the-terms-list": (new(slug="Bad"), {}, None, None),
+    "slug-with-a-quote": (new(slug="it's"), {}, None, None),
+}
+
+# What Python accepts that the binary also writes: a synthesis it skips because it does not load.
+SKIPPED_SYNTHESES = {
     "synthesis-without-summary": (
         new(),
         {},
         write_in("syntheses/other.md", synthesis_text("[loose]", "## Details\n\ntext\n")),
-        None,
-    ),
-    "synthesis-with-a-non-ascii-heading": (
-        new(),
-        {},
-        write_in("syntheses/other.md", synthesis_text("[loose]", "## Résumé\n\ntext\n")),
         None,
     ),
     "synthesis-with-a-tab-heading": (
@@ -336,7 +354,23 @@ DEFERRED = {
         ),
         None,
     ),
-    "no-topics-file": (new(), {}, no_topics_file, None),
+}
+
+# What stays Python's: the binary writes nothing and hands the call over.
+DEFERRED = {
+    "control-character": (new(title="two\nlines"), {}, None, None),
+    "broken-synthesis": (
+        new(),
+        {},
+        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
+        None,
+    ),
+    "synthesis-with-a-non-ascii-heading": (
+        new(),
+        {},
+        write_in("syntheses/other.md", synthesis_text("[loose]", "## Résumé\n\ntext\n")),
+        None,
+    ),
     "missing-option": (new()[:-2], {}, None, None),
     "repeated-option": ([*new(), "--slug", "again"], {}, None, None),
     "dash-value": (new(title="- a dash start"), {}, None, None),
@@ -369,3 +403,34 @@ def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
 
 def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *new()])
+
+
+def refused(rig, args, **options):
+    """The binary answers a refusal of Python's itself: same code, output and files as Python, an error line."""
+    lone, machine, tmp_path = rig
+    code, out, err = run_one(lone, machine, tmp_path, args, **options)
+    assert code != 0 and not out and err.startswith("mem: "), (code, out, err)
+    return code, err
+
+
+@pytest.mark.parametrize("case", list(REFUSED_NATIVELY))
+def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
+    args, env, setup, stdin = REFUSED_NATIVELY[case]
+    refused((lone, machine, tmp_path), args, env=env, setup=setup, stdin=stdin)
+
+
+def test_the_refusals_keep_python_exit_codes(lone, machine, tmp_path):
+    rig = (lone, machine, tmp_path)
+    assert refused(rig, new(topics="nowhere"))[0] == 1
+    assert refused(rig, new(title="password: hunter2hunter2"))[0] == 4
+    soft = refused(rig, new(title="The zebra"), setup=terms("soft: zebra\n"))
+    assert soft[0] == 5 and "--owner-approved" in soft[1]
+
+
+@pytest.mark.parametrize("case", list(SKIPPED_SYNTHESES))
+def test_a_synthesis_that_does_not_load_is_skipped_as_python_skips_it(
+    case, lone, machine, tmp_path
+):
+    args, env, setup, stdin = SKIPPED_SYNTHESES[case]
+    code, _, err = run_one(lone, machine, tmp_path, args, env=env, setup=setup, stdin=stdin)
+    assert code == 0, err
