@@ -320,13 +320,6 @@ def _is_argparse_exit(argv: list[str], done: subprocess.CompletedProcess[str]) -
 def mem_main(argv: list[str] | None = None) -> int:
     """Stands in for `memory_cli.mem.main`: the same call, in a process."""
     done = run(None, list(argv or []), dict(os.environ), None, _stdin())
-    if "is not next to this binary" in done.stderr:  # DEBUG (revert): what the binary saw
-        binary = mem_command(None)[0]
-        here = Path(binary).parent
-        listing = sorted(str(p.relative_to(here)) for p in here.rglob("*"))[:40] if here.is_dir() else "MISSING"
-        done = subprocess.CompletedProcess(done.args, done.returncode, done.stdout,
-            done.stderr + f"DEBUG binary={binary} rust_dir={_RUST.get('dir')} env={os.environ.get(RUST_DIR_VAR)} "
-            f"argv={argv} listing={listing}\n")
     sys.stdout.write(done.stdout)
     sys.stderr.write(done.stderr)
     if _is_argparse_exit(argv or [], done):
