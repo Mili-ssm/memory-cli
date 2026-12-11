@@ -237,6 +237,10 @@ WRITES = {
     "remember-global": ([[*REMEMBER, "--global"]], 0),
     "remember-transcript": ([[*REMEMBER, "--origin", "transcript", "--source", "session s2"]], 0),
     "remember-duplicate": ([["remember", "--kind", "lesson", "--claim", OWN_CLAIM]], 3),
+    "remember-duplicate-linked": (
+        [["remember", "--kind", "lesson", "--claim", "A lesson of the linked store folder"]],
+        0,
+    ),
     "curate": ([["curate"]], 0),
     "curate-project": ([["curate", "--project"]], 0),
     "curate-global": ([["curate", "--global"]], 0),
@@ -352,3 +356,23 @@ def test_a_body_file_outside_the_readable_folders_is_refused_as_python_refuses_i
     code, _, err = results[-1]
     assert code == 2
     assert "--body-file is outside the folders this session may read" in err
+
+
+def test_the_sandbox_hides_the_linked_duplicate_remember_would_refuse(writes, tmp_path):
+    """The control: a claim of the linked folder is refused unsandboxed. Python's duplicate check reads no parent or
+    child, so those claims are written either way (`remember-duplicate-linked` is the only row that differs)."""
+    args, _ = WRITES["remember-duplicate-linked"]
+    narrow, _ = python_run(writes, tmp_path, args, SANDBOX)
+    wide, _ = python_run(writes, tmp_path, args, {})
+    assert narrow[-1][0] == 0, narrow
+    assert wide[-1][0] != 0, wide
+
+
+@pytest.mark.parametrize("name", ["curate", "curate-project", "curate-done"])
+def test_the_sandbox_changes_what_curate_reads(name, writes, tmp_path):
+    """The control: unsandboxed, a linked project curates the store folder, not its own `.memory/`."""
+    args, _ = WRITES[name]
+    narrow, _ = python_run(writes, tmp_path, args, SANDBOX)
+    wide, _ = python_run(writes, tmp_path, args, {})
+    assert narrow[-1][0] == 0, narrow
+    assert narrow != wide
