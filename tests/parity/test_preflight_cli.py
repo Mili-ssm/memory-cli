@@ -39,20 +39,49 @@ ARGV = {
     "curate::run": ("curate",),
     "memories::run": ("memories",),
     "rules::run": ("rules",),
-    "remember::run": ("remember", "a note"),
+    "remember::run": ("remember", "--kind", "lesson", "--claim", "a note"),
     "mark::run": ("forget", "x"),
-    "moves::run": ("move", "x"),
+    "moves::run": ("move", "m:x", "--to", "parent"),
     "pairs::run": ("merge", "a", "b"),
     "settle::run": ("settle", "log"),
     "triage::run": ("triage", "hold", "x"),
-    "memory::edit::run": ("memory", "edit", "x"),
-    "edit::new::run": ("new", "a-note"),
-    "edit::synthesis::run": ("synthesis", "new", "a-note"),
-    "edit::project_synthesis::run": ("project-synthesis", "add"),
+    "memory::edit::run": ("memory", "edit", "m:x", "--claim", "a claim"),
+    "edit::new::run": (
+        "new",
+        "research",
+        "--slug",
+        "a-note",
+        "--title",
+        "a title",
+        "--question",
+        "why",
+        "--topics",
+        "t",
+    ),
+    "edit::synthesis::run": (
+        "synthesis",
+        "new",
+        "--title",
+        "a title",
+        "--topics",
+        "t",
+        "--slug",
+        "a-note",
+    ),
+    "edit::project_synthesis::run": (
+        "project-synthesis",
+        "add",
+        "plans",
+        "a heading",
+        "--paths",
+        "a",
+        "--body-file",
+        "body.md",
+    ),
     "edit::split::run": ("synthesis", "split", "--status"),
     "edit::integrate::run": ("synthesis", "integrate", "--candidates"),
     "show::run": ("show", "x"),
-    "find::run": ("find", "x"),
+    "find::run": ("find",),
     "index::run": ("index",),
     "check::run": ("check",),
     "history_commit::run": ("history", "commit"),
@@ -264,26 +293,26 @@ def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, besi
     compare((python, beside), tmp_path, NATIVE[name], extra, wrote_nothing=False)
 
 
-# the argv of these rows is no valid call, so argparse words the usage error (its usage text is Python's to print);
-# `init` creates the store, which another branch ports
 PYTHON_WORDS_THE_CALL = {
+    "show::run",  # without a store, a bare name may find a memory: Python answers (`_memories_need_no_store`)
+}
+# valid calls that the binary hands to Python in this world, where Python words the refusal: `new` and `synthesis new`
+# need a writable store (`writable_store`), `project-synthesis add` a project (`notes/project_synthesis.rs`), and
+# `remember` a project or global folder Python resolves without side effects (`memories/remember.rs`, `locate_project`)
+BINARY_HANDS_THE_CALL_OVER = {
     "edit::new::run",
     "edit::synthesis::run",
     "edit::project_synthesis::run",
-    "find::run",
-    "memory::edit::run",
-    "moves::run",
     "remember::run",
-    "init::run",
-    "show::run",  # without a store, a bare name may find a memory: Python answers (`_memories_need_no_store`)
 }
+NOT_ANSWERED_ALONE = PYTHON_WORDS_THE_CALL | BINARY_HANDS_THE_CALL_OVER
 
 
-# `diagnostics` answers only `--help` natively on Windows (`report.rs`: every other call goes to Python there)
-WINDOWS_HANDS_OVER = {"report::run"}
+# on Windows `diagnostics` answers only `--help` natively (`report.rs`) and `init` hands every call to Python (`init.rs`)
+WINDOWS_HANDS_OVER = {"report::run", "init::run"}
 
 
-@pytest.mark.parametrize("name", [name for name in NATIVE if name not in PYTHON_WORDS_THE_CALL])
+@pytest.mark.parametrize("name", [name for name in NATIVE if name not in NOT_ANSWERED_ALONE])
 def test_a_world_without_a_store_is_answered_by_the_binary_alone(tmp_path, python, lone, name):
     if os.name == "nt" and name in WINDOWS_HANDS_OVER:
         pytest.skip("the binary hands this command to Python on Windows")
