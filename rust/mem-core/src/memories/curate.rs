@@ -20,7 +20,6 @@ use super::{Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer, done, lo
 use crate::config::{Env, STORE_MARKER, data_dir};
 use crate::files::{self, is_dir, is_link, resolve};
 use crate::platform::safe_io::replace_file;
-use crate::platform::sandbox;
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,6 +44,8 @@ pub struct Call<'a> {
     pub store: Option<&'a Path>,
     pub only: Only,
     pub today: &'a str,
+    /// `MEM_SANDBOX=1` (`platform::sandbox::active`): the project scope is its own `.memory/` only.
+    pub sandboxed: bool,
 }
 
 /// The folders of the scopes asked for, and what the project block needs.
@@ -55,7 +56,7 @@ struct Places {
 }
 
 fn places(call: &Call<'_>) -> Result<Places, Outcome> {
-    let Ok(folders) = Folders::new(call.env, sandbox::active(call.env)) else {
+    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
         return defer("a location Python resolves with side effects");
     };
     let Ok(root) = folders.project_root(call.cwd, None) else {

@@ -12,6 +12,7 @@
 use crate::cli;
 use mem_core::config::{self, Env};
 use mem_core::memories::{self, RememberCall, Scope};
+use mem_core::platform::sandbox::{self, Verdict};
 use std::ffi::OsString;
 
 const COMMAND: &str = "remember";
@@ -103,9 +104,15 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &[COMMAND])?;
     let options = parse(rest)?;
     let env = Env::from_process();
-    // sandbox narrows the read scope: this command is not ported with `sandboxed` yet (G2b)
-    if cli::defers_for_sandbox(&env) {
-        return None;
+    // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line, which
+    // this binary has not checked yet: Python answers a refused call
+    if let Some(path) = options.body_file
+        && sandbox::active(&env)
+    {
+        let cwd = std::env::current_dir().ok()?;
+        if sandbox::refusal(COMMAND, &[("body_file", path)], &env, &cwd) != Verdict::Allowed {
+            return None;
+        }
     }
     let root = config::resolve_store(root_arg, &env).ok()?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
@@ -113,6 +120,7 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let today = config::today(&env);
     let call = RememberCall {
         env: &env,
+        sandboxed: sandbox::active(&env),
         cwd: &cwd,
         store,
         today: &today,

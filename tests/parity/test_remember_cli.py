@@ -517,7 +517,6 @@ DEFERRED = {
     "repeated": ([*LESSON, "x y", "--context", "a", "--context", "b"], {}, "project"),
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
     "help": (["remember", "--help"], {}, "project"),
-    "sandbox": ([*LESSON, "x y"], {"MEM_SANDBOX": "1"}, "project"),
     "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
     "abbreviated-command": (["rem", "--kind", "lesson", "--claim", "x y"], {}, "project"),
 }

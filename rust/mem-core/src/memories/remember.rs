@@ -37,7 +37,6 @@ use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
-use crate::platform::sandbox;
 use crate::py::{line_count, squash, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
@@ -56,8 +55,14 @@ const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
 const SHORT_LIMIT: usize = 120;
 
 /// What the command is asked: the options as typed.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one switch per option of the command line"
+)]
 pub struct Call<'a> {
     pub env: &'a Env,
+    /// `MEM_SANDBOX=1` (`platform::sandbox::active`): the project's own `.memory/` only, no registry write.
+    pub sandboxed: bool,
     pub cwd: &'a Path,
     /// The store folder (`--root`, `MEM_STORE`, ...) when it is one.
     pub store: Option<&'a Path>,
@@ -491,9 +496,10 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         fields.triage = standing.triage;
     }
     let head = render_head(call, &claim, context.as_deref(), &fields)?;
+    // a sandboxed session writes no registry (`shared.register_project`)
     let registry = match &target.project {
-        Some(project) => plan_registry(call.env, project, call.today)?,
-        None => None,
+        Some(project) if !call.sandboxed => plan_registry(call.env, project, call.today)?,
+        _ => None,
     };
     let body = read_body(checked.body_path)?;
     let slug = slug_of(&claim);
@@ -696,7 +702,7 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
 
 fn settle(call: &Call) -> Result<Plan, Outcome> {
     parsed(call)?;
-    let Ok(folders) = Folders::new(call.env, sandbox::active(call.env)) else {
+    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
         return defer("a location Python resolves with side effects");
     };
     prepare(call, &folders)

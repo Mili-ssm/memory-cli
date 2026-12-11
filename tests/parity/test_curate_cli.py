@@ -118,7 +118,6 @@ DEFERRED = {
     "help": (["curate", "--help"], {}),
     "synthesis": (["curate"], {"setup": with_synthesis}),
     "worse": (["curate"], {"set_name": "worse"}),
-    "sandbox": (["curate"], {"env": {"MEM_SANDBOX": "1"}}),
 }
 
 
