@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+import xml.etree.ElementTree as ET
 
 from support.paths import ENGINE
 
@@ -24,8 +25,7 @@ def junit(body: str, mode: str = "rust-only", shard: str = "1/1") -> str:
 def started(rust: int, python: int = 0) -> str:
     return (
         f'<properties><property name="rust_starts" value="{rust}"/>'
-        f'<property name="python_starts" value="{python}"/>'
-        f'<property name="rust_starts" value="{rust}"/></properties>'  # a teardown report repeats them
+        f'<property name="python_starts" value="{python}"/></properties>'  # once per name: `tests/conftest.py`
     )
 
 
@@ -61,6 +61,17 @@ def test_a_class_not_named_test_stays_a_class_in_the_node_id():
     assert port_coverage.node_id("commands.test_a.Checks.Inner", "test_x") == (
         "commands/test_a.py::Checks::Inner::test_x"
     )
+
+
+def test_a_test_carries_one_entry_per_start_counter():
+    """The harness records the sum at teardown, so the junit case holds each counter once (not per phase)."""
+    case = ET.fromstring(f'<testcase name="t">{started(2, 1)}</testcase>')
+    names = [p.get("name", "") for p in case.iter("property")]
+    assert sorted(names) == ["python_starts", "rust_starts"]
+    parsed = port_coverage.parse(
+        junit(f'<testcase classname="a.test_a" name="t">{started(2, 1)}</testcase>')
+    )
+    assert (parsed.cases[0].rust_starts, parsed.cases[0].python_starts) == (2, 1)
 
 
 def test_headline_counts_only_tests_that_started_the_rust_binary():

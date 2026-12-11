@@ -42,6 +42,12 @@ def write_launcher(target: Path, text: str) -> None:
         target.chmod(0o755)
 
 
+def drop_launcher(folder: Path) -> None:
+    """Removes the `mem-py` beside the binary. Strict where hand-overs are allowed (a missing one is a broken
+    precondition); `MEM_IMPL=rust-only` laid none out."""
+    (folder / "mem-py").unlink(missing_ok=not process_mode.handover_allowed())
+
+
 TODAY = datetime.date(2026, 12, 6)
 NOW = "1796544000"  # 2026-12-06T08:00:00Z
 PINNED_STAMP = "2026-12-06T08:00:00Z"

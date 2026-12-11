@@ -11,16 +11,17 @@ import json
 import os
 import shutil
 import subprocess
-import sysconfig
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from parity import matching_store, memory_search_store
-from parity.write_cli_world import place_launcher
+from parity.write_cli_world import LAUNCHER, place_launcher
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
-LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
 QUERIES = ["cache queue", "lifetime probe", "zzzz nothing"]
 
 

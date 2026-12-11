@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 from pathlib import Path
 
@@ -93,6 +94,7 @@ def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkey
         process_mode.reset_starts()
         assert process_mode.mem_command(None) == [str(process_mode._binary_path(folder, "mem"))]
         assert process_mode.starts() == (1, 0)
+
         process_mode.mem_command("mem-auto")  # no binary of its own: Python
         assert process_mode.starts() == (1, 1)
     finally:
@@ -108,10 +110,25 @@ def test_a_binary_run_by_its_own_path_counts_as_a_rust_start(monkeypatch, tmp_pa
     elsewhere.mkdir()
     process_mode.note_direct_start([str(elsewhere / process_mode._exe("mem")), "stats"])
     process_mode.note_direct_start([str(elsewhere / "mem-py")])  # the launcher is not a binary
-    process_mode.note_direct_start([sys.executable, "-c", "pass"])
     session = tmp_path / "session"
     session.mkdir()
     process_mode.note_direct_start([
         str(session / process_mode._exe("mem"))
     ])  # `mem_command` counted it
     assert process_mode.starts() == (1, 0)
+
+
+def test_python_starts_by_a_tests_own_path_count_once(monkeypatch):
+    monkeypatch.setattr(process_mode, "_IMPL", process_mode.RUST_ONLY_MODE)
+    process_mode.reset_starts()
+    process_mode.note_direct_start([sys.executable, "-m", "memory_cli", "stats"])
+    process_mode.note_direct_start([sys.executable, "-c", "pass"])
+    process_mode.note_direct_start([
+        sys.executable,
+        "-P",
+        "-m",
+        "memory_cli",
+    ])  # `mem_command` counted it
+    scripts = Path(sysconfig.get_path("scripts"))
+    process_mode.note_direct_start([str(scripts / "mem-py")])  # the Python oracle's launcher
+    assert process_mode.starts() == (0, 3)

@@ -69,22 +69,32 @@ def starts() -> tuple[int, int]:
 
 
 def note_direct_start(argv: object) -> None:
-    """Counts a start of a Rust binary that a test ran by its own path (not through `mem_command`): the program is
-    named like one of `RUST_BINARIES` and lives neither in this installation's scripts folder (Python's `mem`) nor
-    in the session's folder (already counted by `mem_command`)."""
+    """Counts a start that a test made by its own path, not through `mem_command`. A Rust binary (a program named
+    like one of `RUST_BINARIES`, outside this installation's scripts folder and the session's folder, which
+    `mem_command` already counts) is a Rust start. A Python start is this interpreter (`python -m memory_cli`,
+    `-c`) or a `mem*` script of this installation (Python's `mem` or the `mem-py` launcher, so the Python oracle of a
+    parity comparison too); `mem_command`'s own `-P -m memory_cli` form is skipped, it counted itself. Python
+    starts are informational: the headline is the tests that started Rust."""
     if not rust() or not isinstance(argv, list | tuple) or not argv:
         return
     try:
         program = Path(os.fspath(argv[0]))
     except TypeError:
         return
+    scripts = Path(sysconfig.get_path("scripts")).resolve()
     stem = program.name.removesuffix(".exe")
-    if stem not in RUST_BINARIES:
-        return
-    folders = (Path(sysconfig.get_path("scripts")), Path(_RUST["dir"] or "\0"))
-    if program.parent.resolve() in {f.resolve() for f in folders}:
-        return
-    _STARTS["rust"] += 1
+    if _is_python_start(argv, program, scripts):
+        _STARTS["python"] += 1
+    elif stem in RUST_BINARIES:
+        folders = {scripts, Path(_RUST["dir"] or "\0").resolve()}
+        if program.parent.resolve() not in folders:
+            _STARTS["rust"] += 1
+
+
+def _is_python_start(argv: list | tuple, program: Path, scripts: Path) -> bool:
+    if program.parent.resolve() == scripts and program.name.startswith("mem"):
+        return program.name.removesuffix(".exe") not in RUST_BINARIES
+    return str(argv[0]) == sys.executable and list(argv[1:4]) != ["-P", "-m", "memory_cli"]
 
 
 def enabled() -> bool:

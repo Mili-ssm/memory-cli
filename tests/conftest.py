@@ -90,29 +90,24 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         xml.add_global_property("shard", os.environ.get(shard.SHARD_VARIABLE, "1/1"))
 
 
-def _record_starts(item: pytest.Item) -> None:
-    """The phase report copies `user_properties`: how many Rust and Python processes this test started so far.
-    Setup records too, so a fixture that fails (an `init` that hands over) still shows as a test that started Rust;
-    the call's record, later in the list, is the total."""
-    rust, python = process_mode.starts()
-    item.user_properties.extend([("rust_starts", rust), ("python_starts", python)])
-
-
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item: pytest.Item):
-    process_mode.reset_starts()  # counts the starts of setup and call together
-    try:
-        return (yield)
-    finally:
-        _record_starts(item)
+    process_mode.reset_starts()  # one counter per test: setup, call and teardown add to it
+    return (yield)
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item: pytest.Item):
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
+    """Records how many Rust and Python processes this test started, once: the junit writer adds the properties of
+    every phase report, so recording per phase would repeat each name. The sum covers every fixture that ran in
+    setup (a module-scoped one counts for the first test that builds it), the call, and the teardown, which includes
+    the module-scoped fixtures a test's teardown finalizes (the last test of the module). Only session-scoped
+    teardown after the last test is lost. A failing setup still tears down, so it shows as a test that started."""
     try:
         return (yield)
     finally:
-        _record_starts(item)
+        rust, python = process_mode.starts()
+        item.user_properties.extend([("rust_starts", rust), ("python_starts", python)])
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

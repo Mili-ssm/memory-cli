@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 from memory_cli.core.resources import PACKAGE_DIR
 from memory_cli.session import handoff
-from parity.write_cli_world import MEM_NAME, place_launcher, write_launcher
+from parity.write_cli_world import MEM_NAME, drop_launcher, place_launcher, write_launcher
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -225,7 +225,7 @@ def without_mem_py(rig, args: list[str], stdin: str = "", **env: str | None):
     """The binary alone (no `mem-py` to hand the call to): a hand-over would fail naming it."""
     folder, command, root = rig
     root.mkdir(exist_ok=True)
-    (folder / "mem-py").unlink(missing_ok=True)
+    drop_launcher(folder)
     return call([str(command)], args, root, stdin, **env)
 
 
@@ -305,7 +305,7 @@ def test_a_protocol_python_serves_starts_natively(event, value, rig):
 def test_what_python_answers_starts_nothing_and_goes_to_mem_py(args, env, rig):
     folder, command, root = rig
     root.mkdir()
-    (folder / "mem-py").unlink(missing_ok=True)  # nothing to hand the call to: the binary says so
+    drop_launcher(folder)  # nothing to hand the call to: the binary says so
     done = call([str(command)], args, root, CLAUDE_PLUGIN_OPTION_STORE="/s", **env)
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
@@ -337,7 +337,7 @@ def test_a_start_where_the_interpreter_is_unknown_goes_to_python_before_it_runs_
     command = install(folder, mem_binary, package=False)
     root = tmp_path / "run"
     root.mkdir()
-    (folder / "mem-py").unlink(missing_ok=True)
+    drop_launcher(folder)
     done = call([str(command)], SYNC, root, CLAUDE_PLUGIN_OPTION_STORE="/s")
     assert b"mem-py" in done.stderr
     assert done.returncode != 0
@@ -387,7 +387,7 @@ def test_pre_compact_with_auto_capture_starts_the_capture_with_the_input(rig):
 def test_pre_compact_with_a_capture_and_no_interpreter_goes_to_python_unread(mem_binary, tmp_path):
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False)
-    (folder / "mem-py").unlink(missing_ok=True)
+    drop_launcher(folder)
     root = tmp_path / "run"
     root.mkdir()
     done = call([str(command)], PRE, root, CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE="true")
@@ -589,7 +589,7 @@ def test_session_end_refuses_the_protocols_python_refuses_and_starts_nothing(val
 def test_what_python_answers_in_session_end_starts_nothing_and_goes_to_mem_py(args, env, end_rig):
     folder, command, root = end_rig
     root.mkdir()
-    (folder / "mem-py").unlink(missing_ok=True)
+    drop_launcher(folder)
     before = tree(root, folder)
     done = call([str(command)], args, root, **FULL, **env)
     assert b"mem-py" in done.stderr
@@ -611,7 +611,7 @@ def test_session_end_with_no_claude_found_starts_a_tail_without_the_option(end_r
 def test_session_end_where_the_interpreter_is_unknown_goes_to_python_unread(mem_binary, tmp_path):
     folder = tmp_path / "prefix" / "nopackage"
     command = install(folder, mem_binary, package=False, script=KEYED)
-    (folder / "mem-py").unlink(missing_ok=True)
+    drop_launcher(folder)
     root = tmp_path / "run"
     root.mkdir()
     before = tree(root, folder)
