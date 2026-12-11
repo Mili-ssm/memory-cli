@@ -45,7 +45,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     let (root_arg, rest) = cli::split_args(args, &["check"])?;
     let env = Env::from_process();
     let paths = plan(rest)?;
-    let root = config::resolve_store(root_arg, &env).ok()??;
+    let root = match cli::store_folder(root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     if !config::is_store(&root) {
         return None;
     }

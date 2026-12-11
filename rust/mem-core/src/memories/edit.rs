@@ -27,6 +27,7 @@ const COMMAND: Command = Command {
     refuses_moved: true,
     takes_approval: true,
     undoes_failure: true,
+    project_only: false,
 };
 
 /// The switch of `load`: `--no-load`, `--index-only`, `--load`.

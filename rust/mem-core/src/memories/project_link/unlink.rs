@@ -11,7 +11,7 @@
 
 use super::mover::{self, Report};
 use super::store::{self, Link};
-use super::{PROJECT_FILE, can_create_files, refuse, report_lines, run_is_busy};
+use super::{NO_STORE, PROJECT_FILE, can_create_files, refuse, report_lines, run_is_busy};
 use crate::config::{Env, data_dir, resolve_store};
 use crate::files::os_message;
 use crate::memories::PROJECT_DIR;
@@ -56,8 +56,11 @@ fn shares_remote(link: &Link, remotes: &[String]) -> bool {
 
 /// `_store_for_projects` and `_runs_idle`: the writable store and its links; `Err` is a deferral.
 fn store_and_links(env: &Env) -> Result<Vec<Link>, Outcome> {
-    let (Some(data), Ok(Some(store))) = (data_dir(env), resolve_store(None, env)) else {
-        return defer("no data folder or store");
+    let (Some(data), Ok(store)) = (data_dir(env), resolve_store(None, env)) else {
+        return defer("no data folder or an unreadable store path");
+    };
+    let Some(store) = store else {
+        return Err(refuse(NO_STORE));
     };
     if !crate::config::is_store(&store) || !can_create_files(&store) {
         return defer("a store Python refuses");

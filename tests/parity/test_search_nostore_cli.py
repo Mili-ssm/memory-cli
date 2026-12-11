@@ -112,12 +112,18 @@ def test_memories_search_without_a_store_runs_natively(which, args, commands, ma
     ],
     ids=["all", "notes"],
 )
-def test_other_calls_without_a_store_are_left_to_python(which, args, commands, machine, tmp_path):
-    """Only a memories search skips the store; the rest (a refusal) is Python's, and the same bytes
-    come out. The lone binary cannot answer it: it fails for want of `mem-py`."""
+def test_other_calls_without_a_store_are_refused_natively_or_left_to_python(
+    which, args, commands, machine, tmp_path
+):
+    """Only a memories search skips the store; the rest is a refusal with the same bytes. A world that names no
+    store at all is refused by the lone binary; a store that is a missing or non-folder path is Python's wording,
+    which the lone binary cannot answer: it fails for want of `mem-py`."""
     store = stores(machine, tmp_path)[which]
     python = run(commands["python"], tmp_path / "python", args, machine, store)
     handed = run(commands["handed"], tmp_path / "handed", args, machine, store)
     assert handed == python
     lone = run(commands["rust"], tmp_path / "lone", args, machine, store)
-    assert (lone[0] != 0, "mem-py" in lone[2]) == (True, True)
+    if which == "unset":
+        assert lone == python
+    else:
+        assert (lone[0] != 0, "mem-py" in lone[2]) == (True, True)

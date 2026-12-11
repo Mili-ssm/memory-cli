@@ -36,6 +36,7 @@ impl Verb {
             refuses_moved: true,
             takes_approval: false,
             undoes_failure: false,
+            project_only: false,
         }
     }
 }

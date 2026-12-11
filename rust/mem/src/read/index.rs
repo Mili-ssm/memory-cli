@@ -36,7 +36,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     if let Step::Help(error) = plan(rest)? {
         return Some(cli::print_help(&error));
     }
-    let root = config::resolve_store(root_arg, &env).ok()??;
+    let root = match cli::store_folder(root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     if !config::is_store(&root) {
         return None;
     }

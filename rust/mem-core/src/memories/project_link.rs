@@ -145,8 +145,11 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     if env.get("MEM_SANDBOX") == Some("1") {
         return defer("a sandboxed session");
     }
-    let (Some(data), Ok(Some(store))) = (data_dir(env), resolve_store(None, env)) else {
-        return defer("no data folder or store");
+    let (Some(data), Ok(store)) = (data_dir(env), resolve_store(None, env)) else {
+        return defer("no data folder or an unreadable store path");
+    };
+    let Some(store) = store else {
+        return Err(refuse(NO_STORE));
     };
     if !crate::config::is_store(&store) || store.join(".git").exists() {
         return defer("a store Python refuses or merges by git");
@@ -221,6 +224,9 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         text,
     })
 }
+
+/// `_store_for_projects` without any store named.
+const NO_STORE: &str = "no store is set; run mem init.";
 
 fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)

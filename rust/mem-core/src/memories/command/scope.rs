@@ -61,12 +61,13 @@ pub(in crate::memories) fn load<'a>(
 impl Scopes<'_> {
     /// The memory the handle (with or without `m:`) names: the chosen scope's, or, without `--global`, the global
     /// one when the project holds none (`_memory_pick` with the order project, global). `Defer` for everything
-    /// Python words differently: a handle in neither scope (the parents and children are asked), and a global
+    /// Python words differently: a handle in neither scope inside a project (the children are asked), and a global
     /// one that a parent project holds too (`_parent_refused` names the parent).
     pub(in crate::memories) fn chosen(
         &self,
         handle: &str,
         is_global: bool,
+        project_only: bool,
     ) -> Result<&Memory, Outcome> {
         let name = handle.strip_prefix("m:").unwrap_or(handle);
         if let Some(memory) = held(
@@ -80,12 +81,51 @@ impl Scopes<'_> {
             return Ok(memory);
         }
         let Some(memory) = held(&self.global, name).filter(|_| !is_global) else {
+            if let Some(refused) = self.nowhere(&[handle], is_global)? {
+                return Err(if project_only {
+                    refuse(&format!("no memory named m:{name} in this project"))
+                } else {
+                    refused
+                });
+            }
             return defer("the handle is not in the chosen scope");
         };
         if self.parent_holds(name)? {
             return defer("a parent project holds the handle: Python names it");
         }
         Ok(memory)
+    }
+
+    /// `_memory_missing` once `_parent_refused` found nothing to say: the refusal for the first of `handles` that no
+    /// scope of the call holds. Only outside a project, where there are no children to ask; `Ok(None)` when a
+    /// handle sits in a parent project (Python names it) or the call is inside a project.
+    pub(in crate::memories) fn nowhere(
+        &self,
+        handles: &[&str],
+        is_global: bool,
+    ) -> Result<Option<Outcome>, Outcome> {
+        if self.root.is_some() {
+            return Ok(None);
+        }
+        let own = if is_global {
+            &self.global
+        } else {
+            &self.project
+        };
+        let bare = |handle: &str| handle.strip_prefix("m:").unwrap_or(handle).to_owned();
+        for handle in handles {
+            if held(own, &bare(handle)).is_none() && self.parent_holds(&bare(handle))? {
+                return Ok(None);
+            }
+        }
+        let anywhere = |name: &str| {
+            held(&self.global, name).is_some()
+                || (!is_global && held(&self.project, name).is_some())
+        };
+        Ok(handles
+            .iter()
+            .find(|handle| !anywhere(&bare(handle)))
+            .map(|handle| refuse(&format!("no memory named {handle}"))))
     }
 
     /// `visible.parent_holders`: whether a parent project's memories hold the handle.

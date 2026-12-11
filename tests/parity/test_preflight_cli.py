@@ -264,6 +264,32 @@ def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, besi
     compare((python, beside), tmp_path, NATIVE[name], extra, wrote_nothing=False)
 
 
+# the argv of these rows is no valid call, so argparse words the usage error (its usage text is Python's to print);
+# `init` creates the store, which another branch ports
+PYTHON_WORDS_THE_CALL = {
+    "edit::new::run",
+    "edit::synthesis::run",
+    "edit::project_synthesis::run",
+    "find::run",
+    "memory::edit::run",
+    "moves::run",
+    "remember::run",
+    "init::run",
+    "show::run",  # without a store, a bare name may find a memory: Python answers (`_memories_need_no_store`)
+}
+
+
+# `diagnostics` answers only `--help` natively on Windows (`report.rs`: every other call goes to Python there)
+WINDOWS_HANDS_OVER = {"report::run"}
+
+
+@pytest.mark.parametrize("name", [name for name in NATIVE if name not in PYTHON_WORDS_THE_CALL])
+def test_a_world_without_a_store_is_answered_by_the_binary_alone(tmp_path, python, lone, name):
+    if os.name == "nt" and name in WINDOWS_HANDS_OVER:
+        pytest.skip("the binary hands this command to Python on Windows")
+    compare((python, lone), tmp_path, NATIVE[name], protocol_of("2"), wrote_nothing=False)
+
+
 @pytest.mark.parametrize(
     "extra",
     [bad_pin("tomorrow"), bad_pin("it's"), protocol_of("0"), protocol_of("3"), protocol_of("x")],

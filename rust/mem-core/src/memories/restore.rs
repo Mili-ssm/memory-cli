@@ -22,6 +22,7 @@ const COMMAND: Command = Command {
     refuses_moved: false,
     takes_approval: false,
     undoes_failure: false,
+    project_only: false,
 };
 const LOG_FILE: &str = ".curation-log";
 /// `journal.LOG_TAIL_BYTES`: an append-only log is read from its tail, never whole.

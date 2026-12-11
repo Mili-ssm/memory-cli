@@ -23,6 +23,7 @@ const COMMAND: Command = Command {
     refuses_moved: false,
     takes_approval: false,
     undoes_failure: false,
+    project_only: true,
 };
 
 /// `<project path>/m:<handle>`: where the memory lives, seen from the project `from`.

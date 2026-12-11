@@ -8,7 +8,6 @@
 
 use crate::cli;
 use mem_core::config::{self, Env};
-use mem_core::files;
 use mem_core::notes::{
     SplitApplyRequest, split_apply, split_candidate, split_preview, split_status,
 };
@@ -69,10 +68,10 @@ pub(crate) fn run(args: &[OsString]) -> Option<i32> {
     }
     let call = parse(rest)?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok()??;
-    if !files::is_dir(&root) {
-        return None;
-    }
+    let root = match cli::store_folder(root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     let outcome = match call {
         Call::Status => split_status(&root),
         Call::Candidate { part, topic } => split_candidate(&root, part, topic),

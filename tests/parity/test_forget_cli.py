@@ -461,11 +461,15 @@ def restorable(command: str, handle: str = "live-lesson") -> Callable[[Path], No
 
 
 @pytest.mark.parametrize("command", ["refute", "forget", "restore"])
-def test_a_project_outside_any_repository_goes_to_python(command, lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        [command, "decision"],
-        where="elsewhere",
+def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(
+    command, lone, machine, tmp_path
+):
+    """No project, no children and no parent that holds it: nothing is left for Python to name."""
+    compare(
+        lone,
+        machine,
+        tmp_path / "lone",
+        [Call([command, "decision"], where="elsewhere")],
         setup=restorable(command, "decision"),
     )
 

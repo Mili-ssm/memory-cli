@@ -13,6 +13,7 @@ the binary writes nothing and hands the call over.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import subprocess
 import sys
@@ -348,3 +349,24 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     [(code, _, err)] = execute(lone, machine, work, [call])
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0
+
+
+@pytest.mark.parametrize(
+    ("args", "where"),
+    [
+        ([SHOW, "m:plain"], "project"),
+        ([SHOW, "m:plain", "m:full"], "project"),
+        ([SHOW, "m:g-plain"], "project"),
+        ([SHOW, "m:plain"], "elsewhere"),
+    ],
+    ids=["project", "two", "global", "elsewhere"],
+)
+def test_memory_handles_are_shown_as_python_shows_them_in_a_world_without_a_store(
+    args, where, beside, machine, tmp_path
+):
+    """Python lets `show` of `m:` handles run with no store set (`_memories_need_no_store`), so the binary may
+    not print the no-store refusal for them."""
+    storeless = dataclasses.replace(
+        machine, env={k: v for k, v in machine.env.items() if k != "MEM_STORE"}
+    )
+    compare(beside, storeless, tmp_path, [Call(args, where=where)])

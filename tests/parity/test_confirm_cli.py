@@ -980,12 +980,9 @@ def test_the_bad_settings_of_a_layer_go_to_python_which_words_the_problem(
     assert "mem-py" in err and snapshot(work) == before
 
 
-def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    calls = [Call(["confirm", "decision"], where="elsewhere")]
-    compare(beside, machine, tmp_path / "beside", calls)
-    work = reset(machine, tmp_path / "lone")
-    [(_, _, err)] = execute(lone, machine, work, calls)
-    assert "mem-py" in err
+def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, machine, tmp_path):
+    """No project, no children and no parent that holds it: nothing is left for Python to name."""
+    compare(lone, machine, tmp_path / "lone", [Call(["confirm", "decision"], where="elsewhere")])
 
 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
