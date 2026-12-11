@@ -113,7 +113,10 @@ fn read_small(path: &Path) -> Read {
         Err(SafeIoError::Io(e)) if e.kind() == ErrorKind::NotFound => Read::Missing,
         Err(SafeIoError::Unsafe(_)) => Read::Problem(Some("not a regular file, not read")),
         Err(SafeIoError::TooLarge(_)) => Read::Problem(Some("larger than 4 KiB, not read")),
-        Err(SafeIoError::Io(_)) => Read::Problem(None),
+        Err(SafeIoError::Io(e)) => {
+            eprintln!("DEBUG layer {path:?}: {e:?}");
+            Read::Problem(None)
+        }
     }
 }
 

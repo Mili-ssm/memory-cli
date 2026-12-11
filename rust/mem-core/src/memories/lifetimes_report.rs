@@ -34,6 +34,7 @@ fn load(layers: &[Layer]) -> Option<Found> {
         .iter()
         .any(|layer| layer.unworded || layer.carriage_return)
     {
+        for l in layers { eprintln!("DEBUG unworded={} cr={}", l.unworded, l.carriage_return); }
         return None;
     }
     let mut problems: Vec<String> = layers
