@@ -365,7 +365,7 @@ DEFERRED = {
 def test_the_sandbox_no_longer_needs_the_installation_to_make_the_templates(
     native, machine, tmp_path
 ):
-    """`MEM_SANDBOX` made the installation unknown, so `init` went to Python; the embedded templates need none."""
+    """Python does not refuse `init` in the sandbox (`safe_io._SANDBOX_COMMANDS`), so the binary answers it too."""
     (code, _, _), work = run_both(native, machine, tmp_path, ["init", "~/fresh"], MEM_SANDBOX="1")
     assert code == 0
     assert (home(work) / "fresh" / "templates" / "knowledge.md").is_file()
