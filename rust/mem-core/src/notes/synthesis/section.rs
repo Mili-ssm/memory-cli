@@ -1,19 +1,41 @@
 //! The section edits of a synthesis (`syntheses/edit.py` `prepare_add`, `append_text`, `_replace`, `_bump`): from the
 //! file's text and the new text to the file's new text, all in memory.
 //!
-//! Only what Python accepts and this port reproduces exactly gives an answer; every refusal of Python's and every
-//! shape this port does not judge (a carriage return, a heading with an accent, a heading inside the text) is `Err`
-//! with the reason, and the command hands the call over before it writes.
+//! Only what Python accepts and this port reproduces exactly gives a new text. A refusal of Python's is
+//! [`Refused::Message`] (its words, which the command prints), and a shape this port does not judge (a carriage
+//! return, a heading with an accent, a heading inside code) is [`Refused::Unjudged`]: the command hands the call over
+//! before it writes.
 
 use super::covered::{Unjudged, topics_of};
 use super::headings::{handle_of, headings};
 use crate::frontmatter;
 use crate::py;
+use crate::py::repr::repr_str;
 
 pub(super) const SUMMARY: &str = "summary";
 const SOURCES: &str = "Sources:";
 
-pub(super) type Refused = &'static str;
+/// Why an edit gives no text.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::notes) enum Refused {
+    /// Python refuses, with this message (`ValueError`).
+    Message(String),
+    /// This port does not judge the case: Python may accept or refuse.
+    Unjudged(&'static str),
+}
+
+impl From<&'static str> for Refused {
+    fn from(why: &'static str) -> Self {
+        Refused::Unjudged(why)
+    }
+}
+
+fn refuse<T>(message: impl Into<String>) -> Result<T, Refused> {
+    Err(Refused::Message(message.into()))
+}
+
+/// Whether a part is one Python accepts (`document.validate_section`): `Err` words its problems.
+pub(in crate::notes) type Check<'a> = &'a dyn Fn(&str) -> Result<(), Refused>;
 
 /// One section of the file: its handle, the lines it spans and its text without the surrounding blank lines.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,12 +116,34 @@ pub(super) struct Edited {
     pub handle: String,
 }
 
-/// `_check_body`: the text holds no `## ` line (Python allows one inside code; this port does not look).
+/// The title of a line `document._H2` takes for a heading: `## ` and a title that starts with a non-space.
+fn heading_title(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("##")?;
+    let title = rest.strip_prefix(' ')?.trim_start_matches(' ');
+    let title = title.trim_end_matches(py::is_space);
+    title
+        .chars()
+        .next()
+        .is_some_and(|c| !py::is_space(c))
+        .then_some(title)
+}
+
+/// `_check_body`: the text holds no `## ` line outside code. A text with a fence or a carriage return and a line
+/// that starts with `##` is not judged, nor is a `##` line that is no heading (Python takes it as text).
 fn without_headings(text: &str) -> Result<(), Refused> {
-    if text.split('\n').any(|line| line.starts_with("##")) {
-        return Err("a heading in the text");
+    let marked = |line: &&str| line.starts_with("##");
+    if !text.split('\n').any(|line| marked(&line)) {
+        return Ok(());
     }
-    Ok(())
+    if text.contains(['\r']) || text.contains("```") || text.contains("~~~") {
+        return Err("a heading-like line beside code".into());
+    }
+    match text.split('\n').find_map(heading_title) {
+        Some(title) => refuse(format!(
+            "the text contains a `## {title}` heading: a section is one heading and its text"
+        )),
+        None => Err("a line that starts with two hashes".into()),
+    }
 }
 
 /// `edit._clean`: the text without its line ends at both ends.
@@ -107,32 +151,34 @@ fn cleaned(text: &str) -> &str {
     text.trim_matches('\n')
 }
 
-/// `prepare_add`: the file with `## heading` and the text added. `accepts` says whether the text is a part Python
-/// takes (`document.validate_section`).
+/// `prepare_add`: the file with `## heading` and the text added, after `check` found the part a good one
+/// (`document.validate_section`).
 pub(super) fn add(
     file: &str,
     (heading, body): (&str, &str),
     today: &str,
-    accepts: &dyn Fn(&str) -> bool,
+    check: Check,
 ) -> Result<Edited, Refused> {
-    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
-    if !accepts(body) {
-        return Err("a part Python may refuse");
+    if !py::strip(body).is_empty() {
+        check(body)?; // `_synthesis_require_valid_section`: a blank text has no problem, only the empty-text refusal
     }
+    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
     let heading = py::squash(heading);
     if !heading.is_ascii() {
-        return Err("a heading with an accent");
+        return Err("a heading with an accent".into());
     }
     let handle = handle_of(&heading);
     if handle.is_empty() {
-        return Err("a heading with no letters or digits");
+        return refuse("the heading has no letters or digits");
     }
     if doc.sections.iter().any(|section| section.handle == handle) {
-        return Err("a section with that handle");
+        return refuse(format!(
+            "a section with the handle '{handle}' already exists"
+        ));
     }
     let text = cleaned(body);
     if text.is_empty() {
-        return Err("an empty text");
+        return refuse("the section text is empty");
     }
     without_headings(text)?;
     let mut base = file.to_owned();
@@ -228,11 +274,11 @@ pub(super) fn appended(
     section: &str,
     text: &str,
     summary: bool,
-    accepts: &dyn Fn(&str) -> bool,
+    check: Check,
 ) -> Result<String, Refused> {
     let text = cleaned(text);
     if text.is_empty() {
-        return Err("an empty text");
+        return refuse("the text to append is empty");
     }
     without_headings(text)?;
     let (old_src, new_src) = (sources_line(section), sources_line(text));
@@ -241,14 +287,14 @@ pub(super) fn appended(
         .flatten()
         .any(|line| !line.is_ascii())
     {
-        return Err("a Sources line with an accent");
+        return Err("a Sources line with an accent".into());
     }
     let main = without_sources(section, old_src);
     let added = without_sources(text, new_src);
     let items = new_source_items(old_src, new_src);
     let src = merged_sources(old_src, &items);
     if added.is_empty() && items.is_empty() {
-        return Err("a text that adds nothing");
+        return refuse("the text to append adds nothing");
     }
     let parts: Vec<String> = [Some(main), Some(added), src]
         .into_iter()
@@ -256,28 +302,39 @@ pub(super) fn appended(
         .filter(|part| !part.is_empty())
         .collect();
     let joined = parts.join("\n\n");
-    if !summary && !accepts(&joined) {
-        return Err("a part Python may refuse");
+    if !summary {
+        check(&joined)?;
     }
     Ok(joined)
 }
 
-/// `append_section`: the file with `text` added at the end of the section `handle`. `accepts` as in [`add`].
+/// `append_section`: the file with `text` added at the end of the section `handle` of the synthesis `name`. `check` as in [`add`].
 pub(super) fn append(
     file: &str,
-    (handle, body): (&str, &str),
+    (name, handle, body): (&str, &str, &str),
     today: &str,
-    accepts: &dyn Fn(&str) -> bool,
+    check: Check,
 ) -> Result<Edited, Refused> {
     let doc = parse(file).map_err(|_| "a file Python reads differently")?;
     let mut named = doc
         .sections
         .iter()
         .filter(|section| section.handle == handle);
-    let (Some(target), None) = (named.next(), named.next()) else {
-        return Err("no section, or a handle that is repeated");
+    let quoted = || {
+        let mut out = String::new();
+        repr_str(&mut out, handle);
+        out
     };
-    let new = appended(&target.text, body, handle == SUMMARY, accepts)?;
+    let Some(target) = named.next() else {
+        return refuse(format!("no section {} in s:{name}", quoted()));
+    };
+    if named.next().is_some() {
+        return refuse(format!(
+            "the handle {} is repeated in s:{name}: rename one heading first",
+            quoted()
+        ));
+    }
+    let new = appended(&target.text, body, handle == SUMMARY, check)?;
     let mut lines: Vec<&str> = doc.lines[..=target.heading].to_vec();
     lines.push("");
     lines.extend(new.split('\n'));

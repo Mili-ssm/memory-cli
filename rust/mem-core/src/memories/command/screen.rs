@@ -1,11 +1,12 @@
 //! What a text must clear before a write (`remember._remember_check_text`, `marks._reason_allowed`, `common._refuse_secret`,
 //! `common._check_terms`): no secret in any text, no forbidden term in the list of the owner's configuration.
 //!
-//! A text that is clean is the only answer this port gives: a hit, an unreadable list or a text the scans cannot
-//! vouch for goes to Python, which prints the refusal. The one thing Python does on the way is to make the list
+//! A text that is clean is the only answer [`screen`] gives: a hit, an unreadable list or a text the scans cannot
+//! vouch for goes to Python, which prints the refusal. [`screen_refusing`] words a hit as Python does, for a command
+//! that has ported its refusals. The one thing Python does on the way is to make the list
 //! when there is none; [`Screened::make_list`] says so and the command does it after its last decision to defer.
 
-use super::{Outcome, defer};
+use super::{Outcome, defer, done};
 use crate::config::{self, Env};
 use crate::memories::scan::{ListError, read_terms, secret_in, term_hits};
 use std::path::PathBuf;
@@ -55,6 +56,71 @@ impl Screened {
     }
 }
 
+/// Why a call is not clean: Python's refusal worded (the message on standard error and the exit code), or a case
+/// this port cannot judge.
+enum Stop {
+    Refused { message: String, code: i32 },
+    Unjudged(&'static str),
+}
+
+fn scans(
+    env: &Env,
+    (secret_texts, term_texts): (&[&str], &[&str]),
+    kind: &str,
+    global: bool,
+    approved: bool,
+) -> Result<Screened, Stop> {
+    if let Some(name) = secret_in(secret_texts) {
+        return Err(Stop::Refused {
+            message: format!(
+                "mem: the text looks like it contains a secret ({name}); nothing was written.\n"
+            ),
+            code: 4,
+        });
+    }
+    if !global {
+        return Ok(Screened { list_to_make: None });
+    }
+    let Some(path) = config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) else {
+        return Err(Stop::Unjudged("no place for the forbidden-terms list"));
+    };
+    let terms = match read_terms(&path) {
+        Ok(terms) => terms,
+        Err(ListError::Unreadable) => {
+            return Err(Stop::Unjudged("a forbidden-terms list that cannot be read"));
+        }
+        Err(ListError::Uncertain(why)) => return Err(Stop::Unjudged(why.0)),
+    };
+    let Ok(hits) = term_hits(term_texts, &terms, Some(kind)) else {
+        return Err(Stop::Unjudged(
+            "a text whose Unicode tables may differ for the forbidden terms",
+        ));
+    };
+    if let Some(hard) = hits.iter().find(|term| !term.soft) {
+        return Err(Stop::Refused {
+            message: format!(
+                "mem: the text contains a forbidden term (line {} of the forbidden-terms list); nothing was written.\n",
+                hard.line
+            ),
+            code: 4,
+        });
+    }
+    if let (Some(soft), false) = (hits.first(), approved) {
+        return Err(Stop::Refused {
+            message: format!(
+                "mem: the text mentions \"{}\" (a soft term): ask the owner whether this may be written to the global scope; if they agree, repeat with --owner-approved.\n",
+                soft.text
+            ),
+            code: 5,
+        });
+    }
+    // `read_terms` answers an empty list for a list that is not there (or whose folder is a file)
+    let missing = std::fs::metadata(&path).is_err();
+    Ok(Screened {
+        list_to_make: missing.then_some(path),
+    })
+}
+
 /// The scans of a call: the secret scan of `secret_texts` for both scopes, the terms of the list over
 /// `term_texts` for a global one. A soft term passes when the owner approved the write.
 ///
@@ -62,34 +128,32 @@ impl Screened {
 /// [`Outcome::Defer`] for a text the scans refuse or cannot vouch for, or a list that cannot be read.
 pub fn screen(
     env: &Env,
-    (secret_texts, term_texts): (&[&str], &[&str]),
+    texts: (&[&str], &[&str]),
     kind: &str,
     global: bool,
     approved: bool,
 ) -> Result<Screened, Outcome> {
-    if secret_in(secret_texts).is_some() {
-        return defer("a text the secret scan refuses");
-    }
-    if !global {
-        return Ok(Screened { list_to_make: None });
-    }
-    let Some(path) = config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) else {
-        return defer("no place for the forbidden-terms list");
-    };
-    let terms = match read_terms(&path) {
-        Ok(terms) => terms,
-        Err(ListError::Unreadable) => return defer("a forbidden-terms list that cannot be read"),
-        Err(ListError::Uncertain(why)) => return defer(why.0),
-    };
-    let Ok(hits) = term_hits(term_texts, &terms, Some(kind)) else {
-        return defer("a text whose Unicode tables may differ for the forbidden terms");
-    };
-    if hits.iter().any(|term| !term.soft) || (!hits.is_empty() && !approved) {
-        return defer("a forbidden term the write is refused for");
-    }
-    // `read_terms` answers an empty list for a list that is not there (or whose folder is a file)
-    let missing = std::fs::metadata(&path).is_err();
-    Ok(Screened {
-        list_to_make: missing.then_some(path),
+    scans(env, texts, kind, global, approved).map_err(|stop| match stop {
+        Stop::Refused { .. } => Outcome::Defer("a text the scans refuse".to_owned()),
+        Stop::Unjudged(why) => Outcome::Defer(why.to_owned()),
+    })
+}
+
+/// [`screen`], with a refusal answered as Python words it (`common._refuse_secret`, `common._check_terms`): the
+/// message and the exit code 4 (a secret, a hard term) or 5 (a soft term the owner has not approved). What the
+/// scans cannot judge is still a `Defer`.
+///
+/// # Errors
+/// The refusal as [`Outcome::Done`], or [`Outcome::Defer`] for what this port cannot judge.
+pub fn screen_refusing(
+    env: &Env,
+    texts: (&[&str], &[&str]),
+    kind: &str,
+    global: bool,
+    approved: bool,
+) -> Result<Screened, Outcome> {
+    scans(env, texts, kind, global, approved).map_err(|stop| match stop {
+        Stop::Refused { message, code } => done(String::new(), message, code),
+        Stop::Unjudged(why) => Outcome::Defer(why.to_owned()),
     })
 }

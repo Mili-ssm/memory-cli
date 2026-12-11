@@ -1,4 +1,4 @@
-use super::accepts;
+use super::{State, Target, accepts, problems};
 use std::path::PathBuf;
 
 /// A target as `part.rs` resolves it: without its anchor.
@@ -79,4 +79,71 @@ fn references_must_be_on_the_sources_line() {
         &format!("A.[o](../knowledge/a/o.md)\n\n{line}"),
         &file_of
     ));
+}
+
+/// A note that exists unless its name says it does not (`none`) or leaves the store (`out`).
+fn stored(target: &str) -> Option<Target> {
+    let file = target.split('#').next()?;
+    let state = if file.contains("out") {
+        State::Outside
+    } else if file.contains("none") {
+        State::Missing
+    } else {
+        State::Note
+    };
+    Some(Target {
+        path: PathBuf::from(file),
+        state,
+    })
+}
+
+fn said(text: &str) -> Vec<String> {
+    problems(text, &stored).expect("judged")
+}
+
+#[test]
+fn the_problems_of_a_part_are_worded_in_the_order_python_gives_them() {
+    assert_eq!(said("A.\n\nSources: experience 2026-12-01\n").len(), 0);
+    let numbers = said("A [3] and [3] and [4](x).\n\nSources: experience 2026-12-01\n");
+    assert_eq!(numbers.len(), 1);
+    assert!(numbers[0].starts_with("[3] is how `mem show` prints a reference, not text to store"));
+    assert_eq!(
+        said("A.\n"),
+        [
+            "the part must end with a `Sources:` line citing a note link, an https URL or `experience <date>`"
+        ]
+    );
+    assert_eq!(
+        said("A [1].\n\nSources: nothing\n")[1],
+        "the `Sources:` line has no relative Markdown link to a note, https URL or `experience <date>`"
+    );
+    let found = said(
+        "One.[b](../knowledge/c/b.md) [a](../knowledge/c/a.md) Two.\n\n[a](../knowledge/c/a.md) Three.\n\nSources: [a](../knowledge/c/a.md), [x](../knowledge/c/none.md), [y](../out.md), [x](../knowledge/c/none.md)\n",
+    );
+    assert_eq!(
+        found,
+        [
+            "reference ../knowledge/c/b.md names a note that is not on the `Sources:` line: add the note to the `Sources:` line or remove the reference",
+            "reference ../knowledge/c/a.md has no sentence before it on its line: a reference stands after the sentence it supports, on the same line",
+            "source ../knowledge/c/none.md is not an existing note of the store",
+            "source ../out.md points outside the store",
+            "source ../knowledge/c/none.md is not an existing note of the store",
+        ]
+    );
+}
+
+#[test]
+fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
+    for text in [
+        "A `code`.\n\nSources: experience 2026-12-01\n",
+        "A é [b](c.md).\n\nSources: experience 2026-12-01\n",
+        "A é [3].\n",
+        "A.\n\nSources: experience 2026-12-01 é\n",
+        "A.[n](../knowledge/a/b%61.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
+        "  \n",
+    ] {
+        assert!(problems(text, &stored).is_err(), "{text:?}");
+    }
+    let unresolved = |_: &str| None;
+    assert!(problems("A.\n\nSources: [n](../knowledge/a/b.md)\n", &unresolved).is_err());
 }

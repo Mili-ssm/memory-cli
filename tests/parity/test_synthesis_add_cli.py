@@ -7,8 +7,9 @@ runs the Rust binary; exit code, stdout, stderr and every file and folder under 
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
 over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
-binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part whose references Python refuses (an orphan, one the
-`Sources:` line does not list, a `%` escape or a non-ASCII text) and every other refusal of Python's are Python's.
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (code, a `%` escape or an accent beside a
+reference) and a file Python cannot load are Python's; every refusal of Python's for the call is the binary's own, worded as
+Python words it.
 """
 
 from __future__ import annotations
@@ -349,33 +350,10 @@ def log_is_a_link(work: Path) -> None:
 DEFERRED_ADD = {
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
     "origin-option": (add("s:queues", "H", "--origin", "research"), part(), {}),
-    "bracket-in-the-body": (add(), part("An array a[0] holds it."), {}),
     "code-in-the-body": (add(), part("Use `queue.put`."), {}),
-    "word-before-experience": (add(), part(sources="Sources: inexperience 2026-12-01"), {}),
-    "word-after-the-date": (add(), part(sources="Sources: experience 2026-12-011"), {}),
-    "two-spaces-in-experience": (add(), part(sources="Sources: experience  2026-12-01"), {}),
-    "an-empty-url": (add(), part(sources="Sources: see https://, x"), {}),
-    "no-sources": (add(), "Just text.\n", {}),
-    "sources-without-a-citation": (add(), part(sources="Sources: nothing here"), {}),
-    "experience-with-a-bad-date": (add(), part(sources="Sources: experience 2026-13-45"), {}),
-    "missing-note": (add(), part(sources="Sources: [x](../knowledge/cache/none.md)"), {}),
-    "note-outside-the-folders": (add(), part(sources="Sources: [x](../topics.yaml)"), {}),
-    "note-outside-the-store": (add(), part(sources="Sources: [x](../../../etc/hosts)"), {}),
     "escaped-note-link": (add(), part(sources="Sources: [x](../knowledge/cache/l%72u.md)"), {}),
-    "heading-in-the-text": (add(), "## Inner\n\ntext\n\n" + SOURCES + "\n", {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
-    "existing-handle": (add("s:queues", "Basics!"), part(), {}),
-    "summary-handle": (add("s:queues", "summary"), part(), {}),
     "accent-in-the-heading": (add("s:queues", "Ruta crítica"), part(), {}),
-    "empty-handle": (add("s:queues", "!!!"), part(), {}),
-    "empty-heading": (add("s:queues", ""), part(), {}),
-    "section-in-the-reference": (add("s:queues#basics"), part(), {}),
-    "no-synthesis": (add("s:nowhere"), part(), {}),
-    "bad-handle": (add("s:Bad Handle"), part(), {}),
-    "empty-body": (add(), "  \n\n", {}),
-    "body-with-a-fence": (add(), "---\nx\n---\n" + part(), {}),
-    "secret": (add(), part("password: hunter2hunter2"), {}),
-    "secret-in-the-heading": (add("s:queues", "password: hunter2hunter2"), part(), {}),
     "missing-section-option": (
         ["synthesis", "add", "s:queues", "--body-file", "body.md"],
         part(),
@@ -389,19 +367,7 @@ DEFERRED_ADD = {
         {},
     ),
     "dash-heading": (add("s:queues", "- dash"), part(), {}),
-    "missing-body-file": ([*add()[:-1], "nowhere.md"], part(), {}),
     "help": (["synthesis", "add", "--help"], part(), {}),
-    "hard-term": (add(), part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
-    "hard-term-in-the-heading": (
-        add("s:queues", "Zebra"),
-        part(),
-        {"setup": lambda w: _terms(w, "zebra\n")},
-    ),
-    "soft-term-unapproved": (
-        add(),
-        part("A zebra."),
-        {"setup": lambda w: _terms(w, "soft: zebra\n")},
-    ),
     "carriage-returns-in-the-file": (
         add(),
         part(),
@@ -445,35 +411,6 @@ def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
 
 DEFERRED_APPEND = {
     "section-option": (append("s:queues#basics", "--section", "H"), "More.\n", {}),
-    "no-section": (append("s:queues"), "More.\n", {}),
-    "empty-section": (append("s:queues#"), "More.\n", {}),
-    "unknown-section": (append("s:queues#nowhere"), "More.\n", {}),
-    "no-synthesis": (append("s:nowhere#basics"), "More.\n", {}),
-    "adds-nothing": (append(), "Sources: experience 2026-11-30\n", {}),
-    "empty-text": (append(), "  \n", {}),
-    "text-with-a-heading": (append(), "## Inner\n\nx\n", {}),
-    "section-without-sources": (
-        append("s:queues#cited"),
-        "More.\n",
-        {
-            "setup": store_file(
-                "syntheses/queues.md", QUEUES.replace(f"\nSources: [LRU]({LRU})\n", "")
-            )
-        },
-    ),
-    "missing-note": (append(), "More.\n\nSources: [x](../knowledge/cache/none.md)\n", {}),
-    "repeated-handle": (
-        append(),
-        "More.\n",
-        {
-            "setup": store_file(
-                "syntheses/queues.md",
-                QUEUES + "\n## Basics\n\nAgain.\n\nSources: experience 2026-11-30\n",
-            )
-        },
-    ),
-    "secret": (append(), "password: hunter2hunter2\n", {}),
-    "hard-term": (append(), "A zebra.\n", {"setup": lambda w: _terms(w, "zebra\n")}),
     "accent-in-the-sources": (
         append(),
         "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
@@ -499,6 +436,116 @@ def test_what_the_binary_leaves_to_python_in_append_is_left_before_any_write(
 ):
     args, text, options = DEFERRED_APPEND[case]
     defers((lone, beside, machine, tmp_path), args, text, **options)
+
+
+# What Python refuses, answered by the binary with Python's words, exit code and no write.
+REFUSED_ADD_NATIVELY = {
+    "an-empty-url": (add(), part(sources="Sources: see https://, x"), {}),
+    "bad-handle": (add("s:Bad Handle"), part(), {}),
+    "body-with-a-fence": (add(), "---\nx\n---\n" + part(), {}),
+    "bracket-in-the-body": (add(), part("An array a[0] holds it."), {}),
+    "empty-body": (add(), "  \n\n", {}),
+    "empty-body-file-name": ([*add()[:-1], ""], part(), {}),
+    "empty-handle": (add("s:queues", "!!!"), part(), {}),
+    "empty-heading": (add("s:queues", ""), part(), {}),
+    "existing-handle": (add("s:queues", "Basics!"), part(), {}),
+    "experience-with-a-bad-date": (add(), part(sources="Sources: experience 2026-13-45"), {}),
+    "heading-in-the-text": (add(), "## Inner\n\ntext\n\n" + SOURCES + "\n", {}),
+    "missing-body-file": ([*add()[:-1], "nowhere.md"], part(), {}),
+    "missing-note": (add(), part(sources="Sources: [x](../knowledge/cache/none.md)"), {}),
+    "no-sources": (add(), "Just text.\n", {}),
+    "no-synthesis": (add("s:nowhere"), part(), {}),
+    "note-outside-the-folders": (add(), part(sources="Sources: [x](../topics.yaml)"), {}),
+    "note-outside-the-store": (add(), part(sources="Sources: [x](../../../etc/hosts)"), {}),
+    "section-in-the-reference": (add("s:queues#basics"), part(), {}),
+    "sources-without-a-citation": (add(), part(sources="Sources: nothing here"), {}),
+    "summary-handle": (add("s:queues", "summary"), part(), {}),
+    "two-spaces-in-experience": (add(), part(sources="Sources: experience  2026-12-01"), {}),
+    "word-after-the-date": (add(), part(sources="Sources: experience 2026-12-011"), {}),
+    "word-before-experience": (add(), part(sources="Sources: inexperience 2026-12-01"), {}),
+    "hard-term": (add(), part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
+    "hard-term-in-the-heading": (
+        add("s:queues", "Zebra"),
+        part(),
+        {"setup": lambda w: _terms(w, "zebra\n")},
+    ),
+    "secret": (add(), part("password: hunter2hunter2"), {}),
+    "secret-in-the-heading": (add("s:queues", "password: hunter2hunter2"), part(), {}),
+    "soft-term-unapproved": (
+        add(),
+        part("A zebra."),
+        {"setup": lambda w: _terms(w, "soft: zebra\n")},
+    ),
+    "body-is-not-utf8": (add(), b"Texto \xff roto.\n\n" + SOURCES.encode() + b"\n", {}),
+    "the-same-missing-link-twice": (
+        add(),
+        part(
+            "One.",
+            "Sources: [x](../knowledge/cache/none.md), [y](../knowledge/cache/none.md), experience 2026-12-01",
+        ),
+        {},
+    ),
+    "spaced-heading-in-the-text": (add(), "x\n##  Spaced out  \n\n" + SOURCES + "\n", {}),
+    "hard-term-with-the-approval": (
+        add("s:queues", "Hot path", "--owner-approved"),
+        part("A zebra."),
+        {"setup": lambda w: _terms(w, "zebra\n")},
+    ),
+}
+REFUSED_APPEND_NATIVELY = {
+    "adds-nothing": (append(), "Sources: experience 2026-11-30\n", {}),
+    "empty-section": (append("s:queues#"), "More.\n", {}),
+    "empty-text": (append(), "  \n", {}),
+    "empty-body-file-name": ([*append()[:-1], ""], "More.\n", {}),
+    "missing-note": (append(), "More.\n\nSources: [x](../knowledge/cache/none.md)\n", {}),
+    "no-section": (append("s:queues"), "More.\n", {}),
+    "no-synthesis": (append("s:nowhere#basics"), "More.\n", {}),
+    "repeated-handle": (
+        append(),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md",
+                QUEUES + "\n## Basics\n\nAgain.\n\nSources: experience 2026-11-30\n",
+            )
+        },
+    ),
+    "section-without-sources": (
+        append("s:queues#cited"),
+        "More.\n",
+        {
+            "setup": store_file(
+                "syntheses/queues.md", QUEUES.replace(f"\nSources: [LRU]({LRU})\n", "")
+            )
+        },
+    ),
+    "text-with-a-heading": (append(), "## Inner\n\nx\n", {}),
+    "unknown-section": (append("s:queues#nowhere"), "More.\n", {}),
+    "hard-term": (append(), "A zebra.\n", {"setup": lambda w: _terms(w, "zebra\n")}),
+    "secret": (append(), "password: hunter2hunter2\n", {}),
+}
+
+
+def refused(rig, args, text, **options):
+    """The binary answers a refusal of Python's itself: same code, output and files as Python, an error line."""
+    lone, machine, tmp_path = rig
+    code, out, err = run_one(lone, machine, tmp_path, args, text, **options)
+    assert code != 0 and not out and err.startswith("mem: "), (code, out, err)
+    return err
+
+
+@pytest.mark.parametrize("case", list(REFUSED_ADD_NATIVELY))
+def test_a_refusal_of_python_in_add_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
+    args, text, options = REFUSED_ADD_NATIVELY[case]
+    refused((lone, machine, tmp_path), args, text, **options)
+
+
+@pytest.mark.parametrize("case", list(REFUSED_APPEND_NATIVELY))
+def test_a_refusal_of_python_in_append_is_answered_as_python_answers_it(
+    case, lone, machine, tmp_path
+):
+    args, text, options = REFUSED_APPEND_NATIVELY[case]
+    refused((lone, machine, tmp_path), args, text, **options)
 
 
 # --- parts with references in the body ------------------------------------------------------------------------------
@@ -583,20 +630,31 @@ REFUSED_ADD = {
     "missing-note": part(
         "One.[x](../knowledge/cache/none.md)", "Sources: [x](../knowledge/cache/none.md)"
     ),
-    "escaped-reference": part("One.[x](../knowledge/cache/l%72u.md)", CITED),
-    "escaped-other-link": part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED),
     "shown-number-with-a-reference": part(f"One [1] two.[LRU]({LRU})", CITED),
     "shown-number-alone": part("An array a[0] holds it."),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_ADD))
+def test_a_part_whose_references_python_refuses_is_refused_as_python_does(
+    case, lone, machine, tmp_path
+):
+    refused((lone, machine, tmp_path), add(), REFUSED_ADD[case])
+
+
+UNJUDGED_ADD = {
+    "escaped-reference": part("One.[x](../knowledge/cache/l%72u.md)", CITED),
+    "escaped-other-link": part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED),
     "accent-with-a-reference": part(f"Líneas.[LRU]({LRU})", CITED),
     "code-with-a-reference": part(f"Use `put`.[LRU]({LRU})", CITED),
 }
 
 
-@pytest.mark.parametrize("case", list(REFUSED_ADD))
-def test_a_part_whose_references_python_refuses_is_left_before_any_write(
+@pytest.mark.parametrize("case", list(UNJUDGED_ADD))
+def test_a_part_with_a_link_or_text_the_port_does_not_judge_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
-    defers((lone, beside, machine, tmp_path), add(), REFUSED_ADD[case])
+    defers((lone, beside, machine, tmp_path), add(), UNJUDGED_ADD[case])
 
 
 REFUSED_APPEND = {
@@ -626,11 +684,11 @@ REFUSED_APPEND = {
 
 
 @pytest.mark.parametrize("case", list(REFUSED_APPEND))
-def test_an_appended_text_whose_references_python_refuses_is_left_before_any_write(
-    case, lone, beside, machine, tmp_path
+def test_an_appended_text_whose_references_python_refuses_is_refused_as_python_does(
+    case, lone, machine, tmp_path
 ):
     args, text, options = REFUSED_APPEND[case]
-    defers((lone, beside, machine, tmp_path), args, text, **options)
+    refused((lone, machine, tmp_path), args, text, **options)
 
 
 def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
@@ -682,21 +740,6 @@ def test_a_text_on_standard_input_is_written_as_python_does(case, lone, machine,
 
 FORWARDED = {
     "lone-cr-kept-by-python-on-unix": (DASH_ADD, part("A\rB lone carriage return."), {}),
-    "secret": (DASH_ADD, part("password: hunter2hunter2"), {}),
-    "secret-append": (DASH_APPEND, "password: hunter2hunter2\n", {}),
-    "hard-term": (DASH_ADD, part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
-    "no-sources": (DASH_ADD, "Just text.\n", {}),
-    "empty": (DASH_ADD, "  \n\n", {}),
-    "fence": (DASH_ADD, "---\nx\n---\n" + part(), {}),
-    "heading-in-the-text": (DASH_APPEND, "## Inner\n\nx\n", {}),
-    "no-synthesis": (["synthesis", "add", "s:nowhere", *DASH_ADD[3:]], part(), {}),
-    "unknown-section": (["synthesis", "append", "s:queues#nowhere", "--body-file", "-"], "x\n", {}),
-    "existing-handle": (
-        ["synthesis", "add", "s:queues", "--section", "Basics", "--body-file", "-"],
-        part(),
-        {},
-    ),
-    "brackets": (DASH_ADD, part("An array a[0] holds it."), {}),
     "accents-without-utf8-vouched": (
         DASH_ADD,
         part("Línea."),
@@ -706,9 +749,41 @@ FORWARDED = {
     "no-store": (DASH_ADD, part(), {"env": {"MEM_STORE": "/nonexistent-store-12d2b3"}}),
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
     "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
-    "1mib-refused": (DASH_ADD, "z" * (1 << 20) + "\n", {}),
-    "1mib-secret": (DASH_ADD, part("x" * (1 << 20) + " password: hunter2hunter2"), {}),
 }
+
+
+REFUSED_FROM_STDIN = {
+    "1mib-refused": (DASH_ADD, "z" * (1 << 20) + "\n", {}),
+    "brackets": (DASH_ADD, part("An array a[0] holds it."), {}),
+    "empty": (DASH_ADD, "  \n\n", {}),
+    "existing-handle": (
+        ["synthesis", "add", "s:queues", "--section", "Basics", "--body-file", "-"],
+        part(),
+        {},
+    ),
+    "fence": (DASH_ADD, "---\nx\n---\n" + part(), {}),
+    "heading-in-the-text": (DASH_APPEND, "## Inner\n\nx\n", {}),
+    "no-sources": (DASH_ADD, "Just text.\n", {}),
+    "no-synthesis": (["synthesis", "add", "s:nowhere", *DASH_ADD[3:]], part(), {}),
+    "unknown-section": (["synthesis", "append", "s:queues#nowhere", "--body-file", "-"], "x\n", {}),
+    "1mib-secret": (DASH_ADD, part("x" * (1 << 20) + " password: hunter2hunter2"), {}),
+    "hard-term": (DASH_ADD, part("A zebra."), {"setup": lambda w: _terms(w, "zebra\n")}),
+    "secret": (DASH_ADD, part("password: hunter2hunter2"), {}),
+    "secret-append": (DASH_APPEND, "password: hunter2hunter2\n", {}),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_FROM_STDIN))
+def test_a_refusal_of_python_for_a_text_on_standard_input_is_answered_as_python_answers_it(
+    case, lone, machine, tmp_path
+):
+    args, text, options = REFUSED_FROM_STDIN[case]
+    options = dict(options)
+    setup = options.pop("setup", None)
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args, stdin=text, **options)], setup
+    )
+    assert code != 0 and not out and err.startswith("mem: "), (code, out, err)
 
 
 @pytest.mark.parametrize("case", list(FORWARDED))
@@ -719,10 +794,8 @@ def test_a_text_on_standard_input_that_the_binary_defers_reaches_python(
     options = dict(options)
     setup = options.pop("setup", None)
     results = compare(beside, machine, tmp_path, [Call(args, stdin=text, **options)], setup)
-    [(code, _, err)] = results
+    [(_, _, err)] = results
     assert "mem-py" not in err
-    if case.startswith(("secret", "hard-term", "no-sources", "empty", "fence", "no-synthesis")):
-        assert code != 0
 
 
 def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision(
@@ -740,7 +813,7 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     )
     work = reset(machine, tmp_path / "work")
     before = snapshot(work)
-    text = part("x" * (1 << 20) + " password: hunter2hunter2")
+    text = part("x" * (1 << 20) + "\rB lone carriage return")  # a text only Python can read
     out = tmp_path / "out"
     calls = [Call(DASH_ADD, env={"STUB_OUT": str(out)}, stdin=text)]
     [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)

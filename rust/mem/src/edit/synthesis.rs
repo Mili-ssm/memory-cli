@@ -7,8 +7,9 @@
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
-//! `=` form, `--help`, every other `synthesis` subcommand and every refusal of Python's go to `mem-py` unchanged
-//! (`mem_core::notes::{new_synthesis, write_part}`): the decision is made before the first write.
+//! `=` form, `--help` and every other `synthesis` subcommand go to `mem-py` unchanged, and so does what
+//! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
+//! decision is made before the first write.
 
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
