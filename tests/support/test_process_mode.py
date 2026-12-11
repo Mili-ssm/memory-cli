@@ -73,7 +73,7 @@ def test_rust_only_is_rust_without_a_launcher(monkeypatch, tmp_path):
     folder = tmp_path / "lay"
     folder.mkdir()
     process_mode._lay_out(str(folder), {"mem": binary}, None)
-    assert [p.name for p in folder.iterdir()] == ["mem"]
+    assert [p.name for p in folder.iterdir()] == [process_mode._exe("mem")]
 
 
 def test_rust_only_prepare_lays_out_the_binary_alone_and_counts_the_start(monkeypatch, tmp_path):
