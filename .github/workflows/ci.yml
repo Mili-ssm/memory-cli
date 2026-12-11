@@ -28,6 +28,7 @@ jobs:
   # parity suites its fixture rebuilt the binary with a cold cargo release build (PR #75: setup 240 s and 140 s on one
   # Windows worker). The macOS legs drop it too (its `uv build` timed out at 300 s, 2026-12-10); the Linux matrix and the nightly Windows legs keep it for 3.14 and 3.15. Windows jobs use
   # `windows-no-defender` (Defender real-time scan off).
+  # A pull request's `test` jobs skip tests/parity (the sharded `parity` jobs run it, built once per OS); main and the nightly run keep it for Python 3.14 and 3.15.
   select:
     name: select tests
     runs-on: ubuntu-latest
@@ -74,7 +75,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45  # macOS took 28-30+ min on 2026-12-09 with steady progress (cancelled at 30 twice, once with idle runners)
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 45 }}  # a pull request leaves tests/parity to the `parity` jobs; the other events ran it here (macOS took 28-30+ min on 2026-12-09)
     strategy:
       fail-fast: false
       matrix:
@@ -100,16 +101,24 @@ jobs:
         shell: bash
         env:
           SELECTION: ${{ needs.select.outputs.tests }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
           ignore=()
+          skip='^$'  # a path regex: selected targets matching it are dropped
+          if [ "$EVENT" = pull_request ]; then
+            # the `parity` jobs run tests/parity on every pull request; the nightly run covers Python 3.14 and 3.15
+            skip='^tests/parity(/|$)'
+            ignore+=(--ignore=tests/parity)
+          fi
           if [ "$RUNNER_OS" = macOS ]; then
             # the `wheel` job runs them on macOS: here their `uv build` fixture timed out at 300 s four times on 2026-12-10
-            targets=$(printf '%s\n' $targets | grep -Ev '^tests/packaging(/|$)' || true)
-            if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
-            ignore=(--ignore=tests/packaging)
+            skip="$skip|^tests/packaging(/|\$)"
+            ignore+=(--ignore=tests/packaging)
           fi
+          targets=$(printf '%s\n' $targets | grep -Ev "$skip" || true)
+          if [ -z "$targets" ]; then echo "::notice::Only tests that other jobs run are affected"; exit 0; fi
           uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 "${ignore[@]}"
       - name: Nothing to test
         if: needs.select.outputs.tests == ''
@@ -121,7 +130,7 @@ jobs:
     needs: select
     if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 45  # the full suite (a ci.yml change selects it) took 28-30 min on 2026-12-08 and was cancelled at 30
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 45 }}  # a pull request leaves tests/parity (9/10 of the work) to the `parity` jobs; the other events ran it here (28-30 min on 2026-12-08)
     steps:
       - name: Selection must have succeeded
         if: needs.select.result != 'success'
@@ -143,12 +152,19 @@ jobs:
         shell: bash
         env:
           SELECTION: ${{ needs.select.outputs.tests }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -f  # the selection is a list of paths: no glob expansion
           if [ "$SELECTION" = ALL ]; then targets=tests; else targets=$SELECTION; fi
-          targets=$(printf '%s\n' $targets | grep -Ev '^tests/packaging(/|$)' || true)  # the `wheel` job runs them
-          if [ -z "$targets" ]; then echo "::notice::Only packaging tests are affected"; exit 0; fi
-          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 --ignore=tests/packaging
+          skip='^tests/packaging(/|$)'  # the `wheel` job runs them
+          ignore=(--ignore=tests/packaging)
+          if [ "$EVENT" = pull_request ]; then  # the `parity` jobs run tests/parity; the nightly run covers the other Pythons
+            skip="$skip|^tests/parity(/|\$)"
+            ignore+=(--ignore=tests/parity)
+          fi
+          targets=$(printf '%s\n' $targets | grep -Ev "$skip" || true)
+          if [ -z "$targets" ]; then echo "::notice::Only tests that other jobs run are affected"; exit 0; fi
+          uv run --group dev pytest $targets -q -n auto -p no:cacheprovider --durations=20 "${ignore[@]}"
       - name: Nothing to test
         if: needs.select.outputs.tests == ''
         run: echo "::notice::No test is affected by this change"
@@ -269,18 +285,28 @@ jobs:
   # tests can change what Rust must match; the job still reports success when it is not selected.
   # Today it proves the binary hop (Rust `mem` -> `mem-py`) in front of the Python engine; Rust handlers are covered by
   # the same run as their commands get ported.
+  # Sharded by test file (tests/support/shard.py, `PYTEST_SHARD=k/N`) so a pull request's slowest leg is about 20 min:
+  # unsharded, Windows took 48 min and macOS 34 min (run 48731050796). Expected load per shard: Windows 1/3 of the
+  # suite (~15-17 min of tests), macOS 1/2, Linux whole. Pull requests run tests/parity only here.
   parity:
-    name: parity, MEM_IMPL=rust (${{ matrix.os }})
+    name: parity, MEM_IMPL=rust (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
     needs: select
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60  # Windows took ~25 min on 2026-12-06 and 34-45+ min on 2026-12-08 (steady progress, cancelled at 45 while printing the summary)
+    timeout-minutes: 35  # a shard is ~1/3 (Windows, 48 min whole) or ~1/2 (macOS, 34 min whole) of the suite, plus ~5 min of setup
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - {os: ubuntu-latest, shard: 1, shards: 1}
+          - {os: macos-latest, shard: 1, shards: 2}
+          - {os: macos-latest, shard: 2, shards: 2}
+          - {os: windows-latest, shard: 1, shards: 3}
+          - {os: windows-latest, shard: 2, shards: 3}
+          - {os: windows-latest, shard: 3, shards: 3}
     env:
       MEM_IMPL: rust
+      PYTEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
     steps:
       - name: Selection must have succeeded
         if: needs.select.result != 'success'

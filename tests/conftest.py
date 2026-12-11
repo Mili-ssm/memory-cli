@@ -12,7 +12,7 @@ from support.paths import ENGINE, FIXTURE, PACKAGE
 sys.path.insert(0, str(ENGINE))
 
 from memory_cli.memories import parents
-from support import clock, process_mode
+from support import clock, process_mode, shard
 from support.isolation import drop_inherited_env
 
 PRODUCT_PARENT_BUDGET = parents.PARENT_BUDGET_SECONDS  # before `roomy_parent_budget` replaces it
@@ -76,6 +76,21 @@ def pytest_configure(config: pytest.Config) -> None:
         config.stash[_CACHE_KEY] = tempfile.mkdtemp(prefix="mem-tests-uv-cache-")
         os.environ[UV_CACHE_VAR] = config.stash[_CACHE_KEY]
         config.stash[_RUST_KEY] = process_mode.prepare()  # MEM_IMPL=rust: build and lay out `mem`
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """`PYTEST_SHARD=k/N` (CI): keep only the test files assigned to shard k (`support/shard.py`)."""
+    if not (spec := os.environ.get(shard.SHARD_VARIABLE)):
+        return
+    k, n = shard.parse(spec)
+
+    def name(item: pytest.Item) -> str:
+        return item.path.relative_to(config.rootpath).as_posix()
+
+    shard_of = shard.assign({name(item) for item in items}, n)
+    kept = [item for item in items if shard_of[name(item)] == k]
+    config.hook.pytest_deselected(items=[item for item in items if shard_of[name(item)] != k])
+    items[:] = kept
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
