@@ -14,7 +14,7 @@ use super::proposal::{Proposal, read};
 use super::{no_links, reply};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer, done, writable_store};
+use crate::memories::{Deferral, Outcome, defer, done, writable_store};
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use base64::Engine;
@@ -42,6 +42,8 @@ enum Step {
     /// Python's exit 2 (`mem: MESSAGE`).
     Stop(String),
     Defer(&'static str),
+    /// A deferral decided by `prepare`, with its own kind and reason.
+    Handed(Deferral),
     Written,
 }
 
@@ -215,7 +217,7 @@ fn locked(
     let plan = match prepare(root, proposal, req.today, req.env) {
         Ok(plan) => plan,
         Err(Outcome::Done { stderr, .. }) => return Step::Stop(stderr),
-        Err(Outcome::Defer(_)) => return Step::Defer("a store Python reads differently"),
+        Err(Outcome::Defer(why)) => return Step::Handed(why),
     };
     if !plan.conflicts.is_empty() {
         return stop("split has conflicts");
@@ -327,6 +329,7 @@ pub fn apply(req: &Request) -> Outcome {
     };
     match step {
         Step::Defer(why) => Outcome::deferred(why),
+        Step::Handed(why) => Outcome::Defer(why),
         Step::Stop(stderr) => done(String::new(), stderr, 2),
         Step::Written => done(format!("{group}\n"), String::new(), 0),
     }

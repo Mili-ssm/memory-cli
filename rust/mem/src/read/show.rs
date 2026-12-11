@@ -11,7 +11,7 @@ use crate::cli::{self, Parsed, Step};
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
-use mem_core::memories::{ShowCall, show_memories};
+use mem_core::memories::{Deferral, ShowCall, show_memories};
 use mem_core::notes::{self, Answer, Flags, Mode, Resolved, synthesis_block};
 use mem_core::platform::sandbox;
 use mem_core::platform::text_mode;
@@ -215,7 +215,7 @@ fn show_handles(
         args: handles,
         sections,
     };
-    let shown = show_memories(&call).ok().or_defer()?;
+    let shown = show_memories(&call).map_err(Deferral::unclassified)?;
     if let Err(code) = cli::emit(shown.stdout.as_bytes(), shown.stderr.as_bytes()) {
         return Ok(code);
     }

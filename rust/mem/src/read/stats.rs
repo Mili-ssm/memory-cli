@@ -14,7 +14,7 @@ use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem::installation;
 use mem_core::config::{self, Env};
-use mem_core::memories::{StatsCall, memory_line};
+use mem_core::memories::{Outcome, StatsCall, memory_line};
 use mem_core::notes::{self, KINDS, Stop, Summary};
 use mem_core::platform::sandbox;
 use mem_core::py;
@@ -189,7 +189,11 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
     let report = Report {
         store,
         source,
-        memory_line: memory_line(&call).ok().or_defer()?,
+        memory_line: match memory_line(&call) {
+            Ok(line) => line,
+            Err(Outcome::Defer(why)) => return Err(why),
+            Err(Outcome::Done { .. }) => return cli::hand_over(),
+        },
         summary: notes::summarize(root).ok().or_defer()?,
         script_lines: script_lines(env).or_defer()?,
         usage_entries: usage_entries(env),
