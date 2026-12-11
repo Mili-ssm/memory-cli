@@ -275,6 +275,7 @@ PYTHON_WORDS_THE_CALL = {
     "moves::run",
     "remember::run",
     "init::run",
+    "show::run",  # without a store, a bare name may find a memory: Python answers (`_memories_need_no_store`)
 }
 
 
