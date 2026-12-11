@@ -369,7 +369,6 @@ jobs:
     env:
       MEM_IMPL: rust-only
       PYTEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
-      ARTIFACT: ratchet-${{ runner.os }}-${{ matrix.shard }}of${{ matrix.shards }}
     steps:
       - name: Selection must have succeeded
         if: needs.select.result != 'success'
@@ -406,7 +405,7 @@ jobs:
         if: needs.select.outputs.rust == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/rust/port'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: ${{ env.ARTIFACT }}
+          name: ratchet-${{ runner.os }}-${{ matrix.shard }}of${{ matrix.shards }}
           path: passing.txt
           retention-days: 30
       - name: Fetch the base branch's baseline
