@@ -19,7 +19,7 @@ use super::hook::post_compact;
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use clap::{Arg, ArgAction, Command};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use std::ffi::OsString;
 
 /// The UTF-8 byte order mark.
@@ -63,26 +63,29 @@ fn plan(rest: &[OsString]) -> Option<Asked> {
 
 /// Runs `mem compact-log` and returns its exit code; `None` when Python must answer.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["compact-log"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["compact-log"]).or_not_mine()?;
     let env = Env::from_process();
-    let hook = match plan(rest).or_defer()? {
+    let hook = match plan(rest).or_unported(cli::UNPARSED)? {
         Asked::Help => return Ok(cli::help(command())),
         Asked::Check { hook } => hook,
     };
     // Python resolves the store first (`~user` is its to expand); the check itself never reads it
-    config::resolve_store(root_arg, &env).ok().or_defer()?;
+    cli::resolve_store(root_arg, &env)?;
     if !hook {
         return Ok(0);
     }
     if !cli::environment_is_text() || post_compact::needs_python_here() {
-        return cli::hand_over(); // before standard input is read
+        return cli::unported("an environment or platform this port does not read"); // before standard input is read
     }
-    let bytes = stdin::read_all().or_defer()?;
-    let text = stdin::python_text(bytes, &env).or_defer()?;
+    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
+    let text = stdin::python_text(bytes, &env)
+        .or_unported("standard input this port does not decode as Python does")?;
     if bytes.starts_with(BOM) {
         return Ok(0); // `json.load` refuses the BOM that `mem hook` drops: no input, nothing printed or logged
     }
-    let output = post_compact::output_for_text(&env, &text).ok().or_defer()?;
+    let output = post_compact::output_for_text(&env, &text)
+        .ok()
+        .or_unported("a hook payload this port does not answer")?;
     Ok(cli::finish(&output, b"", 0))
 }
 

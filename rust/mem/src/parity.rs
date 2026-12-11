@@ -42,10 +42,10 @@ const PROBES: [(&str, Probe); 16] = [
 
 /// Runs the probe `args` names and returns its exit code; `None` when the first word is not a probe.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (command, rest) = args.split_first().or_defer()?;
+    let (command, rest) = args.split_first().or_not_mine()?;
     PROBES
         .iter()
         .find(|(name, _)| command == name)
         .map(|(_, probe)| probe(rest))
-        .or_defer()
+        .or_not_mine()
 }

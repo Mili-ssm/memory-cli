@@ -96,28 +96,31 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             _ => return None,
         }
     }
-    (options.kind.is_some() && options.claim.is_some() && options.body_file != Some("-"))
-        .then_some(options)
+    (options.body_file != Some("-")).then_some(options)
 }
 
 /// Runs `mem remember` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &[COMMAND]).or_defer()?;
-    let options = parse(rest).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &[COMMAND]).or_not_mine()?;
+    let options = parse(rest).or_unported(cli::UNPARSED)?;
+    // Python's parser refuses a call without `--kind` or `--claim` (exit 2) before anything else.
+    let (Some(kind), Some(claim)) = (options.kind, options.claim) else {
+        return cli::byte_exact("a missing required option argparse words");
+    };
     let env = Env::from_process();
     // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line, which
     // this binary has not checked yet: Python answers a refused call
     if let Some(path) = options.body_file
         && sandbox::active(&env)
     {
-        let cwd = std::env::current_dir().ok().or_defer()?;
+        let cwd = cli::current_dir()?;
         if sandbox::refusal(COMMAND, &[("body_file", path)], &env, &cwd) != Verdict::Allowed {
-            return cli::hand_over();
+            return cli::unported("a sandbox refusal this port does not decide");
         }
     }
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(&env);
     let call = RememberCall {
         env: &env,
@@ -125,8 +128,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         cwd: &cwd,
         store,
         today: &today,
-        kind: options.kind.or_defer()?,
-        claim: options.claim.or_defer()?,
+        kind,
+        claim,
         context: options.context,
         topic: options.topic,
         reach: options.reach,
@@ -201,6 +204,7 @@ mod tests {
         ] {
             assert!(parse(&with(&other)).is_none(), "{other:?}");
         }
-        assert!(parse(&argv(&["--kind", "lesson"])).is_none());
+        // A missing `--claim` parses: `run` hands it over as argparse's byte-exact refusal.
+        assert!(parse(&argv(&["--kind", "lesson"])).is_some_and(|options| options.claim.is_none()));
     }
 }

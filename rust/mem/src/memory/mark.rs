@@ -69,15 +69,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (command, (root_arg, rest)) = COMMANDS
         .into_iter()
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))
-        .or_defer()?;
-    let words = parse(rest, command != "restore").or_defer()?;
+        .or_not_mine()?;
+    let words = parse(rest, command != "restore").or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     if command == "restore" && names_other_record(words.handle, store) {
-        return cli::hand_over();
+        return cli::unported("a restore of another project's record");
     }
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(&env);
     let call = HandleCall {
         env: &env,

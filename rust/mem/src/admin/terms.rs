@@ -32,10 +32,10 @@ fn parse(rest: &[OsString]) -> Option<TermsRequest<'_>> {
 
 /// Runs `mem terms` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (None, rest) = cli::split_args(args, &["terms"]).or_defer()? else {
-        return cli::hand_over();
+    let (None, rest) = cli::split_args(args, &["terms"]).or_not_mine()? else {
+        return cli::unported("a --root before terms");
     };
-    let request = parse(rest).or_defer()?;
+    let request = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     cli::answer(terms_command(&env, &request))
 }

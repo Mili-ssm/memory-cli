@@ -58,11 +58,11 @@ fn is_candidates(rest: &[OsString]) -> bool {
 /// Runs `mem synthesis integrate --candidates` and returns the exit code; `None` when the call is not one this
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_not_mine()?;
     let candidates = is_candidates(rest);
     let rows = rows_words(rest);
     if !candidates && rows.is_none() {
-        return cli::hand_over();
+        return cli::not_mine();
     }
     let env = Env::from_process();
     let file = rows.as_ref().map(|words| ("file", words.file));

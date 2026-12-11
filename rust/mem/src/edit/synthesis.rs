@@ -144,8 +144,16 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
 /// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_defer()?;
-    let call = parse(rest).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["synthesis"]).or_not_mine()?;
+    // Another module (integrate, split...) owns the other verbs: their hand-over reason must win. Keep in step
+    // with the verbs `parse` matches.
+    if !matches!(
+        rest.first().and_then(|verb| verb.to_str()),
+        Some("new" | "add" | "append" | "attach")
+    ) {
+        return cli::not_mine();
+    }
+    let call = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     let files: Vec<(&str, &str)> = match &call {
         Call::New(words) => words
@@ -159,7 +167,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
         return done;
     }
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let today = config::today(&env);
     let cwd = std::env::current_dir().ok();
     let outcome = match call {

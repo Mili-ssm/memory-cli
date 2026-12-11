@@ -64,13 +64,13 @@ fn plan(rest: &[OsString]) -> Option<Step<Request>> {
 
 /// Runs `mem find` and returns its exit code; `None` when the call is not one this binary prints by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["find"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["find"]).or_not_mine()?;
     let env = Env::from_process();
     let Request {
         matches,
         limit,
         offset,
-    } = match plan(rest).or_defer()? {
+    } = match plan(rest).or_unported(cli::UNPARSED)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(request) => request,
     };
@@ -94,7 +94,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             text_mode::write_stderr(&format!("mem: cannot find: {message}\n"));
             return Ok(1);
         }
-        Err(Stop::Unsupported) => return cli::hand_over(),
+        Err(Stop::Unsupported) => {
+            return cli::unported("a store content the loaders do not support");
+        }
     };
     for warning in &found.warnings {
         text_mode::write_stderr(&format!("{warning}\n"));

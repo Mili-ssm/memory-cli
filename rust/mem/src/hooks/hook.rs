@@ -117,34 +117,39 @@ fn plan(words: &[&str], env: &Env) -> Option<Native> {
 
 /// Runs `mem hook` natively and returns its exit code (always 0); `None` when Python must run it.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (hook, rest) = args.split_first().or_defer()?;
-    if hook != "hook" || !cli::environment_is_text() {
-        return cli::hand_over(); // an environment that is not text: Python reads it as bytes, this port does not
+    let (hook, rest) = args.split_first().or_not_mine()?;
+    if hook != "hook" {
+        return cli::not_mine();
+    }
+    if !cli::environment_is_text() {
+        return cli::unported("an environment that is not text"); // an environment that is not text: Python reads it as bytes, this port does not
     }
     let words: Vec<&str> = rest
         .iter()
         .map(|w| w.to_str())
         .collect::<Option<_>>()
-        .or_defer()?;
+        .or_unported("a hook argument that is not text")?;
     let started = Instant::now();
     let env = Env::from_process();
-    let native = plan(&words, &env).or_defer()?;
+    let native = plan(&words, &env).or_unported(cli::UNPARSED)?;
     let output = match native {
         Native::OffloadPolicy { codex } => offload_policy::output(&env, codex),
         Native::SessionEnd => {
             // never reads standard input before it knows: Python answers where the store or interpreter is unknown
-            return session_end::run(&env).or_defer().map(|()| 0);
+            return session_end::run(&env)
+                .or_unported("a store or interpreter this port does not know")
+                .map(|()| 0);
         }
         Native::SessionEnv => {
             if session_env::needs_python(&env) {
-                return cli::hand_over(); // before the first write, and standard input is never read
+                return cli::unported("a hook state this port leaves to Python"); // before the first write, and standard input is never read
             }
             session_env::run(&env);
             return Ok(0);
         }
         Native::SessionIndex => {
             if session_index::needs_python(&env) {
-                return cli::hand_over(); // before standard input is read or anything is written
+                return cli::unported("a hook state this port leaves to Python"); // before standard input is read or anything is written
             }
             session_index::output(&env, started)
         }
@@ -154,11 +159,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         }
         Native::SessionStartSync => {
             // never reads standard input; Python answers where the store or the interpreter is unknown
-            return session_start_sync::run(&env).or_defer().map(|()| 0);
+            return session_start_sync::run(&env)
+                .or_unported("a store or interpreter this port does not know")
+                .map(|()| 0);
         }
         Native::PostCompact => {
             if post_compact::needs_python_here() {
-                return cli::hand_over(); // before standard input is read
+                return cli::unported("a hook state this port leaves to Python"); // before standard input is read
             }
             let raw = input::read_stdin(input::DEADLINE);
             match post_compact::output(&env, &raw) {
@@ -168,13 +175,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         }
         Native::PreCompact => {
             if pre_compact::needs_python(&env) {
-                return cli::hand_over(); // before standard input is read
+                return cli::unported("a hook state this port leaves to Python"); // before standard input is read
             }
             pre_compact::output(&env)
         }
         Native::SubagentStart => {
             if subagent_start::needs_python_here() {
-                return cli::hand_over(); // before standard input is read
+                return cli::unported("a hook state this port leaves to Python"); // before standard input is read
             }
             let raw = input::read_stdin(input::DEADLINE);
             if subagent_start::may_recurse(&raw) {

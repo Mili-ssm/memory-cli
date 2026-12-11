@@ -43,15 +43,15 @@ fn plan(rest: &[OsString]) -> Option<Vec<String>> {
 
 /// Runs `mem check` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["check"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["check"]).or_not_mine()?;
     let env = Env::from_process();
-    let paths = plan(rest).or_defer()?;
+    let paths = plan(rest).or_unported(cli::UNPARSED)?;
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
     if !config::is_store(&root) {
-        return cli::hand_over();
+        return cli::unported("a folder without the store marker");
     }
     match notes::check_scoped(&root, &paths) {
         Ok(problems) => {
@@ -70,7 +70,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             text_mode::write_stderr(&format!("mem: {message}\n"));
             Ok(2)
         }
-        Err(Stop::Unsupported) => cli::hand_over(),
+        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
     }
 }
 

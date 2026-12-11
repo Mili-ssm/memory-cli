@@ -167,17 +167,17 @@ fn orphans(root: &Path, paths: &[String]) -> Handled {
             eprintln!("mem: {message}");
             Ok(2)
         }
-        Err(Stop::Unsupported) => cli::hand_over(),
+        Err(Stop::Unsupported) => cli::unported("a store content the loaders do not support"),
     }
 }
 
 /// The default mode, or `None` for a store Python must count.
 fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
     let (store, source) = (
-        shown(root).or_defer()?,
-        source_name(root_arg, env).or_defer()?,
+        shown(root).or_unported("a store this port cannot name")?,
+        source_name(root_arg, env).or_unported("a store this port cannot name")?,
     );
-    let cwd = std::env::current_dir().ok().or_defer()?;
+    let cwd = cli::current_dir()?;
     let today = config::today(env);
     let call = StatsCall {
         env,
@@ -192,10 +192,14 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
         memory_line: match memory_line(&call) {
             Ok(line) => line,
             Err(Outcome::Defer(why)) => return Err(why),
-            Err(Outcome::Done { .. }) => return cli::hand_over(),
+            Err(Outcome::Done { .. }) => {
+                return cli::unported("a memory line this port cannot build");
+            }
         },
-        summary: notes::summarize(root).ok().or_defer()?,
-        script_lines: script_lines(env).or_defer()?,
+        summary: notes::summarize(root)
+            .ok()
+            .or_unported("a store content the loaders do not support")?,
+        script_lines: script_lines(env).or_unported("script lines this port cannot read")?,
         usage_entries: usage_entries(env),
     };
     Ok(cli::finish(render(&report).as_bytes(), b"", 0))
@@ -203,15 +207,15 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
 
 /// Runs `mem stats` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["stats"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["stats"]).or_not_mine()?;
     let env = Env::from_process();
-    let request = plan(rest).or_defer()?;
+    let request = plan(rest).or_unported(cli::UNPARSED)?;
     if !cli::environment_is_text() {
-        return cli::hand_over();
+        return cli::unported("an environment that is not text");
     }
     // Python words the paths of a Windows hub its own way
     if request.orphans && cfg!(windows) {
-        return cli::hand_over();
+        return cli::unported("a Windows hub path Python words its own way");
     }
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,

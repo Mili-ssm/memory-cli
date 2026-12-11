@@ -512,16 +512,20 @@ fn build(flag: Option<Host>, root_arg: Option<&str>, env: &Env) -> Facts<Json> {
 
 /// Runs `mem diagnostics` and returns its exit code; `None` when Python must answer.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["diagnostics"]).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["diagnostics"]).or_not_mine()?;
     if !cli::environment_is_text() {
-        return cli::hand_over();
+        return cli::unported("an environment that is not text");
     }
     let env = Env::from_process();
-    let host = match plan(rest).or_defer()? {
+    let host = match plan(rest).or_unported(cli::UNPARSED)? {
         Asked::Help => return Ok(cli::help(command())),
         Asked::Report { host } => host,
     };
-    let text = build(host, root_arg, &env).ok().or_defer()?.to_pretty() + "\n";
+    let text = build(host, root_arg, &env)
+        .ok()
+        .or_unported("a report this port cannot build")?
+        .to_pretty()
+        + "\n";
     Ok(cli::finish(text.as_bytes(), b"", 0))
 }
 

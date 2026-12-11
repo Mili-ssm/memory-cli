@@ -37,14 +37,16 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 
 /// Runs `mem projects link` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (None, rest) = cli::split_args(args, &["projects"]).or_defer()? else {
-        return cli::hand_over();
+    let (None, rest) = cli::split_args(args, &["projects"]).or_not_mine()? else {
+        return cli::unported("a --root before projects");
     };
-    let (link, options) = rest.split_first().or_defer()?;
+    let (link, options) = rest
+        .split_first()
+        .or_byte_exact("a projects call with no subcommand")?;
     if link != "link" {
-        return cli::hand_over();
+        return cli::not_mine();
     }
-    let words = parse(options).or_defer()?;
+    let words = parse(options).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     if cli::defers_for_sandbox(&env) {
         return cli::projects_refusal(&env);

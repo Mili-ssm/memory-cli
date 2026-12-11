@@ -101,8 +101,8 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 
 /// Runs `mem new` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (root_arg, rest) = cli::split_args(args, &["new"]).or_defer()?;
-    let words = parse(rest).or_defer()?;
+    let (root_arg, rest) = cli::split_args(args, &["new"]).or_not_mine()?;
+    let words = parse(rest).or_unported(cli::UNPARSED)?;
     let env = Env::from_process();
     let url = words
         .fields
@@ -114,7 +114,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Err(done) = cli::sandbox_gate(&env, "new", &given) {
         return done;
     }
-    let root = config::resolve_store(root_arg, &env).ok().or_defer()?;
+    let root = cli::resolve_store(root_arg, &env)?;
     let today = config::today(&env);
     let request = NewRequest {
         env: &env,
