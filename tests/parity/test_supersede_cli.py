@@ -138,6 +138,8 @@ SUPERSEDE_SCOPES = {
     "child-second": (["supersede", "old", "m:child-old"], "project"),
     "child-with-global-flag": (["supersede", "--global", "g-old", "child-old"], "project"),
     "mixed-scopes-outside": (["supersede", "old", "g-new"], "elsewhere"),
+    "split-scopes": (["supersede", "bodiless", "g-new"], "project"),
+    "split-scopes-reversed": (["supersede", "g-new", "bodiless"], "project"),
 }
 
 
