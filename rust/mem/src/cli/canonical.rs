@@ -96,7 +96,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             return stop(args, at, out);
         };
         match (opt.takes, explicit) {
-            (Takes::Nothing | Takes::Help, None) => out.push(long.into()),
+            (Takes::Nothing, None) => out.push(long.into()),
             (Takes::One, Some(value)) if !value.is_empty() && !value.starts_with('-') => {
                 out.extend([long.into(), value.into()]);
             }
@@ -110,7 +110,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                     _ => return stop(args, at, out),
                 }
             }
-            // a flag with a value (argparse refuses it), an empty or dash-led value, several values
+            // help (the native help text is not argparse's: Python answers it), a flag with a value (argparse refuses it), an empty or dash-led value, several values
             _ => return stop(args, at, out),
         }
     }
@@ -205,11 +205,11 @@ mod tests {
     fn the_root_option_and_the_subcommand_path_are_followed() {
         assert_eq!(
             canon(&["--ro", "/s", "synthesis", "split", "--hel"]),
-            ["--root", "/s", "synthesis", "split", "--help"]
+            ["--root", "/s", "synthesis", "split", "--hel"]
         );
         assert_eq!(
             canon(&["--roo=/s", "memories", "--hel"]),
-            ["--root=/s", "memories", "--help"]
+            ["--root=/s", "memories", "--hel"]
         );
         same(&["--root", "/s", "memories"]);
         same(&["--root=/s", "memories"]);
