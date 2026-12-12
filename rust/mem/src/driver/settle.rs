@@ -2,7 +2,9 @@
 //!
 //! Everything is decided before the first side effect (the lock, the state folder): [`answer`] returns `None` (a
 //! deferral that has created nothing) for what Python alone answers. Native: `run`, `status`, `ack` with the
-//! options of [`cli`], the `claude` runner, a protocol Python accepts, an installation the binary can read. Left to
+//! options of [`cli`], the `claude` runner, a protocol Python accepts, and the installation: the brief is embedded in the binary; the folder of `memory_cli`
+//! for the `mem` calls' `PYTHONPATH` is read off `mem-py` when one sits beside the binary (one that cannot be read is
+//! Python's), and left out when there is none (nothing to hand over to). Left to
 //! Python: `--dry-run`, `--self-check`, every other argv form, the `codex` runner or a runner value that is not
 //! valid (Python writes a `failed` status for it), `MEM_IMPL=python`, a state it cannot read as Python does. A clock pin that is
 //! not a day or a refused protocol is answered natively by the shared preflight ([`protocol::preflight`], exit 2 or 78),
