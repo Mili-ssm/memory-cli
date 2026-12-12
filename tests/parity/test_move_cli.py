@@ -156,6 +156,14 @@ def test_a_memory_moves_to_a_registered_child_by_name_or_path(to, lone, machine,
     assert (code, out) == (0, "m:live-lesson\tmoved to child\n")
 
 
+@pytest.mark.parametrize(
+    "args", [["--to=parent"], ["--t", "parent"]], ids=["equals-form", "abbreviation"]
+)
+def test_an_abbreviated_option_or_an_equals_form_moves_natively(args, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, ["move", "decision", *args])
+    assert (code, out) == (0, "m:decision\tmoved to ..\n")
+
+
 def test_the_handle_prefix_and_the_order_of_the_words_are_free(lone, machine, tmp_path):
     code, _, _ = run_one(lone, machine, tmp_path, ["move", "--to", "parent", "decision"])
     assert code == 0
@@ -272,8 +280,6 @@ DEFERRED = {
     "missing-value": (["move", "decision", "--to"], {}),
     "dash-value": (["move", "decision", "--to", "-x"], {}),
     "repeated-to": (["move", "decision", "--to", "parent", "--to", "child"], {}),
-    "equals-form": (["move", "decision", "--to=parent"], {}),
-    "abbreviation": (["move", "decision", "--t", "parent"], {}),
     "dashes": (["move", "--", "decision", "--to", "parent"], {}),
     "help": (["move", "--help"], {}),
     "unknown-option": (["move", "decision", "--to", "parent", "--global"], {}),

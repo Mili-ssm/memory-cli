@@ -123,6 +123,16 @@ def test_the_note_gets_the_link_and_the_stamp_of_the_part(lone, machine, tmp_pat
     assert "part_of_hash: u:" not in text
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [["--part-of=s:queues#basics"], ["--part", "s:queues#basics"]],
+    ids=["equals-form", "abbreviated"],
+)
+def test_the_link_is_read_in_an_abbreviated_or_an_equals_form(tail, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*linked()[:-2], *tail])
+    assert (code, out) == (0, f"knowledge/cache/{SLUG}.md\n"), err
+
+
 def test_a_part_that_cites_the_note_restamps_it_after_the_index(lone, machine, tmp_path):
     code, _, err = run_one(lone, machine, tmp_path, linked("s:queues#cited"))
     assert code == 0, err
@@ -241,9 +251,7 @@ DEFERRED = {
         {},
     ),
     "repeated-option": ([*linked(), "--part-of", "s:queues#other"], {}),
-    "equals-form": ([*linked()[:-2], "--part-of=s:queues#basics"], {}),
     "dash-value": (linked("-s:queues#basics"), {}),
-    "abbreviated": ([*linked()[:-2], "--part", "s:queues#basics"], {}),
     "missing-value": ([*linked()[:-1]], {}),
     "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
     "synthesis-without-summary": (

@@ -208,6 +208,11 @@ def test_force_merges_them_anyway(keep, drop, lone, machine, tmp_path):
     assert code == 0
 
 
+def test_an_abbreviated_force_merges_them_anyway(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, ["merge", "negated", "negating", "--forc"])
+    assert code == 0
+
+
 @pytest.mark.parametrize(
     "args", [["g-keep", "g-drop"], ["keep", "drop"], ["g-keep", "g-negated", "--force"]]
 )
@@ -300,7 +305,6 @@ DEFERRED = {
     "same-handle": (["merge", "keep", "keep"], {}),
     "same-handle-prefixed": (["merge", "keep", "m:keep"], {}),
     "equals-form": (["merge", "keep", "drop", "--force=1"], {}),
-    "abbreviation": (["merge", "keep", "drop", "--forc"], {}),
     "unknown-option": (["merge", "keep", "drop", "--because", "x"], {}),
     "dashes": (["merge", "--", "keep", "drop"], {}),
     "help": (["merge", "--help"], {}),

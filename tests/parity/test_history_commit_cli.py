@@ -5,7 +5,7 @@ runs the command through `mem-py`, resets again and runs the Rust binary. Compar
 file and folder of the machine, and the repository (the commits with their trees, the index, the working tree status
 and the files `mem` keeps under `.git`). The native cases run a binary with no `mem-py` beside it, so a deferral
 fails them; the deferral cases show that the binary changes neither the machine nor the repository and hands the call
-over. The session hook's form (`--hook`, `--point`, `--detached`) is native in its exact spelling: the hook log and
+over. The session hook's form (`--hook`, `--point`, `--detached`) is native, also as an abbreviated option or `--point=start`: the hook log and
 the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a store listed for push, a merge recovery
 marker, a store without `mem-store.yaml`, one `mem check` cannot judge, no git.
 """
@@ -448,6 +448,15 @@ def test_the_hook_names_its_point_in_the_message_and_the_log(point, lone, machin
     assert run_one(lone, machine, tmp_path, args, touch_note) == (0, "", "")
 
 
+@pytest.mark.parametrize(
+    "args",
+    [[*HOOK, "--point=start"], [*HOOK, "--detach"], [*COMMIT, "--ho", "--poi", "end", "--detac"]],
+    ids=["point-equals-form", "detached-abbreviated", "all-abbreviated"],
+)
+def test_the_hook_reads_an_abbreviated_option_or_an_equals_form(args, lone, machine, tmp_path):
+    assert run_one(lone, machine, tmp_path, args, touch_note) == (0, "", "")
+
+
 def test_a_detached_hook_logs_a_started_and_a_done_record(lone, machine, tmp_path):
     assert run_one(lone, machine, tmp_path, DETACHED, touch_note) == (0, "", "")
     work = reset(machine, tmp_path / "log")
@@ -615,9 +624,7 @@ def unjudged(work: Path) -> None:
 
 DEFERRED = {
     "hook-point-unknown": ([*COMMIT, "--hook", "--point", "middle"], {}, touch_note),
-    "hook-point-glued": ([*COMMIT, "--hook", "--point=start"], {}, touch_note),
     "hook-twice": ([*COMMIT, "--hook", "--hook"], {}, touch_note),
-    "hook-abbreviated": ([*COMMIT, "--hook", "--detach"], {}, touch_note),
     "point-without-hook": ([*COMMIT, "--point", "start"], {}, touch_note),
     "detached-without-hook": ([*COMMIT, "--detached"], {}, touch_note),
     "hook-push-listed": ([*COMMIT, "--hook"], {}, chain(list_for_push, touch_note)),

@@ -155,6 +155,15 @@ def test_global_memories_with_the_global_flag(args, lone, machine, tmp_path):
     assert {code for code, _, _ in outcomes} == {0}
 
 
+def test_an_abbreviated_global_flag_is_read_natively(lone, machine, tmp_path):
+    calls = [
+        Call(["distinct", "m:g-one", "m:g-two", "--glob"], where=where)
+        for where in ("project", "elsewhere")
+    ]
+    outcomes = compare(lone, machine, tmp_path, calls)
+    assert {code for code, _, _ in outcomes} == {0}
+
+
 def test_a_moved_memory_is_refused_in_the_words_of_python(lone, machine, tmp_path):
     outcomes = compare(
         lone,
@@ -244,7 +253,6 @@ DEFERRED = {
     "same-handle-half-prefixed": (["distinct", "alpha", "m:alpha"], {}),
     "two-bare-names-may-be-notes": (["distinct", "alpha", "beta"], {}),
     "equals-form": (["distinct", "m:alpha", "m:beta", "--global=1"], {}),
-    "abbreviation": (["distinct", "m:alpha", "m:beta", "--glob"], {}),
     "unknown-option": (["distinct", "m:alpha", "m:beta", "--force"], {}),
     "dashes": (["distinct", "--", "m:alpha", "m:beta"], {}),
     "help": (["distinct", "--help"], {}),

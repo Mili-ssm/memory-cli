@@ -370,9 +370,6 @@ DEFERRED = {
     "missing-value": (["refute", "live-lesson", "--because"], {}),
     "dash-value": (["refute", "live-lesson", "--because", "-x"], {}),
     "repeated-because": (["refute", "live-lesson", "--because", "a", "--because", "b"], {}),
-    "equals-form": (["refute", "live-lesson", "--because=x"], {}),
-    "abbreviation": (["refute", "live-lesson", "--becau", "x"], {}),
-    "abbreviated-flag": (["forget", "live-lesson", "--glob"], {}),
     "dashes": (["forget", "--", "live-lesson"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
@@ -395,7 +392,6 @@ RESTORE_ARGV_CASES = {
     "no-handle": ["restore"],
     "two-handles": ["restore", "live-lesson", "decision"],
     "equals-form": ["restore", "--global=1", "g-lesson"],
-    "abbreviation": ["restore", "--glob", "g-lesson"],
     "dashes": ["restore", "--", "live-lesson"],
     "help": ["restore", "--help"],
     "unknown-option": ["restore", "live-lesson", "--bogus"],
@@ -479,6 +475,20 @@ def restorable(command: str, handle: str = "live-lesson") -> Callable[[Path], No
             with_log([log_line(handle, "confirm", BEFORE)])(work)
 
     return setup
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["refute", "live-lesson", "--because=x"],
+        ["refute", "live-lesson", "--becau", "x"],
+        ["forget", "g-lesson", "--glob"],
+    ],
+    ids=["equals-form", "abbreviation", "abbreviated-flag"],
+)
+def test_an_abbreviated_option_or_an_equals_form_is_marked_natively(args, lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, args)
+    assert code == 0
 
 
 @pytest.mark.parametrize("command", ["refute", "forget", "restore"])
@@ -706,8 +716,9 @@ def test_a_short_time_prints_as_it_is(lone, machine, tmp_path):
     assert (code, out) == (0, "m:live-lesson\trestored to before x of 2026\n")
 
 
+@pytest.mark.parametrize("flag", ["--global", "--glob"])
 @pytest.mark.parametrize("where", ["project", "elsewhere"])
-def test_a_global_memory_is_restored(where, lone, machine, tmp_path):
+def test_a_global_memory_is_restored(flag, where, lone, machine, tmp_path):
     def setup(work: Path) -> None:
         path = work / "home" / "store" / "memories" / ".curation-log"
         path.write_text(
@@ -715,7 +726,7 @@ def test_a_global_memory_is_restored(where, lone, machine, tmp_path):
         )
 
     code, _, _ = run_one(
-        lone, machine, tmp_path, ["restore", "--global", "g-lesson"], setup=setup, where=where
+        lone, machine, tmp_path, ["restore", flag, "g-lesson"], setup=setup, where=where
     )
     assert code == 0
 

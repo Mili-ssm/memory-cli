@@ -939,12 +939,8 @@ DEFERRED = {
     "repeated-option": (["confirm", "live-lesson", "--for", "3d", "--for", "4d"], {}),
     "dash-value": (["confirm", "live-lesson", "--source", "x", "--note", "-text"], {}),
     "missing-value": (["confirm", "live-lesson", "--for"], {}),
-    "equals-form": (["confirm", "live-lesson", "--for=3d"], {}),
     "no-handle": (["confirm"], {}),
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
-    "abbreviation": (["confirm", "live-lesson", "--glob"], {}),
-    "abbreviated-for": (["confirm", "live-lesson", "--fo", "3d"], {}),
-    "abbreviated-by-owner": (["confirm", "transcript", "--by-o"], {}),
     "dashes": (["confirm", "--", "live-lesson"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
@@ -958,6 +954,19 @@ DEFERRED = {
     "huge-count": (["confirm", "big-observed"], {}),
     "abbreviated-command": (["conf", "live-lesson"], {}),
 }
+
+
+SPELLINGS = {
+    "equals-form": ["confirm", "live-lesson", "--for=3d"],
+    "abbreviation": ["confirm", "live-lesson", "--glob"],
+    "abbreviated-for": ["confirm", "live-lesson", "--fo", "3d"],
+    "abbreviated-by-owner": ["confirm", "transcript", "--by-o"],
+}
+
+
+@pytest.mark.parametrize("case", list(SPELLINGS))
+def test_an_abbreviated_option_or_an_equals_form_is_read_natively(case, lone, machine, tmp_path):
+    compare(lone, machine, tmp_path, [Call(SPELLINGS[case])])
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
