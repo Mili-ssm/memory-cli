@@ -22,6 +22,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -373,10 +374,6 @@ DEFERRED = {
     "dashes": (["forget", "--", "live-lesson"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
-    "unknown-handle": (["refute", "no-such-memory"], {}),
-    "empty-handle": (["forget", ""], {}),
-    "global-missing": (["forget", "--global", "no-such-memory"], {}),
-    "project-only-with-flag": (["forget", "--global", "decision"], {}),
     "broken-record": (["refute", "broken"], {}),
     "datetime-value": (["forget", "datetime-record"], {}),
     "abbreviated-command": (["refut", "live-lesson"], {}),
@@ -395,9 +392,6 @@ RESTORE_ARGV_CASES = {
     "dashes": ["restore", "--", "live-lesson"],
     "help": ["restore", "--help"],
     "unknown-option": ["restore", "live-lesson", "--bogus"],
-    "empty-handle": ["restore", ""],
-    "global-missing": ["restore", "--global", "no-such-memory"],
-    "project-only-with-flag": ["restore", "--global", "decision"],
     "abbreviated-command": ["restor", "live-lesson"],
 }
 
@@ -760,9 +754,95 @@ def test_a_handle_found_in_both_scopes_acts_on_the_project_one_without_the_flag(
     assert code == 0
 
 
+NOT_IN_THE_SCOPE = {
+    "unknown": ["no-such-memory"],
+    "empty": [""],
+    "global-missing": ["--global", "no-such-memory"],
+    "project-only-with-flag": ["--global", "decision"],
+}
+
+
 @pytest.mark.parametrize("command", ["refute", "forget", "restore"])
-def test_a_handle_found_in_neither_scope_goes_to_python(command, lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), [command, "no-such-memory"])
+@pytest.mark.parametrize("case", list(NOT_IN_THE_SCOPE))
+@pytest.mark.parametrize("sandbox", [False, True], ids=["project", "sandbox"])
+def test_a_handle_not_in_the_chosen_scope_inside_a_project_is_refused_natively(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
+    command, case, sandbox, lone, machine, tmp_path
+):
+    env = {"MEM_SANDBOX": "1"} if sandbox else {}
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        [command, *NOT_IN_THE_SCOPE[case]],
+        setup=restorable(command),
+        env=env,
+    )
+    assert code == 2 and err.startswith("mem: ")
+
+
+CHILD_ONLY = {"child-lesson": RECORDS["live-lesson"]}
+
+
+@pytest.mark.parametrize("command", ["refute", "forget", "restore"])
+@pytest.mark.parametrize("flag", [[], ["--global"]], ids=["project", "global"])
+@pytest.mark.parametrize("handle", ["child-lesson", "m:child-lesson"])
+def test_a_handle_only_a_child_project_holds_is_refused_naming_the_child(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
+    command, flag, handle, lone, machine, tmp_path
+):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        [command, *flag, handle],
+        setup=child_project(CHILD_ONLY),
+    )
+    assert code == 2 and "belongs to the child project child (child)" in err
+
+
+@pytest.mark.parametrize("where", ["project", "proj/child", "proj/child/.memory"])
+def test_a_child_is_named_from_where_the_command_runs(where, lone, machine, tmp_path):
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["forget", "child-lesson"],
+        setup=child_project(CHILD_ONLY),
+        where=where,
+    )
+
+
+def test_a_child_that_holds_a_global_handle_does_not_hide_the_global_record(
+    lone, machine, tmp_path
+):
+    code, _, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["forget", "g-lesson"],
+        setup=child_project({"g-lesson": RECORDS["live-lesson"]}),
+    )
+    assert code == 0
+
+
+def test_a_sandbox_has_no_children_to_name(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["forget", "child-lesson"],
+        setup=child_project(CHILD_ONLY),
+        env={"MEM_SANDBOX": "1"},
+    )
+    assert code == 2 and "belongs" not in err
+
+
+def test_the_first_child_by_path_that_holds_the_handle_is_named(lone, machine, tmp_path):
+    def setup(work: Path) -> None:
+        child_project(CHILD_ONLY, "zeta")(work)
+        child_project(CHILD_ONLY, "alpha")(work)
+
+    code, _, err = run_one(lone, machine, tmp_path, ["forget", "child-lesson"], setup=setup)
+    assert code == 2 and "alpha (alpha)" in err
 
 
 def nested_project(holds: str | None) -> Callable[[Path], None]:
@@ -779,16 +859,35 @@ def nested_project(holds: str | None) -> Callable[[Path], None]:
     return setup
 
 
-@pytest.mark.parametrize("command", ["refute", "forget"])
-def test_a_global_handle_a_parent_also_holds_goes_to_python(
-    command, lone, beside, machine, tmp_path
+@pytest.mark.parametrize("command", ["refute", "forget", "restore"])
+def test_a_global_handle_a_parent_also_holds_is_refused_naming_the_parent(
+    command, lone, machine, tmp_path
 ):
-    defers(
-        (lone, beside, machine, tmp_path),
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
         [command, "g-lesson"],
         setup=nested_project("g-lesson"),
         where="proj/inner",
     )
+    assert code == 2 and "belongs to the parent project proj (..)" in err
+    assert err.endswith("; to change the global record, pass --global\n")
+
+
+@pytest.mark.parametrize("command", ["refute", "forget"])
+def test_the_global_flag_reaches_the_global_record_a_parent_also_holds(
+    command, lone, machine, tmp_path
+):
+    code, _, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        [command, "--global", "g-lesson"],
+        setup=nested_project("g-lesson"),
+        where="proj/inner",
+    )
+    assert code == 0
 
 
 @pytest.mark.parametrize("command", ["refute", "forget"])

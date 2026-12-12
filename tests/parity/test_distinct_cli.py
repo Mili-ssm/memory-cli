@@ -21,6 +21,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -118,6 +119,49 @@ def run_one(lone, machine, tmp_path, args, **options):
     setup = options.pop("setup", None)
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
     return code, out, err
+
+
+DISTINCT_SCOPES = {
+    "unknown-first": (["distinct", "m:no-such", "m:beta"], "project"),
+    "unknown-second": (["distinct", "m:alpha", "m:no-such"], "project"),
+    "global-pair": (["distinct", "m:g-one", "m:g-two"], "project"),
+    "mixed-scopes": (["distinct", "m:alpha", "m:g-two"], "project"),
+    "mixed-scopes-reversed": (["distinct", "m:g-two", "m:alpha"], "project"),
+    "global-flag-project-handle": (["distinct", "--global", "m:alpha", "m:gamma"], "project"),
+    "global-flag-global-pair": (["distinct", "--global", "m:g-one", "m:g-two"], "project"),
+    "child-first": (["distinct", "m:child-one", "m:beta"], "project"),
+    "child-second": (["distinct", "m:alpha", "child-one"], "project"),
+    "child-with-global-flag": (["distinct", "--global", "m:g-one", "m:child-one"], "project"),
+    "mixed-scopes-outside": (["distinct", "m:alpha", "m:g-two"], "elsewhere"),
+}
+
+
+@pytest.mark.parametrize("case", list(DISTINCT_SCOPES))
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_handle_the_scope_does_not_hold_is_answered_as_python_answers(
+    case, env, lone, machine, tmp_path
+):
+    args, where = DISTINCT_SCOPES[case]
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        args,
+        setup=child_project({"child-one": RECORDS["alpha"]}),
+        where=where,
+        env=env,
+    )
+
+
+def test_a_handle_only_a_child_project_holds_is_refused_naming_the_child(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["distinct", "m:alpha", "m:child-one"],
+        setup=child_project({"child-one": RECORDS["alpha"]}),
+    )
+    assert code == 2 and "belongs to the child project child (child)" in err
 
 
 PAIRS = [
@@ -257,11 +301,6 @@ DEFERRED = {
     "dashes": (["distinct", "--", "m:alpha", "m:beta"], {}),
     "help": (["distinct", "--help"], {}),
     "abbreviated-command": (["distinc", "m:alpha", "m:beta"], {}),
-    "unknown-first": (["distinct", "m:no-such", "m:beta"], {}),
-    "unknown-second": (["distinct", "m:alpha", "m:no-such"], {}),
-    "global-handle-without-flag": (["distinct", "m:g-one", "m:g-two"], {}),
-    "mixed-scopes": (["distinct", "m:alpha", "m:g-two"], {}),
-    "global-flag-project-handle": (["distinct", "--global", "m:alpha", "m:gamma"], {}),
     "broken-record": (["distinct", "m:alpha", "m:broken"], {}),
     "datetime-value": (["distinct", "m:datetime-record", "m:alpha"], {}),
 }
@@ -275,8 +314,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["distinct", "m:alpha", "m:beta"], where="elsewhere")
+def test_a_pair_is_marked_outside_any_repository_as_python_does(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["distinct", "m:alpha", "m:beta"], where="elsewhere")
 
 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(

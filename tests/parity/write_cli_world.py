@@ -6,6 +6,7 @@ compared by exit code, output and every file under it (records as their canonica
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import re
 import shutil
@@ -127,6 +128,23 @@ def init_project(machine: Machine) -> None:
     subprocess.run(
         [*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True, capture_output=True
     )
+
+
+def child_project(records: dict[str, str], name: str = "child") -> Callable[[Path], None]:
+    """Setup: a child project `proj/<name>` that holds `records` (handle to file text) and is in the registry."""
+
+    def setup(work: Path) -> None:
+        folder = work / "home" / "proj" / name
+        (folder / ".memory").mkdir(parents=True)
+        for handle, text in records.items():
+            (folder / ".memory" / f"{handle}.md").write_bytes(text.encode("utf-8"))
+        registry = work / "home" / "data" / "projects.json"
+        known = json.loads(registry.read_text(encoding="utf-8")) if registry.exists() else {}
+        known[name] = {"path": str(folder), "seen": "2026-12-01"}
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    return setup
 
 
 def _writable_then_retry(function, path, _error) -> None:
