@@ -7,7 +7,8 @@
 //! command may be the plugin launcher, which Python resolves.
 //!
 //! After the read, an input nested so deeply that Python's JSON reader may raise `RecursionError` (`MAY_RECURSE`
-//! brackets) runs `mem-py hook ...` as a child with the bytes on its stdin: the read-then-forward fallback.
+//! brackets) is handed over after the read: `hook::hand_over` keeps the bytes and `main` runs `mem-py` with them on
+//! its standard input and the original argv.
 
 use mem_core::platform::WINDOWS;
 

@@ -2,10 +2,12 @@
 //! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (not its `--tail`) on the Claude host (`session_index`,
 //! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` on both (`post_compact`).
 //!
-//! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
-//! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
-//! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! and a `session-env` or `session-index` that its module hands over.
+//! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
+//! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
+//! there: every other event, an unknown or missing event, a bad `--host`, an argument that is not text, and a
+//! `session-env` or `session-index` that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
+//! the bytes read with `stdin::keep`, and `main` gives them to `mem-py` on its standard input with the
+//! original argv.
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.

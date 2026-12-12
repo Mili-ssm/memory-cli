@@ -5,8 +5,8 @@
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an
 //! option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`, `--help` and its
-//! abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
-//! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
+//! abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text. It never
+//! guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
 //! line. `mem-settle` (`bin/mem-settle.rs`) does not normalize: it defers such forms.
 
 use super::options::{NODES, Node, Opt, Takes};

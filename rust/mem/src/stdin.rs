@@ -30,8 +30,11 @@ pub(crate) fn read_all() -> Option<&'static [u8]> {
 }
 
 /// Keeps `bytes` already read (by a reader with its own deadline) for the process that takes over from this one.
+///
+/// Called at most once per process, and never after `read_all` kept its own read: the bytes already kept win.
 pub(crate) fn keep(bytes: Vec<u8>) {
-    let _ = KEPT.set(bytes);
+    let fresh = KEPT.set(bytes).is_ok();
+    debug_assert!(fresh, "standard input was already kept");
 }
 
 /// The input `read_all` took, for the process that takes over from this one.
