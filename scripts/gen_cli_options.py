@@ -46,11 +46,13 @@ pub(super) struct Opt {
 }
 
 /// One parser: the command line words that reach it (`new knowledge`), whether it accepts abbreviated long options,
-/// its options and the names of its subcommands (aliases included).
+/// whether it takes any positional word (a subcommand name does not count), its options and the names of its
+/// subcommands (aliases included).
 #[derive(Debug)]
 pub(super) struct Node {
     pub path: &'static str,
     pub abbrev: bool,
+    pub positionals: bool,
     pub options: &'static [Opt],
     pub subcommands: &'static [&'static str],
 }
@@ -106,8 +108,13 @@ def node_row(path: list[str], parser: argparse.ArgumentParser) -> str:
     ]
     body = "".join(f"\n            {row}," for row in options)
     names = [name for name, _ in subparsers(parser)]
+    positionals = any(
+        not action.option_strings and not isinstance(action, argparse._SubParsersAction)  # pyright: ignore[reportPrivateUsage]
+        for action in parser._actions  # pyright: ignore[reportPrivateUsage]
+    )
     return (
         f"    Node {{\n        path: {quoted(' '.join(path))},\n        abbrev: {str(parser.allow_abbrev).lower()},\n"
+        f"        positionals: {str(positionals).lower()},\n"
         f"        options: &[{body}\n        ],\n        subcommands: {str_slice(names)},\n    }},\n"
     )
 

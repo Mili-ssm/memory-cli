@@ -1,0 +1,25 @@
+# Shared by `rust/mem/src/cli/unparsed.rs` (the classifier verdict) and `tests/architecture/test_cli_unparsed_corpus.py`
+# (what argparse really does). Columns, tab separated: command path, argv words (space separated), kind, reason.
+# ByteExact: argparse exits (2, or 0 for help); Unported: argparse accepts the argv. Reason `unparsed` is the fallback.
+show	-h	byte-exact	help
+read	--bogus	byte-exact	refused
+show	--bogus -h	byte-exact	help
+find	--bogus -h	byte-exact	help
+new	--bogus knowledge -h	byte-exact	help
+find	foo	byte-exact	stray
+find	--topic x -- y	byte-exact	stray
+find	--topic x --bogus	byte-exact	refused
+find	--topic	byte-exact	no_value
+find	--topic --limit	byte-exact	no_value
+find	--topic x --bogus --topic	byte-exact	no_value
+find	--bogus --limit 3 --limi	byte-exact	no_value
+find	--bogus --limit=3	byte-exact	refused
+find	--topic x --bogus --limi 3	byte-exact	refused
+find	--topic x --bogus --	byte-exact	refused
+show	-- x	unported	separator
+find	--topic x --limi 3	unported	abbreviated
+find	--topic=x	unported	equals
+find	--topic -5	unported	unparsed
+new	knowledge --slug a	byte-exact	no_required
+new	nope	byte-exact	bad_choice
+new	--bogus nope	byte-exact	bad_choice

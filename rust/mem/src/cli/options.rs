@@ -25,11 +25,13 @@ pub(super) struct Opt {
 }
 
 /// One parser: the command line words that reach it (`new knowledge`), whether it accepts abbreviated long options,
-/// its options and the names of its subcommands (aliases included).
+/// whether it takes any positional word (a subcommand name does not count), its options and the names of its
+/// subcommands (aliases included).
 #[derive(Debug)]
 pub(super) struct Node {
     pub path: &'static str,
     pub abbrev: bool,
+    pub positionals: bool,
     pub options: &'static [Opt],
     pub subcommands: &'static [&'static str],
 }
@@ -39,6 +41,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "check",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -47,6 +50,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "compact-log",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--hook"], takes: Takes::Nothing, choices: &[], required: false },
@@ -56,6 +60,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "confirm",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -72,6 +77,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "curate",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--project"], takes: Takes::Nothing, choices: &[], required: false },
@@ -87,6 +93,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "diagnostics",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--host"], takes: Takes::One, choices: &["claude", "codex"], required: false },
@@ -96,6 +103,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "distinct",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -105,6 +113,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "fetch-sources",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--force"], takes: Takes::Nothing, choices: &[], required: false },
@@ -115,6 +124,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "find",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--type"], takes: Takes::One, choices: &["literature", "knowledge", "research"], required: false },
@@ -134,6 +144,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "forget",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--because"], takes: Takes::One, choices: &[], required: false },
@@ -145,6 +156,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "history commit",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["-m"], takes: Takes::One, choices: &[], required: false },
@@ -157,6 +169,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "history init",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -165,6 +178,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "history merge-file",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -173,6 +187,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "history",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["-n"], takes: Takes::One, choices: &[], required: false },
@@ -182,6 +197,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "import",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--dry-run"], takes: Takes::Nothing, choices: &[], required: false },
@@ -194,6 +210,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "import-recover",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -202,6 +219,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "index",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -210,6 +228,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "init",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -218,6 +237,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "install-command",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--remove"], takes: Takes::Nothing, choices: &[], required: false },
@@ -228,6 +248,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "lifetimes",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -236,6 +257,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "memories",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -255,6 +277,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "memory edit",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--claim"], takes: Takes::One, choices: &[], required: false },
@@ -277,6 +300,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "memory",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -285,6 +309,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "merge",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -295,6 +320,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "move",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--to"], takes: Takes::One, choices: &[], required: true },
@@ -304,6 +330,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "new knowledge",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], required: false },
@@ -321,6 +348,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "new literature",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], required: false },
@@ -339,6 +367,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "new research",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], required: false },
@@ -353,6 +382,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "new",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -361,6 +391,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "note confirm",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--fact"], takes: Takes::One, choices: &[], required: false },
@@ -373,6 +404,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "note dispute",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--fact"], takes: Takes::One, choices: &[], required: false },
@@ -386,6 +418,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "note edit",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], required: false },
@@ -400,6 +433,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "note",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -408,6 +442,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "observe",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -424,6 +459,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "passages",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--count"], takes: Takes::One, choices: &[], required: false },
@@ -434,6 +470,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "project-synthesis add",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--paths"], takes: Takes::One, choices: &[], required: true },
@@ -444,6 +481,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "project-synthesis confirm",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -452,6 +490,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "project-synthesis list",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -460,6 +499,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "project-synthesis",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -468,6 +508,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects add",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--name"], takes: Takes::One, choices: &[], required: false },
@@ -477,6 +518,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects children",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -485,6 +527,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects link",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--name"], takes: Takes::One, choices: &[], required: false },
@@ -496,6 +539,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects list",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -504,6 +548,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects remove",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -512,6 +557,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects unlink",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--drop"], takes: Takes::One, choices: &[], required: false },
@@ -521,6 +567,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "projects",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -529,6 +576,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "promote",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--no"], takes: Takes::Nothing, choices: &[], required: false },
@@ -540,6 +588,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "protocol",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -548,6 +597,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "read",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], required: false },
@@ -562,6 +612,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "refute",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--because"], takes: Takes::One, choices: &[], required: false },
@@ -573,6 +624,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "related",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--limit"], takes: Takes::One, choices: &[], required: false },
@@ -585,6 +637,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "remember",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--kind"], takes: Takes::One, choices: &["decision", "constraint", "pitfall", "lesson", "finding", "document", "state"], required: true },
@@ -612,6 +665,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "rename",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -620,6 +674,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "restore",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -629,6 +684,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "review",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--today"], takes: Takes::One, choices: &[], required: false },
@@ -638,6 +694,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "rules",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--more"], takes: Takes::Other, choices: &[], required: false },
@@ -650,6 +707,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "search",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--limit"], takes: Takes::One, choices: &[], required: false },
@@ -678,6 +736,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "search-eval",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--min"], takes: Takes::One, choices: &[], required: false },
@@ -687,6 +746,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "session-index",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--hook"], takes: Takes::Nothing, choices: &[], required: false },
@@ -697,6 +757,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle ack",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -705,6 +766,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle apply",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--verdicts"], takes: Takes::One, choices: &[], required: true },
@@ -714,6 +776,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle due",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--minutes"], takes: Takes::One, choices: &[], required: true },
@@ -723,6 +786,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle log",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--all"], takes: Takes::Nothing, choices: &[], required: false },
@@ -732,6 +796,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle pending",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--json"], takes: Takes::Nothing, choices: &[], required: false },
@@ -741,6 +806,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle undo",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -749,6 +815,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "settle",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -757,6 +824,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "show",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], required: false },
@@ -771,6 +839,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "signal",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--hook"], takes: Takes::Nothing, choices: &[], required: false },
@@ -780,6 +849,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "stats",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--orphans"], takes: Takes::Nothing, choices: &[], required: false },
@@ -789,6 +859,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "supersede",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], required: false },
@@ -798,6 +869,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis add",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], required: true },
@@ -815,6 +887,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis append",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], required: true },
@@ -825,6 +898,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis attach",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -833,6 +907,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis detach",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -841,6 +916,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis edit",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], required: true },
@@ -853,6 +929,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis integrate",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--candidates"], takes: Takes::Nothing, choices: &[], required: false },
@@ -865,6 +942,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis list",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--topic"], takes: Takes::One, choices: &[], required: false },
@@ -874,6 +952,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis new",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--title"], takes: Takes::One, choices: &[], required: true },
@@ -887,6 +966,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis refs",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--file"], takes: Takes::One, choices: &[], required: true },
@@ -896,6 +976,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis remove",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -904,6 +985,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis rename",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--owner-approved"], takes: Takes::Nothing, choices: &[], required: false },
@@ -913,6 +995,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis split",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--candidate"], takes: Takes::Other, choices: &[], required: false },
@@ -928,6 +1011,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis topics",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -936,6 +1020,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "synthesis",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -944,6 +1029,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "terms add",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--soft"], takes: Takes::Nothing, choices: &[], required: false },
@@ -954,6 +1040,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "terms list",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -962,6 +1049,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "terms remove",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -970,6 +1058,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "terms",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -978,6 +1067,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "topics",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -986,6 +1076,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "triage accept",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--project-scope"], takes: Takes::Nothing, choices: &[], required: false },
@@ -995,6 +1086,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "triage hold",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--because"], takes: Takes::One, choices: &[], required: false },
@@ -1004,6 +1096,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "triage reject",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -1012,6 +1105,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "triage",
         abbrev: true,
+        positionals: false,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
         ],
@@ -1020,6 +1114,7 @@ pub(super) static NODES: &[Node] = &[
     Node {
         path: "unify",
         abbrev: true,
+        positionals: true,
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], required: true },

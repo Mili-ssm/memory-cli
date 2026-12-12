@@ -16,6 +16,7 @@ const ABBREVIATED: &str = "an abbreviated option";
 const EQUALS: &str = "an --opt=value form";
 const SEPARATOR: &str = "a -- separator";
 const REFUSED: &str = "an option argparse refuses";
+const STRAY: &str = "an argument this command does not take";
 const AMBIGUOUS: &str = "an ambiguous abbreviated option";
 const NO_VALUE: &str = "a missing option value";
 const BAD_CHOICE: &str = "an invalid choice";
@@ -35,16 +36,36 @@ pub(crate) fn unparsed<S: AsRef<OsStr>>(path: &[&str], rest: &[S]) -> Deferral {
 }
 
 /// What argparse does with `words`, or `None` when that is not certain.
+///
+/// argparse refuses some words at once (a missing value, an invalid choice, an ambiguous abbreviation) and others
+/// only after the whole line is read: an unknown option or a stray word is collected and rejected at the end, so a
+/// `-h` or an immediate error later in the line still wins. Those deferred errors wait in `deferred`; a gap after
+/// one stops the walk, because what argparse does with the unread word is not known.
 fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'static str)> {
     let mut node = find(nodes, &path.join(" "))?;
     let mut seen: Vec<&Opt> = Vec::new();
     let mut accepted: Option<&'static str> = None;
+    let mut deferred: Option<&'static str> = None;
     let mut rest = words.iter().copied();
     while let Some(word) = rest.next() {
         let verdict = if word == "--" {
-            return Some((Kind::Unported, accepted.unwrap_or(SEPARATOR)));
+            if node.subcommands.is_empty() && !node.positionals {
+                // every word after it is a positional this command does not take
+                accepted = accepted.or(Some(SEPARATOR));
+                if rest.next().is_some() {
+                    deferred = deferred.or(Some(STRAY));
+                }
+                break;
+            }
+            return match deferred {
+                Some(_) => None,
+                None => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
+            };
         } else if !word.starts_with('-') || word == "-" {
             if node.subcommands.is_empty() {
+                if !node.positionals {
+                    deferred = deferred.or(Some(STRAY));
+                }
                 continue;
             }
             if !node.subcommands.contains(&word) {
@@ -54,17 +75,24 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
             seen.clear();
             continue;
         } else if is_unreadable(word) {
-            return accepted.map(|why| (Kind::Unported, why));
+            return match deferred {
+                Some(_) => None,
+                None => accepted.map(|why| (Kind::Unported, why)),
+            };
         } else {
             read_option(node, word, &mut rest)?
         };
         match verdict {
             Read::Refused(why) => return Some((Kind::ByteExact, why)),
+            Read::Deferred(why) => deferred = deferred.or(Some(why)),
             Read::Taken(opt, form) => {
                 accepted = accepted.or(form);
                 seen.push(opt);
             }
         }
+    }
+    if let Some(why) = deferred {
+        return Some((Kind::ByteExact, why));
     }
     if node.subcommands.is_empty()
         && node
@@ -102,6 +130,8 @@ fn is_option_like(word: &str) -> bool {
 enum Read<'a> {
     /// argparse errors out here.
     Refused(&'static str),
+    /// argparse collects the word and errors only after the whole line is read.
+    Deferred(&'static str),
     /// The option the word names, and what argparse accepts it as besides the exact spelling.
     Taken(&'a Opt, Option<&'static str>),
 }
@@ -120,7 +150,7 @@ fn read_option<'n, 'w>(
     };
     let (opt, abbreviated) = match resolve(node, name, word) {
         Resolved::One(opt, abbreviated) => (opt, abbreviated),
-        Resolved::None => return Some(Read::Refused(REFUSED)),
+        Resolved::None => return Some(Read::Deferred(REFUSED)),
         Resolved::Many => return Some(Read::Refused(AMBIGUOUS)),
         Resolved::Unclear => return None,
     };
@@ -233,22 +263,32 @@ mod tests {
         opt(&["--many"], Takes::Other, &[], false),
         opt(&["-n"], Takes::One, &[], false),
     ];
-    static NODE: [Node; 3] = [
+    static NODE: [Node; 4] = [
         Node {
             path: "demo",
             abbrev: true,
+            positionals: false,
+            options: &OPTIONS,
+            subcommands: &[],
+        },
+        Node {
+            path: "word",
+            abbrev: true,
+            positionals: true,
             options: &OPTIONS,
             subcommands: &[],
         },
         Node {
             path: "group",
             abbrev: true,
+            positionals: false,
             options: &[],
             subcommands: &["leaf"],
         },
         Node {
             path: "group leaf",
             abbrev: false,
+            positionals: false,
             options: &OPTIONS,
             subcommands: &[],
         },
@@ -267,8 +307,13 @@ mod tests {
         let unported = |why| Some((Kind::Unported, why));
         assert_eq!(demo(&["--cla", "x"]), unported(ABBREVIATED));
         assert_eq!(demo(&["--claim=x"]), unported(EQUALS));
-        assert_eq!(demo(&["--claim", "x", "--", "y"]), unported(SEPARATOR));
+        assert_eq!(word(&["--claim", "x", "--", "y"]), unported(SEPARATOR));
         assert_eq!(demo(&["--cla=x", "--"]), unported(ABBREVIATED));
+        assert_eq!(demo(&["--claim", "x", "--"]), unported(SEPARATOR));
+    }
+
+    fn word(words: &[&str]) -> Option<(Kind, &'static str)> {
+        verdict(&["word"], words)
     }
 
     #[test]
@@ -290,8 +335,49 @@ mod tests {
     }
 
     #[test]
-    fn an_error_before_a_separator_wins_over_the_gap() {
-        assert_eq!(demo(&["--bogus", "--"]), Some((Kind::ByteExact, REFUSED)));
+    fn an_unknown_option_or_stray_word_waits_for_the_rest_of_the_line() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        assert_eq!(demo(&["--bogus", "-h"]), byte(HELP));
+        assert_eq!(demo(&["stray", "--help"]), byte(HELP));
+        assert_eq!(demo(&["--bogus", "--claim"]), byte(NO_VALUE));
+        assert_eq!(demo(&["--bogus", "--cl"]), byte(AMBIGUOUS));
+        assert_eq!(demo(&["--bogus", "--level", "mid"]), byte(BAD_CHOICE));
+        assert_eq!(demo(&["--bogus", "--clip=x"]), byte(REFUSED));
+        // a word argparse reads in an unknown way after the error leaves the outcome open
+        assert_eq!(demo(&["--bogus", "--claim", "-5"]), None);
+        assert_eq!(demo(&["--bogus", "--many", "x"]), None);
+        assert_eq!(demo(&["--bogus", "-5"]), None);
+        assert_eq!(word(&["--bogus", "--"]), None);
+        // nothing after the error can print help
+        assert_eq!(demo(&["--bogus", "--claim", "x"]), byte(REFUSED));
+        assert_eq!(demo(&["--bogus", "--", "-h"]), byte(REFUSED));
+    }
+
+    #[test]
+    fn a_word_is_stray_only_where_the_command_takes_no_positional() {
+        assert_eq!(
+            demo(&["--claim", "x", "foo"]),
+            Some((Kind::ByteExact, STRAY))
+        );
+        assert_eq!(
+            demo(&["--claim", "x", "--", "foo"]),
+            Some((Kind::ByteExact, STRAY))
+        );
+        assert_eq!(demo(&["foo", "-h"]), Some((Kind::ByteExact, HELP)));
+        assert_eq!(word(&["--claim", "x", "foo"]), None);
+        assert_eq!(
+            demo(&["--claim", "x", "foo", "--cli"]),
+            Some((Kind::ByteExact, STRAY))
+        );
+    }
+
+    #[test]
+    fn an_error_read_before_a_trailing_separator_is_byte_only() {
+        assert_eq!(demo(&["--clip=x", "--"]), Some((Kind::ByteExact, REFUSED)));
+        assert_eq!(
+            demo(&["--claim", "x", "--bogus", "--"]),
+            Some((Kind::ByteExact, REFUSED))
+        );
     }
 
     #[test]
@@ -304,6 +390,10 @@ mod tests {
         );
         assert_eq!(verdict(&["group"], &["leaf", "--claim", "x"]), None);
         assert_eq!(verdict(&["group", "leaf"], &["--bogus"]), refused(REFUSED));
+        assert_eq!(
+            verdict(&["group"], &["--bogus", "leaf", "-h"]),
+            refused(HELP)
+        );
     }
 
     #[test]
@@ -359,5 +449,112 @@ mod tests {
             real(&["show"], &["--nope"]),
             Some((Kind::ByteExact, REFUSED))
         );
+    }
+
+    /// The corpus `tests/architecture/test_cli_unparsed_corpus.py` checks against argparse itself.
+    #[test]
+    fn the_shared_corpus_gets_the_verdicts_argparse_justifies() {
+        let corpus = include_str!("../../../../tests/architecture/cli_unparsed_corpus.tsv");
+        let reasons = [
+            ("abbreviated", ABBREVIATED),
+            ("equals", EQUALS),
+            ("separator", SEPARATOR),
+            ("refused", REFUSED),
+            ("ambiguous", AMBIGUOUS),
+            ("no_value", NO_VALUE),
+            ("bad_choice", BAD_CHOICE),
+            ("no_required", NO_REQUIRED),
+            ("help", HELP),
+            ("stray", STRAY),
+            ("unparsed", UNPARSED),
+        ];
+        let mut rows = 0;
+        for line in corpus
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+        {
+            let [path, argv, kind, reason] = line.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("a corpus row has four columns: {line}");
+            };
+            let kind = match kind {
+                "byte-exact" => Kind::ByteExact,
+                "unported" => Kind::Unported,
+                other => panic!("unknown kind {other}"),
+            };
+            let reason = reasons.iter().find(|(key, _)| *key == reason).unwrap().1;
+            let path: Vec<&str> = path.split(' ').collect();
+            let argv: Vec<&str> = argv.split(' ').collect();
+            let held = unparsed(&path, &argv);
+            assert_eq!((held.kind, held.why.as_ref()), (kind, reason), "{line}");
+            rows += 1;
+        }
+        assert!(rows > 20, "the corpus was not read");
+    }
+
+    /// A path typed wrong at a call site would silently turn the classification off.
+    #[test]
+    fn every_call_site_names_a_command_the_table_knows() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src];
+        let (mut sites, mut bad) = (0, Vec::new());
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            // this file only names the call in its own text
+            if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("cli/unparsed.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for call in text.split(".or_unparsed(&[").skip(1) {
+                let Some((list, _)) = call.split_once(']') else {
+                    continue;
+                };
+                sites += 1;
+                for path_words in call_paths(list, &text) {
+                    if find(NODES, &path_words).is_none() {
+                        bad.push(format!("{}: {path_words}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(sites >= 34, "only {sites} call sites found");
+        assert!(bad.is_empty(), "paths the table lacks: {bad:?}");
+    }
+
+    /// The command paths one call names: its literals, or the file's `COMMANDS` / `COMMAND` for `command`.
+    fn call_paths(list: &str, file: &str) -> Vec<String> {
+        let words: Vec<&str> = list.split(',').map(str::trim).collect();
+        if let [name @ ("command" | "COMMAND")] = words[..] {
+            let marker = if name == "command" {
+                "const COMMANDS"
+            } else {
+                "const COMMAND:"
+            };
+            let declared = file
+                .split(marker)
+                .nth(1)
+                .unwrap()
+                .split_once('=')
+                .unwrap()
+                .1
+                .split(';')
+                .next()
+                .unwrap();
+            return declared
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect();
+        }
+        vec![
+            words
+                .iter()
+                .map(|w| w.trim_matches('"'))
+                .collect::<Vec<_>>()
+                .join(" "),
+        ]
     }
 }
