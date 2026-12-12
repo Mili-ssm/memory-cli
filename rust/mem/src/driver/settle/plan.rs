@@ -4,6 +4,7 @@
 
 use super::cli::Args;
 use crate::driver::jobs::{self, json::Json};
+use crate::fallback;
 use crate::installation;
 use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
@@ -24,7 +25,9 @@ const SESSION_VARS: [&str; 8] = [
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
 ];
-const BRIEF: &str = "memory_cli/synthesize/briefs/settle-brief.md";
+/// The brief, embedded from `memory_cli/synthesize/briefs/` when the binary is built (the wheel is built from the same
+/// tree, so it matches the package Python reads it from); a run needs no Python installation to find it.
+const BRIEF: &str = include_str!("../../../../../memory_cli/synthesize/briefs/settle-brief.md");
 const LOCK_NAME: &str = "run.lock";
 
 /// The store a call is about.
@@ -113,10 +116,17 @@ fn process_env(args: &Args) -> Option<HashMap<String, String>> {
     Some(vars)
 }
 
-/// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`.
-fn child_env(mut env: HashMap<String, String>, package_parent: &Path) -> HashMap<String, String> {
+/// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`, when there is a Python package
+/// to name (an install with no `mem-py` has none: the `mem` it starts is this binary's sibling).
+fn child_env(
+    mut env: HashMap<String, String>,
+    package_parent: Option<&Path>,
+) -> HashMap<String, String> {
     let separator = if cfg!(windows) { ";" } else { ":" };
-    let mut parts = vec![package_parent.to_string_lossy().into_owned()];
+    let mut parts: Vec<String> = package_parent
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
     parts.extend(
         env.get("PYTHONPATH")
             .map(String::as_str)
@@ -195,13 +205,28 @@ fn runs_listable(runs: &Path) -> bool {
     !runs.is_dir() || std::fs::read_dir(runs).is_ok()
 }
 
+/// Where the Python package of this installation is, for `PYTHONPATH` of the `mem` calls.
+enum Package {
+    /// No `mem-py` launcher sits beside this binary: no installation to name (every hand-over fails anyway).
+    Absent,
+    /// `PACKAGE_DIR.parent` of the installation the launcher names.
+    At(PathBuf),
+}
+
+/// The package folder as Python's `PACKAGE_DIR.parent`; `None` when a launcher exists whose installation this
+/// binary cannot read, so Python must answer.
+fn package_of(env: &Env) -> Option<Package> {
+    if fallback::launcher().is_none() {
+        return Some(Package::Absent);
+    }
+    installation::install(env).map(|install| Package::At(install.package_parent().to_owned()))
+}
+
 /// The decisions of `run`; `None` when Python must answer.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> {
     claude_runner(args, env)?;
-    let install = installation::install(env)?;
-    let brief = py::universal_newlines(
-        &std::fs::read_to_string(install.package_parent().join(BRIEF)).ok()?,
-    );
+    let package = package_of(env)?;
+    let brief = py::universal_newlines(BRIEF);
     let mem = sibling_mem()?;
     let dir = state_of(store, env)?;
     // a `{NAME}` left in the brief (or one a path would bring in) is an assertion failure after the run started
@@ -242,7 +267,13 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
         claude,
         budget: args.budget(),
         minutes: args.minutes(),
-        child_env: child_env(env.clone(), install.package_parent()),
+        child_env: child_env(
+            env.clone(),
+            match &package {
+                Package::At(folder) => Some(folder),
+                Package::Absent => None,
+            },
+        ),
         env,
         mem,
         brief,
@@ -253,7 +284,7 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
 mod tests {
     #[cfg(unix)]
     use super::plain;
-    use super::{Args, claude_runner, has_placeholder, lock_possible};
+    use super::{Args, child_env, claude_runner, has_placeholder, lock_possible};
     use mem_core::config::Env;
     #[cfg(unix)]
     use std::path::Path;
@@ -262,6 +293,15 @@ mod tests {
     fn a_placeholder_is_an_upper_case_name_in_braces() {
         assert!(has_placeholder("a {SKILL_FILE} b"));
         assert!(!has_placeholder("{ \"a\": {\"b\": 1} } {lower} {} {A b}"));
+    }
+
+    #[test]
+    fn the_package_folder_leads_pythonpath_only_when_there_is_one() {
+        let base = || [("PYTHONPATH".to_owned(), "/x::/y".to_owned())].into();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let with = child_env(base(), Some(std::path::Path::new("/pkg")));
+        assert_eq!(with["PYTHONPATH"], format!("/pkg{sep}/x{sep}/y"));
+        assert_eq!(child_env(base(), None)["PYTHONPATH"], format!("/x{sep}/y"));
     }
 
     #[test]
