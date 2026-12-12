@@ -302,8 +302,8 @@ mod tests {
 
     #[test]
     fn the_package_folder_leads_pythonpath_only_when_there_is_one() {
-        let base = || [("PYTHONPATH".to_owned(), "/x::/y".to_owned())].into();
         let sep = if cfg!(windows) { ";" } else { ":" };
+        let base = || [("PYTHONPATH".to_owned(), format!("/x{sep}{sep}/y"))].into();
         let with = child_env(base(), Some(std::path::Path::new("/pkg")));
         assert_eq!(with["PYTHONPATH"], format!("/pkg{sep}/x{sep}/y"));
         assert_eq!(child_env(base(), None)["PYTHONPATH"], format!("/x{sep}/y"));
