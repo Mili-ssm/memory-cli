@@ -4,7 +4,7 @@ Same method as `test_synthesis_split_cli.py`: one machine (a project, a store wi
 knowledge notes in every state the listing sorts out) is built once; each case resets a copy, runs the command
 through `mem-py`, resets again and runs the Rust binary; exit code, stdout bytes, stderr and every file and folder
 under the machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show that the binary writes nothing and hands the call over. `--recover`, a part the
+deferral cases show that the binary writes nothing and hands the call over. a part the
 units parser does not read as Python does (non-ASCII, code, an escaped link target), a note or synthesis that does
 not load and every refusal of Python's are Python's. A rows file is a different call: native for `append` and `unit N` rows
 (`test_synthesis_integrate_cli.py`).
@@ -374,7 +374,6 @@ DEFERRED = {
     "a-topic-file-with-bad-yaml": (CANDIDATES, store_file("topics.yaml", "a: [unclosed\n")),
     "a-topic-file-with-odd-keys": (CANDIDATES, store_file("topics.yaml", "1: {}\nqueue: {}\n")),
     "a-rows-file-that-is-not-there": (["synthesis", "integrate", "rows.txt"], None),
-    "recover": (["synthesis", "integrate", "--recover"], None),
     "candidates-with-a-group": (["synthesis", "integrate", "--candidates", "--group", "g"], None),
     "candidates-with-a-file": (["synthesis", "integrate", "--candidates", "rows.txt"], None),
     "no-choice": (["synthesis", "integrate"], None),
