@@ -217,7 +217,7 @@ def test_an_untracked_file_in_a_covered_folder_makes_it_changed(lone, machine, t
         ("title-in-a-list", b"---\n- title\n---\n"),
     ],
 )
-def test_a_broken_file_is_named_on_stderr_and_does_not_hide_the_others(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
+def test_a_broken_file_is_named_on_stderr_and_does_not_hide_the_others(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     name, data, lone, machine, tmp_path, head
 ):
     good = synthesis(("Good", stamp("src/a.py", head)))
@@ -485,6 +485,19 @@ DEFERRED = {
     ),
     "list-bad-yaml": (LIST, memory_file("plans.md", b"---\ntitle: [\n---\n")),
     "confirm-crlf": (confirm("p:plans#part"), memory_file("plans.md", crlf(GOOD))),
+    "list-stamp-with-other-digits": (
+        LIST,
+        memory_file(
+            "plans.md", synthesis(("Part", "Covers: src | updated 2026-01-0\u0662 at no-commit"))
+        ),
+    ),
+    "confirm-accented-heading": (
+        confirm("p:plans#part"),
+        memory_file(
+            "plans.md",
+            synthesis(("Part", stamp("src", "no-commit")), ("Año", stamp("src", "no-commit"))),
+        ),
+    ),
 }
 
 
