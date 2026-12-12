@@ -4,9 +4,10 @@
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an
-//! option of several values, a value that starts with a dash, the `--` separator, an unknown or ambiguous option, a
-//! command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
-//! as it does today.
+//! option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`, `--help` and its
+//! abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
+//! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
+//! line. `mem-settle` (`bin/mem-settle.rs`) does not normalize: it defers such forms.
 
 use super::options::{NODES, Node, Opt, Takes};
 use super::unparsed::{Resolved, find, is_option_like, resolve, split_equals};
@@ -110,7 +111,8 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                     _ => return stop(args, at, out),
                 }
             }
-            // help (the native help text is not argparse's: Python answers it), a flag with a value (argparse refuses it), an empty or dash-led value, several values
+            // help (left as written: most commands hand it to Python, and the readers that print it natively are out of this
+            // rewrite's reach), a flag with a value (argparse refuses it), an empty or dash-led value, several values
             _ => return stop(args, at, out),
         }
     }
@@ -146,6 +148,24 @@ mod tests {
 
     fn same(words: &[&str]) {
         assert_eq!(canon(words), words, "{words:?} must stay as written");
+    }
+
+    /// The corpus `tests/architecture/test_cli_canonical_corpus.py` checks against argparse itself.
+    #[test]
+    fn the_shared_corpus_is_rewritten_as_argparse_reads_it() {
+        let corpus = include_str!("../../../../tests/architecture/cli_canonical_corpus.tsv");
+        let mut rows = 0;
+        for line in corpus
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+        {
+            let (original, expected) = line.split_once('\t').expect("two columns");
+            let words: Vec<&str> = original.split(' ').collect();
+            let want: Vec<&str> = expected.split(' ').collect();
+            assert_eq!(canon(&words), want, "{line}");
+            rows += 1;
+        }
+        assert!(rows > 20, "the corpus was not read");
     }
 
     #[test]

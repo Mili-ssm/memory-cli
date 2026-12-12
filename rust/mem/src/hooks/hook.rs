@@ -170,7 +170,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             let raw = input::read_stdin(input::DEADLINE);
             match post_compact::output(&env, &raw) {
                 Ok(output) => output,
-                Err(post_compact::Forward) => return Ok(subagent_start::forward(args, &raw)),
+                Err(post_compact::Forward) => return hand_over(raw),
             }
         }
         Native::PreCompact => {
@@ -185,7 +185,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             }
             let raw = input::read_stdin(input::DEADLINE);
             if subagent_start::may_recurse(&raw) {
-                return Ok(subagent_start::forward(args, &raw)); // the bytes are read: a child, never exec
+                return hand_over(raw);
             }
             subagent_start::output(&input::decode(&raw))
         }
@@ -193,6 +193,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let mut stdout = std::io::stdout().lock();
     let _ = stdout.write_all(&output).and_then(|()| stdout.flush()); // a closed pipe changes no exit code
     Ok(0)
+}
+
+/// The payload is read, so Python takes it from `main` as a child with the bytes on its stdin, and with the argv as
+/// the user wrote it, never the canonical one (`main` owns that line).
+fn hand_over(raw: Vec<u8>) -> Handled {
+    crate::stdin::keep(raw);
+    cli::unported("a hook payload this port does not answer")
 }
 
 #[cfg(test)]
