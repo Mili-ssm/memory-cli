@@ -165,18 +165,18 @@ pub fn attach_note(call: &AttachRequest) -> Outcome {
     let linked = match section_ref(root, call.target) {
         Ok(linked) => linked,
         Err(Unlinked::Refused(message)) => return refused(&message),
-        Err(Unlinked::Defer(why)) => return Outcome::deferred(why),
+        Err(Unlinked::Defer(why)) => return Outcome::unported(why),
     };
     let read = read_note(&path, &rel, &linked);
     if matches!(read, Read::Unjudged) {
-        return Outcome::deferred("a note Python reads or words differently");
+        return Outcome::unported("a note Python reads or words differently");
     }
     let log = root.join(".curation-log");
     if !log_is_usable(&log) {
-        return Outcome::deferred("a curation log Python cannot append to");
+        return Outcome::unported("a curation log Python cannot append to");
     }
     let (Read::Linked { before, .. } | Read::NoFrontmatter { before }) = &read else {
-        return Outcome::deferred("a note Python reads or words differently");
+        return Outcome::unported("a note Python reads or words differently");
     };
     // `edit._log_note` stamps with the real clock, which no test pin changes (the usage line below does honor it).
     if let Err(error) = log_text_before(&log, (&rel, "attach"), before, &usage::utc_now()) {

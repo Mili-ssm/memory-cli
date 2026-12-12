@@ -15,7 +15,7 @@ use super::synthesis::{Loaded, is_summary, load};
 use super::topics::{Topics, TopicsError};
 use super::{Note, discover_notes};
 use crate::files::code_points;
-use crate::memories::{Outcome, defer, done};
+use crate::memories::{Outcome, defer_unported, done};
 use crate::py::squash;
 use crate::yaml::{Value, python::str_of};
 use std::collections::{BTreeMap, BTreeSet};
@@ -162,7 +162,7 @@ fn sort_note(
     if let Some(found) = found {
         let Some(current) = current::is_current(get(&note.meta, "part_of_hash"), &found.text)
         else {
-            return defer("a part stamp that needs the unit parser");
+            return defer_unported("a part stamp that needs the unit parser");
         };
         if !current {
             queues.stale.push(format!("  {name}  s:{syn}#{section}"));
@@ -255,19 +255,19 @@ pub fn curate_notes(root: &Path) -> Outcome {
 
 fn report(root: &Path) -> Result<Outcome, Outcome> {
     let Ok(library) = load(root) else {
-        return defer("a synthesis that does not load cleanly");
+        return defer_unported("a synthesis that does not load cleanly");
     };
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(_)) => Topics::default(),
-        Err(TopicsError::Unsupported) => return defer("a topics file only Python reads"),
+        Err(TopicsError::Unsupported) => return defer_unported("a topics file only Python reads"),
     };
     let notes = discover_notes(root);
     if notes
         .iter()
         .any(|n| n.error.is_none() && matches!(n.kind, "knowledge" | "literature") && odd_shape(n))
     {
-        return defer("a note whose fields hold odd types");
+        return defer_unported("a note whose fields hold odd types");
     }
     let mut queues = Queues::default();
     for note in &notes {

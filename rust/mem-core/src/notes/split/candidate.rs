@@ -3,7 +3,7 @@
 use super::find::{self, Candidate, Part};
 use super::{no_links, refusal, reply};
 use crate::files;
-use crate::memories::{Outcome, defer};
+use crate::memories::{Outcome, defer_unported};
 use crate::notes::discover::note_files;
 use crate::notes::meta::get;
 use crate::notes::synthesis::{
@@ -42,12 +42,12 @@ fn named_part(root: &Path, reference: &str) -> Result<(), Outcome> {
     match section_ref(root, reference) {
         Ok(_) => {}
         Err(Unlinked::Refused(message)) => return refusal(&message),
-        Err(Unlinked::Defer(why)) => return defer(why),
+        Err(Unlinked::Defer(why)) => return defer_unported(why),
     }
     let name = reference.strip_prefix("s:").unwrap_or(reference);
     let (handle, section) = name.split_once('#').unwrap_or((name, ""));
     let Ok(Some((syn, _))) = load_one(root, handle) else {
-        return defer("a synthesis Python reads differently");
+        return defer_unported("a synthesis Python reads differently");
     };
     let twins = syn.sections.iter().filter(|s| s.handle == section).count();
     if is_summary(section) || twins != 1 {
@@ -69,7 +69,7 @@ fn section_of<'a>(
             .find(|s| s.handle == section)
             .map(|s| (syn, s))
     });
-    found.map_or_else(|| defer("a part this port does not find"), Ok)
+    found.map_or_else(|| defer_unported("a part this port does not find"), Ok)
 }
 
 /// `path.exists()` for the destination of a new synthesis: a dangling link (a failure Python words itself when
@@ -79,11 +79,11 @@ fn occupied(path: &Path) -> Result<bool, Outcome> {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if std::fs::symlink_metadata(path).is_ok() {
-                return defer("a dangling link at the destination");
+                return defer_unported("a dangling link at the destination");
             }
             Ok(false)
         }
-        Err(_) => defer("a destination Python cannot stat"),
+        Err(_) => defer_unported("a destination Python cannot stat"),
     }
 }
 
@@ -139,7 +139,7 @@ pub(super) fn resolve<'a>(
         .into_iter()
         .any(linked)
     {
-        return defer("a link on a path the split reads");
+        return defer_unported("a link on a path the split reads");
     }
     Ok(Resolved {
         syn,
@@ -181,13 +181,13 @@ pub(super) fn snapshot_entries(
     let mut entries = Vec::new();
     for parts in rels {
         if !no_links(root, &parts) {
-            return defer("a link on a path the split reads");
+            return defer_unported("a link on a path the split reads");
         }
         let rel = parts.join("/");
         let digest = match std::fs::read(root.join(&rel)) {
             Ok(bytes) => Some(format!("{:x}", Sha256::digest(bytes))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return defer("a file Python cannot read"),
+            Err(_) => return defer_unported("a file Python cannot read"),
         };
         entries.push((rel, digest));
     }
@@ -226,7 +226,7 @@ fn lone_cr_free(root: &Path) -> Result<(), Outcome> {
         })
     };
     if note_files(root).iter().any(|(_, path, _)| lone(path)) {
-        return defer("a note with a lone carriage return");
+        return defer_unported("a note with a lone carriage return");
     }
     Ok(())
 }
@@ -241,13 +241,13 @@ pub(super) struct Context {
 /// The reads `_resolve` starts from; every store this port reads differently is [`Outcome::Defer`].
 pub(super) fn context(root: &Path, reference: &str) -> Result<Context, Outcome> {
     named_part(root, reference)?;
-    let known = Topics::load(root).or_else(|_| defer("topics Python words itself"))?;
+    let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
     let library = match load(root) {
         Ok(library) => library,
         Err(_) if has_invalid(root) => {
             return refusal("cannot resolve destinations with an invalid synthesis");
         }
-        Err(_) => return defer("a synthesis Python reads differently"),
+        Err(_) => return defer_unported("a synthesis Python reads differently"),
     };
     lone_cr_free(root)?;
     let notes = discover_notes(root);

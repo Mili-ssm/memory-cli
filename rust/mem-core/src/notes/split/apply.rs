@@ -14,7 +14,7 @@ use super::proposal::{Proposal, read};
 use super::{no_links, reply};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Deferral, Outcome, defer, done, writable_store};
+use crate::memories::{Deferral, Outcome, defer_unported, done, writable_store};
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
 use base64::Engine;
@@ -277,11 +277,11 @@ fn group_of(req: &Request, root: &Path) -> Result<String, Outcome> {
             ));
         }
         Some(group) => group.to_owned(),
-        None => (req.new_group)().ok_or_else(|| Outcome::deferred("no source of randomness"))?,
+        None => (req.new_group)().ok_or_else(|| Outcome::unported("no source of randomness"))?,
     };
     match receipt_path(root, &group) {
         Some(_) => Ok(group),
-        None => defer("a link on the receipt path"),
+        None => defer_unported("a link on the receipt path"),
     }
 }
 
@@ -294,7 +294,7 @@ pub fn apply(req: &Request) -> Outcome {
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {
-        return Outcome::deferred("a store path that is not UTF-8");
+        return Outcome::unported("a store path that is not UTF-8");
     }
     let proposal = match read(req.file) {
         Ok(proposal) => proposal,
@@ -308,19 +308,19 @@ pub fn apply(req: &Request) -> Outcome {
     match prepare(&root, &proposal, req.today, req.env) {
         Err(Outcome::Defer(why)) => return Outcome::Defer(why),
         Ok(plan) if !plan.changes.iter().all(|c| is_member(&root, &c.rel)) => {
-            return Outcome::deferred("a member path Python refuses with its own text");
+            return Outcome::byte_exact("a member path Python refuses with its own text");
         }
         Ok(plan) if !write_targets_are_clear(&root, &plan, &group) => {
-            return Outcome::deferred("a link on a path Python refuses at write time");
+            return Outcome::byte_exact("a link on a path Python refuses at write time");
         }
         _ => {}
     }
     let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
-        return Outcome::deferred("a journal Python refuses");
+        return Outcome::unported("a journal Python refuses");
     };
     // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
     if journal.pending().is_err() {
-        return Outcome::deferred("a journal path Python refuses");
+        return Outcome::unported("a journal path Python refuses");
     }
     let step = match journal.locked(|| locked(req, &root, &journal, (&proposal, &group))) {
         Ok(step) => step,
@@ -328,7 +328,7 @@ pub fn apply(req: &Request) -> Outcome {
         Err(_) => Step::Defer("a lock Python words itself"),
     };
     match step {
-        Step::Defer(why) => Outcome::deferred(why),
+        Step::Defer(why) => Outcome::unported(why),
         Step::Handed(why) => Outcome::Defer(why),
         Step::Stop(stderr) => done(String::new(), stderr, 2),
         Step::Written => done(format!("{group}\n"), String::new(), 0),

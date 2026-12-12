@@ -14,7 +14,7 @@ mod tree;
 use crate::config::Env;
 use crate::files;
 use crate::memories::locations::Locations;
-use crate::memories::{Outcome, defer, done, screen};
+use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen};
 use crate::platform::safe_io;
 use crate::platform::sandbox;
 use crate::py;
@@ -53,13 +53,13 @@ fn locate(call: &Request) -> Result<(PathBuf, PathBuf, Option<String>), Outcome>
         call.cwd,
         Locations::new(call.env, sandbox::active(call.env)),
     ) else {
-        return defer("a place Python resolves differently");
+        return defer_unported("a place Python resolves differently");
     };
     let Ok(Some(root)) = folders.project_root(cwd, None) else {
-        return defer("no project Python resolves without side effects");
+        return defer_unported("no project Python resolves without side effects");
     };
     let Ok(folder) = folders.memory_folder(&root) else {
-        return defer("a linked project folder");
+        return defer_unported("a linked project folder");
     };
     let top = tree::worktree(cwd, &root, call.env);
     let head = tree::head_commit(&top);
@@ -88,15 +88,15 @@ fn new_text(
     today: &str,
 ) -> Result<String, Outcome> {
     if !files::is_file(path) {
-        return plan::fresh(name, block, today).or_else(defer);
+        return plan::fresh(name, block, today).or_else(defer_unported);
     }
     let text = std::fs::read(path)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let Some(text) = text else {
-        return defer("a synthesis that cannot be read");
+        return defer_unported("a synthesis that cannot be read");
     };
-    plan::merged(&text, &part.handle, block, today).or_else(defer)
+    plan::merged(&text, &part.handle, block, today).or_else(defer_unported)
 }
 
 /// Runs `mem project-synthesis add`: the answer, or `Defer` before anything was written.
@@ -109,16 +109,16 @@ pub fn add_part(call: &Request) -> Outcome {
 
 fn add(call: &Request) -> Result<Outcome, Outcome> {
     if !NAMES.contains(&call.name) {
-        return defer("a name Python refuses");
+        return defer_byte_exact("a name Python refuses");
     }
     let (memory, top, head) = locate(call)?;
     let Some(body) = read_body(call.body_file, call.stdin) else {
-        return defer("a text Python reads differently or refuses");
+        return defer_unported("a text Python reads differently or refuses");
     };
     let listed = plan::split_paths(call.paths);
     // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
     let exists = |p: &str| !(cfg!(windows) && p.contains(':')) && top.join(p).exists();
-    let paths = plan::covered(&listed, &exists).or_else(defer)?;
+    let paths = plan::covered(&listed, &exists).or_else(defer_unported)?;
     screen(
         call.env,
         (&[call.heading, &body], &[]),
@@ -129,9 +129,9 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     let folder = memory.join(FOLDER);
     let path = folder.join(format!("{}.md", call.name));
     if !target_is_usable(&memory, &folder, &path) {
-        return defer("a path Python refuses or cannot make");
+        return defer_unported("a path Python refuses or cannot make");
     }
-    let part = plan::clean_part(call.heading, &body).or_else(defer)?;
+    let part = plan::clean_part(call.heading, &body).or_else(defer_unported)?;
     let block = plan::block(&part, &paths, call.today, head.as_deref());
     let text = new_text(&path, call.name, &part, &block, call.today)?;
     if let Err(error) = write(&folder, &path, &text) {
