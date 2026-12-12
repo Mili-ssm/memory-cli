@@ -88,7 +88,7 @@ fn plan(rest: &[OsString]) -> Option<Asked> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["session-index"]).or_not_mine()?;
     let env = Env::from_process();
-    let limit = match plan(rest).or_unported(cli::UNPARSED)? {
+    let limit = match plan(rest).or_unparsed(&["session-index"], rest)? {
         Asked::Help => return Ok(cli::help(command())),
         Asked::List(limit) => limit,
     };

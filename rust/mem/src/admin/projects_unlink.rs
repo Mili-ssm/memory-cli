@@ -35,7 +35,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if unlink != "unlink" {
         return cli::not_mine();
     }
-    let drop = parse(options).ok().or_unported(cli::UNPARSED)?;
+    let drop = parse(options).ok().or_unparsed(&["projects"], rest)?;
     let env = Env::from_process();
     if cli::defers_for_sandbox(&env) {
         return cli::projects_refusal(&env);

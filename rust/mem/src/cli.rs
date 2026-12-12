@@ -18,13 +18,18 @@
 //! Python: they take values that start with a dash, negative numbers, repeated or abbreviated options, where
 //! argparse's abbreviation and prefix rules decide and clap would word or read them differently.
 
+mod options;
+mod unparsed;
+
+pub(crate) use unparsed::unparsed;
+
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{Deferral, Kind, Outcome};
 use mem_core::platform::sandbox::{self, Verdict};
 use mem_core::platform::text_mode;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -71,6 +76,9 @@ pub(crate) trait OrDefer<T> {
     fn or_not_mine(self) -> Result<T, Deferral>;
     fn or_unported(self, why: &'static str) -> Result<T, Deferral>;
     fn or_byte_exact(self, why: &'static str) -> Result<T, Deferral>;
+    /// The hand-over for a command line its parser did not read: `path` is the command, `rest` the words after it
+    /// ([`unparsed`] says whether argparse refuses them).
+    fn or_unparsed<S: AsRef<OsStr>>(self, path: &[&str], rest: &[S]) -> Result<T, Deferral>;
 }
 
 impl<T> OrDefer<T> for Option<T> {
@@ -85,10 +93,14 @@ impl<T> OrDefer<T> for Option<T> {
     fn or_byte_exact(self, why: &'static str) -> Result<T, Deferral> {
         self.ok_or_else(|| Deferral::new(Kind::ByteExact, why))
     }
+
+    fn or_unparsed<S: AsRef<OsStr>>(self, path: &[&str], rest: &[S]) -> Result<T, Deferral> {
+        self.ok_or_else(|| unparsed(path, rest))
+    }
 }
 
-/// Why a command line this command's parser rejects is handed over: an option form the port does not read (clap
-/// rejects it, or a form argparse accepts differently), so the gap is never hidden as byte-only.
+/// Why a command line this command's parser rejects is handed over when [`unparsed`] cannot tell whether argparse
+/// refuses it: an option form the port does not read, so the gap is never hidden as byte-only.
 pub(crate) const UNPARSED: &str = "an option form this command does not parse";
 
 /// "Not this command's call": see [`OrDefer`].

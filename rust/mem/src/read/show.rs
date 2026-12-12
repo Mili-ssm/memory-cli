@@ -142,7 +142,7 @@ fn plan(rest: &[OsString]) -> Option<Step<Request>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = split_args(args).or_not_mine()?;
     let env = Env::from_process();
-    let request = match plan(rest).or_unported(cli::UNPARSED)? {
+    let request = match plan(rest).or_unparsed(&["show"], rest)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(request) => request,
     };

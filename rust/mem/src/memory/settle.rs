@@ -50,7 +50,7 @@ fn wall_clock() -> f64 {
 /// Runs `mem settle log`, `due`, `pending` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["settle"]).or_not_mine()?;
-    let subcommand = parse(rest).or_unported(cli::UNPARSED)?;
+    let subcommand = parse(rest).or_unparsed(&["settle"], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());

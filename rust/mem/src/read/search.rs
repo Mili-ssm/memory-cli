@@ -298,7 +298,7 @@ fn plan(rest: &[OsString]) -> Option<Step<Options>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["search"]).or_not_mine()?;
     let env = Env::from_process();
-    let options = match plan(rest).or_unported(cli::UNPARSED)? {
+    let options = match plan(rest).or_unparsed(&["search"], rest)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(options) => options,
     };

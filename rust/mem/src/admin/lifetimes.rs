@@ -34,7 +34,7 @@ fn plan(rest: &[OsString]) -> Option<cli::Bare> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["lifetimes"]).or_not_mine()?;
     let env = Env::from_process();
-    match plan(rest).or_unported(cli::UNPARSED)? {
+    match plan(rest).or_unparsed(&["lifetimes"], rest)? {
         cli::Bare::Help => Ok(cli::help(command())),
         cli::Bare::Print => {
             if !cli::environment_is_text() {

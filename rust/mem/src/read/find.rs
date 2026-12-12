@@ -70,7 +70,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         matches,
         limit,
         offset,
-    } = match plan(rest).or_unported(cli::UNPARSED)? {
+    } = match plan(rest).or_unparsed(&["find"], rest)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(request) => request,
     };

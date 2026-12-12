@@ -67,7 +67,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["memory"]).or_not_mine()?;
     let words = parse(rest.strip_prefix(&[OsString::from("edit")]).or_not_mine()?)
-        .or_unported(cli::UNPARSED)?;
+        .or_unparsed(&["memory"], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());

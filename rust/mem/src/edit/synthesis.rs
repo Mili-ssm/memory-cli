@@ -153,7 +153,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     ) {
         return cli::not_mine();
     }
-    let call = parse(rest).or_unported(cli::UNPARSED)?;
+    let call = parse(rest).or_unparsed(&["synthesis"], rest)?;
     let env = Env::from_process();
     let files: Vec<(&str, &str)> = match &call {
         Call::New(words) => words

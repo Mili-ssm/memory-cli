@@ -225,7 +225,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     // `cmd_history`'s `time.monotonic()`: before the store is resolved and judged, as the hook log's `ms` counts it
     let started = Instant::now();
     let (root_arg, rest) = cli::split_args(args, &["history"]).or_not_mine()?;
-    let asked = parse(rest).or_unported(cli::UNPARSED)?;
+    let asked = parse(rest).or_unparsed(&["history"], rest)?;
     let env = Env::from_process();
     let Some(root): Option<PathBuf> = cli::resolve_store(root_arg, &env)? else {
         // no store: the session hook is silent, the command says so

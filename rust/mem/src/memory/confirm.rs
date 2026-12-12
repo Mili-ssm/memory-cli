@@ -61,7 +61,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         .into_iter()
         .find_map(|name| cli::split_args(args, &[name]).map(|found| (name, found)))
         .or_not_mine()?;
-    let (handle, is_global, options) = parse(rest).or_unported(cli::UNPARSED)?;
+    let (handle, is_global, options) = parse(rest).or_unparsed(&[command], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());

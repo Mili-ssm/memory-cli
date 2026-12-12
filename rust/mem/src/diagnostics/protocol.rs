@@ -43,7 +43,7 @@ fn plan(rest: &[OsString]) -> Option<cli::Bare> {
 /// Runs `mem protocol` and returns its exit code; `None` when Python must answer.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (_root, rest) = cli::split_args(args, &["protocol"]).or_not_mine()?;
-    match plan(rest).or_unported(cli::UNPARSED)? {
+    match plan(rest).or_unparsed(&["protocol"], rest)? {
         cli::Bare::Help => Ok(cli::help(command())),
         cli::Bare::Print => Ok(cli::finish(output().as_bytes(), b"", 0)),
     }

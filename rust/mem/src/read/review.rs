@@ -39,7 +39,7 @@ fn plan(rest: &[OsString], env: &Env) -> Option<String> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["review"]).or_not_mine()?;
     let env = Env::from_process();
-    let today = plan(rest, &env).or_unported(cli::UNPARSED)?;
+    let today = plan(rest, &env).or_unparsed(&["review"], rest)?;
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
