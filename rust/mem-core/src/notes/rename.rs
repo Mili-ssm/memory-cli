@@ -323,8 +323,10 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
 /// `_index_files`: the README listings the index may rewrite, as they are now. The index must be one this port
 /// renders as Python does.
 fn listings_of(root: &Path) -> Result<Held, Outcome> {
+    // Python writes first and refuses after (exit 1), and the check also fails for an index this port does not
+    // render: the outcome is not decided here.
     if check_index(root).is_err() {
-        return defer_byte_exact("an index Python words itself");
+        return defer_unported("an index this port does not judge");
     }
     let Ok(paths) = listing_paths(root) else {
         return defer_unported("an index Python words itself");

@@ -248,8 +248,10 @@ fn decide(
     if body.is_some() && (!text_is_judged(&planned.text) || check(root).is_err()) {
         return defer_unported("a store whose check Python words itself");
     }
+    // Python writes first and refuses after (exit 1), and the check also fails for an index this port does not
+    // render: the outcome is not decided here.
     if check_index(root).is_err() {
-        return defer_byte_exact("an index Python words itself");
+        return defer_unported("an index this port does not judge");
     }
     if similar_query(call.kind, args).is_some()
         && !Corpus::build(root, &Filters::default()).is_ok_and(|(_, warnings)| warnings.is_empty())
