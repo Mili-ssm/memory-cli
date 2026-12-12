@@ -10,6 +10,7 @@ mod log;
 
 use super::command::Outcome;
 use super::command::act::{Call, Command, Effect, Plan, refusal, run as act};
+use super::command::scope::Naming;
 use super::{Memory, write};
 use crate::platform::safe_io::{self, SafeIoError};
 use crate::py::PyError;
@@ -22,7 +23,7 @@ const COMMAND: Command = Command {
     refuses_moved: false,
     takes_approval: false,
     undoes_failure: false,
-    project_only: false,
+    naming: Naming::GlobalFlag,
 };
 const LOG_FILE: &str = ".curation-log";
 /// `journal.LOG_TAIL_BYTES`: an append-only log is read from its tail, never whole.

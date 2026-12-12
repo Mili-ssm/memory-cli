@@ -7,9 +7,10 @@
 //! Everything else (a linked project, a target that is no registered parent or child, a copy an interrupted move
 //! left, a refusal of the target) goes to Python before any write.
 
-mod target;
+pub(in crate::memories) mod target;
 
 use super::command::act::{Call, Command, Effect, Plan, run as act};
+use super::command::scope::Naming;
 use super::command::{Outcome, defer_byte_exact, defer_unported, refuse, scope};
 use super::{Memory, Scope};
 use crate::yaml::Value;
@@ -23,7 +24,7 @@ const COMMAND: Command = Command {
     refuses_moved: false,
     takes_approval: false,
     undoes_failure: false,
-    project_only: true,
+    naming: Naming::ProjectOnly,
 };
 
 /// `<project path>/m:<handle>`: where the memory lives, seen from the project `from`.

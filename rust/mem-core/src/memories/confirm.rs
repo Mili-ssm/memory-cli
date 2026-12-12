@@ -16,7 +16,7 @@ mod options;
 mod plan;
 
 use super::command::lifetimes::load_for;
-use super::command::scope::{self, Scopes};
+use super::command::scope::{self, Naming, Scopes};
 use super::command::screen::{Screened, screen_refusing};
 use super::command::{
     Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
@@ -79,7 +79,7 @@ struct Decision {
 
 fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     let root = scopes.root.clone();
-    let memory = scopes.chosen(call.handle, call.is_global, false)?;
+    let memory = scopes.chosen(call.handle, call.is_global, Naming::GlobalFlag)?;
     if memory.error.is_some() {
         return defer_unported("an unreadable record");
     }

@@ -6,7 +6,7 @@
 //! [`Outcome::Defer`], so no lock file or state folder exists; the decision is made again under the lock, as the
 //! record may have changed meanwhile, and a refusal is answered there, as Python does.
 
-use super::scope::{self, Scopes};
+use super::scope::{self, Naming, Scopes};
 use super::screen::{Screened, screen_refusing};
 use super::{
     Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
@@ -65,10 +65,6 @@ pub(in crate::memories) struct Plan {
 }
 
 /// How a command differs from the others in what `_act` checks.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "one flag per way the commands of this shape differ; a state machine would hide them"
-)]
 pub(in crate::memories) struct Command {
     /// The name the usage line carries.
     pub(in crate::memories) name: &'static str,
@@ -80,9 +76,8 @@ pub(in crate::memories) struct Command {
     pub(in crate::memories) takes_approval: bool,
     /// A write that fails puts the record and its curation log back as they were (`_undo_failed_edit`).
     pub(in crate::memories) undoes_failure: bool,
-    /// A handle held by no memory of the project is refused as `no memory named m:H in this project` (`move`), with
-    /// no look at the parents, the children or the global scope.
-    pub(in crate::memories) project_only: bool,
+    /// How a handle not found in the chosen scope is worded.
+    pub(in crate::memories) naming: Naming,
 }
 
 /// Everything decided, nothing written.
@@ -123,7 +118,7 @@ where
     C: Fn(&Memory) -> Result<(), Outcome>,
     P: Fn(&Memory) -> Result<Plan, Outcome>,
 {
-    let memory = scopes.chosen(call.handle, call.is_global, command.project_only)?;
+    let memory = scopes.chosen(call.handle, call.is_global, command.naming)?;
     if memory.error.is_some() {
         return defer_unported("an unreadable record");
     }

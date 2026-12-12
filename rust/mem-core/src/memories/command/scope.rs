@@ -5,11 +5,13 @@
 //! What Python words differently (a handle in no scope, so parents and children must be read; a global one a
 //! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
-use super::{Outcome, defer_byte_exact, defer_unported, plan_registry, refuse};
+use super::{Outcome, defer_unported, plan_registry, refuse};
 use crate::config::Env;
 use crate::memories::locations::register;
+use crate::memories::move_memory::target::relative_path;
 use crate::memories::search::Folders;
-use crate::memories::{Memory, Scope, load_memories};
+use crate::memories::search::MAX_PARENT_FILES;
+use crate::memories::{Memory, Scope, load_memories, load_memories_within};
 use std::path::{Path, PathBuf};
 
 /// The two scopes of a call.
@@ -58,78 +60,149 @@ pub(in crate::memories) fn load<'a>(
     })
 }
 
+/// How a command words the handle it cannot find in the chosen scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::memories) enum Naming {
+    /// A command outside `_GLOBAL_FLAG_COMMANDS` (`triage`).
+    Plain,
+    /// A command of `_GLOBAL_FLAG_COMMANDS`: the refusal that names a parent holding a global handle also says to
+    /// pass `--global`.
+    GlobalFlag,
+    /// `move`: a handle held by no memory of the project is refused as `no memory named m:H in this project`, with
+    /// no look at the parents, the children or the global scope.
+    ProjectOnly,
+}
+
+/// Another project that holds a handle, as `_parent_message` words it.
+struct Holder {
+    relation: &'static str,
+    /// `name (path from here)`.
+    owner: String,
+    /// The `--to` of the move that brings the memory here.
+    to: String,
+}
+
+fn bare(handle: &str) -> &str {
+    handle.strip_prefix("m:").unwrap_or(handle)
+}
+
 impl Scopes<'_> {
-    /// The memory the handle (with or without `m:`) names: the chosen scope's, or, without `--global`, the global
-    /// one when the project holds none (`_memory_pick` with the order project, global). `Defer` for everything
-    /// Python words differently: a handle in neither scope inside a project (the children are asked), and a global
-    /// one that a parent project holds too (`_parent_refused` names the parent).
+    /// `_memory_of` for one handle: the memory the handle (with or without `m:`) names, from the chosen scope or,
+    /// without `--global`, the global one when the project holds none. `Err` is Python's refusal, or a deferral
+    /// (see [`Scopes::pick`]).
     pub(in crate::memories) fn chosen(
         &self,
         handle: &str,
         is_global: bool,
-        project_only: bool,
+        naming: Naming,
     ) -> Result<&Memory, Outcome> {
-        let name = handle.strip_prefix("m:").unwrap_or(handle);
-        if let Some(memory) = held(
-            if is_global {
-                &self.global
-            } else {
-                &self.project
-            },
-            name,
-        ) {
-            return Ok(memory);
+        if naming == Naming::ProjectOnly {
+            let name = bare(handle);
+            return held(&self.project, name)
+                .or_else(|| held(&self.global, name))
+                .ok_or_else(|| refuse(&format!("no memory named m:{name} in this project")));
         }
-        let Some(memory) = held(&self.global, name).filter(|_| !is_global) else {
-            if let Some(refused) = self.nowhere(&[handle], is_global)? {
-                return Err(if project_only {
-                    refuse(&format!("no memory named m:{name} in this project"))
-                } else {
-                    refused
-                });
-            }
-            return defer_unported("the handle is not in the chosen scope");
-        };
-        if self.parent_holds(name)? {
-            return defer_byte_exact("a parent project holds the handle: Python names it");
-        }
-        Ok(memory)
+        Ok(self.pick(&[handle], is_global, naming)?.remove(0))
     }
 
-    /// `_memory_missing` once `_parent_refused` found nothing to say: the refusal for the first of `handles` that no
-    /// scope of the call holds. Only outside a project, where there are no children to ask; `Ok(None)` when a
-    /// handle sits in a parent project (Python names it) or the call is inside a project.
-    pub(in crate::memories) fn nowhere(
+    /// `_parent_refused`, then `_memory_pick`: the memories of `handles`, all in the first scope of the call that
+    /// holds all of them (the global one with `--global`, else the project's, then the global one). The refusals
+    /// come in Python's order: a handle that sits in a parent or a child project, the first handle no scope holds,
+    /// handles split across scopes. `Defer` where Python also prints a line this port does not (a child project
+    /// it cannot read) or resolves locations with side effects.
+    pub(in crate::memories) fn pick(
         &self,
         handles: &[&str],
         is_global: bool,
-    ) -> Result<Option<Outcome>, Outcome> {
-        if self.root.is_some() {
-            return Ok(None);
+        naming: Naming,
+    ) -> Result<Vec<&Memory>, Outcome> {
+        let names: Vec<&str> = handles.iter().map(|h| bare(h)).collect();
+        if let Some(refused) = self.in_another_project(&names, is_global, naming)? {
+            return Err(refused);
         }
+        let order: &[&[Memory]] = if is_global {
+            &[&self.global]
+        } else {
+            &[&self.project, &self.global]
+        };
+        if let Some(missing) = handles
+            .iter()
+            .find(|h| !order.iter().any(|scope| held(scope, bare(h)).is_some()))
+        {
+            return Err(refuse(&format!("no memory named {missing}")));
+        }
+        let Some(scope) = order
+            .iter()
+            .find(|scope| names.iter().all(|name| held(scope, name).is_some()))
+        else {
+            let shown: Vec<String> = names.iter().map(|name| format!("m:{name}")).collect();
+            return Err(refuse(&format!(
+                "{} are in different scopes: both must be in the same one.",
+                shown.join(" and ")
+            )));
+        };
+        Ok(names.iter().filter_map(|name| held(scope, name)).collect())
+    }
+
+    /// `_parent_refused`: the refusal for a handle that sits in a parent project, or in a child project when no
+    /// global memory has it, and not in the chosen scope (the project's own handle wins over the parent's).
+    fn in_another_project(
+        &self,
+        names: &[&str],
+        is_global: bool,
+        naming: Naming,
+    ) -> Result<Option<Outcome>, Outcome> {
         let own = if is_global {
             &self.global
         } else {
             &self.project
         };
-        let bare = |handle: &str| handle.strip_prefix("m:").unwrap_or(handle).to_owned();
-        for handle in handles {
-            if held(own, &bare(handle)).is_none() && self.parent_holds(&bare(handle))? {
-                return Ok(None);
+        for name in names.iter().filter(|name| held(own, name).is_none()) {
+            let named_in_global = held(&self.global, name).is_some();
+            if let Some(parent) = self.parent_holder(name)? {
+                let project = self.root.as_deref().unwrap_or(&self.cwd);
+                let Some(to) = relative_path(project, &parent) else {
+                    return defer_unported("a project path that is not plain");
+                };
+                let Some(folder_name) = parent.file_name() else {
+                    return defer_unported("a project folder with no name");
+                };
+                let holder = Holder {
+                    relation: "parent",
+                    owner: format!(
+                        "{} ({})",
+                        folder_name.to_string_lossy(),
+                        self.relative_to_here(&parent)?
+                    ),
+                    to,
+                };
+                let hint = if naming == Naming::GlobalFlag && named_in_global {
+                    "; to change the global record, pass --global"
+                } else {
+                    ""
+                };
+                return Ok(Some(refuse(&format!("{}{hint}", holder.message(name)))));
+            }
+            if !named_in_global && let Some((child, path)) = self.child_holder(name)? {
+                let holder = Holder {
+                    relation: "child",
+                    owner: format!("{child} ({})", self.relative_to_here(&path)?),
+                    to: "parent".to_owned(),
+                };
+                return Ok(Some(refuse(&holder.message(name))));
             }
         }
-        let anywhere = |name: &str| {
-            held(&self.global, name).is_some()
-                || (!is_global && held(&self.project, name).is_some())
-        };
-        Ok(handles
-            .iter()
-            .find(|handle| !anywhere(&bare(handle)))
-            .map(|handle| refuse(&format!("no memory named {handle}"))))
+        Ok(None)
     }
 
-    /// `visible.parent_holders`: whether a parent project's memories hold the handle.
-    fn parent_holds(&self, name: &str) -> Result<bool, Outcome> {
+    /// `_relative_to_here`: the path of a project folder from the working folder.
+    fn relative_to_here(&self, folder: &Path) -> Result<String, Outcome> {
+        relative_path(folder, &self.cwd)
+            .map_or_else(|| defer_unported("a project path that is not plain"), Ok)
+    }
+
+    /// `visible.parent_holders`: the nearest parent project whose memories hold the handle.
+    fn parent_holder(&self, name: &str) -> Result<Option<PathBuf>, Outcome> {
         let Ok(parents) = self.folders.parents(&self.cwd) else {
             return defer_unported("parents Python resolves with side effects");
         };
@@ -141,10 +214,46 @@ impl Scopes<'_> {
                 .iter()
                 .any(|m| m.handle == name)
             {
-                return Ok(true);
+                return Ok(Some(parent));
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    /// `visible.child_holders`: the registry name and folder of the first child project whose memories hold the
+    /// handle. Python skips a child it cannot read with a line on stderr, which this port does not print: `Defer`.
+    fn child_holder(&self, name: &str) -> Result<Option<(String, PathBuf)>, Outcome> {
+        let Some(root) = &self.root else {
+            return Ok(None);
+        };
+        let Ok((children, skipped)) = self.folders.children_and_skipped(root) else {
+            return defer_unported("children Python resolves with side effects");
+        };
+        if skipped {
+            return defer_unported("a child project whose linked folder is missing");
+        }
+        let mut holder = None;
+        for child in children {
+            let Some(found) =
+                load_memories_within(&child.folder, Scope::Project, MAX_PARENT_FILES, || false)
+            else {
+                return defer_unported("a child project over the file limit");
+            };
+            if holder.is_none() && found.iter().any(|m| m.handle == name) {
+                holder = Some((child.name, child.path));
+            }
+        }
+        Ok(holder)
+    }
+}
+
+impl Holder {
+    /// `_parent_message` without the global hint.
+    fn message(&self, name: &str) -> String {
+        format!(
+            "m:{name} belongs to the {} project {}: run the command there, or from there move it here: mem move m:{name} --to {}",
+            self.relation, self.owner, self.to
+        )
     }
 }
 
