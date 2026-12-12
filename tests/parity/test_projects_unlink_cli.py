@@ -411,8 +411,6 @@ DEFERRED = {
     "registry-link-to-a-missing-folder": (UNLINK, flagged("old"), {}),
     "flag-the-repository-no-longer-fits": (UNLINK, together(linked(), other_remote), {}),
     "help": ([*UNLINK, "--help"], None, {}),
-    "equals-form": ([*UNLINK, "--drop=acme-app"], None, {}),
-    "abbreviation": ([*UNLINK, "--dro", "x"], None, {}),
     "repeated-drop": ([*DROP, "a", "--drop", "b"], None, {}),
     "drop-without-value": (DROP, None, {}),
     "dash-value": ([*DROP, "-a"], None, {}),
@@ -456,6 +454,17 @@ DEFERRED = {
 )
 def test_a_sandboxed_unlink_is_answered_as_python_answers(args, setup, lone, machine, tmp_path):
     run(lone, machine, tmp_path, args, setup, env={"MEM_SANDBOX": "1"})
+
+
+@pytest.mark.parametrize(
+    "args",
+    [[*UNLINK, "--drop=acme-app"], [*UNLINK, "--dro", "x"]],
+    ids=["equals-form", "abbreviation"],
+)
+def test_an_abbreviated_option_or_an_equals_form_is_answered_as_python_answers(
+    args, lone, machine, tmp_path
+):
+    run(lone, machine, tmp_path, args, linked(unlinked=MARKED))
 
 
 @pytest.mark.parametrize("case", sorted(DEFERRED))

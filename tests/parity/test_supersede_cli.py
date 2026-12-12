@@ -161,6 +161,11 @@ def test_global_memories_are_superseded_with_the_global_flag(args, lone, machine
     assert {code for code, _, _ in outcomes} == {0}
 
 
+@pytest.mark.parametrize("args", [["old", "new"], ["g-old", "g-new"]], ids=["project", "global"])
+def test_an_abbreviated_global_flag_is_read_as_python_reads_it(args, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["supersede", *args, "--glob"])
+
+
 def test_a_moved_memory_is_refused_in_the_words_of_python(lone, machine, tmp_path):
     outcomes = compare(
         lone,
@@ -239,7 +244,6 @@ DEFERRED = {
     "same-handle": (["supersede", "old", "old"], {}),
     "same-handle-prefixed": (["supersede", "old", "m:old"], {}),
     "equals-form": (["supersede", "old", "new", "--global=1"], {}),
-    "abbreviation": (["supersede", "old", "new", "--glob"], {}),
     "unknown-option": (["supersede", "old", "new", "--force"], {}),
     "dashes": (["supersede", "--", "old", "new"], {}),
     "help": (["supersede", "--help"], {}),

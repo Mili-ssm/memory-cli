@@ -275,7 +275,6 @@ DEFERRED = {
     "no-choice": (["synthesis", "split"], None),
     "two-choices": (["synthesis", "split", "--status", "--recover"], None),
     "help": (["synthesis", "split", "--help"], None),
-    "abbreviated": (["synthesis", "split", "--stat"], None),
     "joined-value": (["synthesis", "split", "--candidate=s:queues#basics", "queue"], None),
     "a-value-that-starts-with-a-dash": (candidate(topic="-queue"), None),
     "a-missing-topic": (["synthesis", "split", "--candidate", "s:queues#basics"], None),
@@ -325,6 +324,12 @@ def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machin
     args, setup = REFUSED_NATIVELY[case]
     code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
     assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
+
+
+def test_an_abbreviated_status_answers_as_the_whole_option_does(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "split", "--stat"])
+    assert (code, err) == (0, "")
+    assert (code, out, err) == run_one(lone, machine, tmp_path, STATUS)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
