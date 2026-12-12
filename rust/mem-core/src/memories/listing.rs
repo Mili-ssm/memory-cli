@@ -13,12 +13,12 @@ pub use memories::{Call as MemoriesCall, Options as MemoriesOptions, Shape, Whic
 pub use rules::{Call as RulesCall, More, rules};
 pub use stats::{Call as StatsCall, memory_line};
 
-use super::{Memory, Outcome, defer};
+use super::{Memory, Outcome, defer_byte_exact};
 
 /// `Defer` when a loaded memory carries a read error: Python prints `mem: skipped <path>: <error>` for it.
 fn no_read_errors(loaded: &[Memory]) -> Result<(), Outcome> {
     if loaded.iter().any(|m| m.error.is_some()) {
-        return defer("a memory file that cannot be read: Python names it");
+        return defer_byte_exact("a memory file that cannot be read: Python names it");
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! The `.memory/` line of `.git/info/exclude` (`locations.py::ensure_excluded`), which `mem remember` and
 //! `mem projects unlink` add before they make a project's own `.memory/`: planned up to the write, then written.
 
-use super::{Outcome, defer};
+use super::{Outcome, defer_unported};
 use crate::memories::{PROJECT_DIR, locations};
 use crate::py::{strip, universal_newlines};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub(in crate::memories) fn plan(project: &Path) -> Result<Exclude, Outcome> {
         match std::fs::read(&exclude) {
             Ok(bytes) => match String::from_utf8(bytes) {
                 Ok(text) => universal_newlines(&text),
-                Err(_) => return defer("an exclude file that is not UTF-8"),
+                Err(_) => return defer_unported("an exclude file that is not UTF-8"),
             },
             Err(_) => return Ok(Exclude::Failed),
         }

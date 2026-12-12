@@ -3,7 +3,9 @@
 
 use crate::memories::MANUAL;
 use crate::memories::command::lifetimes::Lifetimes;
-use crate::memories::command::{Outcome, defer, plus_days, refuse, strict_date};
+use crate::memories::command::{
+    Outcome, defer_byte_exact, defer_unported, plus_days, refuse, strict_date,
+};
 use crate::py::dates::iso_date;
 use crate::yaml::Value;
 
@@ -46,7 +48,7 @@ impl Options<'_> {
         if span_ok && outcome_ok && seen_ok {
             Ok(())
         } else {
-            defer("a value the parser refuses")
+            defer_byte_exact("a value the parser refuses")
         }
     }
 }
@@ -103,7 +105,7 @@ pub(super) fn end_choice(
                 date: Some(date),
                 mark: Some(MANUAL),
             }),
-            Err(_) => defer("a date Python reads in its own way"),
+            Err(_) => defer_unported("a date Python reads in its own way"),
         },
         (None, None) => Ok(End::not_chosen()),
         (None, Some("default")) => Ok(End {
@@ -118,7 +120,7 @@ pub(super) fn end_choice(
         }),
         (None, Some(span)) => {
             let Some(days) = span_days(span) else {
-                return defer("a value the parser refuses");
+                return defer_byte_exact("a value the parser refuses");
             };
             match plus_days(today, days) {
                 Some(date) => Ok(End {
@@ -126,7 +128,7 @@ pub(super) fn end_choice(
                     date: Some(date),
                     mark: Some(MANUAL),
                 }),
-                None => defer("an end date past the year 9999"),
+                None => defer_unported("an end date past the year 9999"),
             }
         }
     }

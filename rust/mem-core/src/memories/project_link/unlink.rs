@@ -16,7 +16,7 @@ use crate::config::{Env, data_dir, resolve_store};
 use crate::files::os_message;
 use crate::memories::PROJECT_DIR;
 use crate::memories::command::exclude::{self, Exclude};
-use crate::memories::command::{Outcome, defer, done};
+use crate::memories::command::{Outcome, defer_unported, done};
 use crate::memories::locations::{Locations, git_remotes, register};
 use crate::platform::safe_io::replace_file;
 use crate::platform::sandbox;
@@ -57,20 +57,20 @@ fn shares_remote(link: &Link, remotes: &[String]) -> bool {
 /// `_store_for_projects` and `_runs_idle`: the writable store and its links; `Err` is a deferral.
 fn store_and_links(env: &Env) -> Result<Vec<Link>, Outcome> {
     let (Some(data), Ok(store)) = (data_dir(env), resolve_store(None, env)) else {
-        return defer("no data folder or an unreadable store path");
+        return defer_unported("no data folder or an unreadable store path");
     };
     let Some(store) = store else {
         return Err(refuse(NO_STORE));
     };
     if !crate::config::is_store(&store) || !can_create_files(&store) {
-        return defer("a store Python refuses");
+        return defer_unported("a store Python refuses");
     }
     if run_is_busy(&data, &store) {
-        return defer("a run holds the store");
+        return defer_unported("a run holds the store");
     }
     match store::read_links(&store) {
         Some(links) => Ok(links),
-        None => defer("store projects Python cannot read"),
+        None => defer_unported("store projects Python cannot read"),
     }
 }
 
@@ -91,7 +91,7 @@ fn drop_link(env: &Env, slug: &str) -> Outcome {
     }
     // `shutil.rmtree` refuses a symlink with a message of its own.
     if std::fs::symlink_metadata(&link.folder).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Outcome::deferred("a store folder that is a symlink");
+        return Outcome::unported("a store folder that is a symlink");
     }
     match std::fs::remove_dir_all(&link.folder) {
         Ok(()) => done(format!("dropped {}\n", link.slug), String::new(), 0),
@@ -108,10 +108,10 @@ fn link_to_leave(
 ) -> Result<Option<Link>, Outcome> {
     if let Some(slug) = register::flagged_slug(env, project) {
         let Some(found) = links.iter().find(|link| link.slug == slug) else {
-            return defer("a registry flag the store holds no folder for");
+            return defer_unported("a registry flag the store holds no folder for");
         };
         if !shares_remote(found, remotes) {
-            return defer("a flag the repository no longer fits: Python removes it");
+            return defer_unported("a flag the repository no longer fits: Python removes it");
         }
         return Ok(Some(found.clone()));
     }
@@ -136,30 +136,30 @@ fn safe_files(folder: &Path) -> Option<Vec<mover::Rel>> {
 fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let env = req.env;
     let Some(cwd) = req.cwd else {
-        return defer("no working folder");
+        return defer_unported("no working folder");
     };
     let links = store_and_links(env)?;
     let Ok(locations) = Locations::new(env, sandbox::active(env)) else {
-        return defer("a store path this port does not resolve");
+        return defer_unported("a store path this port does not resolve");
     };
     let Ok(Some(project)) = locations.project_root(cwd, None) else {
-        return defer("no project");
+        return defer_unported("no project");
     };
     let Ok(Some(remotes)) = git_remotes(&project) else {
-        return defer("remotes git did not report");
+        return defer_unported("remotes git did not report");
     };
     let Some(link) = link_to_leave(env, &project, &links, &remotes)? else {
         return Err(refuse("this project is not linked."));
     };
     let local = project.join(PROJECT_DIR);
     if safe_files(&local).is_none() || local.exists() && !local.is_dir() {
-        return defer("a project folder this port does not copy into");
+        return defer_unported("a project folder this port does not copy into");
     }
     let Some(files) = safe_files(&link.folder) else {
-        return defer("a store folder this port does not copy from");
+        return defer_unported("a store folder this port does not copy from");
     };
     if !link.bare {
-        return defer("a settings file with more than the link");
+        return defer_unported("a settings file with more than the link");
     }
     let text = if link.unlinked {
         None
@@ -167,19 +167,19 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         let Some(text) =
             store::link_text(&link, Some(req.today)).filter(|t| t.len() <= SETTINGS_LIMIT)
         else {
-            return defer("a link too large for its settings file");
+            return defer_unported("a link too large for its settings file");
         };
         Some(text)
     };
     if register::plan(env, &project, req.today).is_err() {
-        return defer("a registry this port cannot write");
+        return defer_unported("a registry this port cannot write");
     }
     let exclude = match exclude::plan(&project)? {
-        Exclude::Failed => return defer("an exclude file that cannot be read"),
+        Exclude::Failed => return defer_unported("an exclude file that cannot be read"),
         planned => planned,
     };
     if write_lock::held_in_state(env, None, || ()).is_err() {
-        return defer("the write lock cannot be taken");
+        return defer_unported("the write lock cannot be taken");
     }
     Ok(Plan {
         project,
@@ -207,12 +207,12 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
     let env = req.env;
     // a store folder that vanished since the plan: Python copies nothing back and words the rest itself
     if !plan.link.folder.is_dir() {
-        return Outcome::deferred("the store folder of the link is gone");
+        return Outcome::unported("the store folder of the link is gone");
     }
     if let Exclude::Write(path, text) = &plan.exclude
         && !exclude::write(path, text)
     {
-        return Outcome::deferred("the exclude file cannot be written");
+        return Outcome::unported("the exclude file cannot be written");
     }
     let copied = write_lock::held_in_state(env, None, || copy_back(plan));
     let report = match copied {

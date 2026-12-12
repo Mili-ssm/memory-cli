@@ -8,7 +8,7 @@
 //! and a global write while the settle flag may start a run go to Python, decided before anything is written.
 
 use super::command::act::{Call, Command, Effect, Plan, run_with};
-use super::command::{Outcome, defer, refuse, run_locked};
+use super::command::{Outcome, defer_unported, refuse, run_locked};
 use super::model::short_is_backed;
 use super::scan::secret_in;
 use super::write::CURATION_LOG;
@@ -166,7 +166,7 @@ fn checks(
         && memory.origin != Some("pipeline")
         && call.env.get(SETTLE_FLAG) == Some("1")
     {
-        return defer("a global write that may start a settle run");
+        return defer_unported("a global write that may start a settle run");
     }
     let log = memory.path.as_deref().and_then(std::path::Path::parent);
     if log.is_some_and(|folder| {
@@ -174,7 +174,7 @@ fn checks(
         log.exists() && (!log.is_file() || std::fs::File::open(&log).is_err())
     }) {
         // Python reads the log before its `try`: a log it cannot read ends in a traceback, not in a refusal
-        return defer("a curation log that is not a readable file");
+        return defer_unported("a curation log that is not a readable file");
     }
     if memory.status != "active" {
         return Err(refuse(&format!(
@@ -193,7 +193,7 @@ fn checks(
         && !options.user_read
         && !short_is_backed(claim, short)
     {
-        return defer("a short form Python refuses or whose words this port cannot read");
+        return defer_unported("a short form Python refuses or whose words this port cannot read");
     }
     Ok(())
 }
@@ -299,7 +299,7 @@ pub fn edit(call: &Call, options: &Options) -> Outcome {
         && options.topic.is_none()
         && options.load.is_none()
     {
-        return Outcome::deferred("a call that asks for nothing: Python words the usage error");
+        return Outcome::byte_exact("a call that asks for nothing: Python words the usage error");
     }
     let cleaned = Cleaned {
         claim: options.claim.map(squash),
@@ -314,7 +314,7 @@ pub fn edit(call: &Call, options: &Options) -> Outcome {
         .filter_map(|text| text.as_deref().filter(|text| !text.is_empty()))
         .collect();
     if secret_in(&texts).is_some() {
-        return Outcome::deferred("a text the secret scan refuses");
+        return Outcome::unported("a text the secret scan refuses");
     }
     run_with(
         call,

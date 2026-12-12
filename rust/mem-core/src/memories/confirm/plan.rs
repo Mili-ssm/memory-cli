@@ -7,7 +7,7 @@
 
 use super::options::{End, Options, end_choice};
 use crate::memories::command::lifetimes::Lifetimes;
-use crate::memories::command::{Outcome, defer, refuse};
+use crate::memories::command::{Outcome, defer_unported, refuse};
 use crate::memories::sightings::{session_key, standing, standing_changes};
 use crate::memories::{MANUAL, Memory};
 use crate::py::{squash, strip};
@@ -160,7 +160,7 @@ fn check_source(memory: &Memory, source: Option<&str>, end: &End) -> Result<(), 
         return Err(refuse("--source is empty"));
     }
     if source.is_some() && memory.origin == Some("transcript") {
-        return defer("a source on a transcript lesson");
+        return defer_unported("a source on a transcript lesson");
     }
     if end.chosen && standing(memory) == Some("unconfirmed") {
         return Err(refuse(
@@ -250,7 +250,7 @@ fn observe(
     let observed: u64 = memory
         .observed
         .parse()
-        .or_else(|_| defer("an observed count that is not a number"))?;
+        .or_else(|_| defer_unported("an observed count that is not a number"))?;
     // `renewed` asks for the end first: past the year 9999 Python raises, whatever the memory is
     let renewal = lifetimes.end(memory.kind, today)?;
     let mut first = vec![

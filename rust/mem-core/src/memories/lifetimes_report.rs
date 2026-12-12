@@ -68,18 +68,18 @@ fn table(title: &str, found: &Found) -> Vec<String> {
 #[must_use]
 pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
     let Ok(locations) = Locations::new(call.env, call.sandboxed) else {
-        return Outcome::deferred("a ~user store path");
+        return Outcome::unported("a ~user store path");
     };
     let Ok(root) = locations.project_root(call.cwd, None) else {
-        return Outcome::deferred("a project root Python words itself");
+        return Outcome::unported("a project root Python words itself");
     };
     let mut scopes = Vec::new();
     if let Some(root) = root {
         let Ok(folder) = locations.memory_folder(&root) else {
-            return Outcome::deferred("a memory folder Python resolves by writing or raising");
+            return Outcome::unported("a memory folder Python resolves by writing or raising");
         };
         let Some(text) = path_text(cfg!(windows), &root) else {
-            return Outcome::deferred("a project path that is not text");
+            return Outcome::unported("a project path that is not text");
         };
         scopes.push((
             Scope::Project,
@@ -92,7 +92,7 @@ pub fn lifetimes_report(call: &LifetimesCall) -> Outcome {
     for (scope, title, folder) in scopes {
         let layers: Vec<_> = layers(call.env, call.store, folder.as_deref(), scope).collect();
         let Some(found) = load(&layers) else {
-            return Outcome::deferred("a settings problem only Python can word");
+            return Outcome::unported("a settings problem only Python can word");
         };
         out.extend(table(&title, &found));
         // Python filters against the problems of the earlier scopes only, not within one scope.

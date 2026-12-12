@@ -6,7 +6,7 @@
 //! look up, a list or folder it cannot make. `remove` and `--kind` are not here.
 
 use super::command::screen::make_terms_list;
-use super::command::{Outcome, defer, done};
+use super::command::{Outcome, defer_unported, done};
 use super::scan::{ListError, Term, parse_term, read_terms};
 use crate::config::{self, Env};
 use crate::files::os_message;
@@ -91,7 +91,7 @@ pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
                 path.display()
             ));
         }
-        Err(ListError::Uncertain(why)) => return Outcome::deferred(why.0),
+        Err(ListError::Uncertain(why)) => return Outcome::unported(why.0),
     };
     match request {
         Request::List => {
@@ -123,7 +123,7 @@ pub fn terms_command(env: &Env, request: &Request<'_>) -> Outcome {
 }
 
 fn make_list(path: &Path) -> Result<(), Outcome> {
-    make_terms_list(path).or_else(|_| defer("a forbidden-terms list that cannot be made"))
+    make_terms_list(path).or_else(|_| defer_unported("a forbidden-terms list that cannot be made"))
 }
 
 #[cfg(test)]

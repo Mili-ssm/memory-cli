@@ -3,7 +3,7 @@
 use super::super::command::scope;
 use super::super::rules::{choose, failed_after_load, more_lines, parts};
 use super::super::search::marks_at_start;
-use super::super::{Memory, Outcome, PROJECT_DIR, defer, done};
+use super::super::{Memory, Outcome, PROJECT_DIR, defer_unported, done};
 use super::no_read_errors;
 use crate::config::Env;
 use std::path::Path;
@@ -58,7 +58,7 @@ fn load(call: &Call<'_>) -> Result<(Vec<Memory>, Vec<Memory>), Outcome> {
     let mut project = scopes.project;
     if let Some(root) = &scopes.root {
         let Ok(folder) = scopes.folders.memory_folder(root) else {
-            return defer("a linked project folder");
+            return defer_unported("a linked project folder");
         };
         let marks = marks_at_start(root, folder == root.join(PROJECT_DIR));
         for memory in project.iter_mut().filter(|m| marks.marks(&m.handle)) {
@@ -78,7 +78,7 @@ pub fn rules(call: &Call<'_>) -> Outcome {
     let choice = choose(&project, &global, call.today);
     let off = call.env.get_exact("MEM_LOADED_RULES") == Some("off");
     if choice.unready > 0 && !off {
-        return Outcome::deferred("lessons without a short form: Python asks the automatic fill");
+        return Outcome::unported("lessons without a short form: Python asks the automatic fill");
     }
     let unready = unready_sentence(choice.unready);
     let mut out = String::new();
@@ -89,7 +89,7 @@ pub fn rules(call: &Call<'_>) -> Outcome {
     match call.more {
         More::No => {
             let Ok(parts) = parts(&choice, &global, call.layout, call.today, call.env) else {
-                return Outcome::deferred("a digest Python reads differently");
+                return Outcome::unported("a digest Python reads differently");
             };
             if parts.block.is_empty() {
                 out.push_str("No rules loaded.\n");

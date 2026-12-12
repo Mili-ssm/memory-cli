@@ -33,9 +33,9 @@ fn read_log(folder: &Path) -> Result<Option<String>, Outcome> {
     match safe_io::read_tail(&folder.join(LOG_FILE), LOG_TAIL_BYTES) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| Outcome::deferred("a log that is not UTF-8")),
+            .map_err(|_| Outcome::unported("a log that is not UTF-8")),
         Err(SafeIoError::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(Outcome::deferred("a log this port cannot read")),
+        Err(_) => Err(Outcome::unported("a log this port cannot read")),
     }
 }
 
@@ -81,11 +81,11 @@ pub fn put_back(path: &Path, handle: &str, logged: &Logged, now: &str) -> Result
 /// `_restore_memory_text`: the plan, or the refusal Python gives.
 fn plan(memory: &Memory) -> Result<Plan, Outcome> {
     if memory.moved_to.is_some() || memory.moved_from.is_some() {
-        return Err(Outcome::deferred("the undo of a move"));
+        return Err(Outcome::unported("the undo of a move"));
     }
     let handle = &memory.handle;
     let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {
-        return Err(Outcome::deferred("a memory with no file"));
+        return Err(Outcome::unported("a memory with no file"));
     };
     let found = last_entry(folder, handle)?;
     let Some(found) = found else {

@@ -7,7 +7,7 @@ use super::{Call, End, refused};
 use crate::config::Env;
 use crate::files::{resolve, store_hash};
 use crate::memories::command::lifetimes::Lifetimes;
-use crate::memories::command::{Outcome, defer};
+use crate::memories::command::{Outcome, defer_unported};
 use crate::memories::search::Folders;
 use crate::memories::sightings::{session_like, sighting, standing_changes};
 use crate::memories::{Memory, Scope, WEIGHTS};
@@ -58,7 +58,7 @@ pub(super) fn check_sessions(call: &Call) -> Result<(), Outcome> {
                 .bytes()
                 .all(|b| (0x20..0x7f).contains(&b) && b != b'\'' && b != b'\\')
             {
-                return defer("a source whose Python repr this port does not write");
+                return defer_unported("a source whose Python repr this port does not write");
             }
             return Err(refused(
                 &format!(
@@ -75,7 +75,7 @@ pub(super) fn check_sessions(call: &Call) -> Result<(), Outcome> {
 fn project_key(path: &Path) -> Result<String, Outcome> {
     let resolved = resolve(path);
     let Some(text) = resolved.to_str() else {
-        return defer("a project path that is not UTF-8");
+        return defer_unported("a project path that is not UTF-8");
     };
     Ok(store_hash(text))
 }
@@ -97,7 +97,7 @@ pub(super) fn edge_entries(
         return Ok(Vec::new());
     }
     let Ok(current) = folders.project_root(call.cwd, Some(GIT_TIMEOUT)) else {
-        return defer("a project root Python resolves with side effects");
+        return defer_unported("a project root Python resolves with side effects");
     };
     let mut known: Vec<(String, std::path::PathBuf)> = Vec::new();
     for path in folders.registered_paths().into_iter().chain(current) {
@@ -110,13 +110,13 @@ pub(super) fn edge_entries(
             continue;
         };
         let Some(text) = folder.to_str() else {
-            return defer("a project path that is not UTF-8");
+            return defer_unported("a project path that is not UTF-8");
         };
         let mut env: Env = call.env.clone();
         env.set("MEM_PROJECT", text);
         let Ok(parents) = Folders::new(&env, call.sandboxed).and_then(|own| own.parents(folder))
         else {
-            return defer("parents Python reads differently");
+            return defer_unported("parents Python reads differently");
         };
         for parent in parents {
             let ancestor = project_key(&parent)?;
@@ -149,7 +149,7 @@ pub(super) fn standing(
     lifetimes: &Lifetimes,
 ) -> Result<Standing, Outcome> {
     if call.until.is_some() {
-        return defer("an end date on a record from a transcript");
+        return defer_unported("an end date on a record from a transcript");
     }
     let mut draft = Memory::base(scope, "");
     draft.origin = Some("transcript");

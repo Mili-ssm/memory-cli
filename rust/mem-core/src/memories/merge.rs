@@ -10,7 +10,7 @@
 
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::load_for;
-use super::command::{Outcome, decided_then_locked, defer};
+use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::mark::with_note;
 use super::matching::flagged_words;
 use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
@@ -32,7 +32,7 @@ fn count(memory: &Memory) -> Result<u64, Outcome> {
     memory
         .observed
         .parse()
-        .or_else(|_| defer("an observed count that is not a number"))
+        .or_else(|_| defer_unported("an observed count that is not a number"))
 }
 
 fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
@@ -40,7 +40,7 @@ fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
         .iter()
         .any(|memory| memory.origin == Some("transcript"))
     {
-        return defer("a record from a session: the merge renews its standing");
+        return defer_unported("a record from a session: the merge renews its standing");
     }
     Ok(())
 }
@@ -48,11 +48,11 @@ fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
 /// The sum of both counts, when this port can write both records back.
 fn rewritable(keep: &Memory, drop: &Memory) -> Result<u64, Outcome> {
     if [keep, drop].iter().any(|memory| writable(memory).is_err()) {
-        return defer("a record whose YAML this port does not write back");
+        return defer_unported("a record whose YAML this port does not write back");
     }
     count(keep)?
         .checked_add(count(drop)?)
-        .map_or_else(|| defer("an observed count too large"), Ok)
+        .map_or_else(|| defer_unported("an observed count too large"), Ok)
 }
 
 /// Whether `_merge_pair` of these two records is one this port writes, decided before any lock: the observed
