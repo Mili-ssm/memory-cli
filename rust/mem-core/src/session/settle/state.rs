@@ -7,7 +7,7 @@
 
 use super::STATE_NAME;
 use crate::files::{code_points, is_link};
-use crate::memories::{Outcome, defer};
+use crate::memories::{Outcome, defer_unported};
 use crate::py::json::{self as py_json, Mode};
 use crate::py::repr::repr_float;
 use crate::py::universal_newlines;
@@ -266,22 +266,22 @@ pub(in crate::session::settle) enum Stored {
 pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Outcome> {
     let path = folder.join(STATE_NAME);
     if is_link(&path) {
-        return defer("a settle state that is a symlink");
+        return defer_unported("a settle state that is a symlink");
     }
     match std::fs::metadata(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Stored::FirstUse),
-        Err(_) => return defer(NOT_READ),
+        Err(_) => return defer_unported(NOT_READ),
         Ok(_) => {}
     }
     let text = std::fs::read(&path)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let Some(text) = text else {
-        return defer(NOT_READ);
+        return defer_unported(NOT_READ);
     };
     match State::parse(&universal_newlines(&text)) {
         Ok(state) => Ok(Stored::Existing(state)),
-        Err(Unreadable) => defer(NOT_READ),
+        Err(Unreadable) => defer_unported(NOT_READ),
     }
 }
 

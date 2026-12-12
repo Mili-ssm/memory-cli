@@ -23,7 +23,9 @@ use super::meta::get;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::log_is_usable;
 use crate::files::{self, Win32Error};
-use crate::memories::{Outcome, defer, done, moved_group_line, writable_store};
+use crate::memories::{
+    Outcome, defer_byte_exact, defer_unported, done, moved_group_line, writable_store,
+};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::{files as platform_files, safe_io};
 use crate::py::repr::repr_str;
@@ -83,7 +85,7 @@ fn refused(message: &str) -> Outcome {
 }
 
 fn unjudged<T>(Unjudged(why): Unjudged) -> Result<T, Outcome> {
-    defer(why)
+    defer_unported(why)
 }
 
 /// `path.relative_to(root).as_posix()` of a path below the root.
@@ -92,9 +94,10 @@ fn below(root: &Path, path: &Path) -> Result<String, Outcome> {
         .strip_prefix(root)
         .ok()
         .and_then(|rel| rel.components().map(|c| c.as_os_str().to_str()).collect());
-    parts
-        .map(|parts| parts.join("/"))
-        .map_or_else(|| defer("a path Python words in its own way"), Ok)
+    parts.map(|parts| parts.join("/")).map_or_else(
+        || defer_byte_exact("a path Python words in its own way"),
+        Ok,
+    )
 }
 
 /// `_rename_source`: the literature or knowledge note `arg` names exactly, its path and its path below the root.
@@ -152,10 +155,10 @@ fn name_refusal(root: &Path, old: &Path, rel: &str, stem: &str) -> Result<Option
     }
     let new = old.with_file_name(format!("{stem}.md"));
     if files::stat_raises(&new) {
-        return defer("a stat Python raises on");
+        return defer_byte_exact("a stat Python raises on");
     }
     if dangles(&new) {
-        return defer("a link where the note is to go");
+        return defer_unported("a link where the note is to go");
     }
     let taken = new.exists()
         || note_files(root)
@@ -172,7 +175,7 @@ fn link_plan(
     stem: &str,
 ) -> Result<(Vec<(PathBuf, String)>, usize), Outcome> {
     let Ok(markdown) = markdown_files(root) else {
-        return defer("a store Python walks differently");
+        return defer_unported("a store Python walks differently");
     };
     let copy = format!("{SOURCES_DIR}/{old_stem}/");
     let new_copy = format!("{SOURCES_DIR}/{stem}/");
@@ -180,7 +183,7 @@ fn link_plan(
     let (mut edits, mut links) = (Vec::new(), 0);
     for path in markdown {
         if files::is_link(&path) {
-            return defer("a link among the notes");
+            return defer_unported("a link among the notes");
         }
         let rel = below(root, &path)?;
         let text = match read_text(&path) {
@@ -215,10 +218,10 @@ fn locked_refusal(root: &Path, paths: &[&Path]) -> Result<Option<String>, Outcom
 
 fn read_held(path: &Path) -> Result<Vec<u8>, Outcome> {
     let Ok(bytes) = std::fs::read(path) else {
-        return defer("a file this port cannot read as Python does");
+        return defer_unported("a file this port cannot read as Python does");
     };
     if std::str::from_utf8(&bytes).is_err() {
-        return defer("a file that is not UTF-8");
+        return defer_unported("a file that is not UTF-8");
     }
     Ok(bytes)
 }
@@ -235,10 +238,10 @@ fn sources_of(
         .into_iter()
         .any(|path| files::stat_raises(path))
     {
-        return defer("a stat Python raises on");
+        return defer_byte_exact("a stat Python raises on");
     }
     if dangles(&moved) {
-        return defer("a link where the sources are to go");
+        return defer_unported("a link where the sources are to go");
     }
     if moved.exists() {
         return Err(refused(&format!("{SOURCES_DIR}/{stem} already exists")));
@@ -247,7 +250,7 @@ fn sources_of(
         return Ok(None);
     }
     if safe_io::refuse_symlink_chain(root, &sources).is_err() {
-        return defer("a link among the sources");
+        return defer_unported("a link among the sources");
     }
     Ok(sources.is_dir().then_some((sources, moved)))
 }
@@ -256,19 +259,19 @@ fn sources_of(
 fn decide(call: &Request) -> Result<Plan, Outcome> {
     let root = writable_store(call.store)?;
     let Ok(root) = files::real_path(root) else {
-        return defer("a store Python resolves differently");
+        return defer_unported("a store Python resolves differently");
     };
     let (old, old_rel) = source(&root, call.note)?;
     if safe_io::refuse_symlink_chain(&root, &old).is_err() {
-        return defer("a link among the notes");
+        return defer_unported("a link among the notes");
     }
     let stem = call.new_stem.strip_suffix(".md").unwrap_or(call.new_stem);
     // `Path.with_name` raises `ValueError` for a name with a folder in it: Python's traceback
     if stem.contains('/') || (cfg!(windows) && stem.contains(['\\', ':'])) {
-        return defer("a name Python refuses with a traceback");
+        return defer_byte_exact("a name Python refuses with a traceback");
     }
     if cfg!(windows) && windows_device(stem) {
-        return defer("a name Windows reads as a device");
+        return defer_unported("a name Windows reads as a device");
     }
     let old_stem = handle(&old_rel).to_owned();
     if let Some(problem) = name_refusal(&root, &old, &old_rel, stem)? {
@@ -297,10 +300,10 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
     }
     let listings = listings_of(&root)?;
     if !log_is_usable(&root.join(CURATION_LOG)) {
-        return defer("a curation log Python cannot append to");
+        return defer_unported("a curation log Python cannot append to");
     }
     let Some(group) = (call.new_group)() else {
-        return defer("no random id for the log group");
+        return defer_unported("no random id for the log group");
     };
     Ok(Plan {
         root,
@@ -320,11 +323,13 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
 /// `_index_files`: the README listings the index may rewrite, as they are now. The index must be one this port
 /// renders as Python does.
 fn listings_of(root: &Path) -> Result<Held, Outcome> {
+    // Python writes first and refuses after (exit 1), and the check also fails for an index this port does not
+    // render: the outcome is not decided here.
     if check_index(root).is_err() {
-        return defer("an index Python words itself");
+        return defer_unported("an index this port does not judge");
     }
     let Ok(paths) = listing_paths(root) else {
-        return defer("an index Python words itself");
+        return defer_unported("an index Python words itself");
     };
     let mut held = Held::new();
     for path in paths.into_iter().filter(|path| files::is_file(path)) {

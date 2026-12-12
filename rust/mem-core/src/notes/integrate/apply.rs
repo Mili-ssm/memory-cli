@@ -11,7 +11,7 @@ use super::plan::{FileChange, Plan, Unjudged, find_note, plan};
 use super::rows::{Row, parse_rows};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, defer, done, group_line, writable_store};
+use crate::memories::{Outcome, defer_unported, done, group_line, writable_store};
 use crate::notes::synthesis::short_digest;
 use crate::platform::file_journal::{Change, FileJournal, JournalError, SPLIT_VERSION, sha256_hex};
 use crate::platform::{files as platform_files, safe_io};
@@ -305,7 +305,7 @@ fn write_path_is_unsafe(root: &Path, plan: &Plan) -> bool {
 /// call stops there.
 fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
     let Some(text) = read_lines_file(req.file) else {
-        return defer("a rows file Python reads or refuses in its own words");
+        return defer_unported("a rows file Python reads or refuses in its own words");
     };
     let (rows, bad) = parse_rows(&text);
     if !bad.is_empty() {
@@ -319,13 +319,13 @@ fn decide(req: &Request, root: &Path) -> Result<Vec<Row>, Outcome> {
         .expect_notes
         .is_some_and(|f| expected_digests(f).is_none())
     {
-        return defer("digests this port reads differently");
+        return defer_unported("digests this port reads differently");
     }
     if !rows.is_empty() {
         match plan(root, &rows, req.env, req.today) {
-            Err(Unjudged) => return defer("a store Python reads differently"),
+            Err(Unjudged) => return defer_unported("a store Python reads differently"),
             Ok(planned) if write_path_is_unsafe(root, &planned) => {
-                return defer("a symlink in a path Python refuses at write time");
+                return defer_unported("a symlink in a path Python refuses at write time");
             }
             Ok(_) => {}
         }
@@ -342,7 +342,7 @@ pub fn integrate_rows(req: &Request) -> Outcome {
     };
     let root: PathBuf = files::resolve(store);
     if root.to_str().is_none() {
-        return Outcome::deferred("a store path that is not UTF-8");
+        return Outcome::unported("a store path that is not UTF-8");
     }
     let rows = match decide(req, &root) {
         Ok(rows) => rows,
@@ -355,14 +355,14 @@ pub fn integrate_rows(req: &Request) -> Outcome {
         .map(str::to_owned)
         .or_else(req.new_group)
     else {
-        return Outcome::deferred("no source of randomness");
+        return Outcome::unported("no source of randomness");
     };
     let Ok(journal) = FileJournal::new(&root, JOURNAL_FOLDER, SPLIT_VERSION) else {
-        return Outcome::deferred("a journal Python refuses");
+        return Outcome::unported("a journal Python refuses");
     };
     // read-only: a symlink in the journal's path is Python's to word, before any folder or lock file is made
     if journal.pending().is_err() {
-        return Outcome::deferred("a journal path Python refuses");
+        return Outcome::unported("a journal path Python refuses");
     }
     let step = match journal.locked(|| locked(req, &root, &journal, &rows, &group)) {
         Ok(step) => step,
@@ -370,7 +370,7 @@ pub fn integrate_rows(req: &Request) -> Outcome {
         Err(_) => Step::Defer("a lock Python words itself"),
     };
     match step {
-        Step::Defer(why) => Outcome::deferred(why),
+        Step::Defer(why) => Outcome::unported(why),
         Step::Stop {
             stdout,
             stderr,

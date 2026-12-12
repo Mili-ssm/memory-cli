@@ -22,7 +22,8 @@ use super::found::{Found, pending};
 use super::state::{Json, State, Stored, read_state};
 use super::{Request, lock, read_log_lines};
 use crate::memories::{
-    Memory, Outcome, Scope, defer, done, global_lifetimes_native, load_memories, run_locked, screen,
+    Memory, Outcome, Scope, defer_unported, done, global_lifetimes_native, load_memories,
+    run_locked, screen,
 };
 use rows::Judge;
 use run::{Run, sorted_pair};
@@ -135,11 +136,13 @@ fn listing(memories: &[Memory], state: &State, request: &Request) -> Vec<Found> 
 /// The reads, and every decision to defer, made without a write.
 fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'r>, Outcome> {
     if !global_lifetimes_native(request.env, request.store) {
-        return defer("lifetimes settings Python prints problems of");
+        return defer_unported("lifetimes settings Python prints problems of");
     }
     let state = match read_state(folder)? {
         Stored::Existing(state) => state,
-        Stored::FirstUse => return defer("no settle state: Python writes it on first use"),
+        Stored::FirstUse => {
+            return defer_unported("no settle state: Python writes it on first use");
+        }
     };
     let memories = load_memories(folder, Scope::Global);
     let Json::List(rows) = rows else {
@@ -186,12 +189,12 @@ fn last_seq(folder: &Path) -> Result<i64, Outcome> {
     let mut top: Option<i64> = None;
     for (_, entry) in read_log_lines(folder)? {
         if matches!(entry.get("seq"), Some(serde_json::Value::Bool(_))) {
-            return defer("a settling numbered by a truth value");
+            return defer_unported("a settling numbered by a truth value");
         }
         match super::integer(entry.get("seq")) {
             Ok(Some(seq)) => top = top.max(Some(seq)),
             Ok(None) => {}
-            Err(_) => return defer("a settling number past 64 bits"),
+            Err(_) => return defer_unported("a settling number past 64 bits"),
         }
     }
     Ok(top.unwrap_or(0))

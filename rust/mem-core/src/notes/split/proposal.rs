@@ -6,7 +6,7 @@
 
 use super::refusal;
 use crate::files;
-use crate::memories::{Outcome, defer};
+use crate::memories::{Outcome, defer_byte_exact, defer_unported};
 use crate::py;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -35,7 +35,7 @@ pub(super) struct Proposal {
 /// The proposal in the text of the file, or the answer when it is not one.
 pub(super) fn parse(text: &str) -> Result<Proposal, Outcome> {
     let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return defer("a file Python reads differently");
+        return defer_unported("a file Python reads differently");
     };
     let Value::Object(mut data) = value else {
         return refusal("proposal must contain exactly the candidate proposal fields");
@@ -98,14 +98,14 @@ fn prints_as_given(file: &str) -> bool {
 /// Python's text; JSON Python words differently is left to it.
 pub(super) fn read(file: &str) -> Result<Proposal, Outcome> {
     if !prints_as_given(file) {
-        return defer("a file name Python prints differently");
+        return defer_byte_exact("a file name Python prints differently");
     }
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) if error.raw_os_error().is_some() => {
             return refusal(&files::io_error(Path::new(file), &error).message);
         }
-        Err(_) => return defer("a proposal file Python words itself"),
+        Err(_) => return defer_unported("a proposal file Python words itself"),
     };
     match files::decode_utf8(bytes) {
         Ok(text) => parse(&py::universal_newlines(&text)),

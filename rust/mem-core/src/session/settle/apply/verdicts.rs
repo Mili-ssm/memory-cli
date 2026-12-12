@@ -6,7 +6,7 @@
 //! which the port reproduces only for a file that does not exist.
 
 use crate::files::io_error;
-use crate::memories::{Outcome, defer, done};
+use crate::memories::{Outcome, defer_unported, done};
 use crate::py::universal_newlines;
 use crate::session::settle::state::Json;
 use std::io::ErrorKind;
@@ -53,17 +53,19 @@ pub(super) fn read(arg: &str) -> Result<Read, Outcome> {
                 2,
             )));
         }
-        Err(_) => return defer("a verdicts file Python words the failure of"),
+        Err(_) => return defer_unported("a verdicts file Python words the failure of"),
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return defer("verdicts that are not UTF-8");
+        return defer_unported("verdicts that are not UTF-8");
     };
     if text.starts_with('\u{feff}') {
-        return defer("verdicts with a byte order mark");
+        return defer_unported("verdicts with a byte order mark");
     }
     match serde_json::from_str::<Json>(&universal_newlines(&text)) {
         Ok(rows) => Ok(Read::Rows(rows)),
-        Err(_) => defer("verdicts JSON that Python words the error of or reads differently"),
+        Err(_) => {
+            defer_unported("verdicts JSON that Python words the error of or reads differently")
+        }
     }
 }
 

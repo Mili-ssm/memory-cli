@@ -46,23 +46,23 @@ pub fn status(store: &Path) -> Outcome {
         && no_links(root, &[RECOVERY, "journal.json"])
         && no_links(root, &[HISTORY]);
     if !links_free {
-        return Outcome::deferred("a link on the recovery path");
+        return Outcome::unported("a link on the recovery path");
     }
     let lock = match open_nofollow(&root.join(RECOVERY).join("run.lock"), OpenFlags::READ) {
         Ok(lock) => lock,
         Err(error) if error.kind() == ErrorKind::NotFound => return state(false),
-        Err(_) => return Outcome::deferred("a lock Python words itself"),
+        Err(_) => return Outcome::unported("a lock Python words itself"),
     };
     if locks::try_lock(&lock, true).is_err() {
         locks::release(lock);
-        return Outcome::deferred("a lock held or refused");
+        return Outcome::unported("a lock held or refused");
     }
     let answer = if root.join(RECOVERY).join("journal.json").exists() {
         state(true)
     } else {
         match holds_receipt(&root.join(HISTORY)) {
             Some(false) => state(false),
-            _ => Outcome::deferred("receipts to check"),
+            _ => Outcome::unported("receipts to check"),
         }
     };
     locks::release(lock);

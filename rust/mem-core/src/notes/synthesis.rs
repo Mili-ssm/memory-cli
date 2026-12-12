@@ -61,7 +61,7 @@ pub(in crate::notes) use self::plan::{is_handle, render};
 use super::topics::{Topics, TopicsError};
 use crate::config::Env;
 use crate::files;
-use crate::memories::{Outcome, Screened, defer, done, screen_refusing, writable_store};
+use crate::memories::{Outcome, Screened, defer_unported, done, screen_refusing, writable_store};
 use crate::usage::{self, Json};
 use std::io::Write;
 use std::path::Path;
@@ -96,10 +96,10 @@ fn topics_of<'a>(call: &Request<'a>, root: &Path) -> Result<Vec<&'a str>, Outcom
     let known = match Topics::load(root) {
         Ok(known) => known,
         Err(TopicsError::Message(message)) => return Err(failed(&message)),
-        Err(TopicsError::Unsupported) => return defer("topics Python words itself"),
+        Err(TopicsError::Unsupported) => return defer_unported("topics Python words itself"),
     };
     let covered = covered_by(&root.join(FOLDER))
-        .or_else(|_| defer("a synthesis Python reads differently"))?;
+        .or_else(|_| defer_unported("a synthesis Python reads differently"))?;
     checked_topics(call.topics, &known, &covered).map_err(|message| failed(&message))
 }
 
@@ -109,7 +109,7 @@ fn summary_of(call: &Request) -> Result<String, Outcome> {
         None | Some("") => Ok(String::new()),
         Some(source) => body_text(source, call.stdin).map_err(|why| match why {
             Unread::Refused(message) => failed(&message),
-            Unread::Unjudged => Outcome::deferred("a summary Python reads differently"),
+            Unread::Unjudged => Outcome::unported("a summary Python reads differently"),
         }),
     }
 }
@@ -184,7 +184,7 @@ pub fn new_synthesis(call: &Request) -> Outcome {
     let planned = match plan(&options, &listed) {
         Ok(planned) => planned,
         Err(Stop::Refused(message)) => return refusal(&screened, &message),
-        Err(Stop::Unjudged(why)) => return Outcome::deferred(why),
+        Err(Stop::Unjudged(why)) => return Outcome::unported(why),
     };
     if let Err(outcome) = screened.make_list() {
         return outcome;

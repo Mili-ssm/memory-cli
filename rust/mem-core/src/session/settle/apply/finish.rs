@@ -6,7 +6,7 @@
 
 use super::log::{Settling, code_point_order, line};
 use super::run::{Run, sorted_pair};
-use crate::memories::{Memory, Outcome, Scope, defer, done, load_memories};
+use crate::memories::{Memory, Outcome, Scope, defer_unported, done, load_memories};
 use crate::platform::safe_io;
 use crate::session::settle::STATE_NAME;
 use crate::session::settle::found::{pair_key, pending, unjudged};
@@ -30,19 +30,19 @@ pub(super) fn check(state: &State) -> Result<(), Outcome> {
             if let Json::List(items) = pair
                 && !texts(items)
             {
-                return defer("offered pairs that are not texts");
+                return defer_unported("offered pairs that are not texts");
             }
         }
     }
     if let Some(Json::List(items)) = state.get("offered")
         && !texts(items)
     {
-        return defer("offered handles that are not texts");
+        return defer_unported("offered handles that are not texts");
     }
     match state.get("offers") {
         None | Some(Json::Null) => Ok(()),
         Some(Json::Obj(counts)) if counts.iter().all(|(_, n)| matches!(n, Json::Int(_))) => Ok(()),
-        Some(_) => defer("offers that are not a table of whole numbers"),
+        Some(_) => defer_unported("offers that are not a table of whole numbers"),
     }
 }
 

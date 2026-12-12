@@ -9,7 +9,7 @@ use super::proposal::Proposal;
 use super::{no_links, refusal};
 use crate::config::{self, Env};
 use crate::memories::scan::{read_terms, secret_in, term_hits};
-use crate::memories::{Outcome, defer};
+use crate::memories::{Outcome, defer_byte_exact, defer_unported};
 use crate::notes::integrate::{member_edits, plain_notes};
 use crate::notes::synthesis::set_part_of;
 use crate::notes::synthesis::{
@@ -53,11 +53,11 @@ fn upsert(changes: &mut Vec<Change>, change: Change) {
 /// The text of a file Python reads with `edit._lf`: UTF-8 and LF only; `defer` otherwise.
 fn lf_text(root: &Path, rel: &str) -> Result<(Vec<u8>, String), Outcome> {
     let Ok(bytes) = std::fs::read(root.join(rel)) else {
-        return defer("a file Python cannot read");
+        return defer_unported("a file Python cannot read");
     };
     match String::from_utf8(bytes.clone()) {
         Ok(text) if !text.contains('\r') => Ok((bytes, text)),
-        _ => defer("a file with carriage returns or not UTF-8"),
+        _ => defer_unported("a file with carriage returns or not UTF-8"),
     }
 }
 
@@ -75,10 +75,10 @@ fn check_texts(
         .iter()
         .any(|text| text.split('\n').any(|line| line.starts_with("##")))
     {
-        return defer("a text with a heading");
+        return defer_unported("a text with a heading");
     }
     if !is_accepted(root, original) {
-        return defer("an original part Python refuses");
+        return defer_unported("an original part Python refuses");
     }
     let texts = [heading, parent, child];
     let refused = || refusal("secret or forbidden term in proposal");
@@ -89,14 +89,14 @@ fn check_texts(
     let terms = match config::config_dir(env).map(|base| base.join(FORBIDDEN_TERMS)) {
         Some(list) => match read_terms(&list) {
             Ok(terms) => terms,
-            Err(_) => return defer("a forbidden-terms list Python reads differently"),
+            Err(_) => return defer_unported("a forbidden-terms list Python reads differently"),
         },
         None => Vec::new(),
     };
     match term_hits(&texts, &terms, Some("synthesis")) {
         Ok(hits) if hits.is_empty() => Ok(()),
         Ok(_) => refused(),
-        Err(_) => defer("terms Python scans differently"),
+        Err(_) => defer_unported("terms Python scans differently"),
     }
 }
 
@@ -117,7 +117,7 @@ fn file_changes(
     let (syn, section) = (resolved.syn, resolved.section);
     let (old, text) = lf_text(root, &syn.rel)?;
     let Some(applied) = apply_part_text(&text, &section.handle, texts.parent) else {
-        return defer("a file Python edits differently");
+        return defer_unported("a file Python edits differently");
     };
     let mut changes = vec![Change {
         rel: syn.rel.clone(),
@@ -128,15 +128,15 @@ fn file_changes(
     let (old, new) = if resolved.destination.is_some() {
         let (old, text) = lf_text(root, &resolved.path)?;
         let Some(new) = with_section(root, &text, (heading, child), today) else {
-            return defer("a section Python refuses to add");
+            return defer_unported("a section Python refuses to add");
         };
         (Some(old), new)
     } else {
         if heading.chars().any(char::is_control) {
-            return defer("a control character in the heading");
+            return defer_unported("a control character in the heading");
         }
         let Ok(head) = render((heading, &[topic]), heading, today) else {
-            return defer("a value the emitter refuses");
+            return defer_unported("a value the emitter refuses");
         };
         let head = head.trim_end_matches(py::is_space);
         (None, format!("{head}\n\n## {heading}\n\n{child}\n"))
@@ -158,23 +158,23 @@ fn note_changes(
     changes: &mut Vec<Change>,
 ) -> Result<(), Outcome> {
     if plain_notes(root).is_err() {
-        return defer("a note Python reads differently");
+        return defer_unported("a note Python reads differently");
     }
     let old = &resolved.section.text;
     let edits = member_edits(root, &resolved.candidate.part, (old, texts.parent))
-        .or_else(|_| defer("a member note Python reads differently"))?;
+        .or_else(|_| defer_unported("a member note Python reads differently"))?;
     for edit in edits {
         let (rel, old, new) = (edit.rel, Some(edit.old), edit.new);
         upsert(changes, Change { rel, old, new });
     }
     for rel in &resolved.candidate.notes {
         if !no_links(root, &rel.split('/').collect::<Vec<_>>()) {
-            return defer("a link on a note path");
+            return defer_unported("a link on a note path");
         }
         let (old, text) = lf_text(root, rel)?;
         let stamp = note_fingerprint(texts.child, &format!("../{rel}"));
         let Some(new) = stamp.and_then(|stamp| set_part_of(&text, destination, &stamp)) else {
-            return defer("a note Python refuses to join");
+            return defer_unported("a note Python refuses to join");
         };
         let change = Change {
             rel: rel.clone(),
@@ -210,7 +210,7 @@ pub(super) fn prepare(
     let (syn, section) = (resolved.syn, resolved.section);
     let heading = py::squash(&proposal.child_heading);
     if !heading.is_ascii() {
-        return defer("a heading with an accent");
+        return defer_unported("a heading with an accent");
     }
     let handle = handle_of(&heading);
     if handle.is_empty()
@@ -228,14 +228,14 @@ pub(super) fn prepare(
     check_texts(root, env, &section.text, (&heading, parent, child))?;
     let moves = &resolved.candidate.notes;
     if conserves(root, &section.text, (parent, child)) != Some(true) {
-        return defer(
+        return defer_unported(
             "a conservation problem Python words with paths and figures, or parts not judged",
         );
     }
     match supports(root, child, moves) {
         Some(true) => {}
         Some(false) => return refusal("child sources must support every moved note"),
-        None => return defer("a source link this port does not resolve"),
+        None => return defer_unported("a source link this port does not resolve"),
     }
     let name_of = |rel: &str| rel.rsplit('/').next().unwrap_or("").to_owned();
     let (dest_name, syn_name) = (name_of(&resolved.path), name_of(&syn.rel));
@@ -245,7 +245,7 @@ pub(super) fn prepare(
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'#'))
     {
-        return defer("a destination name Python quotes differently");
+        return defer_byte_exact("a destination name Python quotes differently");
     }
     let parent = with_see_also(parent, &heading, &format!("{dest_name}#{handle}"));
     let child = with_see_also(
@@ -254,7 +254,7 @@ pub(super) fn prepare(
         &format!("{syn_name}#{}", section.handle),
     );
     if !is_accepted(root, &parent) || !is_accepted(root, &child) {
-        return defer("a part Python refuses");
+        return defer_unported("a part Python refuses");
     }
     let texts = Texts {
         heading: &heading,
