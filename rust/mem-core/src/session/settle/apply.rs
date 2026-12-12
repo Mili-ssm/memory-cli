@@ -95,13 +95,30 @@ fn under_lock(folder: &Path, request: &Request, rows: &Json) -> Result<Outcome, 
     let mut run = Run::new(folder, request, judge, loaded.seq);
     for (at, raw) in rows.iter().enumerate() {
         if let Err(outcome) = run.row(at + 1, raw) {
-            return Ok(outcome);
+            return Ok(after_printed(&run.stderr, outcome));
         }
     }
     if let Err(outcome) = run.finish(loaded.state, &listed, request.now) {
-        return Ok(outcome);
+        return Ok(after_printed(&run.stderr, outcome));
     }
     Ok(done(lines(&run.lines), run.stderr, 0))
+}
+
+/// A command that ends after some rows: Python already printed each barred row's scan message on stderr during
+/// the loop, so it comes before the error that ended the run.
+fn after_printed(printed: &str, outcome: Outcome) -> Outcome {
+    match outcome {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } => Outcome::Done {
+            stdout,
+            stderr: format!("{printed}{stderr}"),
+            code,
+        },
+        deferral @ Outcome::Defer(_) => deferral,
+    }
 }
 
 /// `print("\n".join(lines))`.
