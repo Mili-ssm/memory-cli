@@ -99,7 +99,6 @@ impl Scopes<'_> {
         if naming == Naming::ProjectOnly {
             let name = bare(handle);
             return held(&self.project, name)
-                .or_else(|| held(&self.global, name))
                 .ok_or_else(|| refuse(&format!("no memory named m:{name} in this project")));
         }
         Ok(self.pick(&[handle], is_global, naming)?.remove(0))
