@@ -72,13 +72,21 @@ fn recover_words(rest: &[OsString]) -> Option<RecoverWords<'_>> {
     let (verb, words) = rest.split_first()?;
     (verb == "integrate").then_some(())?;
     let (mut recover, mut candidates, mut file) = (false, false, None);
-    let (mut group, mut expect_notes) = (false, false);
+    // a value given to `--group` or `--expect-notes`: `None` when the option is absent; an empty one is falsy in
+    // Python's `(args.group or args.expect_notes) and not args.file`, so it does not make the call mixed
+    let (mut group, mut expect_notes): (Option<&str>, Option<&str>) = (None, None);
     let mut words = words.iter();
     while let Some(word) = words.next() {
         let word = word.to_str()?;
-        let seen = match word {
-            "--recover" => &mut recover,
-            "--candidates" => &mut candidates,
+        let valued = match word {
+            "--recover" => {
+                (!std::mem::replace(&mut recover, true)).then_some(())?;
+                continue;
+            }
+            "--candidates" => {
+                (!std::mem::replace(&mut candidates, true)).then_some(())?;
+                continue;
+            }
             "--group" => &mut group,
             "--expect-notes" => &mut expect_notes,
             _ if word.starts_with('-') => return None,
@@ -88,14 +96,13 @@ fn recover_words(rest: &[OsString]) -> Option<RecoverWords<'_>> {
                 continue;
             }
         };
-        (!std::mem::replace(seen, true)).then_some(())?;
-        if matches!(word, "--group" | "--expect-notes") {
-            words.next()?.to_str().filter(|v| !v.starts_with('-'))?;
-        }
+        valued.is_none().then_some(())?;
+        *valued = Some(words.next()?.to_str().filter(|v| !v.starts_with('-'))?);
     }
+    let given = |value: Option<&str>| value.is_some_and(|v| !v.is_empty());
     recover.then_some(RecoverWords {
         file,
-        mixed: candidates || group || expect_notes || file.is_some(),
+        mixed: candidates || given(group) || given(expect_notes) || file.is_some(),
     })
 }
 

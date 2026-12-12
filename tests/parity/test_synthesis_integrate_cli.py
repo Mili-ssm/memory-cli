@@ -620,6 +620,14 @@ def test_recover_mixed_with_another_form_is_refused(words, lone, machine, tmp_pa
     assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
 
 
+@pytest.mark.parametrize("option", ["--group", "--expect-notes"])
+def test_recover_with_an_empty_option_value_still_recovers(option, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone, machine, tmp_path, pending_journal(), args=recover_call("--recover", option, "")
+    )
+    assert (code, out, err) == (0, "recovered\n", "")
+
+
 def test_recover_with_a_rows_file_is_refused(lone, machine, tmp_path):
     (code, out, err), _ = run_one(
         lone,
