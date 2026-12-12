@@ -7,7 +7,7 @@
 //! record may have changed meanwhile, and a refusal is answered there, as Python does.
 
 use super::scope::{self, Scopes};
-use super::screen::{Screened, screen};
+use super::screen::{Screened, screen_refusing};
 use super::{
     Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
     refresh_registry,
@@ -97,7 +97,7 @@ struct Decision {
 
 /// `_reason_allowed`: no secret in the texts and, for a global memory, no forbidden term.
 fn scanned(call: &Call, memory: &Memory, texts: &[&str]) -> Result<Screened, Outcome> {
-    screen(
+    screen_refusing(
         call.env,
         (texts, texts),
         memory.kind,

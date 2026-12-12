@@ -2,7 +2,7 @@
 //! themselves are `command::screen`.
 
 use super::super::command::Outcome;
-use super::super::command::screen::{Screened, screen as scan};
+use super::super::command::screen::{Screened, screen_refusing as scan};
 use crate::config::Env;
 
 /// The texts of a call, in the order each scan reads them.

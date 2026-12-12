@@ -17,7 +17,7 @@ mod plan;
 
 use super::command::lifetimes::load_for;
 use super::command::scope::{self, Scopes};
-use super::command::screen::{Screened, screen};
+use super::command::screen::{Screened, screen_refusing};
 use super::command::{
     Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
     refresh_registry, refuse,
@@ -58,7 +58,7 @@ fn scanned(call: &Call, memory: &Memory) -> Result<Screened, Outcome> {
         .filter(|n| !n.is_empty())
         .into_iter()
         .collect();
-    screen(
+    screen_refusing(
         call.env,
         (&note, &note),
         memory.kind,

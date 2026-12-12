@@ -8,7 +8,7 @@
 //! and a global write while the settle flag may start a run go to Python, decided before anything is written.
 
 use super::command::act::{Call, Command, Effect, Plan, run_with};
-use super::command::{Outcome, defer_unported, refuse, run_locked};
+use super::command::{Outcome, defer_unported, done, refuse, run_locked};
 use super::model::short_is_backed;
 use super::scan::secret_in;
 use super::write::CURATION_LOG;
@@ -313,8 +313,16 @@ pub fn edit(call: &Call, options: &Options) -> Outcome {
         .into_iter()
         .filter_map(|text| text.as_deref().filter(|text| !text.is_empty()))
         .collect();
-    if secret_in(&texts).is_some() {
-        return Outcome::unported("a text the secret scan refuses");
+    if let Some(name) = secret_in(&texts) {
+        return run_locked(call.env, || {
+            Ok(done(
+                String::new(),
+                format!(
+                    "mem: the text looks like it contains a secret ({name}); nothing was written.\n"
+                ),
+                4,
+            ))
+        });
     }
     run_with(
         call,

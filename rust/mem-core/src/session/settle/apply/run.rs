@@ -9,7 +9,7 @@ use super::log::{Settling, line};
 use super::rows::{Act, Action, Judge, Verdict};
 use crate::files::io_error;
 use crate::memories::{
-    Memory, Outcome, PairFailure, distinct_pair, done, merge_pair, screen, supersede_pair,
+    Memory, Outcome, PairFailure, distinct_pair, done, merge_pair, screen_refusing, supersede_pair,
 };
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
@@ -28,14 +28,24 @@ pub(super) struct Run<'a> {
     /// The pairs a row decided (`applied`), as `(first, second)` in code point order.
     pub(super) decided: HashSet<(String, String)>,
     pub(super) lines: Vec<String>,
+    /// What Python prints on standard error while the rows run: the refusals of the scans.
+    pub(super) stderr: String,
     /// The number of the last settling logged.
     pub(super) seq: i64,
 }
 
 /// `_settle_reason_ok`: no secret and no forbidden term. The list of terms is made when there is none, as Python
 /// does on its first scan.
-pub(super) fn reason_ok(request: &Request, reason: &str) -> Result<(), Outcome> {
-    screen(request.env, (&[reason], &[reason]), "lesson", true, false)?.make_list()
+/// `Some` is the refusal Python prints on standard error.
+///
+/// # Errors
+/// [`Outcome::Defer`] for what the scans cannot judge or a list that cannot be made.
+pub(super) fn reason_ok(request: &Request, reason: &str) -> Result<Option<String>, Outcome> {
+    match screen_refusing(request.env, (&[reason], &[reason]), "lesson", true, false) {
+        Ok(screened) => screened.make_list().map(|()| None),
+        Err(Outcome::Done { stderr, .. }) => Ok(Some(stderr)),
+        Err(other) => Err(other),
+    }
 }
 
 fn io_failure(path: &Path, error: &std::io::Error) -> Outcome {
@@ -74,6 +84,7 @@ impl<'a> Run<'a> {
             touched: HashSet::new(),
             decided: HashSet::new(),
             lines: Vec::new(),
+            stderr: String::new(),
             seq,
         }
     }
@@ -92,6 +103,10 @@ impl<'a> Run<'a> {
             })?;
         match verdict {
             Verdict::Refused(line) => self.lines.push(line),
+            Verdict::Barred(line, stderr) => {
+                self.lines.push(line);
+                self.stderr.push_str(&stderr);
+            }
             Verdict::Nothing(row, line) => {
                 self.decided.insert(sorted_pair(&row.a, &row.b));
                 self.lines.push(line);

@@ -1,9 +1,8 @@
 //! What a text must clear before a write (`remember._remember_check_text`, `marks._reason_allowed`, `common._refuse_secret`,
 //! `common._check_terms`): no secret in any text, no forbidden term in the list of the owner's configuration.
 //!
-//! A text that is clean is the only answer [`screen`] gives: a hit, an unreadable list or a text the scans cannot
-//! vouch for goes to Python, which prints the refusal. [`screen_refusing`] words a hit as Python does, for a command
-//! that has ported its refusals. The one thing Python does on the way is to make the list
+//! [`screen_refusing`] words a hit as Python does; an unreadable list or a text the scans cannot vouch for goes to
+//! Python. The one thing Python does on the way is to make the list
 //! when there is none; [`Screened::make_list`] says so and the command does it after its last decision to defer.
 
 use super::{Outcome, defer_unported, done};
@@ -122,26 +121,9 @@ fn scans(
 }
 
 /// The scans of a call: the secret scan of `secret_texts` for both scopes, the terms of the list over
-/// `term_texts` for a global one. A soft term passes when the owner approved the write.
-///
-/// # Errors
-/// [`Outcome::Defer`] for a text the scans refuse or cannot vouch for, or a list that cannot be read.
-pub fn screen(
-    env: &Env,
-    texts: (&[&str], &[&str]),
-    kind: &str,
-    global: bool,
-    approved: bool,
-) -> Result<Screened, Outcome> {
-    scans(env, texts, kind, global, approved).map_err(|stop| match stop {
-        Stop::Refused { .. } => Outcome::unported("a text the scans refuse"),
-        Stop::Unjudged(why) => Outcome::unported(why),
-    })
-}
-
-/// [`screen`], with a refusal answered as Python words it (`common._refuse_secret`, `common._check_terms`): the
-/// message and the exit code 4 (a secret, a hard term) or 5 (a soft term the owner has not approved). What the
-/// scans cannot judge is still a `Defer`.
+/// `term_texts` for a global one. A soft term passes when the owner approved the write. A refusal is answered as
+/// Python words it (`common._refuse_secret`, `common._check_terms`): the message and the exit code 4 (a secret, a
+/// hard term) or 5 (a soft term the owner has not approved). What the scans cannot judge is still a `Defer`.
 ///
 /// # Errors
 /// The refusal as [`Outcome::Done`], or [`Outcome::Defer`] for what this port cannot judge.

@@ -36,7 +36,7 @@ mod unsupported;
 mod write;
 
 pub use command::act::Call as HandleCall;
-pub use command::screen::{Screened, make_terms_list, screen, screen_refusing};
+pub use command::screen::{Screened, make_terms_list, screen_refusing};
 pub use command::{Deferral, Kind, Outcome};
 pub use command::{
     READ_ONLY_MEMORIES, defer, defer_byte_exact, defer_unported, done, in_read_only_store,

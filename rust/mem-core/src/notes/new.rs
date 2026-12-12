@@ -27,7 +27,7 @@ use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
 use crate::memories::{
-    Outcome, defer_byte_exact, defer_unported, done, screen, tokenize, writable_store,
+    Outcome, defer_byte_exact, defer_unported, done, screen_refusing, tokenize, writable_store,
 };
 use crate::platform::safe_io;
 use crate::yaml::Value;
@@ -291,7 +291,7 @@ pub fn new_note(call: &Request) -> Outcome {
         .chain(given.find("slug"))
         .chain([body.as_deref().unwrap_or("")])
         .collect();
-    let screened = match screen(call.env, (&secret, &terms), "note", true, call.approved) {
+    let screened = match screen_refusing(call.env, (&secret, &terms), "note", true, call.approved) {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
