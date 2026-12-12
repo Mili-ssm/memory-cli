@@ -130,13 +130,13 @@ def init_project(machine: Machine) -> None:
     )
 
 
-def child_project(records: dict[str, str], name: str = "child") -> Callable[[Path], None]:
-    """Setup: a child project `proj/<name>` that holds `records` (handle to file text) and is in the registry."""
+def child_project(memories: dict[str, str], name: str = "child") -> Callable[[Path], None]:
+    """Setup: a child project `proj/<name>` that holds `memories` (handle to file text) and is in the registry."""
 
     def setup(work: Path) -> None:
         folder = work / "home" / "proj" / name
         (folder / ".memory").mkdir(parents=True)
-        for handle, text in records.items():
+        for handle, text in memories.items():
             (folder / ".memory" / f"{handle}.md").write_bytes(text.encode("utf-8"))
         registry = work / "home" / "data" / "projects.json"
         known = json.loads(registry.read_text(encoding="utf-8")) if registry.exists() else {}
