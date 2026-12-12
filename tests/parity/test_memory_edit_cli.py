@@ -139,6 +139,19 @@ def run_one(lone, machine, tmp_path, args, **options):
 # --- what is written -----------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["g-plain", "--claim=Fine new claim words here"],
+        ["g-plain", "--clai", "Fine new claim words here"],
+    ],
+    ids=["equals-form", "abbreviated"],
+)
+def test_an_abbreviated_option_or_an_equals_form_edits_natively(args, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, args)
+    assert (code, out) == (0, "m:g-plain\tedited claim\n")
+
+
 @pytest.mark.parametrize("handle", ["g-plain", "g-unicode", "both"])
 def test_a_claim_is_replaced_in_the_global_scope(handle, lone, machine, tmp_path):
     code, out, _ = run_one(
@@ -452,8 +465,6 @@ DEFERRED = {
     "repeated-option": (["g-plain", "--claim", "a b", "--claim", "c d"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
     "dash-value": (["g-plain", "--claim", "-x"], {}),
-    "equals-form": (["g-plain", "--claim=x y"], {}),
-    "abbreviated": (["g-plain", "--clai", "Fine new claim words here"], {}),
     "two-handles": (["g-plain", "both", "--claim", "Fine new claim words here"], {}),
     "help": (["--help"], {}),
     "root-not-a-folder": (

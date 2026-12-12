@@ -122,6 +122,16 @@ def native(commands, tmp_path: Path, data: object = None, **kw) -> Result:
 
 
 @POSIX
+@pytest.mark.parametrize("data", [hooks.summary(hooks.block("gone.md")), hooks.summary("x"), None])
+def test_an_abbreviated_hook_flag_reads_stdin_and_logs_as_the_full_flag(data, commands, tmp_path):
+    """`--ho` is `--hook`: the binary reads standard input as Python does and logs the same line."""
+    kw: dict[str, Any] = {"args": ("compact-log", "--ho")}
+    expected = side(commands["python"], tmp_path / "python", data, **kw)
+    assert side(commands["lone"], tmp_path / "lone", data, **kw) == expected
+    assert expected == side(commands["python"], tmp_path / "full", data)
+
+
+@POSIX
 @pytest.mark.parametrize("case", hooks.NATIVE, ids=list(hooks.NATIVE))
 def test_compact_log_hook_is_native_and_byte_equal(case, commands, tmp_path):
     data = hooks.NATIVE[case]
@@ -257,7 +267,6 @@ def test_a_data_folder_that_cannot_be_written_changes_nothing(commands, tmp_path
 DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     name: case for name, case in hooks.DEFERRED.items() if "args" not in case[1]
 } | {
-    "abbreviated-option": (hooks.summary("x"), {"args": ("compact-log", "--ho")}, True),
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),
     "stray-word": (hooks.summary("x"), {"args": ("compact-log", "--hook", "extra")}, True),

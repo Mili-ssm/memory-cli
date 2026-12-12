@@ -1,0 +1,34 @@
+# Shared by `rust/mem/src/cli/canonical.rs` (the rewrite) and `tests/architecture/test_cli_canonical_corpus.py` (argparse reads
+# both lines the same). Columns, tab separated: original argv, canonical argv (words space separated).
+remember --clai x --kin fact	remember --claim x --kind fact
+remember --claim=x --kind=fact	remember --claim x --kind fact
+remember --cla=x	remember --claim x
+remember --claim=-x	remember --claim=-x
+remember --claim=	remember --claim=
+remember --claim --clai	remember --claim --clai
+remember --claim x --clai y	remember --claim x --claim y
+confirm --glo a	confirm --global a
+confirm --global=x	confirm --global=x
+confirm --s x	confirm --s x
+confirm --sou=x --global a	confirm --source x --global a
+merge --for a b	merge --force a b
+merge --fo=1 a b	merge --fo=1 a b
+show --sec=x name	show --section x name
+read --sec x name	read --section x name
+show --sec x -- --sec	show --section x -- --sec
+show name -- --sec x	show name -- --sec x
+show --out name	show --outline name
+show --hel	show --hel
+show --help	show --help
+show -h	show -h
+--ro /s memories --glo	--root /s memories --global
+--roo=/s memories --nam	--root=/s memories --names
+--ro -x memories	--ro -x memories
+--hel	--hel
+memories --al	memories --all
+memories --a	memories --all
+memories --nam --glo	memories --names --global
+remember --bogus=x --clai y	remember --bogus=x --clai y
+remember --claim -5	remember --claim -5
+remember --claim x -5 --kin y	remember --claim x -5 --kin y
+synthesis split --hel	synthesis split --hel

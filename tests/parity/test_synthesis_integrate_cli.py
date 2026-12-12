@@ -257,7 +257,8 @@ def held(work: Path, taken: bool) -> Generator[None, None, None]:
 
 def random_group(argv: list[str]) -> bool:
     """Whether the call leaves the group to chance: no `--group`, or an empty one (Python's `args.group or uuid4`)."""
-    given = [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == "--group"]
+    given = [argv[i + 1] for i, word in enumerate(argv[:-1]) if word in {"--group", "--grou"}]
+    given += [word.removeprefix("--group=") for word in argv if word.startswith("--group=")]
     return not any(given)
 
 
@@ -806,10 +807,17 @@ def test_a_symlinked_journal_is_left_to_python(rig):
 
 
 @pytest.mark.parametrize(
+    "extra", [["--group=" + GROUP], ["--grou", GROUP]], ids=["equals-form", "abbreviation"]
+)
+def test_the_group_option_in_another_spelling_is_read_natively(extra, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(lone, machine, tmp_path, write_rows(row("n1")), extra)
+    assert (code, err) == (0, "")
+    assert f"group\t{GROUP}" in out.splitlines()
+
+
+@pytest.mark.parametrize(
     "extra",
     [
-        ["--group=" + GROUP],
-        ["--grou", GROUP],
         ["--help"],
         ["--group"],
         ["--expect-notes", "x", "--expect-notes", "y"],

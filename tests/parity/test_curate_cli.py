@@ -37,10 +37,10 @@ def world(request, tmp_path_factory) -> tuple[str, Machine]:
     )
 
 
-NATIVE = [[], ["--project"], ["--global"]]
+NATIVE = [[], ["--project"], ["--global"], ["--proj"]]
 
 
-@pytest.mark.parametrize("args", NATIVE, ids=["plain", "project", "global"])
+@pytest.mark.parametrize("args", NATIVE, ids=["plain", "project", "global", "abbreviated"])
 def test_the_queue_is_printed_as_python_prints_it(args, lone, world, tmp_path):
     name, machine = world
     if name == "worse":
@@ -113,7 +113,6 @@ DEFERRED = {
     "new-since": (["curate", "--new-since", "0"], {}),
     "apply": (["curate", "apply", "--safe", "--from", "-"], {}),
     "both-scopes": (["curate", "--project", "--global"], {}),
-    "abbreviated": (["curate", "--proj"], {}),
     "all": (["curate", "--all"], {}),
     "help": (["curate", "--help"], {}),
     "synthesis": (["curate"], {"setup": with_synthesis}),

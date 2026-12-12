@@ -2,10 +2,12 @@
 //! `session-index`, `subagent-start`, `session-start-sync`, `pre-compact` and `session-end` (not its `--tail`) on the Claude host (`session_index`,
 //! `subagent_start`, `session_start_sync`, `pre_compact`, `session_end`), and `post-compact` on both (`post_compact`).
 //!
-//! The binary chooses native or Python from the argv and the environment alone, BEFORE it reads standard input: a call
-//! it hands over goes whole to `mem-py` (`run` returns `None`), because once the payload is read it cannot be given
-//! back. Handed over: every other event, an unknown or missing event, a bad `--host`, an argument that is not text,
-//! and a `session-env` or `session-index` that its module hands over.
+//! The binary chooses native or Python from the argv and the environment, mostly BEFORE it reads standard input: a call
+//! handed over then (`run` returns a deferral) goes whole to `mem-py`, which reads standard input itself. Handed over
+//! there: every other event, an unknown or missing event, a bad `--host`, an argument that is not text, and a
+//! `session-env` or `session-index` that its module hands over. A hand-over decided AFTER the read (`hand_over`) keeps
+//! the bytes read with `stdin::keep`, and `main` gives them to `mem-py` on its standard input with the
+//! original argv.
 //!
 //! As `hooks/dispatch.py`, a hook never exits non-zero: 2 would block the action in Claude Code. The output is
 //! written whole after the handler is done, as bytes with no newline translation.
@@ -170,7 +172,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             let raw = input::read_stdin(input::DEADLINE);
             match post_compact::output(&env, &raw) {
                 Ok(output) => output,
-                Err(post_compact::Forward) => return Ok(subagent_start::forward(args, &raw)),
+                Err(post_compact::Forward) => return hand_over(raw),
             }
         }
         Native::PreCompact => {
@@ -185,7 +187,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             }
             let raw = input::read_stdin(input::DEADLINE);
             if subagent_start::may_recurse(&raw) {
-                return Ok(subagent_start::forward(args, &raw)); // the bytes are read: a child, never exec
+                return hand_over(raw);
             }
             subagent_start::output(&input::decode(&raw))
         }
@@ -193,6 +195,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let mut stdout = std::io::stdout().lock();
     let _ = stdout.write_all(&output).and_then(|()| stdout.flush()); // a closed pipe changes no exit code
     Ok(0)
+}
+
+/// The payload is read, so Python takes it from `main` as a child with the bytes on its stdin, and with the argv as
+/// the user wrote it, never the canonical one (`main` owns that line).
+fn hand_over(raw: Vec<u8>) -> Handled {
+    crate::stdin::keep(raw);
+    cli::unported("a hook payload this port does not answer")
 }
 
 #[cfg(test)]

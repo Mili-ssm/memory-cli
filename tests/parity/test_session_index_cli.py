@@ -696,8 +696,6 @@ def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
 
 DEFERRED = {
     "hook": ["--hook"],
-    "abbreviation": ["--li", "3"],
-    "short-abbreviation": ["--l", "3"],
     "text-limit": ["--list", "many"],
     "underscore-limit": ["--list", "1_0"],
     "spaced-limit": ["--list", " 3"],
@@ -709,6 +707,11 @@ DEFERRED = {
     "unknown": ["--bogus"],
     "help-and-list": ["--help", "--list", "2"],
 }
+
+
+@pytest.mark.parametrize("args", [["--li", "3"], ["--l", "3"]], ids=["abbreviation", "one-letter"])
+def test_an_abbreviated_list_option_is_answered_natively(args, lone_commands, shared, tmp_path):
+    native(lone_commands, shared, tmp_path, args)
 
 
 @pytest.mark.parametrize("name", DEFERRED)

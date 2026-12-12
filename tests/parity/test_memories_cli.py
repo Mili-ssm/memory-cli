@@ -150,6 +150,8 @@ NATIVE = [
     ["--kind", "document", "--all"],
     ["--project", "other"],
     ["--project", "other", "--full", "--dead"],
+    ["--glob"],
+    ["--limit=3"],
 ]
 
 
@@ -203,8 +205,6 @@ DEFERRED = {
     "pretty-full": (["memories", "--pretty", "--full"], {}),
     "global-and-all": (["memories", "--global", "--all"], {}),
     "unregistered": (["memories", "--project", "nowhere"], {}),
-    "abbreviated": (["memories", "--glob"], {}),
-    "equals": (["memories", "--limit=3"], {}),
     "bad-kind": (["memories", "--kind", "nonsense"], {}),
     "bad-limit": (["memories", "--limit", "-1"], {}),
     "twice": (["memories", "--dead", "--dead"], {}),

@@ -234,6 +234,22 @@ def test_the_group_may_come_before_the_file(lone, machine, tmp_path):
     assert (code, out) == (0, GROUP + "\n")
 
 
+def test_an_apply_in_the_joined_form_writes_under_a_random_group(lone, machine, tmp_path):
+    args = [*SPLIT, f"--apply={PROPOSAL}"]
+    (code, out, err), work = run_both(
+        lone, machine, tmp_path, args, proposal_file(machine), random_group=True
+    )
+    assert (code, out, err) == (0, "G\n", "")
+    assert (store_of(work) / "syntheses" / "queue.md").is_file()
+
+
+def test_an_abbreviated_preview_shows_what_the_whole_option_shows(lone, machine, tmp_path):
+    args = [*SPLIT, "--prev", PROPOSAL]
+    (code, out, err), _ = run_both(lone, machine, tmp_path, args, proposal_file(machine))
+    assert (code, err) == (0, "")
+    assert json.loads(out)["destination"] == "queue#queue-internals"
+
+
 def test_a_destination_that_exists_receives_the_section(lone, machine, tmp_path):
     setup = together(store_file("syntheses/shards.md", SHARDS), proposal_file(machine))
     (code, out, err), work = run_both(lone, machine, tmp_path, apply("--group", GROUP), setup)
@@ -436,8 +452,6 @@ DEFERRED = {
         ["synthesis", "split", "--preview", PROPOSAL, "--group", GROUP],
         "proposal",
     ),
-    "a-joined-value": (["synthesis", "split", f"--apply={PROPOSAL}"], "proposal"),
-    "an-abbreviation": (["synthesis", "split", "--prev", PROPOSAL], "proposal"),
 }
 
 

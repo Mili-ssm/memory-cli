@@ -3,7 +3,7 @@
 Each case builds the same small world (home, data folder, plugin folder, a `bin` folder that is the whole `PATH`) in
 one folder per implementation. Python runs it, and the lone binary (no `mem-py` beside it) must print the same bytes
 by itself, so an unexpected hand-over fails; the world's folder is masked in what is printed. What the binary leaves to
-Python (a form of the log time or the Codex extensions it does not read, a `stat` that fails, an abbreviated option)
+Python (a form of the log time or the Codex extensions it does not read, a `stat` that fails)
 runs with `mem-py` beside it equal to Python, and alone it prints nothing and leaves the world as it was.
 """
 
@@ -247,6 +247,12 @@ def _crlf(w: World) -> None:
 
 NATIVE: dict[str, Case] = {
     "sandboxed-session": _case(("diagnostics",), with_plugin, {"MEM_SANDBOX": "1"}),
+    "flag-abbreviated": _case(
+        ("diagnostics", "--ho", "claude"), with_plugin, check=lambda r: r["host"] == "claude"
+    ),
+    "flag-equals-form": _case(
+        ("diagnostics", "--host=claude"), with_plugin, check=lambda r: r["host"] == "claude"
+    ),
     "flag-claude": _case((*HOST, "claude"), with_plugin, check=lambda r: r["host"] == "claude"),
     "flag-codex": _case(
         (*HOST, "codex"),
@@ -585,8 +591,6 @@ def _unsearchable_roles(w: World) -> None:
 
 # What the binary hands to Python: the setup, the arguments and the environment of each case.
 DEFERRED: dict[str, tuple[tuple[str, ...], Setup, dict[str, str | None]]] = {
-    "abbreviated-option": ((*HOST[:1], "--ho", "claude"), with_plugin, {}),
-    "equals-form": (("diagnostics", "--host=claude"), with_plugin, {}),
     "bad-choice": ((*HOST, "vim"), with_plugin, {}),
     "missing-value": (("diagnostics", "--host"), with_plugin, {}),
     "repeated-option": ((*HOST, "claude", *HOST, "codex"), with_plugin, {}),

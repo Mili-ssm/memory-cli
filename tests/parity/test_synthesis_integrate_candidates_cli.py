@@ -378,10 +378,15 @@ DEFERRED = {
     "candidates-with-a-file": (["synthesis", "integrate", "--candidates", "rows.txt"], None),
     "no-choice": (["synthesis", "integrate"], None),
     "help": (["synthesis", "integrate", "--help"], None),
-    "abbreviated": (["synthesis", "integrate", "--cand"], None),
     "joined": (["synthesis", "integrate", "--candidates=1"], None),
     "a-store-that-is-not-there": (["--root", "NOWHERE", *CANDIDATES], None),
 }
+
+
+def test_an_abbreviated_option_lists_as_the_whole_option_does(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "integrate", "--cand"])
+    assert (code, err) == (0, "")
+    assert (code, out, err) == run_one(lone, machine, tmp_path)
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

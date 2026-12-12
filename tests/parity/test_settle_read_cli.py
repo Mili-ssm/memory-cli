@@ -274,6 +274,27 @@ def test_due_counts_the_new_memories_as_python_does(name, minutes, lone, machine
 
 
 @pytest.mark.parametrize(
+    "args",
+    [["settle", "due", "--minutes=5"], ["settle", "due", "--min", "5"]],
+    ids=["equals-form", "abbreviated-minutes"],
+)
+def test_the_minutes_option_in_another_spelling_is_read_as_python_reads_it(
+    args, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, args, seeded(DUE_STATES["integer"]))
+    assert not err
+    assert (code, bool(out)) in {(0, True), (1, False)}
+
+
+def test_an_abbreviated_all_lists_the_whole_log_as_python_does(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["settle", "log", "--al"], seeded(state(), LOGS["plain"])
+    )
+    assert (code, err) == (0, "")
+    assert out
+
+
+@pytest.mark.parametrize(
     ("today", "count"),
     [
         ("2026-11-29", "3\n"),
@@ -456,9 +477,6 @@ DEFERRED = {
     ),
     "help": (["settle", "log", "--help"], seeded(state())),
     "settle-help": (["settle", "--help"], seeded(state())),
-    "equals-form": (["settle", "due", "--minutes=5"], seeded(state())),
-    "abbreviated-option": (["settle", "log", "--al"], seeded(state())),
-    "abbreviated-minutes": (["settle", "due", "--min", "5"], seeded(state())),
     "all-twice": (["settle", "log", "--all", "--all"], seeded(state())),
     "minutes-negative": (["settle", "due", "--minutes", "-1"], seeded(state())),
     "minutes-text": (["settle", "due", "--minutes", "soon"], seeded(state())),

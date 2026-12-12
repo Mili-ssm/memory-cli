@@ -299,7 +299,6 @@ DEFERRED = {
     "hold-missing-value": (["triage", "hold", "g-plain", "--because"], {}),
     "hold-dash-value": (["triage", "hold", "g-plain", "--because", "-x"], {}),
     "hold-repeated": (["triage", "hold", "g-plain", "--because", "a", "--because", "b"], {}),
-    "hold-equals-form": (["triage", "hold", "g-plain", "--because=x"], {}),
     "hold-project-scope": (["triage", "hold", "g-plain", "--because", "x", "--project-scope"], {}),
     "accept-because": (["triage", "accept", "g-pending", "--because", "x"], {}),
     "global-flag": (["triage", "accept", "g-pending", "--global"], {}),
@@ -311,6 +310,11 @@ DEFERRED = {
     "datetime-value": (["triage", "accept", "g-datetime"], {}),
     "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),
 }
+
+
+def test_a_reason_in_the_equals_form_is_held_as_python_holds_it(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, ["triage", "hold", "g-plain", "--because=x"])
+    assert code == 0
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

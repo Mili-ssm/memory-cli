@@ -105,17 +105,28 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
     accepted.map(|why| (Kind::Unported, why))
 }
 
+/// An option word as argparse splits it: the name and the value written after an `=`. A short option is split only
+/// when the part before the `=` names one.
+pub(super) fn split_equals<'w>(node: &Node, word: &'w str) -> (&'w str, Option<&'w str>) {
+    match word.split_once('=') {
+        Some((name, value)) if word.starts_with("--") || is_known(node, name) => {
+            (name, Some(value))
+        }
+        _ => (word, None),
+    }
+}
+
 fn is_known(node: &Node, name: &str) -> bool {
     node.options.iter().any(|opt| opt.names.contains(&name))
 }
 
-fn find<'a>(nodes: &'a [Node], path: &str) -> Option<&'a Node> {
+pub(super) fn find<'a>(nodes: &'a [Node], path: &str) -> Option<&'a Node> {
     nodes.iter().find(|node| node.path == path)
 }
 
 /// A dash-led word whose reading argparse leaves to the version or the surrounding text: a number (`-5`,
 /// `-1e3`), or a word with a space.
-fn is_unreadable(word: &str) -> bool {
+pub(super) fn is_unreadable(word: &str) -> bool {
     word.contains(char::is_whitespace)
         || word
             .chars()
@@ -123,7 +134,7 @@ fn is_unreadable(word: &str) -> bool {
             .is_some_and(|second| second.is_ascii_digit() || second == '.')
 }
 
-fn is_option_like(word: &str) -> bool {
+pub(super) fn is_option_like(word: &str) -> bool {
     word.starts_with('-') && word != "-"
 }
 
@@ -142,12 +153,7 @@ fn read_option<'n, 'w>(
     word: &str,
     rest: &mut impl Iterator<Item = &'w str>,
 ) -> Option<Read<'n>> {
-    let (name, explicit) = match word.split_once('=') {
-        Some((name, value)) if word.starts_with("--") || is_known(node, name) => {
-            (name, Some(value))
-        }
-        _ => (word, None),
-    };
+    let (name, explicit) = split_equals(node, word);
     let (opt, abbreviated) = match resolve(node, name, word) {
         Resolved::One(opt, abbreviated) => (opt, abbreviated),
         Resolved::None => return Some(Read::Deferred(REFUSED)),
@@ -187,7 +193,7 @@ fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Read
     }
 }
 
-enum Resolved<'a> {
+pub(super) enum Resolved<'a> {
     /// The option, and whether the word was an abbreviation of it.
     One(&'a Opt, bool),
     None,
@@ -197,7 +203,7 @@ enum Resolved<'a> {
 
 /// argparse's `_parse_optional`: an exact option string (`name`, the part before an `=` that names an option, or
 /// the whole `word`), else the options whose long spelling starts with the word.
-fn resolve<'a>(node: &'a Node, name: &str, word: &str) -> Resolved<'a> {
+pub(super) fn resolve<'a>(node: &'a Node, name: &str, word: &str) -> Resolved<'a> {
     if let Some(opt) = node.options.iter().find(|opt| opt.names.contains(&name)) {
         return Resolved::One(opt, false);
     }

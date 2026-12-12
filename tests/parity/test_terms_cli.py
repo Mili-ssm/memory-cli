@@ -177,12 +177,15 @@ DEFERRED = {
     "add-without-term": (["terms", "add"], {}),
     "add-two-terms": (["terms", "add", "a", "b"], {}),
     "soft-twice": (["terms", "add", "x", "--soft", "--soft"], {}),
-    "abbreviation": (["terms", "add", "x", "--sof"], {}),
     "dashes": (["terms", "add", "--", "x"], {}),
     "dash-term": (["terms", "add", "-x"], {}),
     "no-subcommand": (["terms"], {}),
     "root-option": (["--root", "STORE", "terms", "list"], {}),
 }
+
+
+def test_an_abbreviated_soft_flag_is_read_as_python_reads_it(lone, machine, tmp_path):
+    run(lone, machine, tmp_path, ["terms", "add", "x", "--sof"], listed(LIST))
 
 
 def test_a_sandboxed_list_prints_what_python_prints(lone, machine, tmp_path):

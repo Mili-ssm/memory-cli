@@ -361,11 +361,6 @@ DEFERRED_ADD = {
     ),
     "repeated-option": (add("s:queues", "H", "--section", "again"), part(), {}),
     "abbreviated": (add("s:queues", "H", "--body", "x"), part(), {}),
-    "equals-form": (
-        ["synthesis", "add", "s:queues", "--section=H", "--body-file", "body.md"],
-        part(),
-        {},
-    ),
     "dash-heading": (add("s:queues", "- dash"), part(), {}),
     "help": (["synthesis", "add", "--help"], part(), {}),
     "carriage-returns-in-the-file": (
@@ -401,6 +396,12 @@ def test_a_sandboxed_session_writes_what_python_writes(args, text, lone, machine
     assert code == 0
 
 
+def test_an_equals_form_option_in_add_is_written_as_python_writes_it(lone, machine, tmp_path):
+    args = ["synthesis", "add", "s:queues", "--section=H", "--body-file", "body.md"]
+    code, _, err = run_one(lone, machine, tmp_path, args, part())
+    assert code == 0, err
+
+
 @pytest.mark.parametrize("case", list(DEFERRED_ADD))
 def test_what_the_binary_leaves_to_python_in_add_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
@@ -422,12 +423,13 @@ DEFERRED_APPEND = {
         {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
     ),
     "log-is-a-folder": (append(), "More.\n", {"setup": log_is_a_folder, "oracle": False}),
-    "equals-form": (
-        ["synthesis", "append", "s:queues#basics", "--body-file=body.md"],
-        "More.\n",
-        {},
-    ),
 }
+
+
+def test_an_equals_form_option_in_append_is_written_as_python_writes_it(lone, machine, tmp_path):
+    args = ["synthesis", "append", "s:queues#basics", "--body-file=body.md"]
+    code, _, err = run_one(lone, machine, tmp_path, args, "More.\n")
+    assert code == 0, err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED_APPEND))

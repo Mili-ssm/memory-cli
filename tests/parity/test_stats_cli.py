@@ -203,6 +203,7 @@ def test_where_the_call_comes_from_does_not_change_the_text(args, where, native,
 
 ORPHAN_ARGS = {
     "all": ["stats", "--orphans"],
+    "abbreviation": ["stats", "--orph"],
     "a-folder": ["stats", "--orphans", "knowledge"],
     "two-paths": ["stats", "--orphans", "knowledge/computing/loner.md", "literature"],
     "paths-before-the-flag": ["stats", "knowledge", "--orphans"],
@@ -256,7 +257,6 @@ DEFERRALS = {
     "short-help": (["stats", "-h"], {}, None),
     "path-without-orphans": (["stats", "a"], {}, None),
     "path-on-both-sides": (["stats", "a", "--orphans", "b"], {}, notes),
-    "abbreviation": (["stats", "--orph"], {}, notes),
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
     "store-missing": (["stats"], {"MEM_STORE": "WORK/home/nothing"}, None),

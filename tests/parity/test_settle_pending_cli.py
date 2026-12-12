@@ -285,6 +285,13 @@ def test_the_json_listing_is_python_json_with_one_space_of_indent(lone, machine,
     assert any(p["flagged_words"] == ["not"] for p in found)
 
 
+def test_an_abbreviated_json_option_lists_as_python_does(lone, machine, tmp_path):
+    [(_, out, _)], _, _ = run_one(
+        lone, machine, tmp_path, [[*PENDING, "--js"]], seeded(state_text())
+    )
+    assert out.startswith('[\n {\n  "pair": 1,')
+
+
 ODD_CLAIM = '"Cache the build \\u0001 \\x1f \\x7f \\u00e9 \u65e5\u672c\u8a9e \U0001f600 \\"q\\" \\\\ output between runs"'
 ODD_RECORDS = {
     "odd-\u00e9\u65e5\u672c-a": record(ODD_CLAIM),
@@ -462,7 +469,6 @@ DEFERRED = {
     "lock-is-a-symlink": (PENDING, link_to("elsewhere", LOCK)),
     "help": ([*PENDING, "--help"], seeded(state_text())),
     "json-equals": ([*PENDING, "--json=1"], seeded(state_text())),
-    "abbreviated-option": ([*PENDING, "--js"], seeded(state_text())),
     "json-twice": ([*PENDING, "--json", "--json"], seeded(state_text())),
     "unknown-option": ([*PENDING, "--all"], seeded(state_text())),
     "abbreviated-subcommand": (["settle", "pend"], seeded(state_text())),

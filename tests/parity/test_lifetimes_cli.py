@@ -124,6 +124,7 @@ NATIVE: dict[str, tuple[Callable[[Path], None], str, list[str], dict[str, str]]]
     "no-store": (together(without_store, put(USER, GOOD)), "project", [], {}),
     "no-store-outside-a-project": (without_store, "elsewhere", [], {}),
     "root-option": (put(STORE, GOOD), "elsewhere", ["--root", "WORK/home/store"], {}),
+    "root-abbreviated": (put(STORE, GOOD), "elsewhere", ["--ro", "WORK/home/store"], {}),
     "root-equals-form": (put(STORE, GOOD), "elsewhere", ["--root=WORK/home/store"], {}),
     "root-option-missing-folder": (put(USER, GOOD), "project", ["--root", "WORK/home/absent"], {}),
     "project-from-the-environment": (
@@ -202,7 +203,6 @@ DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = 
     "stray-word": (put(STORE, GOOD), ["lifetimes", "now"], {}),
     "double-dash": (put(STORE, GOOD), ["lifetimes", "--"], {}),
     "help-twice": (put(STORE, GOOD), ["lifetimes", "-h", "-h"], {}),
-    "abbreviated-root": (put(STORE, GOOD), ["--ro", "WORK/home/store", "lifetimes"], {}),
 }
 if os.name != "nt":
     DEFERRED["environment-not-text"] = (put(STORE, GOOD), ["lifetimes"], {"MEM_JUNK": "\udcff"})

@@ -186,6 +186,19 @@ def test_every_knowledge_field_is_dumped_as_python_does(changes, lone, machine, 
     assert code == 0, err
 
 
+def test_an_abbreviated_option_is_read_natively(lone, machine, tmp_path):
+    args = [w.replace("--claim", "--clai") for w in knowledge()]
+    code, out, _ = run_one(lone, machine, tmp_path, args)
+    assert (code, out) == (0, "knowledge/cache/queues-need-limits.md\n")
+
+
+def test_every_option_in_the_equals_form_is_read_natively(lone, machine, tmp_path):
+    args = research()
+    glued = [*args[:2], *(f"{k}={v}" for k, v in zip(args[2::2], args[3::2], strict=True))]
+    code, _, err = run_one(lone, machine, tmp_path, glued)
+    assert code == 0, err
+
+
 def test_a_research_title_that_needs_quotes_is_dumped_as_python_does(lone, machine, tmp_path):
     code, _, _ = run_one(lone, machine, tmp_path, research(question="Why: 'yes' or no?"))
     assert code == 0
@@ -420,8 +433,6 @@ DEFERRED = {
     "missing-option": (knowledge()[:-2], {}, None),
     "repeated-option": ([*knowledge(), "--level", "basic"], {}, None),
     "dash-value": (knowledge(claim="- a dash start"), {}, None),
-    "abbreviated": ([w.replace("--claim", "--clai") for w in knowledge()], {}, None),
-    "equals-form": (["new", "research", "--slug=a"], {}, None),
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
 }

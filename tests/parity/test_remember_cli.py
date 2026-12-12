@@ -510,11 +510,9 @@ DEFERRED = {
     "unicode-table": ([*LESSON, "Armenian աբգ letters"], {}, "project"),
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
     "missing-claim": (["remember", "--kind", "lesson"], {}, "project"),
-    "abbreviation": (["remember", "--kind", "lesson", "--cl", "x y"], {}, "project"),
     "equals-empty-value": (["remember", "--kind", "lesson", "--claim="], {}, "project"),
     "equals-dash-value": (["remember", "--kind", "lesson", "--claim=-x y"], {}, "project"),
     "equals-on-a-flag": ([*LESSON, "x y", "--global=1"], {}, "project"),
-    "equals-abbreviation": (["remember", "--kind", "lesson", "--cl=x y"], {}, "project"),
     "equals-repeated": ([*LESSON, "x y", "--claim=z"], {}, "project"),
     "dash-value": ([*LESSON, "-5 degrees"], {}, "project"),
     "repeated": ([*LESSON, "x y", "--context", "a", "--context", "b"], {}, "project"),
@@ -523,6 +521,17 @@ DEFERRED = {
     "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
     "abbreviated-command": (["rem", "--kind", "lesson", "--claim", "x y"], {}, "project"),
 }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["remember", "--kind", "lesson", "--cl", "x y"], ["remember", "--kind", "lesson", "--cl=x y"]],
+    ids=["abbreviation", "equals-abbreviation"],
+)
+def test_an_abbreviated_claim_is_written_as_python_writes_it(args, lone, machine, tmp_path):
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0
+    assert out.startswith("m:")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

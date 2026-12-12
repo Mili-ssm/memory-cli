@@ -559,12 +559,6 @@ DEFERRED = {
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "repeated-option": ([*add(), "--paths", "docs"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
-    "abbreviated": ([w.replace("--paths", "--pat") for w in add()], {}, None),
-    "equals-form": (
-        ["project-synthesis", "add", "plans", "H", "--paths=src", "--body-file", "body.txt"],
-        {},
-        None,
-    ),
     "help": (["project-synthesis", "add", "--help"], {}, None),
     "extra-word": ([*add(), "more"], {}, None),
 }
@@ -573,6 +567,19 @@ DEFERRED = {
 # Python ends these with a traceback (an OSError or a decode error it does not catch): its text names the interpreter's
 # frames, so only the binary's side is checked: it writes nothing and leaves the call to Python.
 RAISES = {"file-is-a-folder", "syntheses-is-a-file", "memory-is-a-file"}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [w.replace("--paths", "--pat") for w in add()],
+        ["project-synthesis", "add", "plans", "H", "--paths=src", "--body-file", "body.txt"],
+    ],
+    ids=["abbreviated", "equals-form"],
+)
+def test_an_abbreviated_option_or_an_equals_form_is_read_natively(args, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, args)
+    assert code == 0, err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

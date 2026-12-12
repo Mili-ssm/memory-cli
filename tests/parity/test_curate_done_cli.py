@@ -58,14 +58,20 @@ def world(request, tmp_path_factory) -> tuple[str, Machine]:
 
 @pytest.mark.parametrize(
     "args",
-    [DONE, [*DONE, "--project"], [*DONE, "--global"], ["curate", "--global", "--done"]],
-    ids=["both", "project", "global", "global-first"],
+    [
+        DONE,
+        [*DONE, "--project"],
+        [*DONE, "--global"],
+        ["curate", "--global", "--done"],
+        ["curate", "--do"],
+    ],
+    ids=["both", "project", "global", "global-first", "abbreviated"],
 )
 def test_the_pass_is_recorded_as_python_records_it(args, lone, world, tmp_path):
     _, machine = world
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args)])
     assert (code, err) == (0, "")
-    assert out.count("recorded") == (2 if args == DONE else 1)
+    assert out.count("recorded") == (2 if args in (DONE, ["curate", "--do"]) else 1)
 
 
 def test_the_global_scope_is_told_first_and_the_marks_name_each_item(
@@ -209,7 +215,6 @@ DEFERRED = {
     "both-scopes-and-notes": (["curate", "--done", "--notes"], {}),
     "new-since": (["curate", "--done", "--new-since", "0"], {}),
     "twice": (["curate", "--done", "--done"], {}),
-    "abbreviated": (["curate", "--do"], {}),
 }
 
 

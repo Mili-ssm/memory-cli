@@ -205,11 +205,18 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert "mem-py" in err and code != 0
 
 
+def test_an_abbreviated_notes_flag_prints_the_queue_as_python_does(
+    lone, tmp_path_factory, tmp_path
+):
+    machine = build(tmp_path_factory.mktemp("curate-notes-abbreviated"), FILES)
+    code, out, err = run_one(lone, machine, tmp_path, Call(["curate", "--note"]))
+    assert (code, err) == (0, "") and out
+
+
 def test_no_store_and_odd_argv_forms_are_left_to_python(lone, beside, machine, tmp_path):
     for n, call in enumerate([
         Call(NOTES, env={"MEM_STORE": ""}),
         Call(["curate", "--notes", "--project"]),
-        Call(["curate", "--note"]),
         Call(["curate", "--notes", "--done"]),
     ]):
         compare(beside, machine, tmp_path / f"beside{n}", [call])

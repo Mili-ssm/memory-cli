@@ -201,8 +201,20 @@ def test_a_large_file_is_left_behind(lone, machine, tmp_path):
         ],
         ["--name", "n", "--alias", "a b", "--add-remote", "https://example.org/x/y"],
         ["--alias", "yes", "--alias", "123", "--alias", "a: b", "--name", "null"],
+        ["--name=x"],
+        ["--nam", "x"],
     ],
-    ids=["name-dashed", "name", "aliases", "remote", "remotes", "all", "quoted-text"],
+    ids=[
+        "name-dashed",
+        "name",
+        "aliases",
+        "remote",
+        "remotes",
+        "all",
+        "quoted-text",
+        "equals-form",
+        "abbreviation",
+    ],
 )
 def test_every_option_is_written_as_python_does(extra, lone, machine, tmp_path):
     [(code, _, err)] = run(lone, machine, tmp_path, [*LINK, *extra], local(**{"a.md": "a\n"}))
@@ -347,8 +359,6 @@ DEFERRED = {
         {},
     ),
     "help": ([*LINK, "--help"], None, {}),
-    "equals-form": ([*LINK, "--name=x"], None, {}),
-    "abbreviation": ([*LINK, "--nam", "x"], None, {}),
     "repeated-name": ([*LINK, "--name", "a", "--name", "b"], None, {}),
     "dash-value": ([*LINK, "--name", "-a"], None, {}),
     "extra-word": ([*LINK, "extra"], None, {}),
