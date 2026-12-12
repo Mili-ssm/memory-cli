@@ -46,6 +46,8 @@ pub(super) struct Act<'m> {
 pub(super) enum Verdict<'m> {
     /// The line `refused\trow N\t...`.
     Refused(String),
+    /// The reason was refused by the scans: the line, and Python's message for standard error.
+    Barred(String, String),
     /// The pair is left as it is: the line, and the row for the bookkeeping.
     Nothing(Row, String),
     Act(Act<'m>),
@@ -154,8 +156,8 @@ impl<'m> Judge<'m> {
         None
     }
 
-    /// `_Run._row`. `touched` holds the handles earlier rows changed; `reason_ok` is the scan of a reason (an
-    /// `Err` is a reason the scans do not clear).
+    /// `_Run._row`. `touched` holds the handles earlier rows changed; `reason_ok` is the scan of a reason (`Some`
+    /// is the message of a reason the scans refuse).
     ///
     /// # Errors
     /// [`Outcome::Defer`] for what the port does not do exactly as Python.
@@ -164,7 +166,7 @@ impl<'m> Judge<'m> {
         number: usize,
         raw: &Json,
         touched: &HashSet<String>,
-        reason_ok: &mut dyn FnMut(&str) -> Result<(), Outcome>,
+        reason_ok: &mut dyn FnMut(&str) -> Result<Option<String>, Outcome>,
     ) -> Result<Verdict<'m>, Outcome> {
         let Some(row) = parse_row(number, raw) else {
             return Ok(Verdict::Refused(format!(
@@ -182,7 +184,11 @@ impl<'m> Judge<'m> {
             );
             return Ok(Verdict::Nothing(row, line));
         }
-        reason_ok(&row.reason)?;
+        if let Some(stderr) = reason_ok(&row.reason)? {
+            let line =
+                format!("refused\trow {number}\tthe reason was refused (secret or forbidden term)");
+            return Ok(Verdict::Barred(line, stderr));
+        }
         // distinct: the order carries no meaning
         let told = self.order(&row.a, &row.b);
         if row.decision != "distinct" && told.is_none() {

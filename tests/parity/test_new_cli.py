@@ -383,16 +383,6 @@ DEFERRED = {
     "body-missing": ([*knowledge(), "--body-file", "nowhere.txt"], {}, None),
     "body-blank": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("  \n\n")),
     "body-fence": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("---\nx\n")),
-    "body-secret": (
-        [*knowledge(), "--body-file", "body.txt"],
-        {},
-        body_of("password: hunter2hunter2\n"),
-    ),
-    "body-hard-term": (
-        [*knowledge(), "--body-file", "body.txt"],
-        {},
-        both(body_of("The zebra\n"), terms("zebra\n")),
-    ),
     "body-and-existing-note": (
         [*knowledge(slug="retry-with-a-token", topics="cache"), "--body-file", "body.txt"],
         {},
@@ -404,9 +394,6 @@ DEFERRED = {
         both(body_of("Text\n"), write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n")),
     ),
     "part-of": ([*knowledge(), "--part-of", "s:a#b"], {}, None),
-    "secret": (knowledge(claim="password: hunter2hunter2"), {}, None),
-    "hard-term": (knowledge(claim="The zebra limit"), {}, terms("zebra\n")),
-    "soft-term-unapproved": (knowledge(claim="The zebra limit"), {}, terms("soft: zebra\n")),
     "unknown-topic": (knowledge(topics="nowhere"), {}, None),
     "topic-without-root": (knowledge(topics="loose"), {}, None),
     "existing-note": (knowledge(slug="retry-with-a-token", topics="cache"), {}, None),
@@ -438,6 +425,30 @@ DEFERRED = {
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
 }
+
+
+SCAN_REFUSED = {
+    "secret": (knowledge(claim="password: hunter2hunter2"), None, 4),
+    "hard-term": (knowledge(claim="The zebra limit"), terms("zebra\n"), 4),
+    "soft-term-unapproved": (knowledge(claim="The zebra limit"), terms("soft: zebra\n"), 5),
+    "body-secret": (
+        [*knowledge(), "--body-file", "body.txt"],
+        body_of("password: hunter2hunter2\n"),
+        4,
+    ),
+    "body-hard-term": (
+        [*knowledge(), "--body-file", "body.txt"],
+        both(body_of("The zebra\n"), terms("zebra\n")),
+        4,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(SCAN_REFUSED))
+def test_a_scan_refusal_is_worded_as_python_words_it(case, lone, machine, tmp_path):
+    args, setup, expected = SCAN_REFUSED[case]
+    code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert code == expected and not out and err.startswith("mem: ")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

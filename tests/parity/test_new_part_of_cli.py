@@ -260,13 +260,17 @@ DEFERRED = {
         {"setup": synthesis_is(QUEUES.replace("\n", "\r\n"))},
     ),
     "existing-note": (linked(slug="retry-with-a-token", topics="cache"), {}),
-    "secret": (linked(claim="password: hunter2hunter2"), {}),
 }
 
 
 def test_a_sandboxed_session_writes_what_python_writes_with_part_of(lone, machine, tmp_path):
     code, _, _ = run_one(lone, machine, tmp_path, linked(), env={"MEM_SANDBOX": "1"})
     assert code == 0
+
+
+def test_a_secret_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, linked(claim="password: hunter2hunter2"))
+    assert code == 4 and not out and err.startswith("mem: ")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

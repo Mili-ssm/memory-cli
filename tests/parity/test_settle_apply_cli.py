@@ -639,14 +639,57 @@ def no_state(work: Path) -> None:
     (memories(work) / STATE).unlink()
 
 
+SECRET_REASONS = {
+    "supersede-secret-reason": (
+        verdicts([row("judged-n", "new-n", "supersede", "key AKIAIOSFODNN7EXAMPLE")]),
+        "row 1",
+    ),
+    "distinct-secret-reason": (
+        verdicts([
+            MERGE_M,
+            row("same-a", "same-b", "distinct", "key AKIAIOSFODNN7EXAMPLE"),
+        ]),
+        "row 2",
+    ),
+    "secret-reason": (
+        verdicts([row("judged-m", "new-m", "merge", "key AKIAIOSFODNN7EXAMPLE")]),
+        "row 1",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(SECRET_REASONS))
+def test_a_secret_reason_is_refused_on_its_row_as_python_refuses_it(name, lone, machine, tmp_path):
+    setup, where = SECRET_REASONS[name]
+    (code, out, err), _ = run_one(lone, machine, tmp_path, setup)
+    line = f"refused\t{where}\tthe reason was refused (secret or forbidden term)"
+    assert code == 0 and line in out.splitlines()
+    assert err
+
+
+def with_terms(text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    return setup
+
+
+@pytest.mark.parametrize("text", ["zebra\n", "soft: zebra\n"], ids=["hard", "soft-unapproved"])
+def test_a_reason_with_a_forbidden_term_is_refused_on_its_row_as_python_refuses_it(
+    text, lone, machine, tmp_path
+):
+    setup = together(
+        with_terms(text), verdicts([row("judged-m", "new-m", "merge", "the zebra pair")])
+    )
+    (code, out, err), _ = run_one(lone, machine, tmp_path, setup)
+    line = "refused\trow 1\tthe reason was refused (secret or forbidden term)"
+    assert code == 0 and line in out.splitlines()
+    assert err
+
+
 DEFERRED = {
-    "supersede-secret-reason": verdicts([
-        row("judged-n", "new-n", "supersede", "key AKIAIOSFODNN7EXAMPLE")
-    ]),
-    "distinct-secret-reason": verdicts([
-        MERGE_M,
-        row("same-a", "same-b", "distinct", "key AKIAIOSFODNN7EXAMPLE"),
-    ]),
     "supersede-old-with-a-datetime": together(
         with_text("judged-n", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
         verdicts([MERGE_M, row("judged-n", "new-n", "supersede")]),
@@ -666,7 +709,6 @@ DEFERRED = {
     "empty-file": verdicts(""),
     "bom": raw_bytes(b"\xef\xbb\xbf[]"),
     "not-utf8": raw_bytes(b"[\xff]"),
-    "secret-reason": verdicts([row("judged-m", "new-m", "merge", "key AKIAIOSFODNN7EXAMPLE")]),
     "no-state": together(no_state, verdicts([MERGE_M])),
     "bad-state": together(bad_state, verdicts([MERGE_M])),
     "a-directory": lambda work: verdicts_path(work).mkdir(),

@@ -244,3 +244,18 @@ mod under_the_lock {
         assert_eq!(last_seq(dir.path()).ok(), Some(3));
     }
 }
+
+#[test]
+fn an_error_after_a_barred_row_keeps_the_scan_message_python_printed_first() {
+    let ended = super::after_printed(
+        "mem: refused: a secret\n",
+        crate::memories::done(String::new(), "mem: boom\n".to_owned(), 1),
+    );
+    let crate::memories::Outcome::Done { stderr, code, .. } = ended else {
+        panic!("a done outcome stays done");
+    };
+    assert_eq!(
+        (stderr.as_str(), code),
+        ("mem: refused: a secret\nmem: boom\n", 1)
+    );
+}

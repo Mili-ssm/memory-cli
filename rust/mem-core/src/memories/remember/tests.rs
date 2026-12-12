@@ -111,7 +111,7 @@ fn a_global_write_goes_to_the_global_folder_and_makes_the_terms_list() {
 }
 
 #[test]
-fn a_global_write_that_may_start_a_settle_run_or_holds_a_term_is_deferred_before_any_write() {
+fn a_global_write_that_may_start_a_settle_run_is_deferred_and_a_term_refused_before_any_write() {
     let (world, folder) = global_world();
     let config = world.dir.path().join("config");
     let terms = config.join("agent-memory/forbidden-terms");
@@ -127,14 +127,15 @@ fn a_global_write_that_may_start_a_settle_run_or_holds_a_term_is_deferred_before
         Env::from_pairs(pairs)
     };
     let cwd = world.project.clone();
-    for (env, claim) in [
-        (base(&[("MEM_SETTLE_AUTO", "1")]), "Fine"),
-        (base(&[]), "About ACME"),
-    ] {
-        let mut global = call(&env, &cwd, "lesson", claim);
-        global.scope = Scope::Global;
-        assert!(matches!(run(&global), Outcome::Defer(_)), "{claim}");
-    }
+    let env = base(&[("MEM_SETTLE_AUTO", "1")]);
+    let mut global = call(&env, &cwd, "lesson", "Fine");
+    global.scope = Scope::Global;
+    assert!(matches!(run(&global), Outcome::Defer(_)));
+    // a hard term is refused as Python words it, with no write
+    let env = base(&[]);
+    let mut global = call(&env, &cwd, "lesson", "About ACME");
+    global.scope = Scope::Global;
+    assert!(matches!(run(&global), Outcome::Done { code: 4, .. }));
     assert!(!folder.exists());
 }
 

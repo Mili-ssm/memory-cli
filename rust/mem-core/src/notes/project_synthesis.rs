@@ -14,7 +14,7 @@ mod tree;
 use crate::config::Env;
 use crate::files;
 use crate::memories::locations::Locations;
-use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen};
+use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen_refusing};
 use crate::platform::safe_io;
 use crate::platform::sandbox;
 use crate::py;
@@ -119,7 +119,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
     let exists = |p: &str| !(cfg!(windows) && p.contains(':')) && top.join(p).exists();
     let paths = plan::covered(&listed, &exists).or_else(defer_unported)?;
-    screen(
+    screen_refusing(
         call.env,
         (&[call.heading, &body], &[]),
         "synthesis",

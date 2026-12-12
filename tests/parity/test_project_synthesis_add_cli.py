@@ -455,9 +455,6 @@ DEFERRED = {
     "heading-symbols": (add(heading="--- !!"), {}, None),
     "heading-blank": (add(heading="   "), {}, None),
     "heading-accent": (add(heading="Año nuevo"), {}, None),
-    "heading-secret": (add(heading="password: hunter2hunter2"), {}, None),
-    "text-secret": (add(), {}, body_of("api_key = 'sk-abcdefghijklmnopqrstuvwxyz0123456789'\n")),
-    "text-password": (add(), {}, body_of("password: hunter2hunter2\n")),
     "text-empty": (add(), {}, body_of("")),
     "text-heading": (add(), {}, body_of("Text\n\n## A heading\n\nmore\n")),
     "text-open-fence": (add(), {}, body_of("Text\n\n```\ncode\n")),
@@ -599,9 +596,28 @@ def test_a_call_outside_a_project_goes_to_python(lone, beside, machine, tmp_path
     defers((lone, beside, machine, tmp_path), add(body="../proj/body.txt"), where="elsewhere")
 
 
-@pytest.mark.parametrize(
-    "text", ["", "\n", "Text\n## Heading\n", "password: hunter2hunter2\n"], ids=repr
-)
+SECRETS = {
+    "heading-secret": (add(heading="password: hunter2hunter2"), body_of(BODY)),
+    "text-secret": (add(), body_of("api_key = 'sk-abcdefghijklmnopqrstuvwxyz0123456789'\n")),
+    "text-password": (add(), body_of("password: hunter2hunter2\n")),
+}
+
+
+@pytest.mark.parametrize("case", list(SECRETS))
+def test_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    args, setup = SECRETS[case]
+    code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert code != 0 and not out and err.startswith("mem: ")
+
+
+def test_a_secret_on_standard_input_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, add(body="-"), stdin="password: hunter2hunter2\n", setup=None
+    )
+    assert code != 0 and not out and err.startswith("mem: ")
+
+
+@pytest.mark.parametrize("text", ["", "\n", "Text\n## Heading\n"], ids=repr)
 def test_a_refused_text_on_standard_input_goes_to_python(text, lone, beside, machine, tmp_path):
     """The input is given, not inherited: an inherited stdin differs per runner."""
     defers((lone, beside, machine, tmp_path), add(body="-"), stdin=text, setup=None)

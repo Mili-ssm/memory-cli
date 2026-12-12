@@ -350,10 +350,25 @@ def test_a_status_refusal_comes_before_the_scan_of_the_terms(lone, machine, tmp_
     assert "run mem restore" in err
 
 
-def test_a_shrink_refusal_comes_after_the_list_of_terms_is_made(lone, beside, machine, tmp_path):
-    # the claim shrinks and hits a term: Python scans first, so the call is the scan's (the binary defers)
-    args = ["memory", "edit", "g-long", "--claim", "One two zebra"]
-    defers((lone, beside, machine, tmp_path), args, setup=terms("zebra\n"))
+def test_a_shrink_refusal_comes_after_the_list_of_terms_is_made(lone, machine, tmp_path):
+    # the claim shrinks and hits a term: Python scans first, so the refusal is the scan's (exit 4)
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["g-long", "--claim", "One two zebra"], setup=terms("zebra\n")
+    )
+    assert code == 4 and not out and err.startswith("mem: ")
+
+
+SECRETS = {
+    "secret": ["g-plain", "--claim", "password: hunter2hunter2"],
+    "secret-before-a-refusal": ["g-forgotten", "--claim", "password: hunter2hunter2"],
+    "secret-in-context": ["p-plain", "--context", "password: hunter2hunter2"],
+}
+
+
+@pytest.mark.parametrize("case", list(SECRETS))
+def test_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, SECRETS[case])
+    assert code == 4 and not out and err.startswith("mem: ")
 
 
 @pytest.mark.parametrize(
@@ -424,9 +439,6 @@ DEFERRED = {
     "body-file": (["g-plain", "--body-file", "body.txt"], {}),
     "body-stdin": (["g-plain", "--body-file", "-", "--claim", "Fine new claim words here"], {}),
     "reword-failed": (["g-short", "--reword-failed"], {}),
-    "secret": (["g-plain", "--claim", "password: hunter2hunter2"], {}),
-    "secret-before-a-refusal": (["g-forgotten", "--claim", "password: hunter2hunter2"], {}),
-    "secret-in-context": (["p-plain", "--context", "password: hunter2hunter2"], {}),
     "unbacked-short": (["g-plain", "--short", "It always works"], {}),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
     "no-such-handle": (["no-such-memory", "--claim", "Fine new claim words here"], {}),
@@ -466,12 +478,19 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), [*root, "memory", "edit", *rest], env=env)
 
 
-@pytest.mark.parametrize("text", ["zebra\n", "soft: ZEBRA\n", b"\xff\xfe not utf-8\n"])
-def test_a_text_with_a_term_or_an_unreadable_list_goes_to_python(
-    text, lone, beside, machine, tmp_path
+@pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])
+def test_a_text_with_a_forbidden_term_is_refused_as_python_refuses_it(
+    text, code, lone, machine, tmp_path
 ):
+    got, out, err = run_one(
+        lone, machine, tmp_path, ["g-plain", "--claim", "The Zebra claim"], setup=terms(text)
+    )
+    assert got == code and not out and err.startswith("mem: ")
+
+
+def test_a_text_with_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
     args = ["memory", "edit", "g-plain", "--claim", "The Zebra claim"]
-    defers((lone, beside, machine, tmp_path), args, setup=terms(text))
+    defers((lone, beside, machine, tmp_path), args, setup=terms(b"\xff\xfe not utf-8\n"))
 
 
 @pytest.mark.skipif(
