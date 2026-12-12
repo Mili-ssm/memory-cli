@@ -18,9 +18,11 @@
 //! Python: they take values that start with a dash, negative numbers, repeated or abbreviated options, where
 //! argparse's abbreviation and prefix rules decide and clap would word or read them differently.
 
+mod canonical;
 mod options;
 mod unparsed;
 
+pub(crate) use canonical::canonical;
 pub(crate) use unparsed::unparsed;
 
 use clap::{ArgMatches, Command, error::ErrorKind};

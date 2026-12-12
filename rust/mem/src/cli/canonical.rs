@@ -1,0 +1,277 @@
+//! The command line the native commands read: every spelling argparse accepts that the per-command parsers do not
+//! (an unambiguous abbreviation of a long option, `--opt=value` for an option that takes a value) written in its
+//! canonical form (`--option value`). `main` hands the native commands this line and Python the original one.
+//!
+//! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
+//! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an
+//! option of several values, a value that starts with a dash, the `--` separator, an unknown or ambiguous option, a
+//! command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
+//! as it does today.
+
+use super::options::{NODES, Node, Opt, Takes};
+use super::unparsed::{Resolved, find, is_option_like, resolve, split_equals};
+use std::ffi::OsString;
+
+/// `args` (without the program name) with the spellings above rewritten; equal to `args` when nothing applies.
+pub(crate) fn canonical(args: &[OsString]) -> Vec<OsString> {
+    canonical_in(NODES, args)
+}
+
+fn canonical_in(nodes: &[Node], args: &[OsString]) -> Vec<OsString> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut at = 0;
+    at += root(args, &mut out);
+    walk(nodes, &args[at..], &mut out);
+    out
+}
+
+/// Copies the words of the top-level `--root` option (`--root` itself is read by `cli::split_args`; the parser's other
+/// option is `-h`), spelling an abbreviation in full; returns how many words it read.
+fn root(args: &[OsString], out: &mut Vec<OsString>) -> usize {
+    let Some(word) = args.first().and_then(|word| word.to_str()) else {
+        return 0;
+    };
+    let (name, explicit) = match word.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (word, None),
+    };
+    // `--r` .. `--root`: `--help` and `-h` share no prefix with them beyond `--`
+    if name.len() < 3 || name == "--root" || !"--root".starts_with(name) {
+        return 0;
+    }
+    match (explicit, args.get(1)) {
+        (Some(value), _) if !value.starts_with('-') => out.push(format!("--root={value}").into()),
+        (None, Some(value)) if value.to_str().is_some_and(|v| !v.starts_with('-')) => {
+            out.extend(["--root".into(), value.clone()]);
+            return 2;
+        }
+        _ => return 0,
+    }
+    1
+}
+
+fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
+    let mut node: Option<&Node> = None;
+    let mut words = args.iter().enumerate();
+    while let Some((at, arg)) = words.next() {
+        let Some(word) = arg.to_str() else {
+            return stop(args, at, out);
+        };
+        let Some(current) = node else {
+            // the first word is the command
+            match find(nodes, word) {
+                Some(command) => node = Some(command),
+                None => return stop(args, at, out),
+            }
+            out.push(arg.clone());
+            continue;
+        };
+        if word == "--" {
+            return stop(args, at, out);
+        }
+        if !is_option_like(word) {
+            if !current.subcommands.is_empty() {
+                match current
+                    .subcommands
+                    .contains(&word)
+                    .then(|| find(nodes, &format!("{} {word}", current.path)))
+                    .flatten()
+                {
+                    Some(sub) => node = Some(sub),
+                    None => return stop(args, at, out),
+                }
+            }
+            out.push(arg.clone());
+            continue;
+        }
+        // argparse matches the name of an option word before it looks at spaces or numbers in it
+        if !word.starts_with("--") {
+            return stop(args, at, out);
+        }
+        let (name, explicit) = split_equals(current, word);
+        let Resolved::One(opt, _) = resolve(current, name, word) else {
+            return stop(args, at, out);
+        };
+        let Some(long) = spelling(opt, name) else {
+            return stop(args, at, out);
+        };
+        match (opt.takes, explicit) {
+            (Takes::Nothing | Takes::Help, None) => out.push(long.into()),
+            (Takes::One, Some(value)) if !value.is_empty() && !value.starts_with('-') => {
+                out.extend([long.into(), value.into()]);
+            }
+            (Takes::One, None) => {
+                let value = words.next().map(|(_, value)| value);
+                match value.and_then(|value| value.to_str()) {
+                    // a word that starts with no dash is a value whatever it holds
+                    Some(text) if !is_option_like(text) => {
+                        out.extend([long.into(), text.into()]);
+                    }
+                    _ => return stop(args, at, out),
+                }
+            }
+            // a flag with a value (argparse refuses it), an empty or dash-led value, several values
+            _ => return stop(args, at, out),
+        }
+    }
+}
+
+/// The long spelling of `opt` that `name` is, or an unambiguous prefix of.
+fn spelling(opt: &Opt, name: &str) -> Option<&'static str> {
+    let mut matches = opt
+        .names
+        .iter()
+        .copied()
+        .filter(|spelling| spelling.starts_with("--") && spelling.starts_with(name));
+    let exact = opt.names.iter().copied().find(|spelling| *spelling == name);
+    exact.or_else(|| matches.next().filter(|_| matches.next().is_none()))
+}
+
+/// Leaves the words from `at` on as they were written.
+fn stop(args: &[OsString], at: usize, out: &mut Vec<OsString>) {
+    out.extend_from_slice(&args[at..]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn canon(words: &[&str]) -> Vec<String> {
+        let args: Vec<OsString> = words.iter().map(OsString::from).collect();
+        canonical(&args)
+            .into_iter()
+            .map(|word| word.into_string().unwrap())
+            .collect()
+    }
+
+    fn same(words: &[&str]) {
+        assert_eq!(canon(words), words, "{words:?} must stay as written");
+    }
+
+    #[test]
+    fn an_abbreviation_is_spelled_in_full() {
+        assert_eq!(
+            canon(&["remember", "--clai", "x", "--kin", "fact"]),
+            ["remember", "--claim", "x", "--kind", "fact"]
+        );
+        assert_eq!(
+            canon(&["confirm", "--glo", "a"]),
+            ["confirm", "--global", "a"]
+        );
+    }
+
+    #[test]
+    fn an_equals_form_becomes_two_words() {
+        assert_eq!(
+            canon(&["remember", "--claim=x y", "--kind=fact"]),
+            ["remember", "--claim", "x y", "--kind", "fact"]
+        );
+        assert_eq!(
+            canon(&["remember", "--cla=x"]),
+            ["remember", "--claim", "x"]
+        );
+    }
+
+    #[test]
+    fn what_argparse_would_refuse_or_read_unclearly_stays() {
+        // ambiguous (`--s` is `--source`, `--seen-on`)
+        same(&["confirm", "--s", "x"]);
+        // a flag given a value
+        same(&["confirm", "--global=x"]);
+        // a value that starts with a dash, or is empty
+        same(&["remember", "--claim=-x"]);
+        same(&["remember", "--claim="]);
+        same(&["remember", "--claim", "-5"]);
+        // an unknown option, a short option
+        same(&["remember", "--bogus=x", "--clai", "y"]);
+        same(&["remember", "-hx", "--clai", "y"]);
+    }
+
+    #[test]
+    fn the_words_from_the_first_unmodelled_one_stay() {
+        assert_eq!(
+            canon(&["remember", "--clai", "x", "--", "--kin", "y"]),
+            ["remember", "--claim", "x", "--", "--kin", "y"]
+        );
+        assert_eq!(
+            canon(&["remember", "--clai", "x", "-5", "--kin", "y"]),
+            ["remember", "--claim", "x", "-5", "--kin", "y"]
+        );
+        same(&["no-such-command", "--clai", "x"]);
+        same(&[]);
+    }
+
+    #[test]
+    fn the_root_option_and_the_subcommand_path_are_followed() {
+        assert_eq!(
+            canon(&["--ro", "/s", "synthesis", "split", "--hel"]),
+            ["--root", "/s", "synthesis", "split", "--help"]
+        );
+        assert_eq!(
+            canon(&["--roo=/s", "memories", "--hel"]),
+            ["--root=/s", "memories", "--help"]
+        );
+        same(&["--root", "/s", "memories"]);
+        same(&["--root=/s", "memories"]);
+        same(&["--ro", "-x", "memories", "--hel"]);
+    }
+
+    #[test]
+    fn a_table_with_its_own_rules_is_followed() {
+        const fn opt(names: &'static [&'static str], takes: Takes) -> Opt {
+            Opt {
+                names,
+                takes,
+                choices: &[],
+                required: false,
+            }
+        }
+        static OPTIONS: [Opt; 3] = [
+            opt(&["--claim"], Takes::One),
+            opt(&["--clip"], Takes::Nothing),
+            opt(&["--many"], Takes::Other),
+        ];
+        let node = |path, abbrev, subcommands| Node {
+            path,
+            abbrev,
+            positionals: true,
+            options: &OPTIONS,
+            subcommands,
+        };
+        let table = [
+            node("plain", false, &[]),
+            node("group", true, &["leaf", "alias"]),
+            node("group leaf", true, &[]),
+            node("group alias", false, &[]),
+        ];
+        let run = |words: &[&str]| {
+            let args: Vec<OsString> = words.iter().map(OsString::from).collect();
+            canonical_in(&table, &args)
+                .into_iter()
+                .map(|word| word.into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        // no abbreviation where the parser forbids it, but the `=` form is read
+        assert_eq!(run(&["plain", "--cla", "x"]), ["plain", "--cla", "x"]);
+        assert_eq!(run(&["plain", "--claim=x"]), ["plain", "--claim", "x"]);
+        // a subcommand and its alias are judged by their own parser
+        assert_eq!(
+            run(&["group", "leaf", "--cla", "x"]),
+            ["group", "leaf", "--claim", "x"]
+        );
+        assert_eq!(
+            run(&["group", "alias", "--cla", "x"]),
+            ["group", "alias", "--cla", "x"]
+        );
+        // an option of several values stops the walk
+        assert_eq!(
+            run(&["group", "leaf", "--many", "x", "--cla", "y"]),
+            ["group", "leaf", "--many", "x", "--cla", "y"]
+        );
+        // `--cl` is `--claim` or `--clip`
+        assert_eq!(
+            run(&["group", "leaf", "--cl", "x"]),
+            ["group", "leaf", "--cl", "x"]
+        );
+    }
+}

@@ -105,7 +105,8 @@ fn main() {
         Deferral::unclassified("MEM_IMPL=python forces the Python engine")
     } else {
         match preflight(&env) {
-            Preflight::Go => match ported(&args) {
+            // the native commands read the canonical spelling; Python gets the original line below
+            Preflight::Go => match ported(&cli::canonical(&args)) {
                 Ok(code) => std::process::exit(code),
                 Err(why) => why,
             },
