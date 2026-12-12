@@ -8,8 +8,12 @@
 //! registry for this command. The warning about uncommitted files comes after the write, from what git said before it
 //! (the write touches only the memory folder, which the freshness check leaves out).
 
+mod load;
+mod manage;
 mod plan;
 mod tree;
+
+pub use manage::{confirm_part, list_parts};
 
 use crate::config::Env;
 use crate::files;
@@ -48,11 +52,8 @@ fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String>
 }
 
 /// The project's memory folder and the working tree its paths are in.
-fn locate(call: &Request) -> Result<(PathBuf, PathBuf, Option<String>), Outcome> {
-    let (Some(cwd), Ok(folders)) = (
-        call.cwd,
-        Locations::new(call.env, sandbox::active(call.env)),
-    ) else {
+fn locate(env: &Env, cwd: Option<&Path>) -> Result<(PathBuf, PathBuf, Option<String>), Outcome> {
+    let (Some(cwd), Ok(folders)) = (cwd, Locations::new(env, sandbox::active(env))) else {
         return defer_unported("a place Python resolves differently");
     };
     let Ok(Some(root)) = folders.project_root(cwd, None) else {
@@ -61,7 +62,7 @@ fn locate(call: &Request) -> Result<(PathBuf, PathBuf, Option<String>), Outcome>
     let Ok(folder) = folders.memory_folder(&root) else {
         return defer_unported("a linked project folder");
     };
-    let top = tree::worktree(cwd, &root, call.env);
+    let top = tree::worktree(cwd, &root, env);
     let head = tree::head_commit(&top);
     Ok((folder, top, head))
 }
@@ -111,7 +112,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     if !NAMES.contains(&call.name) {
         return defer_byte_exact("a name Python refuses");
     }
-    let (memory, top, head) = locate(call)?;
+    let (memory, top, head) = locate(call.env, call.cwd)?;
     let Some(body) = read_body(call.body_file, call.stdin) else {
         return defer_unported("a text Python reads differently or refuses");
     };
@@ -147,13 +148,18 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
         .is_some_and(|h| tree::changed(&top, h, &paths));
     let reference = format!("p:{}#{}", call.name, part.handle);
     let warning = if uncommitted {
-        format!(
-            "mem: {reference} covers files with uncommitted changes; it will read possibly stale until you confirm it after committing.\n"
-        )
+        stale_warning(&reference)
     } else {
         String::new()
     };
     Ok(done(format!("{reference}\n"), warning, 0))
+}
+
+/// `_warn_uncommitted`.
+fn stale_warning(reference: &str) -> String {
+    format!(
+        "mem: {reference} covers files with uncommitted changes; it will read possibly stale until you confirm it after committing.\n"
+    )
 }
 
 /// The side effects in Python's order: the folder (only for a file that is not there yet), then the file.
