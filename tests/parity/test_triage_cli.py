@@ -291,7 +291,6 @@ DEFERRED = {
     "reject-would-unlink": (["triage", "reject", "g-pending"], {}),
     "reject-project-scope": (["triage", "reject", "p-pending", "--project-scope"], {}),
     "root-not-a-folder": (["--root", "NOWHERE", "triage", "hold", "g-plain", "--because", "x"], {}),
-    "hold-secret": (["triage", "hold", "g-plain", "--because", "password: hunter2hunter2"], {}),
     "no-verb": (["triage"], {}),
     "unknown-verb": (["triage", "bogus", "g-plain"], {}),
     "abbreviated-verb": (["triage", "hol", "g-plain", "--because", "x"], {}),
@@ -322,12 +321,33 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-@pytest.mark.parametrize("text", ["zebra\n", "soft: ZEBRA\n", b"\xff\xfe not utf-8\n"])
-def test_a_reason_with_a_term_or_an_unreadable_list_goes_to_python(
-    text, lone, beside, machine, tmp_path
+def test_a_reason_with_a_secret_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["triage", "hold", "g-plain", "--because", "password: hunter2hunter2"],
+    )
+    assert code != 0 and not out and err.startswith("mem: ")
+
+
+@pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])
+def test_a_reason_with_a_forbidden_term_is_refused_as_python_refuses_it(
+    text, code, lone, machine, tmp_path
 ):
+    got, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["triage", "hold", "g-plain", "--because", "the Zebra"],
+        setup=terms(text),
+    )
+    assert got == code and not out and err.startswith("mem: ")
+
+
+def test_a_reason_with_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
     defers(
         (lone, beside, machine, tmp_path),
         ["triage", "hold", "g-plain", "--because", "the Zebra"],
-        setup=terms(text),
+        setup=terms(b"\xff\xfe not utf-8\n"),
     )

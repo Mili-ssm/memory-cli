@@ -365,9 +365,6 @@ def defers(rig, args, **options):
 
 
 DEFERRED = {
-    "refute-secret": (["refute", "live-lesson", "--because", "password: hunter2hunter2"], {}),
-    "forget-secret": (["forget", "live-lesson", "--because", "ghp_" + "a" * 30], {}),
-    "global-secret": (["forget", "--global", "g-lesson", "--because", "token = abcdefghijkl"], {}),
     "no-handle": (["refute"], {}),
     "two-handles": (["refute", "live-lesson", "decision"], {}),
     "missing-value": (["refute", "live-lesson", "--because"], {}),
@@ -428,14 +425,38 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-@pytest.mark.parametrize("text", ["zebra\n", "soft: ZEBRA\n", b"\xff\xfe not utf-8\n"])
-def test_a_reason_with_a_term_or_an_unreadable_list_goes_to_python(
-    text, lone, beside, machine, tmp_path
+SECRET_REASONS = {
+    "refute-secret": ["refute", "live-lesson", "--because", "password: hunter2hunter2"],
+    "forget-secret": ["forget", "live-lesson", "--because", "ghp_" + "a" * 30],
+    "global-secret": ["forget", "--global", "g-lesson", "--because", "token = abcdefghijkl"],
+}
+
+
+@pytest.mark.parametrize("case", list(SECRET_REASONS))
+def test_a_reason_with_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, SECRET_REASONS[case])
+    assert code != 0 and not out and err.startswith("mem: ")
+
+
+@pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])
+def test_a_reason_with_a_forbidden_term_is_refused_as_python_refuses_it(
+    text, code, lone, machine, tmp_path
 ):
+    got, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["forget", "--global", "g-lesson", "--because", "the Zebra"],
+        setup=terms(text),
+    )
+    assert got == code and not out and err.startswith("mem: ")
+
+
+def test_a_reason_with_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
     defers(
         (lone, beside, machine, tmp_path),
         ["forget", "--global", "g-lesson", "--because", "the Zebra"],
-        setup=terms(text),
+        setup=terms(b"\xff\xfe not utf-8\n"),
     )
 
 

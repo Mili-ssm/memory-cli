@@ -439,25 +439,30 @@ def test_a_refusal_is_worded_as_python_words_it(case, lone, machine, tmp_path):
     assert code == 2 and not out and err.startswith("mem: ")
 
 
+SECRET = "ghp_abcdefghijklmnopqrstuvwxyz"
+SECRET_REFUSED = {
+    "secret": [*LESSON, "password = hunter2hunter2"],
+    "secret-url": [*LESSON, "see https://user:pw@host/x"],
+    "secret-in-source": [*LESSON, "x y", "--source", SECRET],
+    "secret-in-short": [*LESSON, "x y", "--short", "password = hunter2hunter2"],
+    "global-secret": [*LESSON, "password = hunter2hunter2", "--global"],
+    "global-secret-in-source": [*LESSON, "x y", "--source", SECRET, "--global"],
+}
+
+
+@pytest.mark.parametrize("case", list(SECRET_REFUSED))
+def test_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(SECRET_REFUSED[case])])
+    assert code != 0 and not out and err.startswith("mem: ")
+
+
 DEFERRED = {
     "global-settle-flag": ([*LESSON, "x y", "--global"], {"MEM_SETTLE_AUTO": "1"}, "project"),
-    "global-secret": ([*LESSON, "password = hunter2hunter2", "--global"], {}, "project"),
-    "global-secret-in-source": (
-        [*LESSON, "x y", "--source", "ghp_abcdefghijklmnopqrstuvwxyz", "--global"],
-        {},
-        "project",
-    ),
     "global-uncertain-context": (
         [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
         {},
         "project",
     ),
-    "secret-in-source": (
-        [*LESSON, "x y", "--source", "ghp_abcdefghijklmnopqrstuvwxyz"],
-        {},
-        "project",
-    ),
-    "secret-in-short": ([*LESSON, "x y", "--short", "password = hunter2hunter2"], {}, "project"),
     "transcript-with-an-end": (
         [
             *LESSON,
@@ -502,8 +507,6 @@ DEFERRED = {
     "for": ([*LESSON, "x y", "--for", "3d"], {}, "project"),
     "body-stdin": ([*LESSON, "x y", "--body-file", "-"], {}, "project"),
     "body-missing": ([*LESSON, "x y", "--body-file", "nowhere.md"], {}, "project"),
-    "secret": ([*LESSON, "password = hunter2hunter2"], {}, "project"),
-    "secret-url": ([*LESSON, "see https://user:pw@host/x"], {}, "project"),
     "unicode-table": ([*LESSON, "Armenian աբգ letters"], {}, "project"),
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
     "missing-claim": (["remember", "--kind", "lesson"], {}, "project"),
@@ -771,10 +774,18 @@ def test_an_approved_soft_term_lets_a_global_write_through(lone, machine, tmp_pa
 
 
 @pytest.mark.parametrize(
-    "case",
-    ["hard", "hard-in-source", "hard-in-slug", "soft-unapproved", "accent-and-case"],
+    "case, code",
+    [
+        ("hard", 4),
+        ("hard-in-source", 4),
+        ("hard-in-slug", 4),
+        ("soft-unapproved", 5),
+        ("accent-and-case", 4),
+    ],
 )
-def test_a_forbidden_term_hands_the_global_write_to_python(case, lone, beside, machine, tmp_path):
+def test_a_forbidden_term_is_refused_on_a_global_write_as_python_refuses_it(
+    case, code, lone, machine, tmp_path
+):
     claim, extra, text = {
         "hard": ("Option claim", [], "claim\n"),
         "hard-in-source": ("Plain", ["--source", "see Acme"], "acme\n"),
@@ -782,14 +793,14 @@ def test_a_forbidden_term_hands_the_global_write_to_python(case, lone, beside, m
         "soft-unapproved": ("Option claim", [], "soft: option\n"),
         "accent-and-case": ("Caf\u00e9 claim", [], "CAFE\n"),
     }[case]
-    err = deferred(
-        (lone, beside),
+    [(got, out, err)] = compare(
+        lone,
         machine,
         tmp_path,
         [Call([*LESSON, claim, "--global", *extra])],
         terms(text),
     )
-    assert "mem-py" in err
+    assert got == code and not out and err.startswith("mem: ")
 
 
 def test_a_list_that_cannot_be_read_hands_the_global_write_to_python(

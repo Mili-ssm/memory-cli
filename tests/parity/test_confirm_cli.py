@@ -851,10 +851,43 @@ def test_a_note_that_matches_no_term_goes_through_on_a_global_memory(text, lone,
     assert code == 0
 
 
-@pytest.mark.parametrize("text", ["zebra\n", "soft: ZEBRA\n", b"\xff\xfe not utf-8\n"])
-def test_a_note_with_a_term_or_an_unreadable_list_goes_to_python(
-    text, lone, beside, machine, tmp_path
+@pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])
+def test_a_note_with_a_forbidden_term_is_refused_as_python_refuses_it(
+    text, code, lone, machine, tmp_path
 ):
+    calls = [Call(["confirm", "--global", "g-lesson", "--source", "x", "--note", "the Zebra"])]
+    [(got, out, err)] = compare(lone, machine, tmp_path, calls, terms(text))
+    assert got == code and not out and err.startswith("mem: ")
+
+
+SECRET_NOTES = {
+    "note-with-a-secret": [
+        "confirm",
+        "live-lesson",
+        "--source",
+        "x",
+        "--note",
+        "password: hunter2hunter2",
+    ],
+    "note-with-a-secret-alone": ["confirm", "live-lesson", "--note", "ghp_" + "a" * 30],
+    "by-owner-note-with-a-secret": [
+        "confirm",
+        "transcript",
+        "--by-owner",
+        "--note",
+        "token = abcdefghijkl",
+    ],
+}
+
+
+@pytest.mark.parametrize("case", list(SECRET_NOTES))
+def test_a_note_with_a_secret_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(SECRET_NOTES[case])])
+    assert code != 0 and not out and err.startswith("mem: ")
+
+
+def test_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
+    text = b"\xff\xfe not utf-8\n"
     calls = [Call(["confirm", "--global", "g-lesson", "--source", "x", "--note", "the Zebra"])]
     compare(beside, machine, tmp_path / "beside", calls, terms(text))
     work = reset(machine, tmp_path / "lone")
@@ -906,15 +939,6 @@ DEFERRED = {
     "repeated-option": (["confirm", "live-lesson", "--for", "3d", "--for", "4d"], {}),
     "dash-value": (["confirm", "live-lesson", "--source", "x", "--note", "-text"], {}),
     "missing-value": (["confirm", "live-lesson", "--for"], {}),
-    "note-with-a-secret": (
-        ["confirm", "live-lesson", "--source", "x", "--note", "password: hunter2hunter2"],
-        {},
-    ),
-    "note-with-a-secret-alone": (["confirm", "live-lesson", "--note", "ghp_" + "a" * 30], {}),
-    "by-owner-note-with-a-secret": (
-        ["confirm", "transcript", "--by-owner", "--note", "token = abcdefghijkl"],
-        {},
-    ),
     "equals-form": (["confirm", "live-lesson", "--for=3d"], {}),
     "no-handle": (["confirm"], {}),
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
