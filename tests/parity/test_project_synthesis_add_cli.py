@@ -556,8 +556,6 @@ DEFERRED = {
             ),
         ),
     ),
-    "list": (["project-synthesis", "list"], {}, None),
-    "confirm": (["project-synthesis", "confirm", "p:plans#the-plan"], {}, None),
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "repeated-option": ([*add(), "--paths", "docs"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
