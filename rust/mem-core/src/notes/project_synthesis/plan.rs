@@ -49,7 +49,7 @@ pub(super) fn split_paths(arg: &str) -> Vec<String> {
 }
 
 /// `_bad_path`.
-fn bad_path(p: &str) -> bool {
+pub(super) fn bad_path(p: &str) -> bool {
     if p.is_empty()
         || p != py::strip(p)
         || p.starts_with('/')
@@ -121,28 +121,32 @@ fn check_body(body: &str) -> Result<(), Refused> {
     Ok(())
 }
 
-/// `_parse_stamp` as a test: `Covers: <paths> | updated <YYYY-MM-DD> at <12 hex digits or no-commit>`, the date real.
+/// What a stamp line says: the paths it covers and the commit (`None` for `no-commit`).
+pub(super) struct Stamp {
+    pub paths: Vec<String>,
+    pub commit: Option<String>,
+}
+
+/// `_parse_stamp` as a test.
 pub(super) fn is_stamp(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("Covers: ") else {
-        return false;
-    };
-    let Some((paths, rest)) = rest.split_once('|') else {
-        return false;
-    };
-    let Some(paths) = paths.strip_suffix(' ') else {
-        return false;
-    };
-    let Some(rest) = rest.strip_prefix(" updated ") else {
-        return false;
-    };
-    let Some((date, commit)) = rest.split_once(" at ") else {
-        return false;
-    };
+    parse_stamp(line).is_some()
+}
+
+/// `_parse_stamp`: `Covers: <paths> | updated <YYYY-MM-DD> at <12 hex digits or no-commit>`, the date real.
+pub(super) fn parse_stamp(line: &str) -> Option<Stamp> {
+    let rest = line.strip_prefix("Covers: ")?;
+    let (paths, rest) = rest.split_once('|')?;
+    let paths = paths.strip_suffix(' ')?;
+    let rest = rest.strip_prefix(" updated ")?;
+    let (date, commit) = rest.split_once(" at ")?;
     let hex = commit.len() == 12
         && commit
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    !paths.is_empty() && is_date(date) && (hex || commit == NO_COMMIT)
+    (!paths.is_empty() && is_date(date) && (hex || commit == NO_COMMIT)).then(|| Stamp {
+        paths: paths.split(", ").map(str::to_owned).collect(),
+        commit: hex.then(|| commit.to_owned()),
+    })
 }
 
 /// `datetime.date.fromisoformat` for `YYYY-MM-DD`.
@@ -173,7 +177,7 @@ fn is_date(text: &str) -> bool {
 }
 
 /// `_render_stamp`.
-fn stamp(paths: &[String], today: &str, commit: Option<&str>) -> String {
+pub(super) fn stamp(paths: &[String], today: &str, commit: Option<&str>) -> String {
     format!(
         "Covers: {} | updated {today} at {}",
         paths.join(", "),

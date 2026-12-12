@@ -81,11 +81,31 @@ fn listed(tree: &Path, args: &[&str], paths: &[String]) -> Option<String> {
     git(tree, &all)
 }
 
-/// `freshness` is `changed`: the stamp's commit exists, and a covered path differs from it or is missing. `false`
-/// where git cannot say (`unknown`).
-pub(super) fn changed(tree: &Path, commit: &str, paths: &[String]) -> bool {
+/// `freshness`: what a stamp says about the files it covers, since the commit it was written at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Freshness {
+    Fresh,
+    Changed,
+    Unknown,
+}
+
+impl Freshness {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Self::Fresh => "fresh",
+            Self::Changed => "changed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// `freshness`: `Unknown` where git cannot say (no commit in the stamp or in the repository, a failed call).
+pub(super) fn freshness(tree: &Path, commit: Option<&str>, paths: &[String]) -> Freshness {
+    let Some(commit) = commit else {
+        return Freshness::Unknown;
+    };
     if git(tree, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_none() {
-        return false;
+        return Freshness::Unknown;
     }
     let diff = listed(
         tree,
@@ -98,17 +118,26 @@ pub(super) fn changed(tree: &Path, commit: &str, paths: &[String]) -> bool {
         paths,
     );
     let (Some(diff), Some(status)) = (diff, status) else {
-        return false;
+        return Freshness::Unknown;
     };
     let Some(prefix) = git(tree, &["rev-parse", "--show-prefix"]) else {
-        return false;
+        return Freshness::Unknown;
     };
     let own = format!("{}{PROJECT_DIR}/", py::strip(&prefix));
     let touched = names(&diff, false)
         .into_iter()
         .chain(names(&status, true))
         .any(|name| !name.starts_with(&own));
-    touched || paths.iter().any(|p| !tree.join(p).exists())
+    if touched || paths.iter().any(|p| !tree.join(p).exists()) {
+        Freshness::Changed
+    } else {
+        Freshness::Fresh
+    }
+}
+
+/// `covers_uncommitted` for a `commit` that is `HEAD`: `freshness` is `changed`.
+pub(super) fn changed(tree: &Path, commit: &str, paths: &[String]) -> bool {
+    freshness(tree, Some(commit), paths) == Freshness::Changed
 }
 
 #[cfg(test)]
