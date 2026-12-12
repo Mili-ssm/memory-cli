@@ -25,8 +25,10 @@ const SESSION_VARS: [&str; 8] = [
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
 ];
-/// The brief, embedded from `memory_cli/synthesize/briefs/` when the binary is built (the wheel is built from the same
-/// tree, so it matches the package Python reads it from); a run needs no Python installation to find it.
+/// The brief inside the Python package, which Python reads at run time (`SYNTHESIZE_BRIEFS`).
+const BRIEF_PATH: &str = "memory_cli/synthesize/briefs/settle-brief.md";
+/// The same brief embedded when the binary is built (the wheel is built from the same tree), for a run with no
+/// Python installation beside the binary; with one, its own copy is read, as Python does.
 const BRIEF: &str = include_str!("../../../../../memory_cli/synthesize/briefs/settle-brief.md");
 const LOCK_NAME: &str = "run.lock";
 
@@ -226,7 +228,10 @@ fn package_of(env: &Env) -> Option<Package> {
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> {
     claude_runner(args, env)?;
     let package = package_of(env)?;
-    let brief = py::universal_newlines(BRIEF);
+    let brief = py::universal_newlines(&match &package {
+        Package::At(folder) => std::fs::read_to_string(folder.join(BRIEF_PATH)).ok()?,
+        Package::Absent => BRIEF.to_owned(),
+    });
     let mem = sibling_mem()?;
     let dir = state_of(store, env)?;
     // a `{NAME}` left in the brief (or one a path would bring in) is an assertion failure after the run started
