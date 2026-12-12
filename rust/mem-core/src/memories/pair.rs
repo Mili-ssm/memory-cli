@@ -4,7 +4,7 @@
 //! `verdicts._is_fatal`).
 
 use super::command::act::{Call, refusal};
-use super::command::scope::{self, held};
+use super::command::scope::{self, Naming};
 use super::command::{
     Outcome, defer_byte_exact, defer_unported, done, in_read_only_store, log_usage_line,
     refresh_registry,
@@ -55,17 +55,9 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
         return defer_byte_exact("the same memory twice: Python words the refusal");
     }
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
-    let list = if call.is_global {
-        &scopes.global
-    } else {
-        &scopes.project
-    };
-    let (Some(first), Some(second)) = (held(list, name(call.handle)), held(list, name(other)))
-    else {
-        if let Some(refused) = scopes.nowhere(&[call.handle, other], call.is_global)? {
-            return Err(refused);
-        }
-        return defer_unported("a handle that is not in the scope the call names");
+    let picked = scopes.pick(&[call.handle, other], call.is_global, Naming::GlobalFlag)?;
+    let [first, second] = picked[..] else {
+        return defer_unported("a pair that is not two records");
     };
     let both = [first, second];
     writable_records(call.store, both)?;

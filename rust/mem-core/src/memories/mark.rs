@@ -6,6 +6,7 @@
 use super::Memory;
 use super::command::Outcome;
 use super::command::act::{Call, Command, Effect, Plan, run as act};
+use super::command::scope::Naming;
 use crate::py::strip;
 use crate::yaml::Value;
 
@@ -25,7 +26,7 @@ const REFUTE: Mark = Mark {
         refuses_moved: true,
         takes_approval: true,
         undoes_failure: false,
-        project_only: false,
+        naming: Naming::GlobalFlag,
     },
     status: "refuted",
     heading: "Refuted",
@@ -39,7 +40,7 @@ const FORGET: Mark = Mark {
         refuses_moved: true,
         takes_approval: true,
         undoes_failure: false,
-        project_only: false,
+        naming: Naming::GlobalFlag,
     },
     status: "forgotten",
     heading: "Forgotten",

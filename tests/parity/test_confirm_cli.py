@@ -31,6 +31,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -523,6 +524,35 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+NOT_IN_THE_SCOPE = {
+    "unknown": ["confirm", "no-such-memory"],
+    "by-owner-unknown": ["confirm", "no-such-memory", "--by-owner"],
+    "empty": ["confirm", ""],
+    "global-missing": ["confirm", "--global", "no-such-memory"],
+    "global-flag-project-handle": ["confirm", "--global", "decision"],
+    "child": ["confirm", "child-lesson"],
+    "child-with-global-flag": ["confirm", "--global", "m:child-lesson"],
+}
+
+
+@pytest.mark.parametrize("case", list(NOT_IN_THE_SCOPE))
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_handle_not_in_the_chosen_scope_is_refused_as_python_refuses_it(
+    case, env, lone, machine, tmp_path
+):
+    [(code, _, err)] = compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(NOT_IN_THE_SCOPE[case], env=env)],
+        child_project({"child-lesson": RECORDS["live-lesson"]}),
+    )
+    assert code == 2
+    assert ("belongs to the child project child (child)" in err) == (
+        case.startswith("child") and not env
+    )
+
+
 BY_OWNER_PROJECT = [
     "transcript",
     "transcript-unconfirmed",
@@ -944,10 +974,6 @@ DEFERRED = {
     "dashes": (["confirm", "--", "live-lesson"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
-    "unknown-handle": (["confirm", "no-such-memory"], {}),
-    "by-owner-unknown-handle": (["confirm", "no-such-memory", "--by-owner"], {}),
-    "empty-handle": (["confirm", ""], {}),
-    "global-missing": (["confirm", "--global", "no-such-memory"], {}),
     "broken-record": (["confirm", "broken"], {}),
     "no-frontmatter-record": (["confirm", "no-frontmatter"], {}),
     "datetime-value": (["confirm", "datetime-record"], {}),

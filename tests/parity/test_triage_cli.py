@@ -145,6 +145,22 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+NOT_IN_THE_SCOPE = {
+    "unknown-handle": ["triage", "accept", "no-such-memory"],
+    "project-only-handle": ["triage", "accept", "p-pending"],
+    "root-not-a-folder": ["--root", "NOWHERE", "triage", "hold", "g-plain", "--because", "x"],
+}
+
+
+@pytest.mark.parametrize("case", list(NOT_IN_THE_SCOPE))
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_handle_not_in_the_chosen_scope_is_refused_as_python_refuses_it(
+    case, env, lone, machine, tmp_path
+):
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(NOT_IN_THE_SCOPE[case], env=env)])
+    assert code in {0, 2}
+
+
 # --- hold -------------------------------------------------------------------------------------------------------
 
 
@@ -290,7 +306,6 @@ def defers(rig, args, **options):
 DEFERRED = {
     "reject-would-unlink": (["triage", "reject", "g-pending"], {}),
     "reject-project-scope": (["triage", "reject", "p-pending", "--project-scope"], {}),
-    "root-not-a-folder": (["--root", "NOWHERE", "triage", "hold", "g-plain", "--because", "x"], {}),
     "no-verb": (["triage"], {}),
     "unknown-verb": (["triage", "bogus", "g-plain"], {}),
     "abbreviated-verb": (["triage", "hol", "g-plain", "--because", "x"], {}),
@@ -304,8 +319,6 @@ DEFERRED = {
     "global-flag": (["triage", "accept", "g-pending", "--global"], {}),
     "owner-approved": (["triage", "hold", "g-plain", "--because", "x", "--owner-approved"], {}),
     "help": (["triage", "hold", "--help"], {}),
-    "unknown-handle": (["triage", "accept", "no-such-memory"], {}),
-    "project-only-handle": (["triage", "accept", "p-pending"], {}),
     "broken-record": (["triage", "accept", "g-broken"], {}),
     "datetime-value": (["triage", "accept", "g-datetime"], {}),
     "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),

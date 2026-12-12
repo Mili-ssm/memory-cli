@@ -21,6 +21,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -134,6 +135,38 @@ def run_one(lone, machine, tmp_path, args, **options):
         lone, machine, tmp_path, [Call(["memory", "edit", *args], **options)], setup
     )
     return code, out, err
+
+
+CLAIM = ["--claim", "Fine new claim words here"]
+NOT_IN_THE_SCOPE = {
+    "unknown": ["no-such-memory", *CLAIM],
+    "project-only-handle-global": ["p-plain", "--global", *CLAIM],
+    "global-missing": ["--global", "no-such-memory", *CLAIM],
+    "child": ["child-lesson", *CLAIM],
+}
+
+
+@pytest.mark.parametrize("case", list(NOT_IN_THE_SCOPE))
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_handle_not_in_the_chosen_scope_is_refused_as_python_refuses_it(
+    case, env, lone, machine, tmp_path
+):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        NOT_IN_THE_SCOPE[case],
+        setup=child_project({"child-lesson": GLOBAL_RECORDS["g-plain"]}),
+        env=env,
+    )
+    assert code == 2
+    assert ("belongs to the child project child (child)" in err) == (case == "child" and not env)
+
+
+def test_a_root_that_is_not_a_folder_leaves_a_global_handle_missing(lone, machine, tmp_path):
+    args = ["--root", "NOWHERE", "memory", "edit", "g-plain", *CLAIM]
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 2
 
 
 # --- what is written -----------------------------------------------------------------------------------------------
@@ -454,23 +487,14 @@ DEFERRED = {
     "reword-failed": (["g-short", "--reword-failed"], {}),
     "unbacked-short": (["g-plain", "--short", "It always works"], {}),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
-    "no-such-handle": (["no-such-memory", "--claim", "Fine new claim words here"], {}),
     "unreadable-record": (["g-broken", "--claim", "Fine new claim words here"], {}),
     "datetime-record": (["g-datetime", "--claim", "Fine new claim words here"], {}),
-    "project-only-handle-global": (
-        ["p-plain", "--global", "--claim", "Fine new claim words here"],
-        {},
-    ),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "repeated-option": (["g-plain", "--claim", "a b", "--claim", "c d"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
     "dash-value": (["g-plain", "--claim", "-x"], {}),
     "two-handles": (["g-plain", "both", "--claim", "Fine new claim words here"], {}),
     "help": (["--help"], {}),
-    "root-not-a-folder": (
-        ["--root", "NOWHERE", "g-plain", "--claim", "Fine new claim words here"],
-        {},
-    ),
     "settle-flag-global": (
         ["g-plain", "--claim", "Fine new claim words here"],
         {"MEM_SETTLE_AUTO": "1"},
@@ -519,12 +543,18 @@ def test_an_unreadable_curation_log_goes_to_python(lone, beside, machine, tmp_pa
     defers((lone, beside, machine, tmp_path), args, oracle=False, setup=unreadable_log)
 
 
-def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_read_only_store_holds_no_global_memory_to_edit(lone, machine, tmp_path):
     def read_only_store(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
-    args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
-    defers((lone, beside, machine, tmp_path), args, setup=read_only_store)
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["g-plain", "--claim", "Fine new claim words here"],
+        setup=read_only_store,
+    )
+    assert (code, err) == (2, "mem: no memory named g-plain\n")
 
 
 def test_a_curation_log_that_is_not_a_file_goes_to_python(lone, beside, machine, tmp_path):

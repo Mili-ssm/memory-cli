@@ -8,6 +8,7 @@
 //! and a global write while the settle flag may start a run go to Python, decided before anything is written.
 
 use super::command::act::{Call, Command, Effect, Plan, run_with};
+use super::command::scope::Naming;
 use super::command::{Outcome, defer_unported, done, refuse, run_locked};
 use super::model::short_is_backed;
 use super::scan::secret_in;
@@ -27,7 +28,7 @@ const COMMAND: Command = Command {
     refuses_moved: true,
     takes_approval: true,
     undoes_failure: true,
-    project_only: false,
+    naming: Naming::GlobalFlag,
 };
 
 /// The switch of `load`: `--no-load`, `--index-only`, `--load`.

@@ -19,6 +19,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -155,6 +156,49 @@ def run_one(lone, machine, tmp_path, args, **options):
     setup = options.pop("setup", None)
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
     return code, out, err
+
+
+MERGE_SCOPES = {
+    "unknown-keep": (["merge", "no-such", "drop"], "project"),
+    "unknown-drop": (["merge", "keep", "no-such"], "project"),
+    "global-pair": (["merge", "g-keep", "g-drop"], "project"),
+    "mixed-scopes": (["merge", "keep", "g-drop"], "project"),
+    "mixed-scopes-reversed": (["merge", "g-drop", "keep"], "project"),
+    "global-flag-project-handle": (["merge", "--global", "keep", "negated"], "project"),
+    "global-flag-global-pair": (["merge", "--global", "g-keep", "g-drop"], "project"),
+    "child-keep": (["merge", "child-keep", "drop"], "project"),
+    "child-drop": (["merge", "keep", "child-keep"], "project"),
+    "child-with-global-flag": (["merge", "--global", "g-keep", "child-keep"], "project"),
+    "mixed-scopes-outside": (["merge", "keep", "g-drop"], "elsewhere"),
+}
+
+
+@pytest.mark.parametrize("case", list(MERGE_SCOPES))
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_handle_the_scope_does_not_hold_is_answered_as_python_answers(
+    case, env, lone, machine, tmp_path
+):
+    args, where = MERGE_SCOPES[case]
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        args,
+        setup=child_project({"child-keep": RECORDS["keep"]}),
+        where=where,
+        env=env,
+    )
+
+
+def test_a_handle_only_a_child_project_holds_is_refused_naming_the_child(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["merge", "keep", "child-keep"],
+        setup=child_project({"child-keep": RECORDS["keep"]}),
+    )
+    assert code == 2 and "belongs to the child project child (child)" in err
 
 
 PAIRS = [
@@ -309,11 +353,6 @@ DEFERRED = {
     "dashes": (["merge", "--", "keep", "drop"], {}),
     "help": (["merge", "--help"], {}),
     "abbreviated-command": (["merg", "keep", "drop"], {}),
-    "unknown-keep": (["merge", "no-such", "drop"], {}),
-    "unknown-drop": (["merge", "keep", "no-such"], {}),
-    "global-handle-without-flag": (["merge", "g-keep", "g-drop"], {}),
-    "mixed-scopes": (["merge", "keep", "g-drop"], {}),
-    "global-flag-project-handle": (["merge", "--global", "keep", "negated"], {}),
     "session-record": (["merge", "keep", "session"], {}),
     "session-keep": (["merge", "session", "keep"], {}),
     "broken-record": (["merge", "keep", "broken"], {}),
@@ -329,8 +368,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["merge", "keep", "drop"], where="elsewhere")
+def test_a_pair_is_merged_outside_any_repository_as_python_does(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["merge", "keep", "drop"], where="elsewhere")
 
 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(

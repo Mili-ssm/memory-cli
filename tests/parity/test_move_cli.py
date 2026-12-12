@@ -142,6 +142,38 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+@pytest.mark.parametrize("handle", ["no-such-memory", "m:no-such-memory"])
+def test_a_handle_the_project_does_not_hold_is_refused_as_python_refuses_it(
+    handle, lone, machine, tmp_path
+):
+    code, _, err = run_one(lone, machine, tmp_path, ["move", handle, "--to", "parent"])
+    assert (code, err) == (
+        2,
+        f"mem: no memory named m:{handle.removeprefix('m:')} in this project\n",
+    )
+
+
+def test_a_handle_only_the_global_scope_holds_is_refused_as_python_refuses_it(
+    lone, machine, tmp_path
+):
+    in_project = registry()
+
+    def setup(work: Path) -> None:
+        in_project(work)
+        store = work / "home" / "store"
+        (store / "memories").mkdir(parents=True, exist_ok=True)
+        if not (store / "mem-store.yaml").exists():
+            (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+        (store / "memories" / "g-only.md").write_text(
+            record("A rule only the global scope holds"), encoding="utf-8", newline="\n"
+        )
+
+    code, _, err = run_one(
+        lone, machine, tmp_path, ["move", "m:g-only", "--to", "parent"], setup=setup
+    )
+    assert (code, err) == (2, "mem: no memory named m:g-only in this project\n")
+
+
 @pytest.mark.parametrize("handle", NATIVE_HANDLES)
 def test_a_memory_moves_to_the_parent_as_python_does(handle, lone, machine, tmp_path):
     code, out, _ = run_one(lone, machine, tmp_path, ["move", f"m:{handle}", "--to", "parent"])
@@ -284,7 +316,6 @@ DEFERRED = {
     "help": (["move", "--help"], {}),
     "unknown-option": (["move", "decision", "--to", "parent", "--global"], {}),
     "abbreviated-command": (["mov", "decision", "--to", "parent"], {}),
-    "unknown-handle": (["move", "no-such-memory", "--to", "parent"], {}),
     "unregistered-target": (["move", "decision", "--to", "nowhere"], {}),
     "the-project-itself": (["move", "decision", "--to", "."], {}),
     "target-handle-taken": (["move", "taken", "--to", "parent"], {}),

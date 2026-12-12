@@ -8,6 +8,7 @@
 //! done so far), so a reject that would write goes to Python; one it refuses is answered here.
 
 use super::command::act::{Call, Command, Effect, Plan, run as act};
+use super::command::scope::Naming;
 use super::command::{Outcome, done, refuse, run_locked};
 use super::model::TRIAGE_REASON_LIMIT;
 use super::sightings::{got_worse, quarantined};
@@ -36,7 +37,7 @@ impl Verb {
             refuses_moved: true,
             takes_approval: false,
             undoes_failure: false,
-            project_only: false,
+            naming: Naming::Plain,
         }
     }
 }

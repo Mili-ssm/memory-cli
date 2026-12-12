@@ -225,11 +225,21 @@ impl<'a> Folders<'a> {
 
     /// `find_children`: the registered projects strictly inside `project` that have a memory folder, by path.
     pub(crate) fn children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
+        Ok(self.children_and_skipped(project)?.0)
+    }
+
+    /// `children` and whether a linked child was left out because its linked folder is missing: Python keeps it as
+    /// a child with a problem, which `load_child_memories` skips with a line on stderr.
+    pub(crate) fn children_and_skipped(
+        &self,
+        project: &Path,
+    ) -> Result<(Vec<Child>, bool), Unsupported> {
         if self.sandboxed {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let root = resolve(project);
         let mut found = Vec::new();
+        let mut skipped = false;
         for entry in self.locations.registry().unwrap_or_default() {
             if !entry.path.starts_with(&root) || entry.path == root || !is_dir(&entry.path) {
                 continue;
@@ -241,10 +251,12 @@ impl<'a> Folders<'a> {
                     path: entry.path.clone(),
                     folder,
                 });
+            } else if folder != entry.path.join(".memory") {
+                skipped = true;
             }
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(found)
+        Ok((found, skipped))
     }
 }
 

@@ -31,7 +31,7 @@ fn plain(path: &Path) -> Option<Vec<Component<'_>>> {
 
 /// `move.relative_path`: the path of project `of` from project `start` in POSIX form (`os.path.relpath`); `None`
 /// for a path that is not absolute and plain.
-pub(super) fn relative_path(of: &Path, start: &Path) -> Option<String> {
+pub(in crate::memories) fn relative_path(of: &Path, start: &Path) -> Option<String> {
     let (of, start) = (plain(of)?, plain(start)?);
     // `ntpath.relpath` compares case-insensitively and raises across drives: a pair that is equal only when case is
     // ignored, or another drive, is left to Python

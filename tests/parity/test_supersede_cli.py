@@ -21,6 +21,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -123,6 +124,51 @@ def run_one(lone, machine, tmp_path, args, **options):
     setup = options.pop("setup", None)
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
     return code, out, err
+
+
+SUPERSEDE_SCOPES = {
+    "unknown-first": (["supersede", "no-such", "new"], "project"),
+    "unknown-second": (["supersede", "old", "no-such"], "project"),
+    "global-pair": (["supersede", "g-old", "g-new"], "project"),
+    "mixed-scopes": (["supersede", "old", "g-new"], "project"),
+    "mixed-scopes-reversed": (["supersede", "g-new", "old"], "project"),
+    "global-flag-project-handle": (["supersede", "--global", "old", "bodiless"], "project"),
+    "global-flag-global-pair": (["supersede", "--global", "g-old", "g-new"], "project"),
+    "child-first": (["supersede", "child-old", "new"], "project"),
+    "child-second": (["supersede", "old", "m:child-old"], "project"),
+    "child-with-global-flag": (["supersede", "--global", "g-old", "child-old"], "project"),
+    "mixed-scopes-outside": (["supersede", "old", "g-new"], "elsewhere"),
+    "split-scopes": (["supersede", "bodiless", "g-new"], "project"),
+    "split-scopes-reversed": (["supersede", "g-new", "bodiless"], "project"),
+}
+
+
+@pytest.mark.parametrize("case", list(SUPERSEDE_SCOPES))
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_handle_the_scope_does_not_hold_is_answered_as_python_answers(
+    case, env, lone, machine, tmp_path
+):
+    args, where = SUPERSEDE_SCOPES[case]
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        args,
+        setup=child_project({"child-old": RECORDS["old"]}),
+        where=where,
+        env=env,
+    )
+
+
+def test_a_handle_only_a_child_project_holds_is_refused_naming_the_child(lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["supersede", "old", "child-old"],
+        setup=child_project({"child-old": RECORDS["old"]}),
+    )
+    assert code == 2 and "belongs to the child project child (child)" in err
 
 
 PAIRS = [
@@ -248,11 +294,6 @@ DEFERRED = {
     "dashes": (["supersede", "--", "old", "new"], {}),
     "help": (["supersede", "--help"], {}),
     "abbreviated-command": (["supersed", "old", "new"], {}),
-    "unknown-old": (["supersede", "no-such", "new"], {}),
-    "unknown-new": (["supersede", "old", "no-such"], {}),
-    "global-handle-without-flag": (["supersede", "g-old", "g-new"], {}),
-    "mixed-scopes": (["supersede", "old", "g-new"], {}),
-    "global-flag-project-handle": (["supersede", "--global", "old", "bodiless"], {}),
     "broken-record": (["supersede", "old", "broken"], {}),
     "broken-old": (["supersede", "broken", "old"], {}),
     "datetime-value": (["supersede", "datetime-record", "old"], {}),
@@ -267,8 +308,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-def test_a_project_outside_any_repository_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["supersede", "old", "new"], where="elsewhere")
+def test_a_pair_is_superseded_outside_any_repository_as_python_does(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["supersede", "old", "new"], where="elsewhere")
 
 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(
@@ -290,14 +331,8 @@ def link_project_folder(work: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
-def test_a_symlinked_project_folder_goes_to_python_before_any_write(
-    lone, beside, machine, tmp_path
-):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["supersede", "old", "new"],
-        setup=link_project_folder,
-    )
+def test_a_symlinked_project_folder_holds_no_memory_for_a_pair_in_global(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["supersede", "old", "new"], setup=link_project_folder)
 
 
 LONG = (
