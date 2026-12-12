@@ -6,12 +6,13 @@ through `mem-py`, resets again and runs the Rust binary; exit code, stdout, stde
 the machine (the journal folder with its lock file included) are compared; `.curation-log` with its stamps masked.
 Cases without a non-empty `--group` mask the random group in the output and in the log (the only difference allowed). The native
 cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes
-nothing before it hands the call to Python (a `unit N` row on a part it cannot read as Python does, `--recover`, odd argument forms, a store this port reads
+nothing before it hands the call to Python (a `unit N` row on a part it cannot read as Python does, odd argument forms, a store this port reads
 differently).
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -521,6 +522,127 @@ def test_a_busy_lock_changes_nothing(lone, machine, tmp_path):
     assert (code, err) == (2, "mem: another file operation or recovery is running\n")
 
 
+ROLLED_BACK = "knowledge/queue/n1.md"
+
+
+def pending_journal(
+    text: str | None = None, *, current: str = "changed\n"
+) -> Callable[[Path], None]:
+    """A version 2 journal that puts `ROLLED_BACK` back to its stored text; `current` is what the file holds now,
+    `text` replaces the journal's own text."""
+
+    def setup(work: Path) -> None:
+        path = store_of(work) / ROLLED_BACK
+        entry = {
+            "path": ROLLED_BACK,
+            "original": base64.b64encode(path.read_bytes()).decode(),
+            "after": hashlib.sha256(b"changed\n").hexdigest(),
+        }
+        path.write_text(current, encoding="utf-8", newline="\n")
+        body = text if text is not None else json.dumps({"version": 2, "entries": [entry]})
+        store_file(f"{JOURNAL}/journal.json", body)(work)
+
+    return setup
+
+
+def recover_call(*words: str) -> Callable[[Path], list[str]]:
+    return lambda _: ["synthesis", "integrate", *words]
+
+
+RECOVERED = {
+    "nothing-to-recover": (None, "nothing to recover\n", 0),
+    "a-pending-journal-is-rolled-back": (pending_journal(), "recovered\n", 0),
+    "a-journal-already-rolled-back": (
+        pending_journal(current="same\n", text='{"version": 2, "entries": []}'),
+        "recovered\n",
+        0,
+    ),
+}
+REFUSED_JOURNALS = {
+    "a-journal-of-another-shape": pending_journal("{}"),
+    "a-journal-of-another-version": pending_journal('{"version": 1, "entries": []}'),
+    "a-journal-that-is-a-list": pending_journal("[]"),
+    "an-entry-that-is-no-object": pending_journal('{"version": 2, "entries": [1]}'),
+    "an-entry-without-an-original": pending_journal(
+        '{"version": 2, "entries": [{"path": "knowledge/queue/n1.md", "after": null}]}'
+    ),
+    "a-file-changed-since": pending_journal(current="someone else\n"),
+    "a-journal-that-is-a-folder": lambda work: (store_of(work) / JOURNAL / "journal.json").mkdir(
+        parents=True
+    ),
+}
+
+
+@pytest.mark.parametrize("case", RECOVERED, ids=str)
+def test_recover_answers_as_python_answers(case, lone, machine, tmp_path):
+    setup, expected_out, expected_code = RECOVERED[case]
+    (code, out, err), files = run_one(
+        lone, machine, tmp_path, setup or (lambda _: None), args=recover_call("--recover")
+    )
+    assert (code, out, err) == (expected_code, expected_out, "")
+    assert f"home/store/{JOURNAL}/journal.json" not in files
+    if setup is not None and "pending" in case:
+        assert (
+            files["home/store/" + ROLLED_BACK]
+            == snapshot(machine.root)["home/store/" + ROLLED_BACK]
+        )
+
+
+@pytest.mark.parametrize("case", REFUSED_JOURNALS, ids=str)
+def test_recover_refuses_a_journal_as_python_refuses_it(case, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone, machine, tmp_path, REFUSED_JOURNALS[case], args=recover_call("--recover")
+    )
+    assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
+
+
+def test_recover_with_a_busy_lock_changes_nothing(lone, machine, tmp_path):
+    (code, _, err), _ = run_one(
+        lone, machine, tmp_path, pending_journal(), args=recover_call("--recover"), busy=True
+    )
+    assert (code, err) == (2, "mem: another file operation or recovery is running\n")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["--recover", "--candidates"],
+        ["--recover", "--group", GROUP],
+        ["--recover", "--expect-notes", "{}"],
+        ["--group", GROUP, "--recover"],
+    ],
+    ids=" ".join,
+)
+def test_recover_mixed_with_another_form_is_refused(words, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone, machine, tmp_path, pending_journal(), args=recover_call(*words)
+    )
+    assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
+
+
+@pytest.mark.parametrize("option", ["--group", "--expect-notes"])
+def test_recover_with_an_empty_option_value_still_recovers(option, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone, machine, tmp_path, pending_journal(), args=recover_call("--recover", option, "")
+    )
+    assert (code, out, err) == (0, "recovered\n", "")
+
+
+def test_recover_with_a_rows_file_is_refused(lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        together(write_rows(row("n1")), pending_journal()),
+        args=lambda work: ["synthesis", "integrate", str(rows_path(work)), "--recover"],
+    )
+    assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
+
+
+def test_a_journal_that_is_not_json_is_left_to_python(rig):
+    defers(rig, pending_journal("not json"), args=recover_call("--recover"))
+
+
 def digests(*, drop: str = "", **changes: str) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         found = {
@@ -686,7 +808,6 @@ def test_a_symlinked_journal_is_left_to_python(rig):
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--recover"],
         ["--group=" + GROUP],
         ["--grou", GROUP],
         ["--help"],

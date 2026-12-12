@@ -6,19 +6,22 @@ has seven notes on a descendant topic, a data folder) is built once; each case r
 `mem-py`, resets again and runs the Rust binary; exit code, stdout, stderr and every file and folder under the
 machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral
 cases show that the binary writes nothing and hands the call over. Every refusal of Python's
-for the four native modes is the binary's own, worded as Python words it; `--undo`, `--recover`, a split history to
+for the four native modes is the binary's own, worded as Python words it; `--undo`, a split history to
 check and argparse's usage errors and help are Python's; `--preview` and `--apply` are in
 `test_synthesis_split_apply_cli.py`.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
@@ -268,7 +271,6 @@ DEFERRED = {
         store_file("knowledge/cache/other.md", note("queues#last", "queue").replace("\n", "\r")),
     ),
     "a-receipt": (STATUS, a_receipt),
-    "recover": (["synthesis", "split", "--recover"], None),
     "undo": (["synthesis", "split", "--undo", "0" * 32], None),
     "no-choice": (["synthesis", "split"], None),
     "two-choices": (["synthesis", "split", "--status", "--recover"], None),
@@ -348,3 +350,90 @@ def test_a_held_run_lock_sends_the_status_to_python_without_a_write(lone, machin
         [(code, _, err)] = execute(lone, machine, work, [Call(STATUS)])
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0
+
+
+# --- --recover -----------------------------------------------------------------------------------------------------
+
+RECOVER = ["synthesis", "split", "--recover"]
+JOURNAL = ".split-recovery/journal.json"
+ROLLED_BACK = "knowledge/queue/n1.md"
+
+
+def pending_journal(
+    text: str | None = None, *, current: str = "changed\n"
+) -> Callable[[Path], None]:
+    """A version 2 journal that puts `ROLLED_BACK` back to its stored text; `current` is what the file holds now."""
+
+    def setup(work: Path) -> None:
+        path = store_of(work) / ROLLED_BACK
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("stored\n", encoding="utf-8", newline="\n")
+        entry = {
+            "path": ROLLED_BACK,
+            "original": base64.b64encode(b"stored\n").decode(),
+            "after": hashlib.sha256(b"changed\n").hexdigest(),
+        }
+        path.write_text(current, encoding="utf-8", newline="\n")
+        body = text if text is not None else json.dumps({"version": 2, "entries": [entry]})
+        store_file(JOURNAL, body)(work)
+
+    return setup
+
+
+def test_recover_with_nothing_pending_leaves_only_the_lock_file(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, RECOVER)
+    assert (code, out, err) == (0, "nothing to recover\n", "")
+
+
+def test_recover_puts_the_files_back_and_clears_the_journal(lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(RECOVER)], pending_journal())
+    assert (code, out, err) == (0, "recovered\n", "")
+
+
+@pytest.mark.parametrize(
+    "journal",
+    [
+        "{}",
+        "[]",
+        '{"version": 1, "entries": []}',
+        '{"version": 2, "entries": [1]}',
+        '{"version": 2, "entries": [{"path": "knowledge/queue/n1.md", "after": null}]}',
+    ],
+)
+def test_recover_refuses_a_journal_of_another_shape_as_python_does(
+    journal, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, RECOVER, setup=pending_journal(journal))
+    assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
+
+
+def test_recover_refuses_a_file_changed_since_the_journal(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, RECOVER, setup=pending_journal(current="someone else\n")
+    )
+    assert (code, out) == (2, "") and "refused changed files" in err, (code, out, err)
+
+
+def test_recover_with_a_busy_lock_changes_nothing(lone, machine, tmp_path):
+    locks = pytest.importorskip("memory_cli.core.platform.locks")
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "busy")
+        pending_journal()(work)
+        folder = store_of(work) / ".split-recovery"
+        fd = locks.open_lock(folder / "run.lock")
+        locks.try_lock(fd)
+        try:
+            results = execute(command, machine, work, [Call(RECOVER)])
+        finally:
+            locks.release(fd)
+        outcomes.append((results, snapshot(work)))
+    python, rust = outcomes
+    assert rust == python
+    assert rust[0] == [(2, "", "mem: another file operation or recovery is running\n")]
+
+
+def test_a_journal_that_is_not_json_is_left_to_python_before_any_write(
+    lone, beside, machine, tmp_path
+):
+    defers((lone, beside, machine, tmp_path), RECOVER, setup=pending_journal("not json"))

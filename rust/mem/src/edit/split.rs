@@ -2,7 +2,8 @@
 //!
 //! `mem [--root ROOT] synthesis split` is native for `--status`, `--candidate PART TOPIC`, `--preview FILE` and
 //! `--apply FILE [--group ID]`, spelled in full with their values in the next word and not starting with a dash
-//! (`mem_core::notes::{split_status, split_candidate, split_preview, split_apply}`). `--undo`, `--recover`, a
+//! (`mem_core::notes::{split_status, split_candidate, split_preview, split_apply}`) and for a bare `--recover`
+//! (`mem_core::notes::recover_journal`). `--undo`, a
 //! `--group` without `--apply`, a `=` form, an abbreviation, `--help` and every other shape go to `mem-py`
 //! unchanged, decided before the first side effect (argparse's usage errors and help are not reproduced). The four
 //! native forms refuse as Python does; what they still hand over is named in `mem_core::notes::split`.
@@ -11,7 +12,8 @@ use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::notes::{
-    SplitApplyRequest, split_apply, split_candidate, split_preview, split_status,
+    SPLIT_FOLDER, SplitApplyRequest, recover_journal, split_apply, split_candidate, split_preview,
+    split_status,
 };
 use std::ffi::OsString;
 
@@ -19,6 +21,7 @@ use std::ffi::OsString;
 #[derive(Debug, PartialEq, Eq)]
 enum Call<'a> {
     Status,
+    Recover,
     Candidate {
         part: &'a str,
         topic: &'a str,
@@ -41,6 +44,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     let words: Vec<&str> = rest.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
     match words.as_slice() {
         ["--status"] => Some(Call::Status),
+        ["--recover"] => Some(Call::Recover),
         ["--candidate", part, topic] if value(part) && value(topic) => {
             Some(Call::Candidate { part, topic })
         }
@@ -76,6 +80,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let outcome = match call {
         Call::Status => split_status(&root),
+        Call::Recover => recover_journal(Some(&root), SPLIT_FOLDER),
         Call::Candidate { part, topic } => split_candidate(&root, part, topic),
         Call::Preview { file } => split_preview(&root, &env, file, &config::today(&env)),
         Call::Apply { file, group } => split_apply(&SplitApplyRequest {
@@ -106,6 +111,11 @@ mod tests {
                 topic: "topic"
             })
         ));
+    }
+
+    #[test]
+    fn a_bare_recover_is_native() {
+        assert_eq!(parse(&argv(&["--recover"])), Some(Call::Recover));
     }
 
     #[test]
@@ -157,7 +167,8 @@ mod tests {
             argv(&["--apply", "p.json", "--group", "a", "--group", "b"]),
             argv(&["--apply", "p.json", "--undo", "g"]),
             argv(&["--appl", "p.json"]),
-            argv(&["--recover"]),
+            argv(&["--recover", "--recover"]),
+            argv(&["--recover", "--status"]),
             argv(&["--status", "--group", "x"]),
             argv(&["--help"]),
         ] {

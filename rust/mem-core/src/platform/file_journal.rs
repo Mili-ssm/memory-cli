@@ -459,6 +459,25 @@ impl FileJournal {
         }
     }
 
+    /// Every row of the journal as a `Restore`: all the reading `rollback` does before its first write.
+    fn restores(&self) -> Result<Vec<Restore>, JournalError> {
+        self.check_journal()?;
+        let data = self.read_document()?;
+        let Some(Value::Array(rows)) = data.get("entries") else {
+            return Err(value_error(format!("invalid {} journal", self.label)));
+        };
+        let mut seen = Vec::new();
+        rows.iter()
+            .map(|row| self.restore_of(row, &mut seen))
+            .collect()
+    }
+
+    /// Whether the journal holds text Python alone words, found by reading it as `rollback` does, with no write.
+    #[must_use]
+    pub fn is_only_python(&self) -> bool {
+        matches!(self.restores(), Err(JournalError::OnlyPython))
+    }
+
     /// `rollback`: put every file back to its original, refusing (before any write) when one differs from both
     /// its original and its replacement. Running it again after an interruption finishes the restore.
     ///
@@ -466,16 +485,7 @@ impl FileJournal {
     /// `ValueError`/`TypeError` for a malformed journal, `DivergedError` naming the changed files, the symlink
     /// refusal and any `OSError`; [`JournalError::OnlyPython`] for a journal text Python alone words.
     pub fn rollback(&self) -> Result<(), JournalError> {
-        self.check_journal()?;
-        let data = self.read_document()?;
-        let Some(Value::Array(rows)) = data.get("entries") else {
-            return Err(value_error(format!("invalid {} journal", self.label)));
-        };
-        let mut seen = Vec::new();
-        let mut restore = Vec::new();
-        for row in rows {
-            restore.push(self.restore_of(row, &mut seen)?);
-        }
+        let restore = self.restores()?;
         let diverged: Vec<&str> = restore
             .iter()
             .filter(|item| item.diverged)
