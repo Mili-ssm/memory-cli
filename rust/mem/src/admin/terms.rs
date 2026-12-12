@@ -35,7 +35,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (None, rest) = cli::split_args(args, &["terms"]).or_not_mine()? else {
         return cli::unported("a --root before terms");
     };
-    let request = parse(rest).or_unported(cli::UNPARSED)?;
+    let request = parse(rest).or_unparsed(&["terms"], rest)?;
     let env = Env::from_process();
     cli::answer(terms_command(&env, &request))
 }

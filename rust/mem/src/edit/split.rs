@@ -68,7 +68,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if verb != "split" {
         return cli::not_mine();
     }
-    let call = parse(rest).or_unported(cli::UNPARSED)?;
+    let call = parse(rest).or_unparsed(&["synthesis", "split"], rest)?;
     let env = Env::from_process();
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,

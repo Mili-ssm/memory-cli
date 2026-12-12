@@ -53,7 +53,7 @@ fn render(rows: &[TopicRow]) -> String {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["topics"]).or_not_mine()?;
     let env = Env::from_process();
-    let topic = match plan(rest).or_unported(cli::UNPARSED)? {
+    let topic = match plan(rest).or_unparsed(&["topics"], rest)? {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(topic) => topic,
     };

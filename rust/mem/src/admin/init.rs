@@ -93,7 +93,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if root_arg.is_some() {
         return cli::unported("a --root before init");
     }
-    let target = parse(rest).or_unported(cli::UNPARSED)?;
+    let target = parse(rest).or_unparsed(&["init"], rest)?;
     let env = Env::from_process();
     if cfg!(windows) {
         return cli::unported("a Windows folder this port does not create");

@@ -209,7 +209,7 @@ fn counts(root: &Path, root_arg: Option<&str>, env: &Env) -> Handled {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["stats"]).or_not_mine()?;
     let env = Env::from_process();
-    let request = plan(rest).or_unported(cli::UNPARSED)?;
+    let request = plan(rest).or_unparsed(&["stats"], rest)?;
     if !cli::environment_is_text() {
         return cli::unported("an environment that is not text");
     }

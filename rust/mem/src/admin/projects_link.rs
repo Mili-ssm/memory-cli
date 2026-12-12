@@ -46,7 +46,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if link != "link" {
         return cli::not_mine();
     }
-    let words = parse(options).or_unported(cli::UNPARSED)?;
+    let words = parse(options).or_unparsed(&["projects"], rest)?;
     let env = Env::from_process();
     if cli::defers_for_sandbox(&env) {
         return cli::projects_refusal(&env);

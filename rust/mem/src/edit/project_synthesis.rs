@@ -60,7 +60,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 /// by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["project-synthesis"]).or_not_mine()?;
-    let words = parse(rest).or_unported(cli::UNPARSED)?;
+    let words = parse(rest).or_unparsed(&["project-synthesis"], rest)?;
     let env = Env::from_process();
     // Python's refusal (`--body-file` outside the readable folders) comes once its parser accepted the line
     if let Err(done) =

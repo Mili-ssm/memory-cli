@@ -48,7 +48,7 @@ fn parse(rest: &[OsString]) -> Option<Form> {
 /// Runs `mem curate` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["curate"]).or_not_mine()?;
-    let form = parse(rest).or_unported(cli::UNPARSED)?;
+    let form = parse(rest).or_unparsed(&["curate"], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;
     let (only, writes) = match form {

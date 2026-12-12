@@ -45,7 +45,7 @@ fn plan(rest: &[OsString]) -> Option<Vec<String>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["check"]).or_not_mine()?;
     let env = Env::from_process();
-    let paths = plan(rest).or_unported(cli::UNPARSED)?;
+    let paths = plan(rest).or_unparsed(&["check"], rest)?;
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,

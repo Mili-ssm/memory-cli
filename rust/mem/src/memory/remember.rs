@@ -102,7 +102,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
 /// Runs `mem remember` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &[COMMAND]).or_not_mine()?;
-    let options = parse(rest).or_unported(cli::UNPARSED)?;
+    let options = parse(rest).or_unparsed(&[COMMAND], rest)?;
     // Python's parser refuses a call without `--kind` or `--claim` (exit 2) before anything else.
     let (Some(kind), Some(claim)) = (options.kind, options.claim) else {
         return cli::byte_exact("a missing required option argparse words");

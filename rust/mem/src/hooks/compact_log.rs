@@ -65,7 +65,7 @@ fn plan(rest: &[OsString]) -> Option<Asked> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["compact-log"]).or_not_mine()?;
     let env = Env::from_process();
-    let hook = match plan(rest).or_unported(cli::UNPARSED)? {
+    let hook = match plan(rest).or_unparsed(&["compact-log"], rest)? {
         Asked::Help => return Ok(cli::help(command())),
         Asked::Check { hook } => hook,
     };

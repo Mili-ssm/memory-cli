@@ -102,7 +102,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 /// Runs `mem new` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["new"]).or_not_mine()?;
-    let words = parse(rest).or_unported(cli::UNPARSED)?;
+    let words = parse(rest).or_unparsed(&["new"], rest)?;
     let env = Env::from_process();
     let url = words
         .fields

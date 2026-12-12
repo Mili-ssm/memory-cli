@@ -34,7 +34,7 @@ fn plan(rest: &[OsString]) -> Option<Step<()>> {
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["index"]).or_not_mine()?;
     let env = Env::from_process();
-    if let Step::Help(error) = plan(rest).or_unported(cli::UNPARSED)? {
+    if let Step::Help(error) = plan(rest).or_unparsed(&["index"], rest)? {
         return Ok(cli::print_help(&error));
     }
     let root = match cli::store_folder(root_arg, &env) {

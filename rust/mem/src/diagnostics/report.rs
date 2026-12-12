@@ -517,7 +517,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return cli::unported("an environment that is not text");
     }
     let env = Env::from_process();
-    let host = match plan(rest).or_unported(cli::UNPARSED)? {
+    let host = match plan(rest).or_unparsed(&["diagnostics"], rest)? {
         Asked::Help => return Ok(cli::help(command())),
         Asked::Report { host } => host,
     };
