@@ -114,9 +114,11 @@ def repository(machine: Machine, work: Path) -> dict[str, object]:
         "marks": {
             name: (store / ".git" / name).read_text(encoding="utf-8")
             for name in marks
-            if name != "mem-commit.lock"
+            # a held lock cannot be read on Windows (the lock is mandatory there): its existence is compared instead
+            if name not in {"mem-commit.lock", "mem-push.lock"}
         },
         "lock_exists": (folder / "mem-commit.lock").exists(),
+        "push_lock_exists": (folder / "mem-push.lock").exists(),
     }
 
 
