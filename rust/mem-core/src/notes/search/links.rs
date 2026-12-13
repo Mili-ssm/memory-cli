@@ -51,6 +51,11 @@ static SCHEME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:").expect("the scheme pattern is valid")
 });
 
+/// `text` without its inline links, label included (`_LINK.sub("", text)`).
+pub(in crate::notes) fn without_links(text: &str) -> String {
+    LINK.replace_all(text, "").into_owned()
+}
+
 /// `_blank`-ing of code: the fenced lines emptied and the inline code spans replaced by their newlines.
 fn strip_code(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();

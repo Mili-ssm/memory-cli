@@ -5,6 +5,7 @@ mod args;
 pub(crate) mod check;
 pub(crate) mod find;
 pub(crate) mod index;
+pub(crate) mod related;
 pub(crate) mod review;
 pub(crate) mod search;
 pub(crate) mod show;

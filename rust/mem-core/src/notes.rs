@@ -13,6 +13,7 @@ mod meta;
 mod new;
 mod project_synthesis;
 mod recover;
+mod related;
 mod rename;
 mod resolve;
 mod restore;
@@ -44,6 +45,7 @@ pub use project_synthesis::{
     list_parts as list_project_parts, named_project, show_part as show_project_part,
 };
 pub use recover::{INTEGRATE_FOLDER, SPLIT_FOLDER, recover as recover_journal};
+pub use related::{MentionUnsupported, Related, related, title_of, unlinked_mentions};
 pub use rename::{Request as RenameRequest, rename_note};
 pub use resolve::{Resolved, resolve_note};
 pub use restore::{Named, Request as RestoreRequest, named_record, restore_record};
