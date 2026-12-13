@@ -75,6 +75,8 @@ def native(lone, beside, machine, tmp_path, calls, setup):  # ruff: ignore[too-m
     work = reset(machine, tmp_path / "lone")
     setup(work)
     assert execute(lone, machine, work, calls) == results
+    # the binary alone must leave the same files as Python (OURS holds the merge or the markers)
+    assert snapshot(work) == snapshot(tmp_path / "beside" / "m")
     return results
 
 
@@ -102,6 +104,20 @@ def test_two_edits_of_a_record_merge_into_ours(lone, beside, machine, tmp_path):
         lone, beside, machine, tmp_path, [merge("base", "ours", "theirs")], files(**CLEAN)
     )
     assert (code, out, err) == (0, "", "")
+
+
+def test_a_date_under_an_unknown_key_stays_a_date_and_the_bodies_are_joined(
+    lone, beside, machine, tmp_path
+):
+    setup = files(
+        base=doc(1),
+        ours=doc(2, "foo: 2026-01-01\n", "Body.\nOurs.\n"),
+        theirs=doc(2, "", "Body.\nTheirs.\n"),
+    )
+    native(lone, beside, machine, tmp_path, [merge("base", "ours", "theirs")], setup)
+    text = (tmp_path / "lone" / "home" / "elsewhere" / "ours").read_text(encoding="utf-8")
+    assert "foo: 2026-01-01\n" in text
+    assert text.endswith("Body.\nOurs.\nTheirs.\n")
 
 
 def test_both_sides_adding_the_file_merge_from_an_empty_base(lone, beside, machine, tmp_path):
@@ -196,6 +212,14 @@ def test_equal_sides_and_a_side_equal_to_the_base_need_no_rules(lone, beside, ma
         pytest.param(
             {"base": doc(1), "ours": doc(2, "1: x\n"), "theirs": doc(3)},
             id="a-key-that-is-not-text",
+        ),
+        pytest.param(
+            {"base": doc(1), "ours": doc(2, "note: !!binary aGk=\n"), "theirs": doc(3)},
+            id="a-binary-tag-pyyaml-builds",
+        ),
+        pytest.param(
+            {"base": doc(1), "ours": doc(2), "theirs": doc(3, "tags: !!set {a: null}\n")},
+            id="a-set-tag-pyyaml-builds",
         ),
     ],
 )

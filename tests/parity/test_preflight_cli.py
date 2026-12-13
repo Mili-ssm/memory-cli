@@ -85,6 +85,7 @@ ARGV = {
     "index::run": ("index",),
     "check::run": ("check",),
     "history_commit::run": ("history", "commit"),
+    "history_merge_file::run": ("history", "merge-file", "base", "ours", "theirs"),
     "init::run": ("init",),
     "lifetimes::run": ("lifetimes",),
     "projects_link::run": ("projects", "link"),
@@ -298,12 +299,14 @@ PYTHON_WORDS_THE_CALL = {
 }
 # valid calls that the binary hands to Python in this world, where Python words the refusal: `new` and `synthesis new`
 # need a writable store (`writable_store`), `project-synthesis add` a project (`notes/project_synthesis.rs`), and
-# `remember` a project or global folder Python resolves without side effects (`memories/remember.rs`, `locate_project`)
+# `remember` a project or global folder Python resolves without side effects (`memories/remember.rs`, `locate_project`),
+# `history merge-file` files that do not exist (Python words the read error after `mem history merge-file:`)
 BINARY_HANDS_THE_CALL_OVER = {
     "edit::new::run",
     "edit::synthesis::run",
     "edit::project_synthesis::run",
     "remember::run",
+    "history_merge_file::run",
 }
 NOT_ANSWERED_ALONE = PYTHON_WORDS_THE_CALL | BINARY_HANDS_THE_CALL_OVER
 
