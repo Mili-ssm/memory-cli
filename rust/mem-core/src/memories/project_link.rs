@@ -250,10 +250,11 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         return defer_unported("a sandboxed session");
     }
     let store = writable_store(req.root, env)?;
-    let (Some(data), Ok(locations)) = (data_dir(env), Locations::new(env, sandbox::active(env)))
-    else {
-        return defer_unported("no data folder or a store path this port does not resolve");
+    let Some(data) = data_dir(env) else {
+        return defer_unported("no data folder");
     };
+    // The read of the link uses the `--root` store the writes go to, as Python's `linked(project, env, store)`.
+    let locations = Locations::with_store(env, sandbox::active(env), Some(store.clone()));
     let project = match locations.project_root(cwd, None) {
         Ok(Some(project)) => project,
         Ok(None) => {

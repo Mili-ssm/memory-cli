@@ -64,14 +64,20 @@ impl<'a> Locations<'a> {
     /// [`Refusal::Python`] for a `~user` store path.
     pub fn new(env: &'a Env, sandboxed: bool) -> Result<Self, Refusal> {
         let store = resolve_store(None, env).map_err(|_| python("a ~user store path"))?;
-        Ok(Self {
+        Ok(Self::with_store(env, sandboxed, store))
+    }
+
+    /// As [`Locations::new`] for the store a `--root` names (Python's `linked(project, env, store)`).
+    #[must_use]
+    pub fn with_store(env: &'a Env, sandboxed: bool, store: Option<PathBuf>) -> Self {
+        Self {
             env,
             sandboxed,
             store,
             registry: OnceCell::new(),
             links: OnceCell::new(),
             resolved: RefCell::new(HashMap::new()),
-        })
+        }
     }
 
     /// The registered projects, read once.

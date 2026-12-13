@@ -152,8 +152,14 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         Err(_) => return defer_unported("a project this port does not resolve"),
     };
     let links = idle_links(env, &store)?;
-    let Ok(Some(remotes)) = git_remotes(&project, env) else {
-        return defer_unported("remotes git did not report");
+    let remotes = match git_remotes(&project, env) {
+        Ok(Some(remotes)) => remotes,
+        Ok(None) => {
+            return Err(refuse(
+                "git could not report this repository's remotes; try again.",
+            ));
+        }
+        Err(_) => return defer_unported("remotes git did not report"),
     };
     let Some(link) = link_to_leave(env, &project, &links, &remotes)? else {
         return Err(refuse("this project is not linked."));
