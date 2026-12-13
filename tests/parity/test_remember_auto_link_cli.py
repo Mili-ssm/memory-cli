@@ -213,6 +213,32 @@ def test_an_empty_patterns_file_links_nothing(lone, machine, tmp_path):
     assert code == 0 and "linked this project" not in err
 
 
+def test_a_refusal_after_the_link_still_carries_the_announcement(lone, machine, tmp_path):
+    """The duplicate check runs in the linked folder, after Python printed the link line."""
+    args = ["remember", "--kind", "lesson", "--claim", "Old one"]
+    code, out, err = run(lone, machine, tmp_path, local_memory, args=args)
+    assert code != 0 or "Old one" in out + err
+    assert err.startswith(LINKED), err
+
+
+def test_an_empty_project_variable_links_like_an_unset_one(lone, machine, tmp_path):
+    code, _, err = run(lone, machine, tmp_path, env={"MEM_PROJECT": ""})
+    assert code == 0 and LINKED in err
+
+
+def test_two_end_flags_link_first_and_are_refused_after(beside, machine, tmp_path):
+    """Python checks the end after the link: the refusal follows the announcement. The binary hands the call over."""
+    args = [*REMEMBER, "--until", "2027-01-01", "--valid-until", "2027-01-02"]
+    code, _, err = run(beside, machine, tmp_path, args=args)
+    assert code == 2 and err.startswith(LINKED) and "give only one" in err
+
+
+def test_an_end_date_with_a_span_links_first_and_is_refused_after(beside, machine, tmp_path):
+    args = [*REMEMBER, "--until", "2027-01-01", "--for", "3d"]
+    code, _, err = run(beside, machine, tmp_path, args=args)
+    assert code == 2 and err.startswith(LINKED) and "cannot be used together" in err
+
+
 def test_a_project_linked_already_is_not_linked_again(lone, machine, tmp_path):
     calls = [Call(REMEMBER), Call([*REMEMBER[:-1], "A second claim"])]
     results = compare(lone, machine, tmp_path, calls)
