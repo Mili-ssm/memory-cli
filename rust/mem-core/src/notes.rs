@@ -13,6 +13,7 @@ mod meta;
 mod new;
 mod project_synthesis;
 mod recover;
+mod related;
 mod rename;
 mod resolve;
 mod search;
@@ -42,6 +43,9 @@ pub use project_synthesis::{
     confirm_part as confirm_project_part, list_parts as list_project_parts,
 };
 pub use recover::{INTEGRATE_FOLDER, SPLIT_FOLDER, recover as recover_journal};
+pub use related::{
+    Related, Unsupported as MentionUnsupported, related, title_of, unlinked_mentions,
+};
 pub use rename::{Request as RenameRequest, rename_note};
 pub use resolve::{Resolved, resolve_note};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
