@@ -121,10 +121,7 @@ mod tests {
     fn the_flags_in_any_order_pick_one_form() {
         let form = |words: &[&str]| parse(&argv(words));
         assert_eq!(form(&[]), Some(Form::Queue(CurateOnly::Both)));
-        assert_eq!(
-            form(&["--project"]),
-            Some(Form::Queue(CurateOnly::Project))
-        );
+        assert_eq!(form(&["--project"]), Some(Form::Queue(CurateOnly::Project)));
         assert_eq!(form(&["--global"]), Some(Form::Queue(CurateOnly::Global)));
         assert_eq!(form(&["--done"]), Some(Form::Done(CurateOnly::Both)));
         assert_eq!(
