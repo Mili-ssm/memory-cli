@@ -779,6 +779,10 @@ DEFERRED = {
 }
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a read-only mode bit does not stop Windows from making a file in a folder",
+)
 def test_a_first_use_where_no_file_can_be_made_is_left_to_python_before_any_write(rig):
     """Python words the failure with the random name of `mkstemp`'s file: nothing may be written (not even the
     `.gitignore` of a repository) before the binary hands the call over."""
