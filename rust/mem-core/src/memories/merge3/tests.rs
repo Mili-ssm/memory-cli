@@ -259,3 +259,28 @@ fn what_this_port_does_not_answer_as_python_is_unsupported() {
         Merge::Unsupported(_)
     ));
 }
+
+#[test]
+fn a_tag_pyyaml_builds_is_unsupported_not_a_conflict() {
+    for extra in ["note: !!binary aGk=\n", "tags: !!set {a: null}\n"] {
+        assert!(
+            matches!(
+                merge_texts(Some(&with("")), &with(extra), &observed(2), Scope::Project),
+                Merge::Unsupported(_)
+            ),
+            "{extra}"
+        );
+    }
+    // a tag PyYAML refuses too stays a conflict
+    assert!(conflict(
+        Some(&with("")),
+        &with("x: !nope 1\n"),
+        &observed(2)
+    ));
+}
+
+#[test]
+fn a_date_under_an_unknown_key_stays_a_date() {
+    let out = merged(Some(&with("")), &with("foo: 2026-01-01\n"), &observed(2));
+    assert!(out.contains("foo: 2026-01-01\n"), "{out}");
+}

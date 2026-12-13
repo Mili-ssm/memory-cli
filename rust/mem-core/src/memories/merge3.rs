@@ -373,7 +373,8 @@ fn merge_body(base: Option<&str>, ours: &str, theirs: &str) -> Found<String> {
 }
 
 /// `_dump`: the frontmatter in the order `write._render` writes it, unknown keys after the known ones; a known key
-/// with an empty value is left out (`observed` and `status` stay) and dates are ISO strings.
+/// with an empty value is left out (`observed` and `status` stay) and its dates are ISO strings; an unknown key keeps
+/// its value as it is, a date included (`_DATE_KEYS` are all known keys, so Python never stringifies it).
 fn dump(meta: &Meta) -> Found<Meta> {
     let known = || LEADING.iter().chain(&RENDER_ORDER);
     let mut out: Meta = Vec::new();
@@ -387,13 +388,13 @@ fn dump(meta: &Meta) -> Found<Meta> {
     }
     for (key, value) in meta {
         if !known().any(|name| is_key(key, name)) {
-            out.push((key.clone(), iso(value)?));
+            out.push((key.clone(), value.clone()));
         }
     }
     Ok(out)
 }
 
-/// A date as its ISO string; a time is not written by this port.
+/// A date of a known key as its ISO string; a time is not written by this port.
 fn iso(value: &Value) -> Found<Value> {
     match value {
         Value::Date(day) => Ok(Value::Str(day.clone())),
@@ -414,6 +415,11 @@ fn split(text: &str) -> Found<(Meta, &str)> {
     let parts = frontmatter::split(text).ok_or(Stop::Conflict)?;
     match yaml::load(&parts.head(), Profile::Safe) {
         Ok(Value::Map(pairs)) => Ok((pairs, parts.body)),
+        // PyYAML builds these (a set, bytes) and merges the file; the loader here does not
+        Err(error) if error.is_tag_pyyaml_builds() => Err(Stop::Unsupported(
+            "a YAML tag PyYAML builds (!!binary, !!set, !!omap, !!pairs)",
+        )),
+        // any other load error is a `yaml.YAMLError`, which Python turns into `None`
         _ => Err(Stop::Conflict),
     }
 }
@@ -448,7 +454,10 @@ fn merge_parsed(base: Option<&str>, ours: &str, theirs: &str, scope: Scope) -> F
     if record.error.is_some() {
         return Err(Stop::Conflict);
     }
-    // the derived field: a record the union of sessions establishes loses its end date, unless it is marked manual
+    // the derived field: a record the union of sessions establishes loses its end date, unless it is marked manual.
+    // `today` is not needed: Python's `standing_changes` clears `valid_until` only when its value is `None`, which
+    // `Lifetimes.end` yields only for a missing lifetime (the built-in `unconfirmed` one exists), so any other
+    // standing keeps the key whatever the day.
     if standing(&record) == Some("established") && record.valid_until_set != Some(MANUAL) {
         meta.retain(|(key, _)| !is_key(key, "valid_until"));
         return render(&meta, &body);

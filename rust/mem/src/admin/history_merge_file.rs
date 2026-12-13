@@ -7,15 +7,18 @@
 //! The merge itself is `mem_core::memories::merge_texts`; this is the edge: read, write, and the git fallback.
 //! Handed over to Python before any write: a file that cannot be read or is not UTF-8 (Python words the exception
 //! after `mem history merge-file:`, `ByteExact`), a merge this port does not answer as Python does (`Unported`), no git
-//! for the fallback, a failed write.
+//! for the fallback. A failed write is Python's too: the exception is the cause, `git merge-file` runs on OURS as it
+//! is left (possibly truncated), and the exit is 1; there is no hand-over after the write starts.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
+use mem_core::files::io_error;
 use mem_core::memories::{Merge, Scope, merge_texts};
 use mem_core::py;
 use mem_core::store_history::git_run::{Fault, Process, Runner};
 use std::ffi::OsString;
 use std::fs;
+use std::path::Path;
 
 /// `GIT_MERGE_FILE_MAX_CONFLICTS`: `git merge-file` exits with the conflict count, capped here; more is a failure.
 const MAX_CONFLICTS: i32 = 127;
@@ -104,17 +107,21 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (base, ours, theirs) = (read(files.base)?, read(files.ours)?, read(files.theirs)?);
     // both sides added the file: git passes an empty base
     let base = (!base.is_empty()).then_some(base.as_str());
+    let mut cause = None;
     match merge_texts(base, &ours, &theirs, scope_of(files.path)) {
-        Merge::Merged(text) => {
-            return match fs::write(files.ours, text) {
-                Ok(()) => Ok(0),
-                Err(_) => cli::byte_exact("OURS cannot be written: Python words the exception"),
-            };
-        }
+        Merge::Merged(text) => match fs::write(files.ours, text) {
+            Ok(()) => return Ok(0),
+            Err(error) => {
+                let failed = io_error(Path::new(files.ours), &error);
+                cause = Some(format!("{}: {}", failed.name, failed.message));
+            }
+        },
         Merge::Unsupported(why) => return cli::unported(why),
         Merge::Conflict => {}
     }
-    if let Some(cause) = git_failure(&files)? {
+    // the first cause wins
+    let git_cause = git_failure(&files)?;
+    if let Some(cause) = cause.or(git_cause) {
         let cause: String = py::squash(&cause).chars().take(CAUSE_LIMIT).collect();
         return Ok(cli::finish(
             b"",

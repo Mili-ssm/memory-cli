@@ -72,15 +72,15 @@ pub enum Value {
 
 /// A parse or construction failure; the text is for people, the tests compare only that one happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(String, Option<usize>);
+pub struct Error(String, Option<usize>, bool);
 
 impl Error {
     fn new(message: impl Into<String>) -> Self {
-        Error(message.into(), None)
+        Error(message.into(), None, false)
     }
 
     fn at(line: usize, message: impl Into<String>) -> Self {
-        Error(message.into(), Some(line))
+        Error(message.into(), Some(line), false)
     }
 
     /// The 0-based line of the text where the problem was found, as PyYAML's `problem_mark.line`; `None` when the
@@ -88,6 +88,22 @@ impl Error {
     #[must_use]
     pub fn line(&self) -> Option<usize> {
         self.1
+    }
+
+    /// Whether the text failed on an explicit tag PyYAML builds a value from (`!!binary`, `!!set`, `!!omap`,
+    /// `!!pairs`) and this loader does not: PyYAML loads that text, so the error is not what Python would say.
+    #[must_use]
+    pub fn is_tag_pyyaml_builds(&self) -> bool {
+        self.2
+    }
+
+    /// A tag that is not an error in PyYAML but is here: [`Error::is_tag_pyyaml_builds`].
+    fn unbuilt_tag(message: String, kind: &str) -> Self {
+        Error(
+            message,
+            None,
+            matches!(kind, "binary" | "set" | "omap" | "pairs"),
+        )
     }
 }
 
@@ -485,9 +501,10 @@ impl Constructor {
         match explicit_kind(tag)? {
             None => Ok(()),
             Some(kind) if kind == wanted => Ok(()),
-            Some(kind) => Err(Error::new(format!(
-                "a {wanted} cannot take the tag !!{kind}"
-            ))),
+            Some(kind) => Err(Error::unbuilt_tag(
+                format!("a {wanted} cannot take the tag !!{kind}"),
+                kind,
+            )),
         }
     }
 
@@ -500,7 +517,10 @@ impl Constructor {
             Some("null") => Kind::Null,
             Some("timestamp") => Kind::Timestamp,
             Some(other) => {
-                return Err(Error::new(format!("unsupported tag !!{other} on a scalar")));
+                return Err(Error::unbuilt_tag(
+                    format!("unsupported tag !!{other} on a scalar"),
+                    other,
+                ));
             }
             None if plain && tag.is_none() => scalar::resolve(text, self.profile),
             None => Kind::Str,
