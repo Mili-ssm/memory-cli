@@ -710,6 +710,13 @@ def lock_is_a_folder(work: Path) -> None:
     (memories(work) / LOCK).mkdir()
 
 
+def log_is(data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (memories(work) / LOG).write_bytes(data)
+
+    return setup
+
+
 def lock_is_a_link(work: Path) -> None:
     (memories(work) / LOCK).unlink(missing_ok=True)
     (memories(work) / LOCK).symlink_to("elsewhere")
@@ -728,6 +735,13 @@ ANSWERED = {
     "state-no-judged": together(state_is(b'{"acked": 1}'), verdicts([MERGE_M])),
     "state-not-utf8": together(state_is(b"\xff{}"), verdicts([MERGE_M])),
     "state-is-a-folder": together(state_is_a_folder, verdicts([MERGE_M])),
+    # Python refuses for the missing listing before it reads the log (`run_rows` reads it): the log never matters.
+    "no-listing-with-a-log-that-is-not-utf8": together(
+        edit_state(offered_pairs=None), log_is(b"\xff\n"), verdicts([MERGE_M])
+    ),
+    "no-listing-with-a-log-of-garbage": together(
+        edit_state(offered_pairs=None), log_is(b"{\n"), verdicts([MERGE_M])
+    ),
     "lock-is-a-folder": together(lock_is_a_folder, verdicts([MERGE_M])),
     "lock-is-a-link": together(lock_is_a_link, verdicts([MERGE_M])),
 }
@@ -763,6 +777,23 @@ DEFERRED = {
     "bad-state": together(bad_state, verdicts([MERGE_M])),
     "a-directory": lambda work: verdicts_path(work).mkdir(),
 }
+
+
+def test_a_first_use_where_no_file_can_be_made_is_left_to_python_before_any_write(rig):
+    """Python words the failure with the random name of `mkstemp`'s file: nothing may be written (not even the
+    `.gitignore` of a repository) before the binary hands the call over."""
+    lone, _, machine, tmp_path = rig
+    work = reset(machine, tmp_path / "lone")
+    together(no_state, git_store, verdicts([MERGE_M]))(work)
+    (memories(work) / LOCK).touch()
+    before = snapshot(work)
+    memories(work).chmod(0o500)
+    try:
+        [(code, _, err)] = execute(lone, machine, work, [Call(apply_args(work))])
+        assert snapshot(work) == before, "the binary wrote before it deferred"
+    finally:
+        memories(work).chmod(0o700)
+    assert "mem-py" in err and code != 0, (code, err)
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))
