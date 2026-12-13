@@ -25,9 +25,11 @@ mod headings;
 mod join;
 mod library;
 mod link;
+mod listing;
 mod part;
 mod plan;
 mod references;
+mod retopic;
 mod section;
 mod sources;
 mod units;
@@ -43,8 +45,10 @@ pub(in crate::notes) use self::join::{
 pub use self::library::{Library, SectionHit};
 pub use self::link::{AttachRequest, attach_note};
 pub(in crate::notes) use self::link::{Unlinked, section_ref};
+pub use self::listing::list_syntheses;
 pub use self::part::{PartRequest, Verb, write_part};
 pub(in crate::notes) use self::part::{log_is_usable, read_body};
+pub use self::retopic::{TopicsRequest, replace_topics};
 pub(in crate::notes) use self::section::bumped;
 pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,

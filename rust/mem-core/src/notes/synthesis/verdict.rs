@@ -5,7 +5,7 @@
 //! error Python words itself, a name or text that is not UTF-8, a carriage return, a heading with an accent) is
 //! [`Stop::Unsupported`], and the command that asked goes to Python.
 
-use super::covered::{broken_reason, front_of, is_markdown};
+use super::covered::{broken_reason, front_of, is_markdown, updated_of};
 use super::part::note_path;
 use super::references;
 use super::section::{self, SUMMARY};
@@ -32,6 +32,8 @@ pub(in crate::notes) struct Loaded {
     pub(in crate::notes) rel: String,
     pub(in crate::notes) title: String,
     pub(in crate::notes) topics: Vec<String>,
+    /// The `updated` field as Python prints it: the text, or the day in ISO form.
+    pub(in crate::notes) updated: String,
     pub(in crate::notes) sections: Vec<Part>,
 }
 
@@ -46,6 +48,7 @@ fn read_text(path: &Path) -> Result<String, Stop> {
 
 fn parse_one(name: &str, text: &str) -> Result<Loaded, Stop> {
     let (title, topics) = front_of(text).map_err(|_| Stop::Unsupported)?;
+    let updated = updated_of(text).ok_or(Stop::Unsupported)?;
     let doc = section::parse(text).map_err(|_| Stop::Unsupported)?;
     let sections = doc
         .sections
@@ -63,6 +66,7 @@ fn parse_one(name: &str, text: &str) -> Result<Loaded, Stop> {
         handle,
         title,
         topics,
+        updated,
         sections,
     })
 }
