@@ -11,10 +11,13 @@ hands the call over (the undo of a group action, a log only Python reads).
 from __future__ import annotations
 
 import json
+import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
@@ -191,6 +194,87 @@ def test_a_prefix_of_two_notes_names_a_memory_not_a_note(lone, machine, tmp_path
     assert code == 2 and err.startswith("mem: ")
 
 
+NOTE_FILE = ("home", "store", *NOTE_REL.split("/"))
+
+
+def note_file(work: Path) -> Path:
+    return work.joinpath(*NOTE_FILE)
+
+
+def after(*steps: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for step in steps:
+            step(work)
+
+    return setup
+
+
+def note_bytes(data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        note_file(work).write_bytes(data)
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    "handle",
+    [
+        "./" + NOTE_REL,
+        "knowledge/other/../topic/alpha-note.md",
+        "knowledge/topic/../topic/alpha-note.md",
+    ],
+)
+def test_a_relative_path_of_the_note_is_resolved_in_the_store(handle, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["restore", handle], NOTE_LOG)
+    assert (code, out, err) == (0, "alpha-note\trestored to before retopic of 2026-12-01\n", "")
+
+
+@pytest.mark.parametrize("handle", [NOTE_REL, "s:topic-one"])
+def test_a_record_removed_after_its_change_is_not_restored(handle, lone, machine, tmp_path):
+    def remove(work: Path) -> None:
+        note_file(work).unlink()
+        (work / "home" / "store" / "syntheses" / "topic-one.md").unlink()
+
+    setup = after(NOTE_LOG, SYNTHESIS_LOG, remove)
+    code, out, _ = run_one(lone, machine, tmp_path, ["restore", handle], setup)
+    assert (code, out) == (2, "")
+
+
+@pytest.mark.parametrize("handle", ["alpha-note", "s:topic-one"])
+def test_a_record_edited_since_the_log_gets_the_logged_text(handle, lone, machine, tmp_path):
+    def edit(work: Path) -> None:
+        note_file(work).write_text(NOTE + "More.\n", encoding="utf-8", newline="\n")
+        (work / "home" / "store" / "syntheses" / "topic-one.md").write_text(
+            SYNTHESIS + "More.\n", encoding="utf-8", newline="\n"
+        )
+
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["restore", handle], after(NOTE_LOG, SYNTHESIS_LOG, edit)
+    )
+    assert code == 0 and "restored to before" in out
+
+
+def test_an_entry_with_empty_logged_text_empties_the_note(lone, machine, tmp_path):
+    setup = logs(store=[entry(NOTE_REL, "edit", "")])
+    code, out, _ = run_one(lone, machine, tmp_path, ["restore", "alpha-note"], setup)
+    assert code == 0 and out.startswith("alpha-note\trestored")
+
+
+@pytest.mark.parametrize(
+    "current", [b"---\r\ntitle: A\r\n---\r\nNow.\r\n", b"\xef\xbb\xbf" + NOTE.encode()]
+)
+def test_a_current_file_with_crlf_or_a_bom_is_replaced_whole(current, lone, machine, tmp_path):
+    setup = after(NOTE_LOG, note_bytes(current))
+    code, out, _ = run_one(lone, machine, tmp_path, ["restore", "alpha-note"], setup)
+    assert code == 0 and out.startswith("alpha-note\trestored")
+
+
+def test_a_note_log_with_an_unreadable_line_still_restores(lone, machine, tmp_path):
+    setup = logs(store=["not json", entry(NOTE_REL, "edit", OLD_NOTE), "{"])
+    code, out, _ = run_one(lone, machine, tmp_path, ["restore", "alpha-note"], setup)
+    assert code == 0 and out.startswith("alpha-note\trestored")
+
+
 # --- what goes to Python ------------------------------------------------------------------------------------------
 
 
@@ -220,3 +304,39 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 ):
     args, setup = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, setup)
+
+
+UNWRITABLE = {
+    "note": (["restore", "alpha-note"], NOTE_LOG, ("knowledge", "topic")),
+    "synthesis": (["restore", "s:topic-one"], SYNTHESIS_LOG, ("syntheses",)),
+}
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder the process cannot write"
+)
+@pytest.mark.parametrize("case", list(UNWRITABLE))
+def test_a_folder_the_process_cannot_write_is_left_to_python(case, lone, machine, tmp_path):
+    # Python's error names a random temporary file, so the binary hands the call over before it writes anything.
+    args, log, folder = UNWRITABLE[case]
+    for command, name in (([str(LAUNCHER)], "py"), (lone, "lone")):
+        work = reset(machine, tmp_path / name)
+        log(work)
+        folder_path = work.joinpath("home", "store", *folder)
+        folder_path.chmod(0o555)
+        try:
+            before = snapshot(work)
+            [(code, _, err)] = execute(command, machine, work, [Call(args)])
+            after_call = snapshot(work)
+        finally:
+            folder_path.chmod(0o755)
+        if command == lone:
+            assert after_call == before, "the binary wrote into a folder it cannot write"
+            assert "mem-py" in err and code != 0
+        else:
+            assert code == 2 and "[Errno 13] Permission denied" in err
+
+
+def test_a_synthesis_with_no_store_folder_is_left_to_python(lone, beside, machine, tmp_path):
+    args = ["--root", "nowhere", "restore", "s:topic-one"]
+    defers((lone, beside, machine, tmp_path), args, lambda _work: None)
