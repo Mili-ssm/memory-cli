@@ -310,8 +310,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         None => return cli::refuse_no_store(&env),
         _ => return cli::unported("a store path that is no folder"),
     };
-    let done =
-        run::execute(&options, store, &env).or_unported("a search this port does not answer")?;
+    let done = run::execute(&options, store, &env)?;
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
