@@ -595,6 +595,16 @@ REFUSED = {
             BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"Covers:", b"Cover:"))
         ),
     ),
+    "file-with-an-empty-frontmatter": (
+        add(),
+        {},
+        with_body(BODY, memory_file("syntheses/plans.md", b"---\n---\n\n## Old\n\nx\n")),
+    ),
+    "file-with-a-list-frontmatter": (
+        add(),
+        {},
+        with_body(BODY, memory_file("syntheses/plans.md", b"---\n- a\n---\n\n## Old\n\nx\n")),
+    ),
     "colon-path": (add(paths="a:b"), {}, None),
     "path-before-secret": (add(paths="../x", heading="password: hunter2hunter2"), {}, None),
     "secret-before-heading": (add(heading="# password: hunter2hunter2"), {}, None),
