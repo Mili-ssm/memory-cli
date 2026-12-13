@@ -58,11 +58,11 @@ def build(root: Path) -> Machine:
     init_project(machine)
     store = machine.store
     store.mkdir(parents=True)
-    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8")
-    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8")
+    (store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    (store / "topics.yaml").write_text(TOPICS, encoding="utf-8", newline="\n")
     for rel, text in EXISTING.items():
         (store / rel).parent.mkdir(parents=True, exist_ok=True)
-        (store / rel).write_text(text, encoding="utf-8")
+        (store / rel).write_text(text, encoding="utf-8", newline="\n")
     return machine
 
 
@@ -90,7 +90,7 @@ def write_in(rel: str, text: str) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         path = store_of(work) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     return setup
 
@@ -325,7 +325,7 @@ def test_a_store_without_a_topic_tree_refuses_with_its_words(lone, machine, tmp_
 
 def test_a_topic_tree_that_is_not_a_mapping_refuses_with_its_words(lone, machine, tmp_path):
     def listed(work: Path) -> None:
-        (store_of(work) / "topics.yaml").write_text("- a\n", encoding="utf-8")
+        (store_of(work) / "topics.yaml").write_text("- a\n", encoding="utf-8", newline="\n")
 
     code, _, err = run_one(lone, machine, tmp_path, topics("s:queues", "cache"), setup=listed)
     assert (code, err) == (2, "mem: topics.yaml must be a mapping of topic ids\n")
@@ -384,7 +384,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(name, args, s
         elif setup == "crlf":
             write_in("syntheses/queues.md", synthesis_text("[queue]").replace("\n", "\r\n"))(work)
         elif setup == "yaml":
-            (store_of(work) / "topics.yaml").write_text("a: [\n", encoding="utf-8")
+            (store_of(work) / "topics.yaml").write_text("a: [\n", encoding="utf-8", newline="\n")
 
     defers(rig, args, setup=prepare)
 
