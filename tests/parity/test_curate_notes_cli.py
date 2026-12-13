@@ -160,6 +160,17 @@ def store_file(rel: str, text: str) -> Callable[[Path], None]:
 
 
 DEFERRED = {
+    "a-linked-part-no-judge-reads": (
+        {
+            **FILES,
+            "syntheses/linked.md": LINKED.replace(") here.", ") `here`."),
+            "topics.yaml": TOPICS + "linked: {}\n",
+        },
+        store_file(
+            "knowledge/linked/a.md",
+            note("Linked", "linked", part_of="linked#part", part_of_hash="a" * 10),
+        ),
+    ),
     "a-synthesis-that-does-not-load": (
         FILES,
         store_file("syntheses/broken.md", "not a synthesis\n"),
