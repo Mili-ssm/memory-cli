@@ -781,9 +781,7 @@ REFUSED = {
 
 
 @pytest.mark.parametrize("name", list(REFUSED))
-def test_a_verdicts_file_python_cannot_read_is_refused_in_its_words(
-    name, lone, machine, tmp_path
-):
+def test_a_verdicts_file_python_cannot_read_is_refused_in_its_words(name, lone, machine, tmp_path):
     (code, out, err), _ = run_one(lone, machine, tmp_path, REFUSED[name])
     assert (code, out) == (2, "")
     assert err.startswith("mem: cannot read the verdicts: ") or "settle-state" in err, err

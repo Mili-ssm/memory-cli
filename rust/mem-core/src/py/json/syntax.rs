@@ -312,161 +312,162 @@ fn deeper(depth: usize) -> Result<usize, Stop> {
 mod tests {
     use super::{Check, check};
 
-    /// Texts with what `json.loads` of CPython 3.15 raises on them (`None`: it reads them).
+    /// Texts with what `json.loads` of `CPython` 3.15 raises on them (`None`: it reads them).
+    const CASES: &[(&str, Option<&str>)] = &[
+        ("", Some("Expecting value: line 1 column 1 (char 0)")),
+        (" ", Some("Expecting value: line 1 column 2 (char 1)")),
+        ("\n\n  ", Some("Expecting value: line 3 column 3 (char 4)")),
+        ("[", Some("Expecting value: line 1 column 2 (char 1)")),
+        (
+            "{",
+            Some("Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+        ),
+        (
+            "[1 2]",
+            Some("Expecting ',' delimiter: line 1 column 4 (char 3)"),
+        ),
+        (
+            "{1:2}",
+            Some("Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+        ),
+        (
+            "{\"a\" 1}",
+            Some("Expecting ':' delimiter: line 1 column 6 (char 5)"),
+        ),
+        (
+            "{\"a\":}",
+            Some("Expecting value: line 1 column 6 (char 5)"),
+        ),
+        (
+            "{\"a\":1",
+            Some("Expecting ',' delimiter: line 1 column 7 (char 6)"),
+        ),
+        (
+            "{\"a\":1 \"b\":2}",
+            Some("Expecting ',' delimiter: line 1 column 8 (char 7)"),
+        ),
+        ("[1] x", Some("Extra data: line 1 column 5 (char 4)")),
+        ("nul", Some("Expecting value: line 1 column 1 (char 0)")),
+        ("tru", Some("Expecting value: line 1 column 1 (char 0)")),
+        (
+            "[01]",
+            Some("Expecting ',' delimiter: line 1 column 3 (char 2)"),
+        ),
+        ("[-]", Some("Expecting value: line 1 column 2 (char 1)")),
+        ("[-x]", Some("Expecting value: line 1 column 2 (char 1)")),
+        (
+            "[1.]",
+            Some("Expecting ',' delimiter: line 1 column 3 (char 2)"),
+        ),
+        (
+            "[1e]",
+            Some("Expecting ',' delimiter: line 1 column 3 (char 2)"),
+        ),
+        ("[.5]", Some("Expecting value: line 1 column 2 (char 1)")),
+        ("[+1]", Some("Expecting value: line 1 column 2 (char 1)")),
+        (
+            "[\"a",
+            Some("Unterminated string starting at: line 1 column 2 (char 1)"),
+        ),
+        (
+            "[\"a\nb\"]",
+            Some("Invalid control character at: line 1 column 4 (char 3)"),
+        ),
+        (
+            "[\"a\u{1}\"]",
+            Some("Invalid control character at: line 1 column 4 (char 3)"),
+        ),
+        (
+            "[\"\\x\"]",
+            Some("Invalid \\escape: line 1 column 3 (char 2)"),
+        ),
+        (
+            "[\"\\",
+            Some("Unterminated string starting at: line 1 column 2 (char 1)"),
+        ),
+        (
+            "[\"\\u12g\"]",
+            Some("Invalid \\uXXXX escape: line 1 column 4 (char 3)"),
+        ),
+        (
+            "[\"\\u12\"]",
+            Some("Invalid \\uXXXX escape: line 1 column 4 (char 3)"),
+        ),
+        (
+            "[\"\\ud800\\u12\"]",
+            Some("Invalid \\uXXXX escape: line 1 column 10 (char 9)"),
+        ),
+        (
+            "[\"\\ud800\\u12zz\"]",
+            Some("Invalid \\uXXXX escape: line 1 column 10 (char 9)"),
+        ),
+        ("[\"\\ud800\\u1234\"]", None),
+        ("[\"\\ud800\\ud800\"]", None),
+        (
+            "[\"\\ud800\\u\"]",
+            Some("Invalid \\uXXXX escape: line 1 column 10 (char 9)"),
+        ),
+        ("['a']", Some("Expecting value: line 1 column 2 (char 1)")),
+        (
+            "[1,\n 2,\n x]",
+            Some("Expecting value: line 3 column 2 (char 9)"),
+        ),
+        (
+            "{\n \"a\": 1,\n \"b\" 2\n}",
+            Some("Expecting ':' delimiter: line 3 column 6 (char 16)"),
+        ),
+        (
+            "[\u{e9} 1]",
+            Some("Expecting value: line 1 column 2 (char 1)"),
+        ),
+        (
+            "[\"\u{e9}\", \u{e9}]",
+            Some("Expecting value: line 1 column 7 (char 6)"),
+        ),
+        ("\"x\" y", Some("Extra data: line 1 column 5 (char 4)")),
+        ("}", Some("Expecting value: line 1 column 1 (char 0)")),
+        ("]", Some("Expecting value: line 1 column 1 (char 0)")),
+        (
+            "[[1], [2 3]]",
+            Some("Expecting ',' delimiter: line 1 column 10 (char 9)"),
+        ),
+        (
+            "{\"a\": [1, {\"b\": }]}",
+            Some("Expecting value: line 1 column 17 (char 16)"),
+        ),
+        (
+            "[1,2",
+            Some("Expecting ',' delimiter: line 1 column 5 (char 4)"),
+        ),
+        ("[1,2,", Some("Expecting value: line 1 column 6 (char 5)")),
+        (
+            "{\"a\":1,",
+            Some("Expecting property name enclosed in double quotes: line 1 column 8 (char 7)"),
+        ),
+        (
+            "{\"a\"",
+            Some("Expecting ':' delimiter: line 1 column 5 (char 4)"),
+        ),
+        ("{\"a\":", Some("Expecting value: line 1 column 6 (char 5)")),
+        (
+            "\u{feff}[]",
+            Some("Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"),
+        ),
+        ("Infinit", Some("Expecting value: line 1 column 1 (char 0)")),
+        (
+            "[-Infinity",
+            Some("Expecting ',' delimiter: line 1 column 11 (char 10)"),
+        ),
+        ("NaN x", Some("Extra data: line 1 column 5 (char 4)")),
+        (
+            "[1e5 x]",
+            Some("Expecting ',' delimiter: line 1 column 6 (char 5)"),
+        ),
+    ];
+
     #[test]
     fn the_error_is_the_one_python_raises() {
-        let cases: &[(&str, Option<&str>)] = &[
-            ("", Some("Expecting value: line 1 column 1 (char 0)")),
-            (" ", Some("Expecting value: line 1 column 2 (char 1)")),
-            ("\n\n  ", Some("Expecting value: line 3 column 3 (char 4)")),
-            ("[", Some("Expecting value: line 1 column 2 (char 1)")),
-            (
-                "{",
-                Some("Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
-            ),
-            (
-                "[1 2]",
-                Some("Expecting ',' delimiter: line 1 column 4 (char 3)"),
-            ),
-            (
-                "{1:2}",
-                Some("Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
-            ),
-            (
-                "{\"a\" 1}",
-                Some("Expecting ':' delimiter: line 1 column 6 (char 5)"),
-            ),
-            (
-                "{\"a\":}",
-                Some("Expecting value: line 1 column 6 (char 5)"),
-            ),
-            (
-                "{\"a\":1",
-                Some("Expecting ',' delimiter: line 1 column 7 (char 6)"),
-            ),
-            (
-                "{\"a\":1 \"b\":2}",
-                Some("Expecting ',' delimiter: line 1 column 8 (char 7)"),
-            ),
-            ("[1] x", Some("Extra data: line 1 column 5 (char 4)")),
-            ("nul", Some("Expecting value: line 1 column 1 (char 0)")),
-            ("tru", Some("Expecting value: line 1 column 1 (char 0)")),
-            (
-                "[01]",
-                Some("Expecting ',' delimiter: line 1 column 3 (char 2)"),
-            ),
-            ("[-]", Some("Expecting value: line 1 column 2 (char 1)")),
-            ("[-x]", Some("Expecting value: line 1 column 2 (char 1)")),
-            (
-                "[1.]",
-                Some("Expecting ',' delimiter: line 1 column 3 (char 2)"),
-            ),
-            (
-                "[1e]",
-                Some("Expecting ',' delimiter: line 1 column 3 (char 2)"),
-            ),
-            ("[.5]", Some("Expecting value: line 1 column 2 (char 1)")),
-            ("[+1]", Some("Expecting value: line 1 column 2 (char 1)")),
-            (
-                "[\"a",
-                Some("Unterminated string starting at: line 1 column 2 (char 1)"),
-            ),
-            (
-                "[\"a\nb\"]",
-                Some("Invalid control character at: line 1 column 4 (char 3)"),
-            ),
-            (
-                "[\"a\u{1}\"]",
-                Some("Invalid control character at: line 1 column 4 (char 3)"),
-            ),
-            (
-                "[\"\\x\"]",
-                Some("Invalid \\escape: line 1 column 3 (char 2)"),
-            ),
-            (
-                "[\"\\",
-                Some("Unterminated string starting at: line 1 column 2 (char 1)"),
-            ),
-            (
-                "[\"\\u12g\"]",
-                Some("Invalid \\uXXXX escape: line 1 column 4 (char 3)"),
-            ),
-            (
-                "[\"\\u12\"]",
-                Some("Invalid \\uXXXX escape: line 1 column 4 (char 3)"),
-            ),
-            (
-                "[\"\\ud800\\u12\"]",
-                Some("Invalid \\uXXXX escape: line 1 column 10 (char 9)"),
-            ),
-            (
-                "[\"\\ud800\\u12zz\"]",
-                Some("Invalid \\uXXXX escape: line 1 column 10 (char 9)"),
-            ),
-            ("[\"\\ud800\\u1234\"]", None),
-            ("[\"\\ud800\\ud800\"]", None),
-            (
-                "[\"\\ud800\\u\"]",
-                Some("Invalid \\uXXXX escape: line 1 column 10 (char 9)"),
-            ),
-            ("['a']", Some("Expecting value: line 1 column 2 (char 1)")),
-            (
-                "[1,\n 2,\n x]",
-                Some("Expecting value: line 3 column 2 (char 9)"),
-            ),
-            (
-                "{\n \"a\": 1,\n \"b\" 2\n}",
-                Some("Expecting ':' delimiter: line 3 column 6 (char 16)"),
-            ),
-            (
-                "[\u{e9} 1]",
-                Some("Expecting value: line 1 column 2 (char 1)"),
-            ),
-            (
-                "[\"\u{e9}\", \u{e9}]",
-                Some("Expecting value: line 1 column 7 (char 6)"),
-            ),
-            ("\"x\" y", Some("Extra data: line 1 column 5 (char 4)")),
-            ("}", Some("Expecting value: line 1 column 1 (char 0)")),
-            ("]", Some("Expecting value: line 1 column 1 (char 0)")),
-            (
-                "[[1], [2 3]]",
-                Some("Expecting ',' delimiter: line 1 column 10 (char 9)"),
-            ),
-            (
-                "{\"a\": [1, {\"b\": }]}",
-                Some("Expecting value: line 1 column 17 (char 16)"),
-            ),
-            (
-                "[1,2",
-                Some("Expecting ',' delimiter: line 1 column 5 (char 4)"),
-            ),
-            ("[1,2,", Some("Expecting value: line 1 column 6 (char 5)")),
-            (
-                "{\"a\":1,",
-                Some("Expecting property name enclosed in double quotes: line 1 column 8 (char 7)"),
-            ),
-            (
-                "{\"a\"",
-                Some("Expecting ':' delimiter: line 1 column 5 (char 4)"),
-            ),
-            ("{\"a\":", Some("Expecting value: line 1 column 6 (char 5)")),
-            (
-                "\u{feff}[]",
-                Some("Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"),
-            ),
-            ("Infinit", Some("Expecting value: line 1 column 1 (char 0)")),
-            (
-                "[-Infinity",
-                Some("Expecting ',' delimiter: line 1 column 11 (char 10)"),
-            ),
-            ("NaN x", Some("Extra data: line 1 column 5 (char 4)")),
-            (
-                "[1e5 x]",
-                Some("Expecting ',' delimiter: line 1 column 6 (char 5)"),
-            ),
-        ];
-        for (text, error) in cases {
+        for (text, error) in CASES {
             let want = error.map_or(Check::Valid, |e| Check::Refused(e.to_owned()));
             assert_eq!(check(text), want, "{text:?}");
         }
