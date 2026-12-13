@@ -78,6 +78,7 @@ UNCHANGED = {
     "compact_log::run": ("compact-log",),
     "protocol::run": ("protocol",),
     "report::run": ("diagnostics",),
+    "related::run": ("related", "x"),
     "review::run": ("review",),
     "topics::run": ("topics",),
 }
