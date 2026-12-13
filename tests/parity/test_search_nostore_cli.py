@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import matching_store, memory_search_store
-from parity.write_cli_world import LAUNCHER, place_launcher
+from parity.write_cli_world import LAUNCHER, snapshot
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,18 +34,25 @@ def machine(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def commands(mem_binary, tmp_path_factory):
-    """`rust` is the binary alone, `handed` has `mem-py` beside it, `python` is the launcher."""
+    """`rust` is the binary alone, `python` is the launcher."""
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     lone = tmp_path_factory.mktemp("nostore-lone")
     shutil.copy2(mem_binary, lone / "mem")
-    handed = tmp_path_factory.mktemp("nostore-handed")
-    shutil.copy2(mem_binary, handed / "mem")
-    place_launcher(handed)
-    return {"python": [str(LAUNCHER)], "rust": [str(lone / "mem")], "handed": [str(handed / "mem")]}
+    return {"python": [str(LAUNCHER)], "rust": [str(lone / "mem")]}
 
 
-def run(command: list[str], data: Path, args: list[str], machine, store: str | None):
+def run(  # ruff: ignore[too-many-arguments]
+    command: list[str],
+    data: Path,
+    args: list[str],
+    machine,
+    store: str | None,
+    *,
+    verb: str = "search",
+    via_root: bool = False,
+    env_store: str | None = None,
+):
     environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
     environment |= machine.env | {
         "MEM_TODAY": matching_store.TODAY.isoformat(),
@@ -54,12 +61,18 @@ def run(command: list[str], data: Path, args: list[str], machine, store: str | N
         "PYTHONUTF8": "1",
         "MEM_DATA": str(data),
     }
+    root_option: list[str] = []
     if store is None:
         environment.pop("MEM_STORE")
+    elif via_root:
+        environment.pop("MEM_STORE")
+        root_option = ["--root", store]
+        if env_store is not None:
+            environment["MEM_STORE"] = env_store
     else:
         environment["MEM_STORE"] = store
     done = subprocess.run(
-        [*command, "search", *args],
+        [*command, *root_option, verb, *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -112,18 +125,191 @@ def test_memories_search_without_a_store_runs_natively(which, args, commands, ma
     ],
     ids=["all", "notes"],
 )
-def test_other_calls_without_a_store_are_refused_natively_or_left_to_python(
-    which, args, commands, machine, tmp_path
-):
-    """Only a memories search skips the store; the rest is a refusal with the same bytes. A world that names no
-    store at all is refused by the lone binary; a store that is a missing or non-folder path is Python's wording,
-    which the lone binary cannot answer: it fails for want of `mem-py`."""
+def test_other_calls_without_a_store_are_refused_natively(which, args, commands, machine, tmp_path):
+    """Only a memories search skips the store; the rest is a refusal with the same bytes, worded natively for a
+    store that is unset, a missing path or a file."""
     store = stores(machine, tmp_path)[which]
     python = run(commands["python"], tmp_path / "python", args, machine, store)
-    handed = run(commands["handed"], tmp_path / "handed", args, machine, store)
-    assert handed == python
     lone = run(commands["rust"], tmp_path / "lone", args, machine, store)
-    if which == "unset":
-        assert lone == python
-    else:
-        assert (lone[0] != 0, "mem-py" in lone[2]) == (True, True)
+    assert lone == python
+    assert python[0] == 2 and python[2].startswith("mem: ")
+
+
+def store_shapes(machine, tmp_path: Path) -> dict[str, str]:
+    """Paths that are no store folder (and two that are one), as Python prints them back."""
+    a_file = tmp_path / "a-file"
+    a_file.write_text("x", encoding="utf-8")
+    dangling = tmp_path / "dangling"
+    if not dangling.is_symlink():
+        dangling.symlink_to(tmp_path / "gone")
+    a_link = tmp_path / "a-link"
+    if not a_link.is_symlink():
+        a_link.symlink_to(machine.store)
+    return {
+        "missing": str(tmp_path / "nope"),
+        "file": str(a_file),
+        "file-with-a-slash": f"{a_file}/",
+        "dangling-symlink": str(dangling),
+        "symlink-to-a-folder": str(a_link),
+        "empty-root-non-utf8-env": "",
+        "trailing-slash": f"{tmp_path / 'nope'}/",
+        "doubled-slashes": f"{tmp_path}//nope/./x",
+        "relative": "nope",
+        "dot-parts": "./nope/../nope2",
+        "empty": "",
+        "non-utf8": f"{tmp_path}/\udcff",
+    }
+
+
+SHAPES = [
+    "missing",
+    "file",
+    "file-with-a-slash",
+    "dangling-symlink",
+    "symlink-to-a-folder",
+    "trailing-slash",
+    "doubled-slashes",
+    "relative",
+    "dot-parts",
+    "empty",
+    "non-utf8",
+]
+# not refusals: the symlink is a folder the command runs on; the last is no shape of one store path
+NOT_REFUSALS = {"symlink-to-a-folder", "empty-root-non-utf8-env"}
+
+
+# every native command that needs a store folder, each with a call Python accepts
+STORE_CALLS = {
+    "index": ("index", []),
+    "check": ("check", []),
+    "stats": ("stats", []),
+    "topics": ("topics", []),
+    "review": ("review", []),
+    "find": ("find", ["--type", "knowledge"]),
+    "search": ("search", ["cache queue"]),
+    "synthesis-list": ("synthesis", ["list"]),
+    "synthesis-split-status": ("synthesis", ["split", "--status"]),
+    "synthesis-integrate": ("synthesis", ["integrate", "--candidates"]),
+}
+# `show` still hands these over: Python shows memory handles without a store folder
+LEFT_TO_PYTHON = {"show-a-note": ("show", ["knowledge/cache/x.md"])}
+# on Windows pathlib rewrites a path with `/` in it (separators, doubled ones, dot parts); the port does not print
+# such a path as Python does there and leaves it to Python
+NOT_PRINTED = (
+    {"file-with-a-slash", "trailing-slash", "doubled-slashes", "dot-parts"}
+    if os.name == "nt"
+    else set()
+)
+CASES = [
+    (c, s, r)
+    for c in STORE_CALLS
+    for s in SHAPES
+    if s != "non-utf8" and s not in NOT_REFUSALS and s not in NOT_PRINTED
+    for r in (False, True)
+]
+HAND_OVERS = [
+    (c, s, r)
+    for c, s in [
+        *[(c, "non-utf8") for c in STORE_CALLS],
+        *[(c, s) for c in STORE_CALLS for s in SHAPES if s in NOT_PRINTED],
+        *[(c, s) for c in LEFT_TO_PYTHON for s in SHAPES if s not in NOT_REFUSALS],
+    ]
+    for r in (False, True)
+] + [
+    # an empty `--root` names no store, so a `MEM_STORE` that is no text still decides (and Python words it)
+    (c, "empty-root-non-utf8-env", True)
+    for c in STORE_CALLS
+]
+
+
+def written(*roots: Path) -> dict:
+    """Every file and folder with its bytes, as the write worlds snapshot them, less the Rust run's own data folder."""
+    return {
+        f"{i}/{path}": content
+        for i, root in enumerate(roots)
+        for path, content in snapshot(root).items()
+        if not path.startswith("rust/")
+    }
+
+
+def attempt(commands, name: str, case, machine, tmp_path: Path):
+    call, shape, via_root = case
+    verb, args = (STORE_CALLS | LEFT_TO_PYTHON)[call]
+    store = store_shapes(machine, tmp_path)[shape]
+    env_store = f"{tmp_path}/\udcff" if shape == "empty-root-non-utf8-env" else None
+    return run(
+        commands[name],
+        tmp_path / name,
+        args,
+        machine,
+        store,
+        verb=verb,
+        via_root=via_root,
+        env_store=env_store,
+    )
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c[0]}-{c[1]}-{'root' if c[2] else 'env'}")
+def test_a_store_path_that_is_no_folder_is_refused_as_python_refuses_it(
+    case, commands, machine, tmp_path
+):
+    """Same stderr, exit code and usage log for every command that needs the store; nothing is written."""
+    python = attempt(commands, "python", case, machine, tmp_path)
+    store_shapes(machine, tmp_path)
+    before = written(tmp_path, machine.home)
+    assert attempt(commands, "rust", case, machine, tmp_path) == python
+    assert written(tmp_path, machine.home) == before
+
+
+@pytest.mark.parametrize(
+    "case", HAND_OVERS, ids=lambda c: f"{c[0]}-{c[1]}-{'root' if c[2] else 'env'}"
+)
+def test_a_store_path_that_cannot_be_worded_is_left_to_python_before_any_write(
+    case, commands, machine, tmp_path
+):
+    store_shapes(machine, tmp_path)
+    before = written(tmp_path, machine.home)
+    code, _, err, _ = attempt(commands, "rust", case, machine, tmp_path)
+    assert code != 0 and "mem-py" in err, (code, err)
+    assert written(tmp_path, machine.home) == before
+
+
+@pytest.mark.parametrize("via_root", [False, True], ids=["env", "root"])
+@pytest.mark.parametrize("call", STORE_CALLS)
+def test_a_store_that_is_a_symlink_to_a_folder_runs_as_in_python(
+    call, via_root, commands, machine, tmp_path
+):
+    """Not a refusal: the command runs on the linked store and answers as Python does."""
+    case = (call, "symlink-to-a-folder", via_root)
+    python = attempt(commands, "python", case, machine, tmp_path)
+    assert attempt(commands, "rust", case, machine, tmp_path) == python
+    assert python[0] != 2
+
+
+@pytest.mark.parametrize("call", ["index", "search"])
+@pytest.mark.parametrize("pair", ["root-missing-env-file", "root-file-env-missing"])
+def test_the_root_wins_over_the_store_variable(call, pair, commands, machine, tmp_path):
+    """Both set: `--root` decides, whichever way the variable points; refused as Python refuses it."""
+    shapes = store_shapes(machine, tmp_path)
+    root, env_store = (
+        (shapes["missing"], shapes["file"])
+        if pair == "root-missing-env-file"
+        else (shapes["file"], shapes["missing"])
+    )
+    verb, args = STORE_CALLS[call]
+    python, rust = (
+        run(
+            commands[name],
+            tmp_path / name,
+            args,
+            machine,
+            root,
+            verb=verb,
+            via_root=True,
+            env_store=env_store,
+        )
+        for name in ("python", "rust")
+    )
+    assert rust == python
+    assert python[0] == 2 and python[2].startswith("mem: ")
+    assert ("is not a folder" in python[2]) == (pair == "root-file-env-missing")

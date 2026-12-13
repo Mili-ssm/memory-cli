@@ -318,7 +318,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return done;
     }
     if let Call::List(topic) = call {
-        return match cli::store_folder(root_arg, &env) {
+        return match cli::store_folder_refusing(root_arg, &env) {
             Ok(root) => cli::answer(list_syntheses(&root, topic)),
             Err(done) => done,
         };

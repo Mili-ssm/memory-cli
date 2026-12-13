@@ -140,6 +140,10 @@ pub(crate) fn resolve_store(
     root_arg: Option<&str>,
     env: &Env,
 ) -> Result<Option<PathBuf>, Deferral> {
+    // a `MEM_STORE` that is not UTF-8 is a path for Python and "no value" for `Env`; an empty `--root` names no store
+    if root_arg.is_none_or(str::is_empty) && env.is_unreadable("MEM_STORE") {
+        return unported("a store path that is not text");
+    }
     config::resolve_store(root_arg, env)
         .ok()
         .or_unported("a store path that does not resolve")
@@ -196,6 +200,35 @@ pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf,
         Some(_) => Err(unported("a store path that is no folder")),
         None => Err(refuse_no_store(env)),
     }
+}
+
+/// [`store_folder`] for a command that `_store_refusal` refuses on a store path that is no folder (every command that
+/// needs the store; `show` does not use it: Python shows memory handles without a store folder).
+pub(crate) fn store_folder_refusing(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
+    match resolve_store(root_arg, env).map_err(Err)? {
+        Some(root) if root.is_dir() => Ok(root),
+        Some(root) => Err(refuse_store_path(&root)),
+        None => Err(refuse_no_store(env)),
+    }
+}
+
+/// `_store_refusal` for a store path that is no folder: the line Python prints and the exit status 2; `None` when
+/// Python must answer (a `stat` it raises on, a path that is not text).
+pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
+    let Some(text) = files::path_text(root) else {
+        return unported("a store path Python cannot print");
+    };
+    // pathlib stats the normalized text: `file/` is the file there, while the raw path raises `ENOTDIR`
+    let stated = std::path::Path::new(&text);
+    if files::stat_raises(stated) {
+        return unported("a store path Python cannot stat");
+    }
+    let what = if std::fs::metadata(stated).is_ok() {
+        "the store is not a folder"
+    } else {
+        "the store folder does not exist"
+    };
+    Ok(refuse(&format!("{what}: {text}")))
 }
 
 /// The refusal of a call that names no store: Python's line on stderr and the exit status 2; `None` when Python must
@@ -401,6 +434,25 @@ mod tests {
     fn words_are_text_and_never_a_bare_double_dash() {
         assert_eq!(plain_words(&argv(&["a", "--b"])), Some(vec!["a", "--b"]));
         assert_eq!(plain_words(&argv(&["a", "--"])), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_that_is_not_text_is_left_to_python_unless_a_root_names_one() {
+        use super::resolve_store;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let env = Env::from_vars(
+            false,
+            [(
+                OsString::from("MEM_STORE"),
+                OsString::from_vec(b"/x/\xff".to_vec()),
+            )],
+        );
+        // an empty `--root` names nothing, so the variable still counts (as in `store_source_for`)
+        assert!(resolve_store(None, &env).is_err());
+        assert!(resolve_store(Some(""), &env).is_err());
+        assert!(resolve_store(Some("/s"), &env).is_ok());
     }
 
     #[cfg(unix)]

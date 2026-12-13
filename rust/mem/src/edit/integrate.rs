@@ -125,7 +125,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", file.as_slice()) {
         return done;
     }
-    let root = match cli::store_folder(root_arg, &env) {
+    let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };

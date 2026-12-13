@@ -379,7 +379,6 @@ DEFERRED = {
     "no-choice": (["synthesis", "integrate"], None),
     "help": (["synthesis", "integrate", "--help"], None),
     "joined": (["synthesis", "integrate", "--candidates=1"], None),
-    "a-store-that-is-not-there": (["--root", "NOWHERE", *CANDIDATES], None),
 }
 
 
@@ -387,6 +386,11 @@ def test_an_abbreviated_option_lists_as_the_whole_option_does(lone, machine, tmp
     code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "integrate", "--cand"])
     assert (code, err) == (0, "")
     assert (code, out, err) == run_one(lone, machine, tmp_path)
+
+
+def test_a_store_that_is_not_there_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["--root", "NOWHERE", *CANDIDATES])
+    assert (code, out) == (2, "") and err.startswith("mem: the store folder does not exist"), err
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

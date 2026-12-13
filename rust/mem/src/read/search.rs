@@ -308,7 +308,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Some(folder) if folder.is_dir() => Some(folder),
         _ if options.scope == Where::Memories => None,
         None => return cli::refuse_no_store(&env),
-        _ => return cli::unported("a store path that is no folder"),
+        Some(folder) => return cli::refuse_store_path(folder),
     };
     let done = run::execute(&options, store, &env)?;
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.

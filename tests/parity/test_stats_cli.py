@@ -259,9 +259,7 @@ DEFERRALS = {
     "path-on-both-sides": (["stats", "a", "--orphans", "b"], {}, notes),
     "joined-value": (["stats", "--orphans=1"], {}, notes),
     "unknown-option": (["stats", "--bogus"], {}, notes),
-    "store-missing": (["stats"], {"MEM_STORE": "WORK/home/nothing"}, None),
     "store-with-a-trailing-slash": (["stats"], {"MEM_STORE": "WORK/home/store/"}, notes),
-    "store-is-a-file": (["stats"], {"MEM_STORE": "WORK/home/proj/.git/HEAD"}, None),
     "broken-synthesis": (["stats"], {}, both(notes, put("syntheses/bad.md", "no frontmatter\n"))),
     "topics-with-a-yaml-error": (["stats"], {}, both(notes, put("topics.yaml", "a: [\n"))),
 }
@@ -286,6 +284,15 @@ def test_a_call_python_must_answer_is_handed_over_before_anything_is_written(
     [(code, out, _)] = execute(native, machine, work, [Call(args, env=env)])
     assert (code, out) == (DEFERRED, "")
     assert snapshot(work) == before
+
+
+@pytest.mark.parametrize("store", ["nothing", "proj/.git/HEAD"], ids=["missing", "a-file"])
+def test_a_store_that_is_no_folder_is_refused_as_python_refuses_it(
+    store, native, machine, tmp_path
+):
+    env = {"MEM_STORE": str(tmp_path / "m" / "home" / store)}
+    [(code, out, err)] = compare(native, machine, tmp_path, [Call(["stats"], env=env)])
+    assert (code, out) == (2, "") and err.startswith("mem: the store "), err
 
 
 def test_python_refuses_a_path_without_orphans(machine, tmp_path):

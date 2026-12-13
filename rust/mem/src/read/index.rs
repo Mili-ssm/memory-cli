@@ -37,7 +37,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Step::Help(error) = plan(rest).or_unparsed(&["index"], rest)? {
         return Ok(cli::print_help(&error));
     }
-    let root = match cli::store_folder(root_arg, &env) {
+    let root = match cli::store_folder_refusing(root_arg, &env) {
         Ok(root) => root,
         Err(done) => return done,
     };
