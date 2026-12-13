@@ -138,7 +138,7 @@ fn walk(store: &Path, dir: &Path, found: &mut Vec<String>) -> Option<()> {
 }
 
 /// `integration_marker`: git left a stopped merge, rebase, cherry-pick or revert in the store.
-fn integration_marker(git_dir: &Path) -> bool {
+pub(super) fn integration_marker(git_dir: &Path) -> bool {
     IN_PROGRESS_MARKERS
         .iter()
         .any(|name| git_dir.join(name).exists())

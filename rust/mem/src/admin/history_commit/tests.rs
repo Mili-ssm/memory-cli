@@ -73,7 +73,7 @@ fn the_session_hook_form_is_native_in_its_exact_spelling() {
 
 fn outcome(report: &Report) -> (String, String, i32) {
     let env = Env::from_pairs([("MEM_USAGE_LOG", "0")]);
-    finish(std::path::Path::new("/nonexistent"), &env, report)
+    finish(std::path::Path::new("/nonexistent"), &env, report, None)
 }
 
 #[test]
@@ -106,6 +106,59 @@ fn nothing_to_commit_is_said_and_a_failure_hides_the_held_files() {
         (
             "nothing to commit\n".to_owned(),
             format!("mem: history: held-back list: x\nmem: history: {IN_PROGRESS_TEXT}\n"),
+            1
+        )
+    );
+}
+
+fn with_push(report: &Report, push: &str) -> (String, String, i32) {
+    let env = Env::from_pairs([("MEM_USAGE_LOG", "0")]);
+    finish(
+        std::path::Path::new("/nonexistent"),
+        &env,
+        report,
+        Some(push),
+    )
+}
+
+#[test]
+fn a_failed_push_is_one_word_after_the_commit_and_never_fails_it() {
+    let report = Report {
+        commit: Some("abc1234".to_owned()),
+        held: vec!["b.md".to_owned()],
+        ..Report::default()
+    };
+    assert_eq!(
+        with_push(&report, "network"),
+        (
+            "abc1234\n".to_owned(),
+            "mem: history: push network\nheld back: b.md\n".to_owned(),
+            0
+        )
+    );
+}
+
+#[test]
+fn a_push_is_said_after_the_failure_and_before_the_held_files() {
+    let report = Report {
+        commit: Some("abc1234".to_owned()),
+        held: vec!["b.md".to_owned()],
+        warnings: vec!["held-back list: x".to_owned()],
+        ..Report::default()
+    };
+    assert_eq!(
+        with_push(&report, "pushed").1,
+        "mem: history: held-back list: x\nmem: history: pushed\nheld back: b.md\n"
+    );
+    let failed = Report {
+        error: Some("git add failed: x".to_owned()),
+        ..Report::default()
+    };
+    assert_eq!(
+        with_push(&failed, "pushed"),
+        (
+            "nothing to commit\n".to_owned(),
+            "mem: history: git add failed: x\nmem: history: pushed\n".to_owned(),
             1
         )
     );

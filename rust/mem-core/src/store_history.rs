@@ -8,3 +8,4 @@
 pub mod auto_state;
 pub mod commit;
 pub mod git_run;
+pub mod sync;

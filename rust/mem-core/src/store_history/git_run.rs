@@ -5,12 +5,12 @@
 //! passes a fake that answers from a script. A [`Fault`] carries the text Python's exception would have.
 
 use crate::files;
-use crate::platform::executables;
+use crate::platform::{executables, processes};
 use crate::py;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -106,6 +106,7 @@ fn timeout_text(argv: &[String]) -> String {
 }
 
 /// The real git: the resolved program, the store, the environment of the process without the `GIT_*` variables.
+#[derive(Clone)]
 pub struct Process {
     program: String,
     store: PathBuf,
@@ -145,6 +146,15 @@ impl Process {
             timeout: TREE_TIMEOUT,
             tree: true,
         })
+    }
+
+    /// The same git with another timeout for each call (the sync clamps it to the time its budget has left).
+    #[must_use]
+    pub fn with_timeout(&self, timeout: Duration) -> Self {
+        Self {
+            timeout,
+            ..self.clone()
+        }
     }
 
     fn argv(&self, args: &[String]) -> Vec<String> {
@@ -191,6 +201,30 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
 
+/// Waits for `child` and its pipes up to `timeout`; `None` when it ran past it (the caller kills it).
+///
+/// git exiting is not enough: a child it left (a hook, `gc --auto`) may hold the pipes open, and Python's read is
+/// bounded by the same deadline.
+fn wait_for(child: &mut Child, timeout: Duration) -> std::io::Result<Option<Output>> {
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break Some(status),
+            None if Instant::now() >= deadline => break None,
+            None => thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    Ok(status.and_then(|status| {
+        Some(Output {
+            code: exit_code(status),
+            stdout: collect(out, deadline)?,
+            stderr: collect(err, deadline)?,
+        })
+    }))
+}
+
 impl Runner for Process {
     fn run(&self, args: &[String]) -> Result<Output, Fault> {
         let full = self.argv(args);
@@ -212,36 +246,57 @@ impl Runner for Process {
         let mut child = command.spawn().map_err(|error| {
             Fault::Spawn(files::io_error(self.program.as_ref(), &error).message)
         })?;
-        let out = child.stdout.take().map(drain);
-        let err = child.stderr.take().map(drain);
-        let deadline = Instant::now() + self.timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if Instant::now() >= deadline => break None,
-                Ok(None) => thread::sleep(Duration::from_millis(5)),
-                Err(error) => {
-                    let _ = child.kill();
-                    return Err(Fault::Spawn(
-                        files::io_error(self.program.as_ref(), &error).message,
-                    ));
-                }
+        let finished = match wait_for(&mut child, self.timeout) {
+            Ok(finished) => finished,
+            Err(error) => {
+                let _ = child.kill();
+                return Err(Fault::Spawn(
+                    files::io_error(self.program.as_ref(), &error).message,
+                ));
             }
         };
-        // git exiting is not enough: a child it left (a hook, `gc --auto`) may hold the pipes open, and Python's
-        // read is bounded by the same deadline
-        let finished = status.and_then(|status| {
-            Some(Output {
-                code: exit_code(status),
-                stdout: collect(out, deadline)?,
-                stderr: collect(err, deadline)?,
-            })
-        });
         finished.ok_or_else(|| {
             let _ = child.kill();
             let _ = child.wait();
             Fault::Timeout(timeout_text(&full))
         })
+    }
+}
+
+impl Process {
+    /// `sync._run_grouped`: one call that never prompts, reads no standard input and runs in a process group of
+    /// its own, killed with all its children at `timeout`. `None` when it timed out; code `-1` with no output when
+    /// git cannot start.
+    #[must_use]
+    pub fn run_grouped(&self, args: &[String], timeout: Duration) -> Option<Output> {
+        let full = self.argv(args);
+        let mut command = Command::new(&self.program);
+        command
+            .args(&full[1..])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env("LC_ALL", "C");
+        for name in &self.removals {
+            command.env_remove(OsStr::new(name));
+        }
+        command
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS_REQUIRE", "never");
+        let Ok(mut child) = processes::spawn_detached(&mut command) else {
+            return Some(Output {
+                code: -1,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            });
+        };
+        let finished = wait_for(&mut child, timeout).ok().flatten();
+        if finished.is_none() {
+            let _ = processes::kill_tree(&mut child, true);
+            let _ = child.wait();
+        }
+        finished
     }
 }
 

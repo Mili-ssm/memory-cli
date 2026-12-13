@@ -6,10 +6,10 @@
 
 use super::Unsupported;
 use super::status::{REASON_CAP, parse, read_text};
-use crate::config::{Env, config_dir};
+use crate::config::Env;
 use crate::files::resolve;
 use crate::notes::due_counts;
-use crate::py::{splitlines, squash, strip};
+use crate::py::squash;
 use serde_json::Value;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -54,16 +54,7 @@ fn history_lines(git: &Path) -> Vec<String> {
 
 /// `push_listed`: a line of the `push` config file equals the store's resolved path. Never in a sandbox.
 fn push_listed(store: &Path, env: &Env) -> bool {
-    if env.get_exact("MEM_SANDBOX") == Some("1") {
-        return false;
-    }
-    let here = resolve(store);
-    let Some(text) = config_dir(env).and_then(|dir| read_text(&dir.join("push"))) else {
-        return false;
-    };
-    splitlines(&text)
-        .into_iter()
-        .any(|line| Path::new(strip(line)).as_os_str() == here.as_os_str())
+    crate::store_history::sync::push_listed(store, env)
 }
 
 /// Seconds since the epoch of a file's modification time.
