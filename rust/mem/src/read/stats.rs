@@ -143,8 +143,16 @@ fn usage_entries(env: &Env) -> usize {
         .map_or(0, |bytes| bytes.split(|b| *b == b'\n').count() - 1)
 }
 
-/// The lines of `memory_cli/mem.py` of this installation; `None` when the installation or the file is not exact.
+/// `memory_cli/mem.py` as it was when the binary was built (the wheel is built from the same tree), for a binary with
+/// no Python installation beside it.
+const SCRIPT: &str = include_str!("../../../../memory_cli/mem.py");
+
+/// The lines of `memory_cli/mem.py`: the installed file Python counts when a launcher sits beside the binary (`None`
+/// when that installation or file is not exact), else the copy built in.
 fn script_lines(env: &Env) -> Option<usize> {
+    if crate::fallback::launcher().is_none() {
+        return Some(py::line_count(SCRIPT));
+    }
     let script = installation::install(env)?
         .package_parent()
         .join("memory_cli/mem.py");

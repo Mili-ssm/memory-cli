@@ -41,3 +41,18 @@ fn a_link_in_the_body_needs_the_unit_parser_unless_the_stamp_matches() {
         Some(true)
     );
 }
+
+#[test]
+fn a_matching_stamp_on_a_linked_part_is_current_through_the_unit_parser() {
+    let text = "See [a note](../knowledge/linked/a.md) here.\n";
+    let target = "../knowledge/linked/a.md";
+    let plain = crate::notes::synthesis::fingerprint(text).expect("a plain text is judged");
+    let unit =
+        crate::notes::synthesis::note_fingerprint(text, target).expect("a unit stamp is judged");
+    for stamp in [plain, unit] {
+        assert_eq!(
+            crate::notes::synthesis::is_current(Some(&Value::Str(stamp)), text, target),
+            Some(true)
+        );
+    }
+}

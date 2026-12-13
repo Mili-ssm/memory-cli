@@ -160,8 +160,12 @@ def store_file(rel: str, text: str) -> Callable[[Path], None]:
 
 
 DEFERRED = {
-    "stamp-needs-the-unit-parser": (
-        {**FILES, "syntheses/linked.md": LINKED, "topics.yaml": TOPICS + "linked: {}\n"},
+    "a-linked-part-no-judge-reads": (
+        {
+            **FILES,
+            "syntheses/linked.md": LINKED.replace(") here.", ") `here`."),
+            "topics.yaml": TOPICS + "linked: {}\n",
+        },
         store_file(
             "knowledge/linked/a.md",
             note("Linked", "linked", part_of="linked#part", part_of_hash="a" * 10),
@@ -203,6 +207,20 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0
+
+
+@pytest.mark.parametrize("stamp", ["a" * 10, "u:" + "0" * 10], ids=["plain", "unit"])
+def test_a_stamp_on_a_part_with_links_is_judged_as_python_judges_it(
+    stamp, lone, tmp_path_factory, tmp_path
+):
+    files = {**FILES, "syntheses/linked.md": LINKED, "topics.yaml": TOPICS + "linked: {}\n"}
+    machine = build(tmp_path_factory.mktemp("curate-notes-stamp"), files)
+    setup = store_file(
+        "knowledge/linked/a.md",
+        note("Linked", "linked", part_of="linked#part", part_of_hash=stamp),
+    )
+    code, out, err = run_one(lone, machine, tmp_path, setup=setup)
+    assert (code, err) == (0, "") and "s:linked#part" in out
 
 
 def test_an_abbreviated_notes_flag_prints_the_queue_as_python_does(

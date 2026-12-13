@@ -4,14 +4,15 @@
 //! topic file that does not load cleanly, a note whose fields hold odd types, a part whose stamp needs the unit
 //! parser) is the [`Outcome::Defer`] of the call, settled before anything is printed.
 
-mod current;
 mod same;
 
 use super::check::fields::disputed_ok;
 use super::meta::get;
 use super::resolve::handle;
 use super::split::find::{Part, find};
-use super::synthesis::{Loaded, is_summary, load};
+use super::synthesis::{Loaded, is_current, is_summary, load};
+
+mod current;
 use super::topics::{Topics, TopicsError};
 use super::{Note, discover_notes};
 use crate::files::code_points;
@@ -160,7 +161,12 @@ fn sort_note(
         .find(|s| s.handle == syn)
         .and_then(|s| s.sections.iter().find(|p| p.handle == section));
     if let Some(found) = found {
-        let Some(current) = current::is_current(get(&note.meta, "part_of_hash"), &found.text)
+        // the unit parser first, as Python; for a part it does not judge (a backtick, a non-ASCII character, ...),
+        // the judge that needs no units still answers a part without links
+        let stored = get(&note.meta, "part_of_hash");
+        let target = format!("../{}", note.rel);
+        let Some(current) = is_current(stored, &found.text, &target)
+            .or_else(|| current::is_current(stored, &found.text))
         else {
             return defer_unported("a part stamp that needs the unit parser");
         };
