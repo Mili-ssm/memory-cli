@@ -1,4 +1,4 @@
-use super::{Refused, add, append, parse};
+use super::{Refused, add, append, parse, renamed, without};
 
 const FILE: &str = "---\ntitle: T\ntopics: [a]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n## Summary\n\nWhat.\n\n## Basics\n\nOld.\n\nSources: experience 2026-11-30\n";
 const TODAY: &str = "2026-12-06";
@@ -166,5 +166,80 @@ fn an_append_python_refuses_is_worded() {
     assert_eq!(
         append(FILE, ("queues", "basics", "More.\n"), TODAY, &bad).unwrap_err(),
         Refused::Message("p1; p2".to_owned())
+    );
+}
+
+const THREE: &str = "---\ntitle: T\ntopics: [a]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n## Summary\n\nWhat.\n\n## One\n\nA.\n\n## Two\n\nB.\n";
+
+fn refusal<T: std::fmt::Debug>(got: Result<T, Refused>) -> String {
+    match got {
+        Err(Refused::Message(message)) => message,
+        other => panic!("not a refusal of Python's: {other:?}"),
+    }
+}
+
+#[test]
+fn a_heading_is_replaced_in_place_and_the_day_moves() {
+    let edited = renamed(THREE, ("s", "one"), "  The   First ", TODAY).expect("renamed");
+    assert_eq!(edited.handle, "the-first");
+    assert_eq!(
+        edited.text,
+        THREE
+            .replace("## One", "## The First")
+            .replace("2026-12-02", "'2026-12-06'")
+    );
+    // the same handle under a new title is a rename, not a clash
+    let same = renamed(THREE, ("s", "one"), "ONE!", TODAY).expect("renamed");
+    assert_eq!(same.handle, "one");
+}
+
+#[test]
+fn a_rename_python_refuses_is_worded() {
+    let words =
+        |section: &str, heading: &str| refusal(renamed(THREE, ("s", section), heading, TODAY));
+    assert_eq!(words("none", "X"), "no section 'none' in s:s");
+    assert_eq!(
+        words("summary", "X"),
+        "the summary cannot be renamed or removed"
+    );
+    assert_eq!(words("one", "!!"), "the heading has no letters or digits");
+    assert_eq!(
+        words("one", "Two"),
+        "a section with the handle 'two' already exists"
+    );
+    assert_eq!(
+        words("one", "Summary"),
+        "a section with the handle 'summary' already exists"
+    );
+    let twice = THREE.replace("## Two", "## One");
+    assert_eq!(
+        refusal(renamed(&twice, ("s", "one"), "X", TODAY)),
+        "the handle 'one' is repeated in s:s: rename one heading by hand"
+    );
+    assert_eq!(
+        renamed(THREE, ("s", "one"), "Año", TODAY).expect_err("accent"),
+        Refused::Unjudged("a heading with an accent")
+    );
+}
+
+#[test]
+fn a_section_is_taken_out_with_its_text_and_the_file_ends_in_one_newline() {
+    let middle = without(THREE, ("s", "one"), TODAY).expect("removed");
+    assert_eq!(
+        middle,
+        THREE
+            .replace("## One\n\nA.\n\n", "")
+            .replace("2026-12-02", "'2026-12-06'")
+    );
+    let last = without(&format!("{THREE}\n\n"), ("s", "two"), TODAY).expect("removed");
+    assert_eq!(
+        last,
+        THREE
+            .replace("\n## Two\n\nB.\n", "")
+            .replace("2026-12-02", "'2026-12-06'")
+    );
+    assert_eq!(
+        refusal(without(THREE, ("s", "summary"), TODAY)),
+        "the summary cannot be renamed or removed"
     );
 }

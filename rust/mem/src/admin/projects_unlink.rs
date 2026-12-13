@@ -1,7 +1,7 @@
 //! Mirrors `memory_cli/commands/projects.py` (`_projects_unlink`, `_drop`).
 //!
 //! `mem projects unlink [--drop SLUG]`, native with the option spelled in full, once, its value in the next word
-//! and not starting with a dash. `--root`, `=` forms, abbreviations, `--help`, an unknown option or a word that is
+//! and not starting with a dash. `=` forms of the options, abbreviations, `--help`, an unknown option or a word that is
 //! no option, and every case `mem_core::memories::unlink_project` leaves to Python go to `mem-py` unchanged: the
 //! decision is made before the first write.
 
@@ -26,9 +26,10 @@ fn parse(rest: &[OsString]) -> Result<Option<&str>, ()> {
 
 /// Runs `mem projects unlink` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
-    let (None, rest) = cli::split_args(args, &["projects"]).or_not_mine()? else {
-        return cli::unported("a --root before projects");
-    };
+    let (root, rest) = cli::split_args(args, &["projects"]).or_not_mine()?;
+    if root.is_some_and(str::is_empty) {
+        return cli::unported("an empty --root before projects");
+    }
     let (unlink, options) = rest
         .split_first()
         .or_byte_exact("a projects call with no subcommand")?;
@@ -43,6 +44,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let cwd = std::env::current_dir().ok();
     let outcome = unlink_project(&ProjectUnlinkRequest {
         env: &env,
+        root,
         cwd: cwd.as_deref(),
         drop,
         today: &config::today(&env),

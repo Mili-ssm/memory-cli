@@ -52,8 +52,10 @@ pub use split::{
 };
 pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
 pub use synthesis::{
-    AttachRequest, Library, PartRequest, Request as NewSynthesisRequest, SectionHit, TopicsRequest,
-    Verb, attach_note, list_syntheses, new_synthesis, replace_topics, write_part,
+    AttachRequest, DetachRequest, Library, Lifted, PartRequest, RefsRequest,
+    Request as NewSynthesisRequest, SectionAction, SectionHit, SectionRequest, TopicsRequest, Verb,
+    attach_note, change_refs, detach_note, list_syntheses, new_synthesis, replace_topics,
+    restructure_section, write_part,
 };
 pub use topic_tree::{Row as TopicRow, Tree as TopicTree, topic_tree};
 pub use topics::{Topics, TopicsError, unknown_topic_message};

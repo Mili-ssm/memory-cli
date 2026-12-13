@@ -4,10 +4,10 @@ One machine (a git project with an `origin`, a store, a data folder) is built on
 command through `mem-py`, resets again and runs the Rust binary. Compared: exit code, stdout, stderr and every file and
 folder of the machine (the `mem-project.yaml` files as the canonical form of what they load to, because the YAML
 emitter is not byte-for-byte PyYAML's; `projects.json` as bytes). The native cases run a binary with no `mem-py` beside
-it, so a deferral fails them; the deferral cases show the binary changes nothing and hands the call over. Not native:
-a git store, a `.memory/` the repository may track, a `mem-project.yaml` in the project or with settings in the store,
-a name that is not printable ASCII, a remote that is no URL, a held run lock, `--root`, `=` forms, abbreviations,
-`--help`, and every refusal of Python's.
+it, so a deferral fails them; the deferral cases show the binary changes nothing and hands the call over. Not native: a git store, a `mem-project.yaml` in the project or with settings in the store, a link Python resolves
+by writing, a name that is not printable ASCII, unreadable store projects, `=` forms, abbreviations and `--help`.
+Refusals of Python's (a store it refuses, no project, a symlink, a tracked `.memory/`, a name or link too large) are
+answered natively.
 """
 
 from __future__ import annotations
@@ -347,8 +347,36 @@ def broken_link(work: Path) -> None:
     put(store_of(work) / "projects" / "bad" / "mem-project.yaml", "link: [1\n")
 
 
+def unreadable_remotes(work: Path) -> None:
+    """A repository configuration git cannot read: the remotes are unknown."""
+    with (project_of(work) / ".git" / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("[remote\n")
+
+
 def no_marker(work: Path) -> None:
     (store_of(work) / "mem-store.yaml").unlink()
+
+
+NATIVE_REFUSALS = {
+    "root-before-projects": (["--root", "nothing-here", *LINK], None, {}),
+    "name-over-200-bytes": (LINK, local(**{"x" * 201 + ".md": "x\n"}), {}),
+    "link-too-large": (
+        [*LINK, *[a for n in range(300) for a in ("--alias", f"alias-number-{n:04d}")]],
+        None,
+        {},
+    ),
+    "not-a-remote": ([*LINK, "--add-remote", "/local/path"], None, {}),
+    "symlink-in-memory": (LINK, symlinked_file, {}),
+    "tracked-memory": (LINK, tracked_memory, {}),
+    "empty-memory-with-deleted-tracked-file": (LINK, deleted_tracked_memory, {}),
+    "memory-folder-is-a-symlink": (LINK, symlinked_memory_folder, {}),
+    "store-folder-is-a-symlink": (LINK, symlinked_store_folder, {}),
+    "read-only-store": (LINK, no_marker, {}),
+    "outside-a-project": (LINK, None, {"where": "elsewhere"}),
+    "no-store": (LINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
+    "temporary-file-of-a-killed-move": (LINK, None, {}),
+    "remotes-git-cannot-read": (LINK, unreadable_remotes, {}),
+}
 
 
 DEFERRED = {
@@ -362,16 +390,9 @@ DEFERRED = {
     "repeated-name": ([*LINK, "--name", "a", "--name", "b"], None, {}),
     "dash-value": ([*LINK, "--name", "-a"], None, {}),
     "extra-word": ([*LINK, "extra"], None, {}),
-    "root-option": (["--root", "STORE", *LINK], None, {}),
     "unicode-name": ([*LINK, "--name", "café"], None, {}),
     "empty-alias": ([*LINK, "--alias", ""], None, {}),
-    "not-a-remote": ([*LINK, "--add-remote", "/local/path"], None, {}),
     "git-store": (LINK, git_store, {}),
-    "symlink-in-memory": (LINK, symlinked_file, {}),
-    "tracked-memory": (LINK, tracked_memory, {}),
-    "empty-memory-with-deleted-tracked-file": (LINK, deleted_tracked_memory, {}),
-    "memory-folder-is-a-symlink": (LINK, symlinked_memory_folder, {}),
-    "store-folder-is-a-symlink": (LINK, symlinked_store_folder, {}),
     "project-settings": (
         LINK,
         local(**{"mem-project.yaml": "lifetimes: {forget_after: 12}\n"}),
@@ -386,10 +407,6 @@ DEFERRED = {
         {},
     ),
     "unreadable-store-project": (LINK, broken_link, {}),
-    "read-only-store": (LINK, no_marker, {}),
-    "outside-a-project": (LINK, None, {"where": "elsewhere"}),
-    "no-store": (LINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
-    "temporary-file-of-a-killed-move": (LINK, None, {}),
 }
 
 
@@ -397,17 +414,55 @@ def test_a_sandboxed_link_is_answered_as_python_answers(lone, machine, tmp_path)
     run(lone, machine, tmp_path, LINK, env={"MEM_SANDBOX": "1"})
 
 
+def other_store(work: Path) -> None:
+    """The store `--root ../other` names (MEM_STORE keeps naming the first)."""
+    put(work / "home" / "other" / "mem-store.yaml", "format: 1\n")
+
+
+def decoy_link(work: Path) -> None:
+    """The first store holds a live link by remote: a read of it instead of the `--root` store answers 'updated'."""
+    put(
+        store_of(work) / "projects" / "acme-app" / "mem-project.yaml",
+        link_file(["github.com/acme/app"]),
+    )
+
+
+ROOTED = ["--root", "../other", *LINK]
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        together(other_store, decoy_link),
+        together(other_store, local(**{"a.md": MEMORY.format("A")})),
+    ],
+    ids=["link-read-from-the-root-store", "files-move-into-the-root-store"],
+)
+def test_a_root_names_the_store_the_link_is_read_from_and_written_to(
+    setup, lone, machine, tmp_path
+):
+    [(code, out, err)] = run(lone, machine, tmp_path, ROOTED, setup)
+    assert code == 0, err
+    assert out.replace("\\", "/").startswith("linked acme-app\t../other/projects/acme-app")
+
+
+@pytest.mark.parametrize("case", sorted(NATIVE_REFUSALS))
+def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine, tmp_path):
+    args, setup, options = NATIVE_REFUSALS[case]
+    if case == "temporary-file-of-a-killed-move":
+        setup = together(
+            in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"])),
+            in_store("projects/acme-app/x.md.mem-move.tmp", "x"),
+            in_store("projects/acme-app/old.md", "old\n"),
+            local(**{"a.md": "a\n"}),
+            flagged("acme-app"),
+        )
+    run(lone, machine, tmp_path, args, setup, **options)
+
+
 @pytest.mark.parametrize("case", sorted(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup, options = DEFERRED[case]
-    if case == "root-option":
-        args = ["--root", "STORE", *LINK]
-    if case == "temporary-file-of-a-killed-move":
-        setup = together(
-            in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"])),
-            in_store("projects/acme-app/x.md.mem-move.tmp", "x"),
-            flagged("acme-app"),
-        )
     defers((lone, beside, machine, tmp_path), args, setup, **options)

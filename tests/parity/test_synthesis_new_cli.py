@@ -376,7 +376,6 @@ DEFERRED = {
     "dash-value": (new(title="- a dash start"), {}, None, None),
     "equals-form": (["synthesis", "new", "--title=a"], {}, None, None),
     "help": (["synthesis", "new", "--help"], {}, None, None),
-    "remove-is-not-ported-here": (["synthesis", "remove", "s:none#x"], {}, None, None),
 }
 
 

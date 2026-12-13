@@ -21,22 +21,28 @@
 mod change;
 mod conserve;
 mod covered;
+mod detach;
+mod guard;
 mod headings;
 mod join;
 mod library;
 mod link;
 mod listing;
+mod logged;
 mod part;
 mod plan;
 mod references;
+mod refs;
 mod retopic;
 mod section;
 mod sources;
+mod structure;
 mod units;
 mod verdict;
 
 pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
+pub use self::detach::{DetachRequest, detach_note};
 pub(in crate::notes) use self::headings::{handle_of, headings};
 pub(in crate::notes) use self::join::{
     append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
@@ -46,10 +52,12 @@ pub use self::library::{Library, SectionHit};
 pub use self::link::{AttachRequest, attach_note};
 pub(in crate::notes) use self::link::{Unlinked, section_ref};
 pub use self::listing::list_syntheses;
-pub use self::part::{PartRequest, Verb, write_part};
+pub use self::part::{Lifted, PartRequest, Verb, write_part};
 pub(in crate::notes) use self::part::{log_is_usable, read_body};
+pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};
 pub(in crate::notes) use self::section::bumped;
+pub use self::structure::{Action as SectionAction, SectionRequest, restructure_section};
 pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
 };
