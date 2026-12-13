@@ -115,6 +115,8 @@ pub struct Process {
     /// A working tree, not a store: git runs in `store` as its current folder with no flags, the environment of
     /// the process (plus `GIT_LITERAL_PATHSPECS`) and the locale of the user (`syntheses/project.py` `_git`).
     tree: bool,
+    /// No `-C STORE`: the call names its own files (`git merge-file`), after the flags.
+    bare: bool,
 }
 
 /// `project._git`'s `GIT_TIMEOUT`.
@@ -132,6 +134,18 @@ impl Process {
             removals: env_removals(cfg!(windows), &names),
             timeout: TIMEOUT,
             tree: false,
+            bare: false,
+        })
+    }
+
+    /// The git of the merge driver: the flags and the environment of a store call, but no store folder (the
+    /// arguments name the files). `None` when there is no git on an absolute `PATH` entry.
+    #[must_use]
+    pub fn without_store() -> Option<Self> {
+        Some(Self {
+            store: PathBuf::new(),
+            bare: true,
+            ..Self::new(PathBuf::new())?
         })
     }
 
@@ -145,6 +159,7 @@ impl Process {
             removals: Vec::new(),
             timeout: TREE_TIMEOUT,
             tree: true,
+            bare: false,
         })
     }
 
@@ -163,9 +178,9 @@ impl Process {
                 .chain(args.iter().cloned())
                 .collect();
         }
-        [self.program.clone(), "-C".to_owned()]
-            .into_iter()
-            .chain([self.store.display().to_string()])
+        let store = (!self.bare).then(|| ["-C".to_owned(), self.store.display().to_string()]);
+        std::iter::once(self.program.clone())
+            .chain(store.into_iter().flatten())
             .chain(FLAGS.iter().map(|flag| (*flag).to_owned()))
             .chain(args.iter().cloned())
             .collect()

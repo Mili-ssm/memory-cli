@@ -187,6 +187,7 @@ fn a_child_holding_the_pipe_open_after_git_exits_times_out() {
         removals: Vec::new(),
         timeout: std::time::Duration::from_millis(300),
         tree: false,
+        bare: false,
     };
     let started = std::time::Instant::now();
     let fault = process.run(&["status".to_owned()]).unwrap_err();
@@ -218,6 +219,7 @@ fn a_tree_git_runs_in_the_tree_with_no_flags_and_literal_pathspecs() {
         removals: Vec::new(),
         timeout: std::time::Duration::from_secs(5),
         tree: true,
+        bare: false,
     };
     let out = process
         .run(&["rev-parse".to_owned(), "HEAD".to_owned()])

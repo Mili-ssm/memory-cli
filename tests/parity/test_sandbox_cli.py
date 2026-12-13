@@ -72,6 +72,7 @@ UNCHANGED = {
     "index::run": ("index",),
     "check::run": ("check",),
     "history_commit::run": ("history", "commit"),
+    "history_merge_file::run": ("history", "merge-file", "base", "ours", "theirs"),
     "init::run": ("init",),
     "terms::run": ("terms", "list"),
     "compact_log::run": ("compact-log",),

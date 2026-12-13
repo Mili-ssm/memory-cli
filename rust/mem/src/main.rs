@@ -10,7 +10,9 @@
     reason = "the binary is the one crate that talks to the terminal"
 )]
 
-use admin::{history_commit, init, lifetimes, projects_link, projects_unlink, terms};
+use admin::{
+    history_commit, history_merge_file, init, lifetimes, projects_link, projects_unlink, terms,
+};
 use cli::Handled;
 use diagnostics::{protocol, report};
 use hooks::{compact_log, hook, session_index};
@@ -59,6 +61,7 @@ const COMMANDS: &[Command] = &[
     index::run,
     check::run,
     history_commit::run,
+    history_merge_file::run,
     init::run,
     lifetimes::run,
     projects_link::run,
