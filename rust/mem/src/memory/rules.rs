@@ -74,11 +74,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = cli::current_dir()?;
     let today = config::today(&env);
-    let sandboxed = sandbox::active(&env);
     if options.unread || options.read.is_some() {
         let call = UnreadCall {
             env: &env,
-            sandboxed,
+            sandboxed: sandbox::active(&env),
             cwd: &cwd,
             store,
             today: &today,
@@ -89,7 +88,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     }
     let call = RulesCall {
         env: &env,
-        sandboxed,
+        sandboxed: sandbox::active(&env),
         cwd: &cwd,
         store,
         today: &today,
