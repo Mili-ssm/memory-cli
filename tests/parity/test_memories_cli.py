@@ -3,8 +3,8 @@
 Same method as `test_curate_cli.py`: a machine (a project, a store with global memories, a registered second
 project, a data folder) is built per record set; each case runs the command through `mem-py` and the lone Rust
 binary on a fresh copy, and exit code, stdout, stderr and every file are compared. The deferral cases show the
-binary writes nothing and hands the call over: `--quarantine`, `--pretty --full`, odd argv forms, an unregistered
-project, a memory file that cannot be read.
+binary writes nothing and hands the call over: odd argv forms, an unregistered project, a memory file that cannot
+be read, a long hyphenated claim that `--pretty --full` would wrap.
 """
 
 from __future__ import annotations
@@ -77,6 +77,17 @@ def mixed_global(folder: Path) -> None:
         folder,
         "g-quarantined",
         **fields("Not yet corroborated", origin="transcript", sources=["session s9"]),
+    )
+    write(
+        folder,
+        "g-quarantined-lapsed",
+        **fields(
+            "Lapsed while in quarantine " + "wide " * 30,
+            origin="transcript",
+            sources=["session s8"],
+            topic="cache",
+            valid_until=day(-3),
+        ),
     )
 
 
@@ -153,7 +164,32 @@ NATIVE = [
     ["--glob"],
     ["--limit=3"],
     ["--dead", "--dead"],
+    ["--quarantine"],
+    ["--quarantine", "--global"],
+    ["--quarantine", "--all"],
+    ["--quarantine", "--global", "--dead"],
+    ["--quarantine", "--global", "--full"],
+    ["--quarantine", "--global", "--names", "--pretty"],
+    ["--quarantine", "--all", "--kind", "lesson", "--pretty"],
+    ["--quarantine", "--global", "--limit", "1"],
+    ["--quarantine", "--project", "other"],
+    ["--pretty", "--full"],
+    ["--pretty", "--full", "--all", "--dead"],
+    ["--pretty", "--full", "--names"],
+    ["--pretty", "--full", "--quarantine", "--global"],
+    ["--pretty", "--full", "--limit", "2", "--offset", "1"],
 ]
+
+# `shutil.get_terminal_size` reads COLUMNS first; without it a pipe gets 100.
+COLUMNS = {
+    "40": ["--pretty", "--full", "--all"],
+    "9": ["--pretty", "--full", "--all", "--dead"],
+    "1": ["--pretty", "--full", "--global"],
+    "0": ["--pretty", "--full"],
+    " 60 ": ["--pretty", "--full"],
+    "500": ["--pretty", "--full", "--all"],
+    "40 ": ["--full"],
+}
 
 
 @pytest.mark.parametrize("args", NATIVE, ids=[" ".join(a) or "plain" for a in NATIVE])
@@ -162,6 +198,16 @@ def test_the_listing_is_printed_as_python_prints_it(args, lone, world, tmp_path)
     [(code, out, err)] = compare(
         lone, machine, tmp_path, [Call(["memories", *args])], register_other
     )
+    assert code == 0
+    assert out.strip()
+    assert not err
+
+
+@pytest.mark.parametrize("columns", list(COLUMNS), ids=[f"columns-{c!r}" for c in COLUMNS])
+def test_the_claims_wrap_to_the_columns_python_reads(columns, lone, world, tmp_path):
+    _, machine = world
+    call = Call(["memories", *COLUMNS[columns]], env={"COLUMNS": columns})
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], register_other)
     assert code == 0
     assert out.strip()
     assert not err
@@ -201,9 +247,19 @@ def with_broken_file(work: Path) -> None:
     )
 
 
+def with_hyphenated_claim(work: Path) -> None:
+    register_other(work)
+    folder = work / "home" / "proj" / ".memory"
+    write(folder, "hyphens", **fields("A well-known long-lived claim " + "wide " * 30))
+
+
 DEFERRED = {
-    "quarantine": (["memories", "--quarantine", "--global"], {}),
-    "pretty-full": (["memories", "--pretty", "--full"], {}),
+    "hyphen-wrap": (["memories", "--pretty", "--full"], {"setup": with_hyphenated_claim}),
+    "cut-at-a-full-line": (
+        ["memories", "--pretty", "--full", "--global"],
+        {"env": {"COLUMNS": "7"}},
+    ),
+    "odd-columns": (["memories", "--pretty", "--full"], {"env": {"COLUMNS": "6_0"}}),
     "global-and-all": (["memories", "--global", "--all"], {}),
     "unregistered": (["memories", "--project", "nowhere"], {}),
     "bad-kind": (["memories", "--kind", "nonsense"], {}),

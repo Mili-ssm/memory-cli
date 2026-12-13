@@ -7,6 +7,7 @@ use super::super::{
 };
 use super::no_read_errors;
 use crate::config::Env;
+use crate::py::textwrap::fill;
 use crate::py::{shlex_quote as quoted, squash};
 use std::cmp::Reverse;
 use std::path::Path;
@@ -25,12 +26,14 @@ pub enum Which {
     Named(String),
 }
 
-/// The options of `mem memories` this port answers (no `--quarantine`, no `--pretty` with `--full`).
+/// The options of `mem memories` this port answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub which: Which,
     pub kind: Option<String>,
     pub dead: bool,
+    /// `--quarantine`: only the global lessons not yet established.
+    pub quarantine: bool,
     pub shape: Shape,
     pub limit: Option<usize>,
     pub offset: usize,
@@ -52,6 +55,8 @@ pub struct Call<'a> {
     pub cwd: &'a Path,
     pub store: Option<&'a Path>,
     pub today: &'a str,
+    /// The width `--pretty --full` wraps claims to (`shutil.get_terminal_size`); `None` when it is not known here.
+    pub columns: Option<usize>,
     pub options: &'a Options,
 }
 
@@ -94,8 +99,10 @@ fn listed<'a>(loaded: &'a [Memory], options: &Options, today: &str) -> Vec<&'a M
         .iter()
         .filter(|m| {
             options.kind.as_deref().is_none_or(|kind| m.kind == kind)
-                && (options.dead || m.is_live(today))
-                && !quarantined(m)
+                && (options.dead
+                    || m.is_live(today)
+                    || (options.quarantine && m.status == "active"))
+                && quarantined(m) == options.quarantine
         })
         .collect();
     shown.sort_by(|a, b| {
@@ -120,7 +127,22 @@ fn forget_after(call: &Call<'_>, m: &Memory) -> Option<i64> {
     }
 }
 
-fn entry(call: &Call<'_>, m: &Memory) -> String {
+/// The claim of a `--full` entry: wrapped to the terminal under `--pretty` (`textwrap.fill`).
+fn claim_text(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
+    let claim = squash(&m.claim);
+    if !call.options.shape.pretty {
+        return Ok(claim);
+    }
+    let Some(width) = call.columns else {
+        return defer_unported("a terminal width Python reads from the terminal");
+    };
+    fill(&claim, width).map_or_else(
+        || defer_unported("a claim wider than the terminal that textwrap breaks at a hyphen or cuts at a full line"),
+        Ok,
+    )
+}
+
+fn entry(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
     let dead = status_label(m, call.today, forget_after(call, m))
         .map_or_else(String::new, |label| format!(" \u{b7} {label}"));
     let topic = m
@@ -129,39 +151,44 @@ fn entry(call: &Call<'_>, m: &Memory) -> String {
         .filter(|t| !t.is_empty())
         .map_or_else(String::new, |t| format!(" \u{b7} topic: {t}"));
     let created = m.created.as_deref().unwrap_or("undated");
-    format!(
-        "### m:{}\n{}{topic} \u{b7} observed {} \u{b7} {created}{}{dead}\n\n{}",
+    let quarantine = if call.options.quarantine {
+        " \u{b7} quarantine"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "### m:{}\n{}{topic} \u{b7} observed {} \u{b7} {created}{}{quarantine}{dead}\n\n{}",
         m.handle,
         m.kind,
         m.observed,
         unconfirmed(m, false).replace(", ", " \u{b7} "),
-        squash(&m.claim),
-    )
+        claim_text(call, m)?,
+    ))
 }
 
-fn body(call: &Call<'_>, items: &[&Memory]) -> String {
+fn body(call: &Call<'_>, items: &[&Memory]) -> Result<String, Outcome> {
     let options = call.options;
-    let lines: Vec<String> = items
+    let lines = items
         .iter()
         .map(|m| {
-            if options.shape.names {
+            Ok(if options.shape.names {
                 format!(
                     "{}m:{}",
                     if options.shape.pretty { "- " } else { "" },
                     m.handle
                 )
             } else if options.shape.full {
-                entry(call, m)
+                entry(call, m)?
             } else {
                 super::super::search::memory_line(m, call.today, forget_after(call, m), false)
-            }
+            })
         })
-        .collect();
-    lines.join(if options.shape.full && !options.shape.names {
+        .collect::<Result<Vec<String>, Outcome>>()?;
+    Ok(lines.join(if options.shape.full && !options.shape.names {
         "\n\n"
     } else {
         "\n"
-    })
+    }))
 }
 
 /// `_memories_groups`: topic groups by count descending then name; the no-topic group last.
@@ -229,6 +256,7 @@ fn continue_command(options: &Options, end: usize) -> String {
         ("--global", options.which == Which::Global),
         ("--all", options.which == Which::All),
         ("--dead", options.dead),
+        ("--quarantine", options.quarantine),
         ("--names", options.shape.names),
         ("--pretty", options.shape.pretty),
         ("--full", options.shape.full),
@@ -273,22 +301,24 @@ fn page_size(options: &Options) -> Option<usize> {
 }
 
 /// `_print_memories`: the listing text of the matched memories.
-fn text(call: &Call<'_>, matched: &[&Memory]) -> String {
+fn text(call: &Call<'_>, matched: &[&Memory]) -> Result<String, Outcome> {
     let options = call.options;
     let end = page_size(options).map_or(matched.len(), |size| options.offset.saturating_add(size));
     let shown = &matched[options.offset.min(matched.len())..end.min(matched.len())];
     let mut out = String::new();
     if !shown.is_empty() {
         let listing = if options.shape.pretty {
-            groups(shown)
-                .iter()
-                .map(|(topic, items)| {
-                    format!("## {topic} ({})\n\n{}", items.len(), body(call, items))
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n")
+            let mut sections = Vec::new();
+            for (topic, items) in groups(shown) {
+                sections.push(format!(
+                    "## {topic} ({})\n\n{}",
+                    items.len(),
+                    body(call, &items)?
+                ));
+            }
+            sections.join("\n\n")
         } else {
-            body(call, shown)
+            body(call, shown)?
         };
         out.push_str(&listing);
         out.push_str("\n\n");
@@ -299,18 +329,17 @@ fn text(call: &Call<'_>, matched: &[&Memory]) -> String {
     }
     out.push_str(&footer(shown));
     out.push('\n');
-    out
+    Ok(out)
 }
 
 /// Runs `mem memories`: the listing, or the reason Python must answer.
 #[must_use]
 pub fn memories(call: &Call<'_>) -> Outcome {
     match load(call) {
-        Ok(loaded) => done(
-            text(call, &listed(&loaded, call.options, call.today)),
-            String::new(),
-            0,
-        ),
+        Ok(loaded) => match text(call, &listed(&loaded, call.options, call.today)) {
+            Ok(listing) => done(listing, String::new(), 0),
+            Err(outcome) => outcome,
+        },
         Err(outcome) => outcome,
     }
 }

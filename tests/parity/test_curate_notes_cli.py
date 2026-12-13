@@ -231,11 +231,30 @@ def test_an_abbreviated_notes_flag_prints_the_queue_as_python_does(
     assert (code, err) == (0, "") and out
 
 
-def test_no_store_and_odd_argv_forms_are_left_to_python(lone, beside, machine, tmp_path):
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["--notes", "--project"],
+        ["--project", "--notes"],
+        ["--notes", "--global"],
+        ["--notes", "--done"],
+        ["--done", "--notes"],
+        ["--global", "--done", "--notes"],
+    ],
+    ids=" ".join,
+)
+def test_the_notes_queue_ignores_the_scope_and_the_pass_flags_as_python_does(
+    words, lone, tmp_path_factory, tmp_path
+):
+    machine = build(tmp_path_factory.mktemp("curate-notes-flags"), FILES)
+    code, out, err = run_one(lone, machine, tmp_path, Call(["curate", *words]))
+    assert (code, err) == (0, "") and "notes disputed by a source" in out
+
+
+def test_no_store_and_a_new_since_beside_notes_are_left_to_python(lone, beside, machine, tmp_path):
     for n, call in enumerate([
         Call(NOTES, env={"MEM_STORE": ""}),
-        Call(["curate", "--notes", "--project"]),
-        Call(["curate", "--notes", "--done"]),
+        Call(["curate", "--notes", "--new-since", "0"]),
     ]):
         compare(beside, machine, tmp_path / f"beside{n}", [call])
         work = reset(machine, tmp_path / f"lone{n}")
