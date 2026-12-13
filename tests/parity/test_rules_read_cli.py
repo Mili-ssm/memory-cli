@@ -156,6 +156,17 @@ def test_a_store_that_cannot_be_written_refuses_the_global_target(lone, machine,
     assert all(code == 2 and "read-only" in err for code, _, err in results), results
 
 
+def test_a_store_that_cannot_be_written_refuses_the_project_target(lone, machine, tmp_path):
+    # the project is the store (no marker file): its memories are in a store that cannot be written
+    env = {"MEM_STORE": str(machine.project)}
+    calls = [
+        Call(["rules", "--read", "p-unread-1"], env=env),
+        Call(["rules", "--read", "all"], env=env),
+    ]
+    results = compare(lone, machine, tmp_path, calls)
+    assert all(code == 2 and "this project is the store" in err for code, _, err in results), results
+
+
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
