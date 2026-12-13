@@ -22,7 +22,18 @@ const RANKS: &[&[&str]] = &[
 ];
 
 /// Crates that bind to the operating system; only `platform` may name them.
-const OS_CRATES: &[&str] = &["rustix", "libc", "windows_sys"];
+const OS_CRATES: &[&str] = &["rustix", "libc", "windows_sys", "std::os"];
+
+/// Files that still name `std::os` outside `platform` (moving them there is pending); the list only shrinks.
+const STD_OS_PENDING: &[&str] = &[
+    "config/tests.rs",
+    "files.rs",
+    "notes/split/apply.rs",
+    "store_history/git_run.rs",
+    "store_history/git_run/tests.rs",
+    "usage.rs",
+    "usage/hook_log.rs",
+];
 
 fn rank(module: &str) -> Option<usize> {
     RANKS.iter().position(|group| group.contains(&module))
@@ -241,7 +252,9 @@ fn os_bindings_stay_in_platform() {
         }
         for line in strip_comments(&text).lines() {
             for krate in OS_CRATES {
-                if line.contains(krate) {
+                let pending =
+                    *krate == "std::os" && STD_OS_PENDING.iter().any(|name| rel.ends_with(name));
+                if line.contains(krate) && !pending {
                     found.push(format!(
                         "{}: names `{krate}` outside src/platform/ ({})",
                         rel.display(),

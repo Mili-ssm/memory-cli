@@ -112,18 +112,30 @@ pub(super) struct RunPlan {
     pub brief: String,
 }
 
-/// The process environment as text, with `MEM_RUNNER` pinned to the flag and the session's leftovers dropped;
+/// The process environment as text, with `MEM_RUNNER` pinned to the flag and (but for `--dry-run`, which Python
+/// answers before its pop loop) the session's leftovers dropped;
 /// `None` when a variable is not UTF-8 (Python passes it on as it is).
-fn process_env(args: &Args) -> Option<HashMap<String, String>> {
+fn process_env(args: &Args, dry: bool) -> Option<HashMap<String, String>> {
     let mut vars = HashMap::new();
     for (name, value) in std::env::vars_os() {
         vars.insert(name.into_string().ok()?, value.into_string().ok()?);
     }
-    if let Some(flag) = &args.runner {
-        vars.insert("MEM_RUNNER".to_owned(), flag.clone());
+    Some(pinned(vars, args.runner.as_deref(), dry))
+}
+
+/// The pure part of `process_env`.
+fn pinned(
+    mut vars: HashMap<String, String>,
+    flag: Option<&str>,
+    dry: bool,
+) -> HashMap<String, String> {
+    if let Some(flag) = flag {
+        vars.insert("MEM_RUNNER".to_owned(), flag.to_owned());
     }
-    vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
-    Some(vars)
+    if !dry {
+        vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
+    }
+    vars
 }
 
 /// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`, when there is a Python package
@@ -267,7 +279,7 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Optio
                 executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
             })
     });
-    let base = process_env(args)?;
+    let base = process_env(args, dry)?;
     let memories = base
         .get("MEM_MEMORIES")
         .filter(|value| !value.is_empty())
@@ -302,10 +314,34 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Optio
 mod tests {
     #[cfg(unix)]
     use super::plain;
-    use super::{Args, Runner, child_env, has_placeholder, lock_possible, runner_choice};
+    use super::{Args, Runner, child_env, has_placeholder, lock_possible, pinned, runner_choice};
     use mem_core::config::Env;
     #[cfg(unix)]
     use std::path::Path;
+
+    #[test]
+    fn a_dry_run_keeps_the_session_variables_and_a_run_drops_them() {
+        let vars = || {
+            ["CLAUDE_PID", "CLAUDE_ENV_FILE", "CLAUDE_OTHER", "HOME"]
+                .map(|name| (name.to_owned(), "x".to_owned()))
+                .into()
+        };
+        let mut kept: Vec<_> = pinned(vars(), Some("codex"), true).into_keys().collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [
+                "CLAUDE_ENV_FILE",
+                "CLAUDE_OTHER",
+                "CLAUDE_PID",
+                "HOME",
+                "MEM_RUNNER"
+            ]
+        );
+        let mut kept: Vec<_> = pinned(vars(), None, false).into_keys().collect();
+        kept.sort();
+        assert_eq!(kept, ["CLAUDE_OTHER", "HOME"]);
+    }
 
     #[test]
     fn a_placeholder_is_an_upper_case_name_in_braces() {

@@ -30,23 +30,23 @@ pub(super) fn real_home(env: &Env) -> PathBuf {
 /// # Errors
 /// The link error on any system but Windows, the copy error there.
 pub(super) fn link_or_copy(real: &Path, link: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    let made = std::os::unix::fs::symlink(real, link);
-    #[cfg(windows)]
-    let made = std::os::windows::fs::symlink_file(real, link);
-    match made {
+    match files::symlink_file(real, link) {
         Err(_) if cfg!(windows) => copy_private(real, link),
         other => other,
     }
 }
 
+/// `_copy_private`: the copy is created with mode 0600 and never through a link.
 fn copy_private(source: &Path, target: &Path) -> io::Result<()> {
     let bytes = fs::read(source)?;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(target)?.write_all(&bytes)
+    let flags = files::OpenFlags {
+        write: true,
+        create: true,
+        truncate: true,
+        ..files::OpenFlags::READ
+    }
+    .with_mode(0o600);
+    files::open_nofollow(target, flags)?.write_all(&bytes)
 }
 
 /// `_tokens`: the `tokens` object of an `auth.json`, or none.
@@ -65,15 +65,50 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+/// A JSON number or boolean as Python holds it: an exact integer or a float.
+enum Num {
+    Int(i128),
+    Float(f64),
+}
+
+impl Num {
+    fn of(value: Option<&Value>) -> Option<Self> {
+        match value {
+            Some(Value::Bool(flag)) => Some(Self::Int(i128::from(*flag))),
+            Some(Value::Number(n)) => n
+                .as_i64()
+                .map(i128::from)
+                .or_else(|| n.as_u64().map(i128::from))
+                .map(Self::Int)
+                .or_else(|| n.as_f64().map(Self::Float)),
+            _ => None,
+        }
+    }
+
+    /// `==`: integers exactly, an integer and a float by their mathematical values.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::float_cmp,
+        reason = "Python compares an int and a float exactly: the float must be whole and in range"
+    )]
+    fn equals(&self, other: &Self) -> bool {
+        let whole = |float: f64, int: i128| {
+            float.is_finite() && float.fract() == 0.0 && float.abs() < 1e38 && float as i128 == int
+        };
+        match (self, other) {
+            (Self::Int(x), Self::Int(y)) => x == y,
+            (Self::Float(x), Self::Float(y)) => x == y,
+            (Self::Int(int), Self::Float(float)) | (Self::Float(float), Self::Int(int)) => {
+                whole(*float, *int)
+            }
+        }
+    }
+}
+
 /// Python's `==` for two JSON values (`True == 1`, `1 == 1.0`).
 fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
-    let number = |value: Option<&Value>| match value {
-        Some(Value::Bool(flag)) => Some(f64::from(u8::from(*flag))),
-        Some(Value::Number(n)) => n.as_f64(),
-        _ => None,
-    };
-    match (number(a), number(b)) {
-        (Some(x), Some(y)) => (x - y).abs() == 0.0,
+    match (Num::of(a), Num::of(b)) {
+        (Some(x), Some(y)) => x.equals(&y),
         (None, None) => a.or(Some(&Value::Null)) == b.or(Some(&Value::Null)),
         _ => false,
     }
@@ -197,6 +232,18 @@ mod tests {
     }
 
     const LOGIN: &str = r#"{"tokens":{"account_id":"a","access_token":"x","refresh_token":"y"}}"#;
+
+    #[test]
+    fn account_ids_equal_as_python_numbers_do() {
+        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let eq = |a: &str, b: &str| same(Some(&parse(a)), Some(&parse(b)));
+        assert!(!eq("9007199254740993", "9007199254740992"));
+        assert!(eq("9007199254740993", "9007199254740993"));
+        assert!(eq("1", "1.0") && eq("true", "1") && eq("1.5", "1.5"));
+        assert!(!eq("1", "1.5") && !eq("9007199254740993", "9007199254740992.0"));
+        assert!(eq("9007199254740992", "9007199254740992.0"));
+        assert!(!eq("1", "\"1\"") && eq("\"a\"", "\"a\""));
+    }
 
     #[cfg(unix)]
     #[test]

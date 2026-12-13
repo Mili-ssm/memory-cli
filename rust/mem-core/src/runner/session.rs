@@ -3,7 +3,7 @@
 
 use super::{Env, auth};
 use crate::headless::{Errors, Session, decode};
-use crate::platform::{capture, executables};
+use crate::platform::{capture, executables, files};
 use crate::py::{self, PyError, repr};
 use std::fs;
 use std::io;
@@ -12,8 +12,6 @@ use std::time::{Duration, Instant};
 
 /// `codex_pass.DEFAULT_TOKEN_CAP`.
 const DEFAULT_TOKEN_CAP: i128 = 500_000;
-#[cfg(unix)]
-const PRIVATE_MODE: u32 = 0o700;
 /// A (model, effort) pair.
 type Pair = (&'static str, &'static str);
 /// `CODEX_MODELS`: (claude tier, effort) -> (codex model, codex effort).
@@ -132,7 +130,8 @@ pub fn codex_model(session: &Session) -> Result<(&'static str, &'static str), Py
         })
 }
 
-/// `codex_command`: the argv of a session that may write in `run_dir`, the prompt on stdin (`-`).
+/// `codex_command`: the argv of a session, the prompt on stdin (`-`); `writes`: it writes a file in `run_dir`
+/// (`workspace-write`), else the sandbox is `read-only`.
 ///
 /// # Errors
 /// The `ValueError` of [`codex_model`].
@@ -140,6 +139,7 @@ pub fn codex_command(
     session: &Session,
     codex: &str,
     run_dir: &Path,
+    writes: bool,
 ) -> Result<Vec<String>, PyError> {
     let (model, effort) = codex_model(session)?;
     Ok([
@@ -152,7 +152,11 @@ pub fn codex_command(
         "hooks",
         "--skip-git-repo-check",
         "-s",
-        "workspace-write",
+        if writes {
+            "workspace-write"
+        } else {
+            "read-only"
+        },
         "-C",
         &run_dir.to_string_lossy(),
         "-m",
@@ -194,21 +198,6 @@ pub fn session_env(process: &Env) -> Env {
     env
 }
 
-/// `Path.mkdir(mode=0o700, exist_ok=True)` (`parents` too when asked).
-///
-/// # Errors
-/// The `mkdir` error (an existing folder is none).
-pub fn make_private(path: &Path, parents: bool) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(parents);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, PRIVATE_MODE);
-    match builder.create(path) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
-        other => other,
-    }
-}
-
 /// `codex_env`: `session_env` with HOME and the XDG folders inside `run_dir`, and a clean `CODEX_HOME` there that
 /// holds only a link to the real `auth.json` (a private copy where the system refuses links).
 ///
@@ -218,7 +207,7 @@ pub fn codex_env(process: &Env, run_dir: &Path) -> io::Result<Env> {
     let mut env = session_env(process);
     let real = auth::real_home(process);
     let clean = run_dir.join("codex-home");
-    make_private(&clean, true)?;
+    files::mkdir_private(&clean, true)?;
     let link = clean.join("auth.json");
     let real_auth = real.join("auth.json");
     let linked = fs::symlink_metadata(&link).is_ok_and(|info| info.is_symlink());
@@ -250,24 +239,10 @@ pub fn codex_env(process: &Env, run_dir: &Path) -> io::Result<Env> {
 /// `codex_pass.token_cap`: `MEM_CODEX_TOKENS` when it is a positive integer (as `int()` reads one), else the default.
 #[must_use]
 pub fn token_cap(env: &Env) -> i128 {
-    let Some(text) = env.get("MEM_CODEX_TOKENS") else {
-        return DEFAULT_TOKEN_CAP;
-    };
-    let text = py::strip(text);
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let grouped = !digits.is_empty()
-        && !digits.starts_with('_')
-        && !digits.ends_with('_')
-        && !digits.contains("__")
-        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_');
-    if !grouped || negative {
-        return DEFAULT_TOKEN_CAP;
-    }
-    let value = digits.replace('_', "").parse::<i128>().unwrap_or(i128::MAX);
-    if value > 0 { value } else { DEFAULT_TOKEN_CAP }
+    env.get("MEM_CODEX_TOKENS")
+        .and_then(|text| py::int::int(text))
+        .filter(|&value| value > 0)
+        .unwrap_or(DEFAULT_TOKEN_CAP)
 }
 
 /// `codex_pass.over_cap`.
@@ -334,6 +309,7 @@ mod tests {
     fn the_token_cap_reads_a_positive_integer_as_python_does() {
         let cap = |value: &str| token_cap(&env(&[("MEM_CODEX_TOKENS", value)]));
         assert_eq!(cap(" 1_000 "), 1000);
+        assert_eq!(cap("\u{0661}\u{0662}"), 12);
         assert_eq!(cap("+7"), 7);
         for odd in ["0", "-5", "x", "1__0", "_1", "1_", "", "1.5"] {
             assert_eq!(cap(odd), DEFAULT_TOKEN_CAP, "{odd:?}");
@@ -371,15 +347,50 @@ mod tests {
             max_budget: None,
             agent: None,
         };
-        let cmd = codex_command(&session, "codex", Path::new("/w")).unwrap();
+        let cmd = codex_command(&session, "codex", Path::new("/w"), true).unwrap();
         assert_eq!(cmd[0..3], ["codex", "exec", "--json"]);
         assert_eq!(cmd.last().map(String::as_str), Some("-"));
         assert!(cmd.contains(&"gpt-6-luna".to_owned()));
         assert!(cmd.contains(&"model_reasoning_effort=low".to_owned()));
+        let flag = |writes| {
+            let cmd = codex_command(&session, "codex", Path::new("/w"), writes).unwrap();
+            cmd[cmd.iter().position(|word| word == "-s").unwrap() + 1].clone()
+        };
+        assert_eq!(flag(true), "workspace-write");
+        assert_eq!(flag(false), "read-only");
         session.model = "other".to_owned();
         assert_eq!(
             codex_model(&session).unwrap_err().message,
             "no Codex model for (model, effort) = ('other', 'medium')"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_past_its_timeout_is_killed_and_returns_its_partial_output() {
+        let cmd = ["sh", "-c", "printf partial; sleep 30"].map(str::to_owned);
+        let started = Instant::now();
+        let raw = run_codex(
+            &cmd,
+            "prompt",
+            Path::new("."),
+            &env(&[("PATH", "/usr/bin:/bin")]),
+            Duration::from_millis(300),
+            &Instant::now,
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the tree was not killed"
+        );
+        assert_eq!(
+            raw,
+            CodexRaw {
+                stdout: "partial".to_owned(),
+                timed_out: true,
+                returncode: None,
+                stderr: false,
+            }
         );
     }
 }

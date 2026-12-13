@@ -257,6 +257,37 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// `Path.mkdir(mode=0o700, exist_ok=True)` (`parents` too when asked): a folder that exists is no error.
+///
+/// # Errors
+/// The `mkdir` error.
+pub fn mkdir_private(path: &Path, parents: bool) -> io::Result<()> {
+    #[cfg_attr(
+        not(unix),
+        allow(unused_mut, reason = "only the Unix body sets the mode")
+    )]
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(parents);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match builder.create(path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => Ok(()),
+        other => other,
+    }
+}
+
+/// `Path.symlink_to(target)` for a file: the link `link` naming `target`.
+///
+/// # Errors
+/// The link error (Windows refuses it without the privilege).
+pub fn symlink_file(target: &Path, link: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link);
+    made
+}
+
 /// `files.relpath`: `os.path.relpath(path, start)`, lexical like Python's; the absolute path of `path` when they
 /// are on different drives (Windows).
 ///

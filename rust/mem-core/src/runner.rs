@@ -13,8 +13,8 @@ mod session;
 
 pub use outcome::{Outcome, parse_codex};
 pub use session::{
-    CodexRaw, codex_command, codex_env, codex_model, find_codex, make_private, over_cap, run_codex,
-    session_env, token_cap,
+    CodexRaw, codex_command, codex_env, codex_model, find_codex, over_cap, run_codex, session_env,
+    token_cap,
 };
 
 use crate::py::{PyError, repr};

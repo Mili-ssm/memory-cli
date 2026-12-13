@@ -36,9 +36,10 @@ pub(super) fn ask(
         .ok_or_else(|| PyError::new("FileNotFoundError", NO_CODEX))?;
     for sub in ["home", "xdg"] {
         let folder = work.join(sub);
-        runner::make_private(&folder, false).map_err(|error| io_error(&folder, &error))?;
+        mem_core::platform::files::mkdir_private(&folder, false)
+            .map_err(|error| io_error(&folder, &error))?;
     }
-    let cmd = runner::codex_command(session, &codex, work)?;
+    let cmd = runner::codex_command(session, &codex, work, true)?;
     let raw = {
         let link = work.join("codex-home").join("auth.json");
         let ran = runner::codex_env(&plan.process, work)

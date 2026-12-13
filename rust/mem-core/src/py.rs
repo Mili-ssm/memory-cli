@@ -3,6 +3,7 @@
 //! (`json.loads`), `repr` (`repr` of floats and strings); the `repr` and `str` of a loaded value live in `yaml::python`.
 
 pub mod dates;
+pub mod int;
 pub mod json;
 pub(crate) mod repr;
 
