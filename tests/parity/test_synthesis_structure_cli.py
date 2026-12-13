@@ -7,8 +7,8 @@ are part of sections, syntheses, a data folder) is built once; each case resets 
 under the machine (the curation log with its stamps and group ids masked) are compared, so a deferral fails.
 Every refusal of Python's is the binary's own. What stays Python's, before any write: a note that is part of the
 section and has a carriage return or a byte order mark, a synthesis Python loads with an error the binary cannot tell,
-a heading with an accent, a log Python cannot append to, `synthesis edit` (the unit and reference engine is not ported)
-and what argparse answers. The rollback after a file that cannot be written is the unit test of
+a heading with an accent, a log Python cannot append to and what argparse answers. `synthesis refs` and `edit` (Task
+R9c) are compared below: the proposals, the units, the guards, the stamps of the notes that stay current. The rollback after a file that cannot be written is the unit test of
 `logged::write_logged`: no state of a store makes a swap fail after the writable check, and the in-process test of
 `tests/commands/test_synthesis_structure.py` that makes Python fail it patches Python's own internals.
 """
@@ -63,7 +63,42 @@ SHARDS = (
     "---\ntitle: Shards\ntopics: [shard]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
     "## Summary\n\nOnly the summary.\n\n## Basics\n\nShards split.\n"
 )
+FACTS = (
+    "Caches evict old entries. [lru](../knowledge/cache/ref-a.md) Queues order the waiting work. "
+    "Shards split the keys. [mru](../knowledge/cache/ref-b.md)\n\n"
+    "Sources: [lru](../knowledge/cache/ref-a.md), [mru](../knowledge/cache/ref-b.md), "
+    "[arc](../knowledge/cache/ref-c.md)"
+)
+UNITS = (
+    "---\ntitle: Units\ntopics: [vault]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
+    "## Summary\n\nUnits.\n\n"
+    f"## Facts\n\n{FACTS}\n\n"
+    "## Loose\n\nCaches evict old entries. [lru](../knowledge/cache/ref-a.md)\n\n"
+    "Sources: [mru](../knowledge/cache/ref-b.md)\n\n"
+    "## Table\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nSources: [arc](../knowledge/cache/ref-c.md)\n"
+)
+
+
+def member(name: str, part_of: str, stamp: str) -> str:
+    return (
+        f"---\nclaim: {name}\ntopics: [cache]\nconfidence: high\nlevel: basic\norigin: research\n"
+        f"updated: '2026-12-01'\npart_of: {part_of}\npart_of_hash: {stamp}\n---\n\n## Claim\n\nBody.\n"
+    )
+
+
+def stamp_of(text: str, name: str) -> str:
+    """The `part_of_hash` of the note `name` in the part `text`, as Python stamps it."""
+    from memory_cli.syntheses import units  # noqa: PLC0415
+
+    return units.note_fingerprint(text, f"../knowledge/cache/{name}.md")
+
+
 STORE_FILES = {
+    # the notes of the part `units#facts`: one current, one stale, one that no unit cites
+    "knowledge/cache/ref-a.md": member("A", "units#facts", stamp_of(FACTS, "ref-a")),
+    "knowledge/cache/ref-b.md": member("B", "units#facts", "u:0000000000"),
+    "knowledge/cache/ref-c.md": member("C", "units#facts", stamp_of(FACTS, "ref-c")),
+    "syntheses/units.md": UNITS,
     # folders that differ where a string order and a path order differ: `cache/` before `cache-a/`
     "knowledge/cache/lru.md": note("queues#basics"),
     "knowledge/cache/mru.md": note("queues#basics", "MRU evicts the newest."),
@@ -107,7 +142,8 @@ def _mask_the_log_stamps_and_groups(monkeypatch):
 
     def masked(path, relative):
         data = content(path, relative)
-        if path.name != ".curation-log" or not isinstance(data, bytes):
+        # the log of the synthesis folder (`add`, `append`, `edit`) is stamped with the pinned clock: compared as it is
+        if path.name != ".curation-log" or path.parent.name == "syntheses" or not isinstance(data, bytes):
             return data
         closed = datetime.datetime.now(datetime.UTC)
         for stamp in LOG_STAMP.findall(data):
@@ -509,10 +545,6 @@ LEFT = {
         rename(),
         stored("syntheses/queues.md", "---\ntitle: [oops\n---\n"),
     ),
-    "edit": (
-        ["synthesis", "edit", "s:queues#basics", "--body-file", "body.md"],
-        stored("../proj/body.md", "Queues order work, always.\n"),
-    ),
     "remove-approved": (["synthesis", "remove", "s:queues#basics", "--owner-approved"], None),
     "detach-approved": (["synthesis", "detach", "lru", "--owner-approved"], None),
     "rename-repeated-approved": (
@@ -549,3 +581,217 @@ def test_a_store_that_is_not_marked_goes_to_python(rig):
 def test_a_sandboxed_session_answers_as_python_does(rig):
     run_one(rig, rename(), env={"MEM_SANDBOX": "1"})
     run_one(rig, detach(), env={"MEM_SANDBOX": "1"})
+
+
+# --- refs and edit (Task R9c) ----------------------------------------------------------------------------------------
+
+LRU, MRU, ARC = "../knowledge/cache/ref-a.md", "../knowledge/cache/ref-b.md", "../knowledge/cache/ref-c.md"
+
+
+def refs(*lines: str, target: str = "s:units", file: str = "proposals.txt"):
+    """The args of `synthesis refs` and the setup that writes the proposals file."""
+
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / "proposals.txt").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+        )
+
+    return ["synthesis", "refs", target, "--file", file], setup
+
+
+def edit(body: str, *more: str, target: str = "s:units#facts"):
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / "body.md").write_text(body, encoding="utf-8", newline="\n")
+
+    return ["synthesis", "edit", target, "--body-file", "body.md", *more], setup
+
+
+def body_of(part: str, sources: str = f"Sources: [lru]({LRU}), [mru]({MRU}), [arc]({ARC})") -> str:
+    return f"{part}\n\n{sources}\n"
+
+
+UNCHANGED = body_of(
+    f"Caches evict old entries. [lru]({LRU}) Queues order the waiting work. Shards split the keys. [mru]({MRU})"
+)
+
+REFS_APPLIED = {
+    "add-to-a-bare-unit": [f"facts | 2 | add {LRU}"],
+    "add-and-remove": [f"facts | 2 | add {ARC}", f"facts | 1 | remove {LRU}", f"facts | 3 | remove {MRU}"],
+    "two-adds-to-one-unit-keep-their-order": [f"facts | 2 | add {ARC}", f"facts | 2 | add {LRU}"],
+    "remove-the-last-reference-of-a-run": [f"facts | 3 | remove {MRU}"],
+    "a-comment-and-blank-lines": ["# facts", "", f"  facts | 2 | add {MRU}  "],
+    "two-parts-one-call": [f"facts | 2 | add {ARC}", f"loose | 1 | add {MRU}"],
+    "a-spelling-of-the-target": [f"facts | 2 | add ../knowledge/./cache/ref-c.md"],
+}
+REFS_REFUSED = {
+    "unit-already-carries": [f"facts | 1 | add {LRU}"],
+    "unit-does-not-carry": [f"facts | 2 | remove {LRU}"],
+    "no-such-unit": [f"facts | 9 | add {LRU}", "facts | 0 | add " + MRU],
+    "not-on-the-sources-line": ["facts | 2 | add ../knowledge/cache/ref-z.md"],
+    "the-same-change-twice": [f"facts | 2 | add {ARC}", f"facts | 2 | add {ARC}"],
+    "a-table-row": [f"table | 1 | add {ARC}"],
+    "the-summary": [f"summary | 1 | add {LRU}"],
+    "no-such-section": [f"nothing | 1 | add {LRU}"],
+    "malformed-lines": ["facts | x | add y", "facts | 1 | drop y", "facts | 1 | add", "just words", "a | b"],
+    "mixed-outcomes": [f"facts | 2 | add {ARC}", f"facts | 1 | add {LRU}", "bad line", f"loose | 4 | add {MRU}"],
+    "a-big-unit-number": [f"facts | 0002 | add {ARC}", "facts | 99999999999999999 | add " + ARC],
+    "an-orphan-made-by-the-edit": [f"loose | 1 | remove {LRU}"],
+}
+REFS_NATIVE = {**REFS_APPLIED, **REFS_REFUSED}
+
+
+@pytest.mark.parametrize("case", list(REFS_NATIVE))
+def test_refs_answers_and_writes_as_python_does(case, rig):
+    args, setup = refs(*REFS_NATIVE[case])
+    code, out, err = run_one(rig, args, setup=setup)
+    assert out or err, case
+
+
+def test_a_reference_is_added_and_the_current_note_follows_the_part(rig):
+    args, setup = refs(f"facts | 2 | add {ARC}", f"facts | 1 | remove {LRU}")
+    code, out, err = run_one(rig, args, setup=setup)
+    assert (code, err) == (0, "")
+    assert out == (
+        "s:units#facts: added 1, removed 1, refused 0\n"
+        "s:units: added 1, removed 1, refused 0\n"
+    )
+    text = read(rig, "syntheses/units.md")
+    assert f"Queues order the waiting work. [arc]({ARC}) Shards" in text
+    assert "Caches evict old entries. Queues" in text
+    assert "updated: '" in text
+    log = read(rig, ".curation-log")
+    assert log.count('"action": "refs"') == 3  # the synthesis and the two notes that were current
+
+
+def test_nothing_applied_prints_the_counts_and_writes_nothing(rig):
+    args, setup = refs(f"facts | 1 | add {LRU}")
+    code, out, err = run_one(rig, args, setup=setup)
+    assert (code, err) == (0, "")
+    assert out.endswith("s:units: added 0, removed 0, refused 1\n")
+    assert not (rig[3] / "m" / "home" / "store" / ".curation-log").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "setup"),
+    [
+        (["synthesis", "refs", "s:none", "--file", "proposals.txt"], refs("x")[1]),
+        (["synthesis", "refs", "s:units#facts", "--file", "proposals.txt"], refs("x")[1]),
+        (["synthesis", "refs", "s:units", "--file", "missing.txt"], None),
+        (["synthesis", "refs", "s:units", "--file", "."], None),
+        (refs("", "# only comments")[0], refs("", "# only comments")[1]),
+    ],
+    ids=["no-synthesis", "a-section-given", "missing-file", "a-folder", "no-proposal"],
+)
+def test_refs_refuses_before_any_change_as_python_does(args, setup, rig):
+    code, out, err = run_one(rig, args, setup=setup)
+    assert code != 0 and err.startswith("mem: ") and not out
+
+
+def test_a_proposal_that_would_break_the_part_is_refused_alone(rig):
+    # a part whose only listed note is removed from the Sources line by nothing: the checks refuse nothing here, so
+    # the shape that breaks it is a reference to a note the part lists but the store lacks
+    broken = (
+        "## Facts\n\nOne fact stands here. Another fact stands too.\n\n"
+        f"Sources: [lru]({LRU}), [gone](../knowledge/cache/gone.md)\n"
+    )
+
+    def setup(work: Path) -> None:
+        path = store_of(work) / "syntheses" / "units.md"
+        text = path.read_text("utf-8")
+        head = text[: text.index("## Facts")]
+        path.write_text(head + broken, encoding="utf-8", newline="\n")
+        refs(f"facts | 1 | add {LRU}", "facts | 2 | add ../knowledge/cache/gone.md")[1](work)
+
+    args = ["synthesis", "refs", "s:units", "--file", "proposals.txt"]
+    code, out, _ = run_one(rig, args, setup=setup)
+    assert code == 0 and "refused" in out
+
+
+# --- edit ---------------------------------------------------------------------------------------------------------
+
+EDITED = {
+    "a-body-change-keeps-the-section": edit(
+        body_of("Queues order work, always and in a fixed order.", "Sources: experience 2026-11-30"),
+        target="s:queues#basics",
+    ),
+    "the-summary": edit("What it says, said again.\n", target="s:queues#summary"),
+    "a-part-with-its-references-kept": edit(UNCHANGED.replace("Queues order the waiting", "Queues order all the waiting")),
+    "a-sentence-added": edit(UNCHANGED.replace("Shards split the keys.", "Shards split the keys. A new sentence stands here.")),
+    "approved": edit(UNCHANGED, "--owner-approved"),
+    "both-guards-lifted": edit(UNCHANGED, "--shrink", "--drop-references"),
+}
+EDIT_REFUSED = {
+    "shrink": edit(body_of("Queues.", "Sources: experience 2026-11-30"), target="s:queues#basics"),
+    "references-dropped": edit(UNCHANGED.replace(f" [lru]({LRU})", "")),
+    "a-link-dropped-from-the-sources": edit(UNCHANGED.replace(f", [arc]({ARC})", "")),
+    "shown-text": edit(
+        f"Caches evict old entries. [lru]\n\nSources: [mru]({MRU})\n", target="s:units#loose"
+    ),
+    "number-in-the-text": edit(body_of("Caches evict old entries. [1] Queues order the waiting work.")),
+    "a-source-that-does-not-resolve": edit(body_of("A long enough fact stands here.", "Sources: [x](../knowledge/cache/nope.md)")),
+    "an-unlisted-reference": edit(body_of(f"A fact stands. [arc]({ARC})", f"Sources: [lru]({LRU})")),
+    "no-sources-line": edit("Queues order the waiting work.\n"),
+    "an-empty-body": edit(""),
+    "a-heading-inside": edit("## Other\n\nText.\n\nSources: experience 2026-11-30\n", target="s:queues#basics"),
+    "a-frontmatter-fence": edit("---\nx: 1\n---\n"),
+    "no-section-given": edit(UNCHANGED, target="s:units"),
+    "no-such-section": edit(UNCHANGED, target="s:units#none"),
+    "no-such-synthesis": edit(UNCHANGED, target="s:none#facts"),
+}
+EDIT_NATIVE = {**EDITED, **EDIT_REFUSED}
+
+
+@pytest.mark.parametrize("case", list(EDIT_NATIVE))
+def test_edit_answers_and_writes_as_python_does(case, rig):
+    args, setup = EDIT_NATIVE[case]
+    code, out, err = run_one(rig, args, setup=setup)
+    assert out or err, case
+
+
+def test_an_edit_replaces_the_part_and_keeps_the_rest(rig):
+    args, setup = edit(
+        body_of("Queues order work, always and in a fixed order.", "Sources: experience 2026-11-30"),
+        target="s:queues#basics",
+    )
+    code, out, err = run_one(rig, args, setup=setup)
+    assert (code, out, err) == (0, "s:queues#basics\tedited\n", "")
+    text = read(rig, "syntheses/queues.md")
+    assert "## Basics\n\nQueues order work, always and in a fixed order." in text
+    assert "## Cited\n\nCaches evict." in text
+
+
+def test_a_shrinking_edit_needs_the_flag_and_says_what_it_drops(rig):
+    args, setup = EDIT_REFUSED["shrink"]
+    code, out, err = run_one(rig, args, setup=setup)
+    assert code != 0 and "the new text drops" in err and "use --shrink" in err
+
+
+def test_the_guards_say_which_reference_or_text_they_found(rig):
+    args, setup = EDIT_REFUSED["references-dropped"]
+    _, _, err = run_one(rig, args, setup=setup)
+    assert "drops the reference ../knowledge/cache/ref-a.md from a sentence it keeps unchanged (unit 1" in err
+    args, setup = EDIT_REFUSED["shown-text"]
+    _, _, err = run_one(rig, args, setup=setup)
+    assert "only the number or label of a reference of the stored part (unit 1" in err
+
+
+LEFT_TO_PYTHON = {
+    "refs-in-a-part-with-code": refs(f"facts | 2 | add {LRU}"),
+    "edit-a-body-with-code": edit(
+        body_of("A fact with `code` stands here.", "Sources: experience 2026-11-30"),
+        target="s:queues#basics",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(LEFT_TO_PYTHON))
+def test_a_part_with_code_is_left_to_python_before_any_write(case, rig):
+    args, setup = LEFT_TO_PYTHON[case]
+
+    def prepare(work: Path) -> None:
+        if case.startswith("refs"):
+            path = store_of(work) / "syntheses" / "units.md"
+            path.write_text(path.read_text("utf-8").replace("Queues order the waiting", "Queues `order` the waiting"), encoding="utf-8", newline="\n")
+        setup(work)
+
+    defers(rig, args, setup=prepare)
