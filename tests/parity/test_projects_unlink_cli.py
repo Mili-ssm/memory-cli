@@ -407,6 +407,23 @@ def other_remote(work: Path) -> None:
 
 
 MARKED = "2026-11-01"
+NATIVE_REFUSALS = {
+    "root-before-projects": (["--root", "nothing-here", *UNLINK], linked(), {}),
+    "symlink-in-memory": (UNLINK, together(linked(), symlinked_file), {}),
+    "memory-folder-is-a-symlink": (UNLINK, together(linked(), symlinked_memory_folder), {}),
+    "symlink-in-store-folder": (UNLINK, together(linked(), symlink_in_store_folder), {}),
+    "store-folder-is-a-symlink": (UNLINK, symlinked_folder(False), {}),
+    "read-only-store": (UNLINK, together(linked(), no_marker), {}),
+    "read-only-store-drop": (
+        [*DROP, "acme-app"],
+        together(linked(unlinked=MARKED), no_marker),
+        {},
+    ),
+    "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
+    "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
+}
+
+
 DEFERRED = {
     "registry-link-to-a-missing-folder": (UNLINK, flagged("old"), {}),
     "flag-the-repository-no-longer-fits": (UNLINK, together(linked(), other_remote), {}),
@@ -415,12 +432,7 @@ DEFERRED = {
     "drop-without-value": (DROP, None, {}),
     "dash-value": ([*DROP, "-a"], None, {}),
     "extra-word": ([*UNLINK, "extra"], None, {}),
-    "root-option": (["--root", "STORE", *UNLINK], linked(), {}),
-    "symlink-in-memory": (UNLINK, together(linked(), symlinked_file), {}),
-    "memory-folder-is-a-symlink": (UNLINK, together(linked(), symlinked_memory_folder), {}),
     "memory-is-a-file": (UNLINK, together(linked(), memory_is_a_file), {}),
-    "symlink-in-store-folder": (UNLINK, together(linked(), symlink_in_store_folder), {}),
-    "store-folder-is-a-symlink": (UNLINK, symlinked_folder(False), {}),
     "dropped-folder-is-a-symlink": ([*DROP, "acme-app"], symlinked_folder(True), {}),
     "store-settings": (
         UNLINK,
@@ -436,14 +448,6 @@ DEFERRED = {
         together(linked(unlinked=MARKED), broken_link),
         {},
     ),
-    "read-only-store": (UNLINK, together(linked(), no_marker), {}),
-    "read-only-store-drop": (
-        [*DROP, "acme-app"],
-        together(linked(unlinked=MARKED), no_marker),
-        {},
-    ),
-    "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
-    "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
 }
 
 
@@ -465,6 +469,12 @@ def test_an_abbreviated_option_or_an_equals_form_is_answered_as_python_answers(
     args, lone, machine, tmp_path
 ):
     run(lone, machine, tmp_path, args, linked(unlinked=MARKED))
+
+
+@pytest.mark.parametrize("case", sorted(NATIVE_REFUSALS))
+def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine, tmp_path):
+    args, setup, options = NATIVE_REFUSALS[case]
+    run(lone, machine, tmp_path, args, setup, **options)
 
 
 @pytest.mark.parametrize("case", sorted(DEFERRED))
