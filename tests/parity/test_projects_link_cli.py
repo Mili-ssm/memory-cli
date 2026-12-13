@@ -347,6 +347,12 @@ def broken_link(work: Path) -> None:
     put(store_of(work) / "projects" / "bad" / "mem-project.yaml", "link: [1\n")
 
 
+def unreadable_remotes(work: Path) -> None:
+    """A repository configuration git cannot read: the remotes are unknown."""
+    with (project_of(work) / ".git" / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("[remote\n")
+
+
 def no_marker(work: Path) -> None:
     (store_of(work) / "mem-store.yaml").unlink()
 
@@ -369,6 +375,7 @@ NATIVE_REFUSALS = {
     "outside-a-project": (LINK, None, {"where": "elsewhere"}),
     "no-store": (LINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
     "temporary-file-of-a-killed-move": (LINK, None, {}),
+    "remotes-git-cannot-read": (LINK, unreadable_remotes, {}),
 }
 
 
@@ -405,6 +412,38 @@ DEFERRED = {
 
 def test_a_sandboxed_link_is_answered_as_python_answers(lone, machine, tmp_path):
     run(lone, machine, tmp_path, LINK, env={"MEM_SANDBOX": "1"})
+
+
+def other_store(work: Path) -> None:
+    """The store `--root ../other` names (MEM_STORE keeps naming the first)."""
+    put(work / "home" / "other" / "mem-store.yaml", "format: 1\n")
+
+
+def decoy_link(work: Path) -> None:
+    """The first store holds a live link by remote: a read of it instead of the `--root` store answers 'updated'."""
+    put(
+        store_of(work) / "projects" / "acme-app" / "mem-project.yaml",
+        link_file(["github.com/acme/app"]),
+    )
+
+
+ROOTED = ["--root", "../other", *LINK]
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        together(other_store, decoy_link),
+        together(other_store, local(**{"a.md": MEMORY.format("A")})),
+    ],
+    ids=["link-read-from-the-root-store", "files-move-into-the-root-store"],
+)
+def test_a_root_names_the_store_the_link_is_read_from_and_written_to(
+    setup, lone, machine, tmp_path
+):
+    [(code, out, err)] = run(lone, machine, tmp_path, ROOTED, setup)
+    assert code == 0, err
+    assert out.replace("\\", "/").startswith("linked acme-app\t../other/projects/acme-app")
 
 
 @pytest.mark.parametrize("case", sorted(NATIVE_REFUSALS))

@@ -406,6 +406,12 @@ def other_remote(work: Path) -> None:
     )
 
 
+def unreadable_remotes(work: Path) -> None:
+    """A repository configuration git cannot read: the remotes are unknown."""
+    with (project_of(work) / ".git" / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("[remote\n")
+
+
 MARKED = "2026-11-01"
 NATIVE_REFUSALS = {
     "root-before-projects": (["--root", "nothing-here", *UNLINK], linked(), {}),
@@ -421,6 +427,7 @@ NATIVE_REFUSALS = {
     ),
     "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
     "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
+    "remotes-git-cannot-read": (UNLINK, together(linked(), unreadable_remotes), {}),
 }
 
 
@@ -458,6 +465,31 @@ DEFERRED = {
 )
 def test_a_sandboxed_unlink_is_answered_as_python_answers(args, setup, lone, machine, tmp_path):
     run(lone, machine, tmp_path, args, setup, env={"MEM_SANDBOX": "1"})
+
+
+def rooted(setup: Callable[[Path], None]) -> Callable[[Path], None]:
+    """Setup: `--root ../other` names a second store holding the link; MEM_STORE names a first one that does not."""
+
+    def prepare(work: Path) -> None:
+        put(work / "home" / "other" / "mem-store.yaml", "format: 1\n")
+        setup(work)
+        shutil.copytree(store_of(work) / "projects", work / "home" / "other" / "projects")
+        shutil.rmtree(store_of(work) / "projects")
+
+    return prepare
+
+
+@pytest.mark.parametrize(
+    ("args", "setup"),
+    [
+        (["--root", "../other", *UNLINK], linked(**STORED)),
+        (["--root", "../other", *DROP, "acme-app"], linked(unlinked=MARKED, **STORED)),
+    ],
+    ids=["unlink", "drop"],
+)
+def test_a_root_names_the_store_that_is_read_and_written(args, setup, lone, machine, tmp_path):
+    [(code, _, err)] = run(lone, machine, tmp_path, args, rooted(setup))
+    assert code == 0, err
 
 
 @pytest.mark.parametrize(
