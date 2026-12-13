@@ -189,6 +189,27 @@ pub fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+/// `str(Path(raw))`: the text pathlib prints for a path (separators collapsed, `.` parts and a trailing slash
+/// dropped). `None` when the text is not UTF-8, or on a form this port does not word: a POSIX path that starts with
+/// exactly two slashes (pathlib keeps them) or, on Windows, any text that is not already in pathlib's form.
+#[must_use]
+pub fn path_text(path: &Path) -> Option<String> {
+    let raw = path.to_str()?;
+    if !cfg!(windows) && raw.starts_with("//") && !raw.starts_with("///") {
+        return None;
+    }
+    let parts: PathBuf = path
+        .components()
+        .filter(|part| !matches!(part, std::path::Component::CurDir))
+        .collect();
+    let text = if parts.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        parts.to_str()?.to_owned()
+    };
+    (!cfg!(windows) || text == raw).then_some(text)
+}
+
 /// `path.is_file()`: a regular file, symlinks followed.
 #[must_use]
 pub fn is_file(path: &Path) -> bool {
@@ -455,9 +476,26 @@ pub fn resolve(path: &Path) -> PathBuf {
 mod tests {
     #[cfg(target_os = "linux")]
     use super::oserror_text;
-    use super::{path_order, resolve, without_verbatim};
+    use super::{path_order, path_text, resolve, without_verbatim};
     use std::cmp::Ordering;
     use std::path::{Path, PathBuf};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_prints_as_pathlib_prints_it() {
+        for (raw, shown) in [
+            ("a//b/", Some("a/b")),
+            ("./a/./b", Some("a/b")),
+            (".", Some(".")),
+            ("", Some(".")),
+            ("/", Some("/")),
+            ("///a", Some("/a")),
+            ("../x", Some("../x")),
+            ("//a", None),
+        ] {
+            assert_eq!(path_text(Path::new(raw)).as_deref(), shown, "{raw:?}");
+        }
+    }
 
     #[test]
     fn paths_order_part_by_part_and_by_case_where_pathlib_does() {

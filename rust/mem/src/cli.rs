@@ -193,9 +193,23 @@ const NO_STORE: &str = "mem: no store is set. Run \"mem init\" to create the def
 pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
     match resolve_store(root_arg, env).map_err(Err)? {
         Some(root) if root.is_dir() => Ok(root),
-        Some(_) => Err(unported("a store path that is no folder")),
+        Some(root) => Err(refuse_store_path(&root)),
         None => Err(refuse_no_store(env)),
     }
+}
+
+/// `_store_refusal` for a store path that is no folder: the line Python prints and the exit status 2; `None` when
+/// Python must answer (a `stat` it raises on, a path that is not text).
+pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
+    let Some(text) = files::path_text(root).filter(|_| !files::stat_raises(root)) else {
+        return unported("a store path Python cannot stat or print");
+    };
+    let what = if std::fs::metadata(root).is_ok() {
+        "the store is not a folder"
+    } else {
+        "the store folder does not exist"
+    };
+    Ok(refuse(&format!("{what}: {text}")))
 }
 
 /// The refusal of a call that names no store: Python's line on stderr and the exit status 2; `None` when Python must

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity import matching_store, memory_search_store
-from parity.write_cli_world import LAUNCHER, place_launcher
+from parity.write_cli_world import LAUNCHER
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,15 +34,12 @@ def machine(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def commands(mem_binary, tmp_path_factory):
-    """`rust` is the binary alone, `handed` has `mem-py` beside it, `python` is the launcher."""
+    """`rust` is the binary alone, `python` is the launcher."""
     if not LAUNCHER.is_file():
         pytest.skip("no mem-py launcher in this environment")
     lone = tmp_path_factory.mktemp("nostore-lone")
     shutil.copy2(mem_binary, lone / "mem")
-    handed = tmp_path_factory.mktemp("nostore-handed")
-    shutil.copy2(mem_binary, handed / "mem")
-    place_launcher(handed)
-    return {"python": [str(LAUNCHER)], "rust": [str(lone / "mem")], "handed": [str(handed / "mem")]}
+    return {"python": [str(LAUNCHER)], "rust": [str(lone / "mem")]}
 
 
 def run(command: list[str], data: Path, args: list[str], machine, store: str | None):
@@ -112,18 +109,13 @@ def test_memories_search_without_a_store_runs_natively(which, args, commands, ma
     ],
     ids=["all", "notes"],
 )
-def test_other_calls_without_a_store_are_refused_natively_or_left_to_python(
+def test_other_calls_without_a_store_are_refused_natively(
     which, args, commands, machine, tmp_path
 ):
-    """Only a memories search skips the store; the rest is a refusal with the same bytes. A world that names no
-    store at all is refused by the lone binary; a store that is a missing or non-folder path is Python's wording,
-    which the lone binary cannot answer: it fails for want of `mem-py`."""
+    """Only a memories search skips the store; the rest is a refusal with the same bytes, worded natively for a
+    store that is unset, a missing path or a file."""
     store = stores(machine, tmp_path)[which]
     python = run(commands["python"], tmp_path / "python", args, machine, store)
-    handed = run(commands["handed"], tmp_path / "handed", args, machine, store)
-    assert handed == python
     lone = run(commands["rust"], tmp_path / "lone", args, machine, store)
-    if which == "unset":
-        assert lone == python
-    else:
-        assert (lone[0] != 0, "mem-py" in lone[2]) == (True, True)
+    assert lone == python
+    assert python[0] == 2 and python[2].startswith("mem: ")
