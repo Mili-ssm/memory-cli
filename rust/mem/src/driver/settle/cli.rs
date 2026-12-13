@@ -1,7 +1,7 @@
 //! The argv of `mem-settle` as argparse reads it, for the forms this port reads exactly: `run`, `status` or `ack`
 //! and the options `--store`, `--claude`, `--budget`, `--minutes`, `--runner`, each with its value as the next
-//! argument (`status` and `ack` use only `--store`; `run` uses all), and the flag `--dry-run` (`run` only). Anything else (`--self-check`,
-//! `--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
+//! argument (`status` and `ack` use only `--store`; `run` uses all), the flag `--dry-run` (`run` only) and the flag
+//! `--self-check` (with or without a command and options, which it ignores). Anything else (`--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
 //! does not read) is [`None`]: Python reads it.
 
 use std::ffi::OsString;
@@ -9,13 +9,21 @@ use std::ffi::OsString;
 /// `settle.state.DEFAULT_MINUTES`.
 const DEFAULT_MINUTES: f64 = 30.0;
 /// `DEFAULT_BUDGET` of `entry/settle.py` (USD).
-const DEFAULT_BUDGET: f64 = 0.25;
+pub(super) const DEFAULT_BUDGET: f64 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Command {
     Run,
     Status,
     Ack,
+}
+
+/// What an argv asks for.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Parsed {
+    /// `--self-check`: Python answers it before reading any command, so it wins over the rest of the argv.
+    SelfCheck,
+    Command(Command, Args),
 }
 
 /// The arguments a command acts on, as the user gave them.
@@ -53,10 +61,11 @@ fn decimal(text: &str) -> Option<f64> {
     (digits(whole) && digits(fraction)).then(|| text.parse().ok())?
 }
 
-/// The command and its arguments, or `None` to hand the call to Python.
+/// What the argv asks for, or `None` to hand the call to Python.
 #[must_use]
-pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
+pub(crate) fn parse(args: &[OsString]) -> Option<Parsed> {
     let mut command = None;
+    let mut self_check = false;
     let mut found = Args::default();
     let mut tokens = args.iter().map(|arg| arg.to_str());
     while let Some(token) = tokens.next() {
@@ -71,6 +80,7 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
                 });
             }
             "--dry-run" => found.dry_run = true,
+            "--self-check" => self_check = true,
             "--store" => found.store = Some(value().filter(|v| !v.is_empty())?.to_owned()),
             "--claude" => found.claude = Some(value()?.to_owned()),
             "--budget" => found.budget = Some(decimal(value()?)?),
@@ -85,12 +95,15 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
             _ => return None,
         }
     }
-    Some((command?, found))
+    if self_check {
+        return Some(Parsed::SelfCheck);
+    }
+    Some(Parsed::Command(command?, found))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, Command, DEFAULT_BUDGET, DEFAULT_MINUTES, parse};
+    use super::{Args, Command, DEFAULT_BUDGET, DEFAULT_MINUTES, Parsed, parse};
     use std::ffi::OsString;
 
     fn argv(items: &[&str]) -> Vec<OsString> {
@@ -99,7 +112,7 @@ mod tests {
 
     #[test]
     fn the_exact_forms_are_read_in_any_order() {
-        let (command, args) = parse(&argv(&[
+        let Some(Parsed::Command(command, args)) = parse(&argv(&[
             "--minutes",
             "0",
             "run",
@@ -107,15 +120,30 @@ mod tests {
             "/s",
             "--budget",
             "0.6",
-        ]))
-        .unwrap();
+        ])) else {
+            panic!("a command");
+        };
         assert_eq!(command, Command::Run);
         assert_eq!(
             (args.store.as_deref(), args.minutes, args.budget),
             (Some("/s"), Some(0.0), Some(0.6))
         );
-        assert_eq!(parse(&argv(&["status"])).unwrap().0, Command::Status);
-        let (command, args) = parse(&argv(&["ack", "--runner", "claude", "--claude", ""])).unwrap();
+        assert!(matches!(
+            parse(&argv(&["status"])),
+            Some(Parsed::Command(Command::Status, _))
+        ));
+        for form in [
+            &["--self-check"][..],
+            &["run", "--self-check"],
+            &["--store", "/s", "--self-check", "status"],
+        ] {
+            assert_eq!(parse(&argv(form)), Some(Parsed::SelfCheck), "{form:?}");
+        }
+        let Some(Parsed::Command(command, args)) =
+            parse(&argv(&["ack", "--runner", "claude", "--claude", ""]))
+        else {
+            panic!("a command");
+        };
         assert_eq!(command, Command::Ack);
         assert_eq!(
             (args.runner.as_deref(), args.claude.as_deref()),
@@ -138,7 +166,6 @@ mod tests {
     fn what_python_reads_otherwise_is_left_to_it() {
         for case in [
             &[][..],
-            &["run", "--self-check"],
             &["run", "--minutes=0"],
             &["run", "--min", "0"],
             &["run", "--budget", "-1"],

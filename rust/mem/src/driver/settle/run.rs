@@ -143,7 +143,7 @@ fn answer_line(answer: &Value) -> Step<String> {
     ))
 }
 
-fn session_for(plan: &RunPlan, work: &Path, brief: &str, settings: &Path) -> Session {
+pub(super) fn session_for(plan: &RunPlan, work: &Path, brief: &str, settings: &Path) -> Session {
     let rule = |tool: &str| format!("{tool}({}/**)", headless::permission_path(work));
     Session {
         claude: plan.claude.clone().unwrap_or_default(),

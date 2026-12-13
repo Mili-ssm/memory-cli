@@ -2,10 +2,10 @@
 //!
 //! Everything is decided before the first side effect (the lock, the state folder): [`answer`] returns `None` (a
 //! deferral that has created nothing) for what Python alone answers. Native: `run`, `status`, `ack` with the
-//! options of [`cli`], the `claude` and `codex` runners (a runner value that is no runner is a `failed` status, as Python writes it), `--dry-run`, a protocol Python accepts, and the installation: the brief is embedded in the binary; the folder of `memory_cli`
+//! options of [`cli`], the `claude` and `codex` runners (a runner value that is no runner is a `failed` status, as Python writes it), `--dry-run`, `--self-check` (the checks of `entry/settle.py::self_check` made on this binary's own code, in a temporary folder), a protocol Python accepts, and the installation: the brief is embedded in the binary; the folder of `memory_cli`
 //! for the `mem` calls' `PYTHONPATH` is read off `mem-py` when one sits beside the binary (one that cannot be read is
 //! Python's), and left out when there is none (nothing to hand over to). Left to
-//! Python: `--self-check`, every other argv form, `MEM_IMPL=python`, a state it cannot read as Python does. A clock pin that is
+//! Python: every other argv form, `MEM_IMPL=python`, a state it cannot read as Python does. A clock pin that is
 //! not a day or a refused protocol is answered natively by the shared preflight ([`protocol::preflight`], exit 2 or 78),
 //! before anything is created; a valid pin changes nothing here (`entry/settle.py` never reads the day, and the `mem`
 //! it starts reads the pin itself).
@@ -16,11 +16,12 @@ mod codex;
 mod dry_run;
 mod plan;
 mod run;
+mod self_check;
 mod status;
 mod verdicts;
 
 use crate::protocol::{self, Preflight};
-use cli::Command;
+use cli::{Command, Parsed};
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
 use plan::Store;
@@ -37,16 +38,23 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Preflight::Refused(refusal) => return Some(refusal.print()),
         Preflight::Defer(_) => return None,
     }
-    let (command, given) = cli::parse(args)?;
-    let store = match plan::store_of(&given, env)? {
+    match cli::parse(args)? {
+        Parsed::SelfCheck => self_check::answer(env, plan::process_vars()?),
+        Parsed::Command(command, given) => on_store(command, &given, env),
+    }
+}
+
+/// `status`, `ack` or `run` on the store the call names.
+fn on_store(command: Command, given: &cli::Args, env: &Env) -> Option<i32> {
+    let store = match plan::store_of(given, env)? {
         Store::Found(path) => path,
         Store::Missing(shown) => return Some(no_store(command, shown.as_deref())),
     };
     match command {
         Command::Status => status::show(&store, env),
         Command::Ack => status::ack(&store, env),
-        Command::Run if given.dry_run => dry_run::show(&plan::run_plan(&store, &given, env, true)?),
-        Command::Run => Some(run::start(&plan::run_plan(&store, &given, env, false)?)),
+        Command::Run if given.dry_run => dry_run::show(&plan::run_plan(&store, given, env, true)?),
+        Command::Run => Some(run::start(&plan::run_plan(&store, given, env, false)?)),
     }
 }
 
