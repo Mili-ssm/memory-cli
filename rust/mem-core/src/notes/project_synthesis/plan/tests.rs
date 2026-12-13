@@ -1,4 +1,5 @@
 use super::*;
+use crate::py;
 
 fn paths(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -10,9 +11,13 @@ fn paths_are_split_stripped_and_filtered() {
     assert_eq!(split_paths(" , "), Vec::<String>::new());
 }
 
+fn python(message: &str) -> Result<Vec<String>, Refusal> {
+    Err(Refusal::Python(message.to_owned()))
+}
+
 #[test]
-fn a_path_python_refuses_is_refused() {
-    let all = |_: &str| true;
+fn a_path_python_refuses_is_refused_in_its_words() {
+    let all = |_: &str| Ok(true);
     for bad in [
         "/abs",
         "a//b",
@@ -24,12 +29,26 @@ fn a_path_python_refuses_is_refused() {
         "./.memory/x",
         ".memory/a",
     ] {
-        assert!(covered(&paths(&[bad]), &all).is_err(), "{bad}");
+        let words = format!(
+            "invalid path {}: relative, `/`-separated, no `,` or `|`, not in .memory/",
+            py::repr::repr(bad)
+        );
+        assert_eq!(covered("t", &paths(&[bad]), &all), python(&words), "{bad}");
     }
-    assert!(covered(&[], &all).is_err());
-    assert!(covered(&paths(&["a"]), &|_| false).is_err());
     assert_eq!(
-        covered(&paths(&["a", ".", "a", "memory/x", "a/.memory"]), &all),
+        covered("t", &[], &all),
+        python("a part must cover at least one path")
+    );
+    assert_eq!(
+        covered("t", &paths(&["a"]), &|_| Ok(false)),
+        python("the path 'a' does not exist in t")
+    );
+    assert_eq!(
+        covered("t", &paths(&["a"]), &|_| Err("odd")),
+        Err(Refusal::Unjudged("odd"))
+    );
+    assert_eq!(
+        covered("t", &paths(&["a", ".", "a", "memory/x", "a/.memory"]), &all),
         Ok(paths(&["a", ".", "memory/x", "a/.memory"]))
     );
 }
@@ -61,17 +80,38 @@ fn a_part_is_cleaned_or_refused() {
         ("My Part", "my-part")
     );
     assert_eq!(part.body, "text\nmore");
-    for (heading, body) in [
-        ("#x", "t"),
-        ("---", "t"),
-        ("é", "t"),
-        ("h", ""),
-        ("h", "## inner"),
-        ("h", "```\nopen"),
-        ("h", "Covers: a | updated 2026-12-08 at no-commit"),
+    for (heading, body, words) in [
+        (
+            "#x",
+            "t",
+            "the heading must not start with `#`: the tool writes the `## `",
+        ),
+        ("---", "t", "the heading has no letters or digits"),
+        ("   ", "t", "the heading has no letters or digits"),
+        ("h", "", "the text is empty"),
+        (
+            "h",
+            "## inner",
+            "the text contains a `## ` heading: a part is one heading and its text",
+        ),
+        (
+            "h",
+            "```\nopen",
+            "the text leaves a code fence open: close it",
+        ),
+        (
+            "h",
+            "Covers: a | updated 2026-12-08 at no-commit",
+            "the text contains a stamp line: the tool writes the stamp",
+        ),
     ] {
-        assert!(clean_part(heading, body).is_err(), "{heading:?} {body:?}");
+        assert_eq!(
+            clean_part(heading, body).err(),
+            Some(Refusal::Python(words.to_owned())),
+            "{heading:?} {body:?}"
+        );
     }
+    assert!(matches!(clean_part("é", "t"), Err(Refusal::Unjudged(_))));
     assert!(clean_part("h", "```\n## in code\n```").is_ok());
 }
 

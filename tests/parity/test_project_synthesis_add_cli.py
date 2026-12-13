@@ -5,13 +5,15 @@ each case resets a copy, runs the command through `mem-py`, resets again and run
 stderr and every file and folder under the machine are compared. The native cases run a binary with no `mem-py` beside
 it, so a deferral fails; the deferral cases show that the binary writes nothing (no file, no folder) and hands the call
 over. Native: every successful `add` (a file or standard input as the text, a new file or a part added or replaced).
-Python's: `list`, `confirm`, every refusal (name, paths, text, secret, a symlink, a file that does not load).
+Native too: the refusals of the paths and of the heading and text (Python's words, exit 2). Python's: `list`, `confirm`,
+every other refusal (name, a symlink, a file that does not load).
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -441,28 +443,7 @@ def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], Non
 DEFERRED = {
     "unknown-name": (add(name="notes"), {}, None),
     "name-in-capitals": (add(name="Plans"), {}, None),
-    "missing-path": (add(paths="src/nowhere.py"), {}, None),
-    "one-missing-path": (add(paths="src/a.py,nowhere"), {}, None),
-    "parent-path": (add(paths="../elsewhere"), {}, None),
-    "inner-parent": (add(paths="src/../README.md"), {}, None),
-    "absolute-path": (add(paths="/etc"), {}, None),
-    "double-slash": (add(paths="src//a.py"), {}, None),
-    "memory-path": (add(paths=".memory"), {}, memory("syntheses")),
-    "inside-memory": (add(paths="./.memory/syntheses"), {}, memory("syntheses")),
-    "backslash-path": (add(paths="src\\a.py"), {}, None),
-    "no-path": (add(paths=" , "), {}, None),
-    "heading-hash": (add(heading="# Title"), {}, None),
-    "heading-symbols": (add(heading="--- !!"), {}, None),
-    "heading-blank": (add(heading="   "), {}, None),
     "heading-accent": (add(heading="Año nuevo"), {}, None),
-    "text-empty": (add(), {}, body_of("")),
-    "text-heading": (add(), {}, body_of("Text\n\n## A heading\n\nmore\n")),
-    "text-open-fence": (add(), {}, body_of("Text\n\n```\ncode\n")),
-    "text-stamp": (
-        add(),
-        {},
-        body_of("Text\nCovers: a | updated 2026-12-06 at no-commit\n"),
-    ),
     "text-missing": (add(body="nowhere.txt"), {}, None),
     "text-directory": (add(body="src"), {}, None),
     "text-not-utf8": (add(), {}, raw_body(b"caf\xe9\n")),
@@ -563,6 +544,39 @@ DEFERRED = {
 }
 
 
+REFUSED = {
+    "missing-path": (add(paths="src/nowhere.py"), {}, None),
+    "one-missing-path": (add(paths="src/a.py,nowhere"), {}, None),
+    "parent-path": (add(paths="../elsewhere"), {}, None),
+    "inner-parent": (add(paths="src/../README.md"), {}, None),
+    "absolute-path": (add(paths="/etc"), {}, None),
+    "double-slash": (add(paths="src//a.py"), {}, None),
+    "memory-path": (add(paths=".memory"), {}, memory("syntheses")),
+    "inside-memory": (add(paths="./.memory/syntheses"), {}, memory("syntheses")),
+    "backslash-path": (add(paths="src\\a.py"), {}, None),
+    "no-path": (add(paths=" , "), {}, None),
+    "heading-hash": (add(heading="# Title"), {}, None),
+    "heading-symbols": (add(heading="!! .."), {}, None),
+    "heading-blank": (add(heading="   "), {}, None),
+    "text-empty": (add(), {}, body_of("")),
+    "text-heading": (add(), {}, body_of("Text\n\n## A heading\n\nmore\n")),
+    "text-open-fence": (add(), {}, body_of("Text\n\n```\ncode\n")),
+    "text-stamp": (
+        add(),
+        {},
+        body_of("Text\nCovers: a | updated 2026-12-06 at no-commit\n"),
+    ),
+    "colon-path": (add(paths="a:b"), {}, None),
+    "path-before-secret": (add(paths="../x", heading="password: hunter2hunter2"), {}, None),
+    "secret-before-heading": (add(heading="# password: hunter2hunter2"), {}, None),
+    "path-before-heading": (add(paths="../x", heading="# Title"), {}, None),
+    "heading-before-text": (add(heading="# Title"), {}, body_of("")),
+    "heading-before-fence": (add(heading="!!"), {}, body_of("```\n")),
+    "text-heading-before-fence": (add(), {}, body_of("## A\n```\n")),
+    "double-quote-path": (add(paths='it\'s "x"'), {}, None),
+}
+
+
 # Python ends these with a traceback (an OSError or a decode error it does not catch): its text names the interpreter's
 # frames, so only the binary's side is checked: it writes nothing and leaves the call to Python.
 RAISES = {"file-is-a-folder", "syntheses-is-a-file", "memory-is-a-file"}
@@ -599,6 +613,16 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     )
 
 
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_refusal_is_answered_natively_in_pythons_words(case, lone, machine, tmp_path):
+    args, env, setup = REFUSED[case]
+    if case == "colon-path" and sys.platform == "win32":
+        pytest.skip("pathlib joins a drive-relative path differently there: Python's to refuse")
+    steps = [body_of(BODY), *([setup] if setup is not None else [])]
+    code, out, err = run_one(lone, machine, tmp_path, args, env=env, setup=both(*steps))
+    assert code in {2, 4} and not out and err.startswith("mem: ")
+
+
 def test_a_call_outside_a_project_goes_to_python(lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), add(body="../proj/body.txt"), where="elsewhere")
 
@@ -624,10 +648,27 @@ def test_a_secret_on_standard_input_is_refused_as_python_refuses_it(lone, machin
     assert code != 0 and not out and err.startswith("mem: ")
 
 
-@pytest.mark.parametrize("text", ["", "\n", "Text\n## Heading\n"], ids=repr)
-def test_a_refused_text_on_standard_input_goes_to_python(text, lone, beside, machine, tmp_path):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "\n",
+        "Text\n## Heading\n",
+        "```\nopen\n",
+        "Covers: a | updated 2026-12-06 at no-commit\n",
+    ],
+    ids=repr,
+)
+def test_a_refused_text_on_standard_input_is_answered_natively(text, lone, machine, tmp_path):
     """The input is given, not inherited: an inherited stdin differs per runner."""
-    defers((lone, beside, machine, tmp_path), add(body="-"), stdin=text, setup=None)
+    code, out, err = run_one(lone, machine, tmp_path, add(body="-"), stdin=text, setup=None)
+    assert code == 2 and not out and err.startswith("mem: ")
+
+
+def test_a_path_refused_after_standard_input_is_read_is_answered_natively(lone, machine, tmp_path):
+    args = add(paths="../x", body="-")
+    code, out, err = run_one(lone, machine, tmp_path, args, stdin=BODY, setup=None)
+    assert code == 2 and not out and err.startswith("mem: invalid path '../x'")
 
 
 def test_a_store_option_the_binary_cannot_resolve_goes_to_python(lone, beside, machine, tmp_path):

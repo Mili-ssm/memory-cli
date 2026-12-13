@@ -24,6 +24,7 @@ use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen_re
 use crate::platform::safe_io;
 use crate::platform::sandbox;
 use crate::py;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const NAMES: [&str; 4] = ["organization", "plans", "pending", "conventions"];
@@ -98,6 +99,32 @@ fn target_is_usable(memory: &Path, folder: &Path, path: &Path) -> bool {
         }
 }
 
+/// What Python says of a refusal (`mem: <message>`, exit 2), or the hand-over for a shape this port does not judge.
+fn answered(refusal: plan::Refusal) -> Outcome {
+    match refusal {
+        plan::Refusal::Python(message) => done(String::new(), format!("mem: {message}\n"), 2),
+        plan::Refusal::Unjudged(why) => Outcome::unported(why),
+    }
+}
+
+/// `--paths` as `_check_paths` cleans it, or Python's refusal; the existence test follows what `Path.exists` ignores.
+fn covered_paths(top: &Path, arg: &str) -> Result<Vec<String>, Outcome> {
+    let listed = plan::split_paths(arg);
+    // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
+    if cfg!(windows) && listed.iter().any(|p| p.contains(':')) {
+        return defer_unported("a path Python joins differently");
+    }
+    let Some(tree) = top.file_name().and_then(|name| name.to_str()) else {
+        return defer_unported("a working tree whose name Python words differently");
+    };
+    let exists = |p: &str| match std::fs::metadata(top.join(p)) {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(_) => Err("a path whose test fails in a way Python words differently"),
+    };
+    plan::covered(tree, &listed, &exists).map_err(answered)
+}
+
 /// The new text of the file, from what is on disk now.
 fn new_text(
     path: &Path,
@@ -134,10 +161,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     let Some(body) = read_body(call.body_file, call.stdin) else {
         return defer_unported("a text Python reads differently or refuses");
     };
-    let listed = plan::split_paths(call.paths);
-    // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
-    let exists = |p: &str| !(cfg!(windows) && p.contains(':')) && top.join(p).exists();
-    let paths = plan::covered(&listed, &exists).or_else(defer_unported)?;
+    let paths = covered_paths(&top, call.paths)?;
     screen_refusing(
         call.env,
         (&[call.heading, &body], &[]),
@@ -150,7 +174,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     if !target_is_usable(&memory, &folder, &path) {
         return defer_unported("a path Python refuses or cannot make");
     }
-    let part = plan::clean_part(call.heading, &body).or_else(defer_unported)?;
+    let part = plan::clean_part(call.heading, &body).map_err(answered)?;
     let block = plan::block(&part, &paths, call.today, head.as_deref());
     let text = new_text(&path, call.name, &part, &block, call.today)?;
     if let Err(error) = write(&folder, &path, &text) {
