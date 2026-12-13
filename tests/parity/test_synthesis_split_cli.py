@@ -278,7 +278,6 @@ DEFERRED = {
     "joined-value": (["synthesis", "split", "--candidate=s:queues#basics", "queue"], None),
     "a-value-that-starts-with-a-dash": (candidate(topic="-queue"), None),
     "a-missing-topic": (["synthesis", "split", "--candidate", "s:queues#basics"], None),
-    "a-store-that-is-not-there": (["--root", "NOWHERE", *STATUS], None),
 }
 
 
@@ -316,6 +315,7 @@ REFUSED_NATIVELY = {
     "preview-of-a-file-that-is-not-there": (["synthesis", "split", "--preview", "p.json"], None),
     "apply": (["synthesis", "split", "--apply", "p.json"], None),
     "apply-with-a-group": (["synthesis", "split", "--apply", "p.json", "--group", "0" * 32], None),
+    "a-store-that-is-not-there": (["--root", "NOWHERE", *STATUS], None),
 }
 
 

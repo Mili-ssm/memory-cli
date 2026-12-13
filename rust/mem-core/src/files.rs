@@ -476,7 +476,9 @@ pub fn resolve(path: &Path) -> PathBuf {
 mod tests {
     #[cfg(target_os = "linux")]
     use super::oserror_text;
-    use super::{path_order, path_text, resolve, without_verbatim};
+    #[cfg(unix)]
+    use super::path_text;
+    use super::{path_order, resolve, without_verbatim};
     use std::cmp::Ordering;
     use std::path::{Path, PathBuf};
 

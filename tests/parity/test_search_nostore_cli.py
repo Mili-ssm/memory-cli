@@ -42,7 +42,16 @@ def commands(mem_binary, tmp_path_factory):
     return {"python": [str(LAUNCHER)], "rust": [str(lone / "mem")]}
 
 
-def run(command: list[str], data: Path, args: list[str], machine, store: str | None):
+def run(  # ruff: ignore[too-many-arguments]
+    command: list[str],
+    data: Path,
+    args: list[str],
+    machine,
+    store: str | None,
+    *,
+    verb: str = "search",
+    via_root: bool = False,
+):
     environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
     environment |= machine.env | {
         "MEM_TODAY": matching_store.TODAY.isoformat(),
@@ -51,12 +60,16 @@ def run(command: list[str], data: Path, args: list[str], machine, store: str | N
         "PYTHONUTF8": "1",
         "MEM_DATA": str(data),
     }
+    root_option: list[str] = []
     if store is None:
         environment.pop("MEM_STORE")
+    elif via_root:
+        environment.pop("MEM_STORE")
+        root_option = ["--root", store]
     else:
         environment["MEM_STORE"] = store
     done = subprocess.run(
-        [*command, "search", *args],
+        [*command, *root_option, verb, *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -109,9 +122,7 @@ def test_memories_search_without_a_store_runs_natively(which, args, commands, ma
     ],
     ids=["all", "notes"],
 )
-def test_other_calls_without_a_store_are_refused_natively(
-    which, args, commands, machine, tmp_path
-):
+def test_other_calls_without_a_store_are_refused_natively(which, args, commands, machine, tmp_path):
     """Only a memories search skips the store; the rest is a refusal with the same bytes, worded natively for a
     store that is unset, a missing path or a file."""
     store = stores(machine, tmp_path)[which]
@@ -119,3 +130,107 @@ def test_other_calls_without_a_store_are_refused_natively(
     lone = run(commands["rust"], tmp_path / "lone", args, machine, store)
     assert lone == python
     assert python[0] == 2 and python[2].startswith("mem: ")
+
+
+def store_shapes(machine, tmp_path: Path) -> dict[str, str]:
+    """Paths that are no store folder (and two that are one), as Python prints them back."""
+    a_file = tmp_path / "a-file"
+    a_file.write_text("x", encoding="utf-8")
+    dangling = tmp_path / "dangling"
+    if not dangling.is_symlink():
+        dangling.symlink_to(tmp_path / "gone")
+    a_link = tmp_path / "a-link"
+    if not a_link.is_symlink():
+        a_link.symlink_to(machine.store)
+    return {
+        "missing": str(tmp_path / "nope"),
+        "file": str(a_file),
+        "file-with-a-slash": f"{a_file}/",
+        "dangling-symlink": str(dangling),
+        "symlink-to-a-folder": str(a_link),
+        "trailing-slash": f"{tmp_path / 'nope'}/",
+        "doubled-slashes": f"{tmp_path}//nope/./x",
+        "relative": "nope",
+        "dot-parts": "./nope/../nope2",
+        "empty": "",
+        "non-utf8": f"{tmp_path}/\udcff",
+    }
+
+
+SHAPES = [
+    "missing",
+    "file",
+    "file-with-a-slash",
+    "dangling-symlink",
+    "symlink-to-a-folder",
+    "trailing-slash",
+    "doubled-slashes",
+    "relative",
+    "dot-parts",
+    "empty",
+    "non-utf8",
+]
+
+
+# every native command that needs a store folder, each with a call Python accepts
+STORE_CALLS = {
+    "index": ("index", []),
+    "check": ("check", []),
+    "stats": ("stats", []),
+    "topics": ("topics", []),
+    "review": ("review", []),
+    "find": ("find", ["--type", "knowledge"]),
+    "search": ("search", ["cache queue"]),
+    "synthesis-list": ("synthesis", ["list"]),
+    "synthesis-split-status": ("synthesis", ["split", "--status"]),
+    "synthesis-integrate": ("synthesis", ["integrate", "--candidates"]),
+}
+# `show` still hands these over: Python shows memory handles without a store folder
+LEFT_TO_PYTHON = {"show-a-note": ("show", ["knowledge/cache/x.md"])}
+CASES = [(c, s, r) for c in STORE_CALLS for s in SHAPES if s != "non-utf8" for r in (False, True)]
+HAND_OVERS = [
+    (c, s, r)
+    for c, s in [
+        *[(c, "non-utf8") for c in STORE_CALLS],
+        *[(c, s) for c in LEFT_TO_PYTHON for s in SHAPES if s != "symlink-to-a-folder"],
+    ]
+    for r in (False, True)
+]
+
+
+def tree(*roots: Path) -> list[str]:
+    return sorted(str(p) for root in roots if root.exists() for p in [root, *root.rglob("*")])
+
+
+def attempt(commands, name: str, case, machine, tmp_path: Path):
+    call, shape, via_root = case
+    verb, args = (STORE_CALLS | LEFT_TO_PYTHON)[call]
+    store = store_shapes(machine, tmp_path)[shape]
+    return run(commands[name], tmp_path / name, args, machine, store, verb=verb, via_root=via_root)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c[0]}-{c[1]}-{'root' if c[2] else 'env'}")
+def test_a_store_path_that_is_no_folder_is_refused_as_python_refuses_it(
+    case, commands, machine, tmp_path
+):
+    """Same stderr, exit code and usage log for every command that needs the store; nothing is written."""
+    python = attempt(commands, "python", case, machine, tmp_path)
+    store_shapes(machine, tmp_path)
+    before = tree(tmp_path, machine.home)
+    assert attempt(commands, "rust", case, machine, tmp_path) == python
+    assert [p for p in tree(tmp_path, machine.home) if "/rust" not in p] == [
+        p for p in before if "/rust" not in p
+    ]
+
+
+@pytest.mark.parametrize(
+    "case", HAND_OVERS, ids=lambda c: f"{c[0]}-{c[1]}-{'root' if c[2] else 'env'}"
+)
+def test_a_store_path_that_cannot_be_worded_is_left_to_python_before_any_write(
+    case, commands, machine, tmp_path
+):
+    store_shapes(machine, tmp_path)
+    before = tree(tmp_path, machine.home)
+    code, _, err, _ = attempt(commands, "rust", case, machine, tmp_path)
+    assert code != 0 and "mem-py" in err, (code, err)
+    assert [p for p in tree(tmp_path, machine.home) if "/rust" not in p] == before

@@ -140,6 +140,10 @@ pub(crate) fn resolve_store(
     root_arg: Option<&str>,
     env: &Env,
 ) -> Result<Option<PathBuf>, Deferral> {
+    // a `MEM_STORE` that is not UTF-8 is a path for Python and "no value" for `Env`
+    if root_arg.is_none() && env.is_unreadable("MEM_STORE") {
+        return unported("a store path that is not text");
+    }
     config::resolve_store(root_arg, env)
         .ok()
         .or_unported("a store path that does not resolve")
@@ -193,6 +197,16 @@ const NO_STORE: &str = "mem: no store is set. Run \"mem init\" to create the def
 pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
     match resolve_store(root_arg, env).map_err(Err)? {
         Some(root) if root.is_dir() => Ok(root),
+        Some(_) => Err(unported("a store path that is no folder")),
+        None => Err(refuse_no_store(env)),
+    }
+}
+
+/// [`store_folder`] for a command that `_store_refusal` refuses on a store path that is no folder (every command that
+/// needs the store; `show` does not use it: Python shows memory handles without a store folder).
+pub(crate) fn store_folder_refusing(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
+    match resolve_store(root_arg, env).map_err(Err)? {
+        Some(root) if root.is_dir() => Ok(root),
         Some(root) => Err(refuse_store_path(&root)),
         None => Err(refuse_no_store(env)),
     }
@@ -201,10 +215,15 @@ pub(crate) fn store_folder(root_arg: Option<&str>, env: &Env) -> Result<PathBuf,
 /// `_store_refusal` for a store path that is no folder: the line Python prints and the exit status 2; `None` when
 /// Python must answer (a `stat` it raises on, a path that is not text).
 pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
-    let Some(text) = files::path_text(root).filter(|_| !files::stat_raises(root)) else {
-        return unported("a store path Python cannot stat or print");
+    let Some(text) = files::path_text(root) else {
+        return unported("a store path Python cannot print");
     };
-    let what = if std::fs::metadata(root).is_ok() {
+    // pathlib stats the normalized text: `file/` is the file there, while the raw path raises `ENOTDIR`
+    let stated = std::path::Path::new(&text);
+    if files::stat_raises(stated) {
+        return unported("a store path Python cannot stat");
+    }
+    let what = if std::fs::metadata(stated).is_ok() {
         "the store is not a folder"
     } else {
         "the store folder does not exist"
