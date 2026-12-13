@@ -1,7 +1,7 @@
 //! The argv of `mem-settle` as argparse reads it, for the forms this port reads exactly: `run`, `status` or `ack`
 //! and the options `--store`, `--claude`, `--budget`, `--minutes`, `--runner`, each with its value as the next
-//! argument (`status` and `ack` use only `--store`; `run` uses all), and the flag `--dry-run` (`run` only). Anything else (`--self-check`,
-//! `--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
+//! argument (`status` and `ack` use only `--store`; `run` uses all), the flag `--dry-run` (`run` only) and the flag
+//! `--self-check` (with or without a command and options, which it ignores). Anything else (`--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
 //! does not read) is [`None`]: Python reads it.
 
 use std::ffi::OsString;
@@ -16,6 +16,8 @@ pub(crate) enum Command {
     Run,
     Status,
     Ack,
+    /// `--self-check`: Python answers it before reading any command, so it wins over the rest of the argv.
+    SelfCheck,
 }
 
 /// The arguments a command acts on, as the user gave them.
@@ -57,6 +59,7 @@ fn decimal(text: &str) -> Option<f64> {
 #[must_use]
 pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
     let mut command = None;
+    let mut self_check = false;
     let mut found = Args::default();
     let mut tokens = args.iter().map(|arg| arg.to_str());
     while let Some(token) = tokens.next() {
@@ -71,6 +74,7 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
                 });
             }
             "--dry-run" => found.dry_run = true,
+            "--self-check" => self_check = true,
             "--store" => found.store = Some(value().filter(|v| !v.is_empty())?.to_owned()),
             "--claude" => found.claude = Some(value()?.to_owned()),
             "--budget" => found.budget = Some(decimal(value()?)?),
@@ -84,6 +88,9 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
             }
             _ => return None,
         }
+    }
+    if self_check {
+        return Some((Command::SelfCheck, found));
     }
     Some((command?, found))
 }
@@ -115,6 +122,17 @@ mod tests {
             (Some("/s"), Some(0.0), Some(0.6))
         );
         assert_eq!(parse(&argv(&["status"])).unwrap().0, Command::Status);
+        for form in [
+            &["--self-check"][..],
+            &["run", "--self-check"],
+            &["--store", "/s", "--self-check", "status"],
+        ] {
+            assert_eq!(
+                parse(&argv(form)).unwrap().0,
+                Command::SelfCheck,
+                "{form:?}"
+            );
+        }
         let (command, args) = parse(&argv(&["ack", "--runner", "claude", "--claude", ""])).unwrap();
         assert_eq!(command, Command::Ack);
         assert_eq!(
@@ -138,7 +156,6 @@ mod tests {
     fn what_python_reads_otherwise_is_left_to_it() {
         for case in [
             &[][..],
-            &["run", "--self-check"],
             &["run", "--minutes=0"],
             &["run", "--min", "0"],
             &["run", "--budget", "-1"],

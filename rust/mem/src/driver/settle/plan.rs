@@ -116,11 +116,16 @@ pub(super) struct RunPlan {
 /// answers before its pop loop) the session's leftovers dropped;
 /// `None` when a variable is not UTF-8 (Python passes it on as it is).
 fn process_env(args: &Args, dry: bool) -> Option<HashMap<String, String>> {
+    Some(pinned(process_vars()?, args.runner.as_deref(), dry))
+}
+
+/// `dict(os.environ)`; `None` when a variable is not UTF-8.
+pub(super) fn process_vars() -> Option<HashMap<String, String>> {
     let mut vars = HashMap::new();
     for (name, value) in std::env::vars_os() {
         vars.insert(name.into_string().ok()?, value.into_string().ok()?);
     }
-    Some(pinned(vars, args.runner.as_deref(), dry))
+    Some(vars)
 }
 
 /// The pure part of `process_env`.
@@ -140,7 +145,7 @@ fn pinned(
 
 /// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`, when there is a Python package
 /// to name (an install with no `mem-py` has none: the `mem` it starts is this binary's sibling).
-fn child_env(
+pub(super) fn child_env(
     mut env: HashMap<String, String>,
     package_parent: Option<&Path>,
 ) -> HashMap<String, String> {
@@ -167,7 +172,7 @@ fn child_env(
 }
 
 /// The `mem` file in the folder of this binary.
-fn sibling_mem() -> Option<PathBuf> {
+pub(super) fn sibling_mem() -> Option<PathBuf> {
     let name = if cfg!(windows) { "mem.exe" } else { "mem" };
     let found = std::env::current_exe().ok()?.parent()?.join(name);
     found.is_file().then_some(found)
@@ -228,16 +233,26 @@ fn runs_listable(runs: &Path) -> bool {
 }
 
 /// Where the Python package of this installation is, for `PYTHONPATH` of the `mem` calls.
-enum Package {
+pub(super) enum Package {
     /// No `mem-py` launcher sits beside this binary: no installation to name (every hand-over fails anyway).
     Absent,
     /// `PACKAGE_DIR.parent` of the installation the launcher names.
     At(PathBuf),
 }
 
+impl Package {
+    /// The folder that leads `PYTHONPATH` of the `mem` calls, when there is one.
+    pub(super) fn parent(&self) -> Option<&Path> {
+        match self {
+            Self::At(folder) => Some(folder),
+            Self::Absent => None,
+        }
+    }
+}
+
 /// The package folder as Python's `PACKAGE_DIR.parent`; `None` when a launcher exists whose installation this
 /// binary cannot read, so Python must answer.
-fn package_of(env: &Env) -> Option<Package> {
+pub(super) fn package_of(env: &Env) -> Option<Package> {
     if fallback::launcher().is_none() {
         return Some(Package::Absent);
     }
@@ -248,6 +263,17 @@ fn package_of(env: &Env) -> Option<Package> {
 /// `dry`: a `--dry-run` only asks `mem settle due`, so what only a run needs (the brief, the lock, the run folder)
 /// is not checked.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Option<RunPlan> {
+    run_plan_with(store, args, env, process_env(args, dry)?, dry)
+}
+
+/// [`run_plan`] with the process environment `base` given (`os.environ` as `cmd_run` reads it).
+pub(super) fn run_plan_with(
+    store: &Path,
+    args: &Args,
+    env: &Env,
+    base: HashMap<String, String>,
+    dry: bool,
+) -> Option<RunPlan> {
     let runner = runner_choice(args, env);
     let package = package_of(env)?;
     let brief = py::universal_newlines(&match &package {
@@ -279,7 +305,6 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Optio
                 executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
             })
     });
-    let base = process_env(args, dry)?;
     let memories = base
         .get("MEM_MEMORIES")
         .filter(|value| !value.is_empty())
@@ -297,13 +322,7 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Optio
         claude,
         budget: args.budget(),
         minutes: args.minutes(),
-        child_env: child_env(
-            env.clone(),
-            match &package {
-                Package::At(folder) => Some(folder),
-                Package::Absent => None,
-            },
-        ),
+        child_env: child_env(env.clone(), package.parent()),
         env,
         mem,
         brief,
