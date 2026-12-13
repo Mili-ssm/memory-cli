@@ -317,6 +317,9 @@ mod tests {
         assert_eq!(token_cap(&env(&[])), DEFAULT_TOKEN_CAP);
     }
 
+    /// `os.pathsep`, as `session_env` splits `PATH`.
+    const SEP: char = if cfg!(windows) { ';' } else { ':' };
+
     #[test]
     fn the_session_env_drops_mem_and_the_session_variables() {
         let got = session_env(&env(&[
@@ -324,12 +327,12 @@ mod tests {
             ("CLAUDE_PLUGIN_ROOT", "p"),
             ("CLAUDE_PID", "1"),
             ("KEEP", "k"),
-            ("PATH", "/a::/b"),
+            ("PATH", &format!("/a{SEP}{SEP}/b")),
         ]));
         assert_eq!(got.get("KEEP").map(String::as_str), Some("k"));
         assert!(!got.contains_key("MEM_STORE") && !got.contains_key("CLAUDE_PLUGIN_ROOT"));
         assert!(!got.contains_key("CLAUDE_PID"));
-        assert_eq!(got["PATH"], "/a:/b");
+        assert_eq!(got["PATH"], format!("/a{SEP}/b"));
     }
 
     #[test]
