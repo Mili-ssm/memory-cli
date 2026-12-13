@@ -23,7 +23,7 @@ use crate::platform::safe_io::replace_file;
 use crate::platform::sandbox;
 use crate::platform::write_lock::{self, LockError};
 use crate::store_history::auto_state::run_lock_held;
-use mover::{MAX_NAME_BYTES, Rel, Report};
+use mover::{MAX_NAME_BYTES, Rel, Report, Unsafe};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use store::Link;
@@ -34,6 +34,8 @@ const SETTINGS_LIMIT: usize = 4 * 1024 - 512;
 /// What `mem projects link` was asked.
 pub struct Request<'a> {
     pub env: &'a Env,
+    /// `--root`, spelled before `projects`.
+    pub root: Option<&'a str>,
     pub cwd: Option<&'a Path>,
     pub name: Option<&'a str>,
     pub aliases: &'a [&'a str],
@@ -57,33 +59,41 @@ fn plain(text: &str) -> bool {
 }
 
 /// `_runs_idle`: whether a curation or capture run holds its lock.
-fn run_is_busy(data: &Path, store: &Path) -> bool {
+pub(super) fn run_is_busy(data: &Path, store: &Path) -> bool {
     run_lock_held(Some(data), store) || locks::is_held(&data.join("capture").join("run.lock"))
 }
 
-/// `_prove_writable`: a temporary file can be made in the store and in `projects/`.
-fn can_create_files(store: &Path) -> bool {
-    [store.to_owned(), store.join("projects")]
-        .iter()
-        .filter(|folder| folder.is_dir())
-        .all(|folder| tempfile::tempfile_in(folder).is_ok())
+/// A hand-over that leaves the machine as it was.
+fn deferral(why: &'static str) -> Outcome {
+    defer_unported::<()>(why).unwrap_err()
 }
 
-/// The folder of the project and the files it holds, `None` when Python would refuse or this port does not move
-/// them: a symlink or special file, a name over the limit, a file of settings to merge.
-fn local_files(local: &Path) -> Option<Vec<Rel>> {
+/// The files of the project's folder, as `refuse_unsafe(local)` and `_files` see them. A symlink or special file
+/// is Python's refusal; [`Outcome::Defer`] for a folder this port does not move (a file where a folder is, a
+/// settings file to merge).
+fn local_files(local: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
     let Ok(meta) = std::fs::symlink_metadata(local) else {
-        return Some(Vec::new());
+        return Ok((Vec::new(), false));
     };
-    // `refuse_unsafe`: a folder that is a symlink is never followed.
-    if meta.file_type().is_symlink() || !local.is_dir() || local.join(".git").exists() {
-        return None;
+    if meta.file_type().is_symlink() {
+        return Err(refuse(&format!("{} is a symlink", local.display())));
     }
-    let (found, _) = mover::files(local)?;
-    let fits = found
-        .iter()
-        .all(|rel| rel.iter().all(|part| part.len() <= MAX_NAME_BYTES));
-    (fits && !found.iter().any(|rel| rel.as_slice() == [PROJECT_FILE])).then_some(found)
+    if !local.is_dir() {
+        return Err(deferral("a project folder this port does not move"));
+    }
+    let (found, temporaries) = tree_of(local)?;
+    if found.iter().any(|rel| rel.as_slice() == [PROJECT_FILE]) {
+        return Err(deferral("a project folder this port does not move"));
+    }
+    Ok((found, temporaries))
+}
+
+/// [`mover::tree`] as an outcome: Python's refusal, or a deferral for what this port does not read.
+pub(super) fn tree_of(folder: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
+    mover::tree(folder).map_err(|unsafe_| match unsafe_ {
+        Unsafe::Refuse(line) => refuse(&line),
+        Unsafe::Defer => deferral("a project folder this port does not move"),
+    })
 }
 
 /// `_new_slug` and an empty link for a project the store does not know.
@@ -118,17 +128,114 @@ fn fresh_link(
     })
 }
 
-/// The last decisions, which read what the first write needs: the store folder, the registry, the temporary files
-/// of the store and the write lock.
-fn writable(req: &Request<'_>, store: &Path, project: &Path, folder: &Path) -> Result<(), Outcome> {
-    if let Ok(meta) = std::fs::symlink_metadata(folder) {
-        // `refuse_unsafe(link.folder)`: a store folder that is a symlink is never followed.
-        match mover::files(folder) {
-            Some((_, false)) if !meta.file_type().is_symlink() && folder.is_dir() => {}
-            _ => return defer_unported("a store folder this port does not move into"),
+/// `_store_for_projects` after the sandbox: the writable store of the call, or Python's refusal.
+pub(super) fn writable_store(root: Option<&str>, env: &Env) -> Result<PathBuf, Outcome> {
+    let Ok(store) = resolve_store(root, env) else {
+        return defer_unported("a store path this port does not resolve");
+    };
+    let Some(store) = store else {
+        return Err(refuse(NO_STORE));
+    };
+    // Python's `Path(root)` writes the separators as `\` on Windows (`../other` prints `..\other`)
+    #[cfg(windows)]
+    let store: PathBuf = store.components().collect();
+    if !store.is_dir() {
+        return Err(refuse("the store does not exist; run mem init."));
+    }
+    if !crate::config::is_store(&store) {
+        return Err(refuse(
+            "the store is not writable: it has no mem-store.yaml.",
+        ));
+    }
+    // `_prove_writable`: a temporary file can be made in the store and in `projects/`.
+    for folder in [store.clone(), store.join("projects")] {
+        if folder.is_dir()
+            && let Err(error) = tempfile::tempfile_in(&folder)
+        {
+            return Err(refuse(&format!(
+                "the store is not writable: {}.",
+                os_message(&error)
+            )));
         }
     }
-    if register::plan(req.env, project, req.today).is_err() || !can_create_files(store) {
+    Ok(store)
+}
+
+/// `_tracked_guard`: whenever `.memory` exists, even empty (the index may still list deleted files), unless the
+/// project is linked and its memories are not in the repository.
+fn tracked_guard(project: &Path, local: &Path) -> Result<(), Outcome> {
+    if std::fs::symlink_metadata(local).is_err() {
+        return Ok(());
+    }
+    let unknown = ".memory/ holds files the repository may track, or git could not say whether it does \
+                   (tracked files are not moved); nothing was moved.";
+    if local.join(".git").exists() {
+        return Err(refuse(unknown));
+    }
+    match crate::memories::locations::tracked_listing(project) {
+        None => Err(refuse(unknown)),
+        Some(listing) if listing.is_empty() => Ok(()),
+        Some(listing) if listing.split(|b| *b == 0).any(|name| name == b".memory") => {
+            Err(refuse(unknown))
+        }
+        Some(_) => Err(refuse(
+            ".memory/ holds files tracked by the repository; untrack them first.",
+        )),
+    }
+}
+
+/// `refuse_unsafe(link.folder)` and `into_store`'s view of the store folder: its files and whether a killed move
+/// left a temporary file.
+fn store_folder_files(folder: &Path) -> Result<(), Outcome> {
+    let Ok(meta) = std::fs::symlink_metadata(folder) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() {
+        return Err(refuse(&format!("{} is a symlink", folder.display())));
+    }
+    if !folder.is_dir() {
+        return Err(deferral("a store folder this port does not move into"));
+    }
+    tree_of(folder).map(|_| ())
+}
+
+/// `preflight`: the link must fit its settings file and every name must fit the store; nothing has moved.
+fn preflight(link: &Link, files: &[Rel]) -> Result<String, Outcome> {
+    let room = "4 KiB minus 512 bytes of room to grow";
+    let fits = |text: &Option<String>| text.as_ref().is_some_and(|t| t.len() <= SETTINGS_LIMIT);
+    let text = store::link_text(link, None);
+    if !fits(&text) {
+        let bare = Link {
+            remotes: Vec::new(),
+            aliases: Vec::new(),
+            ..link.clone()
+        };
+        if !fits(&store::link_text(&bare, None)) {
+            return Err(refuse(&format!(
+                "the settings of the project would be larger than {room}, so nothing was moved; shorten its mem-project.yaml."
+            )));
+        }
+        return Err(refuse(&format!(
+            "the link of this project is too large for its settings file ({room}): it has {} remotes and {} aliases, so nothing was moved; link with --name <slug> and fewer remotes (remove the remotes of the repository that are not needed).",
+            link.remotes.len(),
+            link.aliases.len()
+        )));
+    }
+    if let Some(rel) = files
+        .iter()
+        .find(|rel| rel.iter().any(|part| part.len() > MAX_NAME_BYTES))
+    {
+        return Err(refuse(&format!(
+            "{} has a name longer than {MAX_NAME_BYTES} bytes, so nothing was moved.",
+            rel.join("/")
+        )));
+    }
+    text.ok_or_else(|| deferral("a link text this port does not write"))
+}
+
+/// The last decisions, which read what the first write needs: the registry and the write lock.
+fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
+    if register::plan(req.env, project, req.today).is_err() {
         return defer_unported("a registry or store this port cannot write");
     }
     if write_lock::held_in_state(req.env, None, || ()).is_err() {
@@ -145,47 +252,54 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     if env.get("MEM_SANDBOX") == Some("1") {
         return defer_unported("a sandboxed session");
     }
-    let (Some(data), Ok(store)) = (data_dir(env), resolve_store(None, env)) else {
-        return defer_unported("no data folder or an unreadable store path");
+    let store = writable_store(req.root, env)?;
+    let Some(data) = data_dir(env) else {
+        return defer_unported("no data folder");
     };
-    let Some(store) = store else {
-        return Err(refuse(NO_STORE));
-    };
-    if !crate::config::is_store(&store) || store.join(".git").exists() {
-        return defer_unported("a store Python refuses or merges by git");
-    }
-    let Ok(locations) = Locations::new(env, sandbox::active(env)) else {
-        return defer_unported("a store path this port does not resolve");
-    };
-    let Ok(Some(project)) = locations.project_root(cwd, None) else {
-        return defer_unported("no project");
+    // The read of the link uses the `--root` store the writes go to, as Python's `linked(project, env, store)`.
+    let locations = Locations::with_store(env, sandbox::active(env), Some(store.clone()));
+    let project = match locations.project_root(cwd, None) {
+        Ok(Some(project)) => project,
+        Ok(None) => {
+            return Err(refuse(NOT_IN_A_PROJECT));
+        }
+        Err(_) => return defer_unported("a project this port does not resolve"),
     };
     if run_is_busy(&data, &store) {
-        return defer_unported("a run holds the store");
+        return Err(refuse(
+            "a capture or curation run is running for this store; try again when it ends.",
+        ));
     }
     let local = project.join(super::PROJECT_DIR);
-    let Some(files) = local_files(&local) else {
-        return defer_unported("a project folder this port does not move");
-    };
+    let (files, _) = local_files(&local)?;
     let Ok(current) = locations.linked(&project) else {
         return defer_unported("a link Python resolves by writing");
     };
-    // `_tracked_guard`: whenever `.memory` exists, even empty (the index may still list deleted files).
-    if std::fs::symlink_metadata(&local).is_ok() {
-        match crate::memories::locations::tracked_listing(&project) {
-            Some(listing) if listing.is_empty() => {}
-            _ => return defer_unported("files the repository may track"),
-        }
+    if current.is_none() {
+        tracked_guard(&project, &local)?;
+    } else if local.join(".git").exists() {
+        return defer_unported("a project folder this port does not move");
     }
-    let Ok(Some(remotes)) = git_remotes(&project, req.env) else {
-        return defer_unported("remotes git did not report");
+    if store.join(".git").exists() {
+        return defer_unported("a git store, whose merge driver Python sets");
+    }
+    let remotes = match git_remotes(&project, req.env) {
+        Ok(Some(remotes)) => remotes,
+        Ok(None) => {
+            return Err(refuse(
+                "git could not report this repository's remotes; try again.",
+            ));
+        }
+        Err(_) => return defer_unported("remotes git did not report"),
     };
     let Some(links) = store::read_links(&store) else {
         return defer_unported("store projects Python cannot read");
     };
     let aliases: Vec<String> = req.aliases.iter().map(|a| (*a).to_owned()).collect();
     let Some(extra) = store::normalized(req.add_remotes) else {
-        return defer_unported("a remote that is not a git URL");
+        return Err(refuse(
+            "--add-remote needs a git remote URL such as https://host/owner/repo.",
+        ));
     };
     if !req.name.iter().chain(req.aliases).all(|text| plain(text)) {
         return defer_unported("a name that is not printable ASCII");
@@ -201,9 +315,6 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         Some(base) => base.clone(),
         None => fresh_link(req, &store, &project, &remotes)?,
     };
-    if !link.bare {
-        return defer_unported("a settings file with more than the link");
-    }
     let all_remotes: Vec<String> = remotes.iter().chain(&extra).cloned().collect();
     let link = Link {
         remotes: store::joined(&link.remotes, &all_remotes, false),
@@ -211,10 +322,12 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         name: req.name.map(str::to_owned).or(link.name),
         ..link
     };
-    let Some(text) = store::link_text(&link, None).filter(|t| t.len() <= SETTINGS_LIMIT) else {
-        return defer_unported("a link too large for its settings file");
-    };
-    writable(req, &store, &project, &link.folder)?;
+    store_folder_files(&link.folder)?;
+    if !link.bare {
+        return defer_unported("a settings file with more than the link");
+    }
+    let text = preflight(&link, &files)?;
+    writable(req, &project)?;
     Ok(Plan {
         project,
         local,
@@ -225,10 +338,13 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     })
 }
 
+const NOT_IN_A_PROJECT: &str =
+    "not inside a project: no git repository here and MEM_PROJECT is not set.";
+
 /// `_store_for_projects` without any store named.
 const NO_STORE: &str = "no store is set; run mem init.";
 
-fn refuse(message: &str) -> Outcome {
+pub(super) fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)
 }
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -194,6 +195,55 @@ def test_a_memory_folder_the_repository_tracks_stays_local(lone, machine, tmp_pa
 def test_an_untracked_empty_memory_folder_still_links(lone, machine, tmp_path):
     code, _, err = run(lone, machine, tmp_path, lambda work: (work / "home/proj/.memory").mkdir())
     assert code == 0 and LINKED in err
+
+
+def many_remotes(work: Path) -> None:
+    """Remotes that all match the patterns and make the link text pass the 4 KiB limit of a settings file."""
+    config = work / "home" / "proj" / ".git" / "config"
+    lines = "".join(
+        f'[remote "r{n:03d}"]\n\turl = https://github.com/acme/repository-number-{n:03d}.git\n'
+        for n in range(150)
+    )
+    with config.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(lines)
+
+
+def symlink_in_memory(work: Path) -> None:
+    local_memory(work)
+    (work / "home" / "proj" / ".memory" / "alias.md").symlink_to("old-one.md")
+
+
+def long_name(work: Path) -> None:
+    local_memory(work)
+    long = work / "home" / "proj" / ".memory" / ("x" * 201 + ".md")
+    long.write_text("x\n", encoding="utf-8", newline="\n")
+
+
+def store_folder_is_a_symlink(work: Path) -> None:
+    (work / "home" / "elsewhere").mkdir(exist_ok=True)
+    (work / "home" / "store" / "projects").mkdir()
+    (work / "home" / "store" / "projects" / "acme-app").symlink_to(
+        work / "home" / "elsewhere", target_is_directory=True
+    )
+
+
+# Python's `_link_now` swallows each refusal of the linker: the memory stays local, the exit is 0 and nothing
+# is announced. Not reachable here: a busy write lock (the call takes the same lock to write its memory, so a
+# holder stops the whole `remember`, which `test_remember_cli.py` covers).
+@pytest.mark.parametrize(
+    "setup",
+    [symlink_in_memory, long_name, many_remotes, store_folder_is_a_symlink],
+    ids=[
+        "symlink-in-memory",
+        "name-over-200-bytes",
+        "settings-too-large",
+        "store-folder-is-a-symlink",
+    ],
+)
+@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a privilege on Windows")
+def test_a_refusal_of_the_linker_keeps_the_memory_local(setup, lone, machine, tmp_path):
+    code, _, err = run(lone, machine, tmp_path, setup)
+    assert code == 0 and "linked this project" not in err
 
 
 def test_a_store_that_is_gone_writes_locally(lone, machine, tmp_path):

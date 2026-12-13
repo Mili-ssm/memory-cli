@@ -406,7 +406,31 @@ def other_remote(work: Path) -> None:
     )
 
 
+def unreadable_remotes(work: Path) -> None:
+    """A repository configuration git cannot read: the remotes are unknown."""
+    with (project_of(work) / ".git" / "config").open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("[remote\n")
+
+
 MARKED = "2026-11-01"
+NATIVE_REFUSALS = {
+    "root-before-projects": (["--root", "nothing-here", *UNLINK], linked(), {}),
+    "symlink-in-memory": (UNLINK, together(linked(), symlinked_file), {}),
+    "memory-folder-is-a-symlink": (UNLINK, together(linked(), symlinked_memory_folder), {}),
+    "symlink-in-store-folder": (UNLINK, together(linked(), symlink_in_store_folder), {}),
+    "store-folder-is-a-symlink": (UNLINK, symlinked_folder(False), {}),
+    "read-only-store": (UNLINK, together(linked(), no_marker), {}),
+    "read-only-store-drop": (
+        [*DROP, "acme-app"],
+        together(linked(unlinked=MARKED), no_marker),
+        {},
+    ),
+    "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
+    "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
+    "remotes-git-cannot-read": (UNLINK, together(linked(), unreadable_remotes), {}),
+}
+
+
 DEFERRED = {
     "registry-link-to-a-missing-folder": (UNLINK, flagged("old"), {}),
     "flag-the-repository-no-longer-fits": (UNLINK, together(linked(), other_remote), {}),
@@ -415,12 +439,7 @@ DEFERRED = {
     "drop-without-value": (DROP, None, {}),
     "dash-value": ([*DROP, "-a"], None, {}),
     "extra-word": ([*UNLINK, "extra"], None, {}),
-    "root-option": (["--root", "STORE", *UNLINK], linked(), {}),
-    "symlink-in-memory": (UNLINK, together(linked(), symlinked_file), {}),
-    "memory-folder-is-a-symlink": (UNLINK, together(linked(), symlinked_memory_folder), {}),
     "memory-is-a-file": (UNLINK, together(linked(), memory_is_a_file), {}),
-    "symlink-in-store-folder": (UNLINK, together(linked(), symlink_in_store_folder), {}),
-    "store-folder-is-a-symlink": (UNLINK, symlinked_folder(False), {}),
     "dropped-folder-is-a-symlink": ([*DROP, "acme-app"], symlinked_folder(True), {}),
     "store-settings": (
         UNLINK,
@@ -436,14 +455,6 @@ DEFERRED = {
         together(linked(unlinked=MARKED), broken_link),
         {},
     ),
-    "read-only-store": (UNLINK, together(linked(), no_marker), {}),
-    "read-only-store-drop": (
-        [*DROP, "acme-app"],
-        together(linked(unlinked=MARKED), no_marker),
-        {},
-    ),
-    "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
-    "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
 }
 
 
@@ -456,6 +467,31 @@ def test_a_sandboxed_unlink_is_answered_as_python_answers(args, setup, lone, mac
     run(lone, machine, tmp_path, args, setup, env={"MEM_SANDBOX": "1"})
 
 
+def rooted(setup: Callable[[Path], None]) -> Callable[[Path], None]:
+    """Setup: `--root ../other` names a second store holding the link; MEM_STORE names a first one that does not."""
+
+    def prepare(work: Path) -> None:
+        put(work / "home" / "other" / "mem-store.yaml", "format: 1\n")
+        setup(work)
+        shutil.copytree(store_of(work) / "projects", work / "home" / "other" / "projects")
+        shutil.rmtree(store_of(work) / "projects")
+
+    return prepare
+
+
+@pytest.mark.parametrize(
+    ("args", "setup"),
+    [
+        (["--root", "../other", *UNLINK], linked(**STORED)),
+        (["--root", "../other", *DROP, "acme-app"], linked(unlinked=MARKED, **STORED)),
+    ],
+    ids=["unlink", "drop"],
+)
+def test_a_root_names_the_store_that_is_read_and_written(args, setup, lone, machine, tmp_path):
+    [(code, _, err)] = run(lone, machine, tmp_path, args, rooted(setup))
+    assert code == 0, err
+
+
 @pytest.mark.parametrize(
     "args",
     [[*UNLINK, "--drop=acme-app"], [*UNLINK, "--dro", "x"]],
@@ -465,6 +501,12 @@ def test_an_abbreviated_option_or_an_equals_form_is_answered_as_python_answers(
     args, lone, machine, tmp_path
 ):
     run(lone, machine, tmp_path, args, linked(unlinked=MARKED))
+
+
+@pytest.mark.parametrize("case", sorted(NATIVE_REFUSALS))
+def test_a_refusal_of_python_is_answered_by_the_binary_alone(case, lone, machine, tmp_path):
+    args, setup, options = NATIVE_REFUSALS[case]
+    run(lone, machine, tmp_path, args, setup, **options)
 
 
 @pytest.mark.parametrize("case", sorted(DEFERRED))
