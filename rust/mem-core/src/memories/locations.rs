@@ -7,6 +7,7 @@
 //! (a project linked to a folder the store lacks, remotes git cannot read) the answer is [`Refusal::Unreachable`]:
 //! a caller that Python keeps going there (a parent that is not usable) may do the same, any other hands over.
 
+mod candidate;
 mod git;
 mod links;
 pub mod register;
@@ -15,6 +16,7 @@ mod remote;
 
 use crate::config::{Env, expand_user, resolve_store};
 use crate::files::resolve;
+pub use candidate::{LINK_REMOTES_FILE, link_candidate, slug_from};
 use links::{find_by_remote, read_links};
 use registry::read_registry;
 pub(crate) use remote::{git_remotes, normalize_remote};
@@ -133,7 +135,7 @@ impl<'a> Locations<'a> {
         if let Some(known) = self.resolved.borrow().get(project) {
             return known.clone();
         }
-        let answer = self.decide(project, &|| git_remotes(project));
+        let answer = self.decide(project, &|| git_remotes(project, self.env));
         self.resolved
             .borrow_mut()
             .insert(project.to_owned(), answer.clone());

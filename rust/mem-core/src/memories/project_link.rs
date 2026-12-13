@@ -177,7 +177,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
             _ => return defer_unported("files the repository may track"),
         }
     }
-    let Ok(Some(remotes)) = git_remotes(&project) else {
+    let Ok(Some(remotes)) = git_remotes(&project, req.env) else {
         return defer_unported("remotes git did not report");
     };
     let Some(links) = store::read_links(&store) else {

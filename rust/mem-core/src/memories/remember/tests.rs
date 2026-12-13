@@ -1,4 +1,4 @@
-use super::{Call, run};
+use super::{Call, run as remembered};
 use crate::config::Env;
 use crate::memories::{Outcome, Scope};
 use std::path::Path;
@@ -52,6 +52,23 @@ fn call<'a>(env: &'a Env, cwd: &'a Path, kind: &'a str, claim: &'a str) -> Call<
         outcome: None,
         seen_on: None,
         until: None,
+    }
+}
+
+/// The outcome with the lines of a link in front of its standard error, as the command prints them.
+fn run(call: &Call) -> Outcome {
+    let answer = remembered(call);
+    match answer.outcome {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } => Outcome::Done {
+            stdout,
+            stderr: answer.announced + &stderr,
+            code,
+        },
+        deferred @ Outcome::Defer(_) => deferred,
     }
 }
 

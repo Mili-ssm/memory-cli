@@ -12,8 +12,9 @@
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
-use mem_core::memories::{self, RememberCall, Scope};
+use mem_core::memories::{self, Outcome, RememberCall, Remembered, Scope};
 use mem_core::platform::sandbox::{self, Verdict};
+use mem_core::platform::text_mode;
 use std::ffi::OsString;
 
 const COMMAND: &str = "remember";
@@ -150,13 +151,56 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         seen_on: options.seen_on,
         until: options.until,
     };
-    cli::answer(memories::remember(&call))
+    let remembered = memories::remember(&call);
+    answer(remembered, &mut |lines| text_mode::write_stderr(lines))
+}
+
+/// Prints what `remember` answered. The lines of an automatic link go on standard error first, then the rest of
+/// the answer; a hand-over to Python prints them before it returns, because Python finds the project linked
+/// and prints nothing about the link. `say` writes to standard error.
+fn answer(remembered: Remembered, say: &mut dyn FnMut(&str)) -> Handled {
+    let Remembered { outcome, announced } = remembered;
+    match outcome {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } => cli::answer(Outcome::Done {
+            stdout,
+            stderr: announced + &stderr,
+            code,
+        }),
+        Outcome::Defer(why) => {
+            if !announced.is_empty() {
+                say(&announced);
+            }
+            Err(why)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{answer, parse};
     use crate::cli::argv;
+    use mem_core::memories::{Outcome, Remembered};
+
+    #[test]
+    fn a_hand_over_after_a_link_prints_its_lines_first_and_one_before_it_prints_none() {
+        let handed = |announced: &str| Remembered {
+            outcome: Outcome::unported("a reason"),
+            announced: announced.to_owned(),
+        };
+        let mut said = Vec::new();
+        let result = answer(handed("mem: linked\n"), &mut |text| {
+            said.push(text.to_owned());
+        });
+        assert!(result.is_err());
+        assert_eq!(said, ["mem: linked\n"]);
+        said.clear();
+        assert!(answer(handed(""), &mut |text| said.push(text.to_owned())).is_err());
+        assert_eq!(said.len(), 0);
+    }
 
     #[test]
     fn only_the_options_the_engine_writes_like_python_are_native() {
