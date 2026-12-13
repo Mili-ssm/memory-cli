@@ -779,6 +779,37 @@ EDIT_REFUSED = {
 EDIT_NATIVE = {**EDITED, **EDIT_REFUSED}
 
 
+# a sentence whose last line opens with `Sources:` inside the part: the unit holds a Sources line
+GLUED = (
+    f"Caches evict old entries. [lru]({LRU})\nSources: [mru]({MRU}) stays noted here. [arc]({ARC})\n\n"
+    f"Sources: [lru]({LRU}), [mru]({MRU}), [arc]({ARC})\n"
+)
+
+
+@pytest.mark.parametrize(
+    "new_body",
+    [
+        GLUED.replace("evict old", "evict the old"),
+        "Caches evict old entries. [lru]\nSources: [2] [mru] stays noted here. [3]\n\nSources: [arc]\n",
+    ],
+    ids=["a-real-edit", "the-readers-form-is-refused"],
+)
+def test_a_unit_that_holds_a_sources_line_is_judged_as_python_does(new_body, rig):
+    args, edit_setup = edit(new_body)
+
+    def setup(work: Path) -> None:
+        path = store_of(work) / "syntheses" / "units.md"
+        text = path.read_text("utf-8")
+        start, end = text.index("## Facts"), text.index("## Loose")
+        path.write_text(
+            f"{text[:start]}## Facts\n\n{GLUED}\n{text[end:]}", encoding="utf-8", newline="\n"
+        )
+        edit_setup(work)
+
+    _, out, err = run_one(rig, args, setup=setup)
+    assert out or err
+
+
 @pytest.mark.parametrize("case", list(EDIT_NATIVE))
 def test_edit_answers_and_writes_as_python_does(case, rig):
     args, setup = EDIT_NATIVE[case]

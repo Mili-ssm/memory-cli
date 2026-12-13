@@ -63,3 +63,13 @@ fn a_part_with_code_in_a_reference_part_is_not_judged() {
     let old = format!("A `code` fact. [n]({N})\n\nSources: [n]({N})");
     assert!(matches!(guard(&old, "x"), Err(Refused::Unjudged(_))));
 }
+
+#[test]
+fn a_unit_with_a_sources_line_inside_is_shown_with_its_notes_numbered() {
+    let unit = "Fact stands. [n](../knowledge/q/n.md)\nSources: [m](../knowledge/q/m.md) and [n](../knowledge/q/n.md)";
+    let numbers = ["../knowledge/q/n.md".to_owned()];
+    assert_eq!(
+        super::shown(unit, &numbers).expect("judged"),
+        "Fact stands. [1]\nSources: [m](../knowledge/q/m.md) and [1] [n](../knowledge/q/n.md)"
+    );
+}

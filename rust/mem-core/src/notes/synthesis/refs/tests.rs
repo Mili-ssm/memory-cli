@@ -50,3 +50,58 @@ fn blank_and_comment_lines_are_skipped_and_the_rest_is_grouped_in_order() {
         ["refused: bad: not `<section> | <unit> | add|remove <target>`"]
     );
 }
+
+const SYNTHESIS: &str = "---\ntitle: T\ntopics: [a]\ncreated: '2026-12-01'\nupdated: 2026-12-02\n---\n\n## Summary\n\nS.\n\n## One\n\nAlpha fact.\n\nSources: [c](../knowledge/cache/c.md)\n";
+
+/// The write of the group checks that the synthesis is as it was read (`_logged_changes_unchanged`): a file that
+/// changes between the read and the write stops the call with Python's refusal, and nothing is kept.
+#[test]
+fn a_synthesis_changed_since_it_was_read_stops_the_group_and_leaves_no_log() {
+    use super::{RefsRequest, change_refs};
+    use crate::config::Env;
+    use crate::memories::Outcome;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let write = |rel: &str, text: &str| {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(path, text).expect("file");
+    };
+    write("mem-store.yaml", "{}\n");
+    write("topics.yaml", "a: {}\n");
+    write("syntheses/s.md", SYNTHESIS);
+    write("knowledge/cache/c.md", "---\nclaim: C\n---\n\nB\n");
+    let proposals = dir.path().join("proposals.txt");
+    std::fs::write(&proposals, "one | 1 | add ../knowledge/cache/c.md\n").expect("proposals");
+    let path = dir.path().join("syntheses/s.md");
+    // `new_group` runs after the read and before the write: the file changes there
+    let group = || {
+        std::fs::write(&path, format!("{SYNTHESIS}\nLate.\n")).expect("late edit");
+        Some("0".repeat(32))
+    };
+    let env = Env::from_pairs([("MEM_TEST_CLOCK", "1")]);
+    let file = proposals.to_str().expect("utf-8");
+    let outcome = change_refs(&RefsRequest {
+        env: &env,
+        store: Some(dir.path()),
+        cwd: None,
+        target: "s:s",
+        file,
+        today: "2026-12-13",
+        new_group: &group,
+    });
+    let Outcome::Done { stderr, code, .. } = outcome else {
+        panic!("handed over");
+    };
+    assert_eq!(
+        (stderr.as_str(), code),
+        (
+            "mem: s.md changed since it was read, so nothing was written: run the command again\n",
+            2
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("file"),
+        format!("{SYNTHESIS}\nLate.\n")
+    );
+    assert!(!dir.path().join(".curation-log").exists());
+}
