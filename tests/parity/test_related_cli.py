@@ -149,6 +149,85 @@ def build_plain(root: Path) -> None:
     )
 
 
+def build_matcher(root: Path) -> None:
+    """Subjects whose names hold what the matcher reads by hand (`_`, `-`, `'`, `J.`, a lowercase surname, blanks)."""
+    root.mkdir(parents=True, exist_ok=True)
+    _put(root, "topics.yaml", search_store.TOPICS)
+    for slug, title in [
+        ("underscore", "Alpha_Beta gamma delta epsilon"),
+        ("hyphen", "Well-known retry the cache"),
+        ("apostrophe", "Don't retry the cache queue"),
+    ]:
+        _put(root, f"knowledge/cache/{slug}.md", _knowledge(title, "Subject."))
+    for slug, authors, year in [
+        ("initial", "[Ada J.]", "year: 2020\n"),
+        ("oneil", "[Pat O'Neil]", "year: 2021\n"),
+        ("blank", "['']", "year: 2020\n"),
+        ("spaces", "['  ']", "year: 2020\n"),
+        ("lower", "[ada smith]", "year: 2022\n"),
+        ("octal", "[Ann Brown]", "year: 02020\n"),
+        ("float", "[Ann Brown]", "year: 2020.0\n"),
+        ("quoted", "[Ann Brown]", 'year: "2020"\n'),
+    ]:
+        _put(
+            root,
+            f"literature/queue/{slug}.md",
+            _literature(f"Paper {slug}", authors, year, "Abstract."),
+        )
+    for slug, body in [
+        ("m-underscore", "alpha_beta gamma delta epsilon and ALPHA_BETA Gamma DELTA epsilon"),
+        ("m-underscore-split", "alpha beta gamma delta epsilon"),
+        ("m-hyphen", "well known retry the cache"),
+        ("m-hyphen-kept", "well-known retry the cache"),
+        ("m-apostrophe", "Don't retry the cache queue"),
+        ("m-apostrophe-curly", "Don\u2019t retry the cache queue"),
+        ("m-initial", "J.2020 only"),
+        ("m-initial-space", "J. 2020 only"),
+        ("m-initial-inside", "xJ.5 2020"),
+        ("m-oneil", "O'Neil said 2021"),
+        ("m-oneil-bare", "Neil 2021"),
+        ("m-lower", "smith 2022 and Smith 2022"),
+        ("m-lower-cap", "Smith 2022"),
+        ("m-cr", "Smith 2022\rsmith\r2022 and J.\r2020 Brown\r1040"),
+        ("m-control", "retry\x01the\x02cache\x1fqueue and smith\x01\x7f2022 Brown\x0c2020"),
+        ("m-year", "Brown 1040 Brown 02020 Brown 2020 Brown 2020.0 Brown None"),
+        ("m-nbsp-link", "[x](\u00a0subject.md\u00a0) smith 2022 [y](\u2028linked.md\u2029)"),
+        ("m-gap-40", "smith " + "z" * 38 + " 2022"),
+        ("m-gap-41", "smith " + "z" * 39 + " 2022"),
+    ]:
+        _put(root, f"knowledge/cache/{slug}.md", _knowledge(slug, body))
+
+
+def _bad_note(root: Path) -> None:
+    (root / "knowledge/cache/bad.md").write_bytes(b"---\nclaim: \xff\n---\nbody\n")
+
+
+def _yaml_note(root: Path) -> None:
+    _put(root, "knowledge/cache/bad.md", "---\nclaim: [unclosed\n---\nbody\n")
+
+
+def _folder_topics(root: Path) -> None:
+    (root / "topics.yaml").unlink()
+    (root / "topics.yaml").mkdir()
+
+
+BREAKS = {
+    "missing": lambda root: (root / "topics.yaml").unlink(),
+    "list": lambda root: (root / "topics.yaml").write_text("- a\n- b\n", encoding="utf-8"),
+    "binary": lambda root: (root / "topics.yaml").write_bytes(b"cache: \xff\xfe\n"),
+    "yaml": lambda root: (root / "topics.yaml").write_text("cache: [unclosed\n", encoding="utf-8"),
+    "folder": _folder_topics,
+    "bad-note": _bad_note,
+    "yaml-note": _yaml_note,
+}
+
+
+def break_topics(root: Path, how: str) -> None:
+    """A copy of the plain store whose `topics.yaml` or a note Python rejects in its own words."""
+    build_plain(root)
+    BREAKS[how](root)
+
+
 @pytest.fixture(scope="module")
 def stores(tmp_path_factory) -> dict[str, Path]:
     base = tmp_path_factory.mktemp("related-cli")
@@ -160,7 +239,11 @@ def stores(tmp_path_factory) -> dict[str, Path]:
         "knowledge/cache/naive.md",
         _knowledge("Naive", "retry the cache queue with a token naïve"),
     )
-    return {name: base / name for name in ("rich", "plain", "accent")}
+    build_matcher(base / "matcher")
+    for how in BREAKS:
+        break_topics(base / f"topics-{how}", how)
+    names = ("rich", "plain", "accent", "matcher", *(f"topics-{how}" for how in BREAKS))
+    return {name: base / name for name in names}
 
 
 @pytest.fixture(scope="module")
@@ -320,3 +403,63 @@ def test_no_store_is_refused_as_python_refuses_it(lone, stores, tmp_path):
     python = run([str(LAUNCHER)], None, ["x"], tmp_path / "python")
     assert run(lone, None, ["x"], tmp_path / "rust") == python
     assert python[0] == 2
+
+
+MATCHER_SUBJECTS = [
+    "knowledge/cache/underscore.md",
+    "knowledge/cache/hyphen.md",
+    "knowledge/cache/apostrophe.md",
+    "literature/queue/initial.md",
+    "literature/queue/oneil.md",
+    "literature/queue/blank.md",
+    "literature/queue/spaces.md",
+    "literature/queue/lower.md",
+    "literature/queue/octal.md",
+    "literature/queue/quoted.md",
+]
+
+
+@pytest.mark.parametrize("subject", MATCHER_SUBJECTS)
+def test_unlinked_mentions_matcher_branches_match_python(subject, lone, stores, tmp_path):
+    """`_`, `-`, `'`, a surname `J.` or `O'Neil`, blank authors, a lowercase surname, CR and control characters,
+    a gap of 40 and of 41, and a link padded with Unicode space, all natively."""
+    same(lone, "matcher", stores, tmp_path, [subject, "--unlinked-mentions", "--detail", "paths"])
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        ("knowledge/cache/underscore.md", ["m-underscore"]),
+        ("knowledge/cache/hyphen.md", ["m-hyphen-kept", "m-hyphen"]),
+        ("knowledge/cache/apostrophe.md", ["m-apostrophe-curly", "m-apostrophe"]),
+        ("literature/queue/initial.md", ["m-initial"]),
+        ("literature/queue/oneil.md", ["m-oneil"]),
+        ("literature/queue/blank.md", []),
+        ("literature/queue/lower.md", ["m-control", "m-cr", "m-gap-40", "m-lower", "m-nbsp-link"]),
+    ],
+)
+def test_matcher_cases_find_something(subject, expected, lone, stores, tmp_path):
+    """The matcher cases are not vacuous: what Python finds is what the case expects."""
+    _, out, _ = same(
+        lone, "matcher", stores, tmp_path, [subject, "--unlinked-mentions", "--detail", "paths"]
+    )
+    found = [line.split("\t")[1].rsplit("/", 1)[1].removesuffix(".md") for line in out.splitlines()]
+    assert found == expected
+
+
+@pytest.mark.parametrize("subject", ["knowledge/cache/underscore.md", "literature/queue/float.md"])
+def test_unlinked_mentions_of_a_float_year_match_python(subject, beside, stores, tmp_path):
+    same(beside, "matcher", stores, tmp_path, [subject, "--unlinked-mentions", "--detail", "paths"])
+
+
+@pytest.mark.parametrize("how", list(BREAKS))
+def test_related_over_a_broken_store_matches_python(how, beside, lone, tmp_path, stores):
+    """The errors the corpus load can raise are printed natively with Python's words, or handed over."""
+    for flags in ([], ["--unlinked-mentions"]):
+        args = ["knowledge/cache/subject.md", *flags]
+        python = same(beside, f"topics-{how}", stores, tmp_path / "beside", args)
+        code, out, err = run(lone, stores[f"topics-{how}"], args, tmp_path / "lone")
+        if "mem-py" in err:
+            assert code != 0
+        else:
+            assert (code, out, err) == python
