@@ -72,7 +72,7 @@ fn split_ref(reference: &str) -> Result<(&str, Option<&str>), Outcome> {
 }
 
 /// `_existing_parts`.
-fn existing(loaded: &Loaded) -> String {
+pub(super) fn existing(loaded: &Loaded) -> String {
     let all: Vec<String> = loaded
         .found
         .iter()

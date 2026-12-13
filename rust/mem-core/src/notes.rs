@@ -38,8 +38,9 @@ pub use integrate::candidates as integrate_candidates;
 pub use integrate::{IntegrateRowsRequest, integrate_rows};
 pub use new::{Request as NewRequest, new_note};
 pub use project_synthesis::{
-    Request as ProjectPartRequest, add_part as add_project_part,
-    confirm_part as confirm_project_part, list_parts as list_project_parts,
+    NamedProject, PartShown as ProjectPartShown, Request as ProjectPartRequest,
+    add_part as add_project_part, confirm_part as confirm_project_part,
+    list_parts as list_project_parts, named_project, show_part as show_project_part,
 };
 pub use recover::{INTEGRATE_FOLDER, SPLIT_FOLDER, recover as recover_journal};
 pub use rename::{Request as RenameRequest, rename_note};
