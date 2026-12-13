@@ -24,6 +24,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -103,6 +104,25 @@ def project_records(folder: Path) -> None:
     )
 
 
+def project_part(heading: str, body: str, paths: str = "a.txt, b.txt", commit: str = "no-commit"):
+    return f"## {heading}\n\n{body}\n\nCovers: {paths} | updated 2026-11-01 at {commit}\n"
+
+
+def project_syntheses(folder: Path) -> None:
+    """`plans.md` loads (two parts, the second with a blank line and a list in its text); `pending.md` does not."""
+    folder.mkdir(parents=True)
+    plans = (
+        "---\ntitle: Plans\n---\n\n"
+        + project_part("First plan", "Do the first thing.")
+        + "\n"
+        + project_part("Second plan", "Line one.\n\n- item\n- other", "c.txt")
+    )
+    pending = "---\ntitle: Pending\n---\n\n## Loose\n\nNo stamp here.\n"
+    for name, text in {"plans": plans, "pending": pending}.items():
+        with (folder / f"{name}.md").open("w", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+
+
 def global_records(folder: Path) -> None:
     record(folder, "g-plain", claim="A global lesson")
     record(folder, "g-ended", f"valid_until: {day(-30)}")
@@ -159,6 +179,7 @@ def build(root: Path) -> Machine:
         ) as out:
             out.write(text)
     project_records(machine.project / ".memory")
+    project_syntheses(machine.project / ".memory" / "syntheses")
     global_records(machine.store / "memories")
     workspace = machine.root / "home" / "ws"
     nested = workspace / "sub"
@@ -299,7 +320,78 @@ def test_a_synthesis_is_shown_as_python_shows_it(case, lone, machine, tmp_path):
         assert code == 1 and "(not found)" in out
 
 
+MIXED_NATIVE = {
+    "project-handle-alone": ([SHOW, "p:plans"], {}),
+    "project-part": ([SHOW, "p:plans#first-plan"], {}),
+    "project-part-with-a-list": ([SHOW, "p:plans#second-plan"], {}),
+    "project-no-such-part": ([SHOW, "p:plans#nope"], {}),
+    "project-no-such-synthesis": ([SHOW, "p:conventions"], {}),
+    "project-broken-synthesis": ([SHOW, "p:pending"], {}),
+    "project-empty-part": ([SHOW, "p:plans#"], {}),
+    "project-handle-outside-a-project": ([SHOW, "p:plans"], {"where": "elsewhere"}),
+    "project-handle-with-section": ([SHOW, "p:plans", "--section", "x"], {}),
+    "memory-and-project-handle": ([SHOW, "m:plain", "p:x"], {}),
+    "memory-and-found-project-handle": ([SHOW, "m:plain", "p:plans"], {}),
+    "project-handle-first-then-memory": ([SHOW, "p:nope", "m:plain"], {}),
+    "mixed-outside-a-project": ([SHOW, "s:tiny", "p:plans", "m:g-plain"], {"where": "elsewhere"}),
+    "memory-and-synthesis": ([SHOW, "m:plain", "s:x"], {}),
+    "synthesis-and-memory": ([SHOW, "s:tiny", "m:plain"], {}),
+    "synthesis-and-note-path": ([SHOW, "s:tiny", "knowledge/d/n.md"], {}),
+    "synthesis-missing-and-memory-missing": ([SHOW, "s:nope", "m:nope"], {}),
+    "memory-and-note-path": ([SHOW, "m:plain", "knowledge/d/n.md"], {}),
+    "three-kinds": ([SHOW, "s:tiny#summary", "m:full", "p:plans#first-plan"], {}),
+    "mixed-with-section": ([SHOW, "m:full", "s:attention", "--section", "Conclusion"], {}),
+    "mixed-with-outline": ([SHOW, "m:full", "s:attention", "--outline"], {}),
+    "mixed-outline-with-section": ([SHOW, "m:full", "p:plans", "--outline", "--section", "x"], {}),
+    "mixed-no-usage-log": (
+        [SHOW, "m:plain", "s:tiny"],
+        {"env": {"MEM_USAGE_LOG": "0"}},
+    ),
+    "unknown-project": ([SHOW, "m:plain", "--project", "other"], {}),
+    "unknown-project-synthesis": ([SHOW, "s:tiny", "--project", "other"], {}),
+    "unknown-project-mixed": ([SHOW, "m:plain", "p:x", "--project", "other"], {}),
+    "unknown-project-with-outline-and-section": (
+        [SHOW, "s:tiny", "--project", "other", "--outline", "--section", "x"],
+        {},
+    ),
+    "registered-project-synthesis": ([SHOW, "s:tiny", "--project", "child"], {"setup": "child"}),
+    "registered-project-with-a-project-handle": (
+        [SHOW, "p:plans", "s:tiny", "--project", "child"],
+        {"setup": "child"},
+    ),
+    "registered-project-note-path": (
+        [SHOW, "knowledge/d/n.md", "--project", "child"],
+        {"setup": "child"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(MIXED_NATIVE))
+def test_mixed_handles_and_project_forms_are_shown_as_python_shows_them(
+    case, lone, machine, tmp_path
+):
+    args, options = MIXED_NATIVE[case]
+    setup = CHILD if options.get("setup") == "child" else None
+    call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
+    if case == "project-part":
+        assert code == 0 and "== p:plans#first-plan (unknown" in out and "Do the first" in out
+    if case == "project-handle-outside-a-project":
+        assert code == 2 and "not inside a project" in err
+    if case == "unknown-project":
+        assert code == 2 and "no project named other" in err
+    if case == "three-kinds":
+        assert code == 0 and out.count("== ") == 3
+    if case == "project-empty-part":
+        assert code == 2
+
+
 # --- what stays with Python -------------------------------------------------------------------------------------
+
+
+CHILD = child_project({
+    "kept": "---\nkind: lesson\nclaim: Held by the child\ncreated: 2026-11-01\nobserved: 1\nstatus: active\n---\nB.\n"
+})
 
 
 def with_flow_error(work: Path) -> None:
@@ -320,19 +412,14 @@ def with_broken_files(work: Path) -> None:
 
 DEFERRED = {
     "bare-handle": ([SHOW, "plain"], {}),
-    "handle-and-note-path": ([SHOW, "m:plain", "knowledge/d/n.md"], {}),
-    "project-option": ([SHOW, "m:plain", "--project", "other"], {}),
     "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
-    "synthesis-handle-too": ([SHOW, "m:plain", "s:x"], {}),
-    "project-synthesis-handle-too": ([SHOW, "m:plain", "p:x"], {}),
+    "ranges-alone-synthesis": ([SHOW, "s:tiny", "--ranges"], {}),
+    "registered-project-memory": ([SHOW, "m:plain", "--project", "child"], {"setup": CHILD}),
     "yaml-error-record": ([SHOW, "m:bad-yaml"], {"setup": with_broken_files}),
     "synthesis-with-a-link": ([SHOW, "s:linked"], {}),
+    "synthesis-with-a-link-and-memory": ([SHOW, "s:linked", "m:plain"], {}),
     "synthesis-part-with-a-link": ([SHOW, "s:linked#one"], {}),
     "synthesis-that-does-not-load": ([SHOW, "s:no-summary"], {}),
-    "synthesis-and-memory": ([SHOW, "s:tiny", "m:plain"], {}),
-    "synthesis-and-note-path": ([SHOW, "s:tiny", "knowledge/d/n.md"], {}),
-    "synthesis-and-project-handle": ([SHOW, "s:tiny", "p:x"], {}),
-    "synthesis-with-project-option": ([SHOW, "s:tiny", "--project", "other"], {}),
     "section-in-unicode": ([SHOW, "m:full", "--section", "conclusi\u0131n"], {}),
     "parent-over-budget": (
         [SHOW, "m:plain"],
