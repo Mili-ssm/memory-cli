@@ -3,7 +3,8 @@
 # A word with a space is written with `\s` for the space.
 # ByteExact: argparse exits (2, or 0 for help); Unported: argparse accepts the argv. Reason `unparsed` is the fallback.
 show	-h	byte-exact	help
-read	--bogus	byte-exact	refused
+read	--bogus	byte-exact	few_words
+read	--bogus x	byte-exact	refused
 show	--bogus -h	byte-exact	help
 find	--bogus -h	byte-exact	help
 new	--bogus knowledge -h	byte-exact	help
@@ -39,7 +40,15 @@ read		byte-exact	few_words
 check	m:a m:b m:c	unported	unparsed
 topics	a b	byte-exact	stray
 topics	a	unported	unparsed
-curate	a b	byte-exact	stray
+curate	a b	byte-exact	bad_choice
+curate	a	byte-exact	bad_choice
+curate	-5 --proj	byte-exact	bad_choice
+curate	--proj -5	byte-exact	bad_choice
+curate	-5 -h	byte-exact	bad_choice
+curate	-h -5	byte-exact	help
+curate	--bogus a	byte-exact	bad_choice
+curate	apply b	byte-exact	stray
+curate	--bogus apply	byte-exact	refused
 curate	apply	unported	unparsed
 init	a b	byte-exact	stray
 init	a	unported	unparsed
@@ -58,7 +67,10 @@ find	-a\sb	byte-exact	stray
 find	--bogus -5	byte-exact	refused
 find	-.5 -h	byte-exact	help
 new	-5	byte-exact	bad_choice
-new	knowledge --slug a -5	byte-exact	stray
+new	knowledge --slug a -5	byte-exact	no_required
+new	knowledge --slug a --bogus	byte-exact	no_required
+distinct	a --bogus	byte-exact	few_words
+distinct	a b --bogus	byte-exact	refused
 distinct	-5	byte-exact	few_words
 distinct	-5 -1.5	unported	unparsed
 synthesis split	--candidate a b --bogus	byte-exact	refused
