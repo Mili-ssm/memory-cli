@@ -30,3 +30,19 @@ memory	edit h --load --no-load	byte-exact	conflict
 find	--topic x --limit abc	byte-exact	bad_value
 find	--topic x --limit=1.5	byte-exact	bad_value
 passages	x	byte-exact	few_words
+show		byte-exact	few_words
+show	m:a m:b	unported	unparsed
+read		byte-exact	few_words
+check	m:a m:b m:c	unported	unparsed
+topics	a b	byte-exact	stray
+topics	a	unported	unparsed
+curate	a b	byte-exact	stray
+curate	apply	unported	unparsed
+init	a b	byte-exact	stray
+init	a	unported	unparsed
+history init	a b	byte-exact	stray
+unify	m:a --body-file x	byte-exact	few_words
+unify	m:a m:b m:c --body-file x	unported	unparsed
+history merge-file	a b	byte-exact	few_words
+history merge-file	a b c d e	byte-exact	stray
+history merge-file	a b c d	unported	unparsed
