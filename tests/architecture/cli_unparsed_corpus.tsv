@@ -1,8 +1,10 @@
 # Shared by `rust/mem/src/cli/unparsed.rs` (the classifier verdict) and `tests/architecture/test_cli_unparsed_corpus.py`
 # (what argparse really does). Columns, tab separated: command path, argv words (space separated), kind, reason.
+# A word with a space is written with `\s` for the space.
 # ByteExact: argparse exits (2, or 0 for help); Unported: argparse accepts the argv. Reason `unparsed` is the fallback.
 show	-h	byte-exact	help
-read	--bogus	byte-exact	refused
+read	--bogus	byte-exact	few_words
+read	--bogus x	byte-exact	refused
 show	--bogus -h	byte-exact	help
 find	--bogus -h	byte-exact	help
 new	--bogus knowledge -h	byte-exact	help
@@ -38,7 +40,15 @@ read		byte-exact	few_words
 check	m:a m:b m:c	unported	unparsed
 topics	a b	byte-exact	stray
 topics	a	unported	unparsed
-curate	a b	byte-exact	stray
+curate	a b	byte-exact	bad_choice
+curate	a	byte-exact	bad_choice
+curate	-5 --proj	byte-exact	bad_choice
+curate	--proj -5	byte-exact	bad_choice
+curate	-5 -h	byte-exact	bad_choice
+curate	-h -5	byte-exact	help
+curate	--bogus a	byte-exact	bad_choice
+curate	apply b	byte-exact	stray
+curate	--bogus apply	byte-exact	refused
 curate	apply	unported	unparsed
 init	a b	byte-exact	stray
 init	a	unported	unparsed
@@ -52,3 +62,34 @@ find	--topic -x	byte-exact	no_value
 find	--topic -.5	unported	dash_value
 find	--topic --limit x	byte-exact	no_value
 find	--topic -5 --bogus	byte-exact	refused
+find	-5	byte-exact	stray
+find	-a\sb	byte-exact	stray
+find	--bogus -5	byte-exact	refused
+find	-.5 -h	byte-exact	help
+new	-5	byte-exact	bad_choice
+new	knowledge --slug a -5	byte-exact	no_required
+new	knowledge --slug a --bogus	byte-exact	no_required
+distinct	a --bogus	byte-exact	few_words
+distinct	a b --bogus	byte-exact	refused
+distinct	-5	byte-exact	few_words
+distinct	-5 -1.5	unported	unparsed
+synthesis split	--candidate a b --bogus	byte-exact	refused
+synthesis split	--candidate a b	unported	unparsed
+synthesis split	--candidate a	byte-exact	no_value
+synthesis split	--candidate=a b	byte-exact	no_value
+synthesis split	--candidate a -5	unported	dash_value
+rules	--more	unported	unparsed
+rules	--more --unread	unported	unparsed
+rules	--more topic --bogus	byte-exact	refused
+rules	--more topic extra	byte-exact	stray
+rules	--more=topic extra	byte-exact	stray
+rules	--more -5	unported	dash_value
+rules	--read a b	unported	unparsed
+rules	--read a b --bogus	byte-exact	refused
+rules	--read	byte-exact	no_value
+rules	--read --unread	byte-exact	no_value
+rules	--read=a b	byte-exact	stray
+rules	--read=a --layout flat	unported	equals
+distinct	-- a	byte-exact	few_words
+distinct	a b -- c	byte-exact	stray
+distinct	-- a b	unported	separator

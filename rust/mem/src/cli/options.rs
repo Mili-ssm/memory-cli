@@ -10,8 +10,12 @@ pub(super) enum Takes {
     Help,
     /// Exactly one value.
     One,
-    /// Any other count: the classifier does not judge it.
-    Other,
+    /// Exactly this many values (`nargs=2`; `nargs=1` gives a list of one).
+    Count(usize),
+    /// At most one value (`nargs='?'`): the next word only when it is not option-like.
+    Optional,
+    /// One value or more (`nargs='+'`): every following word that is not option-like.
+    Several,
 }
 
 /// How argparse converts the value of an option.
@@ -52,7 +56,7 @@ pub(super) struct Opt {
 
 /// One parser: the command line words that reach it (`new knowledge`), whether it accepts abbreviated long options,
 /// how many positional words it takes (a subcommand name does not count; `max_positionals` is `None` for no limit),
-/// its options, the groups of options of which argparse allows one (`exclusive`, by first spelling) and the names of
+/// the plain-text choices of each positional in order (empty: any word), its options, the groups of options of which argparse allows one (`exclusive`, by first spelling) and the names of
 /// its subcommands (aliases included).
 #[derive(Debug)]
 pub(super) struct Node {
@@ -60,6 +64,7 @@ pub(super) struct Node {
     pub abbrev: bool,
     pub min_positionals: usize,
     pub max_positionals: Option<usize>,
+    pub positional_choices: &'static [&'static [&'static str]],
     pub options: &'static [Opt],
     pub exclusive: &'static [&'static [&'static str]],
     pub subcommands: &'static [&'static str],
@@ -72,6 +77,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: None,
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -83,6 +89,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--hook"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -95,6 +102,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -114,6 +122,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(1),
+        positional_choices: &[&["apply"]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--project"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -132,6 +141,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--host"], takes: Takes::One, choices: &["claude", "codex"], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -144,6 +154,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -156,6 +167,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: None,
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--force"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -169,6 +181,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--type"], takes: Takes::One, choices: &["literature", "knowledge", "research"], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -191,6 +204,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--because"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -205,6 +219,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["-m"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -220,6 +235,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -231,6 +247,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 3,
         max_positionals: Some(4),
+        positional_choices: &[&[], &[], &[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -242,6 +259,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["-n"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
@@ -254,6 +272,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--dry-run"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -269,6 +288,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -280,6 +300,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -291,6 +312,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -302,6 +324,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--remove"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -315,6 +338,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -326,6 +350,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -348,6 +373,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--claim"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -373,6 +399,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -384,6 +411,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -397,6 +425,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--to"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -409,6 +438,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -429,6 +459,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -450,6 +481,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -467,6 +499,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -478,6 +511,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--fact"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -493,6 +527,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--fact"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -509,6 +544,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -526,6 +562,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -537,6 +574,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -556,6 +594,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--count"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
@@ -569,6 +608,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--paths"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -582,6 +622,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -593,6 +634,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -604,6 +646,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -615,6 +658,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--name"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -627,6 +671,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -638,6 +683,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--name"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -652,6 +698,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -663,6 +710,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -674,6 +722,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--drop"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -686,6 +735,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -697,6 +747,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: None,
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--no"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -711,6 +762,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -722,6 +774,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: None,
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Append, required: false },
@@ -739,6 +792,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--because"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -753,6 +807,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
@@ -768,6 +823,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--kind"], takes: Takes::One, choices: &["decision", "constraint", "pitfall", "lesson", "finding", "document", "state"], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -798,6 +854,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -809,6 +866,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -821,6 +879,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--today"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
@@ -833,12 +892,13 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--more"], takes: Takes::Other, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
+            Opt { names: &["--more"], takes: Takes::Optional, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--layout"], takes: Takes::One, choices: &["flat", "grouped", "digest"], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--unread"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--read"], takes: Takes::Other, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
+            Opt { names: &["--read"], takes: Takes::Several, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
         exclusive: &[],
         subcommands: &[],
@@ -848,6 +908,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
@@ -879,6 +940,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--min"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: false },
@@ -891,6 +953,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--hook"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -904,6 +967,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -915,6 +979,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--verdicts"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -927,6 +992,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--minutes"], takes: Takes::One, choices: &[], value: Value::Other, repeat: Repeat::Other, required: true },
@@ -939,6 +1005,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--all"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -951,6 +1018,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--json"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -963,6 +1031,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -974,6 +1043,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -985,6 +1055,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: None,
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Append, required: false },
@@ -1002,6 +1073,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--hook"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1014,6 +1086,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: None,
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--orphans"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1026,6 +1099,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--global"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1038,6 +1112,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--section"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -1058,6 +1133,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -1071,6 +1147,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1082,6 +1159,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1093,6 +1171,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -1108,6 +1187,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--candidates"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1123,6 +1203,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--topic"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1135,6 +1216,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--title"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -1151,6 +1233,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },
@@ -1163,6 +1246,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1174,6 +1258,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--owner-approved"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1186,9 +1271,10 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--candidate"], takes: Takes::Other, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
+            Opt { names: &["--candidate"], takes: Takes::Count(2), choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--preview"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--apply"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--undo"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1204,6 +1290,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: Some(2),
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1215,6 +1302,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1226,6 +1314,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--soft"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1239,6 +1328,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1250,6 +1340,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1261,6 +1352,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1272,6 +1364,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1283,6 +1376,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--project-scope"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1295,6 +1389,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--because"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -1307,6 +1402,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 1,
         max_positionals: Some(1),
+        positional_choices: &[&[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1318,6 +1414,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 0,
         max_positionals: Some(0),
+        positional_choices: &[],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
@@ -1329,6 +1426,7 @@ pub(super) static NODES: &[Node] = &[
         abbrev: true,
         min_positionals: 2,
         max_positionals: None,
+        positional_choices: &[&[], &[]],
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--body-file"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: true },

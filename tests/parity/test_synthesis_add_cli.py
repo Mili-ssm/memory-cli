@@ -437,7 +437,7 @@ REFUSED_NOTE = "a refusal Python words: the note options go together"
         (add("s:queues", "H", "--level", "basic"), REFUSED_NOTE, "a section added together"),
         (
             ["synthesis", "append", "s:queues#basics", "--body-file", "body x.md", "--level", "x"],
-            "hand-over (unported)",
+            "hand-over (byte-exact): an option argparse refuses",
             "the note options go",
         ),
     ],

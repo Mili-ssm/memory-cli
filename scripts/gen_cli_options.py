@@ -31,8 +31,12 @@ pub(super) enum Takes {
     Help,
     /// Exactly one value.
     One,
-    /// Any other count: the classifier does not judge it.
-    Other,
+    /// Exactly this many values (`nargs=2`; `nargs=1` gives a list of one).
+    Count(usize),
+    /// At most one value (`nargs='?'`): the next word only when it is not option-like.
+    Optional,
+    /// One value or more (`nargs='+'`): every following word that is not option-like.
+    Several,
 }
 
 /// How argparse converts the value of an option.
@@ -73,7 +77,7 @@ pub(super) struct Opt {
 
 /// One parser: the command line words that reach it (`new knowledge`), whether it accepts abbreviated long options,
 /// how many positional words it takes (a subcommand name does not count; `max_positionals` is `None` for no limit),
-/// its options, the groups of options of which argparse allows one (`exclusive`, by first spelling) and the names of
+/// the plain-text choices of each positional in order (empty: any word), its options, the groups of options of which argparse allows one (`exclusive`, by first spelling) and the names of
 /// its subcommands (aliases included).
 #[derive(Debug)]
 pub(super) struct Node {
@@ -81,6 +85,7 @@ pub(super) struct Node {
     pub abbrev: bool,
     pub min_positionals: usize,
     pub max_positionals: Option<usize>,
+    pub positional_choices: &'static [&'static [&'static str]],
     pub options: &'static [Opt],
     pub exclusive: &'static [&'static [&'static str]],
     pub subcommands: &'static [&'static str],
@@ -102,7 +107,14 @@ def takes(action: argparse.Action) -> str:
         return "Help"
     if action.nargs == 0:
         return "Nothing"
-    return "One" if action.nargs is None else "Other"
+    if action.nargs is None:
+        return "One"
+    if isinstance(action.nargs, int):
+        return f"Count({action.nargs})"
+    modelled = {"?": "Optional", "+": "Several"}
+    if action.nargs not in modelled:
+        raise ValueError(f"{action.dest}: nargs={action.nargs!r} is not modelled by cli::unparsed")
+    return modelled[action.nargs]
 
 
 def choices_of(action: argparse.Action) -> list[str]:
@@ -168,7 +180,9 @@ def span(nargs: int | str | None) -> tuple[int, int | None]:
         return 1, 1
     if isinstance(nargs, int):
         return nargs, nargs
-    return {"?": (0, 1), "+": (1, None)}.get(nargs, (0, None))
+    if nargs not in {"?", "+", "*"}:
+        raise ValueError(f"positional nargs={nargs!r} is not modelled by cli::unparsed")
+    return {"?": (0, 1), "+": (1, None), "*": (0, None)}[nargs]
 
 
 def arity(parser: argparse.ArgumentParser) -> tuple[int, int | None]:
@@ -180,6 +194,20 @@ def arity(parser: argparse.ArgumentParser) -> tuple[int, int | None]:
     ]
     highs = [high for _, high in spans]
     return sum(low for low, _ in spans), None if None in highs else sum(h or 0 for h in highs)
+
+
+def positional_choices(parser: argparse.ArgumentParser) -> str:
+    """The text choices of each positional, in order; a choice list a `type` converts first is not modelled."""
+    lists: list[list[str]] = []
+    for action in parser._actions:  # pyright: ignore[reportPrivateUsage]
+        if action.option_strings or isinstance(action, argparse._SubParsersAction):  # pyright: ignore[reportPrivateUsage]
+            continue
+        if action.choices is not None and action.type not in {None, str}:
+            raise ValueError(
+                f"{action.dest}: choices with a type are not modelled by cli::unparsed"
+            )
+        lists.append(choices_of(action))
+    return "&[" + ", ".join(str_slice(choices) for choices in lists) + "]"
 
 
 def exclusive_groups(parser: argparse.ArgumentParser) -> str:
@@ -213,6 +241,7 @@ def node_row(path: list[str], parser: argparse.ArgumentParser) -> str:
     return (
         f"    Node {{\n        path: {quoted(' '.join(path))},\n        abbrev: {str(parser.allow_abbrev).lower()},\n"
         f"        min_positionals: {low},\n        max_positionals: {most},\n"
+        f"        positional_choices: {positional_choices(parser)},\n"
         f"        options: &[{body}\n        ],\n        exclusive: {exclusive_groups(parser)},\n"
         f"        subcommands: {str_slice(names)},\n    }},\n"
     )
