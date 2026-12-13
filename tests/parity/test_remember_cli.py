@@ -539,8 +539,27 @@ def test_an_abbreviated_claim_is_written_as_python_writes_it(args, lone, machine
         [*LESSON, "-5"],
         [*LESSON, "-.5"],
         [*LESSON, "x y", "--context=-a", "--source", "-b c"],
+        [*LESSON, "--claim x"],
+        [*LESSON, "--kind x"],
+        [*LESSON, "--cl x"],
+        [*LESSON, "-- x"],
+        [*LESSON, "-m x"],
+        [*LESSON, " -x"],
     ],
-    ids=["equals-spaced", "equals-bare", "spaced", "number", "fraction", "other-options"],
+    ids=[
+        "equals-spaced",
+        "equals-bare",
+        "spaced",
+        "number",
+        "fraction",
+        "other-options",
+        "own-option-spaced",
+        "other-option-spaced",
+        "abbreviation-spaced",
+        "double-dash-spaced",
+        "short-spaced",
+        "leading-space",
+    ],
 )
 def test_a_value_that_starts_with_a_dash_is_written_as_python_writes_it(
     args, lone, machine, tmp_path
