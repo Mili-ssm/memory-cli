@@ -442,3 +442,11 @@ def test_a_journal_that_is_not_json_is_left_to_python_before_any_write(
     lone, beside, machine, tmp_path
 ):
     defers((lone, beside, machine, tmp_path), RECOVER, setup=pending_journal("not json"))
+
+
+def test_an_undo_names_what_is_not_ported(lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "named")
+    [(code, _, err)] = execute(
+        lone, machine, work, [Call(["synthesis", "split", "--undo", "0" * 32])]
+    )
+    assert code != 0 and "hand-over (unported): undoing a split" in err

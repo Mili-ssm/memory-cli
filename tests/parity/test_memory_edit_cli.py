@@ -510,6 +510,20 @@ DEFERRED = {
 }
 
 
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["g-plain", "--body-file", "body.txt"], "a lesson body read from a file"),
+        (["g-short", "--reword-failed"], "noting the version a rewording gave up on"),
+    ],
+    ids=["body-file", "reword-failed"],
+)
+def test_a_form_left_to_python_names_what_is_not_ported(args, why, lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "named")
+    [(code, _, err)] = execute(lone, machine, work, [Call(["memory", "edit", *args])])
+    assert code != 0 and f"hand-over (unported): {why}" in err
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
