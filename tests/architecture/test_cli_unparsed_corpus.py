@@ -20,6 +20,11 @@ ROWS = [
 ]
 
 
+def words_of(argv: str) -> list[str]:
+    """The argv words of a row: space separated, `\\s` standing for a space inside a word."""
+    return [word.replace("\\s", " ") for word in argv.split()]
+
+
 def exit_code(words: list[str]) -> int | None:
     """argparse's exit code for `words`, `None` when it parses them."""
     with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
@@ -36,7 +41,7 @@ def exit_code(words: list[str]) -> int | None:
 def test_argparse_does_what_the_corpus_row_says(
     path: str, argv: str, kind: str, reason: str
 ) -> None:
-    code = exit_code(path.split() + argv.split())
+    code = exit_code(path.split() + words_of(argv))
     if kind == "unported":
         assert code is None
     else:

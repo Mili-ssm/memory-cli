@@ -66,7 +66,8 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
                 Some(_) => None,
                 None => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
             };
-        } else if !word.starts_with('-') || word == "-" {
+        } else if !is_option_like(word) || as_value(node, word) == Some(true) {
+            // a plain word, or a dash-led one argparse reads as a word too (a negative number, a space inside)
             if node.subcommands.is_empty() {
                 positionals += 1;
                 if node.max_positionals.is_some_and(|most| positionals > most) {
@@ -153,8 +154,8 @@ pub(super) fn find<'a>(nodes: &'a [Node], path: &str) -> Option<&'a Node> {
     nodes.iter().find(|node| node.path == path)
 }
 
-/// A dash-led word whose reading argparse leaves to the version or the surrounding text: a number (`-5`,
-/// `-1e3`), or a word with a space.
+/// A dash-led word the walk cannot tell the reading of once [`as_value`] has not claimed it: a number of a shape the
+/// Python versions read differently (`-1e3`, `-5x`), or a word with whitespace other than a space.
 pub(super) fn is_unreadable(word: &str) -> bool {
     word.contains(char::is_whitespace)
         || word
@@ -483,6 +484,28 @@ mod tests {
     }
 
     #[test]
+    fn a_dash_led_word_that_is_a_value_is_a_positional_word() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        // a command with no positional refuses it at the end of the line, so a later help request still wins
+        assert_eq!(demo(&["-5"]), byte(STRAY));
+        assert_eq!(demo(&["-.5"]), byte(STRAY));
+        assert_eq!(demo(&["-a b"]), byte(STRAY));
+        assert_eq!(demo(&["--clip x"]), byte(STRAY));
+        assert_eq!(demo(&["-5", "-h"]), byte(HELP));
+        assert_eq!(demo(&["--bogus", "-5"]), byte(REFUSED));
+        // one that fits is argparse's to accept
+        assert_eq!(word(&["--claim", "x", "-5"]), None);
+        assert_eq!(pair(&["--claim", "x", "-5"]), byte(FEW_WORDS));
+        assert_eq!(pair(&["--claim", "x", "-5", "-1.5"]), None);
+        assert_eq!(pair(&["--claim", "x", "-5", "b", "-.5"]), byte(STRAY));
+        assert_eq!(verdict(&["group"], &["-5"]), byte(BAD_CHOICE));
+        // the shapes the Python versions read differently stay open
+        assert_eq!(demo(&["-5x"]), None);
+        assert_eq!(demo(&["-1e3"]), None);
+        assert_eq!(demo(&["-a\tb"]), None);
+    }
+
+    #[test]
     fn a_call_argparse_refuses_is_byte_only() {
         let refused = |why| Some((Kind::ByteExact, why));
         assert_eq!(demo(&["--claim", "x", "--bogus"]), refused(REFUSED));
@@ -512,7 +535,7 @@ mod tests {
         // a word argparse reads in an unknown way after the error leaves the outcome open
         assert_eq!(demo(&["--bogus", "--claim", "-1e3"]), None);
         assert_eq!(demo(&["--bogus", "--many", "x"]), None);
-        assert_eq!(demo(&["--bogus", "-5"]), None);
+        assert_eq!(demo(&["--bogus", "-5x"]), None);
         assert_eq!(word(&["--bogus", "--"]), None);
         // nothing after the error can print help
         assert_eq!(demo(&["--bogus", "--claim", "x"]), byte(REFUSED));
@@ -733,7 +756,11 @@ mod tests {
             };
             let reason = reasons.iter().find(|(key, _)| *key == reason).unwrap().1;
             let path: Vec<&str> = path.split(' ').collect();
-            let argv: Vec<&str> = argv.split(' ').filter(|word| !word.is_empty()).collect();
+            let argv: Vec<String> = argv
+                .split(' ')
+                .filter(|word| !word.is_empty())
+                .map(|word| word.replace("\\s", " "))
+                .collect();
             let held = unparsed(&path, &argv);
             assert_eq!((held.kind, held.why.as_ref()), (kind, reason), "{line}");
             rows += 1;
