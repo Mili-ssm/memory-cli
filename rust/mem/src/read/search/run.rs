@@ -575,13 +575,14 @@ fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loade
 }
 
 /// `mem: skipped <path>: <error>` for each memory file that could not be read. A hand-over when `shown_path` cannot be
-/// told the folders Python reads from the process, or for a YAML error: byte-exact when PyYAML refuses the file too
-/// and only its wording differs, unported for a tag PyYAML builds and this port refuses (`!!set`, `!!omap`, ...).
+/// told the folders Python reads from the process, or for a YAML error the port cannot word as PyYAML does (an error
+/// libyaml does not vouch for, see `mem_core::yaml::pyyaml_error`): byte-exact when PyYAML refuses the file too and
+/// only its wording differs, unported for a tag PyYAML builds and this port refuses (`!!set`, `!!omap`, ...).
 fn skipped_lines(loaded: &Loaded, env: &Env) -> Result<Vec<String>, Deferral> {
     if loaded.skipped.is_empty() {
         return Ok(Vec::new());
     }
-    // PyYAML's C parser words its own errors, which the YAML loader of `mem-core` does not copy
+    // an error with a PyYAML class (`ParserError: ...`) is worded already; `YAMLError:` is the port's own text
     let yaml_errors = || {
         loaded
             .skipped

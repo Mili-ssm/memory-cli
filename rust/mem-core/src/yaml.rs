@@ -27,6 +27,7 @@
 
 mod canonical;
 mod emit;
+mod libyaml_error;
 pub mod python;
 mod scalar;
 
@@ -39,6 +40,7 @@ use std::rc::Rc;
 
 pub use canonical::to_json;
 pub use emit::{Layout, dump};
+pub use libyaml_error::pyyaml_error;
 
 /// Which PyYAML loader to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

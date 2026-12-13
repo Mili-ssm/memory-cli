@@ -232,8 +232,15 @@ fn optional_fields(memory: &mut Memory, meta: &Meta) {
 
 fn parse(base: Memory, text: &str) -> Result<Memory, PyError> {
     let parts = frontmatter::split(text).ok_or_else(|| value_error("no YAML frontmatter"))?;
-    let loaded = yaml::load(&parts.head(), Profile::Safe)
-        .map_err(|e| PyError::new("YAMLError", e.to_string()))?;
+    let head = parts.head();
+    let loaded = yaml::load(&head, Profile::Safe).map_err(|e| {
+        // PyYAML's own class and first line when libyaml vouches for them; else the port's text, which callers
+        // (`YAMLError`) leave to Python
+        yaml::pyyaml_error(&head).map_or_else(
+            || PyError::new("YAMLError", e.to_string()),
+            |(class, line)| PyError::new(class, line),
+        )
+    })?;
     let Value::Map(pairs) = &loaded else {
         return Err(value_error("frontmatter is not a mapping"));
     };
