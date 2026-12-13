@@ -359,8 +359,6 @@ DEFERRED_ADD = {
         part(),
         {},
     ),
-    "repeated-option": (add("s:queues", "H", "--section", "again"), part(), {}),
-    "abbreviated": (add("s:queues", "H", "--body", "x"), part(), {}),
     "dash-heading": (add("s:queues", "- dash"), part(), {}),
     "help": (["synthesis", "add", "--help"], part(), {}),
     "carriage-returns-in-the-file": (
@@ -398,6 +396,18 @@ def test_a_sandboxed_session_writes_what_python_writes(args, text, lone, machine
 
 def test_an_equals_form_option_in_add_is_written_as_python_writes_it(lone, machine, tmp_path):
     args = ["synthesis", "add", "s:queues", "--section=H", "--body-file", "body.md"]
+    code, _, err = run_one(lone, machine, tmp_path, args, part())
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [add("s:queues", "H", "--section", "again"), add("s:queues", "H", "--body", "body.md")],
+    ids=["repeated-option", "abbreviated-repeat"],
+)
+def test_a_repeated_option_in_add_keeps_its_last_value_as_python_does(
+    args, lone, machine, tmp_path
+):
     code, _, err = run_one(lone, machine, tmp_path, args, part())
     assert code == 0, err
 

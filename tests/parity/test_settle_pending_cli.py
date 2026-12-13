@@ -285,9 +285,12 @@ def test_the_json_listing_is_python_json_with_one_space_of_indent(lone, machine,
     assert any(p["flagged_words"] == ["not"] for p in found)
 
 
-def test_an_abbreviated_json_option_lists_as_python_does(lone, machine, tmp_path):
+@pytest.mark.parametrize("flags", [["--js"], ["--json", "--json"]], ids=["abbreviated", "repeated"])
+def test_an_abbreviated_or_repeated_json_option_lists_as_python_does(
+    flags, lone, machine, tmp_path
+):
     [(_, out, _)], _, _ = run_one(
-        lone, machine, tmp_path, [[*PENDING, "--js"]], seeded(state_text())
+        lone, machine, tmp_path, [[*PENDING, *flags]], seeded(state_text())
     )
     assert out.startswith('[\n {\n  "pair": 1,')
 
@@ -499,7 +502,6 @@ DEFERRED = {
     "offers-float-count": (PENDING, seeded(state_text(offers={"judged-a|new-b": 1.5}))),
     "help": ([*PENDING, "--help"], seeded(state_text())),
     "json-equals": ([*PENDING, "--json=1"], seeded(state_text())),
-    "json-twice": ([*PENDING, "--json", "--json"], seeded(state_text())),
     "unknown-option": ([*PENDING, "--all"], seeded(state_text())),
     "abbreviated-subcommand": (["settle", "pend"], seeded(state_text())),
     "dashes": (["settle", "--", "pending"], seeded(state_text())),

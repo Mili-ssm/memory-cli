@@ -462,10 +462,17 @@ def test_the_hook_names_its_point_in_the_message_and_the_log(point, lone, machin
 
 @pytest.mark.parametrize(
     "args",
-    [[*HOOK, "--point=start"], [*HOOK, "--detach"], [*COMMIT, "--ho", "--poi", "end", "--detac"]],
-    ids=["point-equals-form", "detached-abbreviated", "all-abbreviated"],
+    [
+        [*HOOK, "--point=start"],
+        [*HOOK, "--detach"],
+        [*COMMIT, "--ho", "--poi", "end", "--detac"],
+        [*HOOK, "--hook"],
+    ],
+    ids=["point-equals-form", "detached-abbreviated", "all-abbreviated", "hook-twice"],
 )
-def test_the_hook_reads_an_abbreviated_option_or_an_equals_form(args, lone, machine, tmp_path):
+def test_the_hook_reads_an_abbreviated_repeated_or_equals_form_option(
+    args, lone, machine, tmp_path
+):
     assert run_one(lone, machine, tmp_path, args, touch_note) == (0, "", "")
 
 
@@ -632,7 +639,6 @@ def unjudged(work: Path) -> None:
 
 DEFERRED = {
     "hook-point-unknown": ([*COMMIT, "--hook", "--point", "middle"], {}, touch_note),
-    "hook-twice": ([*COMMIT, "--hook", "--hook"], {}, touch_note),
     "point-without-hook": ([*COMMIT, "--point", "start"], {}, touch_note),
     "detached-without-hook": ([*COMMIT, "--detached"], {}, touch_note),
     "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),

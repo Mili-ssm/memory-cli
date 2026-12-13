@@ -203,6 +203,7 @@ def test_a_large_file_is_left_behind(lone, machine, tmp_path):
         ["--alias", "yes", "--alias", "123", "--alias", "a: b", "--name", "null"],
         ["--name=x"],
         ["--nam", "x"],
+        ["--name", "a", "--name", "b"],
     ],
     ids=[
         "name-dashed",
@@ -214,6 +215,7 @@ def test_a_large_file_is_left_behind(lone, machine, tmp_path):
         "quoted-text",
         "equals-form",
         "abbreviation",
+        "repeated-name",
     ],
 )
 def test_every_option_is_written_as_python_does(extra, lone, machine, tmp_path):
@@ -387,7 +389,6 @@ DEFERRED = {
         {},
     ),
     "help": ([*LINK, "--help"], None, {}),
-    "repeated-name": ([*LINK, "--name", "a", "--name", "b"], None, {}),
     "dash-value": ([*LINK, "--name", "-a"], None, {}),
     "extra-word": ([*LINK, "extra"], None, {}),
     "unicode-name": ([*LINK, "--name", "café"], None, {}),

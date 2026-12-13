@@ -196,6 +196,12 @@ def test_an_abbreviated_option_or_an_equals_form_moves_natively(args, lone, mach
     assert (code, out) == (0, "m:decision\tmoved to ..\n")
 
 
+def test_a_repeated_target_keeps_the_last_one_as_python_does(lone, machine, tmp_path):
+    args = ["move", "decision", "--to", "parent", "--to", "child"]
+    code, out, _ = run_one(lone, machine, tmp_path, args)
+    assert (code, out) == (0, "m:decision\tmoved to child\n")
+
+
 def test_the_handle_prefix_and_the_order_of_the_words_are_free(lone, machine, tmp_path):
     code, _, _ = run_one(lone, machine, tmp_path, ["move", "--to", "parent", "decision"])
     assert code == 0
@@ -311,7 +317,6 @@ DEFERRED = {
     "two-handles": (["move", "decision", "unicode", "--to", "parent"], {}),
     "missing-value": (["move", "decision", "--to"], {}),
     "dash-value": (["move", "decision", "--to", "-x"], {}),
-    "repeated-to": (["move", "decision", "--to", "parent", "--to", "child"], {}),
     "dashes": (["move", "--", "decision", "--to", "parent"], {}),
     "help": (["move", "--help"], {}),
     "unknown-option": (["move", "decision", "--to", "parent", "--global"], {}),

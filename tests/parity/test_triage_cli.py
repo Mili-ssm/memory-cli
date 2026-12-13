@@ -313,7 +313,6 @@ DEFERRED = {
     "two-handles": (["triage", "accept", "g-pending", "both"], {}),
     "hold-missing-value": (["triage", "hold", "g-plain", "--because"], {}),
     "hold-dash-value": (["triage", "hold", "g-plain", "--because", "-x"], {}),
-    "hold-repeated": (["triage", "hold", "g-plain", "--because", "a", "--because", "b"], {}),
     "hold-project-scope": (["triage", "hold", "g-plain", "--because", "x", "--project-scope"], {}),
     "accept-because": (["triage", "accept", "g-pending", "--because", "x"], {}),
     "global-flag": (["triage", "accept", "g-pending", "--global"], {}),
@@ -325,8 +324,15 @@ DEFERRED = {
 }
 
 
-def test_a_reason_in_the_equals_form_is_held_as_python_holds_it(lone, machine, tmp_path):
-    code, _, _ = run_one(lone, machine, tmp_path, ["triage", "hold", "g-plain", "--because=x"])
+@pytest.mark.parametrize(
+    "tail",
+    [["--because=x"], ["--because", "a", "--because", "b"]],
+    ids=["equals-form", "repeated"],
+)
+def test_a_reason_in_the_equals_or_repeated_form_is_held_as_python_holds_it(
+    tail, lone, machine, tmp_path
+):
+    code, _, _ = run_one(lone, machine, tmp_path, ["triage", "hold", "g-plain", *tail])
     assert code == 0
 
 

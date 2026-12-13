@@ -177,10 +177,19 @@ def test_a_root_that_is_not_a_folder_leaves_a_global_handle_missing(lone, machin
     [
         ["g-plain", "--claim=Fine new claim words here"],
         ["g-plain", "--clai", "Fine new claim words here"],
+        [
+            "g-plain",
+            "--claim",
+            "Fine first claim words here",
+            "--claim",
+            "Fine new claim words here",
+        ],
     ],
-    ids=["equals-form", "abbreviated"],
+    ids=["equals-form", "abbreviated", "repeated-option"],
 )
-def test_an_abbreviated_option_or_an_equals_form_edits_natively(args, lone, machine, tmp_path):
+def test_an_abbreviated_repeated_or_equals_form_option_edits_natively(
+    args, lone, machine, tmp_path
+):
     code, out, _ = run_one(lone, machine, tmp_path, args)
     assert (code, out) == (0, "m:g-plain\tedited claim\n")
 
@@ -490,7 +499,6 @@ DEFERRED = {
     "unreadable-record": (["g-broken", "--claim", "Fine new claim words here"], {}),
     "datetime-record": (["g-datetime", "--claim", "Fine new claim words here"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
-    "repeated-option": (["g-plain", "--claim", "a b", "--claim", "c d"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
     "dash-value": (["g-plain", "--claim", "-x"], {}),
     "two-handles": (["g-plain", "both", "--claim", "Fine new claim words here"], {}),

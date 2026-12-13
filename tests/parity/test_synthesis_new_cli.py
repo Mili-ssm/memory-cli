@@ -372,7 +372,6 @@ DEFERRED = {
         None,
     ),
     "missing-option": (new()[:-2], {}, None, None),
-    "repeated-option": ([*new(), "--slug", "again"], {}, None, None),
     "dash-value": (new(title="- a dash start"), {}, None, None),
     "equals-form": (["synthesis", "new", "--title=a"], {}, None, None),
     "help": (["synthesis", "new", "--help"], {}, None, None),
@@ -382,6 +381,11 @@ DEFERRED = {
 def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):
     code, _, _ = run_one(lone, machine, tmp_path, new(), env={"MEM_SANDBOX": "1"})
     assert code == 0
+
+
+def test_a_repeated_option_keeps_its_last_value_as_python_does(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, [*new(), "--slug", "again"])
+    assert code == 0, err
 
 
 def test_an_abbreviated_option_is_written_as_python_writes_it(lone, machine, tmp_path):

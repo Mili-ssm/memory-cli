@@ -192,6 +192,11 @@ def test_an_abbreviated_option_is_read_natively(lone, machine, tmp_path):
     assert (code, out) == (0, "knowledge/cache/queues-need-limits.md\n")
 
 
+def test_a_repeated_option_keeps_its_last_value_as_python_does(lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [*knowledge(), "--level", "niche"])
+    assert (code, out) == (0, "knowledge/cache/queues-need-limits.md\n")
+
+
 def test_every_option_in_the_equals_form_is_read_natively(lone, machine, tmp_path):
     args = research()
     glued = [*args[:2], *(f"{k}={v}" for k, v in zip(args[2::2], args[3::2], strict=True))]
@@ -431,7 +436,6 @@ DEFERRED = {
     "skipped-note": (knowledge(), {}, broken_note),
     "refused-index": (knowledge(), {}, bad_markers),
     "missing-option": (knowledge()[:-2], {}, None),
-    "repeated-option": ([*knowledge(), "--level", "basic"], {}, None),
     "dash-value": (knowledge(claim="- a dash start"), {}, None),
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
