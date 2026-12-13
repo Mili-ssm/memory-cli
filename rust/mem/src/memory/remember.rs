@@ -46,7 +46,7 @@ struct Options<'a> {
 }
 
 fn set<'a>(slot: &mut Option<&'a str>, value: Option<&'a str>) -> Option<()> {
-    let value = value.filter(|text| !text.starts_with('-'))?;
+    let value = value?;
     slot.replace(value).is_none().then_some(())
 }
 
@@ -72,7 +72,10 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
         // the value is in the word after `=`, else the next word; a flag takes none
         let mut value = || match inline {
             Some(text) => Some(text).filter(|text| !text.is_empty()),
-            None => words.next()?.to_str(),
+            None => words
+                .next()?
+                .to_str()
+                .filter(|text| !text.starts_with('-') || cli::is_dash_value(text)),
         };
         match name {
             "--kind" => set(&mut options.kind, value())?,
@@ -87,9 +90,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             "--outcome" => set(&mut options.outcome, value())?,
             "--seen-on" => set(&mut options.seen_on, value())?,
             "--until" | "--valid-until" => set(&mut options.until, value())?,
-            "--source" => options
-                .sources
-                .push(value().filter(|text| !text.starts_with('-'))?),
+            "--source" => options.sources.push(value()?),
             "--global" if inline.is_none() => flag(&mut options.global)?,
             "--user-read" if inline.is_none() => flag(&mut options.user_read)?,
             "--force" if inline.is_none() => flag(&mut options.force)?,
@@ -224,6 +225,8 @@ mod tests {
             vec!["--until", "2027-01-01"],
             vec!["--valid-until", "2027-01-01"],
             vec!["--topic=x", "--source=a", "--weight=light"],
+            vec!["--topic=-x", "--source=-a"],
+            vec!["--topic", "-5", "--context", "-a b"],
         ] {
             assert!(parse(&with(&good)).is_some(), "{good:?}");
         }
@@ -235,12 +238,13 @@ mod tests {
             vec!["--global", "--global"],
             vec!["--source"],
             vec!["--source", "-x"],
+            vec!["--topic", "-5x"],
+            vec!["--topic", "-h x"],
             vec!["--body-file", "-"],
             vec!["--force", "--force"],
             vec!["--topic"],
             vec!["--topic", "-x"],
             vec!["--topic="],
-            vec!["--topic=-x"],
             vec!["--global=1"],
             vec!["--cl=x"],
             vec!["--cl", "x"],
