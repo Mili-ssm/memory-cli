@@ -8,6 +8,7 @@ pub mod memories;
 pub mod notes;
 pub mod platform;
 pub mod py;
+pub mod runner;
 pub mod session;
 pub mod store_history;
 pub mod usage;

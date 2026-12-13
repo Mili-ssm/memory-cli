@@ -1,6 +1,6 @@
 //! The argv of `mem-settle` as argparse reads it, for the forms this port reads exactly: `run`, `status` or `ack`
 //! and the options `--store`, `--claude`, `--budget`, `--minutes`, `--runner`, each with its value as the next
-//! argument (`status` and `ack` use only `--store`; `run` uses all). Anything else (`--dry-run`, `--self-check`,
+//! argument (`status` and `ack` use only `--store`; `run` uses all), and the flag `--dry-run` (`run` only). Anything else (`--self-check`,
 //! `--opt=value`, an abbreviation, `--help`, a value that starts with `-`, a second command, a number this port
 //! does not read) is [`None`]: Python reads it.
 
@@ -26,6 +26,7 @@ pub(crate) struct Args {
     pub budget: Option<f64>,
     pub minutes: Option<f64>,
     pub runner: Option<String>,
+    pub dry_run: bool,
 }
 
 impl Args {
@@ -69,6 +70,7 @@ pub(crate) fn parse(args: &[OsString]) -> Option<(Command, Args)> {
                     _ => Command::Ack,
                 });
             }
+            "--dry-run" => found.dry_run = true,
             "--store" => found.store = Some(value().filter(|v| !v.is_empty())?.to_owned()),
             "--claude" => found.claude = Some(value()?.to_owned()),
             "--budget" => found.budget = Some(decimal(value()?)?),
@@ -136,7 +138,6 @@ mod tests {
     fn what_python_reads_otherwise_is_left_to_it() {
         for case in [
             &[][..],
-            &["--dry-run", "run"],
             &["run", "--self-check"],
             &["run", "--minutes=0"],
             &["run", "--min", "0"],

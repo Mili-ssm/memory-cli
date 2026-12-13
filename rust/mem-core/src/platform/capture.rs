@@ -15,7 +15,7 @@ use super::processes;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -28,12 +28,16 @@ const POLL: Duration = Duration::from_millis(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Captured {
     pub stdout: Vec<u8>,
+    /// What the child wrote to standard error (the Codex runner only asks whether there was any).
+    pub stderr: Vec<u8>,
     pub timed_out: bool,
     pub code: Option<i32>,
+    /// The signal that ended the child (Unix; Python shows it as a negative return code).
+    pub signal: Option<i32>,
 }
 
 enum Wait {
-    Exited(Option<i32>),
+    Exited(ExitStatus),
     TimedOut,
 }
 
@@ -112,7 +116,7 @@ pub fn run_captured(
     let deadline = clock() + timeout;
     let mut child = processes::spawn_detached(&mut command)?;
     let out = Reader::start(child.stdout.take().expect("piped stdout"), true);
-    let err = Reader::start(child.stderr.take().expect("piped stderr"), false);
+    let err = Reader::start(child.stderr.take().expect("piped stderr"), true);
     if let (Some(mut pipe), Some(bytes)) = (child.stdin.take(), stdin) {
         let bytes = bytes.to_vec();
         // a child that exits without reading closes the pipe: the write error is its business, as in `communicate`
@@ -121,10 +125,12 @@ pub fn run_captured(
         });
     }
     match wait_all(&mut child, [&out, &err], deadline, clock) {
-        Ok(Wait::Exited(code)) => Ok(Captured {
+        Ok(Wait::Exited(status)) => Ok(Captured {
             stdout: out.snapshot(),
+            stderr: err.snapshot(),
             timed_out: false,
-            code,
+            code: status.code(),
+            signal: signal_of(status),
         }),
         Ok(Wait::TimedOut) => timed_out(&mut child, [&out, &err], clock),
         Err(error) => {
@@ -132,6 +138,16 @@ pub fn run_captured(
             Err(error)
         }
     }
+}
+
+#[cfg(unix)]
+fn signal_of(status: ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(&status)
+}
+
+#[cfg(not(unix))]
+fn signal_of(_: ExitStatus) -> Option<i32> {
+    None
 }
 
 /// Waits for both pipes to end and the child to exit, or for the deadline.
@@ -144,7 +160,7 @@ fn wait_all(
     loop {
         let piped = readers.iter().all(|reader| reader.handle.is_finished());
         if piped && let Some(status) = child.try_wait()? {
-            return Ok(Wait::Exited(status.code()));
+            return Ok(Wait::Exited(status));
         }
         if clock() >= deadline {
             return Ok(Wait::TimedOut);
@@ -162,12 +178,14 @@ fn timed_out(
 ) -> io::Result<Captured> {
     let killed = processes::kill_tree(child, false);
     let drained = drain_after(killed, || drain(readers, clock));
-    let code = child.wait().ok().and_then(|status| status.code());
+    let status = child.wait().ok();
     drained?;
     Ok(Captured {
         stdout: readers[0].snapshot(),
+        stderr: readers[1].snapshot(),
         timed_out: true,
-        code,
+        code: status.and_then(|status| status.code()),
+        signal: status.and_then(signal_of),
     })
 }
 
