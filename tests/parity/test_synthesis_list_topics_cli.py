@@ -399,7 +399,6 @@ DEFERRED = {
     "topics-one-word": ["synthesis", "topics", "s:queues"],
     "topics-help": ["synthesis", "topics", "--help"],
     "topics-an-option": ["synthesis", "topics", "s:queues", "cache", "--owner-approved"],
-    "remove-is-not-ported-here": ["synthesis", "remove", "s:none#hot-path"],
 }
 
 
