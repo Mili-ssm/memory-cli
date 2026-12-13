@@ -24,6 +24,10 @@ fn more_takes_a_topic_only_when_a_word_without_a_dash_follows() {
         Some(only(More::All, Some("grouped")))
     );
     assert_eq!(
+        parse(&argv(&["--more", "-5"])),
+        Some(only(More::Topic("-5"), None))
+    );
+    assert_eq!(
         parse(&argv(&["--more", ""])),
         Some(only(More::Topic(""), None))
     );
@@ -62,6 +66,8 @@ fn everything_else_goes_to_python() {
         vec!["--layout", "flat", "--layout", "wide"],
         vec!["--layout"],
         vec!["--more", "-x"],
+        vec!["--more", "-1e3"],
+        vec!["--read", "a", "-1e3"],
         vec!["--more", "a", "b"],
         vec!["--lay", "flat"],
         vec!["--more=x"],

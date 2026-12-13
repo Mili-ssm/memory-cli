@@ -123,13 +123,14 @@ READ = {
     "dead": ["--read", "p-unread-1", "p-dead"],
     "unknown": ["--read", "p-unread-1", "nobody"],
     "unknown-prefixed": ["--read", "m:nobody"],
+    "negative-number": ["--read", "p-unread-1", "-5"],
 }
 
 
 @pytest.mark.parametrize("case", list(READ))
 def test_read_marks_short_forms_as_python_does(case, lone, machine, tmp_path):
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(["rules", *READ[case]])])
-    assert code == (2 if case in {"with-unread", "dead", "unknown", "unknown-prefixed"} else 0)
+    assert code == (2 if case in {"with-unread", "dead", "unknown", "unknown-prefixed", "negative-number"} else 0)
     assert out or err
 
 
@@ -174,6 +175,7 @@ DEFERRED = {
     "twice": ["rules", "--read", "p-unread-1", "m:p-unread-1"],
     "no-handle": ["rules", "--read"],
     "dash-handle": ["rules", "--read", "-x"],
+    "dash-handle-exponent": ["rules", "--read", "p-unread-1", "-1e3"],
     "bad-layout": ["rules", "--unread", "--layout", "wide"],
 }
 

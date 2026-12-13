@@ -22,6 +22,12 @@ struct Options<'a> {
     read: Option<Vec<&'a str>>,
 }
 
+/// Whether `word` after `--more` or `--read` is a value: argparse reads a word that does not start with a dash so,
+/// and a dash-led one only when `cli::is_dash_value` is certain of it (`-5`); any other stays an option here.
+fn is_value(word: &str) -> bool {
+    !word.starts_with('-') || cli::is_dash_value(&["rules"], word)
+}
+
 /// The words `rest` (in canonical form: options in full, `--more=x` as `--more x`) as [`Options`]; `None` for any
 /// other shape.
 fn parse(rest: &[OsString]) -> Option<Options<'_>> {
@@ -35,8 +41,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
     while let Some(word) = words.next() {
         match word? {
             "--more" => {
-                options.more = match words.next_if(|next| next.is_some_and(|t| !t.starts_with('-')))
-                {
+                options.more = match words.next_if(|next| next.is_some_and(is_value)) {
                     Some(topic) => More::Topic(topic?),
                     None => More::All,
                 };
@@ -49,9 +54,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             "--unread" => options.unread = true,
             "--read" => {
                 let mut handles = Vec::new();
-                while let Some(handle) =
-                    words.next_if(|next| next.is_some_and(|t| !t.starts_with('-')))
-                {
+                while let Some(handle) = words.next_if(|next| next.is_some_and(is_value)) {
                     handles.push(handle?);
                 }
                 if handles.is_empty() {

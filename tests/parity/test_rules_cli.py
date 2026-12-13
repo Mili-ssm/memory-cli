@@ -119,6 +119,8 @@ FORMS = [
     ["--layout=digest"],
     ["--layout", "flat", "--layout", "grouped"],
     ["--lay=grouped", "--mor"],
+    ["--more", "-5"],
+    ["--more", "-.5", "--layout", "grouped"],
 ]
 
 
@@ -186,6 +188,7 @@ DEFERRED = {
     "unready": ("unready", ["rules"], {}),
     "unready-more": ("unready", ["rules", "--more"], {}),
     "bad-layout": ("layouts", ["rules", "--layout", "wide"], {}),
+    "dash-topic": ("layouts", ["rules", "--more", "-1e3"], {}),
     "help": ("layouts", ["rules", "--help"], {}),
     "broken-file": ("layouts", ["rules"], {"setup": with_broken_file}),
     "broken-store": ("raw", ["rules"], {}),
