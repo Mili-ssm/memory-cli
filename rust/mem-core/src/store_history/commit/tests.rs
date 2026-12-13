@@ -32,6 +32,7 @@ fn run_with(
             validate,
             lock_wait: wait,
             now: 0.0,
+            state: None,
         },
     )
 }

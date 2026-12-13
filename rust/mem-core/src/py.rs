@@ -150,6 +150,17 @@ pub fn is_zero_int(digits: &str) -> bool {
     digits.trim_start_matches('-').bytes().all(|b| b == b'0')
 }
 
+/// `shlex.quote`.
+#[must_use]
+pub fn shlex_quote(word: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
+    if !word.is_empty() && word.chars().all(safe) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\"'\"'"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{float, line_count, splitlines, squash, strip, universal_newlines};

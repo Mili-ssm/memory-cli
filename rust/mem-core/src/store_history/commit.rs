@@ -1,6 +1,7 @@
 //! Mirrors `memory_cli/core/store_history/commit.py` (`_commit`, `_stage`, `_hold_back`, `_commit_staged`,
-//! `commit_if_changed`) for a call the caller has already checked is one this port answers: no merge marker of
-//! `merge_apply`, a validator (`validate`) the caller knows can judge the store, names that are text.
+//! `commit_if_changed`) for a call the caller has already checked is one this port answers: a validator (`validate`)
+//! the caller knows can judge the store, names that are text. A stopped merge is finished or rolled back first
+//! (`merge_apply`), as Python does.
 //!
 //! The sequence of git calls, the lock, the files under `.git` and the error texts are Python's. The decisions
 //! are pure functions (`failing`, `rename_sources`, `held_list`); git runs through the [`Runner`] seam.
@@ -8,6 +9,7 @@
 mod plan;
 
 use super::git_run::{self, GitError, Runner};
+use super::merge_apply::Ctx;
 use crate::files;
 use crate::platform::{files as platform_files, locks};
 use crate::py;
@@ -82,6 +84,9 @@ pub struct Request<'a> {
     pub lock_wait: Duration,
     /// `time.time()` as seconds since the epoch, for the age of a left-over `index.lock`.
     pub now: f64,
+    /// The folder of the memory write lock, taken while a stopped merge is finished (`None`: no such folder, which
+    /// the caller has handed over before any marker could matter).
+    pub state: Option<&'a Path>,
 }
 
 /// What a call did, in the order Python reports it: the warnings (not failures), then at most one failure.
@@ -144,7 +149,7 @@ pub(super) fn integration_marker(git_dir: &Path) -> bool {
         .any(|name| git_dir.join(name).exists())
 }
 
-fn lock(git_dir: &Path, wait: Duration) -> Result<fs::File, GitError> {
+pub(super) fn lock(git_dir: &Path, wait: Duration) -> Result<fs::File, GitError> {
     let path = git_dir.join(LOCK_NAME);
     let failed = |error: &std::io::Error| {
         GitError(format!("lock: {}", files::io_error(&path, error).message))
@@ -167,7 +172,7 @@ fn lock(git_dir: &Path, wait: Duration) -> Result<fs::File, GitError> {
 }
 
 /// `_drop_stale_index_lock`: an `index.lock` older than the longest git call is left over.
-fn drop_stale_index_lock(git_dir: &Path, now: f64) {
+pub(super) fn drop_stale_index_lock(git_dir: &Path, now: f64) {
     let lock = git_dir.join("index.lock");
     let Ok(modified) = fs::metadata(&lock).and_then(|meta| meta.modified()) else {
         return;
@@ -317,7 +322,14 @@ fn locked(
     {
         return Err(GitError(IN_PROGRESS_TEXT.to_owned())); // never commit blind
     }
-    drop_stale_index_lock(&git_dir, request.now); // before the staging: it needs the index
+    drop_stale_index_lock(&git_dir, request.now); // before the recovery and the staging: both need the index
+    Ctx {
+        runner,
+        store: request.store,
+        state: request.state,
+    }
+    .finish_interrupted()
+    .map_err(|stop| GitError(stop.text()))?;
     stage(runner, request.store, request, report)?;
     commit_staged(runner, request.message)
 }

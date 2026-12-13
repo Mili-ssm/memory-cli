@@ -1,6 +1,6 @@
 //! Mirrors `memory_cli/core/store_history/sync.py` (`push_listed`, `_plan`, `_run_fetch`, `_run_push`, `_push_step`,
-//! `_under_push_lock`, `_sync_checked`, `sync`) for a store whose upstream holds nothing the store lacks. A sync
-//! that would merge (the upstream is ahead) stays in Python: [`start`] hands it over before anything is written.
+//! `_under_push_lock`, `_sync_checked`, `sync`, and the merge: `ensure_merge_driver`, `_compute`, `_merge_commit`,
+//! `_apply_locked`, `_integrate`) for a store listed in the `push` file.
 //!
 //! Python syncs after the commit; this port reads first and writes after, so a hand-over leaves no trace:
 //!
@@ -8,28 +8,31 @@
 //!    taking it, runs the fetch (it only moves remote-tracking refs, and Python fetches again after a hand-over)
 //!    and counts what the upstream has that the store lacks. Anything this port cannot answer as Python does is a
 //!    [`Start::Handover`].
-//! 2. [`Sync::finish`], after the commit: the pending marker, the push lock, the push, the outcome word.
+//! 2. [`Sync::finish`], after the commit: the pending marker, the push lock, the merge driver, the merge of an
+//!    upstream that is ahead (under the commit lock, with the marker that lets the next commit recover it), the
+//!    push, the outcome word.
 //!
-//! The merge driver (`ensure_merge_driver`) names the Python interpreter, which only Python knows: a store that is
-//! not yet equipped with it is handed over, an equipped one needs no write (every sync that merges rewrites it
-//! first, and a merge stays in Python).
+//! The merge driver names this `mem` binary (`std::env::current_exe`), where Python's names its interpreter: each
+//! sync rewrites the line, so Python and Rust syncs alternate and both drivers merge alike.
 //!
 //! Known differences, accepted (Task 12z): the fetch runs before the push lock is taken (Python fetches under it), so a
 //! sync racing another session's may word a ref-lock failure where Python would find the lock busy and stay silent;
 //! Python's `_group_dies_with_us` (the push's process group killed on SIGTERM, SIGINT or SIGHUP) is not ported, so an
 //! interrupted `mem` leaves its git child to finish or time out on its own.
 //!
-//! Decisions are pure ([`failure_word`], [`usable`], [`clamp`]); git and the files sit at the edges behind [`Git`].
+//! Decisions are pure ([`failure_word`], [`usable`], [`clamp`], [`driver_line`]); git and the files sit at the edges
+//! behind [`Git`].
 
-use super::commit::integration_marker;
+use super::commit::{self, integration_marker};
 use super::git_run::{Fault, Output, Process, Runner};
+use super::merge_apply::{Ctx, Merge, Stop};
 use crate::config::{self, Env};
 use crate::files;
-use crate::platform::locks;
+use crate::platform::{locks, safe_io};
 use crate::py;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// `SYNC_BUDGET`: a whole sync, counted from the start of the commit point.
 pub const BUDGET: Duration = Duration::from_secs(25);
@@ -37,13 +40,17 @@ pub const BUDGET: Duration = Duration::from_secs(25);
 pub const MIN_STEP: Duration = Duration::from_secs(2);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(15);
+const MERGE_TIMEOUT: Duration = Duration::from_secs(15);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// `commit.LOCK_WAIT`.
+const COMMIT_LOCK_WAIT: Duration = Duration::from_secs(10);
 pub const PUSH_FILE: &str = "push";
 pub const PUSH_LOCK_NAME: &str = "mem-push.lock";
 pub const PENDING_NAME: &str = "mem-push-pending";
 pub const DIVERGED_NAME: &str = "mem-diverged";
 pub const PUSHED: &str = "pushed";
 const DRIVER: &str = "mem-memory";
+const DRIVER_NAME: &str = "mem memory file merge";
 const ATTRIBUTES: [&str; 2] = [
     "memories/*.md merge=mem-memory",
     "projects/*/*.md merge=mem-memory",
@@ -169,10 +176,36 @@ impl Runner for Limited<'_> {
     }
 }
 
+/// The calls of a merge being applied: no budget, as Python resets its deadline there (a started apply is finished,
+/// and stopping inside it is what the marker recovers).
+struct Fixed<'a>(&'a dyn Git);
+
+impl Runner for Fixed<'_> {
+    fn run(&self, args: &[String]) -> Result<Output, Fault> {
+        self.0.call(args, CALL_TIMEOUT)
+    }
+}
+
 /// A git call that did not give text: `GitTimeoutError` or any other `GitError`.
+#[derive(Clone, Copy)]
 enum Failed {
     Timeout,
     Error,
+}
+
+/// How `sync` words an exception: `timeout` for a killed call, `other` for anything else.
+fn word(failed: Failed) -> &'static str {
+    match failed {
+        Failed::Timeout => "timeout",
+        Failed::Error => "other",
+    }
+}
+
+fn stop_word(stop: &Stop) -> &'static str {
+    match stop {
+        Stop::Timeout(_) => "timeout",
+        Stop::Git(_) | Stop::Io(_) => "other",
+    }
 }
 
 fn owned(args: &[&str]) -> Vec<String> {
@@ -226,22 +259,24 @@ fn read_plan(runner: &dyn Runner) -> Result<Option<Plan>, Failed> {
     }))
 }
 
-/// Whether the store already has the merge driver Python registers: the two config keys and both attribute lines.
-fn equipped(runner: &dyn Runner, git_dir: &Path) -> Result<bool, Failed> {
-    let set = |key: &str| match text(runner, &["config", "--get", key]) {
-        Ok(value) => Ok(!py::strip(&value).is_empty()),
-        Err(Failed::Error) => Ok(false),
-        Err(Failed::Timeout) => Err(Failed::Timeout),
-    };
-    if !set(&format!("merge.{DRIVER}.name"))? || !set(&format!("merge.{DRIVER}.driver"))? {
-        return Ok(false);
-    }
-    let have = fs::read(git_dir.join("info").join("attributes"))
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default();
-    let have = py::splitlines(&have);
-    Ok(ATTRIBUTES.iter().all(|line| have.contains(line)))
+/// `merge_driver_line`: the string git runs through a shell; the program is quoted, and its `%` is written `%%`
+/// because git expands `%O`, `%A`, `%B` in the string first.
+#[must_use]
+pub fn driver_line(program: &str) -> String {
+    let command = [program, "history", "merge-file"]
+        .map(py::shlex_quote)
+        .join(" ");
+    format!("{} %O %A %B %P", command.replace('%', "%%"))
+}
+
+/// The driver line naming the running binary; `None` when its path is not text.
+fn running_driver() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    Some(driver_line(exe.to_str()?))
+}
+
+fn attributes_path(git_dir: &Path) -> PathBuf {
+    git_dir.join("info").join("attributes")
 }
 
 /// What [`start`] found.
@@ -258,8 +293,11 @@ enum State {
     NoUpstream,
     /// Another push or sync holds the push lock: nothing to do but the pending marker.
     Busy,
-    /// `fetched` is the failure word of the fetch, `None` after a good one.
-    Open { fetched: Option<&'static str> },
+    /// `fetched` is the failure word of the fetch, `None` after a good one; `driver` the line to register.
+    Open {
+        fetched: Option<&'static str>,
+        driver: String,
+    },
 }
 
 /// A sync ready to finish after the commit.
@@ -268,6 +306,8 @@ pub struct Sync<'a> {
     git_dir: PathBuf,
     budget: Budget,
     state: State,
+    /// The folder of the memory write lock, for the writes of a merge.
+    write_lock_dir: Option<PathBuf>,
 }
 
 /// The read side of the sync, before the commit. `now` is the start of the commit point (the budget's origin).
@@ -278,7 +318,8 @@ pub fn start<'a>(store: &Path, env: &Env, git: &'a dyn Git, now: Instant) -> Sta
     }
     let git_dir = store.join(".git");
     let budget = Budget(now + BUDGET);
-    let state = match early(&git_dir, git, &budget) {
+    let write_lock_dir = config::state_dir(env);
+    let state = match early(&git_dir, git, &budget, write_lock_dir.is_some()) {
         Ok(state) => state,
         Err(reason) => return Start::Handover(reason),
     };
@@ -287,10 +328,16 @@ pub fn start<'a>(store: &Path, env: &Env, git: &'a dyn Git, now: Instant) -> Sta
         git_dir,
         budget,
         state,
+        write_lock_dir,
     })
 }
 
-fn early(git_dir: &Path, git: &dyn Git, budget: &Budget) -> Result<State, &'static str> {
+fn early(
+    git_dir: &Path,
+    git: &dyn Git,
+    budget: &Budget,
+    can_merge: bool,
+) -> Result<State, &'static str> {
     let runner = Limited { git, budget };
     let timed_out = |failed: Failed| match failed {
         Failed::Timeout => "a git call timed out",
@@ -312,20 +359,22 @@ fn early(git_dir: &Path, git: &dyn Git, budget: &Budget) -> Result<State, &'stat
     if locks::is_held(&lock) {
         return Ok(State::Busy);
     }
-    if !equipped(&runner, git_dir).map_err(timed_out)? {
-        return Err("the merge driver is not registered in the store");
+    // `ensure_merge_driver` reads the attributes as text: Python's answer to a file that is not is its own
+    if fs::read(attributes_path(git_dir)).is_ok_and(|bytes| String::from_utf8(bytes).is_err()) {
+        return Err("an attributes file that is not UTF-8");
     }
+    let driver = running_driver().ok_or("the running mem binary has no text path")?;
     let fetched = fetch(git, budget, &plan);
     if fetched.is_none() {
         let behind = text(&runner, &["rev-list", "--count", "HEAD..@{u}"])
             .ok()
             .and_then(|count| py::strip(&count).parse::<u64>().ok())
             .ok_or("the upstream could not be compared")?;
-        if behind > 0 {
-            return Err("the upstream has commits the store lacks: the merge is Python's");
+        if behind > 0 && !can_merge {
+            return Err("a merge needs the memory write lock and there is no state folder");
         }
     }
-    Ok(State::Open { fetched })
+    Ok(State::Open { fetched, driver })
 }
 
 /// `_run_fetch`: `None` after a good fetch, else a failure word.
@@ -402,7 +451,7 @@ impl Sync<'_> {
 
     /// `_sync_checked` and what follows it, from the plan the commit left.
     fn after_commit(&self) -> Option<&'static str> {
-        let State::Open { fetched } = self.state else {
+        let State::Open { fetched, driver } = &self.state else {
             return self.without_lock();
         };
         let runner = Limited {
@@ -427,12 +476,196 @@ impl Sync<'_> {
                 return (error.kind() != std::io::ErrorKind::WouldBlock).then_some("other");
             }
         }
-        let outcome = fetched.or_else(|| {
-            let _ = fs::remove_file(self.marker(DIVERGED_NAME)); // in step again
-            self.push_step(&runner, &plan)
-        });
+        let outcome = self.sync_locked(&runner, &plan, *fetched, driver);
         locks::release(lock);
         outcome
+    }
+
+    /// `_sync_locked`: the driver, the fetch's outcome, the merge, then the push.
+    fn sync_locked(
+        &self,
+        runner: &dyn Runner,
+        plan: &Plan,
+        fetched: Option<&'static str>,
+        driver: &str,
+    ) -> Option<&'static str> {
+        if let Err(word) = self.ensure_driver(runner, driver) {
+            return Some(word);
+        }
+        let outcome = fetched.or_else(|| self.integrate(runner, plan).err());
+        outcome.or_else(|| self.push_step(runner))
+    }
+
+    /// `ensure_merge_driver`: register `mem history merge-file` as the git merge driver of the store's global and
+    /// linked projects' memories. Both places are local to a clone, so every sync rewrites them.
+    fn ensure_driver(&self, runner: &dyn Runner, driver: &str) -> Result<(), &'static str> {
+        let name = format!("merge.{DRIVER}.name");
+        let key = format!("merge.{DRIVER}.driver");
+        text(runner, &["config", &name, DRIVER_NAME]).map_err(word)?;
+        text(runner, &["config", &key, driver]).map_err(word)?;
+        let path = attributes_path(&self.git_dir);
+        let have = match fs::read(&path) {
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| "other")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return Err("other"),
+        };
+        let mut lines = py::splitlines(&have);
+        let missing: Vec<&str> = ATTRIBUTES
+            .into_iter()
+            .filter(|line| !lines.contains(line))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        lines.extend(missing);
+        let data = format!("{}\n", lines.join("\n"));
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|_| "other")?;
+        }
+        safe_io::replace_file(&path, data.as_bytes(), None).map_err(|_| "other")
+    }
+
+    fn count(runner: &dyn Runner, span: &str) -> Result<u64, &'static str> {
+        let out = text(runner, &["rev-list", "--count", span]).map_err(word)?;
+        py::strip(&out).parse().map_err(|_| "other")
+    }
+
+    fn rev(runner: &dyn Runner, rev: &str) -> Result<String, &'static str> {
+        let out = text(runner, &["rev-parse", "--verify", rev]).map_err(word)?;
+        Ok(py::strip(&out).to_owned())
+    }
+
+    fn clear_diverged(&self) -> Result<(), &'static str> {
+        match fs::remove_file(self.marker(DIVERGED_NAME)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err("other"),
+            _ => Ok(()),
+        }
+    }
+
+    /// `_integrate`: merge a fetched upstream that holds commits HEAD lacks; `Ok` when applied or when there was
+    /// nothing to take, else the failure word.
+    fn integrate(&self, runner: &dyn Runner, plan: &Plan) -> Result<(), &'static str> {
+        if Self::count(runner, "HEAD..@{u}")? == 0 {
+            return self.clear_diverged(); // in step again, however it came about
+        }
+        let merge = self.compute(runner, plan)?;
+        if self.budget.clamp(MIN_STEP).is_none() {
+            return Err("timeout"); // no time left: apply nothing
+        }
+        self.apply_locked(&merge)
+    }
+
+    /// `_compute`: step 1 of a sync, with no lock and nothing touched: the commit to move HEAD to.
+    fn compute(&self, runner: &dyn Runner, plan: &Plan) -> Result<Merge, &'static str> {
+        let old = Self::rev(runner, "HEAD")?;
+        if Self::count(runner, "@{u}..HEAD")? == 0 {
+            return Ok(Merge {
+                old,
+                new: Self::rev(runner, "@{u}")?, // fast-forward
+            });
+        }
+        let new = self.merge_commit(runner, plan)?;
+        Ok(Merge { old, new })
+    }
+
+    /// `_merge_commit`: the merge of the upstream into HEAD, written off the working tree.
+    fn merge_commit(&self, runner: &dyn Runner, plan: &Plan) -> Result<String, &'static str> {
+        let Some(timeout) = self.budget.clamp(MERGE_TIMEOUT) else {
+            return Err("timeout");
+        };
+        let args = owned(&[
+            "merge-tree",
+            "--write-tree",
+            "-X",
+            "no-renames",
+            "HEAD",
+            "@{u}",
+        ]);
+        let Some(done) = self.git.grouped(&args, timeout) else {
+            return Err("timeout");
+        };
+        let out = String::from_utf8_lossy(&done.stdout).into_owned();
+        if done.code == 1 {
+            fs::File::create(self.marker(DIVERGED_NAME)).map_err(|_| "other")?;
+            return Err("diverged");
+        }
+        if done.code != 0 || py::strip(&out).is_empty() {
+            return Err("other");
+        }
+        let branch = plan
+            .reference
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&plan.reference);
+        let message = format!("sync: merge {}/{branch}", plan.remote);
+        let made = text(
+            runner,
+            &[
+                "commit-tree",
+                py::first_line(&out),
+                "-p",
+                "HEAD",
+                "-p",
+                "@{u}",
+                "-m",
+                &message,
+            ],
+        )
+        .map_err(word)?;
+        let id = py::strip(&made);
+        let hex = |c: char| matches!(c, '0'..='9' | 'a'..='f');
+        if (40..=64).contains(&id.len()) && id.chars().all(hex) {
+            Ok(id.to_owned())
+        } else {
+            // Python's `_compute` passes the output on as the failure word, whatever it is; a short-lived
+            // process leaks the one word it prints
+            Err(Box::leak(id.to_owned().into_boxed_str()))
+        }
+    }
+
+    /// `_apply_locked`: step 2, under the commit lock; `busy` when the lock stays busy, a commit landed since step 1
+    /// or local changes are in the way (the next commit point retries).
+    fn apply_locked(&self, merge: &Merge) -> Result<(), &'static str> {
+        let left = self.budget.0.saturating_duration_since(Instant::now());
+        let wait = COMMIT_LOCK_WAIT.min(left.saturating_sub(MIN_STEP));
+        let Ok(lock) = commit::lock(&self.git_dir, wait) else {
+            return Err("busy");
+        };
+        let result = self.apply_merge(merge);
+        locks::release(lock);
+        result
+    }
+
+    /// `_apply_merge`: `Ok` once HEAD is the new commit.
+    fn apply_merge(&self, merge: &Merge) -> Result<(), &'static str> {
+        let fixed = Fixed(self.git);
+        let store = self.git_dir.parent().unwrap_or(&self.git_dir);
+        let ctx = Ctx {
+            runner: &fixed,
+            store,
+            state: self.write_lock_dir.as_deref(),
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+        commit::drop_stale_index_lock(&self.git_dir, now);
+        ctx.finish_interrupted().map_err(|stop| stop_word(&stop))?;
+        if ctx.rev("HEAD").map_err(|stop| stop_word(&stop))? != merge.old {
+            return Err("busy"); // a commit landed since step 1: the next commit point retries
+        }
+        if self.integration_unsafe(&fixed) {
+            return Err("other");
+        }
+        if !ctx.apply(merge).map_err(|stop| stop_word(&stop))? {
+            self.mark_pending();
+            return Err("busy");
+        }
+        self.clear_diverged()
+    }
+
+    /// `_integration_unsafe`: a merge or rebase is stopped, or the index cannot be listed.
+    fn integration_unsafe(&self, runner: &dyn Runner) -> bool {
+        integration_marker(&self.git_dir)
+            || text(runner, &["ls-files", "-u"]).map_or(true, |out| !py::strip(&out).is_empty())
     }
 
     /// The states that never reach the lock: `no-upstream`, or a lock another sync holds (the pending marker only).
@@ -457,12 +690,21 @@ impl Sync<'_> {
     }
 
     /// `_push_step`: push the branch when it is ahead of its upstream.
-    fn push_step(&self, runner: &dyn Runner, plan: &Plan) -> Option<&'static str> {
+    fn push_step(&self, runner: &dyn Runner) -> Option<&'static str> {
+        let plan = match read_plan(runner) {
+            Err(Failed::Timeout) => return Some("timeout"),
+            Err(Failed::Error) | Ok(None) => {
+                self.mark_pending();
+                return Some("no-upstream");
+            }
+            Ok(Some(plan)) => plan,
+        };
         if plan.ahead == 0 {
             self.clear_pending();
             return None;
         }
-        let result = push(self.git, &self.budget, plan);
+        self.mark_pending();
+        let result = push(self.git, &self.budget, &plan);
         if result == PUSHED {
             // another session may have committed during the push; no time to check keeps the marker
             if let Ok(Some(after)) = read_plan(runner)

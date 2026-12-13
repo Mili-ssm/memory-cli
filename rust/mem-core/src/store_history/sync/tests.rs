@@ -1,6 +1,6 @@
 use super::{
-    Git, MIN_STEP, PENDING_NAME, PUSH_LOCK_NAME, Start, clamp, failure_word, push_listed, start,
-    usable,
+    DIVERGED_NAME, Git, MIN_STEP, PENDING_NAME, PUSH_LOCK_NAME, Start, clamp, driver_line,
+    failure_word, push_listed, start, usable,
 };
 use crate::config::Env;
 use crate::store_history::git_run::{Fault, Output};
@@ -158,7 +158,8 @@ fn script(ahead: &str, behind: &str) -> Script {
             "config --get branch.main.merge",
             done(0, "refs/heads/main\n", ""),
         ),
-        ("config --get merge.mem-memory", done(0, "x\n", "")),
+        ("config merge.mem-memory", done(0, "", "")),
+        ("rev-parse --verify", done(0, "abc\n", "")),
         ("rev-list --count @{u}..HEAD", done(0, ahead, "")),
         ("rev-list --count HEAD..@{u}", done(0, behind, "")),
         ("fetch", done(0, "", "")),
@@ -226,32 +227,86 @@ fn a_sync_in_step_pushes_nothing_and_leaves_no_marker() {
 }
 
 #[test]
-fn an_upstream_with_new_commits_is_handed_over_with_nothing_written() {
+fn an_upstream_with_new_commits_is_not_handed_over_and_nothing_is_written_before_the_commit() {
     let (_dir, store, env) = world();
     let git = script("1\n", "2\n");
-    assert!(matches!(
-        start(&store, &env, &git, Instant::now()),
-        Start::Handover(_)
-    ));
+    let _ = ready(&store, &env, &git);
     assert!(!store.join(".git").join(PUSH_LOCK_NAME).exists());
     assert!(!store.join(".git").join(PENDING_NAME).exists());
+    assert!(
+        !git.calls
+            .borrow()
+            .iter()
+            .any(|call| call.starts_with("config merge"))
+    );
 }
 
 #[test]
-fn a_store_without_the_merge_driver_or_in_a_merge_is_handed_over() {
+fn a_store_in_a_merge_is_handed_over() {
     let (_dir, store, env) = world();
-    let mut bare = script("1\n", "0\n");
-    bare.answers
-        .insert(0, ("config --get merge.mem-memory", done(1, "", "")));
-    assert!(matches!(
-        start(&store, &env, &bare, Instant::now()),
-        Start::Handover(_)
-    ));
     std::fs::write(store.join(".git").join("MERGE_HEAD"), "x").unwrap();
     assert!(matches!(
         start(&store, &env, &script("1\n", "0\n"), Instant::now()),
         Start::Handover(_)
     ));
+}
+
+#[test]
+fn every_sync_registers_the_merge_driver_naming_this_binary() {
+    let (_dir, store, env) = world();
+    std::fs::remove_file(store.join(".git").join("info").join("attributes")).unwrap();
+    let git = script("1\n", "0\n");
+    assert_eq!(ready(&store, &env, &git).finish(), Some("pushed"));
+    let calls = git.calls.borrow();
+    assert!(calls.contains(&"config merge.mem-memory.name mem memory file merge".to_owned()));
+    let driver = calls
+        .iter()
+        .find(|call| call.starts_with("config merge.mem-memory.driver "))
+        .expect("the driver is registered");
+    assert!(
+        driver.ends_with(" history merge-file %O %A %B %P"),
+        "{driver}"
+    );
+    let attributes =
+        std::fs::read_to_string(store.join(".git").join("info").join("attributes")).unwrap();
+    assert_eq!(
+        attributes,
+        "memories/*.md merge=mem-memory\nprojects/*/*.md merge=mem-memory\n"
+    );
+}
+
+#[test]
+fn the_driver_line_quotes_the_program_and_doubles_its_percent_signs() {
+    assert_eq!(
+        driver_line("/opt/mem"),
+        "/opt/mem history merge-file %O %A %B %P"
+    );
+    assert_eq!(
+        driver_line("/my dir/100%/mem"),
+        "'/my dir/100%%/mem' history merge-file %O %A %B %P"
+    );
+}
+
+#[test]
+fn an_upstream_that_cannot_be_merged_is_diverged_and_leaves_the_marker() {
+    let (_dir, store, env) = world();
+    let mut git = script("1\n", "2\n");
+    git.answers.insert(0, ("merge-tree", done(1, "", "")));
+    assert_eq!(ready(&store, &env, &git).finish(), Some("diverged"));
+    assert!(store.join(".git").join(DIVERGED_NAME).exists());
+    assert!(store.join(".git").join(PENDING_NAME).exists());
+    assert!(!git.pushed());
+}
+
+#[test]
+fn a_commit_tree_answer_that_is_no_commit_id_is_the_failure_word() {
+    let (_dir, store, env) = world();
+    let mut git = script("1\n", "2\n");
+    git.answers
+        .insert(0, ("commit-tree", done(0, "not-an-id\n", "")));
+    git.answers.insert(0, ("merge-tree", done(0, "tree\n", "")));
+    assert_eq!(ready(&store, &env, &git).finish(), Some("not-an-id"));
+    assert!(!git.pushed());
 }
 
 #[test]
