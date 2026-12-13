@@ -203,6 +203,16 @@ def test_two_notes_in_a_row_are_linked_each_time(lone, machine, tmp_path):
     assert {code for code, _, _ in compare(lone, machine, tmp_path, calls)} == {0}
 
 
+def test_a_taken_path_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    args = linked(slug="retry-with-a-token", topics="cache")
+    code, out, err = run_one(lone, machine, tmp_path, args)
+    assert (code, out, err) == (
+        1,
+        "",
+        "mem: knowledge/cache/retry-with-a-token.md already exists\n",
+    )
+
+
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 
@@ -270,7 +280,6 @@ DEFERRED = {
         linked(),
         {"setup": synthesis_is(QUEUES.replace("\n", "\r\n"))},
     ),
-    "existing-note": (linked(slug="retry-with-a-token", topics="cache"), {}),
 }
 
 

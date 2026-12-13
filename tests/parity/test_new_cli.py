@@ -4,7 +4,7 @@ Same method as `test_memory_edit_cli.py`: one machine (a project, a store of not
 templates, a data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and
 runs the Rust binary; exit code, stdout, stderr and every file and folder under the machine are compared (notes as
 their canonical tagged form). The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show that the binary writes nothing and hands the call over. Every refusal of Python's is
+deferral cases show that the binary writes nothing and hands the call over. A taken path is refused natively; every other refusal of Python's is
 Python's (`--part-of` that is native is in `test_new_part_of_cli.py`). `--body-file` (a file or standard input) and the covering hint of a knowledge note in
 a store with syntheses are native (Task 12d3).
 """
@@ -397,15 +397,30 @@ def existing_folder(work: Path) -> None:
     (work / "home" / "store" / "research" / "2026-12-cache-study").mkdir()
 
 
+def link_to(rel: str, target: str) -> Callable[[Path], None]:
+    def make(work: Path) -> None:
+        try:
+            (work / "home" / "store" / rel).symlink_to(target)
+        except OSError:
+            pytest.skip("symbolic links need a privilege here")
+
+    return make
+
+
+dangling_note = link_to("knowledge/cache/queues-need-limits.md", "nowhere.md")
+dangling_folder = link_to("research/2026-12-cache-study", "nowhere")
+
+
+def folder_is_file(work: Path) -> None:
+    (work / "home" / "store" / "knowledge" / "vault").write_text(
+        "x", encoding="utf-8", newline="\n"
+    )
+
+
 DEFERRED = {
     "body-missing": ([*knowledge(), "--body-file", "nowhere.txt"], {}, None),
     "body-blank": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("  \n\n")),
     "body-fence": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("---\nx\n")),
-    "body-and-existing-note": (
-        [*knowledge(slug="retry-with-a-token", topics="cache"), "--body-file", "body.txt"],
-        {},
-        body_of("Text\n"),
-    ),
     "body-with-a-broken-synthesis": (
         [*knowledge(), "--body-file", "body.txt"],
         {},
@@ -414,8 +429,9 @@ DEFERRED = {
     "part-of": ([*knowledge(), "--part-of", "s:a#b"], {}, None),
     "unknown-topic": (knowledge(topics="nowhere"), {}, None),
     "topic-without-root": (knowledge(topics="loose"), {}, None),
-    "existing-note": (knowledge(slug="retry-with-a-token", topics="cache"), {}, None),
-    "existing-research": (research(), {}, existing_folder),
+    "dangling-link-as-note": (knowledge(), {}, dangling_note),
+    "dangling-link-as-research-folder": (research(), {}, dangling_folder),
+    "folder-is-a-file": (knowledge(topics="vault"), {}, folder_is_file),
     "instruction-name": (knowledge(slug="use-limits"), {}, None),
     "name-too-long": (knowledge(slug="a" * 81), {}, None),
     "bad-name": (knowledge(slug="Bad Name"), {}, None),
@@ -440,6 +456,56 @@ DEFERRED = {
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
 }
+
+
+# --- what Python refuses: a path that is taken ---------------------------------------------------------------------
+
+
+def a_note_dir(work: Path) -> None:
+    (work / "home" / "store" / "knowledge" / "cache" / "queues-need-limits.md").mkdir()
+
+
+REFUSED_PATHS = {
+    "existing-knowledge": (
+        knowledge(slug="retry-with-a-token", topics="cache"),
+        None,
+        "knowledge/cache/retry-with-a-token.md already exists",
+    ),
+    "existing-literature": (
+        literature(author="Ada Lovelace", year="2020", slug="cache-notes"),
+        write_in("literature/cache/2020-adalovelace-cache-notes.md", "x\n"),
+        "literature/cache/2020-adalovelace-cache-notes.md already exists",
+    ),
+    "existing-research-folder": (
+        research(),
+        existing_folder,
+        "folder research/2026-12-cache-study already exists: choose another slug",
+    ),
+    "note-path-is-a-folder": (
+        knowledge(),
+        a_note_dir,
+        "knowledge/cache/queues-need-limits.md already exists",
+    ),
+    "link-to-a-note": (
+        knowledge(),
+        link_to("knowledge/cache/queues-need-limits.md", "retry-with-a-token.md"),
+        None,
+    ),
+    "link-to-a-research-folder": (research(), link_to("research/2026-12-cache-study", "."), None),
+    "with-a-body-file": (
+        [*knowledge(slug="retry-with-a-token", topics="cache"), "--body-file", "body.txt"],
+        body_of("Text\n"),
+        "knowledge/cache/retry-with-a-token.md already exists",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_PATHS))
+def test_a_taken_path_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    args, setup, message = REFUSED_PATHS[case]
+    code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert (code, out) == (1, "")
+    assert err == f"mem: {message}\n" if message else " already exists" in err
 
 
 SCAN_REFUSED = {

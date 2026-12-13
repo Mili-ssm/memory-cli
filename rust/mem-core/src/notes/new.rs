@@ -3,8 +3,9 @@
 //! Native for the three types written by flags alone. The steps: the decisions (scans of the texts, the plan in
 //! `plan.rs`, the paths, the hints that need a read of the store) come first and any of them can hand the call to
 //! Python; the writes follow in Python's order (the forbidden-terms list when there was none, the folder, the note,
-//! the index blocks); the hints that depend on the written store come last. `--body-file` and a
-//! refusal of Python's go to Python. `--body-file` (a file or standard input, read as `synthesis add` reads its text)
+//! the index blocks); the hints that depend on the written store come last. A taken research folder or note path
+//! is answered here as Python words it (after the term list is made, before any other write); every other refusal
+//! of Python's goes to Python. `--body-file` (a file or standard input, read as `synthesis add` reads its text)
 //! replaces the template body; the call then also lists the check problems of the new note, so the store must be one
 //! `check` judges as Python does before the write. A knowledge note in a store with syntheses names those that
 //! cover its topics. `--part-of s:HANDLE#SECTION` (knowledge notes) writes the link and the stamp of the section,
@@ -32,6 +33,7 @@ use crate::memories::{
 use crate::platform::safe_io;
 use crate::yaml::Value;
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::path::Path;
 
 const SIMILAR_LIMIT: usize = 3;
@@ -158,6 +160,36 @@ struct Decided {
     restamped: Option<String>,
 }
 
+/// What the decisions end in: the note to write, or the refusal Python words (exit 1) once its scans have passed.
+enum Decision {
+    Write(Decided),
+    Refused(String),
+}
+
+/// `_note_refuse_existing`: the message when a research folder or the note's path is taken, as `Path.exists()`
+/// sees them (links followed). `Err` for a path whose state this port cannot read as Python does.
+fn refused_existing(root: &Path, kind: &str, rel: &str) -> Result<Option<String>, Outcome> {
+    let target = root.join(rel);
+    let folder_rel = rel.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let taken = |path: &Path| match std::fs::metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            // A dangling link is not `exists()`, yet `mkdir` and the replace meet it.
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => defer_unported("a dangling link where the note goes"),
+                Err(_) => Ok(false),
+            }
+        }
+        Err(_) => defer_unported("a path whose state Python words itself"),
+    };
+    if kind == "research" && taken(target.parent().unwrap_or(root))? {
+        return Ok(Some(format!(
+            "folder {folder_rel} already exists: choose another slug"
+        )));
+    }
+    Ok(taken(&target)?.then(|| format!("{rel} already exists")))
+}
+
 /// `--part-of`: the section the note links to and the whole-part stamp `new_note` writes first.
 struct Link {
     part_of: String,
@@ -210,7 +242,7 @@ fn decide(
     root: &Path,
     args: &Args,
     (body, link): (Option<&str>, Option<&Link>),
-) -> Result<Decided, Outcome> {
+) -> Result<Decision, Outcome> {
     let known = Topics::load(root).or_else(|_| defer_unported("topics Python words itself"))?;
     let template = root.join("templates").join(format!("{}.md", call.kind));
     let template_body = read_text(&template)
@@ -222,16 +254,17 @@ fn decide(
         )?;
     let text_body = body.unwrap_or(&template_body);
     let planned = plan(call.kind, args, &known, text_body, call.today).or_else(defer_unported)?;
-    let target = root.join(&planned.rel);
-    let folder = target.parent().unwrap_or(root);
+    if let Some(message) = refused_existing(root, call.kind, &planned.rel)? {
+        return Ok(Decision::Refused(message));
+    }
+    let folder = root.join(&planned.rel);
+    let folder = folder.parent().unwrap_or(root);
     let folder_ok = match std::fs::symlink_metadata(folder) {
         Ok(meta) => meta.is_dir(),
         Err(_) => folder.parent().is_some_and(files::is_dir),
     };
-    let research_folder_taken =
-        call.kind == "research" && std::fs::symlink_metadata(folder).is_ok();
-    if !folder_ok || research_folder_taken || std::fs::symlink_metadata(&target).is_ok() {
-        return defer_unported("a path Python refuses or cannot make");
+    if !folder_ok {
+        return defer_unported("a folder Python cannot make or reaches through a link");
     }
     let restamped = link
         .map(|link| restamped(link, &planned))
@@ -258,11 +291,11 @@ fn decide(
     {
         return defer_byte_exact("notes Python skips with a warning");
     }
-    Ok(Decided {
+    Ok(Decision::Write(Decided {
         plan: planned,
         covering,
         restamped,
-    })
+    }))
 }
 
 /// Runs `mem new`: the answer, or `Defer` before anything was written.
@@ -307,13 +340,18 @@ pub fn new_note(call: &Request) -> Outcome {
         ]);
     }
     let args = Args(&fields);
-    let decided = match decide(call, root, &args, (body.as_deref(), link.as_ref())) {
-        Ok(decided) => decided,
+    let decision = match decide(call, root, &args, (body.as_deref(), link.as_ref())) {
+        Ok(decision) => decision,
         Err(outcome) => return outcome,
     };
+    // Python makes the forbidden-terms list in its scan, before a refusal of the path.
     if let Err(outcome) = screened.make_list() {
         return outcome;
     }
+    let decided = match decision {
+        Decision::Write(decided) => decided,
+        Decision::Refused(message) => return failed(&message),
+    };
     write_and_report(call, root, &args, &decided, body.is_some())
 }
 
