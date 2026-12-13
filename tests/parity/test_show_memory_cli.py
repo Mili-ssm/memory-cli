@@ -231,6 +231,7 @@ NATIVE = {
     "mixed-scopes": ([SHOW, "m:nested-own", "m:tracked", "m:g-plain", "m:nope"], {"where": NESTED}),
     "equals-form-and-abbreviation": ([SHOW, "m:full", "--section=Conclusion", "--out"], {}),
     "no-usage-log": ([SHOW, "m:plain"], {"env": {"MEM_USAGE_LOG": "0"}}),
+    "yaml-error-libyaml-words": ([SHOW, "m:bad-flow"], {"setup": "flow"}),
 }
 
 
@@ -239,7 +240,8 @@ def test_a_memory_is_shown_as_python_shows_it(case, lone, machine, tmp_path):
     args, options = NATIVE[case]
     args = [str(machine.store) if a == "STORE" else a for a in args]
     call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
-    [(code, out, err)] = compare(lone, machine, tmp_path, [call])
+    setup = with_flow_error if options.get("setup") == "flow" else None
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
     if case == "full":
         assert code == 0 and "version 3 since" in out and "move" not in out
     if case == "parent-tracked":
@@ -300,10 +302,18 @@ def test_a_synthesis_is_shown_as_python_shows_it(case, lone, machine, tmp_path):
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
+def with_flow_error(work: Path) -> None:
+    folder = work / "home" / "proj" / ".memory"
+    (folder / "bad-flow.md").write_text(
+        "---\nclaim: [unclosed\n---\nB.\n", encoding="utf-8", newline="\n"
+    )
+
+
 def with_broken_files(work: Path) -> None:
     folder = work / "home" / "proj" / ".memory"
+    # an error libyaml does not vouch for (an alias nothing anchors): PyYAML words it, so the binary defers
     (folder / "bad-yaml.md").write_text(
-        "---\nclaim: [unclosed\n---\nB.\n", encoding="utf-8", newline="\n"
+        "---\nclaim: *nothing\n---\nB.\n", encoding="utf-8", newline="\n"
     )
     (folder / "no-frontmatter.md").write_text("no frontmatter\n", encoding="utf-8", newline="\n")
 

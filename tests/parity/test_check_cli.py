@@ -296,7 +296,7 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
         edit(r, KNOW, "origin: literature\n", "origin: literature\nsuperseded_by: nonesuch\n"),
     ),
     "requirements-file": lambda r: write(r, "docs/requirements.md", "| I-1 | x |\n"),
-    "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: [\n---\n"),
+    "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: *nothing\n---\n"),
     "non-ascii-author": lambda r: edit(r, LIT, "Vaswani", "Vásquez"),
 }
 

@@ -6,7 +6,8 @@ Both must agree on the parity corpus and on targeted broken records. Skipped whe
 found (`MEM_RUST_BIN`).
 
 Two error texts cannot be shared: a YAML failure names PyYAML's exception and wording (the Rust side says
-`YAMLError`, and a note's error line is not tracked), so both sides are cut there; `yaml_stage_failed` decides
+`YAMLError`, and a note's error line is not tracked), so both sides are cut there (a memory's parser or scanner
+error is worded by the Rust side as libyaml words it, and compared as is); `yaml_stage_failed` decides
 from the engine's own steps which Python errors those are.
 """
 
@@ -269,7 +270,7 @@ def test_every_listed_error_is_one_the_engine_gives(broken):
     assert errors["bad-kind"] == "ValueError: unknown kind 'nonsense'"
     assert errors["over-limit"] == "FileTooLargeError: larger than 1024 KiB, not read"
     assert errors["limit"] is None
-    assert errors["yaml-error"] == YAML_ERROR
+    assert errors["yaml-error"] == "ParserError: while parsing a flow sequence"
     assert errors["kind-float"] == "ValueError: unknown kind 1.5e-05"
     assert errors["utf8-surrogate"].startswith(
         "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xed in position 4"

@@ -106,13 +106,13 @@ def bad_machine(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def yaml_machine(tmp_path_factory):
-    """A YAML error in a memory file, and a synthesis that does not load: PyYAML words the first, Python the second."""
+    """A YAML error in a memory file, and a synthesis that does not load: PyYAML words the first (an alias nothing anchors, which libyaml does not vouch for), Python the second."""
     built = memory_search_store.build(
         tmp_path_factory.mktemp("search-more-yaml") / "machine", user_settings=True, broken=False
     )
     search_store.build(built.store, extra=30)
     (built.project / ".memory" / "zz-yaml.md").write_text(
-        "---\nclaim: [oops\n---\n", encoding="utf-8", newline="\n"
+        "---\nclaim: *nothing\n---\n", encoding="utf-8", newline="\n"
     )
     return built
 
