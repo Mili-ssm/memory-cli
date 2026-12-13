@@ -107,6 +107,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (base, ours, theirs) = (read(files.base)?, read(files.ours)?, read(files.theirs)?);
     // both sides added the file: git passes an empty base
     let base = (!base.is_empty()).then_some(base.as_str());
+    // the fallback's git is found before OURS is written: a hand-over after the write would merge a changed file
+    if Process::without_store().is_none() {
+        return cli::unported("no git on the PATH for the fallback");
+    }
     let mut cause = None;
     match merge_texts(base, &ours, &theirs, scope_of(files.path)) {
         Merge::Merged(text) => match fs::write(files.ours, text) {
