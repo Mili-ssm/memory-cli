@@ -241,7 +241,7 @@ def test_an_abbreviated_notes_flag_prints_the_queue_as_python_does(
         ["--done", "--notes"],
         ["--global", "--done", "--notes"],
     ],
-    ids=lambda words: " ".join(words),
+    ids=" ".join,
 )
 def test_the_notes_queue_ignores_the_scope_and_the_pass_flags_as_python_does(
     words, lone, tmp_path_factory, tmp_path
