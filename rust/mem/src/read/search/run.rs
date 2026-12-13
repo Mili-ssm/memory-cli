@@ -574,18 +574,29 @@ fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loade
     loaded.dropped.is_empty().then_some(loaded)
 }
 
-/// `mem: skipped <path>: <error>` for each memory file that could not be read. `None` when `shown_path` cannot be
-/// told the folders Python reads from the process, or for a YAML error.
+/// `mem: skipped <path>: <error>` for each memory file that could not be read. A hand-over when `shown_path` cannot be
+/// told the folders Python reads from the process, or for a YAML error: byte-exact when PyYAML refuses the file too
+/// and only its wording differs, unported for a tag PyYAML builds and this port refuses (`!!set`, `!!omap`, ...).
 fn skipped_lines(loaded: &Loaded, env: &Env) -> Result<Vec<String>, Deferral> {
     if loaded.skipped.is_empty() {
         return Ok(Vec::new());
     }
     // PyYAML's C parser words its own errors, which the YAML loader of `mem-core` does not copy
-    if loaded
-        .skipped
-        .iter()
-        .any(|(_, e)| e.starts_with("YAMLError:"))
-    {
+    let yaml_errors = || {
+        loaded
+            .skipped
+            .iter()
+            .filter(|(_, e)| e.starts_with("YAMLError:"))
+    };
+    let builds = |e: &str| {
+        ["!!set", "!!omap", "!!pairs", "!!binary"]
+            .iter()
+            .any(|t| e.contains(t))
+    };
+    if yaml_errors().any(|(_, e)| builds(e)) {
+        return crate::cli::unported("a memory file with a YAML tag PyYAML builds");
+    }
+    if yaml_errors().next().is_some() {
         return crate::cli::byte_exact("a skipped memory file whose YAML error PyYAML words");
     }
     // `shown_path` reads the store as `resolve_store(None, environ)`: `--root` is not seen there
