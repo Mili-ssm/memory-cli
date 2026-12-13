@@ -7,7 +7,7 @@ use super::super::{
 };
 use super::no_read_errors;
 use crate::config::Env;
-use crate::py::squash;
+use crate::py::{shlex_quote as quoted, squash};
 use std::cmp::Reverse;
 use std::path::Path;
 
@@ -217,16 +217,6 @@ fn footer(shown: &[&Memory]) -> String {
             String::new()
         },
     )
-}
-
-/// `shlex.quote`.
-fn quoted(word: &str) -> String {
-    let safe = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
-    if !word.is_empty() && word.chars().all(safe) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', "'\"'\"'"))
-    }
 }
 
 /// `_continue_command`: the call that prints the next page.

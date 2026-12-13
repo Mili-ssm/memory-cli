@@ -319,14 +319,26 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// `_run`: the output of a call that exited 0.
+/// A git call that failed, and whether it was killed at its timeout (`GitTimeoutError`: it may have written part of
+/// what it was doing) or only failed (`GitError`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub error: GitError,
+    pub timeout: bool,
+}
+
+/// `_run`, with the kind of failure kept: the output of a call that exited 0.
 ///
 /// # Errors
 /// `git ARG0: <fault>` for a timeout or a spawn failure; `git ARG0 failed: <last line>` for a non-zero exit.
-pub fn checked(runner: &dyn Runner, args: &[&str]) -> Result<Output, GitError> {
+pub fn attempt(runner: &dyn Runner, args: &[&str]) -> Result<Output, Failure> {
     let owned: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let done = runner.run(&owned).map_err(|fault| match fault {
-        Fault::Timeout(why) | Fault::Spawn(why) => GitError(format!("git {}: {why}", args[0])),
+    let done = runner.run(&owned).map_err(|fault| {
+        let (Fault::Timeout(why) | Fault::Spawn(why)) = &fault;
+        Failure {
+            error: GitError(format!("git {}: {why}", args[0])),
+            timeout: matches!(fault, Fault::Timeout(_)),
+        }
     })?;
     if done.code != 0 {
         let raw = if done.stderr.is_empty() {
@@ -336,12 +348,23 @@ pub fn checked(runner: &dyn Runner, args: &[&str]) -> Result<Output, GitError> {
         };
         let raw = text(raw);
         let last = py::splitlines(py::strip(&raw)).last().copied();
-        return Err(GitError(match last {
-            Some(line) => format!("git {} failed: {line}", args[0]),
-            None => format!("git {} failed", args[0]),
-        }));
+        return Err(Failure {
+            error: GitError(match last {
+                Some(line) => format!("git {} failed: {line}", args[0]),
+                None => format!("git {} failed", args[0]),
+            }),
+            timeout: false,
+        });
     }
     Ok(done)
+}
+
+/// `_run`: the output of a call that exited 0.
+///
+/// # Errors
+/// `git ARG0: <fault>` for a timeout or a spawn failure; `git ARG0 failed: <last line>` for a non-zero exit.
+pub fn checked(runner: &dyn Runner, args: &[&str]) -> Result<Output, GitError> {
+    attempt(runner, args).map_err(|failure| failure.error)
 }
 
 /// `_git`: the standard output of a call that exited 0, as text.
