@@ -14,8 +14,16 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from parity.test_forget_cli import defers
-from parity.write_cli_world import Call, Machine, compare, init_project, pinned_env
+from parity.write_cli_world import (
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -71,6 +79,21 @@ def logs(**by_folder: list[str]) -> Callable[[Path], None]:
 
 def read_only(work: Path) -> None:
     (work / "home" / "store" / "mem-store.yaml").unlink()
+
+
+def defers(rig, args, setup):
+    """Python answers: the binary leaves the machine as it was, takes no lock and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    calls = [Call(args)]
+    compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    locks = sorted(work.rglob("memory-write.lock"))
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock to defer"
+    assert "mem-py" in err and code != 0
 
 
 def run_one(lone, machine, tmp_path, args, setup=None):
@@ -196,4 +219,4 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, setup = DEFERRED[case]
-    defers((lone, beside, machine, tmp_path), args, setup=setup)
+    defers((lone, beside, machine, tmp_path), args, setup)
