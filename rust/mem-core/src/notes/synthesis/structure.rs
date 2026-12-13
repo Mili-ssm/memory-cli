@@ -93,7 +93,15 @@ fn path_order(a: &str, b: &str) -> Ordering {
 /// `_part_of_notes`: the notes whose `part_of` is `reference`, sorted by path. `Err` for a member this port does not
 /// read as Python does.
 pub(super) fn members_of(root: &Path, reference: &str) -> Result<Vec<Member>, Outcome> {
-    let mut found = Vec::new();
+    Ok(members_of_each(root, &[reference])?.remove(0))
+}
+
+/// `members_of` for several references in one read of the store: the members of each, in the order asked.
+pub(super) fn members_of_each(
+    root: &Path,
+    references: &[&str],
+) -> Result<Vec<Vec<Member>>, Outcome> {
+    let mut found: Vec<Vec<Member>> = references.iter().map(|_| Vec::new()).collect();
     for (_, path, rel) in note_files(root) {
         let Some(text) = std::fs::read(&path)
             .ok()
@@ -105,23 +113,28 @@ pub(super) fn members_of(root: &Path, reference: &str) -> Result<Vec<Member>, Ou
         let Ok((data, _, _)) = split(&plain) else {
             continue;
         };
-        if !matches!(meta::get(&data, "part_of"), Some(Value::Str(part)) if part == reference) {
+        let Some(Value::Str(part)) = meta::get(&data, "part_of") else {
             continue;
-        }
+        };
+        let Some(slot) = references.iter().position(|reference| reference == part) else {
+            continue;
+        };
         if text.contains('\r') || text.starts_with('\u{feff}') {
             return Err(Outcome::unported(
                 "a note with a carriage return or a byte order mark",
             ));
         }
         let stamp = meta::get(&data, "part_of_hash").cloned();
-        found.push(Member {
+        found[slot].push(Member {
             path,
             rel,
             text,
             stamp,
         });
     }
-    found.sort_by(|a, b| path_order(&a.rel, &b.rel));
+    for members in &mut found {
+        members.sort_by(|a, b| path_order(&a.rel, &b.rel));
+    }
     Ok(found)
 }
 

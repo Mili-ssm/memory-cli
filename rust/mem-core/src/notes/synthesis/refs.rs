@@ -19,7 +19,7 @@ use super::plan::is_handle;
 use super::section::{self, SUMMARY, bumped};
 use super::sources;
 use super::structure::{
-    CURATION_LOG, FOLDER, Planned, Stop, finish, group_entries, members_of, ready, refused,
+    CURATION_LOG, FOLDER, Planned, Stop, finish, group_entries, members_of_each, ready, refused,
     synthesis_text,
 };
 use super::units::{is_current, note_fingerprint, without_all_references};
@@ -300,27 +300,34 @@ fn part_outcome(
     })
 }
 
-/// `_refs_note_edits`: the member notes of a changed part that were current and get the new `part_of_hash`.
+/// `_refs_note_edits` for every changed part (`(handle#name, part before and after)`), reading the store once: the
+/// member notes that were current get the new `part_of_hash`.
 fn note_edits(
     root: &Path,
-    reference: &str,
-    (old, new): &(String, String),
+    changed: &[(String, (String, String))],
 ) -> Result<Vec<(PathBuf, String, String, String)>, Stop> {
+    let references: Vec<&str> = changed
+        .iter()
+        .map(|(reference, _)| reference.as_str())
+        .collect();
+    let members = members_of_each(root, &references).map_err(Stop::Outcome)?;
     let mut edits = Vec::new();
-    for member in members_of(root, reference).map_err(Stop::Outcome)? {
-        let target = format!("../{}", member.rel);
-        let unread = || unported("a part this port does not judge");
-        let new_stamp = note_fingerprint(new, &target).ok_or_else(unread)?;
-        let current = is_current(member.stamp.as_ref(), old, &target).ok_or_else(unread)?;
-        let same = matches!(&member.stamp, Some(Value::Str(stored)) if *stored == new_stamp);
-        if current && !same {
-            let text = crate::frontmatter::set_field(
-                &member.text,
-                "part_of_hash",
-                Some(&Value::Str(new_stamp)),
-            )
-            .map_err(|_| unported("a note Python words differently"))?;
-            edits.push((member.path, member.rel, member.text, text));
+    for ((_, (old, new)), members) in changed.iter().zip(members) {
+        for member in members {
+            let target = format!("../{}", member.rel);
+            let unread = || unported("a part this port does not judge");
+            let new_stamp = note_fingerprint(new, &target).ok_or_else(unread)?;
+            let current = is_current(member.stamp.as_ref(), old, &target).ok_or_else(unread)?;
+            let same = matches!(&member.stamp, Some(Value::Str(stored)) if *stored == new_stamp);
+            if current && !same {
+                let text = crate::frontmatter::set_field(
+                    &member.text,
+                    "part_of_hash",
+                    Some(&Value::Str(new_stamp)),
+                )
+                .map_err(|_| unported("a note Python words differently"))?;
+                edits.push((member.path, member.rel, member.text, text));
+            }
         }
     }
     Ok(edits)
@@ -360,7 +367,7 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
     }
     let at = Where { root };
     let mut new_file = text.clone();
-    let mut notes: Vec<(PathBuf, String, String, String)> = Vec::new();
+    let mut changed: Vec<(String, (String, String))> = Vec::new();
     let (mut counts, mut refusals) = (Vec::new(), Vec::new());
     let (mut added, mut removed) = (0, 0);
     for entry in &by_part {
@@ -368,13 +375,14 @@ fn run(call: &RefsRequest, root: &Path) -> Result<Outcome, Stop> {
         if let Some(change) = &outcome.change {
             new_file = apply_part_text(&new_file, &entry.0, &change.1)
                 .ok_or_else(|| unported("a file Python reads differently"))?;
-            notes.extend(note_edits(root, &format!("{handle}#{}", entry.0), change)?);
+            changed.push((format!("{handle}#{}", entry.0), change.clone()));
         }
         counts.extend(outcome.count_line);
         refusals.extend(outcome.refused);
         added += outcome.added;
         removed += outcome.removed;
     }
+    let notes = note_edits(root, &changed)?;
     let refused_lines: Vec<String> = malformed.into_iter().chain(refusals).collect();
     let summary = format!(
         "s:{handle}: added {added}, removed {removed}, refused {}",

@@ -70,14 +70,42 @@ fn source_numbers(text: &str) -> Vec<String> {
     found
 }
 
+/// The unit with its `Sources:` line numbered (`[n] ` before each note link that has a place) and where that line
+/// starts; `None` for a unit with no such line or no numbers.
+fn numbered_sources(unit: &str, numbers: &[String]) -> Option<(String, usize)> {
+    let line = sources_line(unit).filter(|_| !numbers.is_empty())?;
+    let at = unit.rfind(line)?;
+    let mut numbered = String::new();
+    let mut pos = 0;
+    for (range, target) in links(line) {
+        numbered.push_str(&line[pos..range.start]);
+        if let Some(place) = numbers.iter().position(|key| *key == note_key(target)) {
+            numbered.extend(["[", &(place + 1).to_string(), "] "]);
+        }
+        pos = range.start;
+    }
+    numbered.push_str(&line[pos..]);
+    Some((
+        format!("{}{numbered}{}", &unit[..at], &unit[at + line.len()..]),
+        at,
+    ))
+}
+
 /// `document.shown(unit, numbers)`: the unit as a reader gets it.
 fn shown(unit: &str, numbers: &[String]) -> Result<String, Refused> {
-    if !numbers.is_empty() && sources_line(unit).is_some() {
-        return Err(Refused::Unjudged("a unit with a Sources line inside"));
-    }
     let found = parsed(unit)?;
     let mut every: Vec<&RefSpan> = found.refs.iter().collect();
     every.sort_by_key(|r| r.start);
+    // each note on the `Sources:` line carries its number; Python cuts the references at their places in the text as
+    // it was, so a reference at or after that line (it holds none unless it is odd) is not judged
+    let numbered = numbered_sources(unit, numbers);
+    if numbered
+        .as_ref()
+        .is_some_and(|(_, at)| every.iter().any(|r| r.end > *at))
+    {
+        return Err(Refused::Unjudged("a reference on the Sources line"));
+    }
+    let unit = numbered.as_ref().map_or(unit, |(text, _)| text.as_str());
     let (mut out, mut pos) = (String::new(), 0);
     for r in every {
         let label = &unit[r.start + 1..r.label_end];
