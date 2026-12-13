@@ -19,7 +19,7 @@ find	--topic x --bogus --	byte-exact	refused
 show	-- x	unported	separator
 find	--topic x --limi 3	unported	abbreviated
 find	--topic=x	unported	equals
-find	--topic -5	unported	unparsed
+find	--topic -5	unported	dash_value
 new	knowledge --slug a	byte-exact	no_required
 new	nope	byte-exact	bad_choice
 new	--bogus nope	byte-exact	bad_choice
@@ -28,6 +28,8 @@ distinct	m:a m:b m:c	byte-exact	stray
 memories	--global --all	byte-exact	conflict
 memory	edit h --load --no-load	byte-exact	conflict
 find	--topic x --limit abc	byte-exact	bad_value
+find	--limit -5	byte-exact	bad_value
+find	--limit 0	byte-exact	bad_value
 find	--topic x --limit=1.5	byte-exact	bad_value
 passages	x	byte-exact	few_words
 show		byte-exact	few_words
@@ -46,3 +48,7 @@ unify	m:a m:b m:c --body-file x	unported	unparsed
 history merge-file	a b	byte-exact	few_words
 history merge-file	a b c d e	byte-exact	stray
 history merge-file	a b c d	unported	unparsed
+find	--topic -x	byte-exact	no_value
+find	--topic -.5	unported	dash_value
+find	--topic --limit x	byte-exact	no_value
+find	--topic -5 --bogus	byte-exact	refused

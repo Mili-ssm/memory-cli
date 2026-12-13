@@ -511,9 +511,7 @@ DEFERRED = {
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
     "missing-claim": (["remember", "--kind", "lesson"], {}, "project"),
     "equals-empty-value": (["remember", "--kind", "lesson", "--claim="], {}, "project"),
-    "equals-dash-value": (["remember", "--kind", "lesson", "--claim=-x y"], {}, "project"),
     "equals-on-a-flag": ([*LESSON, "x y", "--global=1"], {}, "project"),
-    "dash-value": ([*LESSON, "-5 degrees"], {}, "project"),
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
     "help": (["remember", "--help"], {}, "project"),
     "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
@@ -527,6 +525,45 @@ DEFERRED = {
     ids=["abbreviation", "equals-abbreviation"],
 )
 def test_an_abbreviated_claim_is_written_as_python_writes_it(args, lone, machine, tmp_path):
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0
+    assert out.startswith("m:")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["remember", "--kind", "lesson", "--claim=-x y"],
+        ["remember", "--kind", "lesson", "--claim=-x"],
+        [*LESSON, "-5 degrees"],
+        [*LESSON, "-5"],
+        [*LESSON, "-.5"],
+        [*LESSON, "x y", "--context=-a", "--source", "-b c"],
+        [*LESSON, "--claim x"],
+        [*LESSON, "--kind x"],
+        [*LESSON, "--cl x"],
+        [*LESSON, "-- x"],
+        [*LESSON, "-m x"],
+        [*LESSON, " -x"],
+    ],
+    ids=[
+        "equals-spaced",
+        "equals-bare",
+        "spaced",
+        "number",
+        "fraction",
+        "other-options",
+        "own-option-spaced",
+        "other-option-spaced",
+        "abbreviation-spaced",
+        "double-dash-spaced",
+        "short-spaced",
+        "leading-space",
+    ],
+)
+def test_a_value_that_starts_with_a_dash_is_written_as_python_writes_it(
+    args, lone, machine, tmp_path
+):
     [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
     assert code == 0
     assert out.startswith("m:")

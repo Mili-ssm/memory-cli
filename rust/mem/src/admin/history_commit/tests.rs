@@ -1,6 +1,7 @@
-use super::{Asked, Hook, finish, parse};
+use super::{Asked, Hook, finish, parse, run};
 use crate::cli::argv;
 use mem_core::config::Env;
+use mem_core::memories::Deferral;
 use mem_core::store_history::commit::{IN_PROGRESS_TEXT, Report};
 
 fn manual(text: &str) -> Asked<'_> {
@@ -11,6 +12,18 @@ fn session<'a>(text: &'a str, point: &'static str, detached: bool) -> Asked<'a> 
     Asked {
         text,
         hook: Some(Hook { point, detached }),
+    }
+}
+
+#[test]
+fn merge_file_is_not_a_commit_line_this_parser_failed_to_read() {
+    // `history merge-file` must hand over with no reason of this parser's: its own command gives the true one
+    for words in [
+        argv(&["history", "merge-file", "a", "b", "c", "d"]),
+        argv(&["history", "merge-file"]),
+        argv(&["history", "merge-file", "--bogus"]),
+    ] {
+        assert_eq!(run(&words), Err(Deferral::bare()), "{words:?}");
     }
 }
 

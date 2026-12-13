@@ -105,6 +105,14 @@ impl<T> OrDefer<T> for Option<T> {
 /// refuses it: an option form the port does not read, so the gap is never hidden as byte-only.
 pub(crate) const UNPARSED: &str = "an option form this command does not parse";
 
+/// Whether argparse reads a dash-led `word` after an option of the command `path` that takes one value as that value
+/// (a whole negative number, a word with a space), judged against the command's own options in the generated table.
+/// `false` when that is not certain, so the caller hands the call over. (`--opt=-x` needs no check: the value is
+/// whatever follows the `=`.)
+pub(crate) fn is_dash_value(path: &[&str], word: &str) -> bool {
+    unparsed::is_dash_value(path, word)
+}
+
 /// "Not this command's call": see [`OrDefer`].
 pub(crate) const fn not_mine<T>() -> Result<T, Deferral> {
     Err(Deferral::bare())
