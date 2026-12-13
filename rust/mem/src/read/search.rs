@@ -2,15 +2,15 @@
 //!
 //! `mem search`, native for what a session uses most: the query and `--also`, paging, `--scope`, `--detail`,
 //! `--deep`, `--all-notes`, `--all-memories`, `--children`, `--links`, `--handles` and the note filters. As `find.rs`: the
-//! binary prints only what the Python engine prints, and any other call returns `None` and goes to `mem-py`
-//! unchanged.
+//! binary prints only what the Python engine prints, and any other call hands over to `mem-py` unchanged.
 //!
 //! Left to Python, by design: `--project` and `--all-projects` (other projects' memories); a parse error, an abbreviated option or a `--` that is not `[options] -- QUERY` (a `--` after an option
 //! that wants a value, a second `--`, words after the query, no query: argparse words and reads those its own way); a query
 //! without words, `--links` with `--offset`; a store that is not a folder (a memories-only search runs without one); a protocol-pinned session;
 //! whatever the loaders of `mem-core` return `Unsupported` for (a linked project Python would write, a note with a
-//! YAML error PyYAML words, a memory file that cannot be read, a parent dropped for size, a parent or child record
-//! that git tracks and Python marks `from repository`).
+//! YAML error PyYAML words, a parent dropped for size, a parent or child record that git tracks and Python marks
+//! `from repository`); a skipped memory file with a YAML error (byte-exact: PyYAML words it; unported for a tag
+//! PyYAML builds and this port refuses).
 //!
 //! The command line is `mem [--root ROOT] search QUERY [options]`. `--help` comes from clap. Every line is gathered
 //! before any is written, so a call that turns out to need Python has printed nothing.
@@ -310,8 +310,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         None => return cli::refuse_no_store(&env),
         _ => return cli::unported("a store path that is no folder"),
     };
-    let done =
-        run::execute(&options, store, &env).or_unported("a search this port does not answer")?;
+    let done = run::execute(&options, store, &env)?;
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();

@@ -2,7 +2,9 @@
 //! which order, and the usage entry it logs. Every line goes into an event list; nothing is written here.
 
 use super::{Options, Where};
+use crate::cli::OrDefer;
 use mem_core::config::{self, Env};
+use mem_core::memories::Deferral;
 use mem_core::memories::search::{
     Bases, Loaded, Marks, Request, Shown, handle_line, load, marks_of, memory_line, shown_error,
     shown_path,
@@ -572,51 +574,65 @@ fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loade
     loaded.dropped.is_empty().then_some(loaded)
 }
 
-/// `mem: skipped <path>: <error>` for each memory file that could not be read. `None` when `shown_path` cannot be
-/// told the folders Python reads from the process, or for a YAML error.
-fn skipped_lines(loaded: &Loaded, env: &Env) -> Option<Vec<String>> {
+/// `mem: skipped <path>: <error>` for each memory file that could not be read. A hand-over when `shown_path` cannot be
+/// told the folders Python reads from the process, or for a YAML error: byte-exact when PyYAML refuses the file too
+/// and only its wording differs, unported for a tag PyYAML builds and this port refuses (`!!set`, `!!omap`, ...).
+fn skipped_lines(loaded: &Loaded, env: &Env) -> Result<Vec<String>, Deferral> {
     if loaded.skipped.is_empty() {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     }
     // PyYAML's C parser words its own errors, which the YAML loader of `mem-core` does not copy
-    if loaded
-        .skipped
-        .iter()
-        .any(|(_, e)| e.starts_with("YAMLError:"))
-    {
-        return None;
+    let yaml_errors = || {
+        loaded
+            .skipped
+            .iter()
+            .filter(|(_, e)| e.starts_with("YAMLError:"))
+    };
+    let builds = |e: &str| {
+        ["!!set", "!!omap", "!!pairs", "!!binary"]
+            .iter()
+            .any(|t| e.contains(t))
+    };
+    if yaml_errors().any(|(_, e)| builds(e)) {
+        return crate::cli::unported("a memory file with a YAML tag PyYAML builds");
+    }
+    if yaml_errors().next().is_some() {
+        return crate::cli::byte_exact("a skipped memory file whose YAML error PyYAML words");
     }
     // `shown_path` reads the store as `resolve_store(None, environ)`: `--root` is not seen there
-    let store = config::resolve_store(None, env).ok()?;
-    let home = config::expand_user("~", env).ok()?;
+    let store = config::resolve_store(None, env)
+        .ok()
+        .or_unported(UNANSWERED)?;
+    let home = config::expand_user("~", env).ok().or_unported(UNANSWERED)?;
     let bases = Bases {
         project: loaded.project.as_deref(),
         store: store.as_deref(),
         home: Some(&home),
     };
-    Some(
-        loaded
-            .skipped
-            .iter()
-            .map(|(path, error)| {
-                format!(
-                    "mem: skipped {}: {}",
-                    shown_path(path, &bases),
-                    shown_error(error)
-                )
-            })
-            .collect(),
-    )
+    Ok(loaded
+        .skipped
+        .iter()
+        .map(|(path, error)| {
+            format!(
+                "mem: skipped {}: {}",
+                shown_path(path, &bases),
+                shown_error(error)
+            )
+        })
+        .collect())
 }
 
-/// Runs the search; `None` when Python must answer it.
-pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Option<Done> {
+/// The reason of a hand-over the search names no narrower one for.
+const UNANSWERED: &str = "a search this port does not answer";
+
+/// Runs the search; `Err` when Python must answer it.
+pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Result<Done, Deferral> {
     let with_notes = options.scope != Where::Memories;
     let mut sink = Sink::default();
     // `--type` set, or `--deep`: every type counts (`--type` names one); else knowledge notes only
     let default_type = (options.filter("type").is_none() && !options.deep).then_some("knowledge");
     let corpus = if with_notes {
-        let root = root?;
+        let root = root.or_unported(UNANSWERED)?;
         let filters = note_filters(options, options.filter("type").or(default_type));
         match Corpus::build(root, &filters) {
             Ok((corpus, warnings)) => {
@@ -627,13 +643,13 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Opti
             }
             Err(Stop::Message(message)) => {
                 sink.err(&format!("mem: cannot search: {message}"));
-                return Some(Done {
+                return Ok(Done {
                     events: sink.events,
                     log: Vec::new(),
                     code: 1,
                 });
             }
-            Err(Stop::Unsupported) => return None,
+            Err(Stop::Unsupported) => return crate::cli::unported(UNANSWERED),
         }
     } else {
         None
@@ -641,7 +657,7 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Opti
     let narrowed = options.filters.iter().any(|(_, value)| value.is_some());
     // memories stay out of any narrowed or paged note listing
     let loaded = if options.scope != Where::Notes && options.offset == 0 && !narrowed {
-        Some(load_lists(options, root, env)?)
+        Some(load_lists(options, root, env).or_unported(UNANSWERED)?)
     } else {
         None
     };
@@ -655,7 +671,7 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Opti
         {
             match Library::load(root) {
                 Ok(library) => Some(library),
-                Err(_) => return None,
+                Err(_) => return crate::cli::unported(UNANSWERED),
             }
         }
         _ => None,
@@ -687,7 +703,10 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Opti
     let mut more = false;
     for query in &options.queries {
         let ranked = rank_query(options, corpus.as_ref(), root, query);
-        more = search.one(query, &ranked, more).ok()?;
+        more = search
+            .one(query, &ranked, more)
+            .ok()
+            .or_unported(UNANSWERED)?;
         if let Some(corpus) = corpus.as_ref() {
             search.cutoff_notices(corpus, query, &ranked.hidden);
         }
@@ -697,7 +716,7 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Opti
             .sink
             .err("mem: more in sources and syntheses: repeat with --deep.");
     }
-    Some(Done {
+    Ok(Done {
         events: search.sink.events,
         log: search.log,
         code: 0,
