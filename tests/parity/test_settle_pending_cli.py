@@ -466,6 +466,7 @@ ANSWERED = {
     "state-list": seeded("[]"),
     "state-text": seeded('"judged"'),
     "state-empty": seeded(""),
+    "state-not-json": seeded("{"),
     "state-blank": seeded("\n \r\n"),
     "state-no-judged": seeded('{"acked": 0}'),
     "state-judged-text": seeded('{"judged": "x"}'),
@@ -489,7 +490,6 @@ def test_a_state_gitignore_or_lock_python_words_is_answered_natively(name, lone,
 
 
 DEFERRED = {
-    "state-not-json": (PENDING, seeded("{")),
     "state-judged-numbers": (PENDING, seeded('{"judged": [1, 2]}')),
     "state-nan": (PENDING, seeded('{"judged": [], "last_apply": NaN}')),
     "state-boolean": (PENDING, seeded('{"judged": [], "acked": true}')),

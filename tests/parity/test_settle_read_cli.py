@@ -431,7 +431,6 @@ def git_store(work: Path) -> None:
 LOG_ARGS = ["settle", "log"]
 DUE_ARGS = ["settle", "due", "--minutes", "0"]
 DEFERRED = {
-    "state-not-json": (LOG_ARGS, seeded("{")),
     "state-nan": (LOG_ARGS, seeded('{"judged": [], "last_apply": NaN}')),
     "acked-float": (LOG_ARGS, seeded(state(acked=1.5), LOGS["plain"])),
     "acked-huge": (
@@ -508,6 +507,8 @@ SETTLE_LINES = ".settle-log\n.settle-state.json\n.settle-lock\n.merge_file_*\n"
 # Cases where the state or the log is odd and Python answers with words the port reproduces: the whole machine
 # (every file, the exit code, both streams) must equal Python's after the call, the first use's writes included.
 COMPARED = {
+    "state-not-json": (LOG_ARGS, seeded("{")),
+    "state-not-json-due": (DUE_ARGS, seeded("{")),
     "first-use-log": (LOG_ARGS, None),
     "first-use-all": ([*LOG_ARGS, "--all"], None),
     "first-use-due": (DUE_ARGS, None),
