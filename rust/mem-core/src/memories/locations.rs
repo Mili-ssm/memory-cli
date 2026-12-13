@@ -104,6 +104,17 @@ impl<'a> Locations<'a> {
         }
     }
 
+    /// Whether the store holds a link that still resolves: `_stored_link` can then name a project by a slug or an
+    /// alias, which this port does not read.
+    ///
+    /// # Errors
+    /// [`Refusal`] where the links cannot be read.
+    pub fn has_live_links(&self) -> Result<bool, Refusal> {
+        Ok(self
+            .links()?
+            .is_some_and(|links| links.iter().any(|l| !l.unlinked)))
+    }
+
     /// `project_root`: `MEM_PROJECT`, else the main worktree of `cwd`.
     ///
     /// # Errors

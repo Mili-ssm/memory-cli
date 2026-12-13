@@ -20,6 +20,10 @@ pub(super) struct Part {
     pub line: usize,
     pub paths: Vec<String>,
     pub commit: Option<String>,
+    /// The text between the heading and the stamp, without the blank lines around it.
+    pub body: String,
+    /// The stamp line as written.
+    pub stamp: String,
 }
 
 /// The files that load (name, parts, in `NAMES` order) and those that do not (path under the memory folder, message).
@@ -90,10 +94,10 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
             return Err("a heading with an accent");
         }
         let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
-        let last = lines[at + 1..end]
-            .iter()
-            .rfind(|line| !py::strip(line).is_empty());
-        let Some(stamp) = last.and_then(|line| plan::parse_stamp(line)) else {
+        let span = &lines[at + 1..end];
+        let at_last = span.iter().rposition(|line| !py::strip(line).is_empty());
+        let last = at_last.map(|i| span[i]);
+        let Some(stamp) = last.and_then(plan::parse_stamp) else {
             if last.is_some_and(|line| !line.is_ascii() && line.contains(" | updated ")) {
                 return Err("a stamp Python may read with other digits");
             }
@@ -115,6 +119,11 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
             line: at + 1,
             paths: stamp.paths,
             commit: stamp.commit,
+            body: span[..at_last.unwrap_or_default()]
+                .join("\n")
+                .trim_matches('\n')
+                .to_owned(),
+            stamp: last.unwrap_or_default().to_owned(),
         });
     }
     Ok(Ok(parts))

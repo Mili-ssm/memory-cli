@@ -11,9 +11,11 @@
 mod load;
 mod manage;
 mod plan;
+mod show;
 mod tree;
 
 pub use manage::{confirm_part, list_parts};
+pub use show::{PartShown, show_part};
 
 use crate::config::Env;
 use crate::files;
@@ -65,6 +67,22 @@ fn locate(env: &Env, cwd: Option<&Path>) -> Result<(PathBuf, PathBuf, Option<Str
     let top = tree::worktree(cwd, &root, env);
     let head = tree::head_commit(&top);
     Ok((folder, top, head))
+}
+
+/// `_project_synthesis_context`: the memory folder and working tree of the project `cwd` is in; `Ok(None)` when it
+/// is in none (Python says so and stops), `Err` for what this port does not resolve as Python does.
+fn locate_project(env: &Env, cwd: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
+    let Ok(folders) = Locations::new(env, sandbox::active(env)) else {
+        return Err("a place Python resolves differently");
+    };
+    let Ok(root) = folders.project_root(cwd, None) else {
+        return Err("a project Python resolves with side effects");
+    };
+    let Some(root) = root else { return Ok(None) };
+    let Ok(folder) = folders.memory_folder(&root) else {
+        return Err("a linked project folder");
+    };
+    Ok(Some((folder, tree::worktree(cwd, &root, env))))
 }
 
 /// What may stand where the file goes: a regular file (a part is merged in), or nothing (the file and, if need be,

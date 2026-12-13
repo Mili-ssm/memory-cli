@@ -72,15 +72,16 @@ fn a_call_that_only_python_prints_is_left_to_it_before_any_store_is_read() {
         _ => panic!("paths then options are native"),
     }
     assert!(matches!(planned(&["--help"]), Some(Step::Help(_))));
-    for rest in [
-        &["a", "--project", "p"][..],
-        &["a", "--ranges"],
-        &["a", "p:x"],
-        &["a", "--"],
-        &["--bogus", "a"],
-        &[],
-    ] {
+    for rest in [&["a", "--"][..], &["--bogus", "a"], &[]] {
         assert!(planned(rest).is_none(), "{rest:?}");
+    }
+    // the options Python refuses or words itself are decided after the parse, where the store is known
+    match planned(&["m:x", "p:y", "--project", "p", "--ranges"]) {
+        Some(Step::Run(request)) => {
+            assert_eq!(request.project.as_deref(), Some("p"));
+            assert!(request.mode.ranges && !request.mode.outline);
+        }
+        _ => panic!("--project and --ranges are read, not left to Python"),
     }
     assert!(matches!(planned(&["m:x"]), Some(Step::Run(_))));
     assert!(matches!(planned(&["s:x#y"]), Some(Step::Run(_))));
