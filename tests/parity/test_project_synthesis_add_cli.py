@@ -513,6 +513,7 @@ DEFERRED = {
     ),
     "missing-option": (["project-synthesis", "add", "plans", "H", "--paths", "src"], {}, None),
     "dash-value": (add(heading="-dash"), {}, None),
+    "heading-dashes": (add(heading="--- !!"), {}, None),
     "help": (["project-synthesis", "add", "--help"], {}, None),
     "extra-word": ([*add(), "more"], {}, None),
 }
@@ -521,6 +522,7 @@ DEFERRED = {
 REFUSED = {
     "missing-path": (add(paths="src/nowhere.py"), {}, None),
     "one-missing-path": (add(paths="src/a.py,nowhere"), {}, None),
+    "path-through-a-file": (add(paths="src/a.py/x"), {}, None),
     "parent-path": (add(paths="../elsewhere"), {}, None),
     "inner-parent": (add(paths="src/../README.md"), {}, None),
     "absolute-path": (add(paths="/etc"), {}, None),
