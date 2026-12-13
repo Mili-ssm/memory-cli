@@ -3,6 +3,7 @@
 //! recorded as a `failed` status with Python's `Class: message` text, as `cmd_run` does.
 
 use super::child::{Done, Mem};
+use super::codex;
 use super::plan::RunPlan;
 use super::verdicts;
 use crate::driver::jobs::{self, json::Json, json::parse};
@@ -13,6 +14,7 @@ use mem_core::platform::file_journal::take_run_lock;
 use mem_core::platform::text_mode;
 use mem_core::platform::{files, locks};
 use mem_core::py::{self, PyError};
+use mem_core::runner::{self, Runner};
 use serde_json::Value;
 use std::fs;
 use std::io::Write as _;
@@ -30,6 +32,7 @@ const PRIVATE_MODE: u32 = 0o700;
 #[derive(Default)]
 struct Outcome {
     cost: f64,
+    tokens: i64,
     runner: String,
     failures: Vec<String>,
     pairs: usize,
@@ -71,6 +74,10 @@ fn text(value: impl Into<String>) -> Json {
 impl Job<'_> {
     fn work(&self) -> PathBuf {
         self.root.join("work")
+    }
+
+    fn runner(&self) -> Runner {
+        self.plan.runner.clone().unwrap_or(Runner::Claude)
     }
 
     fn mem(&self) -> Mem<'_> {
@@ -180,6 +187,71 @@ fn session(job: &Job, cmd: &[String], log: &Path) -> Step<Parsed> {
     })
 }
 
+/// The Claude session of `_ask_model` and the checks after it; false (a failure recorded) when it gave no result.
+fn claude_session(
+    job: &Job,
+    out: &mut Outcome,
+    work: &Path,
+    brief: &str,
+    settings: &Path,
+    log: &Path,
+) -> Step<bool> {
+    let cmd = headless::command(&session_for(job.plan, work, brief, settings));
+    let done = session(job, &cmd, log)?;
+    out.cost += done.cost;
+    job.log(&format!(
+        "session: has_result={} error={} cost={:.3} answer={}",
+        python_bool(done.has_result),
+        python_bool(done.error),
+        done.cost,
+        answer_line(&done.answer)?
+    ))?;
+    if !done.has_result {
+        out.failures.push(headless::NO_COST.to_owned());
+        return Ok(false);
+    }
+    if done.error {
+        out.failures.push("settling session failed".to_owned());
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// The Codex session of `_ask_model` (`codex_session`) and the checks after it; false when it gave no result or
+/// spent more than the token cap.
+fn codex_session(
+    job: &Job,
+    out: &mut Outcome,
+    work: &Path,
+    brief: &str,
+    settings: &Path,
+    log: &Path,
+) -> Step<bool> {
+    let prompt = format!("{brief}\n\n{}", codex::ADDENDUM);
+    let spec = session_for(job.plan, work, &prompt, settings);
+    let done = codex::ask(job.plan, &spec, work, SESSION_TIMEOUT)?;
+    codex::write_log(log, &done).map_err(os(log))?;
+    out.tokens += done.tokens;
+    job.log(&format!(
+        "session: has_result={} error={} tokens={} answer=",
+        python_bool(done.has_result),
+        python_bool(!done.has_result),
+        done.tokens,
+    ))?;
+    let cap = runner::token_cap(&job.plan.process);
+    if i128::from(out.tokens) > cap {
+        out.failures
+            .push(format!("{} tokens exceeded the cap {cap}", out.tokens));
+        return Ok(false);
+    }
+    if !done.has_result {
+        out.failures
+            .push(format!("the session ended without a result{}", done.reason));
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 /// `_ask_model`: the session; the verdicts file it wrote, or `None` with the failure recorded.
 fn ask_model(job: &Job, out: &mut Outcome, pairs: &[Json]) -> Step<Option<PathBuf>> {
     let work = job.work();
@@ -200,22 +272,11 @@ fn ask_model(job: &Job, out: &mut Outcome, pairs: &[Json]) -> Step<Option<PathBu
         .replace("{PAIRS_FILE}", &pairs_file.to_string_lossy())
         .replace("{VERDICTS_FILE}", &verdicts_file.to_string_lossy());
     let log = job.root.join("session.jsonl");
-    let cmd = headless::command(&session_for(job.plan, &work, &brief, &settings));
-    let done = session(job, &cmd, &log)?;
-    out.cost += done.cost;
-    job.log(&format!(
-        "session: has_result={} error={} cost={:.3} answer={}",
-        python_bool(done.has_result),
-        python_bool(done.error),
-        done.cost,
-        answer_line(&done.answer)?
-    ))?;
-    if !done.has_result {
-        out.failures.push(headless::NO_COST.to_owned());
-        return Ok(None);
-    }
-    if done.error {
-        out.failures.push("settling session failed".to_owned());
+    if job.runner() == Runner::Codex {
+        if !codex_session(job, out, &work, &brief, &settings, &log)? {
+            return Ok(None);
+        }
+    } else if !claude_session(job, out, &work, &brief, &settings, &log)? {
         return Ok(None);
     }
     let why = verdicts::read(&verdicts_file).map_err(|()| {
@@ -299,7 +360,12 @@ fn work_steps(job: &Job, out: &mut Outcome) -> Step<()> {
     if pairs.is_empty() {
         return Ok(()); // `pending` already judged the handles it looked at: nothing to ask a model
     }
-    if job.plan.claude.as_deref().is_none_or(str::is_empty) {
+    if job.runner() == Runner::Codex {
+        if runner::find_codex(&job.plan.process).is_none() {
+            out.failures.push(runner::NO_CODEX.to_owned());
+            return Ok(());
+        }
+    } else if job.plan.claude.as_deref().is_none_or(str::is_empty) {
         out.failures
             .push("no claude binary (--claude, CLAUDE_CODE_EXECPATH or PATH)".to_owned());
         return Ok(());
@@ -311,7 +377,7 @@ fn work_steps(job: &Job, out: &mut Outcome) -> Step<()> {
 }
 
 /// `due_check`: (due, why not or the error).
-fn due_check(plan: &RunPlan) -> Step<(bool, String)> {
+pub(super) fn due_check(plan: &RunPlan) -> Step<(bool, String)> {
     let mem = Mem {
         exe: &plan.mem,
         store: &plan.store,
@@ -359,7 +425,7 @@ fn finish(plan: &RunPlan, out: &Outcome) -> Step<()> {
         ("state", text(if failed { "failed" } else { "ok" })),
         ("finished", Json::Float(finished)),
         ("cost", Json::Float(out.cost)),
-        ("tokens", Json::Int(0)),
+        ("tokens", Json::Int(out.tokens)),
         ("runner", text(out.runner.clone())),
         ("reason", text(reason.clone())),
         (
@@ -444,7 +510,7 @@ fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
     {
         return Ok(());
     }
-    "claude".clone_into(&mut out.runner);
+    plan.runner.clone()?.name().clone_into(&mut out.runner);
     let (due, why) = due_check(plan)?;
     if !due {
         if why.starts_with("mem settle due failed") {
@@ -456,6 +522,13 @@ fn attempt(plan: &RunPlan, out: &mut Outcome) -> Step<()> {
     let job = open_job(plan, out, &previous, now)?;
     job.log(&format!("start: budget {:.2}", plan.budget))?;
     work_steps(&job, out)?;
+    if job.runner() == Runner::Codex && runner::over_cap(out.tokens, &plan.process) {
+        out.failures.push(format!(
+            "{} tokens reached the cap {}",
+            out.tokens,
+            runner::token_cap(&plan.process)
+        ));
+    }
     if out.cost > plan.budget + 1e-9 {
         out.failures.push(format!(
             "cost {:.2} USD is over the budget {:.2}",

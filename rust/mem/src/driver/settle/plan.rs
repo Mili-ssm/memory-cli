@@ -10,7 +10,8 @@ use mem_core::config::{self, Env, STORE_MARKER};
 use mem_core::files::{is_file, resolve};
 use mem_core::headless::mem_child_env;
 use mem_core::platform::{executables, files};
-use mem_core::py;
+use mem_core::py::{self, PyError};
+use mem_core::runner::{self, Runner};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -68,27 +69,34 @@ pub(super) fn state_of(store: &Path, env: &Env) -> Option<PathBuf> {
     mem_core::session::store_dir(&config::state_dir(env)?, "settle", store).ok()
 }
 
-/// `runner.resolve_runner` for the sources Python reads: the flag, `MEM_RUNNER`, the `runner` config file,
-/// `MEM_RUNNER_OPTION`. `Some` only for `claude` (named or by default): `codex` and a value that is no runner are
-/// Python's, which resolves after the lock and records a `failed` status for the invalid one.
-fn claude_runner(args: &Args, env: &Env) -> Option<()> {
+/// `runner.resolve_runner` for the sources Python reads: the flag (pinned as `MEM_RUNNER`), `MEM_RUNNER`, the
+/// `runner` config file, `MEM_RUNNER_OPTION`. A value that is no runner is Python's `ValueError`, raised after the
+/// lock and recorded as a `failed` status, so it stays an error here until the run reaches that point.
+fn runner_choice(args: &Args, env: &Env) -> Result<Runner, PyError> {
     let config_line = config::config_line(env, "runner");
-    let sources = [
-        args.runner.as_deref(),
-        env.get_exact("MEM_RUNNER"),
-        config_line.as_deref(),
-        env.get_exact("MEM_RUNNER_OPTION"),
-    ];
-    let named = sources
-        .into_iter()
-        .flatten()
-        .map(py::strip)
-        .find(|v| !v.is_empty());
-    matches!(named, None | Some("claude")).then_some(())
+    runner::resolve(&[
+        ("--runner", args.runner.as_deref().unwrap_or_default()),
+        (
+            "MEM_RUNNER",
+            env.get_exact("MEM_RUNNER").unwrap_or_default(),
+        ),
+        (
+            "the runner config file",
+            config_line.as_deref().unwrap_or_default(),
+        ),
+        (
+            "MEM_RUNNER_OPTION",
+            env.get_exact("MEM_RUNNER_OPTION").unwrap_or_default(),
+        ),
+    ])
 }
 
 /// Everything a run needs, decided.
 pub(super) struct RunPlan {
+    /// The runner the settings name, or the `ValueError` Python raises for one that is no runner.
+    pub runner: Result<Runner, PyError>,
+    /// The process environment as Python's `os.environ` holds it (the flag pinned, the session's leftovers dropped).
+    pub process: HashMap<String, String>,
     pub store: PathBuf,
     pub dir: PathBuf,
     pub claude: Option<String>,
@@ -104,18 +112,30 @@ pub(super) struct RunPlan {
     pub brief: String,
 }
 
-/// The process environment as text, with `MEM_RUNNER` pinned to the flag and the session's leftovers dropped;
+/// The process environment as text, with `MEM_RUNNER` pinned to the flag and (but for `--dry-run`, which Python
+/// answers before its pop loop) the session's leftovers dropped;
 /// `None` when a variable is not UTF-8 (Python passes it on as it is).
-fn process_env(args: &Args) -> Option<HashMap<String, String>> {
+fn process_env(args: &Args, dry: bool) -> Option<HashMap<String, String>> {
     let mut vars = HashMap::new();
     for (name, value) in std::env::vars_os() {
         vars.insert(name.into_string().ok()?, value.into_string().ok()?);
     }
-    if let Some(flag) = &args.runner {
-        vars.insert("MEM_RUNNER".to_owned(), flag.clone());
+    Some(pinned(vars, args.runner.as_deref(), dry))
+}
+
+/// The pure part of `process_env`.
+fn pinned(
+    mut vars: HashMap<String, String>,
+    flag: Option<&str>,
+    dry: bool,
+) -> HashMap<String, String> {
+    if let Some(flag) = flag {
+        vars.insert("MEM_RUNNER".to_owned(), flag.to_owned());
     }
-    vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
-    Some(vars)
+    if !dry {
+        vars.retain(|name, _| !SESSION_VARS.contains(&name.as_str()));
+    }
+    vars
 }
 
 /// `resources.child_env`: the folder that holds `memory_cli` first on `PYTHONPATH`, when there is a Python package
@@ -225,27 +245,30 @@ fn package_of(env: &Env) -> Option<Package> {
 }
 
 /// The decisions of `run`; `None` when Python must answer.
-pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> {
-    claude_runner(args, env)?;
+/// `dry`: a `--dry-run` only asks `mem settle due`, so what only a run needs (the brief, the lock, the run folder)
+/// is not checked.
+pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Option<RunPlan> {
+    let runner = runner_choice(args, env);
     let package = package_of(env)?;
     let brief = py::universal_newlines(&match &package {
+        _ if dry => String::new(),
         Package::At(folder) => std::fs::read_to_string(folder.join(BRIEF_PATH)).ok()?,
         Package::Absent => BRIEF.to_owned(),
     });
     let mem = sibling_mem()?;
     let dir = state_of(store, env)?;
     // a `{NAME}` left in the brief (or one a path would bring in) is an assertion failure after the run started
-    if has_placeholder(
-        &brief
-            .replace("{PAIRS_FILE}", "")
-            .replace("{VERDICTS_FILE}", ""),
-    ) || dir.to_string_lossy().contains('{')
+    if !dry
+        && (has_placeholder(
+            &brief
+                .replace("{PAIRS_FILE}", "")
+                .replace("{VERDICTS_FILE}", ""),
+        ) || dir.to_string_lossy().contains('{'))
     {
         return None;
     }
     if !status_is_readable(&jobs::read_status(&dir).ok()?)
-        || !lock_possible(&dir)
-        || !runs_listable(&dir.join("runs"))
+        || (!dry && (!lock_possible(&dir) || !runs_listable(&dir.join("runs"))))
     {
         return None;
     }
@@ -256,7 +279,7 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
                 executables::resolve("claude", Some(env.get_exact("PATH").unwrap_or("")), true)
             })
     });
-    let base = process_env(args)?;
+    let base = process_env(args, dry)?;
     let memories = base
         .get("MEM_MEMORIES")
         .filter(|value| !value.is_empty())
@@ -267,6 +290,8 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
         .collect();
     let env = mem_child_env(&base, store, &extra);
     Some(RunPlan {
+        runner,
+        process: base,
         store: store.to_owned(),
         dir,
         claude,
@@ -289,10 +314,34 @@ pub(super) fn run_plan(store: &Path, args: &Args, env: &Env) -> Option<RunPlan> 
 mod tests {
     #[cfg(unix)]
     use super::plain;
-    use super::{Args, child_env, claude_runner, has_placeholder, lock_possible};
+    use super::{Args, Runner, child_env, has_placeholder, lock_possible, pinned, runner_choice};
     use mem_core::config::Env;
     #[cfg(unix)]
     use std::path::Path;
+
+    #[test]
+    fn a_dry_run_keeps_the_session_variables_and_a_run_drops_them() {
+        let vars = || {
+            ["CLAUDE_PID", "CLAUDE_ENV_FILE", "CLAUDE_OTHER", "HOME"]
+                .map(|name| (name.to_owned(), "x".to_owned()))
+                .into()
+        };
+        let mut kept: Vec<_> = pinned(vars(), Some("codex"), true).into_keys().collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [
+                "CLAUDE_ENV_FILE",
+                "CLAUDE_OTHER",
+                "CLAUDE_PID",
+                "HOME",
+                "MEM_RUNNER"
+            ]
+        );
+        let mut kept: Vec<_> = pinned(vars(), None, false).into_keys().collect();
+        kept.sort();
+        assert_eq!(kept, ["CLAUDE_OTHER", "HOME"]);
+    }
 
     #[test]
     fn a_placeholder_is_an_upper_case_name_in_braces() {
@@ -310,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_claude_runner_is_native() {
+    fn the_runner_comes_from_the_first_set_source_and_a_bad_one_is_an_error() {
         let with = |pairs: &[(&str, &str)], flag: Option<&str>| {
             let args = Args {
                 runner: flag.map(str::to_owned),
@@ -318,14 +367,29 @@ mod tests {
             };
             let mut all = vec![("XDG_CONFIG_HOME", "/nowhere")];
             all.extend_from_slice(pairs);
-            claude_runner(&args, &Env::from_pairs(all)).is_some()
+            runner_choice(&args, &Env::from_pairs(all))
         };
-        assert!(with(&[], None));
-        assert!(with(&[("MEM_RUNNER", " claude ")], None));
-        assert!(with(&[("MEM_RUNNER", "codex")], Some("claude")));
-        assert!(!with(&[("MEM_RUNNER", "codex")], None));
-        assert!(!with(&[("MEM_RUNNER_OPTION", "bogus")], None));
-        assert!(with(&[("MEM_RUNNER", "  ")], None));
+        assert_eq!(with(&[], None), Ok(Runner::Claude));
+        assert_eq!(
+            with(&[("MEM_RUNNER", " claude ")], None),
+            Ok(Runner::Claude)
+        );
+        assert_eq!(
+            with(&[("MEM_RUNNER", "codex")], Some("claude")),
+            Ok(Runner::Claude)
+        );
+        assert_eq!(with(&[("MEM_RUNNER", " codex ")], None), Ok(Runner::Codex));
+        assert_eq!(
+            with(&[("MEM_RUNNER_OPTION", "codex")], None),
+            Ok(Runner::Codex)
+        );
+        assert_eq!(with(&[("MEM_RUNNER", "  ")], None), Ok(Runner::Claude));
+        assert_eq!(
+            with(&[("MEM_RUNNER_OPTION", "bogus")], None)
+                .unwrap_err()
+                .message,
+            "MEM_RUNNER_OPTION: runner 'bogus' is not one of claude, codex"
+        );
     }
 
     #[test]

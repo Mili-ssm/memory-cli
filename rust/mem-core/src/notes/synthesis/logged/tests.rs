@@ -61,11 +61,11 @@ fn a_file_changed_since_it_was_read_stops_everything_and_the_log_goes_back() {
 /// root, which cannot show the failure.
 #[cfg(unix)]
 fn closed_folder(parent: &Path) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let folder = parent.join("closed");
     std::fs::create_dir(&folder).expect("folder");
     std::fs::write(folder.join("b"), "3").expect("b");
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).expect("mode");
+    crate::platform::modes::chmod_file(&std::fs::File::open(&folder).expect("open"), 0o555)
+        .expect("mode");
     let probe = folder.join("probe");
     if std::fs::write(&probe, "").is_ok() {
         std::fs::remove_file(probe).expect("probe");
@@ -77,7 +77,6 @@ fn closed_folder(parent: &Path) -> Option<std::path::PathBuf> {
 #[cfg(unix)]
 #[test]
 fn a_later_file_that_cannot_be_written_puts_the_swapped_ones_and_the_log_back() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("dir");
     let Some(closed) = closed_folder(dir.path()) else {
         return;
@@ -94,7 +93,8 @@ fn a_later_file_that_cannot_be_written_puts_the_swapped_ones_and_the_log_back() 
     assert!(refusal.contains("Permission denied"), "{refusal}");
     assert_eq!(text(dir.path(), "a"), "1", "the swapped file is back");
     assert!(!log.exists(), "a log that did not exist is removed again");
-    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    crate::platform::modes::chmod_file(&std::fs::File::open(&closed).expect("open"), 0o755)
+        .expect("mode");
 }
 
 #[test]
@@ -116,7 +116,6 @@ fn a_file_or_folder_that_cannot_be_written_is_named() {
 #[cfg(unix)]
 #[test]
 fn a_file_in_a_folder_closed_for_writing_is_named() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("dir");
     let Some(closed) = closed_folder(dir.path()) else {
         return;
@@ -127,6 +126,7 @@ fn a_file_in_a_folder_closed_for_writing_is_named() {
         new: Vec::new(),
     };
     let result = require_writable(&[inside]);
-    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    crate::platform::modes::chmod_file(&std::fs::File::open(&closed).expect("open"), 0o755)
+        .expect("mode");
     assert_eq!(result.expect_err("locked"), "not writable: b");
 }

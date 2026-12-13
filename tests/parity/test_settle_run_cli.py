@@ -33,6 +33,7 @@ from memory_cli.core.platform import locks
 from memory_cli.settle import state as settle_state
 from parity import settle_run_world as rw
 from support import process_mode
+from support.fakes import codex as codex_fake
 from support.isolation import child_basics
 
 if TYPE_CHECKING:
@@ -339,7 +340,7 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
     default: dict | None = None,
     build: Callable[..., tuple[rw.World, rw.World]] = rw.seeded,
     setup: Callable[[rw.World], None] | None = None,
-    env: dict[str, str] | None = None,
+    env: dict[str, str] | Callable[[rw.World], dict[str, str]] | None = None,
 ) -> Pair:
     """One `run` on two identical worlds; the whole snapshot of each must be equal, and the Rust side must not have
     been handed to Python (its `mem` children may be)."""
@@ -349,7 +350,7 @@ def compare(  # ruff: ignore[too-many-arguments] - one keyword per way a case ch
         if setup is not None:
             setup(each)
         each.fake.plan(*steps, default=default)
-        outs.append(each.start(*args, env=env))
+        outs.append(each.start(*args, env=env(each) if callable(env) else env))
     py_snap, rs_snap = rw.snapshot(py, outs[0]), rw.snapshot(rs, outs[1])
     for where, (a, b) in differences(py_snap, rs_snap).items():
         assert a == b, where  # the first entry that differs, whole
@@ -774,38 +775,198 @@ RUNNERS = {
     "MEM_RUNNER": ([], {"MEM_RUNNER": "codex"}, None),
     "MEM_RUNNER_OPTION": ([], {"MEM_RUNNER_OPTION": "codex"}, None),
     "config-file": ([], {}, runner_file("codex")),
-    "invalid-MEM_RUNNER": ([], {"MEM_RUNNER": "bogus"}, None),
-    "invalid-MEM_RUNNER_OPTION": ([], {"MEM_RUNNER_OPTION": " bogus "}, None),
-    "invalid-config-file": ([], {}, runner_file("bogus")),
     "padded": ([], {"MEM_RUNNER": " codex "}, None),
 }
+BAD_RUNNERS = {
+    "invalid-MEM_RUNNER": ({"MEM_RUNNER": "bogus"}, None, "MEM_RUNNER: runner 'bogus'"),
+    "invalid-MEM_RUNNER_OPTION": (
+        {"MEM_RUNNER_OPTION": " bogus "},
+        None,
+        "MEM_RUNNER_OPTION: runner 'bogus'",
+    ),
+    "invalid-config-file": ({}, runner_file("bogus"), "the runner config file: runner 'bogus'"),
+}
+TOKENS = 1234
+
+
+def codex_world(steps: Sequence[dict], extra: dict[str, str] | None = None):
+    """What one world needs for `codex`: its own fake binary and plan (the paths differ per world)."""
+
+    def env(each: rw.World) -> dict[str, str]:
+        (each.root / "fake-codex").mkdir()
+        fake = codex_fake.FakeCodex(each.root / "fake-codex")
+        fake.plan(*steps)
+        each.codex = fake  # pyright: ignore[reportAttributeAccessIssue]
+        return {
+            "MEM_CODEX": str(fake.binary),
+            "FAKE_CODEX_PLAN": str(fake.plan_file),
+            "FAKE_CODEX_COUNT": str(fake.count_file),
+            "FAKE_CODEX_LOG": str(fake.log_file),
+            **(extra or {}),
+        }
+
+    return env
+
+
+def codex_calls(each: rw.World) -> list[dict]:
+    """What the fake `codex` saw: the argv, the folder, the prompt and the variables that name where it lives."""
+    seen = []
+    for call in each.codex.calls:  # pyright: ignore[reportAttributeAccessIssue]
+        env = {
+            name: call["env"].get(name)
+            for name in ("HOME", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "MEM_STORE")
+        }
+        env["names"] = sorted(n for n in call["env"] if n.startswith(("MEM_", "CLAUDE_")))
+        seen.append(json.loads(rw.norm(each, json.dumps({**call, "env": env}))))
+    return seen
+
+
+def codex_pair(tmp_path, tools, *args, steps, extra=None, setup=None) -> Pair:
+    """`compare` on the Codex runner, and what the fake `codex` saw must be equal too."""
+    pair = compare(
+        tmp_path,
+        tools,
+        *args,
+        default={"never": True},
+        env=codex_world(steps, extra),
+        setup=setup,
+    )
+    assert codex_calls(pair.py) == codex_calls(pair.rs)
+    return pair
 
 
 def test_a_run_handed_to_python_has_made_nothing_first(tmp_path, defers):
-    """On Windows every `run` is Python's (the binary cannot read the installation), elsewhere a runner that is not
-    claude is: either way the binary decides before its first side effect, with no lock, status or run folder made."""
+    """On Windows every `run` is Python's (the binary cannot read the installation), elsewhere an argv form only
+    Python reads is: either way the binary decides before its first side effect, with no lock, status or run folder
+    made."""
     handed = rw.seeded(tmp_path, defers)[1]
     handed.fake.plan(default={"never": True})
     before = rw.tree(handed, handed.root)
-    out = handed.start("--runner", "codex")
+    out = handed.start("--minutes=0")
     assert out.code == DEFERRED and not handed.fake.calls
     assert rw.tree(handed, handed.root) == before and not handed.state.exists()
 
 
+GOOD_STEP = {**rw.verdicts(), "answer": "1", "tokens": TOKENS}
+
+
 @RUN
 @pytest.mark.parametrize("name", RUNNERS)
-def test_a_runner_other_than_claude_is_left_to_python_before_anything_is_written(
-    tmp_path, tools, defers, name
-):
+def test_the_codex_runner_from_any_source_runs_natively(tmp_path, tools, name):
     flags, env, setup = RUNNERS[name]
-    handed_to_python(tmp_path, tools, defers, *flags, env=env, setup=setup)
+    pair = codex_pair(tmp_path, tools, *flags, steps=[GOOD_STEP], extra=env, setup=setup)
+    status = rw.status(pair.rs)
+    assert status["state"] == "ok" and status["runner"] == "codex" and status["tokens"] == TOKENS
+    assert status["cost"] == 0 and status["summary"] == "1 applied"
+    (call,) = codex_calls(pair.rs)
+    assert call["argv"][call["argv"].index("-s") + 1] == "workspace-write"
+    assert "MEM_STORE" not in call["env"]["names"] and call["env"]["HOME"].endswith("/work/home")
+    assert "Codex rule for the `merge` decision" in call["prompt"]
+    assert not pair.rs.fake.calls and not list(pair.rs.state.glob("runs/*/work/codex-home"))
+
+
+@RUN
+@pytest.mark.parametrize(
+    ("step", "shown"),
+    [
+        ({"silent": True, "exit": 1}, "the session did not complete; exit 1"),
+        ({"answer": None}, "no final message"),
+        ({"answer": "1", "exit": 3}, "no final message; exit 3"),
+        ({"failed": "model overloaded", "exit": 1}, "turn.failed; exit 1"),
+        (
+            {"error": "quota exceeded", "stderr": "rate limited", "exit": 3},
+            "error; exit 3; stderr present",
+        ),
+    ],
+    ids=["silent", "no-answer", "exit-3", "turn-failed", "error-and-stderr"],
+)
+def test_a_codex_session_without_a_result_is_a_failure_that_applies_nothing(
+    tmp_path, tools, step, shown
+):
+    pair = codex_pair(tmp_path, tools, "--runner", "codex", steps=[{**rw.verdicts(), **step}])
+    assert failed(pair) == f"the session ended without a result: {shown}"
+    assert "status: superseded" not in (pair.rs.memories / "old-one.md").read_text(encoding="utf-8")
+
+
+@RUN
+@pytest.mark.parametrize(
+    ("cap", "reason"),
+    [
+        ("100", f"{TOKENS} tokens exceeded the cap 100; {TOKENS} tokens reached the cap 100"),
+        (str(TOKENS), f"{TOKENS} tokens reached the cap {TOKENS}"),
+        ("1_235", ""),
+        ("-5", ""),
+        ("x", ""),
+    ],
+    ids=["over", "at", "grouped-digits", "negative", "not-a-number"],
+)
+def test_the_codex_token_cap_fails_the_run_as_python_does(tmp_path, tools, cap, reason):
+    pair = codex_pair(
+        tmp_path, tools, "--runner", "codex", steps=[GOOD_STEP], extra={"MEM_CODEX_TOKENS": cap}
+    )
+    assert rw.status(pair.rs)["reason"] == reason
+
+
+@RUN
+def test_no_codex_binary_is_a_failure_before_any_session(tmp_path, tools):
+    env = {"MEM_CODEX": "/nonexistent/codex", "PATH": str(Path(os.__file__).parent)}
+    pair = compare(tmp_path, tools, "--runner", "codex", default={"never": True}, env=env)
+    assert failed(pair) == "no codex binary (MEM_CODEX, PATH or the VS Code extension)"
+    assert not pair.rs.fake.calls
+
+
+@RUN
+@pytest.mark.parametrize("name", BAD_RUNNERS)
+def test_a_runner_that_is_no_runner_is_a_failed_status_and_nothing_else(tmp_path, tools, name):
+    env, setup, shown = BAD_RUNNERS[name]
+    pair = compare(tmp_path, tools, default={"never": True}, env=env, setup=setup)
+    status = rw.status(pair.rs)
+    assert status["failure"]["reason"] == f"ValueError: {shown} is not one of claude, codex"
+    assert (
+        "state" not in status and not pair.rs.fake.calls and not (pair.rs.state / "runs").exists()
+    )
+
+
+@RUN
+@pytest.mark.parametrize("case", ["would-start", "nothing-new", "recent-failure"])
+def test_a_dry_run_says_whether_a_run_would_start_and_changes_nothing(tmp_path, tools, case):
+    def settled(tmp: Path, tools: rw.Install):
+        both = rw.seeded(tmp, tools, pair=False)
+        for each in both:
+            state = json.loads((each.memories / ".settle-state.json").read_text(encoding="utf-8"))
+            state["judged"] = ["old-one", "new-one"]
+            (each.memories / ".settle-state.json").write_text(json.dumps(state), encoding="utf-8")
+        return both
+
+    def failing(each: rw.World) -> None:
+        each.state.mkdir(parents=True)
+        status = {"state": "failed", "started": time.time() - 5, "finished": time.time() - 1}
+        (each.state / "status.json").write_text(json.dumps(status), encoding="utf-8", newline="\n")
+
+    pair = compare(
+        tmp_path,
+        tools,
+        "--dry-run",
+        "--minutes",
+        "5",
+        default={"never": True},
+        build=settled if case == "nothing-new" else rw.seeded,
+        setup=failing if case == "recent-failure" else None,
+    )
+    shown = {
+        "would-start": "would start",
+        "nothing-new": "would not start: no new memories wait, or the last apply is recent",
+        "recent-failure": "would not start: the last run failed less than the minutes ago",
+    }[case]
+    assert pair.rs_out.out.endswith(f"{shown}\n") and pair.rs_out.code == 0
+    assert "minutes: 5.0; budget: 0.25 USD; claude: " in pair.rs_out.out
+    assert not pair.rs.fake.calls and not (pair.rs.state / "runs").exists()
 
 
 @RUN
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--dry-run"],
         ["--self-check"],
         ["--minutes=0"],
         ["--min", "0"],
