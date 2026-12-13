@@ -12,7 +12,7 @@ use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{HandleCall, forget, refute, restore};
-use mem_core::notes::{RestoreRequest, names_other_record, restore_record};
+use mem_core::notes::{RestoreRequest, named_record, restore_record};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
@@ -64,7 +64,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
     let cwd = cli::current_dir()?;
-    if command == "restore" && names_other_record(store, words.handle) {
+    let named = if command == "restore" {
+        named_record(store, words.handle)
+    } else {
+        None
+    };
+    if let Some(named) = named {
         let Some(store) = store else {
             return cli::unported("a restore of a synthesis with no store folder");
         };
@@ -73,6 +78,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             cwd: &cwd,
             store,
             handle: words.handle,
+            named,
         };
         return cli::answer(restore_record(&request));
     }

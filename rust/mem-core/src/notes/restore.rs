@@ -13,10 +13,12 @@ use super::synthesis::is_handle;
 use crate::config::{self, Env};
 use crate::files;
 use crate::memories::{Logged, Outcome, done, last_logged, put_back_in, run_locked};
+use crate::platform::files as platform_files;
 use crate::usage::{self, Json};
 use std::path::{Path, PathBuf};
 
 const SYNTHESES_DIR: &str = "syntheses";
+const CURATION_LOG: &str = ".curation-log";
 
 /// What the command needs: the store (a folder), the handle as typed.
 pub struct Request<'a> {
@@ -24,16 +26,30 @@ pub struct Request<'a> {
     pub cwd: &'a Path,
     pub store: &'a Path,
     pub handle: &'a str,
+    /// What [`named_record`] found for the handle, once, before the lock.
+    pub named: Named,
 }
 
-/// Whether `restore` of this handle is the restore of a synthesis or of a note of the store, not of a memory.
+/// The record a `restore` handle names when it is no memory.
+pub enum Named {
+    Synthesis,
+    /// A note of the store: its file and its path under the store.
+    Note(PathBuf, String),
+}
+
+/// The synthesis or the note of the store `restore` of this handle names; `None` for the restore of a memory.
 #[must_use]
-pub fn names_other_record(store: Option<&Path>, handle: &str) -> bool {
+pub fn named_record(store: Option<&Path>, handle: &str) -> Option<Named> {
     if handle.starts_with("s:") {
-        return true;
+        return Some(Named::Synthesis);
     }
-    !handle.starts_with("m:")
-        && store.is_some_and(|store| matches!(resolve_note(store, handle, true), Resolved::One(..)))
+    if handle.starts_with("m:") {
+        return None;
+    }
+    match resolve_note(store?, handle, true) {
+        Resolved::One(path, rel) => Some(Named::Note(path, rel)),
+        _ => None,
+    }
 }
 
 /// The record to restore, the log that holds its entries and the words the answer uses.
@@ -134,14 +150,30 @@ fn decide(req: &Request) -> Result<Plan, Outcome> {
             "restore writes to the store, which is read-only: it has no mem-store.yaml (create a store with \"mem init\").",
         ));
     }
-    if req.handle.starts_with("s:") {
-        return plan_synthesis(req.store, req.handle);
-    }
-    match resolve_note(req.store, req.handle, true) {
-        Resolved::One(path, rel) => plan_note(req.store, path, &rel),
-        _ => Err(Outcome::unported(
-            "a restore that names no record of the store",
-        )),
+    let plan = match &req.named {
+        Named::Synthesis => plan_synthesis(req.store, req.handle),
+        Named::Note(path, rel) => plan_note(req.store, path.clone(), rel),
+    }?;
+    writable(&plan)?;
+    Ok(plan)
+}
+
+/// Python replaces the file through a temporary file in its folder and then appends to the log: a folder (or an
+/// existing log) the process cannot write fails after the decision, with a text holding a random temporary name.
+fn writable(plan: &Plan) -> Result<(), Outcome> {
+    let log = plan.log_folder.join(CURATION_LOG);
+    let log_ok = if files::is_file(&log) {
+        platform_files::can_write(&log)
+    } else {
+        platform_files::can_write(&plan.log_folder)
+    };
+    let folder_ok = plan.path.parent().is_none_or(platform_files::can_write);
+    if folder_ok && log_ok {
+        Ok(())
+    } else {
+        Err(Outcome::unported(
+            "a folder or log this process cannot write",
+        ))
     }
 }
 
@@ -185,6 +217,8 @@ pub fn restore_record(req: &Request) -> Outcome {
     if let Err(Outcome::Defer(why)) = decide(req) {
         return Outcome::Defer(why);
     }
+    // A deferral that only shows under the lock (another writer changed the record in between) is the pattern of
+    // `run_locked`, which documents it.
     run_locked(req.env, || match decide(req) {
         Ok(plan) => Ok(apply(req, &plan)),
         Err(answer) => Ok(answer),
@@ -193,7 +227,7 @@ pub fn restore_record(req: &Request) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{Request, decide, synthesis_of};
+    use super::{Request, decide, named_record, synthesis_of};
     use crate::config::Env;
     use crate::memories::Outcome;
     use crate::notes::test_support::write;
@@ -229,11 +263,13 @@ mod tests {
 
     fn plan(store: &Path, handle: &str) -> Result<super::Plan, Outcome> {
         let env = Env::default();
+        let named = named_record(Some(store), handle).expect("names a record");
         decide(&Request {
             env: &env,
             cwd: store,
             store,
             handle,
+            named,
         })
     }
 
