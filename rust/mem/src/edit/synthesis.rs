@@ -1,13 +1,15 @@
-//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add`, `append` and `attach`).
+//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add`, `append`, `attach`, `list` and
+//! `topics`; `refs` is parsed here and handed over as unported).
 //!
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
+//! `mem synthesis list [--topic ID]` and `mem synthesis topics s:HANDLE ID,ID` (two words, no option), and
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]`,
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]` and `mem synthesis attach NOTE
 //! s:HANDLE#SECTION` (two words, empty or not, no option; `mem_core::notes::attach_note`), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
-//! `=` form, `--help` and every other `synthesis` subcommand go to `mem-py` unchanged, and so does what
+//! `=` form, `--help` and every other `synthesis` subcommand (`rename`, `remove`, `detach`, `edit`, `refs`) go to `mem-py` unchanged, and so does what
 //! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
 //! decision is made before the first write.
 
@@ -15,7 +17,8 @@ use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::notes::{
-    AttachRequest, NewSynthesisRequest, PartRequest, Verb, attach_note, new_synthesis, write_part,
+    AttachRequest, NewSynthesisRequest, PartRequest, TopicsRequest, Verb, attach_note,
+    list_syntheses, new_synthesis, replace_topics, write_part,
 };
 use std::ffi::OsString;
 
@@ -27,6 +30,12 @@ enum Call<'a> {
     Part(PartWords<'a>),
     /// `attach NOTE s:HANDLE#SECTION`: the two words.
     Attach(&'a str, &'a str),
+    /// `list [--topic ID]`.
+    List(Option<&'a str>),
+    /// `topics s:HANDLE TOPICS`: the two words.
+    Topics(&'a str, &'a str),
+    /// `refs s:HANDLE --file PATH`: parsed, then left to Python.
+    Refs,
 }
 
 /// The options of `new` by name and whether the owner approved.
@@ -122,6 +131,24 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             let plain = |w: &str| !w.starts_with('-');
             (plain(note) && plain(target)).then_some(Call::Attach(note, target))
         }
+        "list" => {
+            let read = Options::read(options, &["topic"])?;
+            (read.plain.is_empty() && !read.approved).then_some(())?;
+            Some(Call::List(read.find("topic")))
+        }
+        "topics" => {
+            let words: Vec<&str> = options.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
+            let &[target, topics] = words.as_slice() else {
+                return None;
+            };
+            let plain = |w: &str| !w.starts_with('-');
+            (plain(target) && plain(topics)).then_some(Call::Topics(target, topics))
+        }
+        "refs" => {
+            let read = Options::read(options, &["file"])?;
+            (read.plain.len() == 1 && !read.approved && read.find("file").is_some())
+                .then_some(Call::Refs)
+        }
         _ => None,
     }
 }
@@ -149,11 +176,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     // with the verbs `parse` matches.
     if !matches!(
         rest.first().and_then(|verb| verb.to_str()),
-        Some("new" | "add" | "append" | "attach")
+        Some("new" | "add" | "append" | "attach" | "list" | "topics" | "refs")
     ) {
         return cli::not_mine();
     }
     let call = parse(rest).or_unparsed(&["synthesis"], rest)?;
+    if matches!(call, Call::Refs) {
+        // the references of a part are rewritten by the engine of `syntheses/units.py`, not ported yet
+        return cli::unported("synthesis refs: the unit and reference engine is not ported");
+    }
     let env = Env::from_process();
     let files: Vec<(&str, &str)> = match &call {
         Call::New(words) => words
@@ -162,10 +193,16 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             .into_iter()
             .collect(),
         Call::Part(words) => vec![("body_file", words.body_file)],
-        Call::Attach(..) => Vec::new(),
+        Call::Attach(..) | Call::List(_) | Call::Topics(..) | Call::Refs => Vec::new(),
     };
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
         return done;
+    }
+    if let Call::List(topic) = call {
+        return match cli::store_folder(root_arg, &env) {
+            Ok(root) => cli::answer(list_syntheses(&root, topic)),
+            Err(done) => done,
+        };
     }
     let root = cli::resolve_store(root_arg, &env)?;
     let today = config::today(&env);
@@ -183,6 +220,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             approved: words.approved,
             today: &today,
         }),
+        Call::Topics(target, topics) => replace_topics(&TopicsRequest {
+            env: &env,
+            store: root.as_deref(),
+            cwd: cwd.as_deref(),
+            target,
+            topics,
+            today: &today,
+        }),
+        Call::List(_) | Call::Refs => return cli::not_mine(),
         Call::Attach(note, target) => attach_note(&AttachRequest {
             env: &env,
             store: root.as_deref(),

@@ -146,6 +146,16 @@ pub(super) fn front_of(text: &str) -> Result<(String, Vec<String>), Unjudged> {
     }
 }
 
+/// `_meta_date(meta, "updated")` of a synthesis that loads: the text, or the day in ISO form.
+pub(super) fn updated_of(text: &str) -> Option<String> {
+    let parts = frontmatter::split(text)?;
+    let meta = yaml::load(&parts.head(), Profile::Safe).ok()?;
+    match get(&meta, "updated")? {
+        Value::Str(text) | Value::Date(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
 /// Whether the first `## ` heading after the frontmatter (outside code) is `Summary`. `Err` when that heading
 /// is not ASCII: Python folds its accents, which this port does not.
 fn starts_with_summary(text: &str, front_end: usize) -> Result<bool, Unjudged> {
