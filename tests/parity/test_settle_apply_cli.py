@@ -754,6 +754,64 @@ def test_a_first_use_or_a_state_or_lock_python_words_is_answered_natively(
     run_one(lone, machine, tmp_path, ANSWERED[name])
 
 
+REFUSED = {
+    "invalid-json": verdicts("[{"),
+    "empty-file": verdicts(""),
+    "only-space": verdicts(" \r\n "),
+    "bom": raw_bytes(b"\xef\xbb\xbf[]"),
+    "not-utf8": raw_bytes(b"[\xff]"),
+    "truncated-utf8": raw_bytes(b'["\xe2\x82'),
+    "bad-state": together(bad_state, verdicts([MERGE_M])),
+    "a-directory": lambda work: verdicts_path(work).mkdir(),
+    "missing-comma": verdicts('[{"a": "x" "b": "y"}]'),
+    "missing-colon": verdicts('[{"a" "x"}]'),
+    "missing-value": verdicts('[{"a": }]'),
+    "key-not-text": verdicts("[{1: 2}]"),
+    "unterminated-string": verdicts('[{"a": "x'),
+    "control-character": raw_bytes(b'["a\x01b"]'),
+    "bad-escape": verdicts('["\\x"]'),
+    "bad-unit-escape": verdicts('["\\u12g4", 1]'),
+    "bad-second-unit-escape": verdicts('["\\ud800\\u12zz", 1]'),
+    "extra-data": verdicts("[] []"),
+    "number-then-garbage": verdicts("[01]"),
+    "single-quotes": verdicts("['a']"),
+    "on-a-later-line": raw_bytes(b'[\r\n  {"a": 1},\r\n  oops\r\n]'),
+    "non-ascii-before-the-error": verdicts('["\u00e9\u20ac", \u00e9]'),
+}
+
+
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_a_verdicts_file_python_cannot_read_is_refused_in_its_words(name, lone, machine, tmp_path):
+    (code, out, err), _ = run_one(lone, machine, tmp_path, REFUSED[name])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: cannot read the verdicts: ") or "settle-state" in err, err
+
+
+# The path as the owner types it, run from the home folder where `verdicts.json` lies: Python opens `Path(arg)`.
+PATH_FORMS = {
+    "trailing-slash-on-a-file": ("[", "verdicts.json/", 2),
+    "trailing-slash-and-dot": ("[", "verdicts.json/.", 2),
+    "dot-is-a-directory": ("[", ".", 2),
+    "empty-is-a-directory": ("[", "", 2),
+    "dot-slash-missing": ("[", "./missing.json", 2),
+    "dot-inside-missing": ("[", "x/./y", 2),
+    "double-slash-missing": ("[", "x//y/", 2),
+    "dot-slash-valid": (json.dumps([MERGE_M]), "./verdicts.json", 0),
+    "trailing-slash-valid": (json.dumps([MERGE_M]), "verdicts.json/", 0),
+    "dot-inside-valid": (json.dumps([MERGE_M]), "./././verdicts.json", 0),
+}
+
+
+@pytest.mark.parametrize("name", list(PATH_FORMS))
+def test_a_verdicts_path_is_read_and_worded_in_the_form_python_opens(name, lone, machine, tmp_path):
+    text, form, code = PATH_FORMS[name]
+    args = ["settle", "apply", "--verdicts", form]
+    (got, _, err), _ = run_one(lone, machine, tmp_path, verdicts(text), args, where=".")
+    assert got == code, err
+    if code:
+        assert err.startswith("mem: cannot read the verdicts: "), err
+
+
 DEFERRED = {
     "supersede-old-with-a-datetime": together(
         with_text("judged-n", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
@@ -769,13 +827,11 @@ DEFERRED = {
         '[{"a": "x", "a": "y", "b": "n", "decision": "nothing", "reason": ""}]'
     ),
     "huge-float": verdicts("[1e999]"),
+    "boolean": verdicts("[true]"),
     "lone-surrogate": verdicts('["\\ud800"]'),
-    "invalid-json": verdicts("[{"),
-    "empty-file": verdicts(""),
-    "bom": raw_bytes(b"\xef\xbb\xbf[]"),
-    "not-utf8": raw_bytes(b"[\xff]"),
-    "bad-state": together(bad_state, verdicts([MERGE_M])),
-    "a-directory": lambda work: verdicts_path(work).mkdir(),
+    # CPython 3.13 words a comma before a closing bracket, 3.12 does not: left to the installed Python
+    "trailing-comma": verdicts('[{"a": 1,}]'),
+    "unit-escape-at-the-end": verdicts('["\\u1234'),
 }
 
 

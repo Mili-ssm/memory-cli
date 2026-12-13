@@ -1,6 +1,8 @@
 //! `json.loads` of a state file as Python's `json` module reads it, for the files the engine writes and reads
 //! defensively (the rules digest, the curation passes and marks, the fill attempts).
 
+pub mod syntax;
+
 use serde_json::Value;
 use std::fmt::Write as _;
 
