@@ -4,8 +4,8 @@
 //! The options of every command come from [`super::options`], generated from Python's argparse parser. The
 //! walk below follows argparse's own reading of the words (`_parse_optional`, `consume_optional`) as far as it is
 //! certain: at the first word whose reading depends on something it does not model (a negative number, a word with a
-//! space, an option that takes several values, a repeated or short-option cluster) it stops and tells nothing, so a
-//! functional gap never hides as byte-only.
+//! space, an option that takes several values, a short-option cluster) it stops and tells nothing, so a functional
+//! gap never hides as byte-only. A repeated option is read like any other: argparse keeps its last value.
 
 use super::UNPARSED;
 use super::options::{NODES, Node, Opt, Takes, Value};
@@ -617,7 +617,7 @@ mod tests {
             };
             let reason = reasons.iter().find(|(key, _)| *key == reason).unwrap().1;
             let path: Vec<&str> = path.split(' ').collect();
-            let argv: Vec<&str> = argv.split(' ').collect();
+            let argv: Vec<&str> = argv.split(' ').filter(|word| !word.is_empty()).collect();
             let held = unparsed(&path, &argv);
             assert_eq!((held.kind, held.why.as_ref()), (kind, reason), "{line}");
             rows += 1;
