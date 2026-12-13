@@ -104,7 +104,7 @@ fn refused(message: &str) -> Outcome {
 }
 
 /// `_ambiguous`: the first ten matches.
-fn ambiguous(arg: &str, found: &[String]) -> Outcome {
+pub(super) fn ambiguous(arg: &str, found: &[String]) -> Outcome {
     let mut text = format!("ambiguous: {arg} matches {} notes:\n", found.len());
     for rel in found.iter().take(LISTED) {
         text.push_str(rel);
