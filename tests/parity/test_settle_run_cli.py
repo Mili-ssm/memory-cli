@@ -967,7 +967,6 @@ def test_a_dry_run_says_whether_a_run_would_start_and_changes_nothing(tmp_path, 
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--self-check"],
         ["--minutes=0"],
         ["--min", "0"],
         ["--budget", "-1"],
@@ -979,6 +978,20 @@ def test_a_dry_run_says_whether_a_run_would_start_and_changes_nothing(tmp_path, 
 )
 def test_an_argv_form_only_python_reads_is_left_to_it(tmp_path, tools, defers, flags):
     handed_to_python(tmp_path, tools, defers, *flags)
+
+
+@RUN
+@pytest.mark.parametrize(
+    "form", [["--self-check"], ["run", "--self-check"], ["status", "--self-check"]]
+)
+def test_the_self_check_runs_natively_and_leaves_nothing_behind(tmp_path, tools, form):
+    leftovers = tmp_path / "tmp"
+    leftovers.mkdir()
+    py, rs = rw.seeded(tmp_path, tools)
+    outs = [each.run(*form, env={"TMPDIR": str(leftovers)}) for each in (py, rs)]
+    assert outs[1] == outs[0] == rw.Outcome(0, "self-check passed\n", "")
+    assert rw.snapshot(rs, outs[1]) == rw.snapshot(py, outs[0])
+    assert not rs.deferred_to_python and not list(leftovers.iterdir())
 
 
 @RUN
