@@ -214,7 +214,6 @@ DEFERRED = {
     "unwritable-data-dir": (DONE, {"setup": unwritable_data_dir}),
     "marks-is-a-folder": (DONE, {"setup": marks_is_a_folder}),
     "linked-marks": (DONE, {"setup": linked_marks}),
-    "both-scopes-and-notes": (["curate", "--done", "--notes"], {}),
     "new-since": (["curate", "--done", "--new-since", "0"], {}),
 }
 
