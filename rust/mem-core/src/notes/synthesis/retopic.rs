@@ -5,10 +5,11 @@
 //! the new text, whether the file can be written; every refusal of Python's is answered with exit code 2 and its
 //! words. A synthesis Python loads with an error this port cannot tell for certain, a carriage return, a topic with
 //! a control character or a curation log Python cannot append to go to Python before any write. The writes follow
-//! as Python makes them: the log line holding the file as it was, then the file (the log is put back when the file
-//! cannot be written), then the usage line. Python takes no write lock and touches no index for this command.
+//! as Python makes them (`logged::write_logged`): the log line holding the file as it was, then the file (the log is
+//! put back when the file cannot be written), then the usage line. Python takes no write lock and touches no index for this command.
 
 use super::covered::{broken_reason, covered_by};
+use super::logged::{Change, require_writable, write_logged};
 use super::part::{log_is_usable, split_ref};
 use super::plan::is_handle;
 use super::section::bumped;
@@ -17,7 +18,6 @@ use crate::files;
 use crate::frontmatter;
 use crate::memories::{Outcome, done, log_text_before, writable_store};
 use crate::notes::topics::{Topics, TopicsError};
-use crate::platform::{files as platform_files, safe_io};
 use crate::py;
 use crate::usage::{self, Json};
 use crate::yaml::{Layout, Value, dump};
@@ -153,48 +153,12 @@ fn rewritten((name, old): (&str, &str), listed: &[String], today: &str) -> Resul
     }
 }
 
-/// `_synthesis_require_writable`: the file and its folder must be writable.
-fn writable(path: &Path, name: &str) -> Result<(), Outcome> {
-    if platform_files::can_write(path) && path.parent().is_some_and(platform_files::can_write) {
-        Ok(())
-    } else {
-        Err(refused(&format!("not writable: {name}")))
-    }
-}
-
-/// `_write_logged_changes`: the log line, then the file; the log is put back when the file cannot be written.
-fn write(path: &Path, (old, new): (&str, &str), now: &str, handle: &str) -> Result<(), Outcome> {
-    let log = path.with_file_name(CURATION_LOG);
-    let kept = std::fs::read(&log).ok();
-    log_text_before(path, (handle, "topics"), old, now)
-        .map_err(|error| refused(&files::io_error(&log, &error).message))?;
-    match std::fs::read(path) {
-        Ok(now_bytes) if now_bytes == old.as_bytes() => {}
-        _ => {
-            restore(&log, kept.as_deref());
-            // `_logged_changes_unchanged`'s ValueError, after which Python puts the log back as here
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            return Err(refused(&format!(
-                "{name} changed since it was read, so nothing was written: run the command again"
-            )));
-        }
-    }
-    safe_io::replace_file(path, new.as_bytes(), None).map_err(|error| {
-        restore(&log, kept.as_deref());
-        refused(&files::io_error(path, &error).message)
-    })
-}
-
-fn restore(log: &Path, kept: Option<&[u8]>) {
-    match kept {
-        Some(bytes) => {
-            let _ = safe_io::replace_file(log, bytes, None);
-        }
-        None => {
-            let _ = std::fs::remove_file(log);
-        }
+/// The one file of the command, as it was read and as it will be written.
+fn change_of(path: &Path, (old, new): (&str, &str)) -> Change {
+    Change {
+        path: path.to_owned(),
+        old: old.as_bytes().to_vec(),
+        new: new.as_bytes().to_vec(),
     }
 }
 
@@ -234,12 +198,15 @@ pub fn replace_topics(call: &TopicsRequest) -> Outcome {
     if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
         return Outcome::unported("a curation log Python cannot append to");
     }
-    if let Err(outcome) = writable(&path, &name) {
-        return outcome;
+    let changes = [change_of(&path, (&old, &new))];
+    if let Err(message) = require_writable(&changes) {
+        return refused(&message);
     }
     let now = usage::utc_stamp(call.env);
-    if let Err(outcome) = write(&path, (&old, &new), &now, handle) {
-        return outcome;
+    let log = path.with_file_name(CURATION_LOG);
+    let write_log = || log_text_before(&path, (handle, "topics"), &old, &now);
+    if let Err(message) = write_logged(&changes, &log, &write_log) {
+        return refused(&message);
     }
     usage::log_usage(
         Some(root),

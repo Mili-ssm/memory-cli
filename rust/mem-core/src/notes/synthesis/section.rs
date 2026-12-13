@@ -346,5 +346,87 @@ pub(super) fn append(
     })
 }
 
+/// `_section_lines`: the index of the one section `handle` of a file that loads, or Python's refusal. The summary
+/// is refused as the section of a rename or a removal.
+fn lone_section(doc: &Doc, name: &str, handle: &str) -> Result<usize, Refused> {
+    let quoted = || {
+        let mut out = String::new();
+        repr_str(&mut out, handle);
+        out
+    };
+    let mut named = doc
+        .sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| section.handle == handle);
+    let Some((at, _)) = named.next() else {
+        return refuse(format!("no section {} in s:{name}", quoted()));
+    };
+    if named.next().is_some() {
+        return refuse(format!(
+            "the handle {} is repeated in s:{name}: rename one heading by hand",
+            quoted()
+        ));
+    }
+    if handle == SUMMARY {
+        return refuse("the summary cannot be renamed or removed");
+    }
+    Ok(at)
+}
+
+/// `renamed_section`: the file with the heading of the section `handle` of the synthesis `name` replaced by
+/// `heading`; the text stays. The edited handle is the new one.
+pub(super) fn renamed(
+    file: &str,
+    (name, handle): (&str, &str),
+    heading: &str,
+    today: &str,
+) -> Result<Edited, Refused> {
+    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let at = lone_section(&doc, name, handle)?;
+    let heading = py::squash(heading);
+    if !heading.is_ascii() {
+        return Err("a heading with an accent".into());
+    }
+    let new = handle_of(&heading);
+    if new.is_empty() {
+        return refuse("the heading has no letters or digits");
+    }
+    let taken = doc.sections.iter().any(|section| section.handle == new);
+    if new == SUMMARY || (new != handle && taken) {
+        return refuse(format!("a section with the handle '{new}' already exists"));
+    }
+    let line = format!("## {heading}");
+    let mut lines = doc.lines.clone();
+    lines[doc.sections[at].heading] = &line;
+    Ok(Edited {
+        text: bumped(&lines.join("\n"), today),
+        handle: new,
+    })
+}
+
+/// `without_section`: the file with the heading and the text of the section `handle` taken out; every other byte stays.
+pub(super) fn without(
+    file: &str,
+    (name, handle): (&str, &str),
+    today: &str,
+) -> Result<String, Refused> {
+    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let at = lone_section(&doc, name, handle)?;
+    let target = &doc.sections[at];
+    let mut lines = doc.lines.clone();
+    lines.drain(target.heading..target.end);
+    if at + 1 == doc.sections.len() {
+        // the last one: the file ends with the text before it and one newline
+        while lines.len() > 1
+            && lines[lines.len() - 1].is_empty()
+            && lines[lines.len() - 2].is_empty()
+        {
+            lines.pop();
+        }
+    }
+    Ok(bumped(&lines.join("\n"), today))
+}
+
 #[cfg(test)]
 mod tests;
