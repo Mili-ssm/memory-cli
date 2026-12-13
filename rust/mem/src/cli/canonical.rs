@@ -4,8 +4,8 @@
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an
-//! option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`, `--help` and its
-//! abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text. It never
+//! `=` value of an option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`,
+//! `--help` and its abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text. It never
 //! guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
 //! line. `mem-settle` (`bin/mem-settle.rs`) does not normalize: it defers such forms.
 
@@ -104,8 +104,12 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             return stop(args, at, out);
         };
         let pushed: Vec<OsString> = match (opt.takes, explicit) {
-            (Takes::Nothing, None) => vec![long.into()],
-            (Takes::One, Some(value)) if !value.is_empty() && !value.starts_with('-') => {
+            // an optional or a several-valued option reads the words after it as the commands read them
+            (Takes::Nothing | Takes::Optional | Takes::Several, None) => vec![long.into()],
+            // `--more=x` is `--more x`; `--read=x` is not `--read x` (a word after it is not another value)
+            (Takes::One | Takes::Optional, Some(value))
+                if !value.is_empty() && !value.starts_with('-') =>
+            {
                 vec![long.into(), value.into()]
             }
             (Takes::One, None) => {
@@ -232,6 +236,22 @@ mod tests {
     }
 
     #[test]
+    fn an_optional_or_several_valued_option_keeps_the_words_after_it() {
+        assert_eq!(
+            canon(&["rules", "--mor", "api", "--lay", "flat"]),
+            ["rules", "--more", "api", "--layout", "flat"]
+        );
+        assert_eq!(canon(&["rules", "--more=api"]), ["rules", "--more", "api"]);
+        assert_eq!(
+            canon(&["rules", "--rea", "a", "b"]),
+            ["rules", "--read", "a", "b"]
+        );
+        // `--read=a b` leaves `b` a stray word for argparse: it stays as written
+        same(&["rules", "--read=a", "b"]);
+        same(&["rules", "--more="]);
+    }
+
+    #[test]
     fn what_argparse_would_refuse_or_read_unclearly_stays() {
         // ambiguous (`--s` is `--source`, `--seen-on`)
         same(&["confirm", "--s", "x"]);
@@ -331,10 +351,10 @@ mod tests {
             run(&["group", "alias", "--cla", "x"]),
             ["group", "alias", "--cla", "x"]
         );
-        // an option of several values stops the walk
+        // an option of several values keeps its words, and the walk goes on after them
         assert_eq!(
             run(&["group", "leaf", "--many", "x", "--cla", "y"]),
-            ["group", "leaf", "--many", "x", "--cla", "y"]
+            ["group", "leaf", "--many", "x", "--claim", "y"]
         );
         // `--cl` is `--claim` or `--clip`
         assert_eq!(

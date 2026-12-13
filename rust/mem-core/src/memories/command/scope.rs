@@ -158,23 +158,7 @@ impl Scopes<'_> {
         };
         for name in names.iter().filter(|name| held(own, name).is_none()) {
             let named_in_global = held(&self.global, name).is_some();
-            if let Some(parent) = self.parent_holder(name)? {
-                let project = self.root.as_deref().unwrap_or(&self.cwd);
-                let Some(to) = relative_path(project, &parent) else {
-                    return defer_unported("a project path that is not plain");
-                };
-                let Some(folder_name) = parent.file_name() else {
-                    return defer_unported("a project folder with no name");
-                };
-                let holder = Holder {
-                    relation: "parent",
-                    owner: format!(
-                        "{} ({})",
-                        folder_name.to_string_lossy(),
-                        self.relative_to_here(&parent)?
-                    ),
-                    to,
-                };
+            if let Some(holder) = self.parent_holder_of(name)? {
                 let hint = if naming == Naming::GlobalFlag && named_in_global {
                     "; to change the global record, pass --global"
                 } else {
@@ -192,6 +176,41 @@ impl Scopes<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// `visible.parent_holders` for one handle, as the holder `_parent_message` words: the nearest parent project
+    /// whose memories hold it.
+    fn parent_holder_of(&self, name: &str) -> Result<Option<Holder>, Outcome> {
+        let Some(parent) = self.parent_holder(name)? else {
+            return Ok(None);
+        };
+        let project = self.root.as_deref().unwrap_or(&self.cwd);
+        let Some(to) = relative_path(project, &parent) else {
+            return defer_unported("a project path that is not plain");
+        };
+        let Some(folder_name) = parent.file_name() else {
+            return defer_unported("a project folder with no name");
+        };
+        Ok(Some(Holder {
+            relation: "parent",
+            owner: format!(
+                "{} ({})",
+                folder_name.to_string_lossy(),
+                self.relative_to_here(&parent)?
+            ),
+            to,
+        }))
+    }
+
+    /// `_parent_message` as `--read` answers it: the refusal for a handle the project does not hold but a parent
+    /// project does.
+    pub(in crate::memories) fn parent_refusal(
+        &self,
+        name: &str,
+    ) -> Result<Option<Outcome>, Outcome> {
+        Ok(self
+            .parent_holder_of(name)?
+            .map(|holder| refuse(&holder.message(name))))
     }
 
     /// `_relative_to_here`: the path of a project folder from the working folder.

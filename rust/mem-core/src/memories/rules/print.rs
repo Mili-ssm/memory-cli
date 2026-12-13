@@ -122,7 +122,10 @@ pub fn more_lines(choice: &Choice, topic: Option<&str>) -> Vec<String> {
     if shown.is_empty() {
         lines.push(format!(
             "No lessons left out{}",
-            topic.map_or_else(|| ".".to_owned(), |t| format!(" under {t}."))
+            // an empty topic matches nothing and is not named, as Python's `if topic` has it
+            topic
+                .filter(|t| !t.is_empty())
+                .map_or_else(|| ".".to_owned(), |t| format!(" under {t}."))
         ));
         return lines;
     }
