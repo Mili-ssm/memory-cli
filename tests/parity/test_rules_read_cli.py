@@ -130,7 +130,11 @@ READ = {
 @pytest.mark.parametrize("case", list(READ))
 def test_read_marks_short_forms_as_python_does(case, lone, machine, tmp_path):
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(["rules", *READ[case]])])
-    assert code == (2 if case in {"with-unread", "dead", "unknown", "unknown-prefixed", "negative-number"} else 0)
+    assert code == (
+        2
+        if case in {"with-unread", "dead", "unknown", "unknown-prefixed", "negative-number"}
+        else 0
+    )
     assert out or err
 
 
@@ -165,7 +169,9 @@ def test_a_store_that_cannot_be_written_refuses_the_project_target(lone, machine
         Call(["rules", "--read", "all"], env=env),
     ]
     results = compare(lone, machine, tmp_path, calls)
-    assert all(code == 2 and "this project is the store" in err for code, _, err in results), results
+    assert all(code == 2 and "this project is the store" in err for code, _, err in results), (
+        results
+    )
 
 
 # --- what stays with Python -------------------------------------------------------------------------------------
