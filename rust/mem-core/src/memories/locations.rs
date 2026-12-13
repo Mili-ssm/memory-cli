@@ -135,7 +135,7 @@ impl<'a> Locations<'a> {
         if let Some(known) = self.resolved.borrow().get(project) {
             return known.clone();
         }
-        let answer = self.decide(project, &|| git_remotes(project));
+        let answer = self.decide(project, &|| git_remotes(project, self.env));
         self.resolved
             .borrow_mut()
             .insert(project.to_owned(), answer.clone());

@@ -190,7 +190,7 @@ pub fn link_candidate(
     if env.get("MEM_SANDBOX") == Some("1") {
         return Ok(None);
     }
-    let remotes = match git_remotes_all(project)? {
+    let remotes = match git_remotes_all(project, env)? {
         Some(remotes) if !remotes.is_empty() => remotes,
         _ => return Ok(None),
     };
@@ -216,7 +216,7 @@ pub fn link_candidate(
             ));
         }
     }
-    if remotes.iter().any(|r| find_by_remote(&links, r).is_some()) || is_submodule(project) {
+    if remotes.iter().any(|r| find_by_remote(&links, r).is_some()) || is_submodule(project, env) {
         return Ok(None);
     }
     if std::fs::symlink_metadata(project.join(crate::memories::PROJECT_DIR)).is_ok()

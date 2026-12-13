@@ -1,6 +1,7 @@
 //! The git calls of location resolution (`locations._toplevel`, `_main_worktree`, `_git_urls`): the same commands,
 //! one timeout each, any failure is `None`.
 
+use crate::config::Env;
 use crate::platform::executables::program;
 use crate::py::{splitlines, strip};
 use std::io::Read;
@@ -18,12 +19,22 @@ struct Finished {
     stdout: Vec<u8>,
 }
 
-/// `git -C cwd args...`; `None` when git cannot start, is killed after `timeout` or ends by a signal. `LC_ALL=C`
-/// as `_git_urls` runs it.
-fn run(cwd: &Path, args: &[&str], timeout: Option<Duration>, c_locale: bool) -> Option<Finished> {
+/// `git -C cwd args...`; `None` when git cannot start, is killed after `timeout` or ends by a signal. With `env`,
+/// git runs as `_git_urls` and `_is_submodule` run it: in exactly that environment plus `PATH` of the process, and
+/// `LC_ALL=C`; without, it inherits the process environment.
+fn run(
+    cwd: &Path,
+    args: &[&str],
+    timeout: Option<Duration>,
+    env: Option<&Env>,
+) -> Option<Finished> {
     let mut command = Command::new(program("git", None, false).ok()?);
-    if c_locale {
-        command.env("LC_ALL", "C");
+    if let Some(env) = env {
+        command.env_clear();
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+        command.envs(env.vars()).env("LC_ALL", "C");
     }
     let mut child = command
         .arg("-C")
@@ -64,7 +75,7 @@ fn run(cwd: &Path, args: &[&str], timeout: Option<Duration>, c_locale: bool) -> 
 
 /// The UTF-8 stdout of a call that succeeds; `None` on any failure or timeout.
 fn stdout_of(cwd: &Path, args: &[&str], timeout: Option<Duration>) -> Option<String> {
-    let done = run(cwd, args, timeout, false)?;
+    let done = run(cwd, args, timeout, None)?;
     (done.code == 0)
         .then(|| String::from_utf8(done.stdout).ok())
         .flatten()
@@ -117,19 +128,19 @@ pub(crate) fn tracked_listing(project: &Path) -> Option<Vec<u8>> {
         project,
         &["ls-files", "-z", "--recurse-submodules", "--", ".memory"],
         Some(Duration::from_secs(2)),
-        false,
+        None,
     )?;
     (done.code == 0).then_some(done.stdout)
 }
 
 /// `_git_urls`: the `remote.<name>.url` lines of the configuration. `Some(empty)` when no key matches (git exits
 /// with 1), `None` when git fails or times out.
-pub(super) fn url_lines(project: &Path) -> Option<Vec<String>> {
+pub(super) fn url_lines(project: &Path, env: &Env) -> Option<Vec<String>> {
     let done = run(
         project,
         &["config", "--get-regexp", r"^remote\..*\.url$"],
         Some(CONFIG_TIMEOUT),
-        true,
+        Some(env),
     )?;
     match done.code {
         1 => Some(Vec::new()),
@@ -142,12 +153,12 @@ pub(super) fn url_lines(project: &Path) -> Option<Vec<String>> {
 }
 
 /// `_is_submodule`: the repository is a submodule, or git cannot say (it is not linked on a guess).
-pub(super) fn is_submodule(project: &Path) -> bool {
+pub(super) fn is_submodule(project: &Path, env: &Env) -> bool {
     let done = run(
         project,
         &["rev-parse", "--show-superproject-working-tree"],
         Some(CONFIG_TIMEOUT),
-        true,
+        Some(env),
     );
     done.is_none_or(|done| {
         done.code != 0 || !strip(&String::from_utf8_lossy(&done.stdout)).is_empty()

@@ -12,7 +12,9 @@
 //! could not read it again.
 //!
 //! A typed project call (no origin) that the owner's `link-remotes` file consents to link runs the native `mem
-//! projects link` first (`link.rs`), decided before any write. One situation defers more than it looks: one live memory in the folder with text outside
+//! projects link` first (`link.rs`), decided before any write. The link is the one write a deferral may follow:
+//! the lines it prints go back to the caller in [`Remembered::announced`], to be printed before the answer or the
+//! hand-over (the contract is on that type). One situation defers more than it looks: one live memory in the folder with text outside
 //! the `STABLE` allowlist of `text.rs` defers every write in that folder.
 
 mod fields;
@@ -618,55 +620,100 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     ))
 }
 
+/// What `mem remember` answers: the outcome, and the lines Python printed before it reached that outcome.
+///
+/// `announced` is the notice of an automatic link and the linker's own notices. They are NOT part of the outcome:
+/// the caller prints them on standard error first, whatever the outcome is. For a [`Outcome::Done`] they come
+/// before its own standard error, where Python prints them. For an [`Outcome::Defer`] after the project was
+/// linked they must still be printed before the hand-over, because Python then finds the project linked and prints
+/// nothing about it. A deferral before the link, or after a notice that the store holds the folder already, has
+/// `announced` empty: Python prints those lines itself.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Remembered {
+    pub outcome: Outcome,
+    pub announced: String,
+}
+
+impl Remembered {
+    fn plain(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            announced: String::new(),
+        }
+    }
+}
+
+/// The lines of the link step and whether the link was written.
+struct Linking {
+    lines: String,
+    written: bool,
+}
+
 /// Runs the command: every refusal and every reason to defer that reads no record is settled first, as Python
 /// does before it takes the write lock, so such an answer never creates the lock file or its state folder; the
 /// load, the duplicate check and the write run under the lock. Nothing is written when the answer is
-/// [`Outcome::Defer`].
+/// [`Outcome::Defer`] before the link; a link already written stays (Python continues in the linked folder), and
+/// its lines are in [`Remembered::announced`].
 #[must_use]
-pub fn run(call: &Call) -> Outcome {
+pub fn run(call: &Call) -> Remembered {
     let first = match settle(call) {
         Ok(plan) => plan,
-        Err(outcome) => return outcome,
+        Err(outcome) => return Remembered::plain(outcome),
     };
     // the records of the folder are what the linked folder will hold: any hand-over for them comes before the link
     if let Some(outcome) = deferral_before_lock(call, &first) {
-        return outcome;
+        return Remembered::plain(outcome);
     }
-    let (plan, lines) = match link::decide(call, &first.target) {
-        Err(outcome) => return outcome,
-        Ok(link::Decision::Stay) => (first, String::new()),
-        Ok(link::Decision::Notice(notice)) => (first, notice),
-        Ok(link::Decision::Link) => match linked(call, first) {
+    let (plan, linking) = match link::decide(call, &first.target) {
+        Err(outcome) => return Remembered::plain(outcome),
+        Ok(link::Decision::Stay) => (first, no_link(String::new())),
+        Ok(link::Decision::Notice(notice)) => (first, no_link(notice)),
+        Ok(link::Decision::Link(slug)) => match linked(call, first, &slug) {
             Ok(done) => done,
-            Err(outcome) => return outcome,
+            Err(answer) => return answer,
         },
     };
-    let answer = deferral_before_lock(call, &plan)
+    let outcome = deferral_before_lock(call, &plan)
         .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan)));
-    match answer {
-        Outcome::Done {
-            stdout,
-            stderr,
-            code,
-        } => done(stdout, lines + &stderr, code),
-        deferred @ Outcome::Defer(_) => deferred,
+    // a notice that the store holds the folder is Python's to print again when it takes the call over
+    let announced = if matches!(outcome, Outcome::Defer(_)) && !linking.written {
+        String::new()
+    } else {
+        linking.lines
+    };
+    Remembered { outcome, announced }
+}
+
+fn no_link(lines: String) -> Linking {
+    Linking {
+        lines,
+        written: false,
     }
 }
 
 /// Links the project and answers the plan for the folder it now has, with the lines the link prints; the plan it
-/// had when the linker refuses (Python keeps writing in `.memory/`).
-fn linked(call: &Call, first: Plan) -> Result<(Plan, String), Outcome> {
-    let Some(notices) = link::carry_out(call, call.cwd)? else {
-        return Ok((first, String::new()));
+/// had when the linker refuses (Python keeps writing in `.memory/`). `Err` is the answer of a call that ends after
+/// the link was written: it carries the lines too.
+fn linked(call: &Call, first: Plan, slug: &str) -> Result<(Plan, Linking), Remembered> {
+    let notices = match link::carry_out(call, call.cwd) {
+        Ok(Some(notices)) => notices,
+        Ok(None) => return Ok((first, no_link(String::new()))),
+        Err(outcome) => return Err(Remembered::plain(outcome)),
     };
-    let plan = settle(call)?;
-    let slug = match (&plan.target.project, plan.target.folder.file_name()) {
-        (Some(project), Some(name)) if plan.target.folder.parent() != Some(project) => {
-            name.to_string_lossy().into_owned()
-        }
-        _ => return Ok((plan, String::new())),
-    };
-    Ok((plan, link::announced(&slug) + &notices))
+    let lines = link::announced(slug) + &notices;
+    match settle(call) {
+        Ok(plan) => Ok((
+            plan,
+            Linking {
+                lines,
+                written: true,
+            },
+        )),
+        Err(outcome) => Err(Remembered {
+            outcome,
+            announced: lines,
+        }),
+    }
 }
 
 /// The reasons to defer that read the records, asked once before the lock so such a deferral leaves no lock file

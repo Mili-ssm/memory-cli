@@ -3,6 +3,7 @@
 
 use super::Refusal;
 use super::git::url_lines;
+use crate::config::Env;
 use crate::py::strip;
 use std::collections::HashMap;
 use std::path::Path;
@@ -91,19 +92,23 @@ pub(crate) fn normalize_remote(url: &str) -> Option<String> {
 /// `git_remotes`: the normalized remotes of the repository at `project`, `origin` first, then the others by name.
 /// `Ok(None)` when git fails or times out. A URL whose reading depends on Python's version (a control character, a
 /// bracket) is [`Refusal::Python`].
-pub(crate) fn git_remotes(project: &Path) -> Result<Option<Vec<String>>, Refusal> {
-    remotes_of(project, false)
+pub(crate) fn git_remotes(project: &Path, env: &Env) -> Result<Option<Vec<String>>, Refusal> {
+    remotes_of(project, env, false)
 }
 
 /// `git_remotes(all_or_none=True)`: a remote that does not normalize makes the answer empty, because the caller
 /// must not decide on a part of the remotes.
-pub(super) fn git_remotes_all(project: &Path) -> Result<Option<Vec<String>>, Refusal> {
-    remotes_of(project, true)
+pub(super) fn git_remotes_all(project: &Path, env: &Env) -> Result<Option<Vec<String>>, Refusal> {
+    remotes_of(project, env, true)
 }
 
-fn remotes_of(project: &Path, all_or_none: bool) -> Result<Option<Vec<String>>, Refusal> {
+fn remotes_of(
+    project: &Path,
+    env: &Env,
+    all_or_none: bool,
+) -> Result<Option<Vec<String>>, Refusal> {
     let lines = if project.is_dir() {
-        let Some(lines) = url_lines(project) else {
+        let Some(lines) = url_lines(project, env) else {
             return Ok(None);
         };
         lines

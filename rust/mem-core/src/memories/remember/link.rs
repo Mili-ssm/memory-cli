@@ -4,7 +4,8 @@
 //!
 //! Decided before the first write ([`decide`]); carried out by [`carry_out`], which is the native `mem projects
 //! link`. A call this port cannot answer the way Python does is [`Outcome::Defer`] from `decide`, before the link
-//! or the memory is written.
+//! or the memory is written. The lines a link prints (`announced` and the linker's notices) are returned to the
+//! caller of `remember::run`, which prints them before anything else (see `Remembered`).
 
 use super::{Call, Target};
 use crate::config::{is_store, resolve_store};
@@ -19,8 +20,8 @@ pub(super) enum Decision {
     Stay,
     /// The store already has a folder named so: the notice for standard error, and the memory stays in `.memory/`.
     Notice(String),
-    /// Link the project, then write in its new folder.
-    Link,
+    /// Link the project under this slug, then write in its new folder.
+    Link(String),
 }
 
 /// `_remember_auto_link`'s conditions and `_link_candidate`: reads only.
@@ -58,7 +59,7 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
     if in_read_only_store(call.store, &[project, &store.join("projects").join(&slug)]) {
         return defer_unported("a read-only store");
     }
-    Ok(Decision::Link)
+    Ok(Decision::Link(slug))
 }
 
 /// `_link_now` for the native linker: `Some(notices)` once the project is linked (the linker's own notices),

@@ -145,7 +145,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let Ok(Some(project)) = locations.project_root(cwd, None) else {
         return defer_unported("no project");
     };
-    let Ok(Some(remotes)) = git_remotes(&project) else {
+    let Ok(Some(remotes)) = git_remotes(&project, env) else {
         return defer_unported("remotes git did not report");
     };
     let Some(link) = link_to_leave(env, &project, &links, &remotes)? else {
