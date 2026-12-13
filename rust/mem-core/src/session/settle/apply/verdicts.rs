@@ -1,15 +1,15 @@
 //! The verdicts file `mem settle apply --verdicts F` reads before it takes any lock (`settle.py::_settle_apply`):
 //! `json.loads(Path(F).read_text(encoding="utf-8"))`.
 //!
-//! The port reads a file Python reads the same way (UTF-8, no byte order mark, JSON with unique keys whose
-//! numbers fit 64 bits). Anything else is [`Outcome::Defer`]: Python words the error with its own exception text,
-//! which the port reproduces only for a file that does not exist.
+//! The port reads a file Python reads the same way (JSON with unique keys whose numbers fit 64 bits) and words
+//! the refusals Python words: a file that cannot be opened or decoded, and JSON `syntax::check` places. What only
+//! Python's value model holds, or words by its version, is [`Outcome::Defer`].
 
-use crate::files::io_error;
+use crate::files::{decode_utf8, io_error};
 use crate::memories::{Outcome, defer_unported, done};
+use crate::py::json::syntax::{self, Check};
 use crate::py::universal_newlines;
 use crate::session::settle::state::Json;
-use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 /// What reading the file gave.
@@ -38,6 +38,15 @@ fn normal(arg: &str) -> PathBuf {
         .collect()
 }
 
+/// The refusal Python prints for a verdicts file it cannot read: `mem: cannot read the verdicts: {why}`, exit 2.
+fn cannot_read(why: &str) -> Read {
+    Read::Unreadable(done(
+        String::new(),
+        format!("mem: cannot read the verdicts: {why}\n"),
+        2,
+    ))
+}
+
 /// Reads the verdicts named by `arg`.
 ///
 /// # Errors
@@ -45,27 +54,27 @@ fn normal(arg: &str) -> PathBuf {
 pub(super) fn read(arg: &str) -> Result<Read, Outcome> {
     let bytes = match std::fs::read(arg) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound && plain(arg) => {
-            let text = io_error(&normal(arg), &error).message;
-            return Ok(Read::Unreadable(done(
-                String::new(),
-                format!("mem: cannot read the verdicts: {text}\n"),
-                2,
-            )));
+        Err(error) if plain(arg) => {
+            return Ok(cannot_read(&io_error(&normal(arg), &error).message));
         }
-        Err(_) => return defer_unported("a verdicts file Python words the failure of"),
-    };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return defer_unported("verdicts that are not UTF-8");
-    };
-    if text.starts_with('\u{feff}') {
-        return defer_unported("verdicts with a byte order mark");
-    }
-    match serde_json::from_str::<Json>(&universal_newlines(&text)) {
-        Ok(rows) => Ok(Read::Rows(rows)),
         Err(_) => {
-            defer_unported("verdicts JSON that Python words the error of or reads differently")
+            return defer_unported("a verdicts path whose failure Python words with its own repr");
         }
+    };
+    let text = match decode_utf8(bytes) {
+        Ok(text) => universal_newlines(&text),
+        Err(error) => return Ok(cannot_read(&error.message)),
+    };
+    match syntax::check(&text) {
+        Check::Refused(why) => return Ok(cannot_read(&why)),
+        Check::Beyond(why) => return defer_unported(why),
+        Check::Valid => {}
+    }
+    match serde_json::from_str::<Json>(&text) {
+        Ok(rows) => Ok(Read::Rows(rows)),
+        Err(_) => defer_unported(
+            "verdicts JSON with NaN, Infinity, a lone surrogate, a repeated key or a number past 64 bits",
+        ),
     }
 }
 
@@ -88,33 +97,75 @@ mod tests {
         assert!(matches!(read(&arg), Ok(Read::Rows(_))));
     }
 
+    fn refusal(text: &str) -> String {
+        let (_folder, arg) = file(text);
+        let Ok(Read::Unreadable(Outcome::Done { stderr, code, .. })) = read(&arg) else {
+            panic!("not answered: {text:?}");
+        };
+        assert_eq!(code, 2);
+        stderr
+    }
+
     #[test]
-    fn what_python_reads_differently_or_words_itself_is_deferred() {
+    fn what_only_pythons_value_model_holds_is_deferred() {
         for text in [
             "NaN",
             "[Infinity]",
             "{\"a\": 1, \"a\": 2}",
             "[\"\\ud800\"]",
             "[1e999]",
-            "\u{feff}[]",
-            "[",
             "[true]",
-            "",
+            "[1,]",
         ] {
             let (_folder, arg) = file(text);
             assert!(matches!(read(&arg), Err(Outcome::Defer(_))), "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_json_python_refuses_is_worded_as_it_does() {
+        for (text, why) in [
+            (
+                "\u{feff}[]",
+                "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
+            ),
+            ("[", "Expecting value: line 1 column 2 (char 1)"),
+            ("", "Expecting value: line 1 column 1 (char 0)"),
+            (
+                "[1\r\n2]",
+                "Expecting ',' delimiter: line 2 column 1 (char 3)",
+            ),
+        ] {
+            assert_eq!(
+                refusal(text),
+                format!("mem: cannot read the verdicts: {why}\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_no_text_or_no_file_is_worded_as_python_does() {
         let folder = tempfile::tempdir().expect("tempdir");
         let path = folder.path().join("raw.json");
-        std::fs::write(&path, [0xff, 0xfe]).expect("written");
-        assert!(matches!(
-            read(path.to_str().expect("utf-8")),
-            Err(Outcome::Defer(_))
-        ));
-        assert!(matches!(
-            read(folder.path().to_str().expect("utf-8")),
-            Err(Outcome::Defer(_))
-        ));
+        std::fs::write(&path, [b'[', 0xff]).expect("written");
+        let Ok(Read::Unreadable(Outcome::Done { stderr, .. })) =
+            read(path.to_str().expect("utf-8"))
+        else {
+            panic!("not answered");
+        };
+        assert_eq!(
+            stderr,
+            "mem: cannot read the verdicts: 'utf-8' codec can't decode byte 0xff in position 1: invalid start byte\n"
+        );
+        #[cfg(unix)]
+        {
+            let Ok(Read::Unreadable(Outcome::Done { stderr, .. })) =
+                read(folder.path().to_str().expect("utf-8"))
+            else {
+                panic!("not answered");
+            };
+            assert!(stderr.contains("[Errno 21] Is a directory: '"), "{stderr}");
+        }
     }
 
     #[test]
