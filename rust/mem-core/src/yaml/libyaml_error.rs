@@ -6,6 +6,9 @@
 //! cuts the message to that first line. Anything this module cannot vouch for is `None`: a reader error (invalid
 //! characters), and a text with an anchor, an alias or a second document before the failure, because PyYAML composes
 //! while it parses and its composer errors would then come first.
+//!
+//! Python falls back to the pure-Python `SafeLoader` (other wording, e.g. "mapping values are not allowed here") only
+//! when PyYAML was built without libyaml; the published wheels bundle it, so the binary follows the C parser's words.
 
 use libyaml_safer::{ErrorKind, EventData, Parser};
 

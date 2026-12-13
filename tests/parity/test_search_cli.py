@@ -192,7 +192,7 @@ def test_search_links_count_reference_definitions(lone_commands, clean_machine, 
     assert "knowledge/cache/ref-only.md" in out
 
 
-def test_a_skipped_memory_file_is_left_to_python(
+def test_a_skipped_memory_file_is_answered_natively_unless_unmapped(
     commands, machine, clean_machine, lone_commands, tmp_path
 ):
     """The machine's broken probe (`claim: [oops`) is one PyYAML words and the binary copies, so it answers natively;
