@@ -1,8 +1,9 @@
 //! `mem project-synthesis add` (`commands/synthesis.py` `_ps_add`, `syntheses/project.py` `write_part`): a part, with
 //! the stamp of the commit it was written at, written into one of the four syntheses of a project's memory folder.
 //!
-//! Native for a call that Python answers with success. The decisions come first and any of them can hand the call to
-//! Python: the project and its folders, the text, the secret scan, the paths against the working tree, the symlink
+//! Native for a call that Python answers with success, and for the refusals it words in `ProjectSynthesisError` (paths,
+//! heading, text, a file that does not load: `mem: <message>`, exit 2). The decisions come first and any of them can
+//! hand the call to Python: the project and its folders, the text, the secret scan, the paths against the working tree, the symlink
 //! guard (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the writes, in Python's
 //! order: the folder (a new file only), the file. Python takes no write lock, writes no usage line and refreshes no
 //! registry for this command. The warning about uncommitted files comes after the write, from what git said before it
@@ -142,7 +143,7 @@ fn new_text(
     let Some(text) = text else {
         return defer_unported("a synthesis that cannot be read");
     };
-    plan::merged(&text, &part.handle, block, today).or_else(defer_unported)
+    plan::merged(&format!("{name}.md"), &text, &part.handle, block, today).map_err(answered)
 }
 
 /// Runs `mem project-synthesis add`: the answer, or `Defer` before anything was written.

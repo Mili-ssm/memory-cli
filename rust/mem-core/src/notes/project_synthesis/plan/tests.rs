@@ -135,6 +135,7 @@ fn a_part_is_added_or_replaced_in_place() {
     let first = fresh("plans", &built(None), "2026-12-01").expect("fresh");
     let other = clean_part("Other", "more").expect("clean");
     let added = merged(
+        "plans.md",
         &first,
         "other",
         &block(&other, &paths(&["c"]), "2026-12-08", Some("0123456789ab")),
@@ -147,6 +148,7 @@ fn a_part_is_added_or_replaced_in_place() {
     );
     let part = clean_part("Part", "new text").expect("clean");
     let replaced = merged(
+        "plans.md",
         &added,
         "part",
         &block(&part, &paths(&["a"]), "2026-12-09", None),
@@ -160,19 +162,48 @@ fn a_part_is_added_or_replaced_in_place() {
 }
 
 #[test]
-fn a_file_python_refuses_or_reads_differently_is_refused() {
+fn a_file_python_refuses_is_refused_in_its_words() {
+    let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
+    let block = built(None);
+    let titleless = "no valid frontmatter with a title";
+    let again = "\n## part\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n";
+    for (text, words) in [
+        (
+            good.replace("title: Plans\n", "title: 3\n"),
+            titleless.to_owned(),
+        ),
+        (good.replace("title: Plans\n", ""), titleless.to_owned()),
+        ("no frontmatter\n".to_owned(), titleless.to_owned()),
+        (
+            good.replace("Covers: a, b | updated 2026-12-08 at no-commit", "no stamp"),
+            "the part `Part` (line 7) does not end with a stamp".to_owned(),
+        ),
+        (
+            format!("{good}{again}"),
+            "the heading `part` (line 13) has an empty or repeated handle".to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            merged("plans.md", &text, "part", &block, "2026-12-08").err(),
+            Some(Refusal::Python(format!("plans.md: {words}"))),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_this_port_reads_differently_is_unjudged() {
     let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
     let block = built(None);
     for text in [
         good.replace('\n', "\r\n"),
-        good.replace("title: Plans\n", "title: 3\n"),
-        good.replace("title: Plans\n", ""),
-        good.replace("Covers: a, b | updated 2026-12-08 at no-commit", "no stamp"),
-        format!("{good}\n## Part\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"),
-        "no frontmatter\n".to_owned(),
+        format!("{good}\n## \u{e9}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"),
     ] {
         assert!(
-            merged(&text, "part", &block, "2026-12-08").is_err(),
+            matches!(
+                merged("plans.md", &text, "part", &block, "2026-12-08"),
+                Err(Refusal::Unjudged(_))
+            ),
             "{text:?}"
         );
     }

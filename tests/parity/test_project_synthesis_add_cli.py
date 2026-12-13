@@ -494,36 +494,10 @@ DEFERRED = {
     "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
     "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
     "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
-    "file-without-stamp": (
-        add(),
-        {},
-        with_body(
-            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"Covers:", b"Cover:"))
-        ),
-    ),
-    "file-without-title": (
-        add(),
-        {},
-        with_body(
-            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"title: Plans\n", b""))
-        ),
-    ),
     "file-with-crlf": (
         add(),
         {},
         with_body(BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"\n", b"\r\n"))),
-    ),
-    "file-repeated-handle": (
-        add(),
-        {},
-        with_body(
-            BODY,
-            memory_file(
-                "syntheses/plans.md",
-                GOOD_FILE
-                + b"\n## Old\n\nAgain.\n\nCovers: README.md | updated 2026-01-02 at no-commit\n",
-            ),
-        ),
     ),
     "file-with-an-accented-heading": (
         add(),
@@ -565,6 +539,61 @@ REFUSED = {
         add(),
         {},
         body_of("Text\nCovers: a | updated 2026-12-06 at no-commit\n"),
+    ),
+    "file-without-stamp": (
+        add(),
+        {},
+        with_body(
+            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"Covers:", b"Cover:"))
+        ),
+    ),
+    "file-without-title": (
+        add(),
+        {},
+        with_body(
+            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"title: Plans\n", b""))
+        ),
+    ),
+    "file-repeated-handle": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            memory_file(
+                "syntheses/plans.md",
+                GOOD_FILE
+                + b"\n## Old\n\nAgain.\n\nCovers: README.md | updated 2026-01-02 at no-commit\n",
+            ),
+        ),
+    ),
+    "file-with-a-title-that-is-a-number": (
+        add(),
+        {},
+        with_body(
+            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"title: Plans", b"title: 3"))
+        ),
+    ),
+    "file-without-frontmatter": (
+        add(),
+        {},
+        with_body(BODY, memory_file("syntheses/plans.md", b"## Old\n\nno frontmatter\n")),
+    ),
+    "file-with-a-second-part-without-stamp": (
+        add(),
+        {},
+        with_body(BODY, memory_file("syntheses/plans.md", GOOD_FILE + b"\n## Other\n\ntext\n")),
+    ),
+    "text-refused-before-file": (
+        add(),
+        {},
+        with_body("", memory_file("syntheses/plans.md", GOOD_FILE.replace(b"Covers:", b"Cover:"))),
+    ),
+    "file-refused-after-path": (
+        add(paths="../x"),
+        {},
+        with_body(
+            BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"Covers:", b"Cover:"))
+        ),
     ),
     "colon-path": (add(paths="a:b"), {}, None),
     "path-before-secret": (add(paths="../x", heading="password: hunter2hunter2"), {}, None),

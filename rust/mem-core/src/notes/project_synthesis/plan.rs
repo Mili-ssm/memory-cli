@@ -241,18 +241,25 @@ pub(super) fn fresh(name: &str, block: &[String], today: &str) -> Result<String,
 /// The lines of a file, and the line and handle of each of its parts.
 type Parsed<'a> = (Vec<&'a str>, Vec<(usize, String)>);
 
-fn parts_of(text: &str) -> Result<Parsed<'_>, Refused> {
+fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
     if text.contains(['\r', '\u{feff}']) {
-        return Err("a file with a carriage return or a byte order mark");
+        return Err("a file with a carriage return or a byte order mark".into());
+    }
+    // `_check_frontmatter`, then `_parse_part` for each part in order: the first refusal is the one Python words
+    let titled = match frontmatter::split(text) {
+        None => false,
+        Some(parts) => match yaml::load(&parts.head(), Profile::Safe) {
+            Ok(Value::Map(pairs)) => pairs
+                .iter()
+                .any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")),
+            Ok(_) => false,
+            Err(_) => return Err("a frontmatter Python refuses".into()),
+        },
+    };
+    if !titled {
+        return refuse(&format!("{file}: no valid frontmatter with a title"));
     }
     let parts = frontmatter::split(text).ok_or("a file with no frontmatter")?;
-    let meta =
-        yaml::load(&parts.head(), Profile::Safe).map_err(|_| "a frontmatter Python refuses")?;
-    let titled = matches!(&meta, Value::Map(pairs)
-        if pairs.iter().any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")));
-    if !titled {
-        return Err("a frontmatter with no title");
-    }
     let lines: Vec<&str> = text.split('\n').collect();
     let first = text[..parts.end()].matches('\n').count();
     let found = headings(&lines, first);
@@ -263,14 +270,20 @@ fn parts_of(text: &str) -> Result<Parsed<'_>, Refused> {
             .iter()
             .rfind(|line| !py::strip(line).is_empty());
         if !last.is_some_and(|line| is_stamp(line)) {
-            return Err("a part that does not end with a stamp");
+            return refuse(&format!(
+                "{file}: the part `{heading}` (line {}) does not end with a stamp",
+                at + 1
+            ));
         }
         if !heading.is_ascii() {
-            return Err("a heading with an accent");
+            return Err("a heading with an accent".into());
         }
         let handle = handle_of(heading);
         if handle.is_empty() || handles.iter().any(|(_, seen)| *seen == handle) {
-            return Err("a heading with an empty or repeated handle");
+            return refuse(&format!(
+                "{file}: the heading `{heading}` (line {}) has an empty or repeated handle",
+                at + 1
+            ));
         }
         handles.push((*at, handle));
     }
@@ -280,12 +293,13 @@ fn parts_of(text: &str) -> Result<Parsed<'_>, Refused> {
 /// `_merged`: the file's text with `block` in place of the part of `handle`, or after the last part when there is
 /// none, and `updated` set to `today`.
 pub(super) fn merged(
+    file: &str,
     text: &str,
     handle: &str,
     block: &[String],
     today: &str,
-) -> Result<String, Refused> {
-    let (lines, parts) = parts_of(text)?;
+) -> Result<String, Refusal> {
+    let (lines, parts) = parts_of(file, text)?;
     let mut lines: Vec<String> = lines.into_iter().map(str::to_owned).collect();
     if let Some(n) = parts.iter().position(|(_, seen)| seen == handle) {
         let end = parts.get(n + 1).map_or(lines.len(), |(next, _)| *next);
