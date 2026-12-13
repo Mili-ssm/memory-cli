@@ -11,8 +11,10 @@
 
 use super::mover::{self, Report};
 use super::store::{self, Link};
-use super::{NO_STORE, PROJECT_FILE, can_create_files, refuse, report_lines, run_is_busy};
-use crate::config::{Env, data_dir, resolve_store};
+use super::{
+    NOT_IN_A_PROJECT, PROJECT_FILE, refuse, report_lines, run_is_busy, tree_of, writable_store,
+};
+use crate::config::{Env, data_dir};
 use crate::files::os_message;
 use crate::memories::PROJECT_DIR;
 use crate::memories::command::exclude::{self, Exclude};
@@ -29,6 +31,8 @@ const SETTINGS_LIMIT: usize = 4 * 1024;
 /// What `mem projects unlink` was asked.
 pub struct Request<'a> {
     pub env: &'a Env,
+    /// `--root`, spelled before `projects`.
+    pub root: Option<&'a str>,
     pub cwd: Option<&'a Path>,
     /// `--drop SLUG`.
     pub drop: Option<&'a str>,
@@ -54,29 +58,26 @@ fn shares_remote(link: &Link, remotes: &[String]) -> bool {
     remotes.iter().any(|r| link.remotes.contains(r))
 }
 
-/// `_store_for_projects` and `_runs_idle`: the writable store and its links; `Err` is a deferral.
-fn store_and_links(env: &Env) -> Result<Vec<Link>, Outcome> {
-    let (Some(data), Ok(store)) = (data_dir(env), resolve_store(None, env)) else {
-        return defer_unported("no data folder or an unreadable store path");
+/// `_store_for_projects`, `_runs_idle` and `_store_links` after the project: the links; `Err` is a refusal or a
+/// deferral.
+fn idle_links(env: &Env, store: &Path) -> Result<Vec<Link>, Outcome> {
+    let Some(data) = data_dir(env) else {
+        return defer_unported("no data folder");
     };
-    let Some(store) = store else {
-        return Err(refuse(NO_STORE));
-    };
-    if !crate::config::is_store(&store) || !can_create_files(&store) {
-        return defer_unported("a store Python refuses");
+    if run_is_busy(&data, store) {
+        return Err(refuse(
+            "a capture or curation run is running for this store; try again when it ends.",
+        ));
     }
-    if run_is_busy(&data, &store) {
-        return defer_unported("a run holds the store");
-    }
-    match store::read_links(&store) {
+    match store::read_links(store) {
         Some(links) => Ok(links),
         None => defer_unported("store projects Python cannot read"),
     }
 }
 
 /// `_drop`: delete the folder of a link marked unlinked.
-fn drop_link(env: &Env, slug: &str) -> Outcome {
-    let links = match store_and_links(env) {
+fn drop_link(env: &Env, root: Option<&str>, slug: &str) -> Outcome {
+    let links = match writable_store(root, env).and_then(|store| idle_links(env, &store)) {
         Ok(links) => links,
         Err(outcome) => return outcome,
     };
@@ -121,16 +122,19 @@ fn link_to_leave(
         .cloned())
 }
 
-/// `refuse_unsafe(folder)`: the files of a folder that is no symlink and holds none; `None` for a folder Python
-/// refuses or this port does not read. A missing folder holds none.
-fn safe_files(folder: &Path) -> Option<Vec<mover::Rel>> {
+/// `refuse_unsafe(folder)`: the files of a folder that is no symlink and holds none. A missing folder holds none;
+/// a path that is no folder is left to Python.
+fn safe_files(folder: &Path) -> Result<Vec<mover::Rel>, Outcome> {
     let Ok(meta) = std::fs::symlink_metadata(folder) else {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     };
-    if meta.file_type().is_symlink() || !folder.is_dir() {
-        return None;
+    if meta.file_type().is_symlink() {
+        return Err(refuse(&format!("{} is a symlink", folder.display())));
     }
-    Some(mover::files(folder)?.0)
+    if !folder.is_dir() {
+        return defer_unported("a project folder this port does not copy into");
+    }
+    Ok(tree_of(folder)?.0)
 }
 
 fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
@@ -138,13 +142,16 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let Some(cwd) = req.cwd else {
         return defer_unported("no working folder");
     };
-    let links = store_and_links(env)?;
+    let store = writable_store(req.root, env)?;
     let Ok(locations) = Locations::new(env, sandbox::active(env)) else {
         return defer_unported("a store path this port does not resolve");
     };
-    let Ok(Some(project)) = locations.project_root(cwd, None) else {
-        return defer_unported("no project");
+    let project = match locations.project_root(cwd, None) {
+        Ok(Some(project)) => project,
+        Ok(None) => return Err(refuse(NOT_IN_A_PROJECT)),
+        Err(_) => return defer_unported("a project this port does not resolve"),
     };
+    let links = idle_links(env, &store)?;
     let Ok(Some(remotes)) = git_remotes(&project, env) else {
         return defer_unported("remotes git did not report");
     };
@@ -152,23 +159,24 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         return Err(refuse("this project is not linked."));
     };
     let local = project.join(PROJECT_DIR);
-    if safe_files(&local).is_none() || local.exists() && !local.is_dir() {
-        return defer_unported("a project folder this port does not copy into");
-    }
-    let Some(files) = safe_files(&link.folder) else {
-        return defer_unported("a store folder this port does not copy from");
-    };
+    safe_files(&local)?;
+    let files = safe_files(&link.folder)?;
     if !link.bare {
         return defer_unported("a settings file with more than the link");
     }
     let text = if link.unlinked {
         None
     } else {
-        let Some(text) =
-            store::link_text(&link, Some(req.today)).filter(|t| t.len() <= SETTINGS_LIMIT)
-        else {
-            return defer_unported("a link too large for its settings file");
+        let Some(text) = store::link_text(&link, Some(req.today)) else {
+            return defer_unported("a link text this port does not write");
         };
+        if text.len() > SETTINGS_LIMIT {
+            return Err(refuse(&format!(
+                "{} would be {} bytes with the link, over the 4 KiB limit; nothing was written.",
+                link.folder.join(PROJECT_FILE).display(),
+                text.len()
+            )));
+        }
         Some(text)
     };
     if register::plan(env, &project, req.today).is_err() {
@@ -250,7 +258,7 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
 #[must_use]
 pub fn unlink_project(req: &Request<'_>) -> Outcome {
     if let Some(slug) = req.drop {
-        return drop_link(req.env, slug);
+        return drop_link(req.env, req.root, slug);
     }
     match decide(req) {
         Ok(plan) => carry_out(req, &plan),

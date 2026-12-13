@@ -70,6 +70,7 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
 pub(super) fn carry_out(call: &Call, cwd: &Path) -> Result<Option<String>, Outcome> {
     match link_project(&ProjectLinkRequest {
         env: call.env,
+        root: None,
         cwd: Some(cwd),
         name: None,
         aliases: &[],

@@ -32,18 +32,33 @@ pub(super) struct Interrupted {
     pub error: io::Error,
 }
 
-/// `_files`: the regular files under `root`, sorted, and whether a temporary file of a killed move is among
-/// them. `None` for a symlink or a special file anywhere, or a name that is not text (Python refuses or reads it
-/// differently).
-pub(super) fn files(root: &Path) -> Option<(Vec<Rel>, bool)> {
+/// Why a folder cannot be walked as Python walks it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Unsafe {
+    /// Python refuses with this line (`UnsafePathError`): a symlink or a special file.
+    Refuse(String),
+    /// Python reads what this port does not: a name that is not text, an unreadable folder.
+    Defer,
+}
+
+/// `_files` and `refuse_unsafe`: the regular files under `root`, sorted, and whether a temporary file of a killed
+/// move is among them. A symlink or special file anywhere is [`Unsafe::Refuse`] with Python's line, for the first
+/// one the directory lists.
+pub(super) fn tree(root: &Path) -> Result<(Vec<Rel>, bool), Unsafe> {
     let mut found: Vec<Rel> = Vec::new();
     let mut temporaries = false;
     let mut stack: Vec<(PathBuf, Rel)> = vec![(root.to_owned(), Vec::new())];
     while let Some((folder, rel)) = stack.pop() {
-        for entry in std::fs::read_dir(&folder).ok()? {
-            let entry = entry.ok()?;
-            let kind = entry.file_type().ok()?;
-            let name = entry.file_name().into_string().ok()?;
+        for entry in std::fs::read_dir(&folder).map_err(|_| Unsafe::Defer)? {
+            let entry = entry.map_err(|_| Unsafe::Defer)?;
+            let kind = entry.file_type().map_err(|_| Unsafe::Defer)?;
+            let name = entry.file_name().into_string().map_err(|_| Unsafe::Defer)?;
+            if kind.is_symlink() {
+                return Err(Unsafe::Refuse(format!(
+                    "{} is a symlink",
+                    entry.path().display()
+                )));
+            }
             let mut inner = rel.clone();
             inner.push(name.clone());
             if kind.is_dir() {
@@ -55,12 +70,32 @@ pub(super) fn files(root: &Path) -> Option<(Vec<Rel>, bool)> {
                     found.push(inner);
                 }
             } else {
-                return None;
+                return Err(Unsafe::Refuse(format!(
+                    "{} is not a regular file",
+                    entry.path().display()
+                )));
             }
         }
     }
     found.sort();
-    Some((found, temporaries))
+    Ok((found, temporaries))
+}
+
+/// `remove_temporaries`: the `*.mem-move.tmp` files a killed move left under `root`.
+fn remove_temporaries(root: &Path) {
+    let mut stack = vec![root.to_owned()];
+    while let Some(folder) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() && entry.file_name().to_string_lossy().ends_with(TEMP_SUFFIX) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
 }
 
 /// `PurePath.suffix`.
@@ -213,6 +248,7 @@ pub(super) fn into_store(
     found: &[Rel],
 ) -> Result<Report, Interrupted> {
     let mut report = Report::default();
+    remove_temporaries(folder);
     for rel in found {
         let moved = place(local, folder, rel, &mut report).map_err(|error| Interrupted {
             rel: rel.join("/"),
