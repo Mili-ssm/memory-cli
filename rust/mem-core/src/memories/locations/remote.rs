@@ -92,6 +92,16 @@ pub(crate) fn normalize_remote(url: &str) -> Option<String> {
 /// `Ok(None)` when git fails or times out. A URL whose reading depends on Python's version (a control character, a
 /// bracket) is [`Refusal::Python`].
 pub(crate) fn git_remotes(project: &Path) -> Result<Option<Vec<String>>, Refusal> {
+    remotes_of(project, false)
+}
+
+/// `git_remotes(all_or_none=True)`: a remote that does not normalize makes the answer empty, because the caller
+/// must not decide on a part of the remotes.
+pub(super) fn git_remotes_all(project: &Path) -> Result<Option<Vec<String>>, Refusal> {
+    remotes_of(project, true)
+}
+
+fn remotes_of(project: &Path, all_or_none: bool) -> Result<Option<Vec<String>>, Refusal> {
     let lines = if project.is_dir() {
         let Some(lines) = url_lines(project) else {
             return Ok(None);
@@ -112,6 +122,8 @@ pub(crate) fn git_remotes(project: &Path) -> Result<Option<Vec<String>>, Refusal
         let name = name.strip_suffix(".url").unwrap_or(name);
         if let Some(norm) = normalize_remote(url) {
             found.entry(name).or_default().push(norm);
+        } else if all_or_none {
+            return Ok(Some(Vec::new()));
         }
     }
     let mut names: Vec<&str> = found.keys().copied().collect();

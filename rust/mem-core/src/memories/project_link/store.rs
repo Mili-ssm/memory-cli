@@ -1,7 +1,7 @@
 //! The links a store holds and the names a new link takes (`project_links.py`: `read_links`, `slug_from`,
 //! `find_by_remote`, `link_text`; `commands/projects.py`: `_new_slug`, `_joined`).
 
-use crate::memories::locations::normalize_remote;
+use crate::memories::locations::{normalize_remote, slug_from};
 use crate::memories::project_link::PROJECT_FILE;
 use crate::platform::safe_io::read_bounded;
 use crate::yaml::{Layout, Profile, Value, dump, load};
@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 const PROJECTS_DIR: &str = "projects";
 /// `project_file.MAX_BYTES`.
 const MAX_BYTES: u64 = 4 * 1024;
-const SLUG_MAX: usize = 60;
 
 /// One link of the store as its `mem-project.yaml` holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,27 +121,6 @@ fn find_by_remote<'a>(links: &'a [Link], remote: &str) -> Option<&'a Link> {
 /// `_link_named_by_remotes`: the first link one of `remotes` names, trying them in order.
 pub(super) fn named_by_remotes<'a>(links: &'a [Link], remotes: &[String]) -> Option<&'a Link> {
     remotes.iter().find_map(|r| find_by_remote(links, r))
-}
-
-/// `slug_from`: `<owner>-<repo>` of the remote, else the folder name, else `project`; `[a-z0-9-]` only.
-pub(super) fn slug_from(remote: Option<&str>, folder_name: &str) -> String {
-    let from_remote = remote.filter(|r| !r.is_empty()).map(|r| {
-        let parts: Vec<&str> = r.split('/').collect();
-        parts[parts.len().saturating_sub(2)..].join("-")
-    });
-    for text in from_remote.iter().map(String::as_str).chain([folder_name]) {
-        let kept: String = text
-            .to_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
-            .take(SLUG_MAX)
-            .collect();
-        let slug = kept.trim_matches('-');
-        if !slug.is_empty() {
-            return slug.to_owned();
-        }
-    }
-    "project".to_owned()
 }
 
 /// `re.sub(r"[\s_]+", "-", name.strip())` for a name of printable ASCII.

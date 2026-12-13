@@ -11,11 +11,12 @@
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
 //! could not read it again.
 //!
-//! Two situations defer more than they look: a non-empty `link-remotes` file defers every project call without an
-//! origin (linking a project by its remote is not native yet), and one live memory in the folder with text outside
+//! A typed project call (no origin) that the owner's `link-remotes` file consents to link runs the native `mem
+//! projects link` first (`link.rs`), decided before any write. One situation defers more than it looks: one live memory in the folder with text outside
 //! the `STABLE` allowlist of `text.rs` defers every write in that folder.
 
 mod fields;
+mod link;
 mod screen;
 mod text;
 mod transcript;
@@ -31,7 +32,7 @@ use super::model::short_is_backed;
 use super::{
     MANUAL, Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic,
 };
-use crate::config::{self, Env};
+use crate::config::Env;
 use crate::files;
 use crate::frontmatter;
 use crate::memories::KINDS;
@@ -49,7 +50,6 @@ use text::{readable, related};
 
 pub use text::{may_hold_secret, same_claim, slug_of, uncertain, words};
 
-const LINK_REMOTES: &str = "link-remotes";
 const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
 const OUTCOMES: [&str; 3] = ["worked", "failed", "seen"];
 const SHORT_LIMIT: usize = 120;
@@ -392,20 +392,9 @@ struct Checked<'a> {
     lifetimes: Lifetimes,
 }
 
-/// The reasons to hand the call over that need a read: the body file, `link-remotes`, the settings, the folder.
+/// The reasons to hand the call over that need a read: the body file, the settings, the folder.
 fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outcome> {
     let body_path = body_path_of(call.body_file)?;
-    // `_remember_auto_link` runs for a project call that names no origin (a typed `mem remember`)
-    let links = config::config_dir(call.env).map(|base| base.join(LINK_REMOTES));
-    if target.project.is_some()
-        && call.origin.is_none()
-        && call.env.get("MEM_PROJECT").is_none()
-        && links
-            .and_then(|file| std::fs::metadata(file).ok())
-            .is_some_and(|meta| meta.len() > 0)
-    {
-        return defer_unported("a link-remotes file the project may be linked by");
-    }
     let project_folder = target.project.is_some().then_some(target.folder.as_path());
     let Some(lifetimes) = load_for(call.env, call.store, project_folder, target.scope) else {
         return defer_unported("settings Python reports problems about");
@@ -635,11 +624,49 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
 /// [`Outcome::Defer`].
 #[must_use]
 pub fn run(call: &Call) -> Outcome {
-    match settle(call) {
-        Ok(plan) => deferral_before_lock(call, &plan)
-            .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan))),
-        Err(outcome) => outcome,
+    let first = match settle(call) {
+        Ok(plan) => plan,
+        Err(outcome) => return outcome,
+    };
+    // the records of the folder are what the linked folder will hold: any hand-over for them comes before the link
+    if let Some(outcome) = deferral_before_lock(call, &first) {
+        return outcome;
     }
+    let (plan, lines) = match link::decide(call, &first.target) {
+        Err(outcome) => return outcome,
+        Ok(link::Decision::Stay) => (first, String::new()),
+        Ok(link::Decision::Notice(notice)) => (first, notice),
+        Ok(link::Decision::Link) => match linked(call, first) {
+            Ok(done) => done,
+            Err(outcome) => return outcome,
+        },
+    };
+    let answer = deferral_before_lock(call, &plan)
+        .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan)));
+    match answer {
+        Outcome::Done {
+            stdout,
+            stderr,
+            code,
+        } => done(stdout, lines + &stderr, code),
+        deferred @ Outcome::Defer(_) => deferred,
+    }
+}
+
+/// Links the project and answers the plan for the folder it now has, with the lines the link prints; the plan it
+/// had when the linker refuses (Python keeps writing in `.memory/`).
+fn linked(call: &Call, first: Plan) -> Result<(Plan, String), Outcome> {
+    let Some(notices) = link::carry_out(call, call.cwd)? else {
+        return Ok((first, String::new()));
+    };
+    let plan = settle(call)?;
+    let slug = match (&plan.target.project, plan.target.folder.file_name()) {
+        (Some(project), Some(name)) if plan.target.folder.parent() != Some(project) => {
+            name.to_string_lossy().into_owned()
+        }
+        _ => return Ok((plan, String::new())),
+    };
+    Ok((plan, link::announced(&slug) + &notices))
 }
 
 /// The reasons to defer that read the records, asked once before the lock so such a deferral leaves no lock file

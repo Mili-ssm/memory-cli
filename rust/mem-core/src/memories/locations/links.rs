@@ -3,7 +3,7 @@
 
 use super::Refusal;
 use crate::files::is_dir;
-use crate::platform::safe_io::{SafeIoError, read_bounded};
+use crate::platform::safe_io::read_bounded;
 use crate::yaml::{Profile, Value, load};
 use std::path::{Path, PathBuf};
 
@@ -46,34 +46,88 @@ fn link_of(slug: &str, folder: &Path, mapping: &[(Value, Value)]) -> Link {
     }
 }
 
-/// `_read_folder`: the link of one project folder, if its file holds one. A missing, oversized, symlinked or
-/// undecodable file holds none. YAML this port cannot read is [`Refusal::Python`]: another parser may read it.
-fn read_folder(slug: &str, folder: &Path) -> Result<Option<Link>, Refusal> {
-    let bytes = match read_bounded(&folder.join(PROJECT_FILE), MAX_BYTES, false) {
-        Ok(bytes) => bytes,
-        Err(SafeIoError::Io(_) | SafeIoError::Unsafe(_) | SafeIoError::TooLarge(_)) => {
-            return Ok(None);
+/// What one project folder yields: its link, and whether Python reads the folder with no problem (a problem makes
+/// `read_links` report it, and the automatic link refuse).
+struct Folder {
+    link: Option<Link>,
+    /// `None` when this port cannot tell what Python's reading would report.
+    clean: Option<bool>,
+}
+
+const NONE: Folder = Folder {
+    link: None,
+    clean: Some(true),
+};
+
+const PROBLEM: Folder = Folder {
+    link: None,
+    clean: Some(false),
+};
+
+/// `_unlinked`'s validity: no value, a date, or a text that is one. Text in another shape may be read by Python's
+/// own date parser: `None`.
+fn unlinked_is_valid(value: Option<&Value>) -> Option<bool> {
+    match value {
+        None | Some(Value::Null | Value::Date(_) | Value::DateTime { .. }) => Some(true),
+        Some(Value::Str(text)) => {
+            let text = crate::py::strip(text);
+            let plain = text.len() == 10
+                && text.char_indices().all(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        c == '-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                });
+            plain.then_some(true)
         }
+        Some(_) => Some(false),
+    }
+}
+
+/// `_read_folder`: the link of one project folder, if its file holds one. A missing file holds none. A file that
+/// is oversized, symlinked, undecodable or not a mapping holds none and is a problem. YAML this port cannot read
+/// is [`Refusal::Python`]: another parser may read it.
+fn read_folder(slug: &str, folder: &Path) -> Result<Folder, Refusal> {
+    let file = folder.join(PROJECT_FILE);
+    match std::fs::symlink_metadata(&file) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(NONE),
+        Err(_) => return Ok(PROBLEM),
+    }
+    let Ok(bytes) = read_bounded(&file, MAX_BYTES, false) else {
+        return Ok(PROBLEM);
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(None);
+        return Ok(PROBLEM);
     };
     let doc = load(&text, Profile::Safe)
         .map_err(|_| Refusal::Python("a mem-project.yaml this port cannot read".to_owned()))?;
-    let Value::Map(pairs) = doc else {
-        return Ok(None);
+    let pairs = match doc {
+        Value::Null => return Ok(NONE),
+        Value::Map(pairs) => pairs,
+        _ => return Ok(PROBLEM),
     };
     Ok(match get(&pairs, "link") {
-        Some(Value::Map(mapping)) => Some(link_of(slug, folder, mapping)),
-        _ => None,
+        Some(Value::Map(mapping)) => Folder {
+            link: Some(link_of(slug, folder, mapping)),
+            clean: unlinked_is_valid(get(mapping, "unlinked")),
+        },
+        Some(Value::Null) | None => NONE,
+        Some(_) => PROBLEM,
     })
 }
 
-/// `read_links`: every project folder of the store with a `link:` mapping, in slug order. An unreadable
-/// `projects/` folder has none.
-pub(super) fn read_links(store: &Path) -> Result<Vec<Link>, Refusal> {
-    let Ok(entries) = std::fs::read_dir(store.join(PROJECTS_DIR)) else {
-        return Ok(Vec::new());
+/// `read_links` with its problems: every project folder of the store with a `link:` mapping, in slug order, and
+/// whether Python reads them all with no problem (`None` when this port cannot tell). An unreadable `projects/`
+/// folder is a problem.
+pub(super) fn read_links_checked(store: &Path) -> Result<(Vec<Link>, Option<bool>), Refusal> {
+    let entries = match std::fs::read_dir(store.join(PROJECTS_DIR)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), Some(true)));
+        }
+        Err(_) => return Ok((Vec::new(), Some(false))),
     };
     let mut folders = Vec::new();
     for entry in entries.flatten() {
@@ -89,11 +143,23 @@ pub(super) fn read_links(store: &Path) -> Result<Vec<Link>, Refusal> {
         folders.push((name, path));
     }
     folders.sort();
-    let mut links = Vec::new();
+    let (mut links, mut clean) = (Vec::new(), Some(true));
     for (name, path) in &folders {
-        links.extend(read_folder(name, path)?);
+        let found = read_folder(name, path)?;
+        links.extend(found.link);
+        clean = match (clean, found.clean) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        };
     }
-    Ok(links)
+    Ok((links, clean))
+}
+
+/// `read_links`: every project folder of the store with a `link:` mapping, in slug order. An unreadable
+/// `projects/` folder has none.
+pub(super) fn read_links(store: &Path) -> Result<Vec<Link>, Refusal> {
+    read_links_checked(store).map(|(links, _)| links)
 }
 
 /// `find_by_remote`: the first link in slug order that lists `remote`, unlinked ones included.
@@ -109,7 +175,7 @@ pub(super) fn find_by_remote<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{PROJECT_FILE, PROJECTS_DIR, Refusal, read_links};
+    use super::{PROJECT_FILE, PROJECTS_DIR, Refusal, read_links, read_links_checked};
     use std::fs;
     use std::path::Path;
 
@@ -166,5 +232,26 @@ mod tests {
         let store = tempfile::tempdir().unwrap();
         project(store.path(), "a", "link:\n  unlinked:\n  remotes: []\n");
         assert!(!read_links(store.path()).unwrap()[0].unlinked);
+    }
+
+    #[test]
+    fn what_python_reports_as_a_problem_is_not_clean() {
+        for (text, clean) in [
+            ("forget_after: 3\n", Some(true)),
+            ("", Some(true)),
+            ("link:\n  remotes: []\n  unlinked: 2026-01-01\n", Some(true)),
+            ("- a\n", Some(false)),
+            ("link: yes\n", Some(false)),
+            ("link:\n  unlinked: 7\n", Some(false)),
+            ("link:\n  unlinked: 'x y'\n", None),
+        ] {
+            let store = tempfile::tempdir().unwrap();
+            project(store.path(), "a", text);
+            assert_eq!(read_links_checked(store.path()).unwrap().1, clean, "{text}");
+        }
+        let store = tempfile::tempdir().unwrap();
+        assert_eq!(read_links_checked(store.path()).unwrap().1, Some(true));
+        project(store.path(), "big", &format!("# {}\n", "x".repeat(5000)));
+        assert_eq!(read_links_checked(store.path()).unwrap().1, Some(false));
     }
 }

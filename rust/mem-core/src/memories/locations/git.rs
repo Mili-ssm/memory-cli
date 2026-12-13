@@ -140,3 +140,16 @@ pub(super) fn url_lines(project: &Path) -> Option<Vec<String>> {
         _ => None,
     }
 }
+
+/// `_is_submodule`: the repository is a submodule, or git cannot say (it is not linked on a guess).
+pub(super) fn is_submodule(project: &Path) -> bool {
+    let done = run(
+        project,
+        &["rev-parse", "--show-superproject-working-tree"],
+        Some(CONFIG_TIMEOUT),
+        true,
+    );
+    done.is_none_or(|done| {
+        done.code != 0 || !strip(&String::from_utf8_lossy(&done.stdout)).is_empty()
+    })
+}

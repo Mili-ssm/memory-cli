@@ -542,15 +542,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     deferred((lone, beside), machine, tmp_path, [Call(args, env=env, where=where)])
 
 
-def test_a_link_remotes_file_hands_the_call_to_python(lone, beside, machine, tmp_path):
-    def setup(work: Path) -> None:
-        path = work / "home" / "config" / "agent-memory"
-        path.mkdir(parents=True)
-        (path / "link-remotes").write_text("github.com/nobody/*\n", encoding="utf-8")
-
-    deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
-
-
 STDIN_BODY = "Body from a pipe.\nSecond line.\n"
 
 
