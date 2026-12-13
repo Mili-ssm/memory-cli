@@ -450,3 +450,24 @@ def test_an_undo_names_what_is_not_ported(lone, machine, tmp_path):
         lone, machine, work, [Call(["synthesis", "split", "--undo", "0" * 32])]
     )
     assert code != 0 and "hand-over (unported): undoing a split" in err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--undo", "0" * 32, "--status"],
+        ["--undo", "0" * 32, "--recover"],
+        ["--undo", "0" * 32, "--group", "0" * 32],
+    ],
+    ids=["undo-status", "undo-recover", "undo-group"],
+)
+def test_an_undo_python_refuses_is_not_named_as_a_missing_feature(
+    args, lone, beside, machine, tmp_path
+):
+    named = "--group goes with" if "--group" in args else "hand-over (byte-exact)"
+    args = ["synthesis", "split", *args]
+    defers((lone, beside, machine, tmp_path), args)
+    work = reset(machine, tmp_path / "named")
+    [(_, _, err)] = execute(lone, machine, work, [Call(args)])
+    assert named in err, err
+    assert "undoing a split" not in err

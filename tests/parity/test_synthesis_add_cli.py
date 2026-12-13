@@ -422,6 +422,39 @@ def test_an_origin_outside_its_choices_is_python_s_usage_error(lone, beside, mac
     defers((lone, beside, machine, tmp_path), args, part())
 
 
+def test_an_empty_origin_is_python_s_usage_error(lone, beside, machine, tmp_path):
+    args = add("s:queues", "H", "--origin", "")
+    defers((lone, beside, machine, tmp_path), args, part())
+
+
+REFUSED_NOTE = "a refusal Python words: the note options go together"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (add("s:queues", "H", "--note-slug", "n"), REFUSED_NOTE, "a section added together"),
+        (add("s:queues", "H", "--level", "basic"), REFUSED_NOTE, "a section added together"),
+        (
+            ["synthesis", "append", "s:queues#basics", "--body-file", "body x.md", "--level", "x"],
+            "hand-over (unported)",
+            "the note options go",
+        ),
+    ],
+    ids=["partial-note", "level-alone", "append-has-no-note-options"],
+)
+def test_a_line_python_refuses_is_not_named_as_a_missing_feature(
+    case, lone, beside, machine, tmp_path
+):
+    args, named, absent = case
+    defers((lone, beside, machine, tmp_path), args, part())
+    work = reset(machine, tmp_path / "named")
+    body(part())(work)
+    [(_, _, err)] = execute(lone, machine, work, [Call(args)])
+    assert named in err, err
+    assert absent not in err, err
+
+
 def test_a_section_added_with_its_note_names_why_it_is_left_to_python(
     lone, beside, machine, tmp_path
 ):

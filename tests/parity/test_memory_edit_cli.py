@@ -382,6 +382,11 @@ REFUSALS = {
     "moved": (["g-moved", "--claim", "x y"], 2),
     "user-read-without-short": (["g-plain", "--claim", "x y", "--user-read"], 2),
     "forgotten-with-bad-short": (["g-forgotten", "--short", "x" * 121], 2),
+    "reword-failed-with-claim": (["g-plain", "--reword-failed", "--claim", "x"], 2),
+    "reword-failed-with-load": (["g-short", "--no-load", "--reword-failed"], 2),
+    "reword-failed-with-body-stdin": (["g-plain", "--reword-failed", "--body-file", "-"], 2),
+    "reword-failed-with-empty-short": (["g-plain", "--reword-failed", "--short", ""], 2),
+    "body-file-reworded-without-short": (["g-plain", "--body-file", "body.txt", "--reworded"], 2),
 }
 
 
