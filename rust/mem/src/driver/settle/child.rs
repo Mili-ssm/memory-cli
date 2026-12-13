@@ -33,6 +33,7 @@ impl Mem<'_> {
             .stdin(std::process::Stdio::inherit())
             .env_clear()
             .envs(self.env)
+            .env("MEM_STORE", self.store)
             .output()
             .ok()?;
         Some(Done {
@@ -43,7 +44,7 @@ impl Mem<'_> {
         })
     }
 
-    /// `mem_child.mem`: `args` is the argv after `mem`.
+    /// `mem_child.mem`: `args` is the argv after `mem`; `MEM_STORE` names the store, whatever `env` holds.
     ///
     /// # Errors
     /// `OSError: mem could not run` when the binary cannot start.

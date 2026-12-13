@@ -263,20 +263,22 @@ pub(super) fn package_of(env: &Env) -> Option<Package> {
 /// `dry`: a `--dry-run` only asks `mem settle due`, so what only a run needs (the brief, the lock, the run folder)
 /// is not checked.
 pub(super) fn run_plan(store: &Path, args: &Args, env: &Env, dry: bool) -> Option<RunPlan> {
-    run_plan_with(store, args, env, process_env(args, dry)?, dry)
+    let package = package_of(env)?;
+    run_plan_with(store, args, env, process_env(args, dry)?, &package, dry)
 }
 
-/// [`run_plan`] with the process environment `base` given (`os.environ` as `cmd_run` reads it).
+/// [`run_plan`] with the process environment `base` and the installation's `package` given (`os.environ` as
+/// `cmd_run` reads it).
 pub(super) fn run_plan_with(
     store: &Path,
     args: &Args,
     env: &Env,
     base: HashMap<String, String>,
+    package: &Package,
     dry: bool,
 ) -> Option<RunPlan> {
     let runner = runner_choice(args, env);
-    let package = package_of(env)?;
-    let brief = py::universal_newlines(&match &package {
+    let brief = py::universal_newlines(&match package {
         _ if dry => String::new(),
         Package::At(folder) => std::fs::read_to_string(folder.join(BRIEF_PATH)).ok()?,
         Package::Absent => BRIEF.to_owned(),

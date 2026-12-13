@@ -21,7 +21,7 @@ mod status;
 mod verdicts;
 
 use crate::protocol::{self, Preflight};
-use cli::Command;
+use cli::{Command, Parsed};
 use mem_core::config::Env;
 use mem_core::platform::text_mode;
 use plan::Store;
@@ -38,20 +38,23 @@ pub fn answer(args: &[OsString], env: &Env) -> Option<i32> {
         Preflight::Refused(refusal) => return Some(refusal.print()),
         Preflight::Defer(_) => return None,
     }
-    let (command, given) = cli::parse(args)?;
-    if command == Command::SelfCheck {
-        return self_check::answer();
+    match cli::parse(args)? {
+        Parsed::SelfCheck => self_check::answer(env, plan::process_vars()?),
+        Parsed::Command(command, given) => on_store(command, &given, env),
     }
-    let store = match plan::store_of(&given, env)? {
+}
+
+/// `status`, `ack` or `run` on the store the call names.
+fn on_store(command: Command, given: &cli::Args, env: &Env) -> Option<i32> {
+    let store = match plan::store_of(given, env)? {
         Store::Found(path) => path,
         Store::Missing(shown) => return Some(no_store(command, shown.as_deref())),
     };
     match command {
         Command::Status => status::show(&store, env),
         Command::Ack => status::ack(&store, env),
-        Command::SelfCheck => None, // answered above, before any store is looked up
-        Command::Run if given.dry_run => dry_run::show(&plan::run_plan(&store, &given, env, true)?),
-        Command::Run => Some(run::start(&plan::run_plan(&store, &given, env, false)?)),
+        Command::Run if given.dry_run => dry_run::show(&plan::run_plan(&store, given, env, true)?),
+        Command::Run => Some(run::start(&plan::run_plan(&store, given, env, false)?)),
     }
 }
 

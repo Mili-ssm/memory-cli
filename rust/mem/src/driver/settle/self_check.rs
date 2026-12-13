@@ -4,7 +4,7 @@
 //! `Bash`. The environment is built here and passed on, never set in the process.
 
 use super::child::Mem;
-use super::cli::Args;
+use super::cli::{Args, DEFAULT_BUDGET};
 use super::plan::{self, Package, RunPlan};
 use super::run;
 use crate::driver::jobs;
@@ -20,8 +20,6 @@ use std::process::{Command, Stdio};
 
 /// `PRIVATE_MODE`: what the state folder must have (a no-op test on Windows, as `modes.has_mode`).
 const PRIVATE_MODE: u32 = 0o700;
-/// `DEFAULT_BUDGET` (USD), as an unusable `--budget` falls back to it.
-const DEFAULT_BUDGET: f64 = 0.25;
 
 /// The first check that failed.
 type Check = Result<(), &'static str>;
@@ -96,7 +94,7 @@ fn no_state(dir: &Path) -> bool {
 }
 
 /// `mem init STORE` as a child of the check's environment.
-fn init_store(plan: &RunPlan, store: &Path, env: HashMap<String, String>) -> Check {
+fn init_store(plan: &RunPlan, store: &Path, env: &HashMap<String, String>) -> Check {
     let done = Command::new(&plan.mem)
         .arg("init")
         .arg(store)
@@ -135,7 +133,8 @@ fn checks(plan: &RunPlan, package: &Package, vars: &HashMap<String, String>, tmp
     if !budget_rules_hold() {
         return Err("the budget rules");
     }
-    init_store(plan, store, plan::child_env(vars.clone(), package.parent()))?;
+    let child_env = plan::child_env(vars.clone(), package.parent());
+    init_store(plan, store, &child_env)?;
     lock_holds(plan)?;
     if !modes::has_mode(&plan.dir, PRIVATE_MODE).unwrap_or(false) {
         return Err("the state folder is not private");
@@ -144,13 +143,10 @@ fn checks(plan: &RunPlan, package: &Package, vars: &HashMap<String, String>, tmp
         return Err("a run with nothing new started");
     }
     std::fs::create_dir_all(store.join("memories")).map_err(|_| "the memories folder")?;
-    let mut log_env = vars.clone();
-    log_env.insert("MEM_STORE".to_owned(), store.to_string_lossy().into_owned());
-    let log_env = plan::child_env(log_env, package.parent());
     let log = Mem {
         exe: &plan.mem,
         store,
-        env: &log_env,
+        env: &child_env,
     };
     if log
         .call(&["settle", "log"])
@@ -166,26 +162,36 @@ fn checks(plan: &RunPlan, package: &Package, vars: &HashMap<String, String>, tmp
     Ok(())
 }
 
-/// The exit code once every check ran in a temporary folder, or `None` for what Python must answer (a variable that
-/// is not UTF-8, an installation this port cannot read, no folder to work in): nothing is left behind then.
-pub(super) fn answer() -> Option<i32> {
+/// The exit code once every check ran in a temporary folder, or `None` for what Python must answer (an installation
+/// this port cannot read, no folder to work in, a state it cannot read): nothing is left behind then. `vars` is the
+/// process environment (`os.environ`) and `env` the same as the call reads it; the installation is decided before
+/// the folder is made, and what needs the folder's path (the state folder, the lock, the brief) after it, with the
+/// folder removed before the hand-over.
+pub(super) fn answer(env: &Env, vars: HashMap<String, String>) -> Option<i32> {
+    let package = plan::package_of(env)?;
     let tmp = tempfile::Builder::new()
         .prefix("mem-settle-check-")
         .tempdir()
         .ok()?;
-    let vars = check_env(plan::process_vars()?, tmp.path());
+    let vars = check_env(vars, tmp.path());
     let env = Env::from_vars(
         cfg!(windows),
         vars.iter()
             .map(|(k, v)| (OsString::from(k), OsString::from(v))),
     );
-    let package = plan::package_of(&env)?;
     let args = Args {
         claude: Some("/nonexistent".to_owned()),
         minutes: Some(0.0),
         ..Args::default()
     };
-    let plan = plan::run_plan_with(&tmp.path().join("store"), &args, &env, vars.clone(), false)?;
+    let plan = plan::run_plan_with(
+        &tmp.path().join("store"),
+        &args,
+        &env,
+        vars.clone(),
+        &package,
+        false,
+    )?;
     Some(match checks(&plan, &package, &vars, tmp.path()) {
         Ok(()) => {
             text_mode::write_stdout("self-check passed\n");
