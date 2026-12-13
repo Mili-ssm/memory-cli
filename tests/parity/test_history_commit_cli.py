@@ -12,7 +12,9 @@ A store listed in the `push` file is synced after the commit (the last section):
 store (`home/remote/.git`, which the snapshot skips, so `remote_log` compares what the push left there). A sync that
 passes with the binary alone, also one that merges the upstream or recovers a stopped merge (`mem-merging`). The merge
 driver the sync registers names the running binary where Python's names its interpreter, so `.git/config` is not
-compared: `driver_names` checks that the key exists and names a `history merge-file` call. A sync that finds a merge or
+compared exactly while the driver value is masked down to its `history merge-file %O %A %B %P` tail (`sync_config`),
+as are `.git/info/attributes` and `merge.mem-memory.name`. A stopped merge's marker is compared unmasked in meaning
+(`merge_marker`: the old head and the merge commit of HEAD and the upstream). A sync that finds a merge or
 rebase in progress is Python's and handed over before any effect.
 """
 
@@ -760,9 +762,45 @@ def remote_log(work: Path) -> str:
     return MINUTE.sub("<minute>", done.stdout)
 
 
+def git_value(work: Path, *args: str) -> str | None:
+    try:
+        return work_git(work, *args).strip()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def sync_config(work: Path) -> dict[str, str | None]:
+    """What a sync registers: the attributes and the driver name exactly, the driver down to the call it names (it
+    holds the running binary's path, the interpreter's for Python: owner decision 2026-12-13)."""
+    attributes = store_of(work) / ".git" / "info" / "attributes"
+    driver = git_value(work, "config", "--get", "merge.mem-memory.driver")
+    tail = None if driver is None else driver[driver.find("history merge-file") :]
+    return {
+        "attributes": attributes.read_text(encoding="utf-8") if attributes.is_file() else None,
+        "name": git_value(work, "config", "--get", "merge.mem-memory.name"),
+        "driver": tail,
+    }
+
+
+def merge_marker(work: Path) -> str | None:
+    """The `mem-merging` marker unmasked: `<old head> <new commit>` must be HEAD and the merge of HEAD and the upstream."""
+    path = store_of(work) / ".git" / "mem-merging"
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    old, _, new = text.strip().partition(" ")
+    head = git_value(work, "rev-parse", "HEAD")
+    upstream = git_value(work, "rev-parse", "@{u}")
+    parents = git_value(work, "rev-list", "--parents", "-n", "1", new)
+    if old == head and parents == f"{new} {head} {upstream}":
+        return "<head> <merge of head and upstream>"
+    return text
+
+
 def sync_outcome(command, machine, tmp_path, calls, setup):
     results, files, repo, _ = outcome(command, machine, tmp_path, calls, setup)
-    return results, files, repo, remote_log(tmp_path / "m")
+    work = tmp_path / "m"
+    return results, files, repo, remote_log(work), sync_config(work), merge_marker(work)
 
 
 def sync_compare(lone, machine, tmp_path, calls, setup=None):
@@ -774,7 +812,9 @@ def sync_compare(lone, machine, tmp_path, calls, setup=None):
 
 def run_sync(lone, machine, tmp_path, args, setup, **options):
     """The call's (code, stdout, stderr) and the remote's log, equal through `mem-py` and the lone binary."""
-    results, _, _, remote = sync_compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    results, _, _, remote, _, _ = sync_compare(
+        lone, machine, tmp_path, [Call(args, **options)], setup
+    )
     return results[0], remote
 
 
@@ -1019,7 +1059,7 @@ def test_a_memory_write_lock_that_stays_busy_stops_the_merge_and_leaves_its_mark
     assert (
         commits(remote) == 2
     )  # the first commit and the other clone's; the local commit was never pushed
-    assert (store_of(work) / ".git" / "mem-merging").is_file()
+    assert merge_marker(work) == "<head> <merge of head and upstream>"
 
 
 # --- a stopped merge ----------------------------------------------------------------------------------------------------
