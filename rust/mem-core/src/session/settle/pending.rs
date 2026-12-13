@@ -51,7 +51,7 @@ fn write(folder: &Path, plan: &Plan) -> Result<(), Outcome> {
     if let Some(init) = &plan.init {
         init.write(folder)?;
     }
-    replace_state(folder, &plan.state)
+    replace_state(folder, &plan.state, plan.init.is_some())
 }
 
 /// The decision from what is on disk: the writes in Python's order and the answer.

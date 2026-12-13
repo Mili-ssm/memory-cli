@@ -39,10 +39,15 @@ pub(super) fn held(
     outcome
 }
 
-/// `fcntl.flock`'s `OSError`: `[Errno N] text`, with no file name. Another system words it differently.
+/// `fcntl.flock`'s `OSError`: `[Errno N] text`, with no file name. On Windows Python raises
+/// `ctypes.WinError(GetLastError())` from `LockFileEx`, `[WinError N] ` plus `FormatError(N).strip()` (the final dot
+/// kept, unlike the `OSError`s of `open`), and the text `std` gives for the code is not known to be that of
+/// `FormatError`: `ByteExact` until a Windows run proves it.
 fn unlockable(error: &std::io::Error) -> Outcome {
     match error.raw_os_error() {
         Some(errno) if cfg!(unix) => refusal(&format!("[Errno {errno}] {}", os_message(error))),
-        _ => Outcome::byte_exact("a lock this system words in its own way"),
+        _ => Outcome::byte_exact(
+            "a LockFileEx failure Python words with ctypes.WinError (FormatError text, final dot kept)",
+        ),
     }
 }

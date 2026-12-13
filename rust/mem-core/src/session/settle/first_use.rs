@@ -3,14 +3,18 @@
 //! settle lines when a `.git` is there. Every settle subcommand that reads the state does it, `log` and `due`
 //! included, before anything else it does.
 //!
-//! The decision ([`plan`]) reads the `.gitignore` and writes nothing, so a caller that must hand the call over
-//! still leaves the machine as it was; [`Init::write`] makes the writes in Python's order (`.gitignore`, then the
-//! state), and its failures are worded as Python words them.
+//! The decision ([`plan`]) reads the `.gitignore`, proves the folder takes a new file and writes nothing, so a caller
+//! that must hand the call over still leaves the machine as it was; [`Init::write`] makes the writes in Python's
+//! order (`.gitignore`, then the state), and its failures are worded as Python words them. A state write that fails
+//! after that proof (a race) is the `OSError` Python prints, exit 2: no hand-over follows a write.
+//!
+//! `ByteExact`: a folder that takes no new file (Python names the random temporary file of `mkstemp`) is handed over
+//! before any write.
 
 use super::STATE_NAME;
 use super::found::unjudged;
 use super::state::{State, refusal};
-use crate::files::{decode_utf8, io_error};
+use crate::files::{decode_utf8, io_error, oserror_text};
 use crate::memories::{Memory, Outcome, defer_byte_exact};
 use crate::platform::safe_io;
 use crate::py::{splitlines, universal_newlines};
@@ -39,6 +43,11 @@ pub(super) struct Init {
 /// The refusal Python prints for a `.gitignore` it cannot read, or the hand-over for a stat it raises on.
 pub(super) fn plan(folder: &Path, memories: &[Memory]) -> Result<Init, Outcome> {
     let judged = unjudged(memories, &HashSet::new());
+    if tempfile::tempfile_in(folder).is_err() {
+        return defer_byte_exact(
+            "a state write whose failure Python words with a temporary file's name",
+        );
+    }
     Ok(Init {
         ignore: ignore_append(folder)?,
         state: State::first_use(&judged),
@@ -49,24 +58,31 @@ impl Init {
     /// `_ensure_ignored` then `write_json`.
     ///
     /// # Errors
-    /// The refusal for an append that fails (a `.gitignore` that is a link, a folder that cannot be written), or the
-    /// hand-over for a state write whose failure Python words with the name of its temporary file.
+    /// The refusal for an append that fails (a `.gitignore` that is a link, a folder that cannot be written), or for
+    /// a state write that fails after [`plan`] proved the folder takes a file.
     pub(super) fn write(&self, folder: &Path) -> Result<(), Outcome> {
         if let Some((path, text)) = &self.ignore {
             safe_io::append_text(path, text)
                 .map_err(|error| refusal(&io_error(path, &error).message))?;
         }
-        replace_state(folder, &self.state.dumps())
+        replace_state(folder, &self.state.dumps(), true)
     }
 }
 
-/// `write_json` of the state text.
+/// `write_json` of the state text. `wrote` says an earlier write of this call is on disk.
 ///
 /// # Errors
-/// The hand-over for a failure whose text names a temporary file.
-pub(super) fn replace_state(folder: &Path, text: &str) -> Result<(), Outcome> {
-    safe_io::replace_file(&folder.join(STATE_NAME), text.as_bytes(), Some(0o600)).or_else(|_| {
-        defer_byte_exact("a state write whose failure Python words with a temporary file's name")
+/// Python words a failure with the random name of its temporary file: the hand-over while nothing was written, the
+/// refusal (exit 2) with the text the OS error gives once something was.
+pub(super) fn replace_state(folder: &Path, text: &str, wrote: bool) -> Result<(), Outcome> {
+    safe_io::replace_file(&folder.join(STATE_NAME), text.as_bytes(), Some(0o600)).or_else(|error| {
+        if wrote {
+            Err(refusal(&oserror_text(&error)))
+        } else {
+            defer_byte_exact(
+                "a state write whose failure Python words with a temporary file's name",
+            )
+        }
     })
 }
 

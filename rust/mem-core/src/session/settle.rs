@@ -26,7 +26,7 @@ use crate::memories::{
 };
 use crate::py::repr::repr_float;
 use crate::py::{json::parse, universal_newlines};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use state::refusal;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -158,9 +158,7 @@ fn load_state(folder: &Path) -> Result<(Map<String, Value>, Option<first_use::In
     let Some(text) = state::read_text(folder)? else {
         let memories = load_memories(folder, Scope::Global);
         let init = first_use::plan(folder, &memories)?;
-        let judged: Vec<Value> = init.state.judged().into_iter().map(Value::from).collect();
-        let fresh = json!({"judged": judged, "last_apply": null, "acked": 0, "offered": null});
-        let Value::Object(fresh) = fresh else {
+        let Ok(Some(Value::Object(fresh))) = parse(&init.state.dumps()) else {
             return Err(unreadable_folders());
         };
         return Ok((fresh, Some(init)));
