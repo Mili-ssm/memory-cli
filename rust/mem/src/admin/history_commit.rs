@@ -1,13 +1,16 @@
-//! Mirrors `memory_cli/commands/admin.py` (`cmd_history`, `_history_commit`, `common._commit_points` without the
-//! push).
+//! Mirrors `memory_cli/commands/admin.py` (`cmd_history`, `_history_commit`, `common._commit_points`).
 //!
 //! `mem [--root ROOT] history commit [-m TEXT] [--hook [--detached] [--point start|end]]`, native for a store that
 //! is a git repository whose commit this port can finish as Python does (`hook.rs`: the session hook's form).
 //! Everything else goes to `mem-py` unchanged, before any side effect: `-n`, `=` forms and abbreviations,
 //! `--point` or `--detached` without `--hook`, a store that is not a repository (or whose `.git` is a file; the hook
-//! form is silent there, but Python says so), a store listed for push (a `push` config file exists), a stopped merge
-//! recovery marker (`mem-merging`), a store without `mem-store.yaml` or one `mem check` cannot judge, a name in the
-//! tree that is not text, no git on `PATH`. A clock pin or a `MEM_REQUIRE_PROTOCOL` Python
+//! form is silent there, but Python says so), a stopped merge recovery marker (`mem-merging`), a store without
+//! `mem-store.yaml` or one `mem check` cannot judge, a name in the tree that is not text, no git on `PATH`.
+//!
+//! A store listed in the `push` config file is synced after the commit (`mem_core::store_history::sync`): the
+//! push, or a word for why not (`mem: history: push <word>`). A sync that would merge, or that finds a merge or
+//! rebase in progress, or a store without the merge driver, is Python's: `sync::start` reads all that before the
+//! commit and hands the call over before anything is written. A clock pin or a `MEM_REQUIRE_PROTOCOL` Python
 //! refuses is answered before any command runs (`mem::protocol::preflight`).
 //!
 //! `mem check` runs here once, before the lock, only to decide native or deferred: a store it cannot judge must be
@@ -20,12 +23,14 @@ use self::hook::Hook;
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
+use mem_core::memories::Deferral;
 use mem_core::notes::check;
 use mem_core::store_history::commit::{
     FAILED_NAME, IN_PROGRESS_TEXT, Report, Request, commit_if_changed, local_stamp, manual_message,
     oversized, session_message,
 };
 use mem_core::store_history::git_run::Process;
+use mem_core::store_history::sync::{self, PUSHED, Start, Sync};
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -91,14 +96,12 @@ fn absent(path: &Path) -> bool {
 }
 
 /// The git runner, once the call is one this port answers; `None` when Python must answer it.
-fn decide(root: &Path, env: &Env) -> Option<Process> {
+fn decide(root: &Path) -> Option<Process> {
     let git_dir = root.join(".git");
-    let pushed = config::config_dir(env).is_none_or(|dir| !absent(&dir.join("push")));
     let lock_is_link = std::fs::symlink_metadata(git_dir.join("mem-commit.lock"))
         .is_ok_and(|meta| meta.file_type().is_symlink());
     let ready = root.is_dir()
         && git_dir.is_dir()
-        && !pushed
         && !lock_is_link
         && absent(&git_dir.join("mem-merging"))
         && root.join(config::STORE_MARKER).is_file();
@@ -131,18 +134,22 @@ fn log_line(root: &Path, env: &Env, kind: &str, reason: &str) {
     );
 }
 
-/// The usage lines of the warnings and the failure, in the order Python logs them (the hook logs them too, silently).
-fn log_report(root: &Path, env: &Env, report: &Report) {
+/// The usage lines of the warnings and the failure, then the push word, in the order Python logs them (the hook logs
+/// them too, silently).
+fn log_report(root: &Path, env: &Env, report: &Report, push: Option<&str>) {
     for warning in &report.warnings {
         log_line(root, env, "warning", warning);
     }
     if let Some(reason) = &report.error {
         log_line(root, env, "error", reason);
     }
+    if let Some(word) = push.filter(|word| *word != PUSHED) {
+        log_line(root, env, "warning", &format!("push {word}"));
+    }
 }
 
 /// What the call prints and its exit code once the commit ran, after the usage lines of the warnings and the failure.
-fn finish(root: &Path, env: &Env, report: &Report) -> (String, String, i32) {
+fn finish(root: &Path, env: &Env, report: &Report, push: Option<&str>) -> (String, String, i32) {
     let mut stderr = String::new();
     for warning in &report.warnings {
         let _ = writeln!(stderr, "mem: history: {warning}");
@@ -150,7 +157,16 @@ fn finish(root: &Path, env: &Env, report: &Report) -> (String, String, i32) {
     if let Some(reason) = &report.error {
         let _ = writeln!(stderr, "mem: history: {reason}");
     }
-    log_report(root, env, report);
+    match push {
+        Some(PUSHED) => {
+            let _ = writeln!(stderr, "mem: history: {PUSHED}");
+        }
+        Some(word) => {
+            let _ = writeln!(stderr, "mem: history: push {word}");
+        }
+        None => {}
+    }
+    log_report(root, env, report, push);
     // a stopped merge has its own session-start line: not a failure to remember
     if report
         .error
@@ -192,6 +208,34 @@ fn commit_with(root: &Path, runner: &Process, message: &dyn Fn(usize) -> String)
     )
 }
 
+/// `_commit_points`' `_push_after`: the sync runs after the commit, but not after a merge or rebase it found in
+/// progress (one line only).
+fn sync_after(sync: Option<Sync>, report: &Report) -> Option<&'static str> {
+    if report.error.as_deref() == Some(IN_PROGRESS_TEXT) {
+        return None;
+    }
+    sync?.finish()
+}
+
+/// The sync's read side, before the commit and before any other effect: `None` for a call that syncs nothing, the
+/// hand-over when Python must answer. The hook form leaves the store to a running curation, which syncs nothing.
+fn start_sync<'a>(
+    root: &Path,
+    env: &Env,
+    runner: &'a Process,
+    asked: &Asked,
+    budget_start: Instant,
+) -> Result<Option<Sync<'a>>, Deferral> {
+    if asked.hook.is_some_and(|_| hook::curation_holds(env, root)) {
+        return Ok(None);
+    }
+    match sync::start(root, env, runner, budget_start) {
+        Start::Skip => Ok(None),
+        Start::Handover(why) => cli::unported(why),
+        Start::Ready(sync) => Ok(Some(sync)),
+    }
+}
+
 /// The session hook's run: silent, exit 0, a record in the hook log and the reason of a failure kept.
 fn run_hook(
     root: &Path,
@@ -200,6 +244,7 @@ fn run_hook(
     asked: &Asked,
     hook: Hook,
     started: Instant,
+    sync: Option<Sync>,
 ) -> i32 {
     hook::log_started(env, hook);
     if hook::yields_to_curation(env, root, hook, started) {
@@ -214,7 +259,8 @@ fn run_hook(
         }
     };
     let report = commit_with(root, runner, &message);
-    log_report(root, env, &report);
+    let push = sync_after(sync, &report);
+    log_report(root, env, &report, push);
     hook::record_result(root, &report);
     hook::log_done(env, hook, started, &report);
     0
@@ -231,10 +277,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         // no store: the session hook is silent, the command says so
         return cli::no_store_exit(&env, asked.hook.is_some());
     };
-    let runner =
-        decide(&root, &env).or_unported("a store whose git state this port does not handle")?;
+    // `_commit_points` reads the sync's clock before `invalid_changed` judges the store: the budget counts the check
+    let budget_start = Instant::now();
+    let runner = decide(&root).or_unported("a store whose git state this port does not handle")?;
+    let sync = start_sync(&root, &env, &runner, &asked, budget_start)?;
     if let Some(hook) = asked.hook {
-        return Ok(run_hook(&root, &env, &runner, &asked, hook, started));
+        return Ok(run_hook(&root, &env, &runner, &asked, hook, started, sync));
     }
     let stamp = local_stamp();
     let message = |files: usize| {
@@ -245,7 +293,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         }
     };
     let report = commit_with(&root, &runner, &message);
-    let (stdout, stderr, code) = finish(&root, &env, &report);
+    let push = sync_after(sync, &report);
+    let (stdout, stderr, code) = finish(&root, &env, &report, push);
     Ok(cli::finish(stdout.as_bytes(), stderr.as_bytes(), code))
 }
 

@@ -75,9 +75,14 @@ pub(super) fn log_started(env: &Env, hook: Hook) {
     }
 }
 
-/// An automatic curation run holds the store: it commits its own work, so this run ends at once.
+/// Whether an automatic curation run holds the store: it commits its own work, so the hook does nothing.
+pub(super) fn curation_holds(env: &Env, root: &Path) -> bool {
+    run_lock_held(config::data_dir(env).as_deref(), root)
+}
+
+/// An automatic curation run holds the store: this run ends at once.
 pub(super) fn yields_to_curation(env: &Env, root: &Path, hook: Hook, started: Instant) -> bool {
-    if !run_lock_held(config::data_dir(env).as_deref(), root) {
+    if !curation_holds(env, root) {
         return false;
     }
     if hook.detached {

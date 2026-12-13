@@ -6,8 +6,13 @@ file and folder of the machine, and the repository (the commits with their trees
 and the files `mem` keeps under `.git`). The native cases run a binary with no `mem-py` beside it, so a deferral
 fails them; the deferral cases show that the binary changes neither the machine nor the repository and hands the call
 over. The session hook's form (`--hook`, `--point`, `--detached`) is native, also as an abbreviated option or `--point=start`: the hook log and
-the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a store listed for push, a merge recovery
+the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a merge recovery
 marker, a store without `mem-store.yaml`, one `mem check` cannot judge, no git.
+
+A store listed in the `push` file is synced after the commit (the last section): each case builds a bare remote beside the
+store (`home/remote/.git`, which the snapshot skips, so `remote_log` compares what the push left there). A sync that
+stays native passes with the binary alone; one that would merge, or meets a store without the merge driver Python
+registers on its first sync, is Python's and handed over before any effect.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -108,9 +114,11 @@ def repository(machine: Machine, work: Path) -> dict[str, object]:
         "marks": {
             name: (store / ".git" / name).read_text(encoding="utf-8")
             for name in marks
-            if name != "mem-commit.lock"
+            # a held lock cannot be read on Windows (the lock is mandatory there): its existence is compared instead
+            if name not in {"mem-commit.lock", "mem-push.lock"}
         },
         "lock_exists": (folder / "mem-commit.lock").exists(),
+        "push_lock_exists": (folder / "mem-push.lock").exists(),
     }
 
 
@@ -627,7 +635,6 @@ DEFERRED = {
     "hook-twice": ([*COMMIT, "--hook", "--hook"], {}, touch_note),
     "point-without-hook": ([*COMMIT, "--point", "start"], {}, touch_note),
     "detached-without-hook": ([*COMMIT, "--detached"], {}, touch_note),
-    "hook-push-listed": ([*COMMIT, "--hook"], {}, chain(list_for_push, touch_note)),
     "hook-merge-marker": ([*COMMIT, "--hook"], {}, chain(merge_marker, touch_note)),
     "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),
     "listing-flag": (["history", "-n", "2", "commit"], {}, touch_note),
@@ -638,8 +645,6 @@ DEFERRED = {
     "message-missing": ([*COMMIT, "-m"], {}, touch_note),
     "unknown-flag": ([*COMMIT, "--bogus"], {}, touch_note),
     "help": ([*COMMIT, "--help"], {}, None),
-    "push-listed": (COMMIT, {}, chain(list_for_push, touch_note)),
-    "push-file-of-others": (COMMIT, {}, chain(other_for_push, touch_note)),
     "merge-marker": (COMMIT, {}, chain(merge_marker, touch_note)),
     "no-store-marker": (COMMIT, {}, chain(no_marker, touch_note)),
     "gitfile": (COMMIT, {}, chain(gitfile, touch_note)),
@@ -661,3 +666,227 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_effect(
     # Python itself fails there, in words of its own: a traceback for a name that is not text, git missing
     oracle = case not in {"no-git-on-path", "name-that-is-not-text"}
     defers((lone, beside, machine, tmp_path), args, setup=setup, oracle=oracle, env=env)
+
+
+# --- a store listed for push: the sync after the commit ------------------------------
+
+
+def remote_of(work: Path) -> Path:
+    return work / "home" / "remote" / ".git"
+
+
+def work_git(work: Path, *args: str, cwd: Path | None = None) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"HOME": str(work / "home"), "XDG_CONFIG_HOME": str(work / "home" / "config")}
+    done = subprocess.run(
+        ["git", *IDENTITY, *args],
+        cwd=cwd or store_of(work),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        env=env,
+    )
+    return done.stdout
+
+
+def equip(work: Path) -> None:
+    """The merge driver Python registers on a store's first sync (the binary hands a store without it over)."""
+    from memory_cli.core.store_history import sync  # ruff: ignore[import-outside-top-level]
+
+    sync.ensure_merge_driver(store_of(work))
+
+
+def upstream(work: Path) -> None:
+    """The store is listed, has a bare remote it is level with, and the merge driver."""
+    list_for_push(work)
+    remote = remote_of(work)
+    remote.parent.mkdir(parents=True)
+    work_git(work, "init", "-q", "--bare", "-b", "main", str(remote))
+    work_git(work, "remote", "add", "origin", str(remote))
+    work_git(work, "push", "-q", "-u", "origin", "main")
+    equip(work)
+
+
+def ahead(work: Path) -> None:
+    upstream(work)
+    touch_note(work)
+
+
+def point_at_nothing(work: Path) -> None:
+    work_git(work, "remote", "set-url", "origin", str(work / "home" / "nowhere"))
+
+
+def reject_pushes(work: Path) -> None:
+    hook = remote_of(work) / "hooks" / "pre-receive"
+    write(hook, "#!/bin/sh\nexit 1\n")
+    hook.chmod(hook.stat().st_mode | stat.S_IEXEC)
+
+
+def remote_moved_on(work: Path) -> None:
+    """Another clone pushed a commit this store lacks: the sync would merge."""
+    other = work / "home" / "other"
+    work_git(work, "clone", "-q", str(remote_of(work)), str(other), cwd=work)
+    write(other / "elsewhere.txt", "x\n")
+    work_git(work, "add", "-A", cwd=other)
+    work_git(work, "commit", "-q", "-m", "elsewhere", cwd=other)
+    work_git(work, "push", "-q", "origin", "main", cwd=other)
+
+
+def hold_push_lock(work: Path) -> None:
+    from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level]
+
+    fd = locks.open_lock(store_of(work) / ".git" / "mem-push.lock", 0o644)
+    HELD.append(fd)
+    locks.try_lock(fd)
+
+
+def pending(work: Path) -> None:
+    write(store_of(work) / ".git" / "mem-push-pending", "")
+
+
+def remote_log(work: Path) -> str:
+    remote = remote_of(work)
+    if not remote.is_dir():
+        return ""
+    done = subprocess.run(
+        ["git", "--git-dir", str(remote), "log", "--format=%s|%T", "main"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return MINUTE.sub("<minute>", done.stdout)
+
+
+def sync_outcome(command, machine, tmp_path, calls, setup):
+    results, files, repo, _ = outcome(command, machine, tmp_path, calls, setup)
+    return results, files, repo, remote_log(tmp_path / "m")
+
+
+def sync_compare(lone, machine, tmp_path, calls, setup=None):
+    python = sync_outcome([str(LAUNCHER)], machine, tmp_path, calls, setup)
+    rust = sync_outcome(lone, machine, tmp_path, calls, setup)
+    assert rust == python
+    return python
+
+
+def run_sync(lone, machine, tmp_path, args, setup, **options):
+    """The call's (code, stdout, stderr) and the remote's log, equal through `mem-py` and the lone binary."""
+    results, _, _, remote = sync_compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return results[0], remote
+
+
+def commits(log: str) -> int:
+    return len(log.splitlines())
+
+
+def unequipped(work: Path) -> None:
+    upstream(work)
+    work_git(work, "config", "--unset", "merge.mem-memory.driver")
+
+
+def merge_head(work: Path) -> None:
+    write(store_of(work) / ".git" / "MERGE_HEAD", "0" * 40 + "\n")
+
+
+# --- what is pushed -------------------------------------------------------------------------------------------------
+
+
+def test_a_commit_ahead_of_its_upstream_is_pushed(lone, machine, tmp_path):
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, ahead)
+    assert result == (0, "<id>\n", "mem: history: pushed\n")
+    assert commits(remote) == 2
+
+
+@pytest.mark.parametrize("args", [HOOK, DETACHED], ids=["hook", "detached"])
+def test_the_hook_pushes_in_silence(args, lone, machine, tmp_path):
+    result, remote = run_sync(lone, machine, tmp_path, args, ahead)
+    assert result == (0, "", "")
+    assert commits(remote) == 2
+
+
+def test_commits_left_by_an_earlier_failure_are_pushed_with_nothing_new(lone, machine, tmp_path):
+    def left(work: Path) -> None:
+        ahead(work)
+        work_git(work, "add", "-A")
+        work_git(work, "commit", "-q", "-m", "left behind")
+        pending(work)
+
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, left)
+    assert result == (0, "nothing to commit\n", "mem: history: pushed\n")
+    assert commits(remote) == 2
+
+
+def test_a_store_level_with_its_upstream_clears_the_pending_marker(lone, machine, tmp_path):
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, chain(upstream, pending))
+    assert result == (0, "nothing to commit\n", "")
+    assert commits(remote) == 1
+
+
+@pytest.mark.parametrize("args", [COMMIT, HOOK], ids=["commit", "hook"])
+def test_a_store_without_an_upstream_says_so_and_keeps_the_marker(args, lone, machine, tmp_path):
+    result, _ = run_sync(lone, machine, tmp_path, args, chain(list_for_push, touch_note))
+    assert result[:2] == (0, "<id>\n" if args == COMMIT else "")
+    assert result[2] == ("mem: history: push no-upstream\n" if args == COMMIT else "")
+
+
+def test_a_remote_that_cannot_be_reached_is_one_word(lone, machine, tmp_path):
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, chain(ahead, point_at_nothing))
+    assert result[0] == 0
+    assert result[2].startswith("mem: history: push ")
+    assert "pushed" not in result[2]
+    assert result[2] == "mem: history: push network\n"
+    assert commits(remote) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell hook")
+def test_a_push_the_remote_refuses_is_one_word_and_not_a_failed_commit(lone, machine, tmp_path):
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, chain(ahead, reject_pushes))
+    assert result[0] == 0
+    assert result[2].startswith("mem: history: push ")
+    assert commits(remote) == 1
+
+
+def test_a_push_lock_another_sync_holds_skips_the_sync(lone, machine, tmp_path):
+    try:
+        result, remote = run_sync(lone, machine, tmp_path, COMMIT, chain(ahead, hold_push_lock))
+    finally:
+        release_held()
+    assert result == (0, "<id>\n", "")
+    assert commits(remote) == 1
+
+
+def test_a_store_not_in_the_push_file_is_not_synced(lone, machine, tmp_path):
+    def unlisted(work: Path) -> None:
+        ahead(work)
+        other_for_push(work)
+
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, unlisted)
+    assert result == (0, "<id>\n", "")
+    assert commits(remote) == 1
+
+
+def test_a_sandboxed_session_is_not_synced(lone, machine, tmp_path):
+    result, remote = run_sync(lone, machine, tmp_path, COMMIT, ahead, env={"MEM_SANDBOX": "1"})
+    assert result == (0, "<id>\n", "")
+    assert commits(remote) == 1
+
+
+# --- what Python answers ---------------------------------------------------------------------------------------------
+
+HANDED_OVER = {
+    "remote-has-new-commits": (chain(upstream, remote_moved_on, touch_note), COMMIT),
+    "remote-has-new-commits-hook": (chain(upstream, remote_moved_on, touch_note), HOOK),
+    "remote-has-new-commits-nothing-to-commit": (chain(upstream, remote_moved_on), COMMIT),
+    "merge-driver-not-registered": (chain(unequipped, touch_note), COMMIT),
+    "merge-in-progress": (chain(ahead, merge_head), COMMIT),
+}
+
+
+@pytest.mark.parametrize("case", list(HANDED_OVER))
+def test_a_sync_that_would_merge_is_left_to_python_before_any_effect(
+    case, lone, beside, machine, tmp_path
+):
+    setup, args = HANDED_OVER[case]
+    defers((lone, beside, machine, tmp_path), args, setup=setup)
