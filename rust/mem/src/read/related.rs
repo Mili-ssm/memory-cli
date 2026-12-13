@@ -2,9 +2,12 @@
 //!
 //! `mem related PATH`, native: the notes a note links to, the notes linking to it and its most similar notes, or with
 //! `--unlinked-mentions` the notes that name it without linking. As `find.rs`: the binary prints only what the Python
-//! engine prints, and any other call (a parse error, a store that is no folder, a note whose YAML error Python
-//! words) hands over to `mem-py` unchanged. Left to Python besides: `--unlinked-mentions` over text with a character
-//! whose regex reading is not reproduced (see `mem_core::notes::unlinked_mentions`).
+//! engine prints, and any other call hands over to `mem-py` unchanged: an argument clap and argparse read differently,
+//! a note whose YAML error Python words, and `--unlinked-mentions` over text with a character whose regex reading is
+//! not reproduced (see `mem_core::notes::unlinked_mentions`). A store that is no folder is refused by
+//! `cli::store_folder` as Python does. `Corpus::build` fails natively, with `mem: cannot relate: <message>` and
+//! exit 1, only for the three messages of an unusable `topics.yaml` (missing or a folder, not a mapping, not UTF-8),
+//! the same words and status as Python (compared in `tests/parity/test_related_cli.py`).
 //!
 //! Every line is gathered before any is written, so a call that turns out to need Python has printed nothing.
 
@@ -171,11 +174,7 @@ fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
         err.push_str("mem: not a note: ");
         err.push_str(&request.path);
         err.push('\n');
-        return Ok(Printed {
-            out: String::new(),
-            err,
-            code: 1,
-        });
+        return Ok(Printed::refuse(err));
     };
     let groups = groups(root, &corpus, &rel, request)?;
     let (out, footer) = render(&corpus, &rel, request, &groups);

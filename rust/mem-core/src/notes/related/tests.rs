@@ -1,4 +1,4 @@
-use super::{Unsupported, related, unlinked_mentions};
+use super::{MentionUnsupported, related, unlinked_mentions};
 use crate::notes::Note;
 use crate::notes::search::Corpus;
 use crate::yaml::Value;
@@ -43,7 +43,7 @@ fn paper(rel: &str, year: Value) -> Note {
     )
 }
 
-fn mentions(notes: Vec<Note>, rel: &str) -> Result<Vec<String>, Unsupported> {
+fn mentions(notes: Vec<Note>, rel: &str) -> Result<Vec<String>, MentionUnsupported> {
     let corpus = Corpus::from_notes(notes);
     unlinked_mentions(Path::new("/nowhere"), &corpus, rel).map(|found| {
         found
@@ -95,7 +95,7 @@ fn text_outside_the_reproduced_ranges_is_left_to_python() {
     let accented = knowledge("k/b.md", "B", "na\u{ef}ve");
     assert_eq!(
         mentions(vec![subject, accented], "k/a.md"),
-        Err(Unsupported)
+        Err(MentionUnsupported)
     );
 }
 

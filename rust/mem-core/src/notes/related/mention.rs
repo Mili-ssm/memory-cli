@@ -5,6 +5,9 @@
 //! year (case-sensitive) at most 40 characters apart, `\b` and `\w` as Python reads them. Only text whose every
 //! character is ASCII or one of a few punctuation and symbol ranges is searched: for any other character Python's
 //! `\w` and its case folding are not reproduced, so the caller hands the call over.
+//!
+//! Links are removed first by `without_links`, whose pattern spells Python's Unicode `\s` out in full (not only
+//! ASCII), so a link padded with U+00A0 or U+2028 is removed as Python removes it; this gate admits those two.
 
 use super::super::Note;
 use super::super::meta::{get, title};
@@ -20,7 +23,7 @@ const MAX_GAP: usize = 40;
 
 /// Text the matcher does not reproduce Python's reading of.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Unsupported;
+pub struct MentionUnsupported;
 
 /// A character that is a word character for neither Python nor a reader of the ASCII table, or an ASCII one.
 fn known(c: char) -> bool {
@@ -48,10 +51,10 @@ struct Needle {
 }
 
 /// `_mention_pattern`; `Err` for a title, surname or year the matcher does not reproduce.
-fn needle(note: &Note) -> Result<Needle, Unsupported> {
+fn needle(note: &Note) -> Result<Needle, MentionUnsupported> {
     let title = title(note);
     if !title.chars().all(known) {
-        return Err(Unsupported);
+        return Err(MentionUnsupported);
     }
     let words: Vec<&str> = title
         .split(|c: char| !is_word(c))
@@ -68,19 +71,19 @@ fn needle(note: &Note) -> Result<Needle, Unsupported> {
         && let Some(first) = authors.first()
     {
         let Value::Str(first) = first else {
-            return Err(Unsupported);
+            return Err(MentionUnsupported);
         };
         if !first.is_ascii() {
-            return Err(Unsupported);
+            return Err(MentionUnsupported);
         }
         if let Some(surname) = split_ascii(first).last() {
             let year = match get(&note.meta, "year") {
                 None | Some(Value::Null) => "None".to_owned(),
                 Some(Value::Int(text) | Value::Str(text)) => text.clone(),
-                Some(_) => return Err(Unsupported),
+                Some(_) => return Err(MentionUnsupported),
             };
             if !year.is_ascii() {
-                return Err(Unsupported);
+                return Err(MentionUnsupported);
             }
             author = Some((surname.chars().collect(), year.chars().collect()));
         }
@@ -142,12 +145,12 @@ impl Needle {
 /// the label of a link to another note is not a mention); `Ok(None)` when `rel` is not a note of `corpus`.
 ///
 /// # Errors
-/// [`Unsupported`] when the text to read holds a character whose Python reading is not reproduced.
+/// [`MentionUnsupported`] when the text to read holds a character whose Python reading is not reproduced.
 pub fn unlinked_mentions<'a>(
     root: &Path,
     corpus: &'a Corpus,
     rel: &str,
-) -> Result<Option<Vec<&'a Note>>, Unsupported> {
+) -> Result<Option<Vec<&'a Note>>, MentionUnsupported> {
     let Some(note) = corpus.notes.iter().find(|n| n.rel == rel) else {
         return Ok(None);
     };
@@ -159,7 +162,7 @@ pub fn unlinked_mentions<'a>(
     for other in corpus.notes.iter().filter(|n| n.rel != rel) {
         let body = without_links(&other.body);
         if !body.chars().all(known) {
-            return Err(Unsupported);
+            return Err(MentionUnsupported);
         }
         if needle.found_in(&body) && !link_targets(root, other).contains(rel) {
             found.push(other);

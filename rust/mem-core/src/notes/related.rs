@@ -11,7 +11,7 @@ use super::search::{Corpus, link_targets};
 use std::collections::HashSet;
 use std::path::Path;
 
-pub use mention::{Unsupported, unlinked_mentions};
+pub use mention::{MentionUnsupported, unlinked_mentions};
 
 /// The title `related` ranks by (`claim` for a knowledge note).
 #[must_use]
