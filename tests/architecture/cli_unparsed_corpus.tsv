@@ -23,3 +23,10 @@ find	--topic -5	unported	unparsed
 new	knowledge --slug a	byte-exact	no_required
 new	nope	byte-exact	bad_choice
 new	--bogus nope	byte-exact	bad_choice
+distinct	m:a	byte-exact	few_words
+distinct	m:a m:b m:c	byte-exact	stray
+memories	--global --all	byte-exact	conflict
+memory	edit h --load --no-load	byte-exact	conflict
+find	--topic x --limit abc	byte-exact	bad_value
+find	--topic x --limit=1.5	byte-exact	bad_value
+passages	x	byte-exact	few_words

@@ -8,7 +8,7 @@
 //! functional gap never hides as byte-only.
 
 use super::UNPARSED;
-use super::options::{NODES, Node, Opt, Takes};
+use super::options::{NODES, Node, Opt, Takes, Value};
 use mem_core::memories::{Deferral, Kind};
 use std::ffi::OsStr;
 
@@ -22,6 +22,9 @@ const NO_VALUE: &str = "a missing option value";
 const BAD_CHOICE: &str = "an invalid choice";
 const NO_REQUIRED: &str = "a missing required option";
 const HELP: &str = "a help request";
+const BAD_VALUE: &str = "a value argparse cannot convert";
+const CONFLICT: &str = "options argparse allows only one of";
+const FEW_WORDS: &str = "a missing positional argument";
 
 /// The hand-over for `rest`, the words after the command `path` (`["synthesis", "split"]`; the walk goes on into a
 /// subcommand that `rest` names), which the command's own parser did not read.
@@ -44,12 +47,13 @@ pub(crate) fn unparsed<S: AsRef<OsStr>>(path: &[&str], rest: &[S]) -> Deferral {
 fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'static str)> {
     let mut node = find(nodes, &path.join(" "))?;
     let mut seen: Vec<&Opt> = Vec::new();
+    let mut positionals = 0_usize;
     let mut accepted: Option<&'static str> = None;
     let mut deferred: Option<&'static str> = None;
     let mut rest = words.iter().copied();
     while let Some(word) = rest.next() {
         let verdict = if word == "--" {
-            if node.subcommands.is_empty() && !node.positionals {
+            if node.subcommands.is_empty() && node.max_positionals == Some(0) {
                 // every word after it is a positional this command does not take
                 accepted = accepted.or(Some(SEPARATOR));
                 if rest.next().is_some() {
@@ -63,7 +67,8 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
             };
         } else if !word.starts_with('-') || word == "-" {
             if node.subcommands.is_empty() {
-                if !node.positionals {
+                positionals += 1;
+                if node.max_positionals.is_some_and(|most| positionals > most) {
                     deferred = deferred.or(Some(STRAY));
                 }
                 continue;
@@ -86,6 +91,9 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
             Read::Refused(why) => return Some((Kind::ByteExact, why)),
             Read::Deferred(why) => deferred = deferred.or(Some(why)),
             Read::Taken(opt, form) => {
+                if conflicts(node, opt, &seen) {
+                    return Some((Kind::ByteExact, CONFLICT));
+                }
                 accepted = accepted.or(form);
                 seen.push(opt);
             }
@@ -94,15 +102,35 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
     if let Some(why) = deferred {
         return Some((Kind::ByteExact, why));
     }
-    if node.subcommands.is_empty()
-        && node
+    if node.subcommands.is_empty() {
+        if node
             .options
             .iter()
             .any(|opt| opt.required && !seen.iter().any(|taken| std::ptr::eq(*taken, opt)))
-    {
-        return Some((Kind::ByteExact, NO_REQUIRED));
+        {
+            return Some((Kind::ByteExact, NO_REQUIRED));
+        }
+        if positionals < node.min_positionals {
+            return Some((Kind::ByteExact, FEW_WORDS));
+        }
     }
     accepted.map(|why| (Kind::Unported, why))
+}
+
+/// Whether `opt` belongs to one of the node's mutually exclusive groups with an option already read (a repeat of
+/// the same option is no conflict).
+fn conflicts(node: &Node, opt: &Opt, seen: &[&Opt]) -> bool {
+    let group = |name: &str| {
+        node.exclusive
+            .iter()
+            .position(|names| names.contains(&name))
+    };
+    let Some(mine) = opt.names.first().and_then(|name| group(name)) else {
+        return false;
+    };
+    seen.iter().any(|other| {
+        !std::ptr::eq(*other, opt) && other.names.first().and_then(|name| group(name)) == Some(mine)
+    })
 }
 
 /// An option word as argparse splits it: the name and the value written after an `=`. A short option is split only
@@ -169,7 +197,7 @@ fn read_option<'n, 'w>(
         }
         (Takes::Help, None) => Some(Read::Refused(HELP)),
         (Takes::Nothing, None) => Some(Read::Taken(opt, abbreviation)),
-        (Takes::One, Some(value)) => Some(taken_with(opt, value, form)),
+        (Takes::One, Some(value)) => taken_with(opt, value, form),
         (Takes::One, None) => {
             let Some(value) = rest.next() else {
                 return Some(Read::Refused(NO_VALUE));
@@ -180,17 +208,37 @@ fn read_option<'n, 'w>(
             if is_option_like(value) {
                 return Some(Read::Refused(NO_VALUE));
             }
-            Some(taken_with(opt, value, form))
+            taken_with(opt, value, form)
         }
     }
 }
 
-fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Read<'a> {
-    if opt.choices.is_empty() || opt.choices.contains(&value) {
-        Read::Taken(opt, form)
-    } else {
-        Read::Refused(BAD_CHOICE)
+fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Option<Read<'a>> {
+    if !opt.choices.is_empty() && !opt.choices.contains(&value) {
+        return Some(Read::Refused(BAD_CHOICE));
     }
+    match (opt.value, whole_number(value)) {
+        (Value::Int, Some(false)) => Some(Read::Refused(BAD_VALUE)),
+        (Value::Int, None) => None,
+        _ => Some(Read::Taken(opt, form)),
+    }
+}
+
+/// Whether Python's `int(value)` reads `value`: `None` when that is not certain (a non-ASCII digit or space).
+fn whole_number(value: &str) -> Option<bool> {
+    if !value.is_ascii() || value.contains(char::is_whitespace) {
+        return None;
+    }
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    // digits, with single underscores between two of them
+    let ok = !digits.is_empty()
+        && !digits.starts_with('_')
+        && !digits.ends_with('_')
+        && !digits.contains("__")
+        && digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'_');
+    Some(ok)
 }
 
 pub(super) enum Resolved<'a> {
@@ -244,6 +292,7 @@ pub(super) fn resolve<'a>(node: &'a Node, name: &str, word: &str) -> Resolved<'a
 
 #[cfg(test)]
 mod tests {
+    use super::super::options::Repeat;
     use super::*;
 
     const fn opt(
@@ -256,11 +305,13 @@ mod tests {
             names,
             takes,
             choices,
+            value: Value::Text,
+            repeat: Repeat::Other,
             required,
         }
     }
 
-    static OPTIONS: [Opt; 7] = [
+    static OPTIONS: [Opt; 8] = [
         opt(&["-h", "--help"], Takes::Help, &[], false),
         opt(&["--claim"], Takes::One, &[], true),
         opt(&["--clip"], Takes::Nothing, &[], false),
@@ -268,34 +319,59 @@ mod tests {
         opt(&["--hook"], Takes::Nothing, &[], false),
         opt(&["--many"], Takes::Other, &[], false),
         opt(&["-n"], Takes::One, &[], false),
+        Opt {
+            names: &["--num"],
+            takes: Takes::One,
+            choices: &[],
+            value: Value::Int,
+            repeat: Repeat::Other,
+            required: false,
+        },
     ];
-    static NODE: [Node; 4] = [
+    static NODE: [Node; 5] = [
         Node {
             path: "demo",
             abbrev: true,
-            positionals: false,
+            min_positionals: 0,
+            max_positionals: Some(0),
             options: &OPTIONS,
+            exclusive: &[&["--clip", "--hook"]],
             subcommands: &[],
         },
         Node {
             path: "word",
             abbrev: true,
-            positionals: true,
+            min_positionals: 0,
+            max_positionals: None,
             options: &OPTIONS,
+            exclusive: &[],
+            subcommands: &[],
+        },
+        Node {
+            path: "pair",
+            abbrev: true,
+            min_positionals: 2,
+            max_positionals: Some(2),
+            options: &OPTIONS,
+            exclusive: &[],
             subcommands: &[],
         },
         Node {
             path: "group",
             abbrev: true,
-            positionals: false,
+            min_positionals: 0,
+            max_positionals: Some(0),
             options: &[],
+            exclusive: &[],
             subcommands: &["leaf"],
         },
         Node {
             path: "group leaf",
             abbrev: false,
-            positionals: false,
+            min_positionals: 0,
+            max_positionals: Some(0),
             options: &OPTIONS,
+            exclusive: &[],
             subcommands: &[],
         },
     ];
@@ -418,6 +494,55 @@ mod tests {
         );
     }
 
+    fn pair(words: &[&str]) -> Option<(Kind, &'static str)> {
+        verdict(&["pair"], words)
+    }
+
+    #[test]
+    fn a_wrong_number_of_positional_words_is_byte_only() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        let need = ["--claim", "x"];
+        let with = |words: &[&str]| pair(&[&need[..], words].concat());
+        assert_eq!(with(&[]), byte(FEW_WORDS));
+        assert_eq!(with(&["a"]), byte(FEW_WORDS));
+        assert_eq!(with(&["a", "--clip"]), byte(FEW_WORDS));
+        assert_eq!(with(&["a", "b", "c"]), byte(STRAY));
+        assert_eq!(with(&["a", "--clip", "b", "c"]), byte(STRAY));
+        // a fitting count is argparse's to accept; a later help request still wins
+        assert_eq!(with(&["a", "b"]), None);
+        assert_eq!(with(&["a", "b", "c", "-h"]), byte(HELP));
+        // `word` takes any number
+        assert_eq!(word(&["--claim", "x"]), None);
+    }
+
+    #[test]
+    fn options_of_one_exclusive_group_refuse_each_other() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        assert_eq!(demo(&["--claim", "x", "--clip", "--hook"]), byte(CONFLICT));
+        assert_eq!(demo(&["--claim", "x", "--hook", "--clip"]), byte(CONFLICT));
+        // the same option twice, or one of the group alone, is no conflict
+        assert_eq!(demo(&["--claim", "x", "--clip", "--clip"]), None);
+        assert_eq!(demo(&["--claim", "x", "--hook"]), None);
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_whole_number_is_byte_only() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        for bad in ["abc", "1.5", "", "1__0", "_1", "1_", "+-1", "0x10"] {
+            assert_eq!(
+                demo(&["--claim", "x", &format!("--num={bad}")]),
+                byte(BAD_VALUE),
+                "{bad}"
+            );
+        }
+        for good in ["5", "+5", "05", "1_0"] {
+            assert_eq!(demo(&["--claim", "x", "--num", good]), None, "{good}");
+        }
+        // Python also reads other digits and surrounding spaces: not told
+        assert_eq!(demo(&["--claim", "x", "--num=\u{663}"]), None);
+        assert_eq!(demo(&["--claim", "x", "--num= 5"]), None);
+    }
+
     #[test]
     fn an_unclear_call_keeps_the_unported_fallback() {
         let held = unparsed(&["find"], &["--limit", "-5"]);
@@ -472,6 +597,9 @@ mod tests {
             ("no_required", NO_REQUIRED),
             ("help", HELP),
             ("stray", STRAY),
+            ("few_words", FEW_WORDS),
+            ("conflict", CONFLICT),
+            ("bad_value", BAD_VALUE),
             ("unparsed", UNPARSED),
         ];
         let mut rows = 0;

@@ -35,25 +35,52 @@ pub(super) enum Takes {
     Other,
 }
 
-/// One argparse option: every spelling, what it takes, the plain-text choices it allows (empty: any), and whether
-/// argparse refuses a call that omits it.
+/// How argparse converts the value of an option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Value {
+    /// Kept as text (a `choices` list is checked on the text).
+    Text,
+    /// A whole number (`int`, or a function that starts from `int(text)` and only narrows its range).
+    Int,
+    /// Any other conversion: the classifier does not judge the text.
+    Other,
+}
+
+/// What a repeated option does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Repeat {
+    /// The last occurrence wins and an earlier one is only checked against `choices` (a flag, or a text option).
+    Last,
+    /// Every occurrence is kept (`append`).
+    Append,
+    /// Anything else: the line is left as written.
+    Other,
+}
+
+/// One argparse option: every spelling, what it takes, the plain-text choices it allows (empty: any), the
+/// conversion of its value, what a repeat does and whether argparse refuses a call that omits it.
 #[derive(Debug)]
 pub(super) struct Opt {
     pub names: &'static [&'static str],
     pub takes: Takes,
     pub choices: &'static [&'static str],
+    pub value: Value,
+    pub repeat: Repeat,
     pub required: bool,
 }
 
 /// One parser: the command line words that reach it (`new knowledge`), whether it accepts abbreviated long options,
-/// whether it takes any positional word (a subcommand name does not count), its options and the names of its
-/// subcommands (aliases included).
+/// how many positional words it takes (a subcommand name does not count; `max_positionals` is `None` for no limit),
+/// its options, the groups of options of which argparse allows one (`exclusive`, by first spelling) and the names of
+/// its subcommands (aliases included).
 #[derive(Debug)]
 pub(super) struct Node {
     pub path: &'static str,
     pub abbrev: bool,
-    pub positionals: bool,
+    pub min_positionals: usize,
+    pub max_positionals: Option<usize>,
     pub options: &'static [Opt],
+    pub exclusive: &'static [&'static [&'static str]],
     pub subcommands: &'static [&'static str],
 }
 
@@ -83,11 +110,61 @@ def choices_of(action: argparse.Action) -> list[str]:
     return [str(choice) for choice in action.choices]
 
 
+INT_TYPES = {"int", "_limit", "_non_negative", "_offset"}  # each begins with `int(text)`
+
+
+def value_of(action: argparse.Action) -> str:
+    if action.type in {None, str}:
+        return "Text"
+    return "Int" if getattr(action.type, "__name__", "") in INT_TYPES else "Other"
+
+
+def repeat_of(action: argparse.Action) -> str:
+    """What a second occurrence does: a plain store keeps the last value, but only a text value is certain to have
+    passed `type` (a converter would refuse the earlier one even when a later one wins)."""
+    if isinstance(action, argparse._AppendAction):  # pyright: ignore[reportPrivateUsage]
+        return "Append" if value_of(action) == "Text" else "Other"
+    plain = isinstance(
+        action,
+        (argparse._StoreAction, argparse._StoreTrueAction),  # pyright: ignore[reportPrivateUsage]
+    )
+    return "Last" if plain and action.nargs in {None, 0} and value_of(action) == "Text" else "Other"
+
+
 def option_row(action: argparse.Action) -> str:
     return (
         f"Opt {{ names: {str_slice(action.option_strings)}, takes: Takes::{takes(action)}, "
-        f"choices: {str_slice(choices_of(action))}, required: {str(action.required).lower()} }}"
+        f"choices: {str_slice(choices_of(action))}, value: Value::{value_of(action)}, "
+        f"repeat: Repeat::{repeat_of(action)}, required: {str(action.required).lower()} }}"
     )
+
+
+def span(nargs: int | str | None) -> tuple[int, int | None]:
+    """The fewest and most words one positional takes (`None`: no limit)."""
+    if nargs is None:
+        return 1, 1
+    if isinstance(nargs, int):
+        return nargs, nargs
+    return {"?": (0, 1), "+": (1, None)}.get(nargs, (0, None))
+
+
+def arity(parser: argparse.ArgumentParser) -> tuple[int, int | None]:
+    """The fewest and most positional words `parser` takes (`None`: no limit)."""
+    spans = [
+        span(action.nargs)
+        for action in parser._actions  # pyright: ignore[reportPrivateUsage]
+        if not action.option_strings and not isinstance(action, argparse._SubParsersAction)  # pyright: ignore[reportPrivateUsage]
+    ]
+    highs = [high for _, high in spans]
+    return sum(low for low, _ in spans), None if None in highs else sum(h or 0 for h in highs)
+
+
+def exclusive_groups(parser: argparse.ArgumentParser) -> str:
+    groups = [
+        [action.option_strings[0] for action in group._group_actions]  # pyright: ignore[reportPrivateUsage]
+        for group in parser._mutually_exclusive_groups  # pyright: ignore[reportPrivateUsage]
+    ]
+    return "&[" + ", ".join(str_slice(group) for group in groups) + "]"
 
 
 def subparsers(parser: argparse.ArgumentParser) -> list[tuple[str, argparse.ArgumentParser]]:
@@ -108,14 +185,13 @@ def node_row(path: list[str], parser: argparse.ArgumentParser) -> str:
     ]
     body = "".join(f"\n            {row}," for row in options)
     names = [name for name, _ in subparsers(parser)]
-    positionals = any(
-        not action.option_strings and not isinstance(action, argparse._SubParsersAction)  # pyright: ignore[reportPrivateUsage]
-        for action in parser._actions  # pyright: ignore[reportPrivateUsage]
-    )
+    low, high = arity(parser)
+    most = "None" if high is None else f"Some({high})"
     return (
         f"    Node {{\n        path: {quoted(' '.join(path))},\n        abbrev: {str(parser.allow_abbrev).lower()},\n"
-        f"        positionals: {str(positionals).lower()},\n"
-        f"        options: &[{body}\n        ],\n        subcommands: {str_slice(names)},\n    }},\n"
+        f"        min_positionals: {low},\n        max_positionals: {most},\n"
+        f"        options: &[{body}\n        ],\n        exclusive: {exclusive_groups(parser)},\n"
+        f"        subcommands: {str_slice(names)},\n    }},\n"
     )
 
 

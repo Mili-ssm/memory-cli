@@ -6,7 +6,7 @@ remember --cla=x	remember --claim x
 remember --claim=-x	remember --claim=-x
 remember --claim=	remember --claim=
 remember --claim --clai	remember --claim --clai
-remember --claim x --clai y	remember --claim x --claim y
+remember --claim x --clai y	remember --claim y
 confirm --glo a	confirm --global a
 confirm --global=x	confirm --global=x
 confirm --s x	confirm --s x
@@ -32,3 +32,8 @@ remember --bogus=x --clai y	remember --bogus=x --clai y
 remember --claim -5	remember --claim -5
 remember --claim x -5 --kin y	remember --claim x -5 --kin y
 synthesis split --hel	synthesis split --hel
+remember --kind lesson --claim x --claim=y --kind pitfall	remember --claim y --kind pitfall
+remember --kind lesson --global --claim x --glo --kind pitfall	remember --claim x --global --kind pitfall
+remember --kind lesson --claim x --source s --source t	remember --kind lesson --claim x --source s --source t
+remember --kind lesson --outcome bogus --outcome seen --claim x	remember --kind lesson --outcome bogus --outcome seen --claim x
+remember --kind lesson --outcome seen --claim x --outcome worked	remember --kind lesson --claim x --outcome worked
