@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 LATER = corpus.LATER
 NOW = "1796544000"  # 2026-12-06T08:00:00Z
 YAML_ERROR = "YAMLError"
+# libyaml's own errors, which the Rust side words as PyYAML does (`mem_core::yaml::pyyaml_error`); not cut
+WORDED = ("ParserError: ", "ScannerError: ")
 # Python words a bad ISO date differently from version to version (3.12 to 3.15): both sides are cut to the status.
 DATE_ERROR = re.compile(r"^ValueError: (Invalid isoformat string.*|(year|month|day)\b.*)$")
 DATE_ERROR_TEXT = "ValueError: not an ISO date"
@@ -47,7 +49,7 @@ def memory_dict(memory: Any) -> dict[str, Any]:
         if isinstance(value, datetime.date):
             record[key] = value.isoformat()
     record["observed"] = str(record["observed"])
-    if memory.error and yaml_stage_failed(memory.path):
+    if memory.error and yaml_stage_failed(memory.path) and not memory.error.startswith(WORDED):
         record["error"] = YAML_ERROR
     return cut_date_error(record)
 

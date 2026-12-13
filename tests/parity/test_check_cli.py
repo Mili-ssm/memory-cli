@@ -253,6 +253,8 @@ NATIVE: dict[str, Callable[[Path], object]] = {
     ),
     "synthesis-non-md-file": lambda r: (synthesis(r), write(r, "syntheses/notes.txt", "x\n")),
     "broken-memory": break_memory,
+    # libyaml words this error and the binary copies it (`yaml::pyyaml_error`), so check answers natively.
+    "yaml-error-libyaml-words": lambda r: write(r, "memories/torn.md", "---\nkind: [\n---\n"),
     "good-memory": good_memory,
     "conflicted-memory": conflicted_memory,
     "conflicted-note": lambda r: edit(
@@ -296,7 +298,7 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
         edit(r, KNOW, "origin: literature\n", "origin: literature\nsuperseded_by: nonesuch\n"),
     ),
     "requirements-file": lambda r: write(r, "docs/requirements.md", "| I-1 | x |\n"),
-    "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: [\n---\n"),
+    "yaml-error-in-memory": lambda r: write(r, "memories/torn.md", "---\nkind: *nothing\n---\n"),
     "non-ascii-author": lambda r: edit(r, LIT, "Vaswani", "Vásquez"),
 }
 

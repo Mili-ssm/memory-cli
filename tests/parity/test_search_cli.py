@@ -4,7 +4,7 @@ Each case runs the Rust binary (with `mem-py` beside it, for what it hands over)
 deterministic machine (`memory_search_store`, plus the notes of `search_store` in its store), with a data folder of
 its own, and compares exit code, stdout, stderr and the usage-log line it appended (the time left out). The matrix
 crosses queries with the flags the binary answers by itself; one case per flag or condition it leaves to Python
-shows the binary's output is Python's. A second, clean machine (no broken memory file, which makes the binary defer)
+shows the binary's output is Python's. A second, clean machine (no broken memory file)
 runs the matrix against a binary with no `mem-py` beside it, so a deferral there fails. Skipped when the Rust binary
 or the `mem-py` launcher is missing.
 """
@@ -17,11 +17,13 @@ import shutil
 import subprocess
 import sysconfig
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from parity import matching_store, memory_search_store, search_store
 from parity.write_cli_world import place_launcher
+from support import process_mode
 
 pytestmark = pytest.mark.slow
 
@@ -88,6 +90,20 @@ def clean_machine(tmp_path_factory):
     built = memory_search_store.build(root / "machine", user_settings=True, broken=False)
     search_store.build(built.store, extra=30)
     return built
+
+
+def lone_environment(machine):
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    return (
+        environment
+        | machine.env
+        | {
+            "MEM_TODAY": matching_store.TODAY.isoformat(),
+            "MEM_TEST_CLOCK": "1",
+            "MEM_TEST_PARENT_BUDGET_MS": "60000",
+            "PYTHONUTF8": "1",
+        }
+    )
 
 
 @pytest.fixture(scope="module")
@@ -176,32 +192,25 @@ def test_search_links_count_reference_definitions(lone_commands, clean_machine, 
     assert "knowledge/cache/ref-only.md" in out
 
 
-def test_a_skipped_memory_file_is_left_to_python(
+def test_a_skipped_memory_file_is_answered_natively_unless_unmapped(
     commands, machine, clean_machine, lone_commands, tmp_path
 ):
-    """The one thing the clean machine cannot show: Python words the skipped-file lines, so the binary defers; the
-    same call on the clean machine runs natively, so the skipped file, not the arguments, is the cause."""
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
-    environment |= {
-        "MEM_TODAY": matching_store.TODAY.isoformat(),
-        "MEM_TEST_CLOCK": "1",
-        "MEM_TEST_PARENT_BUDGET_MS": "60000",
-        "PYTHONUTF8": "1",
-    }
+    """The machine's broken probe (`claim: [oops`) is one PyYAML words and the binary copies, so it answers natively;
+    an error it cannot vouch for (see `UNMAPPED`) is the cause of a deferral: the same call on the clean machine runs
+    natively."""
+    environment = lone_environment(machine)
     lone = lone_commands["rust"]
     for scope in ("memories", "all"):
         args = ["lifetime probe", "--scope", scope, "--all-memories"]
         same_output(commands, machine, tmp_path / scope, args)
-        broken = run(
-            lone, tmp_path / scope / "lone", args, machine.project, environment | machine.env
-        )
-        assert (broken[0] != 0, "mem-py" in broken[2]) == (True, True)
+        native = run(lone, tmp_path / scope / "lone", args, machine.project, environment)
+        assert (native[0], "mem-py" in native[2]) == (0, False)
         clean = run(
             lone,
             tmp_path / scope / "clean",
             args,
             clean_machine.project,
-            environment | clean_machine.env,
+            lone_environment(clean_machine),
         )
         assert (clean[0], "mem-py" in clean[2]) == (0, False)
 
@@ -336,3 +345,74 @@ def test_the_usage_log_time_is_pinned_by_the_test_clock_in_both(commands, machin
         assert done.returncode == 0, done.stderr
         lines = (data / "usage" / "log.jsonl").read_text("utf-8").splitlines()
         assert json.loads(lines[0])["t"] == "2026-12-06T08:00:00Z", name
+
+
+# one frontmatter body per error kind: the case id names what PyYAML says
+MAPPED = {
+    "flow-sequence": "claim: [oops\n",
+    "flow-mapping": "claim: {oops\n",
+    "block-collection": "- a\nb: c\n",
+    "block-mapping": "a: 'x' y\n",
+    "block-node": "claim: ]\n",
+    "flow-node": "claim:  [\n",
+    "mapping-values-not-allowed": "claim: a: b\n",
+    "block-entries-not-allowed": "claim: - b\n",
+    "quoted-scalar-unterminated": "claim: 'oops\n",
+    "quoted-scalar-escape": 'claim: "\\q"\n',
+    "tab-token": "a:\n\t- b\n",
+    "plain-scalar-tab": "a: x\n\t\n",
+    "simple-key": "a: >\n x\ny\n",
+    "block-scalar-header": "a: |x\n",
+    "tag": "a: !<x\n",
+    "anchor": "a: &\n",
+    "alias": "a: *\n",
+    "incompatible-document": "%YAML 2.0\n---\na: 1\n",
+    "document-start": "[a, b]]\n",
+}
+# libyaml accepts these up to the failure, or PyYAML's composer speaks first: Python words the line
+UNMAPPED = {
+    "undefined-alias": "claim: *nothing\n",
+    "anchor-then-failure": "a: &x 1\nb: [\n",
+}
+ARGS = ["lifetime probe", "--scope", "memories", "--all-memories"]
+
+
+@pytest.fixture
+def broken_file(clean_machine):
+    path = clean_machine.project / ".memory" / "probe-x-broken.md"
+
+    def write(body):
+        path.write_text(f"---\n{body}---\n", encoding="utf-8")
+
+    yield SimpleNamespace(write=write, machine=clean_machine)
+    path.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def lone_search(lone_commands, clean_machine, tmp_path):
+    """The memory search on the clean machine by the binary with no `mem-py` beside it."""
+    return lambda: run(
+        lone_commands["rust"],
+        tmp_path / "lone",
+        ARGS,
+        clean_machine.project,
+        lone_environment(clean_machine),
+    )
+
+
+@pytest.mark.parametrize("kind", MAPPED)
+def test_mapped_yaml_error_is_worded_natively(kind, commands, broken_file, lone_search, tmp_path):
+    broken_file.write(MAPPED[kind])
+    code, _, err, _ = same_output(commands, broken_file.machine, tmp_path, ARGS)
+    assert (code, "mem: skipped .memory/probe-x-broken.md: " in err) == (0, True), err
+    lone = lone_search()
+    assert (lone[0], "mem-py" in lone[2]) == (0, False), lone[2]
+
+
+@pytest.mark.parametrize("kind", UNMAPPED)
+def test_unmapped_yaml_error_is_left_to_python(kind, commands, broken_file, lone_search, tmp_path):
+    broken_file.write(UNMAPPED[kind])
+    lone = lone_search()
+    assert (lone[0] != 0, lone[1], "mem-py" in lone[2]) == (True, "", True), lone
+    if process_mode.handover_allowed():  # `rust-only` has no `mem-py` to hand over to
+        same_output(commands, broken_file.machine, tmp_path, ARGS)
