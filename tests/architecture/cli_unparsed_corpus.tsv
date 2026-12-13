@@ -90,3 +90,6 @@ rules	--read	byte-exact	no_value
 rules	--read --unread	byte-exact	no_value
 rules	--read=a b	byte-exact	stray
 rules	--read=a --layout flat	unported	equals
+distinct	-- a	byte-exact	few_words
+distinct	a b -- c	byte-exact	stray
+distinct	-- a b	unported	separator

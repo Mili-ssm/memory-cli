@@ -69,10 +69,24 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
                 .positional_choices
                 .iter()
                 .all(|choices| choices.is_empty());
-            return match deferred {
-                None if judged => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
-                _ => None,
-            };
+            if deferred.is_some() || !judged || !node.subcommands.is_empty() {
+                return match deferred {
+                    None if judged => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
+                    _ => None,
+                };
+            }
+            // the words after it count as positionals, so the checks after the walk still judge the line; a second
+            // `--` is a word or is dropped, by the Python version
+            let words_after: Vec<&str> = rest.by_ref().collect();
+            if words_after.contains(&"--") {
+                return None;
+            }
+            positionals += words_after.len();
+            if node.max_positionals.is_some_and(|most| positionals > most) {
+                deferred = Some(STRAY);
+            }
+            accepted = accepted.or(Some(SEPARATOR));
+            break;
         } else if !is_option_like(word) || as_value(node, word) == Some(true) {
             // a plain word, or a dash-led one argparse reads as a word too (a negative number, a space inside)
             if node.subcommands.is_empty() {

@@ -35,10 +35,12 @@ MESSAGES = {
     "bad_value": r"invalid .* value|must be",
     "ambiguous": r"ambiguous option",
     "conflict": r"not allowed with",
-    "no_required": r"the following arguments are required",
-    "few_words": r"the following arguments are required",
+    # a missing option is named with its dashes, a missing positional without; an unknown option starts with a dash,
+    # but so can a stray word (`-5`, `-- y`), so `stray` cannot be told from the message alone
+    "no_required": r"arguments are required: (?:.*, )?-",
+    "few_words": r"arguments are required: (?!-)(?!.*, -)",
     "stray": r"unrecognized arguments",
-    "refused": r"unrecognized arguments|ignored explicit argument",
+    "refused": r"unrecognized arguments: -|ignored explicit argument",
 }
 
 
