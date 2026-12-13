@@ -172,7 +172,13 @@ fn write(path: &Path, (old, new): (&str, &str), now: &str, handle: &str) -> Resu
         Ok(now_bytes) if now_bytes == old.as_bytes() => {}
         _ => {
             restore(&log, kept.as_deref());
-            return Err(Outcome::unported("a synthesis changed while it was read"));
+            // `_logged_changes_unchanged`'s ValueError, after which Python puts the log back as here
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            return Err(refused(&format!(
+                "{name} changed since it was read, so nothing was written: run the command again"
+            )));
         }
     }
     safe_io::replace_file(path, new.as_bytes(), None).map_err(|error| {
