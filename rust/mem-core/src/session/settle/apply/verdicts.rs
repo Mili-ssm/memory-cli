@@ -21,21 +21,27 @@ pub(super) enum Read {
 }
 
 /// A path whose `repr` and normal form Python and this port print alike: plain characters (a `\\` too, which
-/// `repr` doubles in both), no `./` start.
+/// `repr` doubles in both), and no start Python's `Path` keeps as two separators (`//x`, UNC `\\x`).
 fn plain(arg: &str) -> bool {
-    !arg.starts_with("./")
-        && !arg.is_empty()
+    (!arg.starts_with("//") || arg.starts_with("///"))
+        && !arg.starts_with("\\\\")
         && arg
             .chars()
             .all(|c| (c.is_ascii_graphic() || c == ' ') && !matches!(c, '\'' | '"'))
 }
 
-/// `Path(arg)` as Python prints it: the components joined, `.` and empty parts dropped.
+/// `Path(arg)` as Python prints and opens it: the components joined, `.` and empty parts and a trailing `/`
+/// dropped, nothing left reading `.`.
 fn normal(arg: &str) -> PathBuf {
-    Path::new(arg)
+    let path: PathBuf = Path::new(arg)
         .components()
         .filter(|part| !matches!(part, Component::CurDir))
-        .collect()
+        .collect();
+    if path.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        path
+    }
 }
 
 /// The refusal Python prints for a verdicts file it cannot read: `mem: cannot read the verdicts: {why}`, exit 2.
@@ -52,11 +58,15 @@ fn cannot_read(why: &str) -> Read {
 /// # Errors
 /// [`Outcome::Defer`] for a file the port does not read exactly as Python does.
 pub(super) fn read(arg: &str) -> Result<Read, Outcome> {
-    let bytes = match std::fs::read(arg) {
+    let path = normal(arg);
+    let plain = plain(arg);
+    // Python opens `Path(arg)`: another form of a path with unusual characters is not normalized here.
+    if !plain && path.as_os_str() != arg {
+        return defer_unported("a verdicts path Python words with its own repr or normal form");
+    }
+    let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if plain(arg) => {
-            return Ok(cannot_read(&io_error(&normal(arg), &error).message));
-        }
+        Err(error) if plain => return Ok(cannot_read(&io_error(&path, &error).message)),
         Err(_) => {
             return defer_unported("a verdicts path whose failure Python words with its own repr");
         }
@@ -73,7 +83,7 @@ pub(super) fn read(arg: &str) -> Result<Read, Outcome> {
     match serde_json::from_str::<Json>(&text) {
         Ok(rows) => Ok(Read::Rows(rows)),
         Err(_) => defer_unported(
-            "verdicts JSON with NaN, Infinity, a lone surrogate, a repeated key or a number past 64 bits",
+            "verdicts JSON the port's value model lacks (true or false, NaN, Infinity, a lone surrogate, a repeated key or a number past 64 bits)",
         ),
     }
 }
@@ -181,14 +191,42 @@ mod tests {
             stderr,
             "mem: cannot read the verdicts: [Errno 2] No such file or directory: 'no-such-verdicts.json'\n"
         );
-        assert!(matches!(read("./no-such.json"), Err(Outcome::Defer(_))));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_path_is_opened_and_worded_in_its_normal_form() {
+        for (arg, shown) in [
+            ("./no-such.json", "'no-such.json'"),
+            ("a/./b/", "'a/b'"),
+            (".", "'.'"),
+            ("./", "'.'"),
+            ("", "'.'"),
+        ] {
+            let Ok(Read::Unreadable(Outcome::Done { stderr, .. })) = read(arg) else {
+                panic!("not answered: {arg:?}");
+            };
+            assert!(
+                stderr.ends_with(&format!(": {shown}\n")),
+                "{arg:?}: {stderr}"
+            );
+        }
+        for arg in ["//x.json", "é/../x/"] {
+            assert!(matches!(read(arg), Err(Outcome::Defer(_))), "{arg:?}");
+        }
+        let (_folder, arg) = file("[]");
+        assert!(matches!(read(&format!("{arg}/")), Ok(Read::Rows(_))));
+        let dotted = arg.replace("/v.json", "/./v.json");
+        assert!(matches!(read(&dotted), Ok(Read::Rows(_))));
     }
 
     #[test]
     fn only_plain_paths_are_worded_here() {
         assert!(plain("a/b c.json"));
         assert!(plain("C:\\a\\b.json"));
-        assert!(!plain("./a.json"));
+        assert!(plain("./a.json"));
+        assert!(!plain("//a.json"));
+        assert!(plain("///a.json"));
         assert!(!plain("it's.json"));
         assert!(!plain("é.json"));
     }
