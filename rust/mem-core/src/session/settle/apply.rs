@@ -10,7 +10,8 @@
 //! lock file: a file it reads differently, a row whose merge, supersede or distinct it does not write exactly, a reason
 //! it does not clear, a state or log of a shape it does not read. Python reads the memories under the locks, so the same read
 //! is made again there, before the first write; what it finds that the port cannot do is a deferral that leaves
-//! only the lock file, which Python takes too. No usage line: Python writes none.
+//! only the lock file, which Python takes too. A missing state is the first use: written first, then the answer
+//! (every row refused, no listing is recorded). No usage line: Python writes none.
 
 mod finish;
 mod log;
@@ -18,6 +19,7 @@ mod rows;
 mod run;
 mod verdicts;
 
+use super::first_use::{self, Init};
 use super::found::{Found, pending};
 use super::state::{Json, State, Stored, read_state};
 use super::{Request, lock, read_log_lines};
@@ -44,6 +46,8 @@ enum Work<'r> {
 struct Loaded<'r> {
     memories: Vec<Memory>,
     state: State,
+    /// The first use to write before anything else, when there was no state.
+    init: Option<Init>,
     seq: i64,
     work: Work<'r>,
 }
@@ -54,7 +58,10 @@ pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcom
         Read::Unreadable(outcome) => return Ok(outcome),
         Read::Rows(rows) => rows,
     };
-    load(folder, request, &rows)?;
+    // a refusal is answered under the locks, which Python takes first; only a hand-over is decided here
+    if let Err(deferral @ Outcome::Defer(_)) = load(folder, request, &rows) {
+        return Err(deferral);
+    }
     lock::held(folder, || {
         Ok(run_locked(request.env, || {
             under_lock(folder, request, &rows)
@@ -72,6 +79,9 @@ pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcom
 /// making of the list of terms; it happens at the first row that scans, before any merge has written.
 fn under_lock(folder: &Path, request: &Request, rows: &Json) -> Result<Outcome, Outcome> {
     let loaded = load(folder, request, rows)?;
+    if let Some(init) = &loaded.init {
+        init.write(folder)?;
+    }
     let rows = match loaded.work {
         Work::NotAList => {
             let text = "refused\tthe file must hold a list of verdicts\n";
@@ -155,17 +165,19 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'
     if !global_lifetimes_native(request.env, request.store) {
         return defer_unported("lifetimes settings Python prints problems of");
     }
-    let state = match read_state(folder)? {
-        Stored::Existing(state) => state,
+    let memories = load_memories(folder, Scope::Global);
+    let (state, init) = match read_state(folder)? {
+        Stored::Existing(state) => (state, None),
         Stored::FirstUse => {
-            return defer_unported("no settle state: Python writes it on first use");
+            let init = first_use::plan(folder, &memories)?;
+            (init.state.clone(), Some(init))
         }
     };
-    let memories = load_memories(folder, Scope::Global);
     let Json::List(rows) = rows else {
         return Ok(Loaded {
             memories,
             state,
+            init,
             seq: 0,
             work: Work::NotAList,
         });
@@ -174,6 +186,7 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'
         return Ok(Loaded {
             memories,
             state,
+            init,
             seq: 0,
             work: Work::NoListing(rows.len()),
         });
@@ -190,6 +203,7 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'
     Ok(Loaded {
         memories,
         state,
+        init,
         seq,
         work: Work::Rows(rows),
     })

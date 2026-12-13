@@ -1,10 +1,10 @@
 //! Mirrors `memory_cli/commands/memory/settle.py` (`cmd_settle`).
 //!
-//! `mem settle log [--all]` and `mem settle due --minutes M` are native when `.settle-state.json` already exists
-//! and is a valid state; `mem settle pending [--json]` is native, the first use included, and so is
-//! `mem settle undo N` (`mem_core::session::settle`). So is `mem settle apply --verdicts F` for a file whose rows
-//! are only `merge` or `nothing`: one with another row, or that Python reads differently, defers. Every other `settle` subcommand, an `=` form, an abbreviation,
-//! `--help`, a value that starts with a dash and a parse error go to `mem-py` unchanged.
+//! `mem settle log [--all]`, `due --minutes M`, `pending [--json]` and `undo N` are native, the first use of the
+//! settle state included (`mem_core::session::settle`). So is `mem settle apply --verdicts F` for a file whose rows
+//! are only `merge` or `nothing`: one with another row, or that Python reads differently, defers. Every other `settle`
+//! subcommand, an `=` form, an abbreviation, `--help`, a value that starts with a dash and a parse error go to
+//! `mem-py` unchanged.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};

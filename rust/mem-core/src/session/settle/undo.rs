@@ -9,7 +9,7 @@
 //! decided from a read before the lock is opened; the read is repeated under the locks and a deferral there leaves
 //! only the lock file, which Python takes too. A refusal is only answered under the locks.
 
-use super::{integer, lock, read_log_lines, shown, truthy};
+use super::{deferred, integer, lock, read_log_lines, shown, truthy};
 use crate::files::{io_error, is_file};
 use crate::memories::{Logged, Outcome, defer_unported, done, last_logged, put_back, run_locked};
 use crate::platform::file_journal::sha256_hex;
@@ -76,7 +76,10 @@ fn refuse(code: i32, message: &str) -> Planned {
 
 /// Runs the command in the memories `folder`.
 pub(super) fn run(folder: &Path, request: &Request, number: i64) -> Result<Outcome, Outcome> {
-    plan(folder, number)?;
+    // a refusal is answered under the locks, which Python takes first; only a hand-over is decided here
+    if let Err(deferral @ Outcome::Defer(_)) = plan(folder, number) {
+        return Err(deferral);
+    }
     lock::held(folder, || {
         Ok(run_locked(request.env, || {
             under_lock(folder, request, number)
@@ -117,7 +120,7 @@ fn under_lock(folder: &Path, request: &Request, number: i64) -> Result<Outcome, 
 
 /// `_undoable` and `_checked_entry` over what is on disk. `Err` is a deferral.
 fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
-    let unsupported = |_| Outcome::unported("a settle log value Python words itself");
+    let unsupported = deferred;
     let log = read_log_lines(folder)?;
     let mut undone: HashMap<i64, Value> = HashMap::new();
     for (_, entry) in &log {
