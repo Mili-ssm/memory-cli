@@ -349,7 +349,6 @@ def log_is_a_link(work: Path) -> None:
 
 DEFERRED_ADD = {
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
-    "origin-option": (add("s:queues", "H", "--origin", "research"), part(), {}),
     "code-in-the-body": (add(), part("Use `queue.put`."), {}),
     "escaped-note-link": (add(), part(sources="Sources: [x](../knowledge/cache/l%72u.md)"), {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
@@ -410,6 +409,72 @@ def test_a_repeated_option_in_add_keeps_its_last_value_as_python_does(
 ):
     code, _, err = run_one(lone, machine, tmp_path, args, part())
     assert code == 0, err
+
+
+def test_an_origin_without_the_note_options_changes_nothing_as_python_does(lone, machine, tmp_path):
+    args = add("s:queues", "H", "--origin", "research")
+    code, _, err = run_one(lone, machine, tmp_path, args, part())
+    assert code == 0, err
+
+
+def test_an_origin_outside_its_choices_is_python_s_usage_error(lone, beside, machine, tmp_path):
+    args = add("s:queues", "H", "--origin", "dream")
+    defers((lone, beside, machine, tmp_path), args, part())
+
+
+def test_an_empty_origin_is_python_s_usage_error(lone, beside, machine, tmp_path):
+    args = add("s:queues", "H", "--origin", "")
+    defers((lone, beside, machine, tmp_path), args, part())
+
+
+REFUSED_NOTE = "a refusal Python words: the note options go together"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (add("s:queues", "H", "--note-slug", "n"), REFUSED_NOTE, "a section added together"),
+        (add("s:queues", "H", "--level", "basic"), REFUSED_NOTE, "a section added together"),
+        (
+            ["synthesis", "append", "s:queues#basics", "--body-file", "body x.md", "--level", "x"],
+            "hand-over (unported)",
+            "the note options go",
+        ),
+    ],
+    ids=["partial-note", "level-alone", "append-has-no-note-options"],
+)
+def test_a_line_python_refuses_is_not_named_as_a_missing_feature(
+    case, lone, beside, machine, tmp_path
+):
+    args, named, absent = case
+    defers((lone, beside, machine, tmp_path), args, part())
+    work = reset(machine, tmp_path / "named")
+    body(part())(work)
+    [(_, _, err)] = execute(lone, machine, work, [Call(args)])
+    assert named in err, err
+    assert absent not in err, err
+
+
+def test_a_section_added_with_its_note_names_why_it_is_left_to_python(
+    lone, beside, machine, tmp_path
+):
+    note = [
+        "--note-slug",
+        "n",
+        "--note-claim",
+        "A claim",
+        "--confidence",
+        "high",
+        "--level",
+        "basic",
+    ]
+    note += ["--note-body-file", "body.md"]
+    args = add("s:queues", "H", *note)
+    defers((lone, beside, machine, tmp_path), args, part())
+    work = reset(machine, tmp_path / "named")
+    body(part())(work)
+    [(_, _, err)] = execute(lone, machine, work, [Call(args)])
+    assert "hand-over (unported): a section added together with its note" in err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED_ADD))

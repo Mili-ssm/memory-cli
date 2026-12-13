@@ -382,6 +382,11 @@ REFUSALS = {
     "moved": (["g-moved", "--claim", "x y"], 2),
     "user-read-without-short": (["g-plain", "--claim", "x y", "--user-read"], 2),
     "forgotten-with-bad-short": (["g-forgotten", "--short", "x" * 121], 2),
+    "reword-failed-with-claim": (["g-plain", "--reword-failed", "--claim", "x"], 2),
+    "reword-failed-with-load": (["g-short", "--no-load", "--reword-failed"], 2),
+    "reword-failed-with-body-stdin": (["g-plain", "--reword-failed", "--body-file", "-"], 2),
+    "reword-failed-with-empty-short": (["g-plain", "--reword-failed", "--short", ""], 2),
+    "body-file-reworded-without-short": (["g-plain", "--body-file", "body.txt", "--reworded"], 2),
 }
 
 
@@ -508,6 +513,20 @@ DEFERRED = {
         {"MEM_SETTLE_AUTO": "1"},
     ),
 }
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["g-plain", "--body-file", "body.txt"], "a lesson body read from a file"),
+        (["g-short", "--reword-failed"], "noting the version a rewording gave up on"),
+    ],
+    ids=["body-file", "reword-failed"],
+)
+def test_a_form_left_to_python_names_what_is_not_ported(args, why, lone, machine, tmp_path):
+    work = reset(machine, tmp_path / "named")
+    [(code, _, err)] = execute(lone, machine, work, [Call(["memory", "edit", *args])])
+    assert code != 0 and f"hand-over (unported): {why}" in err
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

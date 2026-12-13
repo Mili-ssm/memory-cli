@@ -3,7 +3,7 @@
 //! `mem [--root ROOT] synthesis split` is native for `--status`, `--candidate PART TOPIC`, `--preview FILE` and
 //! `--apply FILE [--group ID]`, spelled in full with their values in the next word and not starting with a dash
 //! (`mem_core::notes::{split_status, split_candidate, split_preview, split_apply}`) and for a bare `--recover`
-//! (`mem_core::notes::recover_journal`). `--undo`, a
+//! (`mem_core::notes::recover_journal`). `--undo` is named in the hand-over (`left_to_python`); a
 //! `--group` without `--apply`, a `=` form, an abbreviation, `--help` and every other shape go to `mem-py`
 //! unchanged, decided before the first side effect (argparse's usage errors and help are not reproduced). The four
 //! native forms refuse as Python does; what they still hand over is named in `mem_core::notes::split`.
@@ -11,6 +11,7 @@
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
+use mem_core::memories::{Deferral, Kind};
 use mem_core::notes::{
     SPLIT_FOLDER, SplitApplyRequest, recover_journal, split_apply, split_candidate, split_preview,
     split_status,
@@ -64,6 +65,41 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     }
 }
 
+/// The options of the exclusive group `--undo` belongs to (`memory_cli/commands/split.py`).
+const MODES: [&str; 5] = [
+    "--candidate",
+    "--preview",
+    "--apply",
+    "--recover",
+    "--status",
+];
+
+/// The hand-over for words `parse` did not read, for a line with `--undo` (the classifier's answer stays for any
+/// other): another mode beside it is argparse's refusal, a `--group` is a refusal Python words after it opens the
+/// store, and `--undo` with its group alone is the undo itself, not ported.
+fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
+    if held.kind != Kind::Unported || !rest.iter().any(|word| word == "--undo") {
+        return held;
+    }
+    let has = |option: &str| rest.iter().any(|word| word == option);
+    if MODES.iter().any(|mode| has(mode)) {
+        return Deferral::new(
+            Kind::ByteExact,
+            "argparse refuses two modes of the same call",
+        );
+    }
+    if has("--group") {
+        return Deferral::new(
+            Kind::Unported,
+            "a refusal Python words: --group goes with --apply",
+        );
+    }
+    if rest.len() == 2 {
+        return Deferral::new(Kind::Unported, "undoing a split");
+    }
+    held
+}
+
 /// Runs `mem synthesis split` and returns the exit code; `None` when the call is not one this binary answers by
 /// itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
@@ -72,7 +108,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if verb != "split" {
         return cli::not_mine();
     }
-    let call = parse(rest).or_unparsed(&["synthesis", "split"], rest)?;
+    let call = parse(rest)
+        .or_unparsed(&["synthesis", "split"], rest)
+        .map_err(|held| left_to_python(rest, held))?;
     let env = Env::from_process();
     let root = match cli::store_folder(root_arg, &env) {
         Ok(root) => root,
@@ -97,8 +135,44 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, parse};
+    use super::{Call, MODES, left_to_python, parse};
     use crate::cli::argv;
+    use mem_core::memories::{Deferral, Kind};
+
+    #[test]
+    fn an_undo_is_named_in_the_hand_over() {
+        let unported = || Deferral::new(Kind::Unported, "generic");
+        let undo = argv(&["--undo", "abc"]);
+        assert!(parse(&undo).is_none());
+        assert_eq!(left_to_python(&undo, unported()).why, "undoing a split");
+        let refused = Deferral::new(Kind::ByteExact, "usage");
+        assert_eq!(left_to_python(&undo, refused.clone()), refused);
+        assert_eq!(
+            left_to_python(&argv(&["--group"]), unported()).why,
+            "generic"
+        );
+        assert_eq!(
+            left_to_python(&argv(&["--undo", "abc", "--bogus"]), unported()).why,
+            "generic"
+        );
+    }
+
+    #[test]
+    fn an_undo_beside_another_mode_or_a_group_is_a_refusal() {
+        let unported = || Deferral::new(Kind::Unported, "generic");
+        for mode in MODES {
+            let held = left_to_python(&argv(&["--undo", "abc", mode]), unported());
+            assert_eq!(held.kind, Kind::ByteExact, "{mode}");
+        }
+        let held = left_to_python(&argv(&["--undo", "abc", "--group", "g"]), unported());
+        assert_eq!(
+            (held.kind, held.why.as_ref()),
+            (
+                Kind::Unported,
+                "a refusal Python words: --group goes with --apply"
+            )
+        );
+    }
 
     #[test]
     fn the_two_read_forms_are_native() {

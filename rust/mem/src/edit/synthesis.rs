@@ -3,7 +3,8 @@
 //!
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
 //! `mem synthesis list [--topic ID]` and `mem synthesis topics s:HANDLE ID,ID` (two words, no option), and
-//! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]`,
+//! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--origin ORIGIN] [--owner-approved]` (`--origin`
+//! only chooses the origin of the note the note options write: alone it changes nothing),
 //! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, `mem synthesis edit
 //! s:HANDLE#SECTION --body-file PATH [--shrink] [--drop-references] [--owner-approved]`, `mem synthesis refs s:HANDLE
 //! --file PATH` and `mem synthesis attach NOTE
@@ -11,7 +12,7 @@
 //! [--owner-approved]`, `remove s:HANDLE#SECTION` and `detach NOTE` (their words and nothing else), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
-//! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
+//! other options (the note options of `add`, named in the hand-over by `left_to_python`), a repeated, missing, unknown or abbreviated option, a
 //! `=` form and `--help` go to `mem-py` unchanged, and so does what
 //! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
 //! decision is made before the first write.
@@ -19,6 +20,7 @@
 use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
+use mem_core::memories::{Deferral, Kind};
 use mem_core::notes::{
     AttachRequest, DetachRequest, Lifted, NewSynthesisRequest, PartRequest, RefsRequest,
     SectionAction, SectionRequest, TopicsRequest, Verb, attach_note, change_refs, detach_note,
@@ -32,6 +34,15 @@ const VERBS: [&str; 11] = [
     "refs",
 ];
 const NEW_OPTIONS: [&str; 4] = ["title", "topics", "slug", "summary-file"];
+const ORIGINS: [&str; 3] = ["literature", "research", "experience"];
+/// The options of `add` that write the note summarizing the section.
+const NOTE_OPTIONS: [&str; 5] = [
+    "--note-slug",
+    "--note-claim",
+    "--note-body-file",
+    "--confidence",
+    "--level",
+];
 
 /// What the words after `synthesis` ask for.
 enum Call<'a> {
@@ -149,10 +160,13 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
                 approved: read.approved,
             }))
         }
-        "add" => part(
-            Verb::Add,
-            &Options::read(options, &["section", "body-file"], &[])?,
-        ),
+        "add" => {
+            let read = Options::read(options, &["section", "body-file", "origin"], &[])?;
+            read.find("origin")
+                .is_none_or(|origin| ORIGINS.contains(&origin))
+                .then_some(())?;
+            part(Verb::Add, &read)
+        }
         "append" => part(Verb::Append, &Options::read(options, &["body-file"], &[])?),
         "attach" => {
             let words: Vec<&str> = options.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
@@ -240,6 +254,34 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
     }))
 }
 
+/// The hand-over for words `parse` did not read, for `add` with note options: all five given a value is a section
+/// added together with its note (not ported); some of them is a refusal Python words after it opens the store (so
+/// not decided here); an `append` or any other verb has no note options (argparse refuses), so the classifier's
+/// answer stays.
+fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
+    if held.kind != Kind::Unported || rest.first().is_none_or(|verb| verb != "add") {
+        return held;
+    }
+    let filled = NOTE_OPTIONS
+        .iter()
+        .filter(|option| {
+            let at = rest.iter().rposition(|word| word == *option);
+            at.and_then(|at| rest.get(at + 1))
+                .is_some_and(|value| !value.is_empty())
+        })
+        .count();
+    match filled {
+        0 => held,
+        n if n == NOTE_OPTIONS.len() => {
+            Deferral::new(Kind::Unported, "a section added together with its note")
+        }
+        _ => Deferral::new(
+            Kind::Unported,
+            "a refusal Python words: the note options go together",
+        ),
+    }
+}
+
 /// The files the call names, for the sandbox.
 fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
     match call {
@@ -267,7 +309,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     {
         return cli::not_mine();
     }
-    let call = parse(rest).or_unparsed(&["synthesis"], rest)?;
+    let call = parse(rest)
+        .or_unparsed(&["synthesis"], rest)
+        .map_err(|held| left_to_python(rest, held))?;
     let env = Env::from_process();
     let files = sandbox_files(&call);
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
@@ -361,8 +405,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, parse};
+    use super::{Call, NOTE_OPTIONS, left_to_python, parse};
     use crate::cli::argv;
+    use mem_core::memories::{Deferral, Kind};
     use mem_core::notes::{Lifted, Verb};
 
     const CALL: [&str; 8] = [
@@ -377,6 +422,47 @@ mod tests {
     ];
     const ADD: [&str; 6] = ["add", "s:a", "--section", "H", "--body-file", "b.md"];
     const APPEND: [&str; 4] = ["append", "s:a#h", "--body-file", "b.md"];
+
+    #[test]
+    fn an_origin_alone_is_read_and_the_note_options_are_named_in_the_hand_over() {
+        let with = |more: &[&str]| argv(&[&ADD[..], more].concat());
+        assert!(parse(&with(&["--origin", "research"])).is_some());
+        assert!(parse(&with(&["--origin", "dream"])).is_none());
+        assert!(parse(&with(&["--origin"])).is_none());
+        let unported = || Deferral::new(Kind::Unported, "generic");
+        let all: Vec<&str> = NOTE_OPTIONS.iter().flat_map(|note| [*note, "x"]).collect();
+        let call = with(&all);
+        assert!(parse(&call).is_none());
+        assert_eq!(
+            left_to_python(&call, unported()).why,
+            "a section added together with its note"
+        );
+        for note in NOTE_OPTIONS {
+            let call = with(&[note, "x"]);
+            assert!(parse(&call).is_none(), "{note}");
+            assert_eq!(
+                left_to_python(&call, unported()).why,
+                "a refusal Python words: the note options go together",
+                "{note}"
+            );
+        }
+        let refused = Deferral::new(Kind::ByteExact, "usage");
+        assert_eq!(
+            left_to_python(&with(&["--level", "x"]), refused.clone()),
+            refused
+        );
+        assert_eq!(
+            left_to_python(&with(&["--bogus", "x"]), unported()).why,
+            "generic"
+        );
+    }
+
+    #[test]
+    fn only_add_has_note_options() {
+        let unported = || Deferral::new(Kind::Unported, "generic");
+        let call = argv(&[&APPEND[..], &["--level", "basic"]].concat());
+        assert_eq!(left_to_python(&call, unported()).why, "generic");
+    }
 
     #[test]
     fn a_call_with_every_option_once_is_native() {
@@ -604,7 +690,6 @@ mod tests {
             argv(&["add", "s:a", "--body-file", "b.md"]),
             argv(&["add", "--section", "H", "--body-file", "b.md"]),
             add_with(&["--note-slug", "n"]),
-            add_with(&["--origin", "research"]),
             add_with(&["--section", "again"]),
             add_with(&["s:b"]),
             add_with(&["--sec", "x"]),
