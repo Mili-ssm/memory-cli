@@ -136,6 +136,9 @@ pub(super) fn writable_store(root: Option<&str>, env: &Env) -> Result<PathBuf, O
     let Some(store) = store else {
         return Err(refuse(NO_STORE));
     };
+    // Python's `Path(root)` writes the separators as `\` on Windows (`../other` prints `..\other`)
+    #[cfg(windows)]
+    let store: PathBuf = store.components().collect();
     if !store.is_dir() {
         return Err(refuse("the store does not exist; run mem init."));
     }
