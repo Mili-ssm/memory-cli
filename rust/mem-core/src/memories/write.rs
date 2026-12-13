@@ -13,7 +13,7 @@ mod copy;
 mod journal;
 
 pub(super) use copy::publish_copy;
-pub(super) use journal::{CURATION_LOG, restore};
+pub(super) use journal::{CURATION_LOG, restore, restore_in};
 pub use journal::{group_line, log_before, log_text_before, moved_group_line};
 
 use super::load::{read, stem};

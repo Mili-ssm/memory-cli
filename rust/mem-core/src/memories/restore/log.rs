@@ -23,6 +23,20 @@ pub(super) struct Found {
     pub(super) day: String,
     /// The unreadable lines of the log.
     pub(super) skipped: usize,
+    /// The entry names a group action (its `group` field is truthy in Python).
+    pub(super) grouped: bool,
+}
+
+/// Python's truth value of a JSON value.
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
 }
 
 /// `entry_keys`: a short hash of each line, with `#n` added to the n-th repeat of an identical one.
@@ -131,6 +145,7 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
             action,
             day,
             skipped,
+            grouped: truthy(entry.get("group")),
         }));
     }
     Ok(None)
@@ -194,6 +209,21 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(found.key.ends_with("#1"));
+    }
+
+    #[test]
+    fn an_entry_with_a_truthy_group_is_marked_as_grouped() {
+        let grouped = |extra: &str| {
+            let text = format!("{{\"handle\": \"a\", \"before\": \"b\"{extra}}}\n");
+            last_entry(&text, "a").unwrap().unwrap().grouped
+        };
+        assert!(!grouped(""));
+        for empty in ["null", "\"\"", "0", "false", "[]", "{}"] {
+            assert!(!grouped(&format!(", \"group\": {empty}")), "{empty}");
+        }
+        for full in ["\"g\"", "1", "true", "[1]", "{\"a\": 1}"] {
+            assert!(grouped(&format!(", \"group\": {full}")), "{full}");
+        }
     }
 
     #[test]

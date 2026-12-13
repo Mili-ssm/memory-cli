@@ -1,7 +1,7 @@
 //! The curation log (`memories/journal.py::log_before`): each record file's text before an action changes it.
 
 use super::super::model::Memory;
-use crate::files::{decode_utf8, io_error};
+use crate::files::{decode_utf8, io_error, oserror_text};
 use crate::platform::safe_io;
 use crate::py::PyError;
 use crate::py::json::{Mode, write_string};
@@ -120,24 +120,76 @@ pub fn log_before(memory: &Memory, action: &str, now: &str) -> Result<(), PyErro
 }
 
 /// `journal.restore`: put back the text a log entry holds, byte for byte, through a temporary file, then log that
-/// the entry with `key` was used. `now` is the stamp `usage::utc_stamp` gives.
+/// the entry with `key` was used, in the log beside the file. `now` is the stamp `usage::utc_stamp` gives.
 ///
 /// # Errors
 /// The exception Python raises when the file cannot be replaced or the log cannot be appended.
 pub(in crate::memories) fn restore(
     path: &Path,
     handle: &str,
+    entry: (&str, &str),
+    now: &str,
+) -> Result<(), PyError> {
+    restore_in(
+        path,
+        path.parent().unwrap_or(Path::new("")),
+        handle,
+        entry,
+        now,
+    )
+}
+
+/// [`restore`] for a record whose log is the one of `log_folder`, not the folder of the file (a note of the
+/// store: its log sits at the store's root, under the note's path).
+///
+/// # Errors
+/// As [`restore`].
+pub(in crate::memories) fn restore_in(
+    path: &Path,
+    log_folder: &Path,
+    handle: &str,
     (before, key): (&str, &str),
     now: &str,
 ) -> Result<(), PyError> {
-    safe_io::replace_file(path, before.as_bytes(), None).map_err(|e| io_error(path, &e))?;
-    let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
+    safe_io::replace_file(path, before.as_bytes(), None).map_err(|e| {
+        // the error of a temporary file wraps its cause: its text holds the errno and the temporary name
+        let mut error = io_error(path, &e);
+        if e.raw_os_error().is_none() {
+            error.message = oserror_text(&e);
+        }
+        error
+    })?;
+    let log = log_folder.join(CURATION_LOG);
     safe_io::append_text(&log, &marker(now, handle, key)).map_err(|e| io_error(&log, &e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{line, marker};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_fails_with_the_errno_and_the_temporary_name() {
+        use super::restore_in;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.md");
+        std::fs::write(&file, "x").unwrap();
+        let open = std::fs::metadata(dir.path()).unwrap().permissions();
+        let mut shut = open.clone();
+        shut.set_readonly(true);
+        std::fs::set_permissions(dir.path(), shut).unwrap();
+        let failed = restore_in(&file, dir.path(), "a", ("old", "k"), "t");
+        std::fs::set_permissions(dir.path(), open).unwrap();
+        let Err(error) = failed else {
+            return; // the process may write anyway (root)
+        };
+        assert!(
+            error.message.starts_with("[Errno 13] Permission denied: '")
+                && error.message.contains(".a.md."),
+            "{}",
+            error.message
+        );
+    }
 
     #[test]
     fn the_line_is_json_dumps_without_ascii_escapes() {
