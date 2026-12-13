@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 /// `codex_pass.DEFAULT_TOKEN_CAP`.
 const DEFAULT_TOKEN_CAP: i128 = 500_000;
+#[cfg(unix)]
 const PRIVATE_MODE: u32 = 0o700;
 /// A (model, effort) pair.
 type Pair = (&'static str, &'static str);

@@ -14,6 +14,7 @@ const RANKS: &[&[&str]] = &[
     &["config"],
     &["platform", "usage"],
     &["headless"],
+    &["runner"],
     &["store_history"],
     &["memories"],
     &["notes"],

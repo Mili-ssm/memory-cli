@@ -172,7 +172,10 @@ mod tests {
             why("", Some(1), false, false),
             "the session did not complete; exit 1"
         );
-        assert_eq!(why(DONE, Some(3), true, false), "exit 3; stderr present");
+        assert_eq!(
+            why(DONE, Some(3), true, false),
+            "no final message; exit 3; stderr present"
+        );
         assert_eq!(why(DONE, None, false, true), "the session timed out");
         assert_eq!(
             why(r#"{"type":"turn.completed"}"#, Some(0), false, false),
