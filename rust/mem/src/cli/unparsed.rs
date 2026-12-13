@@ -14,6 +14,7 @@ use std::ffi::OsStr;
 
 const ABBREVIATED: &str = "an abbreviated option";
 const EQUALS: &str = "an --opt=value form";
+const DASH_VALUE: &str = "a value that starts with a dash";
 const SEPARATOR: &str = "a -- separator";
 const REFUSED: &str = "an option argparse refuses";
 const STRAY: &str = "an argument this command does not take";
@@ -202,14 +203,55 @@ fn read_option<'n, 'w>(
             let Some(value) = rest.next() else {
                 return Some(Read::Refused(NO_VALUE));
             };
-            if value == "--" || is_unreadable(value) {
-                return None;
-            }
-            if is_option_like(value) {
+            if !as_value(node, value)? {
                 return Some(Read::Refused(NO_VALUE));
             }
-            taken_with(opt, value, form)
+            taken_with(
+                opt,
+                value,
+                form.or(value.starts_with('-').then_some(DASH_VALUE)),
+            )
         }
+    }
+}
+
+/// Whether argparse reads `word`, the word after an option that takes one value, as that value (`true`) or as another
+/// option (`false`: "expected one argument"); `None` when that is not certain. A word that starts with no dash (or
+/// is `-`) is a value whatever it holds; a dash-led word is one only when it names no option or abbreviation of
+/// one and is a whole negative number (`-5`, `-.5`, `-1.5`: every Python version reads these alike) or holds a
+/// space.
+fn as_value(node: &Node, word: &str) -> Option<bool> {
+    if word == "--" {
+        return None;
+    }
+    if !is_option_like(word) {
+        return Some(true);
+    }
+    let (name, _) = split_equals(node, word);
+    match resolve(node, name, word) {
+        Resolved::None => {}
+        Resolved::One(..) | Resolved::Many => return Some(false),
+        Resolved::Unclear => return None,
+    }
+    if !word.is_ascii() {
+        return None;
+    }
+    if word.contains(' ') || is_negative_number(word) {
+        return Some(true);
+    }
+    // a number of another shape (`-1e3`) is read differently by the Python versions, other whitespace is not a space
+    (!is_unreadable(word)).then_some(false)
+}
+
+/// `-5`, `-.5`, `-1.5`: the negative numbers argparse reads as values in every version.
+pub(super) fn is_negative_number(word: &str) -> bool {
+    let Some(number) = word.strip_prefix('-') else {
+        return false;
+    };
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    match number.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && !fraction.is_empty() && digits(fraction),
+        None => !number.is_empty() && digits(number),
     }
 }
 
@@ -399,6 +441,32 @@ mod tests {
     }
 
     #[test]
+    fn the_word_after_an_option_is_its_value_when_argparse_reads_it_so() {
+        let unported = |why| Some((Kind::Unported, why));
+        // a value with spaces, however it starts, and a whole negative number
+        assert_eq!(demo(&["--claim", "two words"]), None);
+        assert_eq!(demo(&["--claim", "-a b"]), unported(DASH_VALUE));
+        assert_eq!(demo(&["--claim", "-5"]), unported(DASH_VALUE));
+        assert_eq!(demo(&["--claim", "-.5"]), unported(DASH_VALUE));
+        assert_eq!(demo(&["--claim", "-1.5"]), unported(DASH_VALUE));
+        // a dash-led word with no space is another option
+        assert_eq!(demo(&["--claim", "-x"]), Some((Kind::ByteExact, NO_VALUE)));
+        assert_eq!(
+            demo(&["--claim", "--nope"]),
+            Some((Kind::ByteExact, NO_VALUE))
+        );
+        // one that names or abbreviates an option before an `=` is that option, spaces after it or not
+        assert_eq!(
+            demo(&["--claim", "--clip=x y"]),
+            Some((Kind::ByteExact, NO_VALUE))
+        );
+        assert_eq!(demo(&["--claim", "--clip x"]), unported(DASH_VALUE));
+        // a number of another shape, or another kind of whitespace, depends on the Python version
+        assert_eq!(demo(&["--claim", "-5x"]), None);
+        assert_eq!(demo(&["--claim", "-a\tb"]), None);
+    }
+
+    #[test]
     fn a_call_argparse_refuses_is_byte_only() {
         let refused = |why| Some((Kind::ByteExact, why));
         assert_eq!(demo(&["--claim", "x", "--bogus"]), refused(REFUSED));
@@ -426,7 +494,7 @@ mod tests {
         assert_eq!(demo(&["--bogus", "--level", "mid"]), byte(BAD_CHOICE));
         assert_eq!(demo(&["--bogus", "--clip=x"]), byte(REFUSED));
         // a word argparse reads in an unknown way after the error leaves the outcome open
-        assert_eq!(demo(&["--bogus", "--claim", "-5"]), None);
+        assert_eq!(demo(&["--bogus", "--claim", "-1e3"]), None);
         assert_eq!(demo(&["--bogus", "--many", "x"]), None);
         assert_eq!(demo(&["--bogus", "-5"]), None);
         assert_eq!(word(&["--bogus", "--"]), None);
@@ -481,8 +549,7 @@ mod tests {
     #[test]
     fn what_argparse_reads_in_a_way_not_modelled_is_not_told() {
         assert_eq!(demo(&["--claim", "x"]), None);
-        assert_eq!(demo(&["--claim", "-5"]), None);
-        assert_eq!(demo(&["--claim", "a b", "-5"]), None);
+        assert_eq!(demo(&["--claim", "a b", "-5x"]), None);
         assert_eq!(demo(&["--many", "x"]), None);
         assert_eq!(demo(&["-n5"]), None);
         assert_eq!(demo(&["-hx"]), None);
@@ -545,7 +612,7 @@ mod tests {
 
     #[test]
     fn an_unclear_call_keeps_the_unported_fallback() {
-        let held = unparsed(&["find"], &["--limit", "-5"]);
+        let held = unparsed(&["find"], &["--limit", "-5x"]);
         assert_eq!(held.kind, Kind::Unported);
         assert_eq!(held.why, UNPARSED);
     }
@@ -589,6 +656,7 @@ mod tests {
         let reasons = [
             ("abbreviated", ABBREVIATED),
             ("equals", EQUALS),
+            ("dash_value", DASH_VALUE),
             ("separator", SEPARATOR),
             ("refused", REFUSED),
             ("ambiguous", AMBIGUOUS),

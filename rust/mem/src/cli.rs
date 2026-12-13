@@ -105,6 +105,17 @@ impl<T> OrDefer<T> for Option<T> {
 /// refuses it: an option form the port does not read, so the gap is never hidden as byte-only.
 pub(crate) const UNPARSED: &str = "an option form this command does not parse";
 
+/// Whether argparse reads a dash-led `word` after an option that takes one value as that value, for a parser whose
+/// options are all long (but `-h`): a whole negative number (`-5`, `-.5`), or a single-dash word with a space that does
+/// not start like `-h`. (`--opt=-x` needs no check: the value is whatever follows the `=`.)
+pub(crate) fn is_dash_value(word: &str) -> bool {
+    unparsed::is_negative_number(word)
+        || (word.contains(' ')
+            && word.starts_with('-')
+            && !word.starts_with("--")
+            && !word.starts_with("-h"))
+}
+
 /// "Not this command's call": see [`OrDefer`].
 pub(crate) const fn not_mine<T>() -> Result<T, Deferral> {
     Err(Deferral::bare())
