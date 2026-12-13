@@ -404,12 +404,34 @@ def curation_line(work: Path) -> str:
     return json.dumps({"handle": first_file(work, 1).stem, "before": 1}) + "\n"
 
 
+# Python words a log that is not UTF-8, a float date and a lock it cannot open: the whole machine must equal it.
+ANSWERED = {
+    "log-not-utf8": lambda work: (memories(work) / LOG).write_bytes(b"\xff\n"),
+    "log-not-utf8-late": lambda work: (memories(work) / LOG).write_bytes(
+        (memories(work) / LOG).read_bytes() + b"\xc3"
+    ),
+    "undone-date-float": append_log(json.dumps({"undo": 1, "date": 1.5}) + "\n"),
+    "lock-is-a-folder": lambda work: (
+        (memories(work) / LOCK).unlink(),
+        (memories(work) / LOCK).mkdir(),
+    ),
+    "lock-is-a-link": lambda work: (
+        (memories(work) / LOCK).unlink(),
+        (memories(work) / LOCK).symlink_to("elsewhere"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(ANSWERED))
+def test_a_log_or_lock_python_words_is_answered_natively(name, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, [[*UNDO, "1"]], ANSWERED[name])
+
+
 DEFERRED = {
     "log-line-only-python-reads": (
         [*UNDO, "1"],
         append_log('{"seq": 7, "date": NaN}\n'),
     ),
-    "log-not-utf8": ([*UNDO, "1"], lambda work: (memories(work) / LOG).write_bytes(b"\xff\n")),
     "seq-is-true": (
         [*UNDO, "1"],
         lambda work: (memories(work) / LOG).write_bytes(
@@ -430,10 +452,6 @@ DEFERRED = {
             entry_with(4, files={"../new-m": {"before": "a", "after": "b"}}),
         ),
     ),
-    "undone-date-not-text": (
-        [*UNDO, "1"],
-        append_log(json.dumps({"undo": 1, "date": 1.5}) + "\n"),
-    ),
     "curation-log-only-python-reads": (
         [*UNDO, "1"],
         append_log('{"handle": "x", "before": NaN}\n', CURATION),
@@ -441,10 +459,6 @@ DEFERRED = {
     "curation-log-not-utf8": (
         [*UNDO, "1"],
         lambda work: (memories(work) / CURATION).write_bytes(b"\xff\n"),
-    ),
-    "lock-is-a-folder": (
-        [*UNDO, "1"],
-        lambda work: ((memories(work) / LOCK).unlink(), (memories(work) / LOCK).mkdir()),
     ),
     "help": ([*UNDO, "--help"], None),
     "negative": ([*UNDO, "-1"], None),
