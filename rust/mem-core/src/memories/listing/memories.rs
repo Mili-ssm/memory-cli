@@ -137,7 +137,7 @@ fn claim_text(call: &Call<'_>, m: &Memory) -> Result<String, Outcome> {
         return defer_unported("a terminal width Python reads from the terminal");
     };
     fill(&claim, width).map_or_else(
-        || defer_unported("a hyphenated claim wider than the terminal: textwrap's hyphen breaks"),
+        || defer_unported("a claim wider than the terminal that textwrap breaks at a hyphen or cuts at a full line"),
         Ok,
     )
 }
