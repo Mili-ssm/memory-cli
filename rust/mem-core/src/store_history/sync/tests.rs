@@ -66,7 +66,7 @@ fn a_store_is_listed_by_a_stripped_line_equal_to_its_resolved_path() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store");
     std::fs::create_dir(&store).unwrap();
-    let here = store.canonicalize().unwrap();
+    let here = crate::files::resolve(&store);
     let config = dir.path().join("config");
     let env = listed(&store, &config, &format!("/else\n  {}  \n", here.display()));
     assert!(push_listed(&store, &env));
@@ -140,7 +140,7 @@ fn world() -> (tempfile::TempDir, std::path::PathBuf, Env) {
         "memories/*.md merge=mem-memory\nprojects/*/*.md merge=mem-memory\n",
     )
     .unwrap();
-    let here = store.canonicalize().unwrap();
+    let here = crate::files::resolve(&store);
     let env = listed(
         &store,
         &dir.path().join("config"),
