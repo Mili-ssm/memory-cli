@@ -1,17 +1,25 @@
 //! `.settle-state.json` as `verdicts.load_state` reads it and `jobs.write_json` writes it: `json.dumps` with the
 //! default separators and `ensure_ascii=True`, keys in the order Python's dict keeps them.
 //!
-//! The port reads only what it can write back byte for byte: an object with unique keys whose numbers are integers
-//! of 64 bits or floats in the form Python prints, with no boolean anywhere. Everything else is [`Unreadable`], and
-//! the caller hands the command to Python (which words the error itself).
+//! The port writes back only what it can byte for byte: an object with unique keys whose numbers are integers of 64
+//! bits or floats in the form Python prints, with no boolean anywhere. A state that is a state to Python but not to
+//! this port is [`Unreadable`] to [`State::parse`], and [`bad_text`] says what Python does with it.
+//!
+//! What stays handed over, and why (the rest is answered natively, the refusals with Python's words):
+//! - *byte-exact*: the text of a JSON syntax error in the state (`Expecting ',' delimiter: line 1 column 9 ...`):
+//!   the behavior (exit 2, nothing changed) is ported, only the `CPython` `JSONDecodeError` wording is not (Task 12y).
+//! - *unported*: a state that parses for Python only (NaN, Infinity, a number or escape out of range, deep nesting)
+//!   and a valid state this port cannot write back as Python does (a boolean, an integer past 64 bits, a repeated
+//!   key, a float Python prints in another form): they need a JSON value model like Python's.
 
 use super::STATE_NAME;
-use crate::files::{code_points, is_link};
-use crate::memories::{Outcome, defer_unported};
-use crate::py::json::{self as py_json, Mode};
+use crate::files::{code_points, decode_utf8, io_error};
+use crate::memories::{Outcome, defer_byte_exact, done};
+use crate::py::json::{self as py_json, Mode, parse};
 use crate::py::repr::repr_float;
 use crate::py::universal_newlines;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 use std::io::ErrorKind;
@@ -255,34 +263,94 @@ pub(in crate::session::settle) fn sorted_unique(mut texts: Vec<String>) -> Vec<S
     texts
 }
 
-const NOT_READ: &str = "a settle state or .gitignore this port does not read as Python does";
-
 /// The state file: the state, or the first use when there is no file.
 pub(in crate::session::settle) enum Stored {
     Existing(State),
     FirstUse,
 }
 
-pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Outcome> {
+/// `mem: <message>` on stderr, exit 2: what `cmd_settle` prints for an `OSError` or `ValueError`.
+pub(in crate::session::settle) fn refusal(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 2)
+}
+
+/// `load_state`'s `ValueError` for a file it cannot read: nothing is changed.
+fn cannot_be_read(why: &str) -> Outcome {
+    refusal(&format!(
+        "{STATE_NAME} cannot be read ({why}): nothing was changed; repair or remove it by hand"
+    ))
+}
+
+/// The state file's text as `path.read_text(encoding="utf-8")` reads it (symlinks followed), `None` when
+/// `path.exists()` is false (no file, or a link to nothing: the first use).
+///
+/// # Errors
+/// The refusal Python prints when the file exists and cannot be read as text.
+pub(in crate::session::settle) fn read_text(folder: &Path) -> Result<Option<String>, Outcome> {
     let path = folder.join(STATE_NAME);
-    if is_link(&path) {
-        return defer_unported("a settle state that is a symlink");
-    }
     match std::fs::metadata(&path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Stored::FirstUse),
-        Err(_) => return defer_unported(NOT_READ),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(_) => return defer_byte_exact("a stat Python raises on"),
         Ok(_) => {}
     }
-    let text = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    let Some(text) = text else {
-        return defer_unported(NOT_READ);
-    };
-    match State::parse(&universal_newlines(&text)) {
-        Ok(state) => Ok(Stored::Existing(state)),
-        Err(Unreadable) => defer_unported(NOT_READ),
+    let bytes =
+        std::fs::read(&path).map_err(|error| cannot_be_read(&io_error(&path, &error).message))?;
+    let text = decode_utf8(bytes).map_err(|error| cannot_be_read(&error.message))?;
+    Ok(Some(universal_newlines(&text)))
+}
+
+/// What Python does with a state text that is not held as a [`State`]: the refusal it prints, or the hand-over.
+///
+/// The refusals are the ones with fixed words: a byte order mark, an empty text, a JSON value that is no state.
+/// The text of a JSON syntax error is the one thing left to Python (the behavior, exit code and untouched files are
+/// already as Python's).
+pub(in crate::session::settle) fn bad_text(text: &str) -> Outcome {
+    if text.starts_with('\u{feff}') {
+        return cannot_be_read(
+            "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
+        );
     }
+    if text.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
+        let at = text.chars().count();
+        let line = text.matches('\n').count() + 1;
+        let column = match text
+            .chars()
+            .collect::<Vec<_>>()
+            .iter()
+            .rposition(|c| *c == '\n')
+        {
+            Some(last) => at - last,
+            None => at + 1,
+        };
+        return cannot_be_read(&format!(
+            "Expecting value: line {line} column {column} (char {at})"
+        ));
+    }
+    match parse(text) {
+        Ok(Some(Value::Object(state))) if matches!(state.get("judged"), Some(Value::Array(_))) => {
+            Outcome::unported(
+                "a settle state this port cannot write back as Python does (a boolean, a number past 64 bits, a repeated key, a float Python prints otherwise)",
+            )
+        }
+        Ok(Some(_)) => refusal(&format!(
+            "{STATE_NAME} has no list of judged memories: nothing was changed; repair or remove it by hand"
+        )),
+        Ok(None) => Outcome::byte_exact("the text of a JSON syntax error in the settle state"),
+        Err(_) => Outcome::unported(
+            "a settle state with NaN, Infinity, a number or escape out of range, or nesting too deep for this port's JSON reader",
+        ),
+    }
+}
+
+pub(in crate::session::settle) fn read_state(folder: &Path) -> Result<Stored, Outcome> {
+    let Some(text) = read_text(folder)? else {
+        return Ok(Stored::FirstUse);
+    };
+    State::parse(&text)
+        .map(Stored::Existing)
+        .map_err(|Unreadable| bad_text(&text))
 }
 
 #[cfg(test)]

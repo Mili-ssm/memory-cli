@@ -689,6 +689,71 @@ def test_a_reason_with_a_forbidden_term_is_refused_on_its_row_as_python_refuses_
     assert err
 
 
+def state_is(data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (memories(work) / STATE).write_bytes(data)
+
+    return setup
+
+
+def state_is_a_folder(work: Path) -> None:
+    (memories(work) / STATE).unlink()
+    (memories(work) / STATE).mkdir()
+
+
+def git_store(work: Path) -> None:
+    (work / "home" / "store" / ".git").mkdir()
+
+
+def lock_is_a_folder(work: Path) -> None:
+    (memories(work) / LOCK).unlink(missing_ok=True)
+    (memories(work) / LOCK).mkdir()
+
+
+def log_is(data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (memories(work) / LOG).write_bytes(data)
+
+    return setup
+
+
+def lock_is_a_link(work: Path) -> None:
+    (memories(work) / LOCK).unlink(missing_ok=True)
+    (memories(work) / LOCK).symlink_to("elsewhere")
+
+
+# Python writes the state on first use and words a state or a lock it cannot read: the whole machine must equal it.
+ANSWERED = {
+    "no-state": together(no_state, verdicts([MERGE_M])),
+    "no-state-no-rows": together(no_state, verdicts([])),
+    "no-state-not-a-list": together(no_state, verdicts("{}")),
+    "no-state-in-a-repository": together(no_state, git_store, verdicts([MERGE_M])),
+    "state-empty": together(state_is(b""), verdicts([MERGE_M])),
+    "state-blank": together(state_is(b" \n"), verdicts([MERGE_M])),
+    "state-bom": together(state_is(b"\xef\xbb\xbf{}"), verdicts([MERGE_M])),
+    "state-not-a-state": together(state_is(b"[]"), verdicts([MERGE_M])),
+    "state-no-judged": together(state_is(b'{"acked": 1}'), verdicts([MERGE_M])),
+    "state-not-utf8": together(state_is(b"\xff{}"), verdicts([MERGE_M])),
+    "state-is-a-folder": together(state_is_a_folder, verdicts([MERGE_M])),
+    # Python refuses for the missing listing before it reads the log (`run_rows` reads it): the log never matters.
+    "no-listing-with-a-log-that-is-not-utf8": together(
+        edit_state(offered_pairs=None), log_is(b"\xff\n"), verdicts([MERGE_M])
+    ),
+    "no-listing-with-a-log-of-garbage": together(
+        edit_state(offered_pairs=None), log_is(b"{\n"), verdicts([MERGE_M])
+    ),
+    "lock-is-a-folder": together(lock_is_a_folder, verdicts([MERGE_M])),
+    "lock-is-a-link": together(lock_is_a_link, verdicts([MERGE_M])),
+}
+
+
+@pytest.mark.parametrize("name", list(ANSWERED))
+def test_a_first_use_or_a_state_or_lock_python_words_is_answered_natively(
+    name, lone, machine, tmp_path
+):
+    run_one(lone, machine, tmp_path, ANSWERED[name])
+
+
 DEFERRED = {
     "supersede-old-with-a-datetime": together(
         with_text("judged-n", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
@@ -709,10 +774,30 @@ DEFERRED = {
     "empty-file": verdicts(""),
     "bom": raw_bytes(b"\xef\xbb\xbf[]"),
     "not-utf8": raw_bytes(b"[\xff]"),
-    "no-state": together(no_state, verdicts([MERGE_M])),
     "bad-state": together(bad_state, verdicts([MERGE_M])),
     "a-directory": lambda work: verdicts_path(work).mkdir(),
 }
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a read-only mode bit does not stop Windows from making a file in a folder",
+)
+def test_a_first_use_where_no_file_can_be_made_is_left_to_python_before_any_write(rig):
+    """Python words the failure with the random name of `mkstemp`'s file: nothing may be written (not even the
+    `.gitignore` of a repository) before the binary hands the call over."""
+    lone, _, machine, tmp_path = rig
+    work = reset(machine, tmp_path / "lone")
+    together(no_state, git_store, verdicts([MERGE_M]))(work)
+    (memories(work) / LOCK).touch()
+    before = snapshot(work)
+    memories(work).chmod(0o500)
+    try:
+        [(code, _, err)] = execute(lone, machine, work, [Call(apply_args(work))])
+        assert snapshot(work) == before, "the binary wrote before it deferred"
+    finally:
+        memories(work).chmod(0o700)
+    assert "mem-py" in err and code != 0, (code, err)
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

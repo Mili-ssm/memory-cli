@@ -1,4 +1,4 @@
-use super::{ignore_append, offer};
+use super::offer;
 use crate::memories::{Memory, Scope, parse_text};
 use crate::session::settle::found::{Found, json, pair_key, pending, text, unjudged};
 use crate::session::settle::state::State;
@@ -160,28 +160,4 @@ fn offers_that_are_not_counts_are_left_to_python() {
     assert!(offer(&state, &[found(1, None, &[])], Vec::new(), 1.0).is_err());
     let state = State::parse(r#"{"judged": [], "offers": [1]}"#).expect("a state");
     assert!(offer(&state, &[found(1, None, &[])], Vec::new(), 1.0).is_err());
-}
-
-#[test]
-fn the_gitignore_gets_the_settle_lines_python_adds() {
-    let dir = tempfile::tempdir().expect("a folder");
-    let folder = dir.path().join("memories");
-    std::fs::create_dir(&folder).expect("memories");
-    assert_eq!(ignore_append(&folder), Ok(None));
-    std::fs::create_dir(dir.path().join(".git")).expect(".git");
-    let (path, add) = ignore_append(&folder).expect("ok").expect("an append");
-    assert_eq!(path, dir.path().join(".gitignore"));
-    assert_eq!(
-        add,
-        ".settle-log\n.settle-state.json\n.settle-lock\n.merge_file_*\n"
-    );
-    std::fs::write(&path, "x\n.settle-lock").expect("write");
-    let (_, add) = ignore_append(&folder).expect("ok").expect("an append");
-    assert_eq!(add, "\n.settle-log\n.settle-state.json\n.merge_file_*\n");
-    std::fs::write(
-        &path,
-        ".settle-log\n.settle-state.json\n.settle-lock\n.merge_file_*\n",
-    )
-    .expect("write");
-    assert_eq!(ignore_append(&folder), Ok(None));
 }

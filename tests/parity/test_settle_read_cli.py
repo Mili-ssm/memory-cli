@@ -2,7 +2,8 @@
 
 One machine (a store with global memories) is built once; each case writes its `.settle-state.json` and
 `.settle-log` into a fresh copy, runs the command through `mem-py`, resets the copy and runs the Rust binary.
-Compared: exit code, stdout, stderr and every file and folder (both commands write nothing when the state exists).
+Compared: exit code, stdout, stderr and every file and folder (both commands write only the first use's state and
+`.gitignore` lines, and nothing when the state exists).
 The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the
 binary leaves the machine as it was (no state file, no `.gitignore`, no lock) and hands the call over.
 """
@@ -427,25 +428,8 @@ def git_store(work: Path) -> None:
 LOG_ARGS = ["settle", "log"]
 DUE_ARGS = ["settle", "due", "--minutes", "0"]
 DEFERRED = {
-    "first-use-log": (LOG_ARGS, None),
-    "first-use-all": ([*LOG_ARGS, "--all"], None),
-    "first-use-due": (DUE_ARGS, None),
-    "first-use-in-a-repository": (LOG_ARGS, git_store),
     "state-not-json": (LOG_ARGS, seeded("{")),
-    "state-empty": (DUE_ARGS, seeded("")),
-    "state-list": (LOG_ARGS, seeded("[]")),
-    "state-no-judged": (LOG_ARGS, seeded('{"acked": 0}')),
-    "state-judged-text": (DUE_ARGS, seeded('{"judged": "x"}')),
     "state-nan": (LOG_ARGS, seeded('{"judged": [], "last_apply": NaN}')),
-    "state-bom": (LOG_ARGS, seeded("﻿" + state())),
-    "state-invalid-utf8": (
-        LOG_ARGS,
-        lambda work: (work / "home" / "store" / "memories" / STATE).write_bytes(b"\xff"),
-    ),
-    "state-is-a-folder": (
-        LOG_ARGS,
-        lambda work: (work / "home" / "store" / "memories" / STATE).mkdir(),
-    ),
     "acked-float": (LOG_ARGS, seeded(state(acked=1.5), LOGS["plain"])),
     "acked-huge": (
         LOG_ARGS,
@@ -459,21 +443,15 @@ DEFERRED = {
         seeded(state(), '{"seq": 1, "date": "\\ud800", "decision": "m"}\n'),
     ),
     "log-deep": (LOG_ARGS, seeded(state(), "[" * 200 + "]" * 200 + "\n")),
-    "log-invalid-utf8": (LOG_ARGS, seeded(state(), b'{"seq": 1}\n\xff\n')),
     "log-seq-above-int64": (
         LOG_ARGS,
         seeded(state(), '{"seq": 18446744073709551615, "date": "d", "decision": "m"}\n'),
     ),
     "log-boolean-seq": (LOG_ARGS, seeded(state(), '{"seq": true, "date": "d", "decision": "m"}\n')),
-    "log-float-date": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": 1.5, "decision": "m"}\n')),
     "log-list-decision": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": "d", "decision": [1]}\n')),
     "log-list-claim": (
         LOG_ARGS,
         seeded(state(), '{"seq": 1, "date": "d", "decision": "m", "claims": {"older": [1]}}\n'),
-    ),
-    "log-all-with-an-undone-float-date": (
-        [*LOG_ARGS, "--all"],
-        seeded(state(), lines(entry(1), '{"undo": 1, "date": 1.5}')),
     ),
     "help": (["settle", "log", "--help"], seeded(state())),
     "settle-help": (["settle", "--help"], seeded(state())),
@@ -487,6 +465,108 @@ DEFERRED = {
     "dashes": (["settle", "--", "log"], seeded(state())),
     "option-before-subcommand": (["settle", "--all", "log"], seeded(state())),
 }
+
+
+def memories_path(work: Path) -> Path:
+    return work / "home" / "store" / "memories"
+
+
+def write_state_bytes(data: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (memories_path(work) / STATE).write_bytes(data)
+
+    return setup
+
+
+def gitignore(data: bytes | None, *, link_to: str | None = None) -> Callable[[Path], None]:
+    """A store that is a repository, with a `.gitignore` of these bytes or a link."""
+
+    def setup(work: Path) -> None:
+        store = work / "home" / "store"
+        (store / ".git").mkdir()
+        if link_to is not None:
+            (store / ".gitignore").symlink_to(link_to)
+        elif data is not None:
+            (store / ".gitignore").write_bytes(data)
+
+    return setup
+
+
+def linked_state(work: Path) -> None:
+    folder = memories_path(work)
+    (folder / "elsewhere.json").write_text(state(), encoding="utf-8", newline="\n")
+    (folder / STATE).symlink_to("elsewhere.json")
+
+
+def dangling_state(work: Path) -> None:
+    (memories_path(work) / STATE).symlink_to("nowhere.json")
+
+
+SETTLE_LINES = ".settle-log\n.settle-state.json\n.settle-lock\n.merge_file_*\n"
+# Cases where the state or the log is odd and Python answers with words the port reproduces: the whole machine
+# (every file, the exit code, both streams) must equal Python's after the call, the first use's writes included.
+COMPARED = {
+    "first-use-log": (LOG_ARGS, None),
+    "first-use-all": ([*LOG_ARGS, "--all"], None),
+    "first-use-due": (DUE_ARGS, None),
+    "first-use-with-a-log": (LOG_ARGS, seeded(None, LOGS["plain"])),
+    "first-use-in-a-repository": (LOG_ARGS, git_store),
+    "first-use-gitignore-lacks-lines": (DUE_ARGS, gitignore(b"*.pyc")),
+    "first-use-gitignore-complete": (LOG_ARGS, gitignore(SETTLE_LINES.encode())),
+    "first-use-gitignore-crlf": (LOG_ARGS, gitignore(b"*.pyc\r\n.settle-log\r\n")),
+    "first-use-gitignore-invalid-utf8": (LOG_ARGS, gitignore(b"\xff\n")),
+    "first-use-gitignore-is-a-folder": (
+        LOG_ARGS,
+        lambda work: (
+            gitignore(None)(work),
+            (work / "home" / "store" / ".gitignore").mkdir(),
+        ),
+    ),
+    "first-use-gitignore-is-a-link": (LOG_ARGS, gitignore(None, link_to="elsewhere")),
+    "first-use-gitignore-is-a-link-to-a-file": (
+        LOG_ARGS,
+        lambda work: (
+            (work / "home" / "store" / "target").write_text("x\n"),
+            gitignore(None, link_to="target")(work),
+        ),
+    ),
+    "first-use-unreadable-log-after": (LOG_ARGS, seeded(None, b'{"seq": 1}\n\xff\n')),
+    "first-use-dangling-state-link": (DUE_ARGS, dangling_state),
+    "state-is-a-link": (LOG_ARGS, linked_state),
+    "state-empty": (LOG_ARGS, seeded("")),
+    "state-blank": (DUE_ARGS, seeded(" \r\n\t\n")),
+    "state-list": (LOG_ARGS, seeded("[]")),
+    "state-text": (DUE_ARGS, seeded('"judged"')),
+    "state-no-judged": (LOG_ARGS, seeded('{"acked": 0}')),
+    "state-judged-text": (DUE_ARGS, seeded('{"judged": "x"}')),
+    "state-bom": (LOG_ARGS, seeded("\ufeff" + state())),
+    "state-bom-alone": (DUE_ARGS, seeded("\ufeff")),
+    "state-invalid-utf8": (LOG_ARGS, write_state_bytes(b"\xff")),
+    "state-invalid-utf8-late": (DUE_ARGS, write_state_bytes(b'{"judged": []}\xe2\x82')),
+    "state-is-a-folder": (LOG_ARGS, lambda work: (memories_path(work) / STATE).mkdir()),
+    "log-invalid-utf8": (LOG_ARGS, seeded(state(), b'{"seq": 1}\n\xff\n')),
+    "log-invalid-utf8-all": ([*LOG_ARGS, "--all"], seeded(state(), b"\xc3")),
+    "log-float-date": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": 1.5, "decision": "m"}\n')),
+    "log-float-claim": (
+        LOG_ARGS,
+        seeded(
+            state(),
+            '{"seq": 1, "date": "d", "decision": "m", "claims": {"older": 1e2, "newer": -0.5}}\n',
+        ),
+    ),
+    "log-all-with-an-undone-float-date": (
+        [*LOG_ARGS, "--all"],
+        seeded(state(), lines(entry(1), '{"undo": 1, "date": 1.5}')),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(COMPARED))
+def test_a_first_use_or_a_state_python_words_is_answered_natively(case, lone, machine, tmp_path):
+    args, setup = COMPARED[case]
+    compare(lone, machine, tmp_path, [Call(args)], setup)
+
+
 CRASHES = {
     "log-undo-entry-with-a-seq": (
         LOG_ARGS,

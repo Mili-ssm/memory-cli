@@ -1,12 +1,16 @@
 //! `mem settle log`, `due`, `pending` and `undo` (`commands/memory/settle.py`, `settle/verdicts.py`): the folder, the
 //! read-only refusal and the dispatch they share.
 //!
-//! `log` and `due` read the settle state when `.settle-state.json` already exists and is a valid state: Python
-//! writes the state on first use (and may append to `.gitignore`), and words a state it cannot read itself, both
-//! [`Outcome::Defer`], decided before anything is touched. So are the log lines and values whose Python text this
-//! port does not reproduce. Neither takes a lock or writes a usage line. `pending` is in [`pending`], `undo` in [`undo`].
+//! `log` and `due` read the settle state, and write it on first use as Python does (after the settle lines of the
+//! store's `.gitignore`, see [`first_use`]); a state that cannot be read is answered with Python's words where they
+//! are fixed ([`state::bad_text`]). Neither takes a lock or writes a usage line. A deferral is decided before any
+//! write: what stays handed over is named where it is decided, and it is either a Python traceback (a log or state
+//! value of another type, [`Outcome::Defer`] of kind byte-exact: the behavior is a crash, exit code 1 and a
+//! traceback whose paths differ) or a JSON text this port's reader does not hold (NaN, Infinity, a number or escape
+//! out of range, deep nesting: unported). `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`].
 
 mod apply;
+mod first_use;
 mod found;
 mod lock;
 mod pending;
@@ -14,20 +18,23 @@ mod state;
 mod undo;
 
 use crate::config::Env;
-use crate::files::is_dir;
+use crate::files::{decode_utf8, is_dir};
 use crate::memories::search::Folders;
 use crate::memories::{
     self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer_unported, done,
     in_read_only_store, load_memories,
 };
+use crate::py::repr::repr_float;
 use crate::py::{json::parse, universal_newlines};
 use serde_json::{Map, Value};
+use state::refusal;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub(super) const STATE_NAME: &str = ".settle-state.json";
 pub(super) const LOG_NAME: &str = ".settle-log";
-const NOT_REPRODUCED: &str = "a settle state or log this port does not read as Python does";
+const TRACEBACK: &str = "a settle value of another type, where Python ends in a traceback";
+const BEYOND: &str = "a settle value whose Python text or number this port does not hold";
 
 /// The subcommand asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,9 +74,10 @@ pub fn settle(request: &Request) -> Outcome {
 }
 
 fn answer(request: &Request) -> Result<Outcome, Outcome> {
-    let unsupported = |_| Outcome::unported(NOT_REPRODUCED);
-    let folders = Folders::new(request.env, request.sandboxed).map_err(unsupported)?;
-    let folder = folders.memories_root(request.store).map_err(unsupported)?;
+    let folders = Folders::new(request.env, request.sandboxed).map_err(|_| unreadable_folders())?;
+    let folder = folders
+        .memories_root(request.store)
+        .map_err(|_| unreadable_folders())?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
         // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due
         return Ok(match request.subcommand {
@@ -85,49 +93,86 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
     if in_read_only_store(request.store, &[&folder]) {
         return Ok(done(String::new(), format!("{READ_ONLY_MEMORIES}\n"), 2));
     }
-    let out = match request.subcommand {
-        Subcommand::Pending { json } => return pending::run(&folder, request, json),
-        Subcommand::Undo { number } => return undo::run(&folder, request, number),
-        Subcommand::Apply { verdicts } => return apply::run(&folder, request, verdicts),
-        Subcommand::Log { all } => {
-            let state = load_state(&folder)?;
-            let log = read_log(&folder)?;
-            let lines = listing(&state, &log, all).map_err(unsupported)?;
-            if lines.is_empty() {
-                String::new()
-            } else {
-                lines.join("\n") + "\n"
-            }
-        }
-        Subcommand::Due { minutes } => {
-            let state = load_state(&folder)?;
-            match due(&folder, &state, minutes, request).map_err(unsupported)? {
-                Some(count) => format!("{count}\n"),
-                None => return Ok(done(String::new(), String::new(), 1)),
-            }
-        }
-    };
-    Ok(done(out, String::new(), 0))
-}
-
-/// `load_state` of an existing file: its object, when it holds a list of judged stems. Anything else is Python's.
-fn load_state(folder: &Path) -> Result<Map<String, Value>, Outcome> {
-    let read = std::fs::read(folder.join(STATE_NAME))
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    let Some(text) = read else {
-        return defer_unported("no settle state to read: Python writes it on first use");
-    };
-    match parse(&universal_newlines(&text)) {
-        Ok(Some(Value::Object(state))) if matches!(state.get("judged"), Some(Value::Array(_))) => {
-            Ok(state)
-        }
-        _ => defer_unported("a settle state Python words itself"),
+    match request.subcommand {
+        Subcommand::Pending { json } => pending::run(&folder, request, json),
+        Subcommand::Undo { number } => undo::run(&folder, request, number),
+        Subcommand::Apply { verdicts } => apply::run(&folder, request, verdicts),
+        Subcommand::Log { .. } | Subcommand::Due { .. } => read(&folder, request),
     }
 }
 
-/// `settle_verdicts.read_log`: the objects among the lines. A log that is not UTF-8 or holds a line only Python
-/// reads is Python's; one that cannot be read is empty.
+fn unreadable_folders() -> Outcome {
+    Outcome::unported("a memories folder this port does not locate as Python does")
+}
+
+/// `log` and `due`: the state (written first when there is none), then the answer. Everything that hands the call
+/// over is decided before the first write; an answer that is an error still comes after the first use, as in Python.
+fn read(folder: &Path, request: &Request) -> Result<Outcome, Outcome> {
+    let (state, init) = load_state(folder)?;
+    let answer = match request.subcommand {
+        Subcommand::Log { all } => read_log(folder).and_then(|log| {
+            let lines = listing(&state, &log, all).map_err(deferred)?;
+            Ok(Outcome::Done {
+                stdout: if lines.is_empty() {
+                    String::new()
+                } else {
+                    lines.join("\n") + "\n"
+                },
+                stderr: String::new(),
+                code: 0,
+            })
+        }),
+        Subcommand::Due { minutes } => {
+            match due(folder, &state, minutes, request).map_err(deferred)? {
+                Some(count) => Ok(done(format!("{count}\n"), String::new(), 0)),
+                None => Ok(done(String::new(), String::new(), 1)),
+            }
+        }
+        _ => Err(Outcome::unported("not a read")),
+    };
+    if matches!(answer, Err(Outcome::Defer(_))) {
+        return answer;
+    }
+    if let Some(init) = init {
+        init.write(folder)?;
+    }
+    answer
+}
+
+/// A value Python raises on or this port does not hold, as the hand-over that says which.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the error is mapped by value with `map_err`"
+)]
+fn deferred(error: Unsupported) -> Outcome {
+    if error == traceback() {
+        Outcome::byte_exact(TRACEBACK)
+    } else {
+        Outcome::unported(BEYOND)
+    }
+}
+
+/// `load_state`: the state object, and the first use to write when there is no file. Anything that is not a state
+/// is answered or handed over by [`state::bad_text`].
+fn load_state(folder: &Path) -> Result<(Map<String, Value>, Option<first_use::Init>), Outcome> {
+    let Some(text) = state::read_text(folder)? else {
+        let memories = load_memories(folder, Scope::Global);
+        let init = first_use::plan(folder, &memories)?;
+        let Ok(Some(Value::Object(fresh))) = parse(&init.state.dumps()) else {
+            return Err(unreadable_folders());
+        };
+        return Ok((fresh, Some(init)));
+    };
+    match parse(&text) {
+        Ok(Some(Value::Object(state))) if matches!(state.get("judged"), Some(Value::Array(_))) => {
+            Ok((state, None))
+        }
+        _ => Err(state::bad_text(&text)),
+    }
+}
+
+/// `settle_verdicts.read_log`: the objects among the lines. A log that cannot be read is empty; one that is not UTF-8
+/// is Python's `UnicodeDecodeError` (a refusal, exit 2); a line only Python's reader holds is handed over.
 fn read_log(folder: &Path) -> Result<Vec<Map<String, Value>>, Outcome> {
     Ok(read_log_lines(folder)?
         .into_iter()
@@ -143,22 +188,30 @@ fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
     let Ok(bytes) = std::fs::read(folder.join(LOG_NAME)) else {
         return Ok(Vec::new());
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return defer_unported(NOT_REPRODUCED);
-    };
+    let text = decode_utf8(bytes).map_err(|error| refusal(&error.message))?;
     let mut found = Vec::new();
     for line in universal_newlines(&text).split('\n') {
         match parse(line) {
             Ok(Some(Value::Object(entry))) => found.push((line.to_owned(), entry)),
             Ok(_) => {}
-            Err(_) => return defer_unported(NOT_REPRODUCED),
+            Err(_) => {
+                return defer_unported(
+                    "a settle log line with NaN, Infinity, a number or escape out of range, or nesting too deep",
+                );
+            }
         }
     }
     Ok(found)
 }
 
+/// A value where Python ends in a traceback (`KeyError`, `TypeError`, `AttributeError`).
+fn traceback() -> Unsupported {
+    Unsupported::fixed(TRACEBACK)
+}
+
+/// A value Python handles that this port does not hold (an integer past 64 bits, a list's text).
 fn odd() -> Unsupported {
-    Unsupported::new("a settle value whose Python text this port does not reproduce")
+    Unsupported::fixed(BEYOND)
 }
 
 /// `isinstance(value, int)`, a boolean included.
@@ -190,6 +243,7 @@ fn shown(value: &Value) -> Result<String, Unsupported> {
         Value::Null => Ok("None".to_owned()),
         Value::Bool(b) => Ok(if *b { "True" } else { "False" }.to_owned()),
         Value::Number(n) if n.is_i64() || n.is_u64() => Ok(n.to_string()),
+        Value::Number(n) => n.as_f64().map(repr_float).ok_or_else(odd),
         _ => Err(odd()),
     }
 }
@@ -204,7 +258,7 @@ fn listing(
 ) -> Result<Vec<String>, Unsupported> {
     // Python compares with `acked` only when not listing everything
     let acked = match state.get("acked") {
-        Some(value) if !everything => integer(Some(value))?.ok_or_else(odd)?,
+        Some(value) if !everything => integer(Some(value))?.ok_or_else(traceback)?,
         _ => 0,
     };
     let mut undone: HashMap<i64, Value> = HashMap::new();
@@ -225,11 +279,11 @@ fn listing(
         if !everything && (seq <= acked || undone.is_some()) {
             continue;
         }
-        let text = |key: &str| entry.get(key).ok_or_else(odd).and_then(shown);
+        let text = |key: &str| entry.get(key).ok_or_else(traceback).and_then(shown);
         let claim = |key: &str| match entry.get("claims") {
             None => Ok(String::new()),
             Some(Value::Object(claims)) => claims.get(key).map_or(Ok(String::new()), shown),
-            Some(_) => Err(odd()),
+            Some(_) => Err(traceback()),
         };
         let mark = match undone {
             Some(date) => format!("  (undone {})", shown(date)?),

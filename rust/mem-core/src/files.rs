@@ -39,7 +39,33 @@ impl std::fmt::Display for Win32Error {
 
 impl std::error::Error for Win32Error {}
 
+/// A link `open_nofollow` refused where the system gives no `ELOOP` (Windows): Python's `files._link_error` raises
+/// `OSError(errno.ELOOP, "Too many levels of symbolic links", path)` there, and [`io_error`] words it so.
+#[derive(Debug)]
+pub struct LinkRefused(pub String);
+
+impl std::fmt::Display for LinkRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: refusing to open through a symlink or junction",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for LinkRefused {}
+
 pub fn io_error(path: &Path, error: &std::io::Error) -> PyError {
+    if error
+        .get_ref()
+        .is_some_and(|inner| inner.downcast_ref::<LinkRefused>().is_some())
+    {
+        // `ELOOP` is Winsock's 10062 in Python's `errno` on Windows, the only system that makes this error
+        let mut message = String::from("[Errno 10062] Too many levels of symbolic links: ");
+        repr_str(&mut message, &path.to_string_lossy());
+        return PyError::new("OSError", message);
+    }
     let name = match error.kind() {
         std::io::ErrorKind::NotFound => "FileNotFoundError",
         std::io::ErrorKind::PermissionDenied => "PermissionError",

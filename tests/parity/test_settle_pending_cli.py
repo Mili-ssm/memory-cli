@@ -435,12 +435,58 @@ def link_to(target: str, name: str) -> Callable[[Path], None]:
     return setup
 
 
+def gitignore_is(make: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        git_in("store")(work)
+        make(work / "home" / "store" / IGNORE)
+
+    return setup
+
+
+def link_to_a_file(path: Path) -> None:
+    (path.parent / "target").write_text("a\n")
+    path.symlink_to("target")
+
+
+def linked_state(work: Path) -> None:
+    (memories(work) / "elsewhere.json").write_text(state_text(), encoding="utf-8", newline="\n")
+    (memories(work) / STATE).symlink_to("elsewhere.json")
+
+
+def lock_is_a_folder(work: Path) -> None:
+    (memories(work) / LOCK).mkdir()
+
+
+# Python words a state, a `.gitignore` or a lock it cannot read (or follows a link where the port refused it): the
+# whole machine and the modes of the state and the lock must equal Python's.
+ANSWERED = {
+    "state-list": seeded("[]"),
+    "state-text": seeded('"judged"'),
+    "state-empty": seeded(""),
+    "state-blank": seeded("\n \r\n"),
+    "state-no-judged": seeded('{"acked": 0}'),
+    "state-judged-text": seeded('{"judged": "x"}'),
+    "state-bom": seeded("\ufeff" + state_text()),
+    "state-invalid-utf8": seeded(b"\xff"),
+    "state-is-a-folder": lambda work: (memories(work) / STATE).mkdir(),
+    "state-is-a-symlink": linked_state,
+    "state-is-a-dangling-symlink": link_to("nowhere.json", STATE),
+    "gitignore-invalid-utf8": ignore_file(b"\xff\n"),
+    "gitignore-is-a-folder": gitignore_is(lambda path: path.mkdir()),
+    "gitignore-is-a-symlink": gitignore_is(lambda path: path.symlink_to("x")),
+    "gitignore-is-a-symlink-to-a-file": gitignore_is(link_to_a_file),
+    "lock-is-a-folder": lock_is_a_folder,
+    "lock-is-a-symlink": link_to("elsewhere", LOCK),
+}
+
+
+@pytest.mark.parametrize("name", list(ANSWERED))
+def test_a_state_gitignore_or_lock_python_words_is_answered_natively(name, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, [PENDING], ANSWERED[name])
+
+
 DEFERRED = {
     "state-not-json": (PENDING, seeded("{")),
-    "state-empty": (PENDING, seeded("")),
-    "state-list": (PENDING, seeded("[]")),
-    "state-no-judged": (PENDING, seeded('{"acked": 0}')),
-    "state-judged-text": (PENDING, seeded('{"judged": "x"}')),
     "state-judged-numbers": (PENDING, seeded('{"judged": [1, 2]}')),
     "state-nan": (PENDING, seeded('{"judged": [], "last_apply": NaN}')),
     "state-boolean": (PENDING, seeded('{"judged": [], "acked": true}')),
@@ -448,25 +494,9 @@ DEFERRED = {
     "state-huge-int": (PENDING, seeded('{"judged": [], "acked": 18446744073709551615}')),
     "state-odd-float": (PENDING, seeded('{"judged": [], "last_apply": 1e2}')),
     "state-negative-zero": (PENDING, seeded('{"judged": [], "acked": -0}')),
-    "state-bom": (PENDING, seeded("﻿" + state_text())),
-    "state-invalid-utf8": (PENDING, seeded(b"\xff")),
-    "state-is-a-folder": (PENDING, lambda work: (memories(work) / STATE).mkdir()),
-    "state-is-a-symlink": (PENDING, link_to("elsewhere.json", STATE)),
-    "state-is-a-dangling-symlink": (PENDING, link_to("nowhere.json", STATE)),
     "offers-not-counts": (PENDING, seeded(state_text(offers={"judged-a|new-b": "1"}))),
     "offers-a-list": (PENDING, seeded(state_text(offers=[1]))),
     "offers-float-count": (PENDING, seeded(state_text(offers={"judged-a|new-b": 1.5}))),
-    "gitignore-invalid-utf8": (PENDING, ignore_file(b"\xff\n")),
-    "gitignore-is-a-folder": (
-        PENDING,
-        lambda work: (git_in("store")(work), (work / "home" / "store" / IGNORE).mkdir()),
-    ),
-    "gitignore-is-a-symlink": (
-        PENDING,
-        lambda work: (git_in("store")(work), (work / "home" / "store" / IGNORE).symlink_to("x")),
-    ),
-    "lock-is-a-folder": (PENDING, lambda work: (memories(work) / LOCK).mkdir()),
-    "lock-is-a-symlink": (PENDING, link_to("elsewhere", LOCK)),
     "help": ([*PENDING, "--help"], seeded(state_text())),
     "json-equals": ([*PENDING, "--json=1"], seeded(state_text())),
     "json-twice": ([*PENDING, "--json", "--json"], seeded(state_text())),

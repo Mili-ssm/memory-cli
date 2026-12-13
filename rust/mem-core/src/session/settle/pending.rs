@@ -2,120 +2,66 @@
 //! settle run is asked to judge, and the state the look at the queue leaves in `.settle-state.json`.
 //!
 //! Python takes `.settle-lock` without waiting, loads the state (writing it on first use, after the settle lines
-//! of the store's `.gitignore` when a `.git` is there), loads the memories, finds the pairs and writes the state
-//! again. The port does the same writes in the same order. Everything it cannot match (a state or `.gitignore` it
-//! does not read as Python does, a lock it cannot open) is [`Outcome::Defer`], and the whole decision is made from
-//! a read before the lock is opened, so a deferral leaves nothing behind. The memories and the state are read again
-//! under the lock, as Python reads them there; a change in between that the port cannot handle defers too, and the
-//! lock file left is the one Python takes.
+//! of the store's `.gitignore` when a `.git` is there, see [`first_use`]), loads the memories, finds the pairs and
+//! writes the state again. The port does the same writes in the same order. A lock, state or `.gitignore` Python
+//! cannot use is answered with its words, under the lock, which is created first as in Python. What the port cannot
+//! match (a state it cannot write back, see [`super::state`]) is [`Outcome::Defer`], decided from a read before
+//! the lock is opened, so a deferral leaves nothing behind. The memories and the state are read again under the
+//! lock, as Python reads them there; a change in between that the port cannot handle defers too, and the lock file
+//! left is the one Python takes.
 //!
 //! No usage line, no store write lock, and `time.time()` is the wall clock: `MEM_TEST_NOW` does not reach it.
 
 #[cfg(test)]
 mod tests;
 
+use super::first_use::{self, Init, replace_state};
 use super::found::{self, Found, pair_key, pending, sides, unjudged};
 use super::state::{Json, State, Stored, read_state, sorted_unique};
-use super::{Request, STATE_NAME, lock};
-use crate::files::is_link;
+use super::{Request, lock};
 use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
-use crate::platform::safe_io;
-use crate::py::{splitlines, universal_newlines};
 use std::collections::HashSet;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// `commit.SETTLE_FILES` and the merge scratch files: what `ensure_ignored` adds to a store's `.gitignore`.
-const IGNORED: [&str; 4] = [
-    ".settle-log",
-    ".settle-state.json",
-    ".settle-lock",
-    ".merge_file_*",
-];
-const NOT_READ: &str = "a settle state or .gitignore this port does not read as Python does";
-
-/// What the look at the queue does: the lines to add to a `.gitignore`, the states to write in order, and what it
-/// prints.
+/// What the look at the queue does: the first use when there is one, the state to write, and what it prints.
 struct Plan {
-    ignore: Option<(PathBuf, String)>,
-    states: Vec<String>,
+    init: Option<Init>,
+    state: String,
     stdout: String,
 }
 
 /// Runs the command in the memories `folder`. A deferral leaves no file or folder behind, except when the
 /// memories changed under the lock (then the lock file).
 pub(super) fn run(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
-    plan(folder, request, json)?;
+    // a refusal is answered under the lock, which Python takes first; only a hand-over is decided here
+    if let Err(deferral @ Outcome::Defer(_)) = plan(folder, request, json) {
+        return Err(deferral);
+    }
     lock::held(folder, || under_lock(folder, request, json))
 }
 
 /// What Python does with the lock held: read again, write, print.
 fn under_lock(folder: &Path, request: &Request, json: bool) -> Result<Outcome, Outcome> {
     let plan = plan(folder, request, json)?;
-    if write(folder, &plan).is_err() {
-        return defer_unported("a write Python words the failure of");
-    }
+    write(folder, &plan)?;
     Ok(done(plan.stdout, String::new(), 0))
 }
 
-fn write(folder: &Path, plan: &Plan) -> std::io::Result<()> {
-    if let Some((path, text)) = &plan.ignore {
-        safe_io::append_text(path, text)?;
+fn write(folder: &Path, plan: &Plan) -> Result<(), Outcome> {
+    if let Some(init) = &plan.init {
+        init.write(folder)?;
     }
-    for state in &plan.states {
-        safe_io::replace_file(&folder.join(STATE_NAME), state.as_bytes(), Some(0o600))?;
-    }
-    Ok(())
-}
-
-/// The `.gitignore` append of `_ensure_ignored`: the store (the memories folder or its parent) that holds a
-/// `.git`, with the settle lines its `.gitignore` lacks.
-fn ignore_append(folder: &Path) -> Result<Option<(PathBuf, String)>, Outcome> {
-    let parent = folder.parent().map(Path::to_path_buf);
-    let Some(store) = std::iter::once(folder.to_path_buf())
-        .chain(parent)
-        .find(|candidate| candidate.join(".git").exists())
-    else {
-        return Ok(None);
-    };
-    let path = store.join(".gitignore");
-    if is_link(&path) {
-        return defer_unported(NOT_READ);
-    }
-    let text = match std::fs::read(&path) {
-        Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(text) => universal_newlines(&text),
-            Err(_) => return defer_unported(NOT_READ),
-        },
-        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-        Err(_) => return defer_unported(NOT_READ),
-    };
-    let have = splitlines(&text);
-    let missing: Vec<&str> = IGNORED
-        .into_iter()
-        .filter(|line| !have.contains(line))
-        .collect();
-    if missing.is_empty() {
-        return Ok(None);
-    }
-    let prefix = if !have.is_empty() && !text.ends_with('\n') {
-        "\n"
-    } else {
-        ""
-    };
-    let lines = missing.join("\n");
-    Ok(Some((path, format!("{prefix}{lines}\n"))))
+    replace_state(folder, &plan.state, plan.init.is_some())
 }
 
 /// The decision from what is on disk: the writes in Python's order and the answer.
 fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
     let memories = load_memories(folder, Scope::Global);
-    let (mut state, ignore, mut states) = match read_state(folder)? {
-        Stored::Existing(state) => (state, None, Vec::new()),
+    let (mut state, init) = match read_state(folder)? {
+        Stored::Existing(state) => (state, None),
         Stored::FirstUse => {
-            let judged = unjudged(&memories, &HashSet::new());
-            let state = State::first_use(&judged);
-            (state.clone(), ignore_append(folder)?, vec![state.dumps()])
+            let init = first_use::plan(folder, &memories)?;
+            (init.state.clone(), Some(init))
         }
     };
     let judged: HashSet<&str> = state.judged().into_iter().collect();
@@ -125,15 +71,14 @@ fn plan(folder: &Path, request: &Request, json: bool) -> Result<Plan, Outcome> {
     for (key, value) in offered {
         state.set(key, value);
     }
-    states.push(state.dumps());
     let stdout = if json {
         found::json(&found)
     } else {
         found::text(&found)
     };
     Ok(Plan {
-        ignore,
-        states,
+        init,
+        state: state.dumps(),
         stdout,
     })
 }

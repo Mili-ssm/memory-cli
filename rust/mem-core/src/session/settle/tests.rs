@@ -1,4 +1,5 @@
 use super::{listing, read_log};
+use crate::memories::Outcome;
 use serde_json::{Map, Value, json};
 
 fn object(value: &Value) -> Map<String, Value> {
@@ -48,11 +49,17 @@ fn a_missing_claim_prints_as_empty_and_a_value_of_another_type_is_pythons() {
     for odd in [
         json!({"seq": 1, "date": "d", "decision": "merge", "claims": null}),
         json!({"seq": 1, "date": "d"}),
-        json!({"seq": 1, "date": 1.5, "decision": "merge"}),
         json!({"seq": true, "date": "d", "decision": "merge"}),
     ] {
         assert!(listing(&state, &entries(&[odd]), true).is_err());
     }
+    // a float prints as Python prints it
+    let float =
+        entries(&[json!({"seq": 1, "date": 1.5, "decision": "merge", "claims": {"older": 1e2}})]);
+    assert_eq!(
+        listing(&state, &float, true).expect("lines"),
+        ["1\t1.5\tmerge\t100.0 | "]
+    );
     // a float seq is no settling, as in Python
     let skipped = entries(&[json!({"seq": 1.0, "date": "d", "decision": "merge"})]);
     assert_eq!(listing(&state, &skipped, true).expect("lines").len(), 0);
@@ -75,7 +82,11 @@ fn bad_lines_are_skipped_and_the_ones_only_python_reads_are_not() {
     std::fs::write(&log, "{\"seq\": NaN}\n").expect("write");
     assert!(read_log(dir.path()).is_err());
     std::fs::write(&log, b"\xff\n").expect("write");
-    assert!(read_log(dir.path()).is_err());
+    // not UTF-8: Python's `UnicodeDecodeError`, answered with its words
+    assert!(matches!(
+        read_log(dir.path()),
+        Err(Outcome::Done { code: 2, .. })
+    ));
     std::fs::remove_file(&log).expect("remove");
     assert_eq!(read_log(dir.path()).expect("log").len(), 0);
 }

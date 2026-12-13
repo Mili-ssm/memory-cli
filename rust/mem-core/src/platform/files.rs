@@ -19,7 +19,7 @@
 //! antivirus scan, an indexer) makes the rename fail with `PermissionDenied` for a moment.
 
 use super::WINDOWS;
-use crate::files::Win32Error;
+use crate::files::{LinkRefused, Win32Error};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -77,21 +77,6 @@ impl OpenFlags {
         Self { mode, ..self }
     }
 }
-
-#[derive(Debug)]
-struct LinkRefused(String);
-
-impl std::fmt::Display for LinkRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}: refusing to open through a symlink or junction",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for LinkRefused {}
 
 /// `files._link_error`: the refusal of a link (`OSError(ELOOP)` in Python).
 #[must_use]
