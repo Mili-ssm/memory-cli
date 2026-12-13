@@ -15,7 +15,7 @@ mod show;
 mod tree;
 
 pub use manage::{confirm_part, list_parts};
-pub use show::{PartShown, show_part};
+pub use show::{NamedProject, PartShown, named_project, show_part};
 
 use crate::config::Env;
 use crate::files;

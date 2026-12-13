@@ -12,10 +12,10 @@ use crate::cli::{self, Parsed, Step};
 use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::{self, Env};
-use mem_core::memories::locations::Locations;
 use mem_core::memories::{Deferral, ShowCall, show_memories};
 use mem_core::notes::{
-    self, Answer, Flags, Mode, ProjectPartShown, Resolved, show_project_part, synthesis_block,
+    self, Answer, Flags, Mode, NamedProject, ProjectPartShown, Resolved, named_project,
+    show_project_part, synthesis_block,
 };
 use mem_core::platform::sandbox;
 use mem_core::platform::text_mode;
@@ -133,7 +133,11 @@ fn plan(rest: &[OsString]) -> Option<Step<Request>> {
     Some(Step::Run(Request {
         paths,
         sections,
-        project: matches.get_one::<String>("project").cloned(),
+        // Python tests `args.project` by truthiness: an empty NAME is the same as no option
+        project: matches
+            .get_one::<String>("project")
+            .filter(|name| !name.is_empty())
+            .cloned(),
         mode,
         flags,
     }))
@@ -181,11 +185,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         text_mode::write_stderr("mem: --outline and --section cannot be used together\n");
         return Ok(2);
     }
-    if let Some(code) = project
-        .as_deref()
-        .map(|name| unknown_project(&env, name))
-        .transpose()?
-        .flatten()
+    if let Some(name) = project.as_deref()
+        && let Some(code) = unknown_project(&env, name)?
     {
         return Ok(code);
     }
@@ -214,25 +215,19 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 /// `_other_projects` of `--project NAME`: `Some(2)` after saying the project is unknown, `None` when it is registered.
 fn unknown_project(env: &Env, name: &str) -> Result<Option<i32>, Deferral> {
-    let folders = Locations::new(env, sandbox::active(env))
-        .or_else(|_| cli::unported("a ~user store path Python expands"))?;
-    let registry = folders
-        .registry()
-        .or_else(|_| cli::byte_exact("a registry that cannot be read: Python words the error"))?;
-    if registry.iter().any(|entry| entry.name == name) {
-        return Ok(None);
+    match named_project(env, name) {
+        NamedProject::Registered => Ok(None),
+        NamedProject::Unknown => {
+            text_mode::write_stderr(&format!(
+                "mem: no project named {name} (see mem projects list)\n"
+            ));
+            Ok(Some(2))
+        }
+        NamedProject::UnreadableRegistry => {
+            cli::byte_exact("a registry that cannot be read: Python words the error")
+        }
+        NamedProject::Defer(why) => cli::unported(why),
     }
-    // a project reached by a link's slug or alias (`_stored_link`) is not read here
-    let linked = folders
-        .has_live_links()
-        .or_else(|_| cli::unported("a store whose links cannot be read"))?;
-    if linked {
-        return cli::unported("a project named by a store link (slug or alias lookup)");
-    }
-    text_mode::write_stderr(&format!(
-        "mem: no project named {name} (see mem projects list)\n"
-    ));
-    Ok(Some(2))
 }
 
 /// Shows notes only (every path is a note, found or shaped like one).

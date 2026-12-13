@@ -7,6 +7,8 @@ use super::manage::existing;
 use super::tree::{self, Freshness};
 use super::{FOLDER, locate_project};
 use crate::config::Env;
+use crate::memories::locations::Locations;
+use crate::platform::sandbox;
 use crate::py;
 use std::path::Path;
 
@@ -108,4 +110,60 @@ pub fn show_part(env: &Env, cwd: &Path, reference: &str) -> PartShown {
         part.body,
         part.stamp
     ))
+}
+
+/// What `--project NAME` names (`_other_projects` of `mem show`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum NamedProject {
+    /// A registered project.
+    Registered,
+    /// No project of that name: `mem: no project named NAME (see mem projects list)`, exit 2.
+    Unknown,
+    /// The registry cannot be read: only Python words the error.
+    UnreadableRegistry,
+    /// Python must answer.
+    Defer(&'static str),
+}
+
+/// The pure decision: a name that is not registered is unknown unless a live store link may name it by slug or
+/// alias (`_stored_link`), which this port does not read.
+fn decide(registered: bool, live_links: bool) -> NamedProject {
+    match (registered, live_links) {
+        (true, _) => NamedProject::Registered,
+        (false, true) => {
+            NamedProject::Defer("a project named by a store link (slug or alias lookup)")
+        }
+        (false, false) => NamedProject::Unknown,
+    }
+}
+
+/// Looks `name` up in the registry and the store's links, reading both here.
+#[must_use]
+pub fn named_project(env: &Env, name: &str) -> NamedProject {
+    let Ok(folders) = Locations::new(env, sandbox::active(env)) else {
+        return NamedProject::Defer("a ~user store path Python expands");
+    };
+    let Ok(registry) = folders.registry() else {
+        return NamedProject::UnreadableRegistry;
+    };
+    let registered = registry.iter().any(|entry| entry.name == name);
+    if registered {
+        return decide(true, false);
+    }
+    match folders.has_live_links() {
+        Ok(live) => decide(false, live),
+        Err(_) => NamedProject::Defer("a store whose links cannot be read"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NamedProject, decide};
+
+    #[test]
+    fn a_name_is_unknown_only_when_nothing_registers_or_links_it() {
+        assert_eq!(decide(true, true), NamedProject::Registered);
+        assert_eq!(decide(false, false), NamedProject::Unknown);
+        assert!(matches!(decide(false, true), NamedProject::Defer(_)));
+    }
 }
