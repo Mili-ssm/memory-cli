@@ -140,8 +140,8 @@ pub(crate) fn resolve_store(
     root_arg: Option<&str>,
     env: &Env,
 ) -> Result<Option<PathBuf>, Deferral> {
-    // a `MEM_STORE` that is not UTF-8 is a path for Python and "no value" for `Env`
-    if root_arg.is_none() && env.is_unreadable("MEM_STORE") {
+    // a `MEM_STORE` that is not UTF-8 is a path for Python and "no value" for `Env`; an empty `--root` names no store
+    if root_arg.is_none_or(str::is_empty) && env.is_unreadable("MEM_STORE") {
         return unported("a store path that is not text");
     }
     config::resolve_store(root_arg, env)
@@ -434,6 +434,25 @@ mod tests {
     fn words_are_text_and_never_a_bare_double_dash() {
         assert_eq!(plain_words(&argv(&["a", "--b"])), Some(vec!["a", "--b"]));
         assert_eq!(plain_words(&argv(&["a", "--"])), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_that_is_not_text_is_left_to_python_unless_a_root_names_one() {
+        use super::resolve_store;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let env = Env::from_vars(
+            false,
+            [(
+                OsString::from("MEM_STORE"),
+                OsString::from_vec(b"/x/\xff".to_vec()),
+            )],
+        );
+        // an empty `--root` names nothing, so the variable still counts (as in `store_source_for`)
+        assert!(resolve_store(None, &env).is_err());
+        assert!(resolve_store(Some(""), &env).is_err());
+        assert!(resolve_store(Some("/s"), &env).is_ok());
     }
 
     #[cfg(unix)]
