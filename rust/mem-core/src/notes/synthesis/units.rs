@@ -52,6 +52,14 @@ pub(super) fn without_references(
     out
 }
 
+/// `units.without_references(text)`: the body without its references, the `Sources:` line as it is; `None` for a
+/// part not judged.
+pub(super) fn without_all_references(text: &str) -> Option<String> {
+    let found = read(text)?;
+    let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
+    Some(body + &text[found.body_end..])
+}
+
 /// The first ten hex digits of the SHA-256 of `bytes` (`_hash`, and the digest of a note's file).
 pub(in crate::notes) fn short_digest(bytes: &[u8]) -> String {
     format!("{:.1$x}", Sha256::digest(bytes), DIGEST_LENGTH)
@@ -72,7 +80,7 @@ fn hash(body: &str) -> String {
 
 /// `units._note_key` for a target with no `%` escape (the parts this port reads have none): the normalized path of
 /// its file part.
-fn note_key(target: &str) -> String {
+pub(super) fn note_key(target: &str) -> String {
     let parts = references::normal_parts(target.split('#').next().unwrap_or(""));
     if parts.is_empty() {
         ".".to_owned()

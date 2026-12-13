@@ -6,7 +6,7 @@ folder) is built once; each case resets a copy, runs the command through `mem-py
 binary with no `mem-py` beside it; exit code, stdout, stderr and every file under the machine are compared, so a
 deferral fails. `list` and `topics` are native with every refusal of Python's. What stays Python's, before any write:
 a synthesis that Python loads with an error (its `skipped` line names a path), one this port reads differently,
-`synthesis refs` (the unit engine is not ported), and what argparse answers (an abbreviated, repeated or `=`
+and what argparse answers (an abbreviated, repeated or `=`
 option, `--help`).
 """
 
@@ -392,7 +392,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(name, args, s
 # --- refs and the rest of argparse's ---------------------------------------------------------------------------------
 
 DEFERRED = {
-    "refs": ["synthesis", "refs", "s:queues", "--file", "proposals.txt"],
     "list-repeated": [*LIST, "--topic", "a", "--topic", "b"],
     "list-help": [*LIST, "--help"],
     "list-extra-word": [*LIST, "queues"],
@@ -403,7 +402,7 @@ DEFERRED = {
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
-def test_what_argparse_answers_and_refs_go_to_python_before_any_write(case, rig):
+def test_what_argparse_answers_goes_to_python_before_any_write(case, rig):
     def proposals(work: Path) -> None:
         (work / "home" / "proj" / "proposals.txt").write_text(
             "hot-path | 1 | add n:x\n", encoding="utf-8"
