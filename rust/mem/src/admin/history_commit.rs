@@ -224,11 +224,12 @@ fn start_sync<'a>(
     env: &Env,
     runner: &'a Process,
     asked: &Asked,
+    budget_start: Instant,
 ) -> Result<Option<Sync<'a>>, Deferral> {
     if asked.hook.is_some_and(|_| hook::curation_holds(env, root)) {
         return Ok(None);
     }
-    match sync::start(root, env, runner, Instant::now()) {
+    match sync::start(root, env, runner, budget_start) {
         Start::Skip => Ok(None),
         Start::Handover(why) => cli::unported(why),
         Start::Ready(sync) => Ok(Some(sync)),
@@ -276,8 +277,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         // no store: the session hook is silent, the command says so
         return cli::no_store_exit(&env, asked.hook.is_some());
     };
+    // `_commit_points` reads the sync's clock before `invalid_changed` judges the store: the budget counts the check
+    let budget_start = Instant::now();
     let runner = decide(&root).or_unported("a store whose git state this port does not handle")?;
-    let sync = start_sync(&root, &env, &runner, &asked)?;
+    let sync = start_sync(&root, &env, &runner, &asked, budget_start)?;
     if let Some(hook) = asked.hook {
         return Ok(run_hook(&root, &env, &runner, &asked, hook, started, sync));
     }

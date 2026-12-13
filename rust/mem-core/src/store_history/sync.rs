@@ -14,6 +14,11 @@
 //! not yet equipped with it is handed over, an equipped one needs no write (every sync that merges rewrites it
 //! first, and a merge stays in Python).
 //!
+//! Known differences, accepted (Task 12z): the fetch runs before the push lock is taken (Python fetches under it), so a
+//! sync racing another session's may word a ref-lock failure where Python would find the lock busy and stay silent;
+//! Python's `_group_dies_with_us` (the push's process group killed on SIGTERM, SIGINT or SIGHUP) is not ported, so an
+//! interrupted `mem` leaves its git child to finish or time out on its own.
+//!
 //! Decisions are pure ([`failure_word`], [`usable`], [`clamp`]); git and the files sit at the edges behind [`Git`].
 
 use super::commit::integration_marker;
@@ -287,7 +292,10 @@ pub fn start<'a>(store: &Path, env: &Env, git: &'a dyn Git, now: Instant) -> Sta
 
 fn early(git_dir: &Path, git: &dyn Git, budget: &Budget) -> Result<State, &'static str> {
     let runner = Limited { git, budget };
-    let timed_out = |_: Failed| "a git call timed out";
+    let timed_out = |failed: Failed| match failed {
+        Failed::Timeout => "a git call timed out",
+        Failed::Error => "a git call failed",
+    };
     if integration_marker(git_dir)
         || !py::strip(&text(&runner, &["ls-files", "-u"]).map_err(timed_out)?).is_empty()
     {
@@ -296,7 +304,12 @@ fn early(git_dir: &Path, git: &dyn Git, budget: &Budget) -> Result<State, &'stat
     let Some(plan) = read_plan(&runner).map_err(timed_out)? else {
         return Ok(State::NoUpstream);
     };
-    if locks::is_held(&git_dir.join(PUSH_LOCK_NAME)) {
+    let lock = git_dir.join(PUSH_LOCK_NAME);
+    // `open_lock` refuses a link: Python's answer to one is its own
+    if fs::symlink_metadata(&lock).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err("a push lock that is a link");
+    }
+    if locks::is_held(&lock) {
         return Ok(State::Busy);
     }
     if !equipped(&runner, git_dir).map_err(timed_out)? {
