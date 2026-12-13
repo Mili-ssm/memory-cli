@@ -61,3 +61,20 @@ new	-5	byte-exact	bad_choice
 new	knowledge --slug a -5	byte-exact	stray
 distinct	-5	byte-exact	few_words
 distinct	-5 -1.5	unported	unparsed
+synthesis split	--candidate a b --bogus	byte-exact	refused
+synthesis split	--candidate a b	unported	unparsed
+synthesis split	--candidate a	byte-exact	no_value
+synthesis split	--candidate=a b	byte-exact	no_value
+synthesis split	--candidate a -5	unported	dash_value
+rules	--more	unported	unparsed
+rules	--more --unread	unported	unparsed
+rules	--more topic --bogus	byte-exact	refused
+rules	--more topic extra	byte-exact	stray
+rules	--more=topic extra	byte-exact	stray
+rules	--more -5	unported	dash_value
+rules	--read a b	unported	unparsed
+rules	--read a b --bogus	byte-exact	refused
+rules	--read	byte-exact	no_value
+rules	--read --unread	byte-exact	no_value
+rules	--read=a b	byte-exact	stray
+rules	--read=a --layout flat	unported	equals

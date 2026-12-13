@@ -3,14 +3,16 @@
 //!
 //! The options of every command come from [`super::options`], generated from Python's argparse parser. The
 //! walk below follows argparse's own reading of the words (`_parse_optional`, `consume_optional`) as far as it is
-//! certain: at the first word whose reading depends on something it does not model (a negative number, a word with a
-//! space, an option that takes several values, a short-option cluster) it stops and tells nothing, so a functional
+//! certain: at the first word whose reading depends on something it does not model (a number such as `-1e3`, whitespace
+//! other than a space, an option of an unusual count, an option-like word where a fixed count needs a value, a
+//! short-option cluster) it stops and tells nothing, so a functional
 //! gap never hides as byte-only. A repeated option is read like any other: argparse keeps its last value.
 
 use super::UNPARSED;
 use super::options::{NODES, Node, Opt, Takes, Value};
 use mem_core::memories::{Deferral, Kind};
 use std::ffi::OsStr;
+use std::iter::Peekable;
 
 const ABBREVIATED: &str = "an abbreviated option";
 const EQUALS: &str = "an --opt=value form";
@@ -51,7 +53,7 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
     let mut positionals = 0_usize;
     let mut accepted: Option<&'static str> = None;
     let mut deferred: Option<&'static str> = None;
-    let mut rest = words.iter().copied();
+    let mut rest = words.iter().copied().peekable();
     while let Some(word) = rest.next() {
         let verdict = if word == "--" {
             if node.subcommands.is_empty() && node.max_positionals == Some(0) {
@@ -181,7 +183,7 @@ enum Read<'a> {
 fn read_option<'n, 'w>(
     node: &'n Node,
     word: &str,
-    rest: &mut impl Iterator<Item = &'w str>,
+    rest: &mut Peekable<impl Iterator<Item = &'w str>>,
 ) -> Option<Read<'n>> {
     let (name, explicit) = split_equals(node, word);
     let (opt, abbreviated) = match resolve(node, name, word) {
@@ -200,6 +202,41 @@ fn read_option<'n, 'w>(
         (Takes::Help, None) => Some(Read::Refused(HELP)),
         (Takes::Nothing, None) => Some(Read::Taken(opt, abbreviation)),
         (Takes::One, Some(value)) => taken_with(opt, value, form),
+        // an `=` value is one word: fewer than a fixed count needs (a short option's is read another way)
+        (Takes::Count(_), Some(_)) => word.starts_with("--").then_some(Read::Refused(NO_VALUE)),
+        (Takes::Optional | Takes::Several, Some(value)) => word
+            .starts_with("--")
+            .then(|| taken_all(opt, &[value], form))?,
+        (Takes::Count(count), None) => {
+            let mut values = Vec::new();
+            for _ in 0..count {
+                let Some(&value) = rest.peek() else {
+                    return Some(Read::Refused(NO_VALUE));
+                };
+                // Python 3.15 takes an option-like word as a needed value, older versions refuse: not told
+                if !as_value(node, value)? {
+                    return None;
+                }
+                values.push(value);
+                rest.next();
+            }
+            taken_all(opt, &values, form)
+        }
+        (Takes::Optional | Takes::Several, None) => {
+            let mut values = Vec::new();
+            // the word after it is a value unless it is an option; `+` takes every such word, `?` the first
+            while let Some(&value) = rest.peek() {
+                if !as_value(node, value)? || (opt.takes == Takes::Optional && !values.is_empty()) {
+                    break;
+                }
+                values.push(value);
+                rest.next();
+            }
+            if values.is_empty() && opt.takes == Takes::Several {
+                return Some(Read::Refused(NO_VALUE));
+            }
+            taken_all(opt, &values, form)
+        }
         (Takes::One, None) => {
             let Some(value) = rest.next() else {
                 return Some(Read::Refused(NO_VALUE));
@@ -214,6 +251,20 @@ fn read_option<'n, 'w>(
             )
         }
     }
+}
+
+/// Every value of an option read; the first one argparse refuses, or the classifier cannot read, decides.
+fn taken_all<'a>(opt: &'a Opt, values: &[&str], form: Option<&'static str>) -> Option<Read<'a>> {
+    let form = form.or(values
+        .iter()
+        .any(|value| value.starts_with('-'))
+        .then_some(DASH_VALUE));
+    for value in values {
+        if !matches!(taken_with(opt, value, form)?, Read::Taken(..)) {
+            return taken_with(opt, value, form);
+        }
+    }
+    Some(Read::Taken(opt, form))
 }
 
 /// Whether argparse reads `word`, the word after an option that takes one value, as that value (`true`) or as another
@@ -370,7 +421,7 @@ mod tests {
         }
     }
 
-    static OPTIONS: [Opt; 8] = [
+    static OPTIONS: [Opt; 11] = [
         opt(&["-h", "--help"], Takes::Help, &[], false),
         opt(&["--claim"], Takes::One, &[], true),
         opt(&["--clip"], Takes::Nothing, &[], false),
@@ -378,6 +429,9 @@ mod tests {
         opt(&["--hook"], Takes::Nothing, &[], false),
         opt(&["--many"], Takes::Other, &[], false),
         opt(&["-n"], Takes::One, &[], false),
+        opt(&["--pair"], Takes::Count(2), &[], false),
+        opt(&["--maybe"], Takes::Optional, &[], false),
+        opt(&["--some"], Takes::Several, &[], false),
         Opt {
             names: &["--num"],
             takes: Takes::One,
@@ -503,6 +557,57 @@ mod tests {
         assert_eq!(demo(&["-5x"]), None);
         assert_eq!(demo(&["-1e3"]), None);
         assert_eq!(demo(&["-a\tb"]), None);
+    }
+
+    #[test]
+    fn an_option_with_a_fixed_count_takes_that_many_values() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        let go = |words: &[&str]| demo(&[&["--claim", "x"][..], words].concat());
+        assert_eq!(go(&["--pair", "a", "b", "--bogus"]), byte(REFUSED));
+        assert_eq!(go(&["--pair", "a", "-5", "--bogus"]), byte(REFUSED));
+        assert_eq!(go(&["--pair", "a b", "-a b", "stray"]), byte(STRAY));
+        assert_eq!(go(&["--pair", "a", "b"]), None);
+        assert_eq!(go(&["--pair"]), byte(NO_VALUE));
+        assert_eq!(go(&["--pair", "a"]), byte(NO_VALUE));
+        // an option-like word where a value is needed: Python 3.15 takes it as the value, older versions refuse
+        assert_eq!(go(&["--pair", "a", "--clip"]), None);
+        assert_eq!(go(&["--pair", "--clip", "a"]), None);
+        // an `=` value is one word where two are needed
+        assert_eq!(go(&["--pair=a", "b"]), byte(NO_VALUE));
+        assert_eq!(go(&["--pair", "a", "--"]), None);
+        assert_eq!(go(&["--pair", "a", "-5x"]), None);
+    }
+
+    #[test]
+    fn an_option_with_an_optional_value_takes_the_next_word_unless_it_is_an_option() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        let go = |words: &[&str]| demo(&[&["--claim", "x"][..], words].concat());
+        // the word after it is its value, so a command with no positional does not see it as stray
+        assert_eq!(go(&["--maybe", "topic", "--bogus"]), byte(REFUSED));
+        assert_eq!(go(&["--maybe", "--bogus"]), byte(REFUSED));
+        assert_eq!(go(&["--maybe", "-5"]), Some((Kind::Unported, DASH_VALUE)));
+        assert_eq!(go(&["--maybe"]), None);
+        assert_eq!(go(&["--maybe", "a", "b"]), byte(STRAY));
+        assert_eq!(go(&["--maybe", "--clip", "b"]), byte(STRAY));
+        assert_eq!(go(&["--maybe=a", "b"]), byte(STRAY));
+        assert_eq!(go(&["--maybe", "--"]), None);
+        assert_eq!(go(&["--maybe", "-5x"]), None);
+    }
+
+    #[test]
+    fn an_option_with_several_values_takes_every_following_word_that_is_not_an_option() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        let go = |words: &[&str]| demo(&[&["--claim", "x"][..], words].concat());
+        assert_eq!(go(&["--some", "a", "b", "c"]), None);
+        assert_eq!(go(&["--some", "a", "b", "--bogus"]), byte(REFUSED));
+        assert_eq!(
+            go(&["--some", "a", "-5", "--clip"]),
+            Some((Kind::Unported, DASH_VALUE))
+        );
+        assert_eq!(go(&["--some"]), byte(NO_VALUE));
+        assert_eq!(go(&["--some", "--clip"]), byte(NO_VALUE));
+        assert_eq!(go(&["--some=a", "b"]), byte(STRAY));
+        assert_eq!(go(&["--some", "a", "--"]), None);
     }
 
     #[test]

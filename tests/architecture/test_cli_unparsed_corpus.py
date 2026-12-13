@@ -21,7 +21,7 @@ ROWS = [
 
 
 def words_of(argv: str) -> list[str]:
-    """The argv words of a row: space separated, `\\s` standing for a space inside a word."""
+    r"""The argv words of a row: space separated, `\s` standing for a space inside a word."""
     return [word.replace("\\s", " ") for word in argv.split()]
 
 

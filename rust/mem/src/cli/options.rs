@@ -10,7 +10,17 @@ pub(super) enum Takes {
     Help,
     /// Exactly one value.
     One,
-    /// Any other count: the classifier does not judge it.
+    /// Exactly this many values (`nargs=2`).
+    Count(usize),
+    /// At most one value (`nargs='?'`): the next word only when it is not option-like.
+    Optional,
+    /// One value or more (`nargs='+'`): every following word that is not option-like.
+    Several,
+    /// Any other count (`nargs='*'` or a parser's own): the classifier does not judge it. No option has one today.
+    #[allow(
+        dead_code,
+        reason = "the generator emits it for a count the classifier does not judge"
+    )]
     Other,
 }
 
@@ -835,10 +845,10 @@ pub(super) static NODES: &[Node] = &[
         max_positionals: Some(0),
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--more"], takes: Takes::Other, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
+            Opt { names: &["--more"], takes: Takes::Optional, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--layout"], takes: Takes::One, choices: &["flat", "grouped", "digest"], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--unread"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--read"], takes: Takes::Other, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
+            Opt { names: &["--read"], takes: Takes::Several, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
         ],
         exclusive: &[],
         subcommands: &[],
@@ -1188,7 +1198,7 @@ pub(super) static NODES: &[Node] = &[
         max_positionals: Some(0),
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--candidate"], takes: Takes::Other, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
+            Opt { names: &["--candidate"], takes: Takes::Count(2), choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
             Opt { names: &["--preview"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--apply"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--undo"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
