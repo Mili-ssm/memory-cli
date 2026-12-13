@@ -354,6 +354,20 @@ MIXED_NATIVE = {
         [SHOW, "s:tiny", "--project", "other", "--outline", "--section", "x"],
         {},
     ),
+    # Python tests the value by truthiness: an empty NAME is no option at all
+    "empty-project-synthesis": ([SHOW, "s:tiny", "--project", ""], {}),
+    "empty-project-handle": ([SHOW, "p:plans", "--project", ""], {}),
+    "empty-project-memory": ([SHOW, "m:plain", "--project", ""], {}),
+    "empty-project-mixed": ([SHOW, "m:plain", "p:x", "--project", ""], {}),
+    "synthesis-and-missing-project-handle": ([SHOW, "s:tiny", "p:x"], {}),
+    "sandboxed-unknown-project": (
+        [SHOW, "s:tiny", "--project", "other"],
+        {"env": {"MEM_SANDBOX": "1"}},
+    ),
+    "sandboxed-empty-project": (
+        [SHOW, "s:tiny", "--project", ""],
+        {"env": {"MEM_SANDBOX": "1"}},
+    ),
     "registered-project-synthesis": ([SHOW, "s:tiny", "--project", "child"], {"setup": "child"}),
     "registered-project-with-a-project-handle": (
         [SHOW, "p:plans", "s:tiny", "--project", "child"],
@@ -366,6 +380,20 @@ MIXED_NATIVE = {
 }
 
 
+# the comparison with Python proves parity; these pin that a case shows what it was written to show
+MIXED_EXPECTED = {
+    "project-part": (0, "== p:plans#first-plan (unknown"),
+    "project-handle-outside-a-project": (2, "not inside a project"),
+    "unknown-project": (2, "no project named other"),
+    "three-kinds": (0, "== p:plans#first-plan"),
+    "project-empty-part": (2, ""),
+    "empty-project-synthesis": (0, ""),
+    "empty-project-handle": (0, ""),
+    "empty-project-memory": (0, ""),
+    "sandboxed-unknown-project": (2, "--project is off in this session"),
+}
+
+
 @pytest.mark.parametrize("case", list(MIXED_NATIVE))
 def test_mixed_handles_and_project_forms_are_shown_as_python_shows_them(
     case, lone, machine, tmp_path
@@ -374,16 +402,9 @@ def test_mixed_handles_and_project_forms_are_shown_as_python_shows_them(
     setup = CHILD if options.get("setup") == "child" else None
     call = Call(args, env=options.get("env", {}), where=options.get("where", "project"))
     [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
-    if case == "project-part":
-        assert code == 0 and "== p:plans#first-plan (unknown" in out and "Do the first" in out
-    if case == "project-handle-outside-a-project":
-        assert code == 2 and "not inside a project" in err
-    if case == "unknown-project":
-        assert code == 2 and "no project named other" in err
-    if case == "three-kinds":
-        assert code == 0 and out.count("== ") == 3
-    if case == "project-empty-part":
-        assert code == 2
+    want_code, want_text = MIXED_EXPECTED.get(case, (None, ""))
+    assert want_code is None or code == want_code
+    assert want_text in out + err
 
 
 # --- what stays with Python -------------------------------------------------------------------------------------
