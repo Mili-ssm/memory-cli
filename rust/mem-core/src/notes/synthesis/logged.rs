@@ -70,7 +70,13 @@ pub(super) fn write_logged(
     log: &Path,
     write_log: &dyn Fn() -> io::Result<()>,
 ) -> Result<(), String> {
-    let kept = std::fs::read(log).ok();
+    // `log.read_bytes() if log.exists() else None`: a log that exists but cannot be read stops the call before any
+    // write, as Python's `OSError` does (a rollback must never delete a log it could not keep)
+    let kept = match std::fs::read(log) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(files::io_error(log, &error).message),
+    };
     write_log().map_err(|error| files::io_error(log, &error).message)?;
     let mut swapped = 0;
     let outcome = unchanged(changes).and_then(|()| {
