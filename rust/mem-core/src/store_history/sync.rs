@@ -616,7 +616,9 @@ impl Sync<'_> {
         if (40..=64).contains(&id.len()) && id.chars().all(hex) {
             Ok(id.to_owned())
         } else {
-            Err("other")
+            // Python's `_compute` passes the output on as the failure word, whatever it is; a short-lived
+            // process leaks the one word it prints
+            Err(Box::leak(id.to_owned().into_boxed_str()))
         }
     }
 

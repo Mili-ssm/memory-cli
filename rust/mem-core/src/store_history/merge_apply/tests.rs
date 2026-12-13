@@ -1,4 +1,4 @@
-use super::{Ctx, INTERRUPTED_TEXT, MERGING_NAME, Merge, Stop};
+use super::{Change, Ctx, INTERRUPTED_TEXT, MERGING_NAME, Merge, Stop};
 use crate::store_history::git_run::Output;
 use crate::store_history::git_run::tests::{Script, failed, ok};
 use std::fs;
@@ -152,4 +152,42 @@ fn applying_writes_the_marker_first_and_refusing_rolls_back() {
     };
     assert_eq!(ctx.apply(&merge()), Ok(true));
     assert!(!marker_exists(&world));
+}
+
+fn undo(world: &World, work_blob: &str) -> (Script, String) {
+    fs::write(world.store.join("memories.md"), "writer's text").unwrap();
+    let work_blob = work_blob.to_owned();
+    let git = Script::new(move |args| match args.first().map(String::as_str) {
+        Some("hash-object") => ok(&format!("{work_blob}\n")),
+        Some("cat-file") => ok("old text"),
+        _ => ok(""),
+    });
+    let ctx = Ctx {
+        runner: &git,
+        store: &world.store,
+        state: Some(&world.state),
+    };
+    let change = Change {
+        path: "memories.md".to_owned(),
+        old: Some("aaaa".to_owned()),
+        new: Some("bbbb".to_owned()),
+    };
+    assert_eq!(ctx.undo_write(&change), Ok(()));
+    let after = fs::read_to_string(world.store.join("memories.md")).unwrap();
+    (git, after)
+}
+
+#[test]
+fn a_file_a_writer_changed_since_the_merge_wrote_it_is_not_undone() {
+    let world = world(None);
+    let (git, after) = undo(&world, "cccc");
+    assert_eq!(after, "writer's text");
+    assert!(!git.lines().iter().any(|line| line.starts_with("cat-file")));
+}
+
+#[test]
+fn a_file_the_merge_wrote_is_put_back_to_the_old_blob() {
+    let world = world(None);
+    let (_, after) = undo(&world, "bbbb");
+    assert_eq!(after, "old text");
 }

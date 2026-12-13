@@ -299,6 +299,17 @@ fn an_upstream_that_cannot_be_merged_is_diverged_and_leaves_the_marker() {
 }
 
 #[test]
+fn a_commit_tree_answer_that_is_no_commit_id_is_the_failure_word() {
+    let (_dir, store, env) = world();
+    let mut git = script("1\n", "2\n");
+    git.answers
+        .insert(0, ("commit-tree", done(0, "not-an-id\n", "")));
+    git.answers.insert(0, ("merge-tree", done(0, "tree\n", "")));
+    assert_eq!(ready(&store, &env, &git).finish(), Some("not-an-id"));
+    assert!(!git.pushed());
+}
+
+#[test]
 fn a_fetch_that_fails_is_a_word_and_leaves_the_pending_marker() {
     let (_dir, store, env) = world();
     let mut git = script("1\n", "0\n");
