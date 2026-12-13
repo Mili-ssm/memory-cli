@@ -64,14 +64,16 @@ def world(request, tmp_path_factory) -> tuple[str, Machine]:
         [*DONE, "--global"],
         ["curate", "--global", "--done"],
         ["curate", "--do"],
+        ["curate", "--done", "--done"],
     ],
-    ids=["both", "project", "global", "global-first", "abbreviated"],
+    ids=["both", "project", "global", "global-first", "abbreviated", "twice"],
 )
 def test_the_pass_is_recorded_as_python_records_it(args, lone, world, tmp_path):
     _, machine = world
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args)])
     assert (code, err) == (0, "")
-    assert out.count("recorded") == (2 if args in (DONE, ["curate", "--do"]) else 1)
+    both = (DONE, ["curate", "--do"], ["curate", "--done", "--done"])
+    assert out.count("recorded") == (2 if args in both else 1)
 
 
 def test_the_global_scope_is_told_first_and_the_marks_name_each_item(
@@ -214,7 +216,6 @@ DEFERRED = {
     "linked-marks": (DONE, {"setup": linked_marks}),
     "both-scopes-and-notes": (["curate", "--done", "--notes"], {}),
     "new-since": (["curate", "--done", "--new-since", "0"], {}),
-    "twice": (["curate", "--done", "--done"], {}),
 }
 
 

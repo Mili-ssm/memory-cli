@@ -513,9 +513,7 @@ DEFERRED = {
     "equals-empty-value": (["remember", "--kind", "lesson", "--claim="], {}, "project"),
     "equals-dash-value": (["remember", "--kind", "lesson", "--claim=-x y"], {}, "project"),
     "equals-on-a-flag": ([*LESSON, "x y", "--global=1"], {}, "project"),
-    "equals-repeated": ([*LESSON, "x y", "--claim=z"], {}, "project"),
     "dash-value": ([*LESSON, "-5 degrees"], {}, "project"),
-    "repeated": ([*LESSON, "x y", "--context", "a", "--context", "b"], {}, "project"),
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
     "help": (["remember", "--help"], {}, "project"),
     "no-repository": ([*LESSON, "x y"], {}, "elsewhere"),
@@ -901,6 +899,19 @@ def test_an_option_given_as_name_equals_value_is_written_as_python_writes_it(
 ):
     args = [arg.replace("WORK", str(tmp_path / "m")) for arg in EQUALS[name]]
     [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0 and out.startswith("m:")
+
+
+REPEATED = {
+    "text-option": [*LESSON, "x y", "--context", "a", "--context", "b"],
+    "claim-equals": [*LESSON, "x y", "--claim=z"],
+    "flag": [*LESSON, "x y", "--global", "--global"],
+}
+
+
+@pytest.mark.parametrize("name", list(REPEATED))
+def test_a_repeated_option_keeps_its_last_value_as_python_does(name, lone, machine, tmp_path):
+    [(code, out, _)] = compare(lone, machine, tmp_path, [Call(REPEATED[name])])
     assert code == 0 and out.startswith("m:")
 
 

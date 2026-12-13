@@ -435,7 +435,6 @@ DEFERRED = {
     "registry-link-to-a-missing-folder": (UNLINK, flagged("old"), {}),
     "flag-the-repository-no-longer-fits": (UNLINK, together(linked(), other_remote), {}),
     "help": ([*UNLINK, "--help"], None, {}),
-    "repeated-drop": ([*DROP, "a", "--drop", "b"], None, {}),
     "drop-without-value": (DROP, None, {}),
     "dash-value": ([*DROP, "-a"], None, {}),
     "extra-word": ([*UNLINK, "extra"], None, {}),
@@ -494,8 +493,8 @@ def test_a_root_names_the_store_that_is_read_and_written(args, setup, lone, mach
 
 @pytest.mark.parametrize(
     "args",
-    [[*UNLINK, "--drop=acme-app"], [*UNLINK, "--dro", "x"]],
-    ids=["equals-form", "abbreviation"],
+    [[*UNLINK, "--drop=acme-app"], [*UNLINK, "--dro", "x"], [*DROP, "a", "--drop", "acme-app"]],
+    ids=["equals-form", "abbreviation", "repeated-drop"],
 )
 def test_an_abbreviated_option_or_an_equals_form_is_answered_as_python_answers(
     args, lone, machine, tmp_path

@@ -132,6 +132,16 @@ def test_an_abbreviated_hook_flag_reads_stdin_and_logs_as_the_full_flag(data, co
 
 
 @POSIX
+@pytest.mark.parametrize("data", [hooks.summary(hooks.block("gone.md")), hooks.summary("x"), None])
+def test_a_repeated_hook_flag_reads_stdin_and_logs_as_the_single_flag(data, commands, tmp_path):
+    """A repeated store_true flag is the flag: the binary reads standard input as Python does."""
+    kw: dict[str, Any] = {"args": ("compact-log", "--hook", "--hook")}
+    expected = side(commands["python"], tmp_path / "python", data, **kw)
+    assert side(commands["lone"], tmp_path / "lone", data, **kw) == expected
+    assert expected == side(commands["python"], tmp_path / "full", data)
+
+
+@POSIX
 @pytest.mark.parametrize("case", hooks.NATIVE, ids=list(hooks.NATIVE))
 def test_compact_log_hook_is_native_and_byte_equal(case, commands, tmp_path):
     data = hooks.NATIVE[case]
@@ -270,7 +280,6 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
     "ambiguous-option": (hooks.summary("x"), {"args": ("compact-log", "--h")}, True),
     "unknown-option": (hooks.summary("x"), {"args": ("compact-log", "--bogus")}, True),
     "stray-word": (hooks.summary("x"), {"args": ("compact-log", "--hook", "extra")}, True),
-    "repeated-option": (hooks.summary("x"), {"args": ("compact-log", "--hook", "--hook")}, True),
     "equals-form": (hooks.summary("x"), {"args": ("compact-log", "--hook=1")}, True),
     "double-dash": (hooks.summary("x"), {"args": ("compact-log", "--")}, True),
     "root-is-an-option": (hooks.summary("x"), {"args": ("--root", "-x", *COMMAND)}, True),

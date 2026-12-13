@@ -125,10 +125,14 @@ def test_the_note_gets_the_link_and_the_stamp_of_the_part(lone, machine, tmp_pat
 
 @pytest.mark.parametrize(
     "tail",
-    [["--part-of=s:queues#basics"], ["--part", "s:queues#basics"]],
-    ids=["equals-form", "abbreviated"],
+    [
+        ["--part-of=s:queues#basics"],
+        ["--part", "s:queues#basics"],
+        ["--part-of", "s:queues#other", "--part-of", "s:queues#basics"],
+    ],
+    ids=["equals-form", "abbreviated", "repeated-option"],
 )
-def test_the_link_is_read_in_an_abbreviated_or_an_equals_form(tail, lone, machine, tmp_path):
+def test_the_link_is_read_in_an_abbreviated_repeated_or_equals_form(tail, lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, [*linked()[:-2], *tail])
     assert (code, out) == (0, f"knowledge/cache/{SLUG}.md\n"), err
 
@@ -250,7 +254,6 @@ DEFERRED = {
         ],
         {},
     ),
-    "repeated-option": ([*linked(), "--part-of", "s:queues#other"], {}),
     "dash-value": (linked("-s:queues#basics"), {}),
     "missing-value": ([*linked()[:-1]], {}),
     "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),

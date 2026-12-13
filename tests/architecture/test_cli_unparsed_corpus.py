@@ -43,8 +43,9 @@ def test_argparse_does_what_the_corpus_row_says(
         assert code == (0 if reason == "help" else 2)
 
 
-def test_a_stray_word_is_refused_exactly_where_the_table_says_no_positionals() -> None:
-    """`Node::positionals` is what lets the classifier call a stray word byte-exact."""
+def test_a_stray_word_is_refused_where_the_table_says_no_positionals() -> None:
+    """A command the table gives `max_positionals: Some(0)` refuses any word (the classifier calls it byte-exact);
+    the table's other bounds are checked by the `show`, `topics` and `merge-file` rows of the corpus."""
     leaves = [(path, parser) for path, parser in _leaves([], mem.build_parser()) if path]
     assert len(leaves) > 30
     for path, parser in leaves:

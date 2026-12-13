@@ -227,6 +227,12 @@ def test_a_root_that_is_not_a_folder_changes_nothing_for_a_project_memory(lone, 
     assert code == 0
 
 
+def test_a_repeated_reason_keeps_the_last_one_as_python_does(lone, machine, tmp_path):
+    args = ["refute", "live-lesson", "--because", "a", "--because", "b"]
+    [(code, _, _)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 0
+
+
 def test_marking_twice_writes_both_times(lone, machine, tmp_path):
     outcomes = compare(
         lone,
@@ -370,7 +376,6 @@ DEFERRED = {
     "two-handles": (["refute", "live-lesson", "decision"], {}),
     "missing-value": (["refute", "live-lesson", "--because"], {}),
     "dash-value": (["refute", "live-lesson", "--because", "-x"], {}),
-    "repeated-because": (["refute", "live-lesson", "--because", "a", "--because", "b"], {}),
     "dashes": (["forget", "--", "live-lesson"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),

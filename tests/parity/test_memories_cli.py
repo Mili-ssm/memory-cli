@@ -152,6 +152,7 @@ NATIVE = [
     ["--project", "other", "--full", "--dead"],
     ["--glob"],
     ["--limit=3"],
+    ["--dead", "--dead"],
 ]
 
 
@@ -207,7 +208,6 @@ DEFERRED = {
     "unregistered": (["memories", "--project", "nowhere"], {}),
     "bad-kind": (["memories", "--kind", "nonsense"], {}),
     "bad-limit": (["memories", "--limit", "-1"], {}),
-    "twice": (["memories", "--dead", "--dead"], {}),
     "help": (["memories", "--help"], {}),
     "broken-file": (["memories"], {"setup": with_broken_file}),
 }

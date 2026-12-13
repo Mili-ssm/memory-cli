@@ -9,7 +9,9 @@
 //! guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
 //! line. `mem-settle` (`bin/mem-settle.rs`) does not normalize: it defers such forms.
 
-use super::options::{NODES, Node, Opt, Takes};
+#[cfg(test)]
+use super::options::Value;
+use super::options::{NODES, Node, Opt, Repeat, Takes};
 use super::unparsed::{Resolved, find, is_option_like, resolve, split_equals};
 use std::ffi::OsString;
 
@@ -53,6 +55,8 @@ fn root(args: &[OsString], out: &mut Vec<OsString>) -> usize {
 
 fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
     let mut node: Option<&Node> = None;
+    // the options that keep only their last occurrence, with where each one's words start in `out`
+    let mut placed: Vec<(&Opt, usize)> = Vec::new();
     let mut words = args.iter().enumerate();
     while let Some((at, arg)) = words.next() {
         let Some(word) = arg.to_str() else {
@@ -78,7 +82,10 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                     .then(|| find(nodes, &format!("{} {word}", current.path)))
                     .flatten()
                 {
-                    Some(sub) => node = Some(sub),
+                    Some(sub) => {
+                        node = Some(sub);
+                        placed.clear();
+                    }
                     None => return stop(args, at, out),
                 }
             }
@@ -96,26 +103,58 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         let Some(long) = spelling(opt, name) else {
             return stop(args, at, out);
         };
-        match (opt.takes, explicit) {
-            (Takes::Nothing, None) => out.push(long.into()),
+        let pushed: Vec<OsString> = match (opt.takes, explicit) {
+            (Takes::Nothing, None) => vec![long.into()],
             (Takes::One, Some(value)) if !value.is_empty() && !value.starts_with('-') => {
-                out.extend([long.into(), value.into()]);
+                vec![long.into(), value.into()]
             }
             (Takes::One, None) => {
                 let value = words.next().map(|(_, value)| value);
                 match value.and_then(|value| value.to_str()) {
                     // a word that starts with no dash is a value whatever it holds
-                    Some(text) if !is_option_like(text) => {
-                        out.extend([long.into(), text.into()]);
-                    }
+                    Some(text) if !is_option_like(text) => vec![long.into(), text.into()],
                     _ => return stop(args, at, out),
                 }
             }
             // help (left as written: most commands hand it to Python, and the readers that print it natively are out of this
             // rewrite's reach), a flag with a value (argparse refuses it), an empty or dash-led value, several values
             _ => return stop(args, at, out),
+        };
+        if opt.repeat == Repeat::Last {
+            if !forget_earlier(opt, &mut placed, out) {
+                return stop(args, at, out);
+            }
+            placed.push((opt, out.len()));
         }
+        out.extend(pushed);
     }
+}
+
+/// argparse keeps the last occurrence of an option that stores one value or a flag (`Repeat::Last`): removes the
+/// words of an earlier occurrence, which `placed` locates in `out`. `false` when that occurrence would still be an
+/// error for argparse (a value outside the choices), so the line must stay as written.
+fn forget_earlier(opt: &Opt, placed: &mut Vec<(&Opt, usize)>, out: &mut Vec<OsString>) -> bool {
+    let Some(at) = placed
+        .iter()
+        .position(|(other, _)| std::ptr::eq(*other, opt))
+    else {
+        return true;
+    };
+    let (_, start) = placed.remove(at);
+    let width = if opt.takes == Takes::One { 2 } else { 1 };
+    let valid = opt.choices.is_empty()
+        || out
+            .get(start + 1)
+            .and_then(|word| word.to_str())
+            .is_some_and(|word| opt.choices.contains(&word));
+    if !valid {
+        return false;
+    }
+    out.drain(start..start + width);
+    for (_, later) in placed.iter_mut().filter(|(_, later)| *later > start) {
+        *later -= width;
+    }
+    true
 }
 
 /// The long spelling of `opt` that `name` is, or an unambiguous prefix of.
@@ -243,6 +282,12 @@ mod tests {
                 names,
                 takes,
                 choices: &[],
+                value: Value::Text,
+                repeat: if matches!(takes, Takes::Other) {
+                    Repeat::Other
+                } else {
+                    Repeat::Last
+                },
                 required: false,
             }
         }
@@ -254,8 +299,10 @@ mod tests {
         let node = |path, abbrev, subcommands| Node {
             path,
             abbrev,
-            positionals: true,
+            min_positionals: 0,
+            max_positionals: None,
             options: &OPTIONS,
+            exclusive: &[],
             subcommands,
         };
         let table = [
@@ -292,6 +339,40 @@ mod tests {
         assert_eq!(
             run(&["group", "leaf", "--cl", "x"]),
             ["group", "leaf", "--cl", "x"]
+        );
+    }
+
+    #[test]
+    fn a_repeated_option_keeps_its_last_occurrence_as_argparse_does() {
+        // a text option, spelled any way, and a flag
+        assert_eq!(
+            canon(&["remember", "--claim", "a", "--kind", "k", "--claim=b"]),
+            ["remember", "--kind", "k", "--claim", "b"]
+        );
+        assert_eq!(
+            canon(&[
+                "remember", "--global", "--claim", "a", "--glo", "--claim", "b", "--claim", "c"
+            ]),
+            ["remember", "--global", "--claim", "c"]
+        );
+        // an option that appends keeps every occurrence
+        assert_eq!(
+            canon(&["remember", "--source", "a", "--source", "b"]),
+            ["remember", "--source", "a", "--source", "b"]
+        );
+        // the repeat in another subcommand is no repeat
+        assert_eq!(
+            canon(&["synthesis", "new", "--title", "a", "--title", "b"]),
+            ["synthesis", "new", "--title", "b"]
+        );
+        // an earlier value argparse would refuse still ends the line as written
+        assert_eq!(
+            canon(&["remember", "--outcome", "bogus", "--outcome", "seen"]),
+            ["remember", "--outcome", "bogus", "--outcome", "seen"]
+        );
+        assert_eq!(
+            canon(&["remember", "--outcome", "seen", "--outcome", "worked"]),
+            ["remember", "--outcome", "worked"]
         );
     }
 }

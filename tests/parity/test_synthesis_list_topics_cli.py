@@ -204,10 +204,14 @@ def test_without_a_topic_tree_a_topic_is_only_itself(lone, machine, tmp_path):
 
 @pytest.mark.parametrize(
     "args",
-    [[*LIST, "--top", "cache"], [*LIST, "--topic=cache"]],
+    [
+        [*LIST, "--top", "cache"],
+        [*LIST, "--topic=cache"],
+        [*LIST, "--topic", "a", "--topic", "cache"],
+    ],
     ids=str,
 )
-def test_an_abbreviated_or_joined_option_is_listed_as_python_lists_it(
+def test_an_abbreviated_joined_or_repeated_option_is_listed_as_python_lists_it(
     args, lone, machine, tmp_path
 ):
     code, out, err = run_one(lone, machine, tmp_path, args)
@@ -392,7 +396,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(name, args, s
 # --- refs and the rest of argparse's ---------------------------------------------------------------------------------
 
 DEFERRED = {
-    "list-repeated": [*LIST, "--topic", "a", "--topic", "b"],
     "list-help": [*LIST, "--help"],
     "list-extra-word": [*LIST, "queues"],
     "topics-one-word": ["synthesis", "topics", "s:queues"],

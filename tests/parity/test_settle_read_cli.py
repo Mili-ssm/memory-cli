@@ -287,9 +287,12 @@ def test_the_minutes_option_in_another_spelling_is_read_as_python_reads_it(
     assert (code, bool(out)) in {(0, True), (1, False)}
 
 
-def test_an_abbreviated_all_lists_the_whole_log_as_python_does(lone, machine, tmp_path):
+@pytest.mark.parametrize("flags", [["--al"], ["--all", "--all"]], ids=["abbreviated", "repeated"])
+def test_an_abbreviated_or_repeated_all_lists_the_whole_log_as_python_does(
+    flags, lone, machine, tmp_path
+):
     code, out, err = run_one(
-        lone, machine, tmp_path, ["settle", "log", "--al"], seeded(state(), LOGS["plain"])
+        lone, machine, tmp_path, ["settle", "log", *flags], seeded(state(), LOGS["plain"])
     )
     assert (code, err) == (0, "")
     assert out
@@ -455,7 +458,6 @@ DEFERRED = {
     ),
     "help": (["settle", "log", "--help"], seeded(state())),
     "settle-help": (["settle", "--help"], seeded(state())),
-    "all-twice": (["settle", "log", "--all", "--all"], seeded(state())),
     "minutes-negative": (["settle", "due", "--minutes", "-1"], seeded(state())),
     "minutes-text": (["settle", "due", "--minutes", "soon"], seeded(state())),
     "minutes-missing": (["settle", "due"], seeded(state())),

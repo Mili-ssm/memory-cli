@@ -272,6 +272,10 @@ def test_a_section_is_renamed_and_its_notes_follow_in_path_order(rig):
         (rename("queues#cited", "Cited too"), "no-prefix"),
         (rename("s:shards#basics", "Splits"), "a-section-of-another-synthesis"),
         (rename("s:queues#last", "x"), "a-one-letter-heading"),
+        (
+            rename("s:queues#cited", "Cited", "--owner-approved", "--owner-approved"),
+            "approval-repeated",
+        ),
     ],
     ids=lambda v: v if isinstance(v, str) else "",
 )
@@ -551,10 +555,6 @@ LEFT = {
     ),
     "remove-approved": (["synthesis", "remove", "s:queues#basics", "--owner-approved"], None),
     "detach-approved": (["synthesis", "detach", "lru", "--owner-approved"], None),
-    "rename-repeated-approved": (
-        rename("s:queues#basics", "X", "--owner-approved", "--owner-approved"),
-        None,
-    ),
     "rename-no-heading": (["synthesis", "rename", "s:queues#basics"], None),
     "rename-a-third-word": (rename("s:queues#basics", "X", "Y"), None),
     "rename-a-dash-heading": (rename("s:queues#basics", "-x"), None),
