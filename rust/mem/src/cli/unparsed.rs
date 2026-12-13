@@ -64,13 +64,23 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
                 }
                 break;
             }
+            // after it every word is a positional, whose choices the walk would have to check
+            let judged = node
+                .positional_choices
+                .iter()
+                .all(|choices| choices.is_empty());
             return match deferred {
-                Some(_) => None,
-                None => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
+                None if judged => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
+                _ => None,
             };
         } else if !is_option_like(word) || as_value(node, word) == Some(true) {
             // a plain word, or a dash-led one argparse reads as a word too (a negative number, a space inside)
             if node.subcommands.is_empty() {
+                // argparse checks a positional's choices as it reads the word, before anything that comes later
+                let choices = node.positional_choices.get(positionals).copied();
+                if choices.is_some_and(|list| !list.is_empty() && !list.contains(&word)) {
+                    return Some((Kind::ByteExact, BAD_CHOICE));
+                }
                 positionals += 1;
                 if node.max_positionals.is_some_and(|most| positionals > most) {
                     deferred = deferred.or(Some(STRAY));
@@ -103,9 +113,7 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
             }
         }
     }
-    if let Some(why) = deferred {
-        return Some((Kind::ByteExact, why));
-    }
+    // after the whole line is read argparse reports what is missing, and only then what it could not place
     if node.subcommands.is_empty() {
         if node
             .options
@@ -117,6 +125,9 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
         if positionals < node.min_positionals {
             return Some((Kind::ByteExact, FEW_WORDS));
         }
+    }
+    if let Some(why) = deferred {
+        return Some((Kind::ByteExact, why));
     }
     accepted.map(|why| (Kind::Unported, why))
 }
@@ -195,44 +206,22 @@ fn read_option<'n, 'w>(
     let abbreviation = abbreviated.then_some(ABBREVIATED);
     let form = abbreviation.or(explicit.map(|_| EQUALS));
     match (opt.takes, explicit) {
-        (Takes::Other, _) => None,
         (Takes::Nothing | Takes::Help, Some(_)) => {
             word.starts_with("--").then_some(Read::Refused(REFUSED))
         }
         (Takes::Help, None) => Some(Read::Refused(HELP)),
         (Takes::Nothing, None) => Some(Read::Taken(opt, abbreviation)),
         (Takes::One, Some(value)) => taken_with(opt, value, form),
-        // an `=` value is one word: fewer than a fixed count needs (a short option's is read another way)
-        (Takes::Count(_), Some(_)) => word.starts_with("--").then_some(Read::Refused(NO_VALUE)),
-        (Takes::Optional | Takes::Several, Some(value)) => word
+        // an `=` value is one word: fewer than a fixed count of two or more needs (a short option's is read another way)
+        (Takes::Count(count), Some(_)) if count > 1 => {
+            word.starts_with("--").then_some(Read::Refused(NO_VALUE))
+        }
+        (Takes::Count(_) | Takes::Optional | Takes::Several, Some(value)) => word
             .starts_with("--")
             .then(|| taken_all(opt, &[value], form))?,
-        (Takes::Count(count), None) => {
-            let mut values = Vec::new();
-            for _ in 0..count {
-                let Some(&value) = rest.peek() else {
-                    return Some(Read::Refused(NO_VALUE));
-                };
-                // Python 3.15 takes an option-like word as a needed value, older versions refuse: not told
-                if !as_value(node, value)? {
-                    return None;
-                }
-                values.push(value);
-                rest.next();
-            }
-            taken_all(opt, &values, form)
-        }
-        (Takes::Optional | Takes::Several, None) => {
-            let mut values = Vec::new();
-            // the word after it is a value unless it is an option; `+` takes every such word, `?` the first
-            while let Some(&value) = rest.peek() {
-                if !as_value(node, value)? || (opt.takes == Takes::Optional && !values.is_empty()) {
-                    break;
-                }
-                values.push(value);
-                rest.next();
-            }
-            if values.is_empty() && opt.takes == Takes::Several {
+        (Takes::Count(_) | Takes::Optional | Takes::Several, None) => {
+            let values = take_values(node, opt.takes, rest)?;
+            if values.len() < fewest_values(opt.takes) {
                 return Some(Read::Refused(NO_VALUE));
             }
             taken_all(opt, &values, form)
@@ -253,6 +242,44 @@ fn read_option<'n, 'w>(
     }
 }
 
+/// The fewest and most words an option takes: a fixed count that many, `?` up to one, `+` one or more.
+fn fewest_values(takes: Takes) -> usize {
+    match takes {
+        Takes::Count(count) => count,
+        Takes::Several => 1,
+        _ => 0,
+    }
+}
+
+/// The words after an option that takes several (`rest` is left after them): a fixed count takes that many, `?` the
+/// first word, `+` every word, as long as it is not an option; fewer follow when the line ends or an option comes
+/// (argparse then refuses, see [`fewest_values`]). `None` when the reading is not certain: Python 3.15 takes an
+/// option-like word as a value a fixed count needs, older versions refuse.
+fn take_values<'w>(
+    node: &Node,
+    takes: Takes,
+    rest: &mut Peekable<impl Iterator<Item = &'w str>>,
+) -> Option<Vec<&'w str>> {
+    let most = match takes {
+        Takes::Count(count) => count,
+        Takes::Optional => 1,
+        _ => usize::MAX,
+    };
+    let mut values = Vec::new();
+    while values.len() < most {
+        let Some(&value) = rest.peek() else { break };
+        if !as_value(node, value)? {
+            if matches!(takes, Takes::Count(_)) {
+                return None;
+            }
+            break;
+        }
+        values.push(value);
+        rest.next();
+    }
+    Some(values)
+}
+
 /// Every value of an option read; the first one argparse refuses, or the classifier cannot read, decides.
 fn taken_all<'a>(opt: &'a Opt, values: &[&str], form: Option<&'static str>) -> Option<Read<'a>> {
     let form = form.or(values
@@ -260,8 +287,9 @@ fn taken_all<'a>(opt: &'a Opt, values: &[&str], form: Option<&'static str>) -> O
         .any(|value| value.starts_with('-'))
         .then_some(DASH_VALUE));
     for value in values {
-        if !matches!(taken_with(opt, value, form)?, Read::Taken(..)) {
-            return taken_with(opt, value, form);
+        match taken_with(opt, value, form)? {
+            Read::Taken(..) => {}
+            refused => return Some(refused),
         }
     }
     Some(Read::Taken(opt, form))
@@ -427,7 +455,7 @@ mod tests {
         opt(&["--clip"], Takes::Nothing, &[], false),
         opt(&["--level"], Takes::One, &["low", "high"], false),
         opt(&["--hook"], Takes::Nothing, &[], false),
-        opt(&["--many"], Takes::Other, &[], false),
+        opt(&["--one"], Takes::Count(1), &[], false),
         opt(&["-n"], Takes::One, &[], false),
         opt(&["--pair"], Takes::Count(2), &[], false),
         opt(&["--maybe"], Takes::Optional, &[], false),
@@ -441,12 +469,13 @@ mod tests {
             required: false,
         },
     ];
-    static NODE: [Node; 5] = [
+    static NODE: [Node; 6] = [
         Node {
             path: "demo",
             abbrev: true,
             min_positionals: 0,
             max_positionals: Some(0),
+            positional_choices: &[],
             options: &OPTIONS,
             exclusive: &[&["--clip", "--hook"]],
             subcommands: &[],
@@ -456,6 +485,7 @@ mod tests {
             abbrev: true,
             min_positionals: 0,
             max_positionals: None,
+            positional_choices: &[],
             options: &OPTIONS,
             exclusive: &[],
             subcommands: &[],
@@ -465,6 +495,17 @@ mod tests {
             abbrev: true,
             min_positionals: 2,
             max_positionals: Some(2),
+            positional_choices: &[],
+            options: &OPTIONS,
+            exclusive: &[],
+            subcommands: &[],
+        },
+        Node {
+            path: "choice",
+            abbrev: true,
+            min_positionals: 0,
+            max_positionals: Some(1),
+            positional_choices: &[&["apply"]],
             options: &OPTIONS,
             exclusive: &[],
             subcommands: &[],
@@ -474,6 +515,7 @@ mod tests {
             abbrev: true,
             min_positionals: 0,
             max_positionals: Some(0),
+            positional_choices: &[],
             options: &[],
             exclusive: &[],
             subcommands: &["leaf"],
@@ -483,6 +525,7 @@ mod tests {
             abbrev: false,
             min_positionals: 0,
             max_positionals: Some(0),
+            positional_choices: &[],
             options: &OPTIONS,
             exclusive: &[],
             subcommands: &[],
@@ -541,12 +584,13 @@ mod tests {
     fn a_dash_led_word_that_is_a_value_is_a_positional_word() {
         let byte = |why| Some((Kind::ByteExact, why));
         // a command with no positional refuses it at the end of the line, so a later help request still wins
-        assert_eq!(demo(&["-5"]), byte(STRAY));
-        assert_eq!(demo(&["-.5"]), byte(STRAY));
-        assert_eq!(demo(&["-a b"]), byte(STRAY));
-        assert_eq!(demo(&["--clip x"]), byte(STRAY));
+        let claimed = |words: &[&str]| demo(&[&["--claim", "x"][..], words].concat());
+        assert_eq!(claimed(&["-5"]), byte(STRAY));
+        assert_eq!(claimed(&["-.5"]), byte(STRAY));
+        assert_eq!(claimed(&["-a b"]), byte(STRAY));
+        assert_eq!(claimed(&["--clip x"]), byte(STRAY));
         assert_eq!(demo(&["-5", "-h"]), byte(HELP));
-        assert_eq!(demo(&["--bogus", "-5"]), byte(REFUSED));
+        assert_eq!(claimed(&["--bogus", "-5"]), byte(REFUSED));
         // one that fits is argparse's to accept
         assert_eq!(word(&["--claim", "x", "-5"]), None);
         assert_eq!(pair(&["--claim", "x", "-5"]), byte(FEW_WORDS));
@@ -639,13 +683,15 @@ mod tests {
         assert_eq!(demo(&["--bogus", "--clip=x"]), byte(REFUSED));
         // a word argparse reads in an unknown way after the error leaves the outcome open
         assert_eq!(demo(&["--bogus", "--claim", "-1e3"]), None);
-        assert_eq!(demo(&["--bogus", "--many", "x"]), None);
         assert_eq!(demo(&["--bogus", "-5x"]), None);
         assert_eq!(word(&["--bogus", "--"]), None);
         // nothing after the error can print help
         assert_eq!(demo(&["--bogus", "--claim", "x"]), byte(REFUSED));
         assert_eq!(demo(&["--bogus", "--claim", "-5"]), byte(REFUSED));
-        assert_eq!(demo(&["--bogus", "--", "-h"]), byte(REFUSED));
+        assert_eq!(
+            demo(&["--claim", "x", "--bogus", "--", "-h"]),
+            byte(REFUSED)
+        );
     }
 
     #[test]
@@ -684,7 +730,10 @@ mod tests {
             refused(REFUSED)
         );
         assert_eq!(verdict(&["group"], &["leaf", "--claim", "x"]), None);
-        assert_eq!(verdict(&["group", "leaf"], &["--bogus"]), refused(REFUSED));
+        assert_eq!(
+            verdict(&["group", "leaf"], &["--claim", "x", "--bogus"]),
+            refused(REFUSED)
+        );
         assert_eq!(
             verdict(&["group"], &["--bogus", "leaf", "-h"]),
             refused(HELP)
@@ -695,7 +744,6 @@ mod tests {
     fn what_argparse_reads_in_a_way_not_modelled_is_not_told() {
         assert_eq!(demo(&["--claim", "x"]), None);
         assert_eq!(demo(&["--claim", "a b", "-5x"]), None);
-        assert_eq!(demo(&["--many", "x"]), None);
         assert_eq!(demo(&["-n5"]), None);
         assert_eq!(demo(&["-hx"]), None);
         assert_eq!(demo(&["--claim", "--"]), None);
@@ -725,6 +773,54 @@ mod tests {
         assert_eq!(with(&["a", "b", "c", "-h"]), byte(HELP));
         // `word` takes any number
         assert_eq!(word(&["--claim", "x"]), None);
+    }
+
+    fn choice(words: &[&str]) -> Option<(Kind, &'static str)> {
+        verdict(&["choice"], words)
+    }
+
+    #[test]
+    fn a_positional_outside_its_choices_is_refused_where_it_is_read() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        // dash-led words that are values are positionals too, and so is a word after an abbreviated option
+        assert_eq!(choice(&["-5", "--cli"]), byte(BAD_CHOICE));
+        assert_eq!(choice(&["--cli", "-5"]), byte(BAD_CHOICE));
+        assert_eq!(choice(&["a"]), byte(BAD_CHOICE));
+        assert_eq!(choice(&["--bogus", "a"]), byte(BAD_CHOICE));
+        assert_eq!(choice(&["a", "b"]), byte(BAD_CHOICE));
+        // the word is read before a later help request, and a help request before it wins
+        assert_eq!(choice(&["-5", "-h"]), byte(BAD_CHOICE));
+        assert_eq!(choice(&["-h", "-5"]), byte(HELP));
+        // a word inside the choices is argparse's to accept; one too many is stray
+        assert_eq!(choice(&["apply", "--claim", "x"]), None);
+        assert_eq!(choice(&["--claim", "x", "apply", "b"]), byte(STRAY));
+        // after a separator every word is a positional the walk does not check
+        assert_eq!(choice(&["--", "a"]), None);
+        assert_eq!(choice(&["--clip", "--", "apply"]), None);
+    }
+
+    #[test]
+    fn a_missing_argument_is_reported_before_one_argparse_cannot_place() {
+        let byte = |why| Some((Kind::ByteExact, why));
+        assert_eq!(demo(&["--bogus"]), byte(NO_REQUIRED));
+        assert_eq!(demo(&["stray"]), byte(NO_REQUIRED));
+        assert_eq!(demo(&["--claim", "x", "--bogus"]), byte(REFUSED));
+        assert_eq!(pair(&["--claim", "x", "--bogus"]), byte(FEW_WORDS));
+        assert_eq!(pair(&["--bogus", "a", "b", "c"]), byte(NO_REQUIRED));
+        // an error read at once still comes first
+        assert_eq!(demo(&["--bogus", "--level", "mid"]), byte(BAD_CHOICE));
+    }
+
+    #[test]
+    fn an_option_of_one_value_in_a_list_takes_its_equals_form() {
+        let go = |words: &[&str]| demo(&[&["--claim", "x"][..], words].concat());
+        // nargs=1 gives a list of one: `--one=x` is that value, `--pair=a` is one of two
+        assert_eq!(go(&["--one=x"]), Some((Kind::Unported, EQUALS)));
+        assert_eq!(go(&["--one", "x"]), None);
+        assert_eq!(go(&["--one=x", "y"]), Some((Kind::ByteExact, STRAY)));
+        assert_eq!(go(&["--on=x"]), Some((Kind::Unported, ABBREVIATED)));
+        assert_eq!(go(&["--one"]), Some((Kind::ByteExact, NO_VALUE)));
+        assert_eq!(go(&["--pair=a"]), Some((Kind::ByteExact, NO_VALUE)));
     }
 
     #[test]
@@ -820,7 +916,7 @@ mod tests {
             Some((Kind::ByteExact, NO_REQUIRED))
         );
         assert_eq!(
-            real(&["show"], &["--nope"]),
+            real(&["show"], &["x", "--nope"]),
             Some((Kind::ByteExact, REFUSED))
         );
     }

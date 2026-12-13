@@ -283,7 +283,7 @@ mod tests {
                 takes,
                 choices: &[],
                 value: Value::Text,
-                repeat: if matches!(takes, Takes::Other) {
+                repeat: if matches!(takes, Takes::Several) {
                     Repeat::Other
                 } else {
                     Repeat::Last
@@ -294,13 +294,14 @@ mod tests {
         static OPTIONS: [Opt; 3] = [
             opt(&["--claim"], Takes::One),
             opt(&["--clip"], Takes::Nothing),
-            opt(&["--many"], Takes::Other),
+            opt(&["--many"], Takes::Several),
         ];
         let node = |path, abbrev, subcommands| Node {
             path,
             abbrev,
             min_positionals: 0,
             max_positionals: None,
+            positional_choices: &[],
             options: &OPTIONS,
             exclusive: &[],
             subcommands,
