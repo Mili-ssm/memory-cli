@@ -7,7 +7,7 @@
 //! line and refreshes no registry for these commands.
 
 use super::load::{self, Loaded, Part};
-use super::{FOLDER, NAMES, Outcome, locate, plan, stale_warning, tree, write};
+use super::{FOLDER, NAMES, Outcome, check_paths, locate, plan, stale_warning, tree, write};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{defer_unported, done};
@@ -85,32 +85,6 @@ pub(super) fn existing(loaded: &Loaded) -> String {
     }
 }
 
-/// `_check_paths` of the paths a part covers, for a part that loaded: the refusal Python words, or `None`.
-fn path_refusal(top: &Path, paths: &[String]) -> Result<Option<String>, Outcome> {
-    for path in paths {
-        if plan::bad_path(path) {
-            return Ok(Some(format!(
-                "invalid path {}: relative, `/`-separated, no `,` or `|`, not in .memory/",
-                py::repr::repr(path)
-            )));
-        }
-        // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
-        if cfg!(windows) && path.contains(':') {
-            return defer_unported("a path Python joins differently");
-        }
-        if !top.join(path).exists() {
-            let Some(name) = top.file_name().and_then(|n| n.to_str()) else {
-                return defer_unported("a working tree whose name Python words differently");
-            };
-            return Ok(Some(format!(
-                "the path {} does not exist in {name}",
-                py::repr::repr(path)
-            )));
-        }
-    }
-    Ok(None)
-}
-
 /// Runs `mem project-synthesis confirm`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn confirm_part(env: &Env, cwd: Option<&Path>, reference: &str, today: &str) -> Outcome {
@@ -158,13 +132,17 @@ fn confirm(
     if safe_io::refuse_symlink_chain(&memory, &path).is_err() {
         return defer_unported("a path Python refuses");
     }
-    if let Some(why) = path_refusal(&top, &part.paths)? {
-        return Ok(refused(
-            &format!(
-                "{why}; confirming would stamp a false fresh: write the part again with new paths"
-            ),
-            2,
-        ));
+    match check_paths(&top, &part.paths) {
+        Ok(_) => {}
+        Err(plan::Refusal::Python(why)) => {
+            return Ok(refused(
+                &format!(
+                    "{why}; confirming would stamp a false fresh: write the part again with new paths"
+                ),
+                2,
+            ));
+        }
+        Err(plan::Refusal::Unjudged(why)) => return defer_unported(why),
     }
     let text = restamped(&path, part, head.as_deref(), today)?;
     if let Err(error) = write(&memory.join(FOLDER), &path, &text) {

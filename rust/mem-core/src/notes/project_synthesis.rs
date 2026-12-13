@@ -5,9 +5,9 @@
 //! heading, text, a file that does not load: `mem: <message>`, exit 2). The decisions come first and any of them can
 //! hand the call to Python: the project and its folders, the text, the secret scan, the paths against the working
 //! tree, the symlink guard (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the
-//! writes, in Python's order: the folder (a new file only), the file. Python takes no write lock, writes no usage line and refreshes no
-//! registry for this command. The warning about uncommitted files comes after the write, from what git said before it
-//! (the write touches only the memory folder, which the freshness check leaves out).
+//! writes, in Python's order: the folder (a new file only), the file. Python takes no write lock, writes no usage line
+//! and refreshes no registry for this command. The warning about uncommitted files comes after the write, from what
+//! git said before it (the write touches only the memory folder, which the freshness check leaves out).
 
 mod load;
 mod manage;
@@ -108,22 +108,27 @@ fn answered(refusal: plan::Refusal) -> Outcome {
     }
 }
 
-/// `--paths` as `_check_paths` cleans it, or Python's refusal; the existence test follows what `Path.exists` ignores.
-fn covered_paths(top: &Path, arg: &str) -> Result<Vec<String>, Outcome> {
-    let listed = plan::split_paths(arg);
+/// `_check_paths` of the working tree `top`: the clean list of paths or Python's refusal. The existence test follows
+/// what `Path.exists` ignores. Shared by `add` and `confirm`, which Python also gives the same function.
+fn check_paths(top: &Path, listed: &[String]) -> Result<Vec<String>, plan::Refusal> {
     // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
     if cfg!(windows) && listed.iter().any(|p| p.contains(':')) {
-        return defer_unported("a path Python joins differently");
+        return Err("a path Python joins differently".into());
     }
     let Some(tree) = top.file_name().and_then(|name| name.to_str()) else {
-        return defer_unported("a working tree whose name Python words differently");
+        return Err("a working tree whose name Python words differently".into());
     };
     let exists = |p: &str| match std::fs::metadata(top.join(p)) {
         Ok(_) => Ok(true),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
         Err(_) => Err("a path whose test fails in a way Python words differently"),
     };
-    plan::covered(tree, &listed, &exists).map_err(answered)
+    plan::covered(tree, listed, &exists)
+}
+
+/// `--paths` as `_check_paths` cleans it, or Python's refusal.
+fn covered_paths(top: &Path, arg: &str) -> Result<Vec<String>, Outcome> {
+    check_paths(top, &plan::split_paths(arg)).map_err(answered)
 }
 
 /// The new text of the file, from what is on disk now.
