@@ -1,10 +1,8 @@
 use super::{parse_line, proposals};
 
 fn line(text: &str) -> Option<(String, usize, bool, String)> {
-    match parse_line(text) {
-        Ok(found) => found.map(|(name, item)| (name, item.unit, item.add, item.target)),
-        Err(_) => panic!("unported"),
-    }
+    let found = parse_line(text).ok().expect("judged");
+    found.map(|(name, item)| (name, item.unit, item.add, item.target))
 }
 
 #[test]

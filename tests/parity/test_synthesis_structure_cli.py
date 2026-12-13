@@ -88,7 +88,7 @@ def member(name: str, part_of: str, stamp: str) -> str:
 
 def stamp_of(text: str, name: str) -> str:
     """The `part_of_hash` of the note `name` in the part `text`, as Python stamps it."""
-    from memory_cli.syntheses import units  # noqa: PLC0415
+    from memory_cli.syntheses import units  # ruff: ignore[import-outside-top-level]
 
     return units.note_fingerprint(text, f"../knowledge/cache/{name}.md")
 
@@ -143,7 +143,11 @@ def _mask_the_log_stamps_and_groups(monkeypatch):
     def masked(path, relative):
         data = content(path, relative)
         # the log of the synthesis folder (`add`, `append`, `edit`) is stamped with the pinned clock: compared as it is
-        if path.name != ".curation-log" or path.parent.name == "syntheses" or not isinstance(data, bytes):
+        if (
+            path.name != ".curation-log"
+            or path.parent.name == "syntheses"
+            or not isinstance(data, bytes)
+        ):
             return data
         closed = datetime.datetime.now(datetime.UTC)
         for stamp in LOG_STAMP.findall(data):
@@ -585,7 +589,11 @@ def test_a_sandboxed_session_answers_as_python_does(rig):
 
 # --- refs and edit (Task R9c) ----------------------------------------------------------------------------------------
 
-LRU, MRU, ARC = "../knowledge/cache/ref-a.md", "../knowledge/cache/ref-b.md", "../knowledge/cache/ref-c.md"
+LRU, MRU, ARC = (
+    "../knowledge/cache/ref-a.md",
+    "../knowledge/cache/ref-b.md",
+    "../knowledge/cache/ref-c.md",
+)
 
 
 def refs(*lines: str, target: str = "s:units", file: str = "proposals.txt"):
@@ -616,12 +624,16 @@ UNCHANGED = body_of(
 
 REFS_APPLIED = {
     "add-to-a-bare-unit": [f"facts | 2 | add {LRU}"],
-    "add-and-remove": [f"facts | 2 | add {ARC}", f"facts | 1 | remove {LRU}", f"facts | 3 | remove {MRU}"],
+    "add-and-remove": [
+        f"facts | 2 | add {ARC}",
+        f"facts | 1 | remove {LRU}",
+        f"facts | 3 | remove {MRU}",
+    ],
     "two-adds-to-one-unit-keep-their-order": [f"facts | 2 | add {ARC}", f"facts | 2 | add {LRU}"],
     "remove-the-last-reference-of-a-run": [f"facts | 3 | remove {MRU}"],
     "a-comment-and-blank-lines": ["# facts", "", f"  facts | 2 | add {MRU}  "],
     "two-parts-one-call": [f"facts | 2 | add {ARC}", f"loose | 1 | add {MRU}"],
-    "a-spelling-of-the-target": [f"facts | 2 | add ../knowledge/./cache/ref-c.md"],
+    "a-spelling-of-the-target": ["facts | 2 | add ../knowledge/./cache/ref-c.md"],
 }
 REFS_REFUSED = {
     "unit-already-carries": [f"facts | 1 | add {LRU}"],
@@ -632,8 +644,19 @@ REFS_REFUSED = {
     "a-table-row": [f"table | 1 | add {ARC}"],
     "the-summary": [f"summary | 1 | add {LRU}"],
     "no-such-section": [f"nothing | 1 | add {LRU}"],
-    "malformed-lines": ["facts | x | add y", "facts | 1 | drop y", "facts | 1 | add", "just words", "a | b"],
-    "mixed-outcomes": [f"facts | 2 | add {ARC}", f"facts | 1 | add {LRU}", "bad line", f"loose | 4 | add {MRU}"],
+    "malformed-lines": [
+        "facts | x | add y",
+        "facts | 1 | drop y",
+        "facts | 1 | add",
+        "just words",
+        "a | b",
+    ],
+    "mixed-outcomes": [
+        f"facts | 2 | add {ARC}",
+        f"facts | 1 | add {LRU}",
+        "bad line",
+        f"loose | 4 | add {MRU}",
+    ],
     "a-big-unit-number": [f"facts | 0002 | add {ARC}", "facts | 99999999999999999 | add " + ARC],
     "an-orphan-made-by-the-edit": [f"loose | 1 | remove {LRU}"],
 }
@@ -643,7 +666,7 @@ REFS_NATIVE = {**REFS_APPLIED, **REFS_REFUSED}
 @pytest.mark.parametrize("case", list(REFS_NATIVE))
 def test_refs_answers_and_writes_as_python_does(case, rig):
     args, setup = refs(*REFS_NATIVE[case])
-    code, out, err = run_one(rig, args, setup=setup)
+    _, out, err = run_one(rig, args, setup=setup)
     assert out or err, case
 
 
@@ -652,8 +675,7 @@ def test_a_reference_is_added_and_the_current_note_follows_the_part(rig):
     code, out, err = run_one(rig, args, setup=setup)
     assert (code, err) == (0, "")
     assert out == (
-        "s:units#facts: added 1, removed 1, refused 0\n"
-        "s:units: added 1, removed 1, refused 0\n"
+        "s:units#facts: added 1, removed 1, refused 0\ns:units: added 1, removed 1, refused 0\n"
     )
     text = read(rig, "syntheses/units.md")
     assert f"Queues order the waiting work. [arc]({ARC}) Shards" in text
@@ -711,12 +733,20 @@ def test_a_proposal_that_would_break_the_part_is_refused_alone(rig):
 
 EDITED = {
     "a-body-change-keeps-the-section": edit(
-        body_of("Queues order work, always and in a fixed order.", "Sources: experience 2026-11-30"),
+        body_of(
+            "Queues order work, always and in a fixed order.", "Sources: experience 2026-11-30"
+        ),
         target="s:queues#basics",
     ),
     "the-summary": edit("What it says, said again.\n", target="s:queues#summary"),
-    "a-part-with-its-references-kept": edit(UNCHANGED.replace("Queues order the waiting", "Queues order all the waiting")),
-    "a-sentence-added": edit(UNCHANGED.replace("Shards split the keys.", "Shards split the keys. A new sentence stands here.")),
+    "a-part-with-its-references-kept": edit(
+        UNCHANGED.replace("Queues order the waiting", "Queues order all the waiting")
+    ),
+    "a-sentence-added": edit(
+        UNCHANGED.replace(
+            "Shards split the keys.", "Shards split the keys. A new sentence stands here."
+        )
+    ),
     "approved": edit(UNCHANGED, "--owner-approved"),
     "both-guards-lifted": edit(UNCHANGED, "--shrink", "--drop-references"),
 }
@@ -727,12 +757,20 @@ EDIT_REFUSED = {
     "shown-text": edit(
         f"Caches evict old entries. [lru]\n\nSources: [mru]({MRU})\n", target="s:units#loose"
     ),
-    "number-in-the-text": edit(body_of("Caches evict old entries. [1] Queues order the waiting work.")),
-    "a-source-that-does-not-resolve": edit(body_of("A long enough fact stands here.", "Sources: [x](../knowledge/cache/nope.md)")),
-    "an-unlisted-reference": edit(body_of(f"A fact stands. [arc]({ARC})", f"Sources: [lru]({LRU})")),
+    "number-in-the-text": edit(
+        body_of("Caches evict old entries. [1] Queues order the waiting work.")
+    ),
+    "a-source-that-does-not-resolve": edit(
+        body_of("A long enough fact stands here.", "Sources: [x](../knowledge/cache/nope.md)")
+    ),
+    "an-unlisted-reference": edit(
+        body_of(f"A fact stands. [arc]({ARC})", f"Sources: [lru]({LRU})")
+    ),
     "no-sources-line": edit("Queues order the waiting work.\n"),
     "an-empty-body": edit(""),
-    "a-heading-inside": edit("## Other\n\nText.\n\nSources: experience 2026-11-30\n", target="s:queues#basics"),
+    "a-heading-inside": edit(
+        "## Other\n\nText.\n\nSources: experience 2026-11-30\n", target="s:queues#basics"
+    ),
     "a-frontmatter-fence": edit("---\nx: 1\n---\n"),
     "no-section-given": edit(UNCHANGED, target="s:units"),
     "no-such-section": edit(UNCHANGED, target="s:units#none"),
@@ -744,13 +782,15 @@ EDIT_NATIVE = {**EDITED, **EDIT_REFUSED}
 @pytest.mark.parametrize("case", list(EDIT_NATIVE))
 def test_edit_answers_and_writes_as_python_does(case, rig):
     args, setup = EDIT_NATIVE[case]
-    code, out, err = run_one(rig, args, setup=setup)
+    _, out, err = run_one(rig, args, setup=setup)
     assert out or err, case
 
 
 def test_an_edit_replaces_the_part_and_keeps_the_rest(rig):
     args, setup = edit(
-        body_of("Queues order work, always and in a fixed order.", "Sources: experience 2026-11-30"),
+        body_of(
+            "Queues order work, always and in a fixed order.", "Sources: experience 2026-11-30"
+        ),
         target="s:queues#basics",
     )
     code, out, err = run_one(rig, args, setup=setup)
@@ -762,14 +802,17 @@ def test_an_edit_replaces_the_part_and_keeps_the_rest(rig):
 
 def test_a_shrinking_edit_needs_the_flag_and_says_what_it_drops(rig):
     args, setup = EDIT_REFUSED["shrink"]
-    code, out, err = run_one(rig, args, setup=setup)
+    code, _, err = run_one(rig, args, setup=setup)
     assert code != 0 and "the new text drops" in err and "use --shrink" in err
 
 
 def test_the_guards_say_which_reference_or_text_they_found(rig):
     args, setup = EDIT_REFUSED["references-dropped"]
     _, _, err = run_one(rig, args, setup=setup)
-    assert "drops the reference ../knowledge/cache/ref-a.md from a sentence it keeps unchanged (unit 1" in err
+    assert (
+        "drops the reference ../knowledge/cache/ref-a.md from a sentence it keeps unchanged (unit 1"
+        in err
+    )
     args, setup = EDIT_REFUSED["shown-text"]
     _, _, err = run_one(rig, args, setup=setup)
     assert "only the number or label of a reference of the stored part (unit 1" in err
@@ -791,7 +834,13 @@ def test_a_part_with_code_is_left_to_python_before_any_write(case, rig):
     def prepare(work: Path) -> None:
         if case.startswith("refs"):
             path = store_of(work) / "syntheses" / "units.md"
-            path.write_text(path.read_text("utf-8").replace("Queues order the waiting", "Queues `order` the waiting"), encoding="utf-8", newline="\n")
+            path.write_text(
+                path.read_text("utf-8").replace(
+                    "Queues order the waiting", "Queues `order` the waiting"
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
         setup(work)
 
     defers(rig, args, setup=prepare)
