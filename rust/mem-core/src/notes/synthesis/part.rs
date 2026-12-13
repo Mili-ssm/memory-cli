@@ -43,6 +43,7 @@ const LONG_SECTION_WORDS: usize = 800;
 pub enum Verb {
     Add,
     Append,
+    Edit,
 }
 
 impl Verb {
@@ -50,6 +51,7 @@ impl Verb {
         match self {
             Verb::Add => "add",
             Verb::Append => "append",
+            Verb::Edit => "edit",
         }
     }
 
@@ -57,6 +59,7 @@ impl Verb {
         match self {
             Verb::Add => "added",
             Verb::Append => "appended",
+            Verb::Edit => "edited",
         }
     }
 }
@@ -76,7 +79,16 @@ pub struct PartRequest<'a> {
     /// Called only once every decision that needs no body is made, and before any write.
     pub stdin: &'a dyn Fn() -> Option<String>,
     pub approved: bool,
+    /// `edit --shrink` and `edit --drop-references`: the guards of `edit` they lift.
+    pub lifted: Lifted,
     pub today: &'a str,
+}
+
+/// The guards of `edit` the caller lifted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Lifted {
+    pub shrink: bool,
+    pub drop_references: bool,
 }
 
 /// `split_ref`: the synthesis handle and the section handle of `s:<h>` or `s:<h>#<section>`.
@@ -236,6 +248,7 @@ fn fits<'a>(call: &PartRequest, section: Option<&'a str>) -> Result<Option<&'a s
     match (call.verb, section) {
         (Verb::Add, Some(_)) => Err("add takes s:<handle>, not a section"),
         (Verb::Append, None) => Err("append takes s:<handle>#<section handle>"),
+        (Verb::Edit, None) => Err("edit takes s:<handle>#<section handle>"),
         _ => Ok(section),
     }
 }
@@ -299,6 +312,18 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     let check = check_in(root);
     let edited = match (call.verb, section, call.heading) {
         (Verb::Add, _, Some(heading)) => section::add(&file, (heading, &body), call.today, &check),
+        (Verb::Edit, Some(section), _) => section::edit(
+            &file,
+            (handle, section, &body),
+            call.today,
+            (&check, &|old, new| {
+                super::guard::edit_guard(
+                    old,
+                    new,
+                    (call.lifted.shrink, call.lifted.drop_references),
+                )
+            }),
+        ),
         (_, Some(section), _) => {
             section::append(&file, (handle, section, &body), call.today, &check)
         }
