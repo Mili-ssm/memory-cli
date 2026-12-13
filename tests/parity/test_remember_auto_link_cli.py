@@ -197,9 +197,7 @@ def test_an_untracked_empty_memory_folder_still_links(lone, machine, tmp_path):
 
 
 def test_a_store_that_is_gone_writes_locally(lone, machine, tmp_path):
-    _, _, err = run(
-        lone, machine, tmp_path, lambda work: shutil.rmtree(work / "home" / "store")
-    )
+    _, _, err = run(lone, machine, tmp_path, lambda work: shutil.rmtree(work / "home" / "store"))
     assert "linked this project" not in err
 
 
