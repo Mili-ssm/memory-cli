@@ -6,7 +6,7 @@
 //! confirmation away, as Python's `mark_repository` does.
 
 use super::hits::{Stage, stage};
-use crate::memories::{Memory, standing};
+use crate::memories::{Memory, quarantined, standing};
 use crate::py::squash;
 
 const FROM_REPOSITORY: &str = "from repository";
@@ -89,8 +89,13 @@ pub fn memory_line(
     let dead =
         dead_label(memory, today, forget_after).map_or_else(String::new, |d| format!(", {d}"));
     let claim = squash(&memory.claim);
+    let quarantine = if quarantined(memory) {
+        ", quarantine"
+    } else {
+        ""
+    };
     format!(
-        "m:{}\t[memory: {}, observed {}, {created}{until}{}{dead}{}]\t{claim}",
+        "m:{}\t[memory: {}, observed {}, {created}{until}{}{quarantine}{dead}{}]\t{claim}",
         memory.handle,
         memory.kind,
         memory.observed,

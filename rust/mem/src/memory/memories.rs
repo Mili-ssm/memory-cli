@@ -1,9 +1,10 @@
 //! Mirrors `memory_cli/commands/memory/listing.py` (`cmd_memories`).
 //!
 //! `mem memories`, native for the exact spellings of `--project NAME | --global | --all`, `--kind KIND`, `--dead`,
-//! `--names`, `--pretty`, `--full`, `--limit N` and `--offset N`, each at most once. Everything else (`--quarantine`,
-//! `--pretty` with `--full`, which wraps to the terminal width, an `=` form, an abbreviation, `--help`, a parse
-//! error) goes to `mem-py` unchanged, and so does a project that is not registered.
+//! `--names`, `--quarantine`, `--pretty`, `--full`, `--limit N` and `--offset N`, each at most once. Everything else
+//! (an `=` form, an abbreviation, `--help`, a parse error) goes to `mem-py` unchanged, and so does a project that is
+//! not registered. `--pretty --full` wraps claims to the terminal width: `COLUMNS`, else 100 when stdout is not a
+//! terminal; a terminal is Python's to measure.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -11,6 +12,7 @@ use mem_core::config::{self, Env};
 use mem_core::memories::{KINDS, MemoriesCall, MemoriesOptions, Shape, Which, memories};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
+use std::io::IsTerminal;
 
 /// A count as argparse reads it for `--limit` and `--offset`: plain ASCII digits, small enough not to overflow.
 fn count(text: &str) -> Option<usize> {
@@ -25,6 +27,7 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
         which: Which::Project,
         kind: None,
         dead: false,
+        quarantine: false,
         shape: Shape::default(),
         limit: None,
         offset: 0,
@@ -35,6 +38,7 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
         let flag = |on: &mut bool| (!std::mem::replace(on, true)).then_some(());
         match word? {
             "--dead" => flag(&mut options.dead)?,
+            "--quarantine" => flag(&mut options.quarantine)?,
             "--names" => flag(&mut options.shape.names)?,
             "--pretty" => flag(&mut options.shape.pretty)?,
             "--full" => flag(&mut options.shape.full)?,
@@ -67,7 +71,23 @@ fn parse(rest: &[OsString]) -> Option<MemoriesOptions> {
             _ => return None,
         }
     }
-    (!(options.shape.pretty && options.shape.full)).then_some(options)
+    Some(options)
+}
+
+/// `shutil.get_terminal_size((100, 24)).columns` as far as a pipe or a file goes: a positive `COLUMNS`, else the
+/// fallback 100. `None` where Python would measure a terminal or read a `COLUMNS` this port does not parse.
+fn columns(env: &Env, stdout_is_terminal: bool) -> Option<usize> {
+    const FALLBACK: usize = 100;
+    if env.is_unreadable("COLUMNS") {
+        return None;
+    }
+    match env.get("COLUMNS").map(str::trim_ascii) {
+        None => (!stdout_is_terminal).then_some(FALLBACK),
+        Some(text) => match count(text)? {
+            0 => (!stdout_is_terminal).then_some(FALLBACK),
+            width => Some(width),
+        },
+    }
 }
 
 /// Runs `mem memories` and returns its exit code; `None` when the call is not one this binary answers by itself.
@@ -91,6 +111,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         cwd: &cwd,
         store,
         today: &today,
+        columns: columns(&env, std::io::stdout().is_terminal()),
         options: &options,
     };
     cli::answer(memories(&call))

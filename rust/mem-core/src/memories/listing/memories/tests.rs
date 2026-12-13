@@ -5,6 +5,7 @@ fn options() -> Options {
         which: Which::Project,
         kind: None,
         dead: false,
+        quarantine: false,
         shape: Shape::default(),
         limit: None,
         offset: 0,
@@ -51,6 +52,7 @@ fn the_next_page_repeats_the_scope_filters_and_form() {
         which: Which::Named("my proj".into()),
         kind: Some("lesson".into()),
         dead: true,
+        quarantine: false,
         shape: Shape {
             names: true,
             pretty: true,
