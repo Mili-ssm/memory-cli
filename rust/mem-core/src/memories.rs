@@ -17,6 +17,7 @@ pub mod locations;
 mod mark;
 mod matching;
 mod merge;
+mod merge3;
 mod model;
 mod move_memory;
 mod pair;
@@ -63,6 +64,7 @@ pub use matching::{
     pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,
 };
 pub use merge::{global_lifetimes_native, merge, merge_pair, pair_deferral};
+pub use merge3::{Merge, merge_texts};
 pub use pair::PairFailure;
 
 use model::SHORT_LIMIT;

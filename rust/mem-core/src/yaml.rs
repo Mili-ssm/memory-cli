@@ -401,7 +401,7 @@ fn flatten(pairs: &[Pair]) -> Result<Vec<Pair>, Error> {
 /// Python's `==` between two hashable values, which is what makes dict keys collide: `1`, `1.0` and `True` are one
 /// key, and PyYAML's single NaN object is one key too.
 #[allow(clippy::float_cmp, reason = "Python compares floats exactly")]
-fn same_key(a: &Value, b: &Value) -> bool {
+pub(crate) fn same_key(a: &Value, b: &Value) -> bool {
     fn integer(v: &Value) -> Option<String> {
         match v {
             Value::Bool(b) => Some(u8::from(*b).to_string()),

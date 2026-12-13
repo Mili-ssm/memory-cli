@@ -40,7 +40,7 @@ fn shown(value: Option<&Value>) -> String {
 }
 
 /// `_date`: a date as an ISO string, `None` when absent.
-fn date(value: Option<&Value>, name: &str) -> Result<Option<String>, PyError> {
+pub(super) fn date(value: Option<&Value>, name: &str) -> Result<Option<String>, PyError> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::DateTime { .. }) => Err(value_error(format!("{name} must be a date"))),
