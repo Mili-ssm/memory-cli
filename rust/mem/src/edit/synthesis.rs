@@ -254,17 +254,32 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
     }))
 }
 
-/// The hand-over for words `parse` did not read: the note options of `add` are named, unless argparse refuses the
-/// line (then only Python's wording is left).
+/// The hand-over for words `parse` did not read, for `add` with note options: all five given a value is a section
+/// added together with its note (not ported); some of them is a refusal Python words after it opens the store (so
+/// not decided here); an `append` or any other verb has no note options (argparse refuses), so the classifier's
+/// answer stays.
 fn left_to_python(rest: &[OsString], held: Deferral) -> Deferral {
-    let note = rest.iter().any(|word| {
-        word.to_str()
-            .is_some_and(|word| NOTE_OPTIONS.contains(&word))
-    });
-    if held.kind == Kind::Unported && note {
-        return Deferral::new(Kind::Unported, "a section added together with its note");
+    if held.kind != Kind::Unported || rest.first().is_none_or(|verb| verb != "add") {
+        return held;
     }
-    held
+    let filled = NOTE_OPTIONS
+        .iter()
+        .filter(|option| {
+            let at = rest.iter().rposition(|word| word == *option);
+            at.and_then(|at| rest.get(at + 1))
+                .is_some_and(|value| !value.is_empty())
+        })
+        .count();
+    match filled {
+        0 => held,
+        n if n == NOTE_OPTIONS.len() => {
+            Deferral::new(Kind::Unported, "a section added together with its note")
+        }
+        _ => Deferral::new(
+            Kind::Unported,
+            "a refusal Python words: the note options go together",
+        ),
+    }
 }
 
 /// The files the call names, for the sandbox.
@@ -390,7 +405,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, left_to_python, parse};
+    use super::{Call, NOTE_OPTIONS, left_to_python, parse};
     use crate::cli::argv;
     use mem_core::memories::{Deferral, Kind};
     use mem_core::notes::{Lifted, Verb};
@@ -415,12 +430,20 @@ mod tests {
         assert!(parse(&with(&["--origin", "dream"])).is_none());
         assert!(parse(&with(&["--origin"])).is_none());
         let unported = || Deferral::new(Kind::Unported, "generic");
-        for note in NOTE_OPTIONS_SAMPLE {
+        let all: Vec<&str> = NOTE_OPTIONS.iter().flat_map(|note| [*note, "x"]).collect();
+        let call = with(&all);
+        assert!(parse(&call).is_none());
+        assert_eq!(
+            left_to_python(&call, unported()).why,
+            "a section added together with its note"
+        );
+        for note in NOTE_OPTIONS {
             let call = with(&[note, "x"]);
             assert!(parse(&call).is_none(), "{note}");
             assert_eq!(
                 left_to_python(&call, unported()).why,
-                "a section added together with its note"
+                "a refusal Python words: the note options go together",
+                "{note}"
             );
         }
         let refused = Deferral::new(Kind::ByteExact, "usage");
@@ -434,13 +457,12 @@ mod tests {
         );
     }
 
-    const NOTE_OPTIONS_SAMPLE: [&str; 5] = [
-        "--note-slug",
-        "--note-claim",
-        "--note-body-file",
-        "--confidence",
-        "--level",
-    ];
+    #[test]
+    fn only_add_has_note_options() {
+        let unported = || Deferral::new(Kind::Unported, "generic");
+        let call = argv(&[&APPEND[..], &["--level", "basic"]].concat());
+        assert_eq!(left_to_python(&call, unported()).why, "generic");
+    }
 
     #[test]
     fn a_call_with_every_option_once_is_native() {
