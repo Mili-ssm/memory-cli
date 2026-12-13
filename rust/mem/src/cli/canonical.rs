@@ -1,13 +1,14 @@
-//! The command line the native commands read: every spelling argparse accepts that the per-command parsers do not
-//! (an unambiguous abbreviation of a long option, `--opt=value` for an option that takes a value) written in its
-//! canonical form (`--option value`). `main` hands the native commands this line and Python the original one.
+//! The command line the native commands read: every spelling argparse accepts that the per-command parsers do not (an
+//! unambiguous abbreviation of a long option, `--opt=value` for an option that takes a value) written in its canonical
+//! form (`--option value`). `main` hands the native commands this line and Python the original one.
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
-//! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an
-//! `=` value of an option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`,
-//! `--help` and its abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text. It never
-//! guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
-//! line. `mem-settle` (`bin/mem-settle.rs`) does not normalize: it defers such forms.
+//! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an `=`
+//! value of an option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`,
+//! `--help` and its abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text.
+//! It never guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to
+//! Python (`main`'s fallback, the hooks through it) uses the original line. `mem-settle` (`bin/mem-settle.rs`) does not
+//! normalize: it defers such forms.
 
 #[cfg(test)]
 use super::options::Value;
