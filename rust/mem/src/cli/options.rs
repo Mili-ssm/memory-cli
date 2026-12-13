@@ -19,8 +19,10 @@ pub(super) enum Takes {
 pub(super) enum Value {
     /// Kept as text (a `choices` list is checked on the text).
     Text,
-    /// A whole number (`int`, or a function that starts from `int(text)` and only narrows its range).
+    /// A whole number (`int`).
     Int,
+    /// A whole number at least the bound (a function that starts from `int(text)` and refuses a smaller one).
+    IntFrom(i64),
     /// Any other conversion: the classifier does not judge the text.
     Other,
 }
@@ -178,8 +180,8 @@ pub(super) static NODES: &[Node] = &[
             Opt { names: &["--superseded"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--handles"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--detail"], takes: Takes::One, choices: &["paths", "titles", "facts", "snippet", "summary"], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
-            Opt { names: &["--offset"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
+            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
+            Opt { names: &["--offset"], takes: Takes::One, choices: &[], value: Value::IntFrom(0), repeat: Repeat::Other, required: false },
         ],
         exclusive: &[],
         subcommands: &[],
@@ -335,8 +337,8 @@ pub(super) static NODES: &[Node] = &[
             Opt { names: &["--names"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--pretty"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--full"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
-            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
-            Opt { names: &["--offset"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
+            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::IntFrom(0), repeat: Repeat::Other, required: false },
+            Opt { names: &["--offset"], takes: Takes::One, choices: &[], value: Value::IntFrom(0), repeat: Repeat::Other, required: false },
         ],
         exclusive: &[&["--global", "--all", "--project"]],
         subcommands: &[],
@@ -556,8 +558,8 @@ pub(super) static NODES: &[Node] = &[
         max_positionals: Some(2),
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--count"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
-            Opt { names: &["--words"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
+            Opt { names: &["--count"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
+            Opt { names: &["--words"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
         ],
         exclusive: &[],
         subcommands: &[],
@@ -753,7 +755,7 @@ pub(super) static NODES: &[Node] = &[
         max_positionals: Some(1),
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
+            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
             Opt { names: &["--detail"], takes: Takes::One, choices: &["paths", "titles", "facts", "snippet", "summary"], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--superseded"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--unlinked-mentions"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
@@ -848,8 +850,8 @@ pub(super) static NODES: &[Node] = &[
         max_positionals: Some(1),
         options: &[
             Opt { names: &["-h", "--help"], takes: Takes::Help, choices: &[], value: Value::Text, repeat: Repeat::Other, required: false },
-            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
-            Opt { names: &["--offset"], takes: Takes::One, choices: &[], value: Value::Int, repeat: Repeat::Other, required: false },
+            Opt { names: &["--limit"], takes: Takes::One, choices: &[], value: Value::IntFrom(1), repeat: Repeat::Other, required: false },
+            Opt { names: &["--offset"], takes: Takes::One, choices: &[], value: Value::IntFrom(0), repeat: Repeat::Other, required: false },
             Opt { names: &["--also"], takes: Takes::One, choices: &[], value: Value::Text, repeat: Repeat::Append, required: false },
             Opt { names: &["--links"], takes: Takes::Nothing, choices: &[], value: Value::Text, repeat: Repeat::Last, required: false },
             Opt { names: &["--scope"], takes: Takes::One, choices: &["all", "notes", "memories"], value: Value::Text, repeat: Repeat::Last, required: false },

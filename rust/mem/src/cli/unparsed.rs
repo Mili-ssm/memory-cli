@@ -243,8 +243,16 @@ fn as_value(node: &Node, word: &str) -> Option<bool> {
     (!is_unreadable(word)).then_some(false)
 }
 
+/// Whether argparse reads the dash-led `word`, after an option of the command `path` that takes one value, as that
+/// value (see [`as_value`]): the one rule every command shares, so a command's own short options (`-m`) and its
+/// abbreviations keep their reading. `false` when it is not certain.
+pub(super) fn is_dash_value(path: &[&str], word: &str) -> bool {
+    is_option_like(word)
+        && find(NODES, &path.join(" ")).is_some_and(|node| as_value(node, word) == Some(true))
+}
+
 /// `-5`, `-.5`, `-1.5`: the negative numbers argparse reads as values in every version.
-pub(super) fn is_negative_number(word: &str) -> bool {
+fn is_negative_number(word: &str) -> bool {
     let Some(number) = word.strip_prefix('-') else {
         return false;
     };
@@ -260,8 +268,16 @@ fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Opti
         return Some(Read::Refused(BAD_CHOICE));
     }
     match (opt.value, whole_number(value)) {
-        (Value::Int, Some(false)) => Some(Read::Refused(BAD_VALUE)),
-        (Value::Int, None) => None,
+        (Value::Int | Value::IntFrom(_), Some(false)) => Some(Read::Refused(BAD_VALUE)),
+        (Value::Int | Value::IntFrom(_), None) => None,
+        (Value::IntFrom(least), Some(true)) => {
+            let number = value.replace('_', "").parse::<i128>().ok()?;
+            Some(if number < i128::from(least) {
+                Read::Refused(BAD_VALUE)
+            } else {
+                Read::Taken(opt, form)
+            })
+        }
         _ => Some(Read::Taken(opt, form)),
     }
 }
@@ -500,6 +516,7 @@ mod tests {
         assert_eq!(word(&["--bogus", "--"]), None);
         // nothing after the error can print help
         assert_eq!(demo(&["--bogus", "--claim", "x"]), byte(REFUSED));
+        assert_eq!(demo(&["--bogus", "--claim", "-5"]), byte(REFUSED));
         assert_eq!(demo(&["--bogus", "--", "-h"]), byte(REFUSED));
     }
 
@@ -608,6 +625,37 @@ mod tests {
         // Python also reads other digits and surrounding spaces: not told
         assert_eq!(demo(&["--claim", "x", "--num=\u{663}"]), None);
         assert_eq!(demo(&["--claim", "x", "--num= 5"]), None);
+    }
+
+    #[test]
+    fn a_number_below_the_bound_of_its_type_is_refused() {
+        let line = |words: &[&str]| unparsed(&["find"], words);
+        for bad in [&["--limit", "-5"][..], &["--limit", "0"], &["--limit=-1"]] {
+            let held = line(bad);
+            assert_eq!(
+                (held.kind, &*held.why),
+                (Kind::ByteExact, BAD_VALUE),
+                "{bad:?}"
+            );
+        }
+        let held = line(&["--limit", "1_0", "--bogus"]);
+        assert_eq!((held.kind, &*held.why), (Kind::ByteExact, REFUSED));
+        // a number inside the bound is accepted: the line is a gap
+        assert_eq!(line(&["--limit", "3"]).kind, Kind::Unported);
+        assert_eq!(line(&["--limit", "-5", "--bogus"]).why, BAD_VALUE);
+    }
+
+    #[test]
+    fn a_dash_value_is_judged_against_the_options_of_its_command() {
+        let value = |word| is_dash_value(&["remember"], word);
+        assert!(value("-5") && value("-.5") && value("--claim x") && value("-m x"));
+        assert!(
+            !value("-") && !value("-x") && !value("--kind") && !value("--cl") && !value("-h x")
+        );
+        // `history commit` has `-m`: a spelling the command owns is not a value
+        assert!(!is_dash_value(&["history", "commit"], "-m"));
+        assert!(!is_dash_value(&["history", "commit"], "-m x"));
+        assert!(!is_dash_value(&["nope"], "-5"));
     }
 
     #[test]

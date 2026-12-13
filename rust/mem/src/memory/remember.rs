@@ -6,7 +6,9 @@
 //! option at most once, its value in the next word or after `=` (`mem_core::memories::remember`). Everything else goes to
 //! `mem-py` unchanged, decided before the first write and before standard input is read: `--for` (the lifetimes of
 //! `--for`), `--until` together with `--valid-until`, `--body-file -` (standard input), `--help`, a parse error,
-//! an abbreviated option, an empty `=` value, a value that starts with `-`, and a call the engine cannot answer like Python
+//! an abbreviated option, an empty `=` value, a value that starts with `-` unless argparse certainly reads it as a
+//! value (a whole negative number such as `-5`, or a word with a space, judged by `cli::is_dash_value`; `-` alone
+//! and any other dash-led word still go to `mem-py`), and a call the engine cannot answer like Python
 //! before it writes (a transcript origin with an end date or a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
 
 use crate::cli;
@@ -75,7 +77,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             None => words
                 .next()?
                 .to_str()
-                .filter(|text| !text.starts_with('-') || cli::is_dash_value(text)),
+                .filter(|text| !text.starts_with('-') || cli::is_dash_value(&[COMMAND], text)),
         };
         match name {
             "--kind" => set(&mut options.kind, value())?,

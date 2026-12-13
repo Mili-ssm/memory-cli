@@ -28,6 +28,8 @@ distinct	m:a m:b m:c	byte-exact	stray
 memories	--global --all	byte-exact	conflict
 memory	edit h --load --no-load	byte-exact	conflict
 find	--topic x --limit abc	byte-exact	bad_value
+find	--limit -5	byte-exact	bad_value
+find	--limit 0	byte-exact	bad_value
 find	--topic x --limit=1.5	byte-exact	bad_value
 passages	x	byte-exact	few_words
 show		byte-exact	few_words

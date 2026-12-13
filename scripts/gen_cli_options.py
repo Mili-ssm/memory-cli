@@ -12,7 +12,7 @@ Run from anywhere: `python3 scripts/gen_cli_options.py` (add `--check` to only c
 import argparse
 import importlib
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -40,8 +40,10 @@ pub(super) enum Takes {
 pub(super) enum Value {
     /// Kept as text (a `choices` list is checked on the text).
     Text,
-    /// A whole number (`int`, or a function that starts from `int(text)` and only narrows its range).
+    /// A whole number (`int`).
     Int,
+    /// A whole number at least the bound (a function that starts from `int(text)` and refuses a smaller one).
+    IntFrom(i64),
     /// Any other conversion: the classifier does not judge the text.
     Other,
 }
@@ -113,10 +115,31 @@ def choices_of(action: argparse.Action) -> list[str]:
 INT_TYPES = {"int", "_limit", "_non_negative", "_offset"}  # each begins with `int(text)`
 
 
+def lowest(convert: Callable[[str], object]) -> int | None:
+    """The smallest whole number `convert` takes, probed from -1 to 1 (`None` when it is not a plain lower bound)."""
+    taken = [n for n in (-1, 0, 1, 2) if accepts(convert, n)]
+    if not taken or taken != list(range(taken[0], 3)):
+        return None
+    return taken[0]
+
+
+def accepts(convert: Callable[[str], object], number: int) -> bool:
+    try:
+        convert(str(number))
+    except (ValueError, argparse.ArgumentTypeError):
+        return False
+    return True
+
+
 def value_of(action: argparse.Action) -> str:
     if action.type in {None, str}:
         return "Text"
-    return "Int" if getattr(action.type, "__name__", "") in INT_TYPES else "Other"
+    if getattr(action.type, "__name__", "") not in INT_TYPES:
+        return "Other"
+    low = lowest(action.type)  # pyright: ignore[reportArgumentType]
+    if low is None:
+        return "Other"
+    return "Int" if low == -1 else f"IntFrom({low})"
 
 
 def repeat_of(action: argparse.Action) -> str:
