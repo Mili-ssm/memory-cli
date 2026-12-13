@@ -193,17 +193,25 @@ STORE_CALLS = {
 }
 # `show` still hands these over: Python shows memory handles without a store folder
 LEFT_TO_PYTHON = {"show-a-note": ("show", ["knowledge/cache/x.md"])}
+# on Windows pathlib rewrites a path with `/` in it (separators, doubled ones, dot parts); the port does not print
+# such a path as Python does there and leaves it to Python
+NOT_PRINTED = (
+    {"file-with-a-slash", "trailing-slash", "doubled-slashes", "dot-parts"}
+    if os.name == "nt"
+    else set()
+)
 CASES = [
     (c, s, r)
     for c in STORE_CALLS
     for s in SHAPES
-    if s != "non-utf8" and s not in NOT_REFUSALS
+    if s != "non-utf8" and s not in NOT_REFUSALS and s not in NOT_PRINTED
     for r in (False, True)
 ]
 HAND_OVERS = [
     (c, s, r)
     for c, s in [
         *[(c, "non-utf8") for c in STORE_CALLS],
+        *[(c, s) for c in STORE_CALLS for s in SHAPES if s in NOT_PRINTED],
         *[(c, s) for c in LEFT_TO_PYTHON for s in SHAPES if s not in NOT_REFUSALS],
     ]
     for r in (False, True)
