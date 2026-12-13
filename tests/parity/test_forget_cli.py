@@ -384,7 +384,6 @@ DEFERRED = {
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),
     "restore-owner-approved": (["restore", "live-lesson", "--owner-approved"], {}),
-    "restore-a-synthesis": (["restore", "s:something"], {}),
     "restore-moved": (["restore", "moved"], {}),
     "restore-moved-from": (["restore", "moved-from"], {}),
 }
@@ -955,14 +954,5 @@ def test_a_log_python_reads_differently_goes_to_python(case, lone, beside, machi
 def test_a_log_that_is_not_utf8_goes_to_python(lone, beside, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "proj" / ".memory" / ".curation-log").write_bytes(b"\xff\xfe\n")
-
-    defers((lone, beside, machine, tmp_path), ["restore", "live-lesson"], setup=setup)
-
-
-def test_a_bare_handle_that_names_a_note_goes_to_python(lone, beside, machine, tmp_path):
-    def setup(work: Path) -> None:
-        note = work / "home" / "store" / "knowledge" / "topic" / "live-lesson.md"
-        note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text("---\ntitle: T\n---\nBody\n", encoding="utf-8")
 
     defers((lone, beside, machine, tmp_path), ["restore", "live-lesson"], setup=setup)

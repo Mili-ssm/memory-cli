@@ -120,18 +120,39 @@ pub fn log_before(memory: &Memory, action: &str, now: &str) -> Result<(), PyErro
 }
 
 /// `journal.restore`: put back the text a log entry holds, byte for byte, through a temporary file, then log that
-/// the entry with `key` was used. `now` is the stamp `usage::utc_stamp` gives.
+/// the entry with `key` was used, in the log beside the file. `now` is the stamp `usage::utc_stamp` gives.
 ///
 /// # Errors
 /// The exception Python raises when the file cannot be replaced or the log cannot be appended.
 pub(in crate::memories) fn restore(
     path: &Path,
     handle: &str,
+    entry: (&str, &str),
+    now: &str,
+) -> Result<(), PyError> {
+    restore_in(
+        path,
+        path.parent().unwrap_or(Path::new("")),
+        handle,
+        entry,
+        now,
+    )
+}
+
+/// [`restore`] for a record whose log is the one of `log_folder`, not the folder of the file (a note of the
+/// store: its log sits at the store's root, under the note's path).
+///
+/// # Errors
+/// As [`restore`].
+pub(in crate::memories) fn restore_in(
+    path: &Path,
+    log_folder: &Path,
+    handle: &str,
     (before, key): (&str, &str),
     now: &str,
 ) -> Result<(), PyError> {
     safe_io::replace_file(path, before.as_bytes(), None).map_err(|e| io_error(path, &e))?;
-    let log = path.parent().unwrap_or(Path::new("")).join(CURATION_LOG);
+    let log = log_folder.join(CURATION_LOG);
     safe_io::append_text(&log, &marker(now, handle, key)).map_err(|e| io_error(&log, &e))
 }
 

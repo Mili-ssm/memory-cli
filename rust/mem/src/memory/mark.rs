@@ -1,6 +1,6 @@
 //! Mirrors `memory_cli/commands/memory/marks.py` (`cmd_refute`, `cmd_forget`) and `moves.py` (`cmd_restore`).
 //!
-//! `mem refute`, `mem forget` and `mem restore`, native for `[--root ROOT] refute|forget HANDLE [--global]
+//! `mem refute`, `mem forget` and `mem restore` of a memory, native for `[--root ROOT] refute|forget HANDLE [--global]
 //! [--because TEXT] [--owner-approved]` and `[--root ROOT] restore HANDLE [--global]`, each option given once and
 //! spelled in full with its value in the next word (`mem_core::memories::{refute, forget, restore}`). Any other
 //! option (`--help`), a value that starts with a dash, an `=` form, a parse error, an abbreviated option or a call
@@ -12,10 +12,9 @@ use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::memories::{HandleCall, forget, refute, restore};
-use mem_core::notes::{Resolved, resolve_note};
+use mem_core::notes::{RestoreRequest, names_other_record, restore_record};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
-use std::path::Path;
 
 const COMMANDS: [&str; 3] = ["refute", "forget", "restore"];
 
@@ -53,16 +52,6 @@ fn parse(rest: &[OsString], takes_reason: bool) -> Option<Words<'_>> {
     Some(words)
 }
 
-/// `cmd_restore` hands a synthesis and a note of the store to their own restore: a handle with `s:`, or a bare one
-/// (no `m:`) that names a note.
-fn names_other_record(handle: &str, store: Option<&Path>) -> bool {
-    if handle.starts_with("s:") {
-        return true;
-    }
-    !handle.starts_with("m:")
-        && store.is_some_and(|store| matches!(resolve_note(store, handle, true), Resolved::One(..)))
-}
-
 /// Runs `mem refute` / `forget` / `restore` and returns its exit code; `None` when the call is not one this binary
 /// answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
@@ -74,10 +63,19 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;
     let store = root.as_deref().filter(|folder| folder.is_dir());
-    if command == "restore" && names_other_record(words.handle, store) {
-        return cli::unported("a restore of another project's record");
-    }
     let cwd = cli::current_dir()?;
+    if command == "restore" && names_other_record(store, words.handle) {
+        let Some(store) = store else {
+            return cli::unported("a restore of a synthesis with no store folder");
+        };
+        let request = RestoreRequest {
+            env: &env,
+            cwd: &cwd,
+            store,
+            handle: words.handle,
+        };
+        return cli::answer(restore_record(&request));
+    }
     let today = config::today(&env);
     let call = HandleCall {
         env: &env,

@@ -54,6 +54,12 @@ pub struct Logged {
     pub before: String,
     /// `str(entry["action"])`.
     pub action: String,
+    /// `str(entry["t"])[:10]`.
+    pub day: String,
+    /// The unreadable lines of the log.
+    pub skipped: usize,
+    /// The entry belongs to a group action (a rename, unify or distinct of several files).
+    pub grouped: bool,
     key: String,
 }
 
@@ -66,6 +72,9 @@ pub fn last_logged(folder: &Path, handle: &str) -> Result<Option<Logged>, Outcom
     Ok(last_entry(folder, handle)?.map(|found| Logged {
         before: found.before,
         action: found.action,
+        day: found.day,
+        skipped: found.skipped,
+        grouped: found.grouped,
         key: found.key,
     }))
 }
@@ -77,6 +86,21 @@ pub fn last_logged(folder: &Path, handle: &str) -> Result<Option<Logged>, Outcom
 /// The exception Python raises when the file cannot be replaced or the log cannot be appended.
 pub fn put_back(path: &Path, handle: &str, logged: &Logged, now: &str) -> Result<(), PyError> {
     write::restore(path, handle, (&logged.before, &logged.key), now)
+}
+
+/// [`put_back`] for a record whose log sits in `log_folder` (a note of the store: the store's root, under the
+/// note's path as the handle).
+///
+/// # Errors
+/// As [`put_back`].
+pub fn put_back_in(
+    path: &Path,
+    log_folder: &Path,
+    handle: &str,
+    logged: &Logged,
+    now: &str,
+) -> Result<(), PyError> {
+    write::restore_in(path, log_folder, handle, (&logged.before, &logged.key), now)
 }
 
 /// `_restore_memory_text`: the plan, or the refusal Python gives.
