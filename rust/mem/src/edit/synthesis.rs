@@ -1,16 +1,18 @@
-//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add`, `append`, `attach`, `list`,
-//! `topics`, `rename`, `remove` and `detach`; `refs` and `edit` are parsed here and handed over as unported).
+//! Mirrors `memory_cli/commands/synthesis.py` (`cmd_synthesis`, for `new`, `add`, `append`, `edit`, `attach`, `list`,
+//! `topics`, `rename`, `remove`, `detach` and `refs`).
 //!
 //! `mem [--root ROOT] synthesis new --title T --topics A,B --slug S [--summary-file PATH] [--owner-approved]`,
 //! `mem synthesis list [--topic ID]` and `mem synthesis topics s:HANDLE ID,ID` (two words, no option), and
 //! `mem synthesis add s:HANDLE --section HEADING --body-file PATH [--owner-approved]`,
-//! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]` and `mem synthesis attach NOTE
+//! `mem synthesis append s:HANDLE#SECTION --body-file PATH [--owner-approved]`, `mem synthesis edit
+//! s:HANDLE#SECTION --body-file PATH [--shrink] [--drop-references] [--owner-approved]`, `mem synthesis refs s:HANDLE
+//! --file PATH` and `mem synthesis attach NOTE
 //! s:HANDLE#SECTION` (two words, empty or not, no option; `mem_core::notes::attach_note`), `rename s:HANDLE#SECTION HEADING
 //! [--owner-approved]`, `remove s:HANDLE#SECTION` and `detach NOTE` (their words and nothing else), native with each option given once,
 //! spelled in full, its value in the next word and not starting with a dash (`--body-file -` and `--summary-file -` are the values that may,
 //! standard input: read whole after the decisions that need no body; a deferral after the read hands the bytes to `mem-py`, `stdin.rs`). The
 //! other options (the note options of `add`), a repeated, missing, unknown or abbreviated option, a
-//! `=` form, `--help` and every other `synthesis` subcommand (`edit`, `refs`) go to `mem-py` unchanged, and so does what
+//! `=` form and `--help` go to `mem-py` unchanged, and so does what
 //! `mem_core::notes::{new_synthesis, write_part}` cannot judge as Python does (`write_part` answers its refusals itself): the
 //! decision is made before the first write.
 
@@ -18,9 +20,9 @@ use crate::cli::{Handled, OrDefer};
 use crate::{cli, stdin};
 use mem_core::config::{self, Env};
 use mem_core::notes::{
-    AttachRequest, DetachRequest, NewSynthesisRequest, PartRequest, SectionAction, SectionRequest,
-    TopicsRequest, Verb, attach_note, detach_note, list_syntheses, new_synthesis, replace_topics,
-    restructure_section, write_part,
+    AttachRequest, DetachRequest, Lifted, NewSynthesisRequest, PartRequest, RefsRequest,
+    SectionAction, SectionRequest, TopicsRequest, Verb, attach_note, change_refs, detach_note,
+    list_syntheses, new_synthesis, replace_topics, restructure_section, write_part,
 };
 use std::ffi::OsString;
 
@@ -49,13 +51,12 @@ enum Call<'a> {
     },
     /// `detach NOTE`.
     Detach(&'a str),
-    /// `refs s:HANDLE --file PATH` and `edit s:HANDLE#SECTION --body-file PATH`: parsed, then left to Python, for
-    /// this reason (both read the units and references of a part, which the engine of `syntheses/units.py` judges).
-    Unported(&'static str),
+    /// `refs s:HANDLE --file PATH`.
+    Refs {
+        target: &'a str,
+        file: &'a str,
+    },
 }
-
-const REFS: &str = "synthesis refs: the unit and reference engine is not ported";
-const EDIT: &str = "synthesis edit: the unit and reference engine is not ported";
 
 /// The options of `new` by name and whether the owner approved.
 struct NewWords<'a> {
@@ -73,21 +74,27 @@ struct PartWords<'a> {
     heading: Option<&'a str>,
     body_file: &'a str,
     approved: bool,
+    /// `edit --shrink` and `--drop-references`.
+    lifted: Lifted,
 }
 
 /// The options of a call that name a value (each at most once, spelled in full) and the words that are no option.
 struct Options<'a> {
     given: Vec<(&'a str, &'a str)>,
     plain: Vec<&'a str>,
+    /// The flags (no value) of the call, each given once.
+    flags: Vec<&'a str>,
     approved: bool,
 }
 
 impl<'a> Options<'a> {
     /// `None` for a repeated, unknown, abbreviated or `=` option, a value that starts with a dash or is missing.
-    fn read(words: &'a [OsString], valued: &[&str]) -> Option<Self> {
+    /// `valued` take a value; `flags` take none.
+    fn read(words: &'a [OsString], valued: &[&str], flags: &[&str]) -> Option<Self> {
         let mut options = Options {
             given: Vec::new(),
             plain: Vec::new(),
+            flags: Vec::new(),
             approved: false,
         };
         let mut words = words.iter();
@@ -102,6 +109,11 @@ impl<'a> Options<'a> {
                 if std::mem::replace(&mut options.approved, true) {
                     return None;
                 }
+                continue;
+            }
+            if flags.contains(&name) {
+                (!options.flags.contains(&name)).then_some(())?;
+                options.flags.push(name);
                 continue;
             }
             let value = words.next()?.to_str().filter(|text| {
@@ -127,7 +139,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     let (verb, options) = rest.split_first()?;
     match verb.to_str()? {
         "new" => {
-            let read = Options::read(options, &NEW_OPTIONS)?;
+            let read = Options::read(options, &NEW_OPTIONS, &[])?;
             read.plain.is_empty().then_some(())?;
             Some(Call::New(NewWords {
                 title: read.find("title")?,
@@ -139,9 +151,9 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
         }
         "add" => part(
             Verb::Add,
-            &Options::read(options, &["section", "body-file"])?,
+            &Options::read(options, &["section", "body-file"], &[])?,
         ),
-        "append" => part(Verb::Append, &Options::read(options, &["body-file"])?),
+        "append" => part(Verb::Append, &Options::read(options, &["body-file"], &[])?),
         "attach" => {
             let words: Vec<&str> = options.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
             let &[note, target] = words.as_slice() else {
@@ -151,7 +163,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             (plain(note) && plain(target)).then_some(Call::Attach(note, target))
         }
         "list" => {
-            let read = Options::read(options, &["topic"])?;
+            let read = Options::read(options, &["topic"], &[])?;
             (read.plain.is_empty() && !read.approved).then_some(())?;
             Some(Call::List(read.find("topic")))
         }
@@ -164,7 +176,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             (plain(target) && plain(topics)).then_some(Call::Topics(target, topics))
         }
         "rename" => {
-            let read = Options::read(options, &[])?;
+            let read = Options::read(options, &[], &[])?;
             let &[target, heading] = read.plain.as_slice() else {
                 return None;
             };
@@ -175,7 +187,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             })
         }
         "remove" | "detach" => {
-            let read = Options::read(options, &[])?;
+            let read = Options::read(options, &[], &[])?;
             let &[word] = read.plain.as_slice() else {
                 return None;
             };
@@ -190,15 +202,20 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
                 Call::Detach(word)
             })
         }
-        "edit" => {
-            let read = Options::read(options, &["body-file"])?;
-            (read.plain.len() == 1 && !read.approved && read.find("body-file").is_some())
-                .then_some(Call::Unported(EDIT))
-        }
+        "edit" => part(
+            Verb::Edit,
+            &Options::read(options, &["body-file"], &["shrink", "drop-references"])?,
+        ),
         "refs" => {
-            let read = Options::read(options, &["file"])?;
-            (read.plain.len() == 1 && !read.approved && read.find("file").is_some())
-                .then_some(Call::Unported(REFS))
+            let read = Options::read(options, &["file"], &[])?;
+            let &[target] = read.plain.as_slice() else {
+                return None;
+            };
+            (!read.approved).then_some(())?;
+            Some(Call::Refs {
+                target,
+                file: read.find("file")?,
+            })
         }
         _ => None,
     }
@@ -216,6 +233,10 @@ fn part<'a>(verb: Verb, read: &Options<'a>) -> Option<Call<'a>> {
         heading,
         body_file: read.find("body-file")?,
         approved: read.approved,
+        lifted: Lifted {
+            shrink: read.flags.contains(&"shrink"),
+            drop_references: read.flags.contains(&"drop-references"),
+        },
     }))
 }
 
@@ -228,6 +249,7 @@ fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
             .into_iter()
             .collect(),
         Call::Part(words) => vec![("body_file", words.body_file)],
+        Call::Refs { file, .. } => vec![("file", file)],
         _ => Vec::new(),
     }
 }
@@ -246,9 +268,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         return cli::not_mine();
     }
     let call = parse(rest).or_unparsed(&["synthesis"], rest)?;
-    if let Call::Unported(why) = call {
-        return cli::unported(why);
-    }
     let env = Env::from_process();
     let files = sandbox_files(&call);
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
@@ -284,7 +303,16 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             topics,
             today: &today,
         }),
-        Call::List(_) | Call::Unported(_) => return cli::not_mine(),
+        Call::List(_) => return cli::not_mine(),
+        Call::Refs { target, file } => change_refs(&RefsRequest {
+            env: &env,
+            store: root.as_deref(),
+            cwd: cwd.as_deref(),
+            target,
+            file,
+            today: &today,
+            new_group: &cli::new_group,
+        }),
         Call::Section {
             target,
             heading,
@@ -324,6 +352,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             body_file: words.body_file,
             stdin: &|| stdin::python_text(stdin::read_all()?, &env),
             approved: words.approved,
+            lifted: words.lifted,
             today: &today,
         }),
     };
@@ -334,7 +363,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 mod tests {
     use super::{Call, parse};
     use crate::cli::argv;
-    use mem_core::notes::Verb;
+    use mem_core::notes::{Lifted, Verb};
 
     const CALL: [&str; 8] = [
         "new",
@@ -463,10 +492,6 @@ mod tests {
             parse(&argv(&["detach", "lru"])),
             Some(Call::Detach("lru"))
         ));
-        assert!(matches!(
-            parse(&argv(&["edit", "s:a#h", "--body-file", "b.md"])),
-            Some(Call::Unported(_))
-        ));
         for other in [
             argv(&["rename", "s:a#h"]),
             argv(&["rename", "s:a#h", "H", "extra"]),
@@ -486,6 +511,66 @@ mod tests {
             argv(&["detach", "-h"]),
             argv(&["detach"]),
             argv(&["edit", "s:a#h"]),
+        ] {
+            assert!(parse(&other).is_none(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn an_edit_is_native_with_its_guards_lifted_by_flags_given_once() {
+        let edit = argv(&[
+            "edit",
+            "--drop-references",
+            "s:a#h",
+            "--body-file",
+            "b.md",
+            "--shrink",
+        ]);
+        let Some(Call::Part(parsed)) = parse(&edit) else {
+            panic!("native");
+        };
+        assert_eq!(parsed.verb, Verb::Edit);
+        assert!(parsed.lifted.shrink && parsed.lifted.drop_references);
+        let plain = argv(&["edit", "s:a#h", "--body-file", "-", "--owner-approved"]);
+        assert!(
+            matches!(parse(&plain), Some(Call::Part(w)) if w.approved && w.lifted == Lifted::default())
+        );
+        for other in [
+            argv(&[
+                "edit",
+                "s:a#h",
+                "--body-file",
+                "b.md",
+                "--shrink",
+                "--shrink",
+            ]),
+            argv(&["edit", "s:a#h", "--body-file", "b.md", "--shrink=1"]),
+            argv(&["edit", "s:a#h", "--body-file", "b.md", "--shr"]),
+            argv(&["append", "s:a#h", "--body-file", "b.md", "--shrink"]),
+            argv(&["edit", "s:a#h", "--body-file", "--shrink"]),
+            argv(&["edit", "--body-file", "b.md"]),
+        ] {
+            assert!(parse(&other).is_none(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_refs_call_is_native_with_its_target_and_file() {
+        let call = argv(&["refs", "--file", "p.txt", "s:a"]);
+        assert!(matches!(
+            parse(&call),
+            Some(Call::Refs {
+                target: "s:a",
+                file: "p.txt"
+            })
+        ));
+        for other in [
+            argv(&["refs", "s:a"]),
+            argv(&["refs", "--file", "p.txt"]),
+            argv(&["refs", "s:a", "s:b", "--file", "p.txt"]),
+            argv(&["refs", "s:a", "--file", "p.txt", "--owner-approved"]),
+            argv(&["refs", "s:a", "--file", "p.txt", "--file", "q.txt"]),
+            argv(&["refs", "s:a", "--file=p.txt"]),
         ] {
             assert!(parse(&other).is_none(), "{other:?}");
         }

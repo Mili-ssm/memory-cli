@@ -72,10 +72,12 @@ pub(super) fn refused(message: &str) -> Outcome {
 }
 
 /// A note that is part of the section, as it was read.
-struct Member {
-    path: PathBuf,
-    rel: String,
-    text: String,
+pub(super) struct Member {
+    pub path: PathBuf,
+    pub rel: String,
+    pub text: String,
+    /// Its `part_of_hash` field, when it has one.
+    pub stamp: Option<Value>,
 }
 
 /// `Path` order: component by component, by code point.
@@ -90,7 +92,7 @@ fn path_order(a: &str, b: &str) -> Ordering {
 
 /// `_part_of_notes`: the notes whose `part_of` is `reference`, sorted by path. `Err` for a member this port does not
 /// read as Python does.
-fn members_of(root: &Path, reference: &str) -> Result<Vec<Member>, Outcome> {
+pub(super) fn members_of(root: &Path, reference: &str) -> Result<Vec<Member>, Outcome> {
     let mut found = Vec::new();
     for (_, path, rel) in note_files(root) {
         let Some(text) = std::fs::read(&path)
@@ -111,7 +113,13 @@ fn members_of(root: &Path, reference: &str) -> Result<Vec<Member>, Outcome> {
                 "a note with a carriage return or a byte order mark",
             ));
         }
-        found.push(Member { path, rel, text });
+        let stamp = meta::get(&data, "part_of_hash").cloned();
+        found.push(Member {
+            path,
+            rel,
+            text,
+            stamp,
+        });
     }
     found.sort_by(|a, b| path_order(&a.rel, &b.rel));
     Ok(found)
@@ -126,7 +134,7 @@ pub(super) struct Planned {
 }
 
 /// `_log_group_ahead`: one entry per file, sharing the group, holding its text before and the digest of its text after.
-fn group_entries(planned: &Planned, action: &str, group: &str, now: &str) -> String {
+pub(super) fn group_entries(planned: &Planned, action: &str, group: &str, now: &str) -> String {
     planned
         .changes
         .iter()
@@ -178,7 +186,7 @@ pub(super) fn finish(
 }
 
 /// The text of the synthesis, or Python's refusal for one that does not load (`load_one`).
-fn synthesis_text(path: &Path, handle: &str) -> Result<String, Stop> {
+pub(super) fn synthesis_text(path: &Path, handle: &str) -> Result<String, Stop> {
     let Some(text) = std::fs::read(path)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
