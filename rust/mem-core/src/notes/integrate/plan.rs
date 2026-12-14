@@ -369,8 +369,12 @@ impl<'a> Build<'a> {
                 new: bumped(&text, today).into_bytes(),
             })
             .collect();
-        if !changed.is_empty() {
-            plain_notes(self.root)?;
+        let names: Vec<String> = changed
+            .iter()
+            .map(|part| format!("{}#{}", part.handle, part.section))
+            .collect();
+        if !names.is_empty() {
+            readable_as_python_reads(self.root, &names)?;
         }
         for part in &changed {
             for edit in self.member_edits(part)? {
@@ -459,6 +463,26 @@ pub(in crate::notes) fn plain_notes(root: &Path) -> Result<(), Unjudged> {
     for (_, path, _) in note_files(root) {
         let bytes = std::fs::read(&path).map_err(|_| Unjudged)?;
         if bytes.contains(&b'\r') || bytes.starts_with(&BOM) {
+            return Err(Unjudged);
+        }
+    }
+    Ok(())
+}
+
+/// What [`plain_notes`] guards, for the parts a run changes: Python reads each note for `_part_of_notes` as bytes
+/// while `discover_notes` reads LF text; a note that starts with a byte order mark is not judged here (hands over). A note with a carriage
+/// return differs only when it could be a member of a changed part, whose `part_of` is then written in it:
+/// literally, or through an escape (a backslash), so a note with neither is no member for either reader.
+fn readable_as_python_reads(root: &Path, parts: &[String]) -> Result<(), Unjudged> {
+    for (_, path, _) in note_files(root) {
+        let bytes = std::fs::read(&path).map_err(|_| Unjudged)?;
+        if bytes.starts_with(&BOM) {
+            return Err(Unjudged);
+        }
+        if bytes.contains(&b'\r')
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && (text.contains('\\') || parts.iter().any(|part| text.contains(part.as_str())))
+        {
             return Err(Unjudged);
         }
     }

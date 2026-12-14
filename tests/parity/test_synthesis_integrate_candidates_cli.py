@@ -374,11 +374,13 @@ DEFERRED = {
     "a-topic-file-with-bad-yaml": (CANDIDATES, store_file("topics.yaml", "a: [unclosed\n")),
     "a-topic-file-with-odd-keys": (CANDIDATES, store_file("topics.yaml", "1: {}\nqueue: {}\n")),
     "a-rows-file-that-is-not-there": (["synthesis", "integrate", "rows.txt"], None),
-    "candidates-with-a-group": (["synthesis", "integrate", "--candidates", "--group", "g"], None),
-    "candidates-with-a-file": (["synthesis", "integrate", "--candidates", "rows.txt"], None),
-    "no-choice": (["synthesis", "integrate"], None),
+    # argparse's own refusals: only its wording (3.12 and 3.15 lay it out differently) is Python's
     "help": (["synthesis", "integrate", "--help"], None),
-    "joined": (["synthesis", "integrate", "--candidates=1"], None),
+    "a-flag-with-a-value": (["synthesis", "integrate", "--candidates=1"], None),
+    "two-rows-files": (["synthesis", "integrate", "a.txt", "b.txt"], None),
+    "an-unknown-option": (["synthesis", "integrate", "--candidates", "--nope"], None),
+    "a-group-without-its-value": (["synthesis", "integrate", "--candidates", "--group"], None),
+    "an-empty-rows-file-name": (["synthesis", "integrate", "--candidates", ""], None),
 }
 
 
@@ -391,6 +393,47 @@ def test_an_abbreviated_option_lists_as_the_whole_option_does(lone, machine, tmp
 def test_a_store_that_is_not_there_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, ["--root", "NOWHERE", *CANDIDATES])
     assert (code, out) == (2, "") and err.startswith("mem: the store folder does not exist"), err
+
+
+# Python's own refusal (not argparse's): the count of file, `--candidates` and `--recover`, and a group or expected
+# notes without a file. Native, byte for byte, with nothing written.
+MIXED = {
+    "no-choice": ["synthesis", "integrate"],
+    "candidates-with-a-group": ["synthesis", "integrate", "--candidates", "--group", "g"],
+    "candidates-with-a-file": ["synthesis", "integrate", "--candidates", "rows.txt"],
+    "a-file-before-the-flag": ["synthesis", "integrate", "rows.txt", "--candidates"],
+    "candidates-with-expected-notes": [
+        "synthesis",
+        "integrate",
+        "--candidates",
+        "--expect-notes",
+        "e",
+    ],
+    "candidates-with-recover": ["synthesis", "integrate", "--candidates", "--recover"],
+    "a-group-alone": ["synthesis", "integrate", "--group", "g"],
+    "a-joined-group": ["synthesis", "integrate", "--candidates", "--group=g"],
+    "an-abbreviated-group": ["synthesis", "integrate", "--candidates", "--grou", "g"],
+}
+
+
+@pytest.mark.parametrize("case", MIXED, ids=str)
+def test_a_mixed_or_empty_choice_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, MIXED[case])
+    assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--candidates", "--group", ""],
+        ["--candidates", "--expect-notes", ""],
+        ["--group", "g", "--candidates", "--group", ""],
+    ],
+    ids=" ".join,
+)
+def test_an_empty_group_or_expected_notes_is_no_option_at_all(args, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["synthesis", "integrate", *args])
+    assert (code, err) == (0, "") and out == run_one(lone, machine, tmp_path)[1]
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)

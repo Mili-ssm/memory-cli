@@ -715,9 +715,12 @@ def defers(rig, setup, extra=(), args=None):
     assert "mem-py" in err and code != 0, (code, err)
 
 
-def raw_crlf(work: Path) -> None:
-    path = store_of(work) / "knowledge/queue/n3.md"
-    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+def raw_crlf(rel: str = "knowledge/queue/n3.md") -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = store_of(work) / rel
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+
+    return setup
 
 
 def link_journal(work: Path) -> None:
@@ -746,7 +749,10 @@ DEFERRED = {
     "non-ascii-claim": together(
         write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("Ñandú runs."))
     ),
-    "crlf-note-elsewhere": together(write_rows(row("n1")), raw_crlf),
+    # a note that could be a member of the changed part: Python reads it as bytes, this port as LF text
+    "crlf-member-of-the-changed-part": together(
+        write_rows(row("n1")), raw_crlf("knowledge/queue/joined.md")
+    ),
     "rows-file-missing": lambda work: None,
     "rows-file-not-utf8": write_rows(raw=b"\xff\xfe"),
     "claim-with-code": together(
@@ -772,6 +778,20 @@ def link_target(rel: str) -> Callable[[Path], None]:
         (store_of(work) / rel).symlink_to(elsewhere)
 
     return setup
+
+
+@pytest.mark.parametrize("rel", ["knowledge/queue/n3.md", "knowledge/queue/m2.md"])
+def test_a_crlf_note_that_is_no_member_of_a_changed_part_is_read_natively(
+    rel, lone, machine, tmp_path
+):
+    (code, out, err), _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        together(write_rows(row("n1", "plain")), raw_crlf(rel)),
+        ["--group", GROUP],
+    )
+    assert (code, err) == (0, "") and f"group\t{GROUP}" in out.splitlines()
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))
@@ -828,8 +848,39 @@ def test_other_forms_of_the_command_are_left_to_python(extra, rig):
     defers(rig, write_rows(row("n1")), extra)
 
 
-def test_a_group_without_a_file_is_left_to_python(rig):
-    defers(rig, write_rows(row("n1")), args=lambda _: ["synthesis", "integrate", "--group", GROUP])
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["--group", GROUP],
+        ["--expect-notes", "x.json"],
+        [],
+        ["--candidates", "--group", GROUP],
+        ["--group", GROUP, "--candidates"],
+    ],
+    ids=" ".join,
+)
+def test_a_group_or_expected_notes_without_a_file_is_refused_natively(
+    words, lone, machine, tmp_path
+):
+    (code, out, err), _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        write_rows(row("n1")),
+        args=lambda _: ["synthesis", "integrate", *words],
+    )
+    assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
+
+
+def test_a_group_before_the_file_is_read_natively(lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        write_rows(row("n1")),
+        args=lambda work: ["synthesis", "integrate", "--group", GROUP, str(rows_path(work))],
+    )
+    assert (code, err) == (0, "") and f"group\t{GROUP}" in out.splitlines()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
