@@ -1,9 +1,13 @@
 //! Mirrors `trim_logs` and `trim_logs_locked` of `memory_cli/core/store_history/commit.py`: the `.curation-log`
 //! entries older than 30 days are blanked, once git holds the older states.
 //!
-//! A removed entry becomes an empty line, not a missing one. [`unread`] tells before any effect whether this port
-//! reads every log line as Python does; a line it cannot judge, or a log with a carriage return (Python reads text
-//! with universal newlines and writes back `\n`), is Python's.
+//! A removed entry becomes an empty line, not a missing one. Logs are read as Python's `read_text` does (universal
+//! newlines: `\r\n` and a lone `\r` end a line like `\n`) and written back joined by `\n`. [`unread`] tells before
+//! any effect whether this port reads every log line as Python does; a line it cannot judge is Python's. A line
+//! appended after that check is re-checked under the lock ([`trim_logs_locked`]).
+//!
+//! Python's `trim_logs` says: "Call it only for a store whose git history is intact." The callers gate it: a
+//! curation pass trims only when the commit did not fail and no automatic run holds the store.
 
 use super::commit::lock;
 use super::point::LOCK_WAIT;
@@ -49,10 +53,16 @@ fn logs(store: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The lines of a log Python reads as text; `None` for a log it cannot read.
+/// The lines of a log Python reads as text (`read_text`: universal newlines); `None` for a log it cannot read.
 fn lines_of(path: &Path) -> Option<Vec<String>> {
     let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
-    Some(text.split('\n').map(str::to_owned).collect())
+    Some(
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .split('\n')
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Microseconds since the epoch of a `%Y-%m-%dT%H:%M:%SZ` time of canonical shape; `Err(())` for a shape this port
@@ -125,9 +135,6 @@ pub fn unread(store: &Path, now: Duration) -> Option<&'static str> {
         let Some(lines) = lines_of(&path) else {
             continue;
         };
-        if lines.iter().any(|line| line.contains('\r')) {
-            return Some("a curation log with a carriage return");
-        }
         if lines.iter().any(|line| age(line, cutoff) == Age::Unsure) {
             return Some("a curation log line only Python's json or strptime reads");
         }
@@ -157,17 +164,28 @@ fn trim(store: &Path, now: Duration) {
 }
 
 /// `trim_logs_locked`: [`trim`] under the commit lock; nothing when the lock stays busy (the next pass trims).
+///
+/// Precondition (Python's): the store's git history is intact; the caller trims only after a commit that did not
+/// fail and while no automatic run holds the store. The logs are checked again under the lock: a line only Python
+/// reads, appended since [`unread`] looked, leaves every log as it is (the next pass trims).
 pub fn trim_logs_locked(store: &Path, now: Duration) {
-    let Ok(file) = lock(&store.join(".git"), LOCK_WAIT) else {
+    trim_waiting(store, now, LOCK_WAIT);
+}
+
+fn trim_waiting(store: &Path, now: Duration, wait: Duration) {
+    let Ok(file) = lock(&store.join(".git"), wait) else {
         return;
     };
-    trim(store, now);
+    if unread(store, now).is_none() {
+        trim(store, now);
+    }
     locks::release(file);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Age, age, cutoff, micros, trim_logs_locked, unread};
+    use super::{Age, age, cutoff, lock, micros, trim_logs_locked, trim_waiting, unread};
+    use crate::platform::locks;
     use std::time::Duration;
 
     /// 2024-03-01T00:00:00Z.
@@ -239,14 +257,53 @@ mod tests {
     }
 
     #[test]
-    fn a_log_with_a_carriage_return_or_a_line_only_python_reads_is_left_to_it() {
+    fn only_a_line_python_alone_reads_is_unread_and_a_carriage_return_is_not() {
         let store = tempfile::tempdir().expect("tempdir");
         let log = store.path().join(".curation-log");
         std::fs::write(&log, "{}\r\n").expect("write");
-        assert!(unread(store.path(), NOW).is_some());
+        assert_eq!(unread(store.path(), NOW), None);
         std::fs::write(&log, "{\"t\": NaN}\n").expect("write");
         assert!(unread(store.path(), NOW).is_some());
         std::fs::write(&log, "{}\n").expect("write");
         assert_eq!(unread(store.path(), NOW), None);
+    }
+
+    #[test]
+    fn a_crlf_or_lone_cr_log_is_trimmed_and_written_back_with_newlines() {
+        let store = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(store.path().join(".git")).expect("mkdir");
+        let log = store.path().join(".curation-log");
+        let (old, new) = (line("2020-01-01T00:00:00Z"), line("2024-02-29T00:00:00Z"));
+        for sep in ["\r\n", "\r"] {
+            std::fs::write(&log, format!("{old}{sep}{new}{sep}")).expect("write");
+            trim_logs_locked(store.path(), NOW);
+            let text = std::fs::read_to_string(&log).expect("read");
+            assert_eq!(text, format!("\n{new}\n"), "{sep:?}");
+        }
+    }
+
+    #[test]
+    fn a_busy_commit_lock_leaves_the_logs() {
+        let store = tempfile::tempdir().expect("tempdir");
+        let git = store.path().join(".git");
+        std::fs::create_dir(&git).expect("mkdir");
+        let log = store.path().join(".curation-log");
+        let text = format!("{}\n", line("2020-01-01T00:00:00Z"));
+        std::fs::write(&log, &text).expect("write");
+        let held = lock(&git, Duration::ZERO).expect("lock");
+        trim_waiting(store.path(), NOW, Duration::ZERO);
+        locks::release(held);
+        assert_eq!(std::fs::read_to_string(&log).expect("read"), text);
+    }
+
+    #[test]
+    fn a_line_only_python_reads_appended_before_the_lock_leaves_every_log() {
+        let store = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(store.path().join(".git")).expect("mkdir");
+        let log = store.path().join(".curation-log");
+        let text = format!("{}\n{{\"t\": NaN}}\n", line("2020-01-01T00:00:00Z"));
+        std::fs::write(&log, &text).expect("write");
+        trim_logs_locked(store.path(), NOW);
+        assert_eq!(std::fs::read_to_string(&log).expect("read"), text);
     }
 }

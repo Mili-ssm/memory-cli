@@ -9,8 +9,7 @@
 //! is not new), a state file of the data folder only Python's json reads, a last pass day at the end of the date range
 //! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. A `--done`
 //! commit leaves to `mem-py` what `history commit` does (no git, a name that is not text, a store path pathlib prints
-//! differently, a sync Python must answer) and a curation log line only Python's `json` or `strptime` reads, or one
-//! with a carriage return. So do the rest
+//! differently, a sync Python must answer) and a curation log line only Python's `json` or `strptime` reads. So do the rest
 //! of the command (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) and a queue
 //! this port does not word like Python.
 

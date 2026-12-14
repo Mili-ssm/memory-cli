@@ -1,9 +1,9 @@
 //! The commit point of a command: `common._commit_points` of `memory_cli/commands/common.py`, shared by the commands
 //! that end by committing the store (`mem history commit`, `mem curate --done`).
 //!
-//! Read, decide, write: [`decide`] and [`start_sync`] read what tells a call this port can finish from one Python
-//! must answer, before any effect; [`commit_and_sync`] then commits and syncs, and [`settle`] logs what happened and
-//! words it for stderr. The validator that holds files back is `mem check`, which sits above this module: the caller
+//! Read, decide, write: [`decide`] and [`start_sync`] read the store, before any effect, and decide whether this port
+//! can finish the call or Python must answer it; then [`commit_with`] and [`sync_after`] write (commit, sync), and
+//! [`settle`] logs what happened and words it for stderr. The validator that holds files back is `mem check`, which sits above this module: the caller
 //! passes it as a [`Judge`].
 
 use super::commit::{

@@ -5,7 +5,7 @@ a failure or a push word goes to stderr (the exit stays 0), and the `.curation-l
 blanked once the commit went well and no automatic run holds the store. Machines, repository comparison and push
 fixtures are those of `test_history_commit_cli.py`, whose commit this one shares. Native cases run the lone binary
 (no `mem-py` beside it), so a deferral fails them; the deferral cases show that nothing was written before the hand
-over: a log line only Python's `json` or `strptime` reads, a log with a carriage return, no git, a name that is
+over: a log line only Python's `json` or `strptime` reads, no git, a name that is
 not text.
 """
 
@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 from parity.curate_world import record
 from parity.history_commit_world import (
+    HELD,
     ahead,
     break_note,
     build,
@@ -108,6 +109,11 @@ def test_the_pass_ends_with_the_commit_python_makes(setup, lone, machine, tmp_pa
     assert (code, err) == (0, "")
 
 
+def test_a_pass_over_the_global_scope_alone_commits_the_store(lone, machine, tmp_path):
+    [result] = compare(lone, machine, tmp_path, [Call([*DONE, "--global"])], global_memory)
+    assert result[0] == 0
+
+
 def test_a_failed_commit_is_worded_and_leaves_the_exit_and_the_logs(lone, machine, tmp_path):
     def locked(work: Path) -> None:
         write(store_of(work) / ".git" / "index.lock", "")
@@ -156,9 +162,48 @@ def test_the_entries_older_than_thirty_days_are_blanked_in_every_log(text, lone,
     run_one(lone, machine, tmp_path, logs(text))
 
 
-def test_the_logs_stay_while_an_automatic_run_holds_the_store(lone, machine, tmp_path):
+@pytest.mark.parametrize(
+    "text",
+    [
+        entry(OLD).replace("\n", "\r\n") + entry(NEW).replace("\n", "\r\n"),
+        entry(OLD).replace("\n", "\r") + entry(NEW).replace("\n", "\r"),
+        entry(OLD) + entry(NEW).replace("\n", "\r\n"),
+    ],
+    ids=["crlf", "lone-cr", "mixed"],
+)
+def test_a_log_with_carriage_returns_is_trimmed_as_python_reads_it(text, lone, machine, tmp_path):
+    def raw(work: Path) -> None:
+        for name in LOGS:
+            write(store_of(work) / name, text.encode())
+
+    run_one(lone, machine, tmp_path, raw)
+
+
+@pytest.mark.parametrize("text", [entry(OLD), entry(OLD).replace("\n", "\r\n")], ids=["lf", "crlf"])
+def test_the_logs_stay_while_an_automatic_run_holds_the_store(text, lone, machine, tmp_path):
+    def raw(work: Path) -> None:
+        for name in LOGS:
+            write(store_of(work) / name, text.encode())
+
     try:
-        run_one(lone, machine, tmp_path, chain(hold_curation_lock(), logs(entry(OLD))))
+        run_one(lone, machine, tmp_path, chain(hold_curation_lock(), raw))
+    finally:
+        release_held()
+
+
+def test_a_busy_commit_lock_leaves_the_logs(lone, machine, tmp_path):
+    """Python waits 10 s for the lock a held `mem-commit.lock` keeps, then trims nothing; the commit fails too."""
+
+    def held(work: Path) -> None:
+        from memory_cli.core.platform import locks  # ruff: ignore[import-outside-top-level] - only this case needs it
+
+        fd = locks.open_lock(store_of(work) / ".git" / "mem-commit.lock", 0o644)
+        HELD.append(fd)
+        locks.try_lock(fd)
+        logs(entry(OLD))(work)
+
+    try:
+        run_one(lone, machine, tmp_path, held)
     finally:
         release_held()
 
@@ -183,10 +228,10 @@ def test_a_commit_ahead_of_its_upstream_is_pushed(lone, machine, tmp_path):
 # --- what Python answers --------------------------------------------------------------------------------------------------
 
 DEFERRED = {
-    "log-with-a-carriage-return": ({}, logs("{}\r\n")),
     "log-line-with-nan": ({}, logs('{"t": NaN}\n')),
     "log-time-read-leniently": ({}, logs(entry("2020-1-1T0:0:0Z"))),
-    "no-git-on-path": ({"PATH": "/nonexistent"}, touch_note),
+    # `Path` too: on Windows `os.environ` names the variable so and both reach the child
+    "no-git-on-path": ({"PATH": "/nonexistent", "Path": "/nonexistent"}, touch_note),
 }
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
     DEFERRED["name-that-is-not-text"] = ({}, odd_name)
