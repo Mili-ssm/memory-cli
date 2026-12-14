@@ -109,11 +109,15 @@ pub(in crate::notes) fn bumped(text: &str, today: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut done = false;
     for line in head.split_inclusive('\n') {
-        if !done && line.starts_with("updated:") {
+        // `^updated:[ \t]*[^\r\n]*(?=\r?$)`: the value runs to the line end or a CR just before it, which is kept;
+        // a line with a CR elsewhere does not match, and the search goes on
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let value_end = content.strip_suffix('\r').map_or(content.len(), str::len);
+        if !done && content.starts_with("updated:") && !content[..value_end].contains('\r') {
             out.push_str("updated: '");
             out.push_str(today);
             out.push('\'');
-            out.push_str(&line[line.trim_end_matches('\n').len()..]);
+            out.push_str(&line[value_end..]);
             done = true;
         } else {
             out.push_str(line);

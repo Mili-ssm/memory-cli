@@ -15,6 +15,7 @@ Python words it.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -217,6 +218,10 @@ def test_the_file_is_extended_as_it_was_stored(case, lone, machine, tmp_path):
     setup = store_file(f"syntheses/{name}.md", stored)
     code, _, err = run_one(lone, machine, tmp_path, add(f"s:{name}"), part(), setup=setup)
     assert code == 0, err
+    if re.search(r"^updated:[^\n]*\r\n", stored, re.MULTILINE):
+        # the compare reads a frontmatter as YAML: check here that the CR of the rewritten date stays, as in Python
+        written = (tmp_path / "m" / "home" / "store" / "syntheses" / f"{name}.md").read_bytes()
+        assert re.search(rb"^updated: '[0-9-]+'\r\n", written, re.MULTILINE), written
 
 
 def test_the_reference_may_leave_out_its_prefix(lone, machine, tmp_path):

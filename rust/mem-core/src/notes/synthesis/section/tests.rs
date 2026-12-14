@@ -262,3 +262,19 @@ fn a_section_is_taken_out_with_its_text_and_the_file_ends_in_one_newline() {
         "the summary cannot be renamed or removed"
     );
 }
+
+#[test]
+fn the_date_is_bumped_keeping_the_carriage_return_of_its_line() {
+    use super::bumped;
+    let crlf = "---\r\ntitle: T\r\nupdated: 2026-12-02\r\n---\r\n\r\n## Summary\r\n";
+    assert_eq!(
+        bumped(crlf, "2026-12-14"),
+        crlf.replace("updated: 2026-12-02", "updated: '2026-12-14'")
+    );
+    // `[^\r\n]*(?=\r?$)` does not match a line with a CR inside: the next `updated:` line is the one changed
+    let inner = "---\nupdated: a\rb\nupdated: 2026-12-02\n---\n";
+    assert_eq!(
+        bumped(inner, "2026-12-14"),
+        "---\nupdated: a\rb\nupdated: '2026-12-14'\n---\n"
+    );
+}
