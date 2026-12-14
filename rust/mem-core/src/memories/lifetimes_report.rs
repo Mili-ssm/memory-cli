@@ -5,7 +5,7 @@
 //! `lifetimes.merged` does. A case Python words with an exception this port cannot name, or resolves by writing
 //! (the registry of projects), is [`Outcome::Defer`].
 
-use super::lifetimes::{Layer, Row, forget_below_lapsed, layers, merged, path_text};
+use super::lifetimes::{Layer, Row, layers, merged, path_text, problems};
 use super::locations::Locations;
 use super::{Outcome, Scope, done};
 use crate::config::Env;
@@ -36,21 +36,8 @@ fn load(layers: &[Layer]) -> Option<Found> {
     {
         return None;
     }
-    let mut problems: Vec<String> = layers
-        .iter()
-        .filter_map(|layer| layer.read_problem.clone())
-        .collect();
-    for layer in layers.iter().rev() {
-        problems.extend(layer.problems.iter().cloned());
-    }
     let rows = merged(layers);
-    if let Some((forget, lapsed)) = forget_below_lapsed(&rows) {
-        let (days, source) = (forget.days.unwrap_or_default(), &forget.source);
-        problems.push(format!(
-            "{source}: forget_after ({days}) is below lapsed ({lapsed}): capture and corroboration still read \
-             memories that search treats as forgotten"
-        ));
-    }
+    let problems = problems(layers, &rows);
     Some(Found { rows, problems })
 }
 
@@ -233,24 +220,32 @@ mod tests {
     }
 
     #[test]
-    fn a_yaml_error_is_left_to_python() {
+    fn a_yaml_error_is_worded_with_its_class() {
         let world = world();
         std::fs::write(world.store.join("mem-store.yaml"), "lifetimes: {state: 3\n")
             .expect("written");
-        assert_eq!(
-            printed(&world.env(), &world.project, Some(&world.store)),
-            None
+        let out = printed(&world.env(), &world.project, Some(&world.store)).expect("answered");
+        let marker = world.store.join("mem-store.yaml");
+        assert!(
+            out.ends_with(&format!(
+                "\nproblems\n{}: not valid YAML (ParserError)\n",
+                marker.display()
+            )),
+            "{out}"
         );
     }
 
     #[test]
-    fn a_carriage_return_is_left_to_python() {
+    fn a_crlf_file_reads_as_on_lf_and_a_lone_carriage_return_is_left_to_python() {
         let world = world();
-        std::fs::write(
-            world.store.join("mem-store.yaml"),
-            "lifetimes:\r\n  finding: 10\r\n",
-        )
-        .expect("written");
+        let marker = world.store.join("mem-store.yaml");
+        std::fs::write(&marker, "lifetimes:\r\n  finding: 10\r\n").expect("written");
+        let out = printed(&world.env(), &world.project, Some(&world.store)).expect("answered");
+        assert!(
+            out.contains(&format!("finding\t10\t{}\n", marker.display())),
+            "{out}"
+        );
+        std::fs::write(&marker, "lifetimes:\r  finding: 10\r").expect("written");
         assert_eq!(
             printed(&world.env(), &world.project, Some(&world.store)),
             None

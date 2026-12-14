@@ -6,7 +6,7 @@
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
 //! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
 //! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
-//! run, a project the store links by its remote, settings Python reports problems about) is decided before the
+//! run, a project the store links by its remote, a settings file whose problem only Python can word) is decided before the
 //! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
 //! could not read it again.
@@ -429,7 +429,7 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
     let body_path = body_path_of(call.body_file)?;
     let project_folder = target.project.is_some().then_some(target.folder.as_path());
     let Some(lifetimes) = load_for(call.env, call.store, project_folder, target.scope) else {
-        return defer_unported("settings Python reports problems about");
+        return defer_unported("a settings problem only Python can word");
     };
     let (end, end_refusal) = match end_choice(call.end_flags(), call.kind, call.today, &lifetimes) {
         Ok(end) => (end, None),
@@ -720,13 +720,16 @@ pub fn run(call: &Call) -> Remembered {
         },
     };
     // Python refuses two end flags after the link and before the lock, once its term check made the global list
+    // what Python prints about the settings (`lifetimes_for`) comes right after that term check
     let outcome = match plan.end_refusal.take() {
         Some(refusal) => plan
             .screened
             .make_list()
-            .map_or_else(|deferral| deferral, |()| refusal),
-        None => deferral_before_lock(call, &plan)
-            .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan))),
+            .map_or_else(|deferral| deferral, |()| plan.lifetimes.announced(refusal)),
+        None => deferral_before_lock(call, &plan).unwrap_or_else(|| {
+            plan.lifetimes
+                .announced(run_locked(call.env, || apply(call, &plan)))
+        }),
     };
     // a notice that the store holds the folder is Python's to print again when it takes the call over
     let announced = if matches!(outcome, Outcome::Defer(_)) && !linking.written {

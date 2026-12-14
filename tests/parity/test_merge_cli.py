@@ -462,3 +462,75 @@ def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(
         ["merge", "keep", "drop"],
         setup=seed_registry(registry),
     )
+
+
+SETTINGS_PROBLEMS: dict[str, tuple[str, bytes, list[str]]] = {
+    "a-bad-entry": ("home/proj/.memory/mem-project.yaml", b"lifetimes:\n  lesson: 0\n", []),
+    "forget-after-below-lapsed": (
+        "home/store/mem-store.yaml",
+        b"lifetimes:\n  forget_after: 10\n",
+        [],
+    ),
+    "invalid-yaml": ("home/proj/.memory/mem-project.yaml", b"lifetimes: [\n", []),
+    "a-key-that-is-not-text": (
+        "home/config/agent-memory/settings.yaml",
+        b"lifetimes:\n  1: 3\n  null: 2\n",
+        [],
+    ),
+    "crlf-with-a-problem": (
+        "home/proj/.memory/mem-project.yaml",
+        b"lifetimes:\r\n  lesson: 0\r\n",
+        [],
+    ),
+    "a-global-pair": ("home/store/mem-store.yaml", b"lifetimes:\n  lesson: 0\n", ["--global"]),
+    "a-session-pair": ("home/proj/.memory/mem-project.yaml", b"lifetimes:\n  lesson: 0\n", []),
+}
+
+
+@pytest.mark.parametrize("case", list(SETTINGS_PROBLEMS))
+def test_the_problems_in_the_settings_are_printed_before_the_answer(case, lone, machine, tmp_path):
+    relative, text, extra = SETTINGS_PROBLEMS[case]
+    names = {
+        "a-global-pair": ("g-keep", "g-drop"),
+        "a-session-pair": ("session", "session-two"),
+    }.get(case, ("keep", "drop"))
+
+    def setup(work: Path) -> None:
+        path = work / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text)
+
+    [(_, _, err)] = compare(lone, machine, tmp_path, [Call(["merge", *extra, *names])], setup)
+    assert err.startswith("mem: ")
+
+
+def test_the_problems_are_not_printed_when_the_claims_are_refused_first(lone, machine, tmp_path):
+    """Python loads the settings after the check of the claims: a refusal there prints nothing about them."""
+
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / ".memory" / "mem-project.yaml").write_bytes(
+            b"lifetimes:\n  lesson: 0\n"
+        )
+
+    [(code, _, err)] = compare(
+        lone, machine, tmp_path, [Call(["merge", "negated", "negating"])], setup
+    )
+    assert code == 2 and "lifetimes" not in err
+
+
+def test_a_lone_carriage_return_in_the_settings_hands_the_merge_to_python(
+    lone, beside, machine, tmp_path
+):
+    calls = [Call(["merge", "keep", "drop"])]
+
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / ".memory" / "mem-project.yaml").write_bytes(
+            b"lifetimes:\r  lesson: 0\r"
+        )
+
+    compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    setup(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert "mem-py" in err and code != 0 and snapshot(work) == before
