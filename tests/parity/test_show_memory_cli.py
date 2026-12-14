@@ -188,7 +188,9 @@ def build(root: Path) -> Machine:
         newline="\n",
     )
     project_records(machine.project / ".memory")
-    record(machine.project / ".memory", "n")  # a memory named like the note: the note wins a bare `n`
+    record(
+        machine.project / ".memory", "n"
+    )  # a memory named like the note: the note wins a bare `n`
     project_syntheses(machine.project / ".memory" / "syntheses")
     global_records(machine.store / "memories")
     workspace = machine.root / "home" / "ws"

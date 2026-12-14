@@ -435,7 +435,7 @@ fn synthesis_part(call: &Mixed, arg: &str) -> Result<Part, Deferral> {
             failed: true,
             ..Part::default()
         },
-        Answer::Defer => return cli::unported("a shown memory this port cannot answer"),
+        Answer::Defer(why) => return cli::unported(why),
     })
 }
 
@@ -620,7 +620,7 @@ fn show_syntheses(
                 messages.push(format!("mem: {message}\n"));
                 blocks.push(block);
             }
-            Answer::Defer => return cli::unported("a shown memory this port cannot answer"),
+            Answer::Defer(why) => return cli::unported(why),
         }
     }
     let found = messages.is_empty();
