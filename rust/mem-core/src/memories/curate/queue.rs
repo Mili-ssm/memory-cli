@@ -401,6 +401,10 @@ fn worse_lines(scopes: &[Scoped<'_>], settings: &Settings<'_>) -> Result<Vec<Str
 }
 
 /// The last two tallies of a lesson, each up to the day of the next version, the last up to today.
+///
+/// # Errors
+/// [`Unsupported`] when `days_between` has no answer for a tally (a day that does not parse as a date, or two days
+/// too far apart): Python's own date arithmetic decides there.
 fn tally_lines(memory: &Memory, today: &str) -> Result<Vec<String>, Unsupported> {
     let all = tallies(memory);
     let first = all.len().saturating_sub(2);
@@ -552,7 +556,7 @@ fn no_synthesis_lines(scopes: &[Scoped<'_>], today: &str) -> Vec<String> {
 /// `_curate_report`: every decision the owner or the pipeline has to take, as the lines `mem curate` prints.
 ///
 /// # Errors
-/// [`Unsupported`] for a day Python's date arithmetic overflows on, in the tallies of a lesson that got worse.
+/// [`Unsupported`] for a day the tallies of a lesson that got worse cannot be dated from (see `tally_lines`).
 pub(super) fn lines(
     scopes: &[Scoped<'_>],
     settings: &Settings<'_>,

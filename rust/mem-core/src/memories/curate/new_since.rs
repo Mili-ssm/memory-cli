@@ -4,9 +4,10 @@
 //! The notes half (the notes of the store, the integrate log, the file times) is the caller's: it sits above
 //! `memories` in the module order.
 
-use super::{Call, Places, places};
+use super::Call;
 use crate::files::{is_dir, resolve};
 use crate::memories::curation::Passes;
+use crate::memories::search::Folders;
 use crate::memories::{Outcome, Scope, defer_unported, load_memories};
 use jiff::tz::TimeZone;
 use std::path::PathBuf;
@@ -44,8 +45,14 @@ fn day_after(day: &str) -> Option<String> {
 /// # Errors
 /// An [`Outcome`] deferral for a location, state file or local time only Python resolves.
 pub fn memory_files(call: &Call<'_>, zone: &TimeZone) -> Result<MemoryFiles, Outcome> {
-    let places: Places = places(call)?;
-    let Some(folder) = places.global.filter(|folder| is_dir(folder)) else {
+    // Python resolves the global folder only: a project that cannot be reached is not looked at
+    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
+        return defer_unported("a location Python resolves with side effects");
+    };
+    let Ok(global) = folders.memories_root(call.store) else {
+        return defer_unported("a global folder Python resolves differently");
+    };
+    let Some(folder) = global.filter(|folder| is_dir(folder)) else {
         return Ok(MemoryFiles {
             paths: Vec::new(),
             after_pass: None,

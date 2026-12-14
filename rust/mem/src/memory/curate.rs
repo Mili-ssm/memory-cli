@@ -5,9 +5,11 @@
 //! queue (`mem_core::notes::curate_notes`; Python looks at `--notes` before the scope and `--done`, so they do not
 //! change it). `--new-since EPOCH` counts the files written since a time: the global memories and the notes of the
 //! store whose file time is after the epoch and after the local midnight that follows the last pass over the global
-//! folder. A store with an integrate log (`.curation-log`: a note it wrote is not new), a local midnight the time zone
-//! repeats or skips, and file times on Windows go to `mem-py`, as do the rest (`apply`, `--safe`, `--from`, an `=`
-//! form, an abbreviation, `--help`, a parse error) and a queue this port does not word like Python.
+//! folder. What `--new-since` still leaves to `mem-py`: a store with an integrate log (`.curation-log`: a note it wrote
+//! is not new), a state file of the data folder only Python's json reads, a last pass day at the end of the date range
+//! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. So do the rest
+//! of the command (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) and a queue
+//! this port does not word like Python.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
