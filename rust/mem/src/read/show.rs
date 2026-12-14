@@ -245,6 +245,18 @@ fn gate_without_store(request: &Request, named: Option<&Path>, env: &Env) -> Res
             .iter()
             .zip(found)
             .all(|(path, found)| handle(path) || found);
+        // a memory name with `/` or ending `.md` passes Python's no-store gate, then `show` reads it as a note path
+        // with no store and fails with a traceback
+        // case-sensitive, as Python's `str.endswith`
+        let note_like = |path: &String| path.contains('/') || path.as_bytes().ends_with(b".md");
+        if all_found
+            && request
+                .paths
+                .iter()
+                .any(|path| !handle(path) && note_like(path))
+        {
+            return Err(cli::unported("a memory name Python reads as a note path"));
+        }
     }
     if !all_found {
         return Err(match named {

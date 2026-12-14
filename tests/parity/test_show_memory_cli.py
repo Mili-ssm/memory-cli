@@ -63,6 +63,7 @@ def record(folder: Path, handle: str, *extra: str, claim: str | None = None, bod
 
 def project_records(folder: Path) -> None:
     record(folder, "plain")
+    record(folder, "dotted.md")  # a handle ending `.md` reads as a note path, never a memory name
     record(
         folder,
         "full",
@@ -494,6 +495,7 @@ NO_STORE = {
     "bare-name-and-handle": ([SHOW, "m:full", "plain"], {}),
     "bare-name-found-in-a-parent": ([SHOW, "tracked"], {"where": NESTED}),
     "bare-name-that-finds-none": ([SHOW, "nope"], {}),
+    "handle-ending-md": ([SHOW, "m:dotted.md"], {}),
     "bare-name-found-and-none": ([SHOW, "plain", "nope"], {}),
     "bare-prefix-is-no-find": ([SHOW, "uniq"], {}),
     "handle-and-note-path": ([SHOW, "m:plain", "knowledge/d/n.md"], {}),
@@ -557,7 +559,10 @@ NO_STORE_DEFERRED = {
     "named-project": ([SHOW, "m:plain", "--project", "child"], {}),
     # a sandboxed refusal of the missing store is worded by Python
     "sandboxed-note-path": ([SHOW, "a/b.md"], {"MEM_SANDBOX": "1"}),
+    # a memory name ending `.md` passes Python's gate, then is read as a note path with no store (a traceback)
+    "memory-name-ending-md": ([SHOW, "dotted.md"], {}),
 }
+PYTHON_CRASHES = {"memory-name-ending-md"}
 
 
 @pytest.mark.parametrize("case", list(NO_STORE_DEFERRED))
@@ -567,7 +572,8 @@ def test_what_the_binary_leaves_to_python_without_a_store_is_left_before_any_wri
     args, env = NO_STORE_DEFERRED[case]
     world = storeless(machine)
     call = Call(args, env=env)
-    compare(beside, world, tmp_path / "beside", [call], CHILD)
+    if case not in PYTHON_CRASHES:  # a traceback names the launcher's own path
+        compare(beside, world, tmp_path / "beside", [call], CHILD)
     work = reset(world, tmp_path / "lone")
     CHILD(work)
     before = snapshot(work)
