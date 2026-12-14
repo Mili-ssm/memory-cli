@@ -130,9 +130,14 @@ mod tests {
     use super::{Words, parse};
     use crate::cli::argv;
 
-    fn form(words: &[&str]) -> Option<Option<String>> {
+    /// The form named, `refused` for Python's mixed-choice refusal and `unread` for a line this parser leaves.
+    fn form(words: &[&str]) -> String {
         let given = argv(words);
-        parse(&given).map(|found| found.form().map(|form| format!("{form:?}")))
+        parse(&given).map_or("unread".to_owned(), |found| {
+            found
+                .form()
+                .map_or("refused".to_owned(), |form| format!("{form:?}"))
+        })
     }
 
     #[test]
@@ -179,14 +184,11 @@ mod tests {
 
     #[test]
     fn the_form_follows_pythons_count_and_its_group_rule() {
-        assert_eq!(form(&["--candidates"]), Some(Some("Candidates".into())));
-        assert_eq!(form(&["--recover"]), Some(Some("Recover".into())));
-        assert_eq!(form(&["r.txt"]), Some(Some("Rows(\"r.txt\")".into())));
+        assert_eq!(form(&["--candidates"]), "Candidates");
+        assert_eq!(form(&["--recover"]), "Recover");
+        assert_eq!(form(&["r.txt"]), "Rows(\"r.txt\")");
         // an empty group is falsy: it does not make the call mixed
-        assert_eq!(
-            form(&["--recover", "--group", ""]),
-            Some(Some("Recover".into()))
-        );
+        assert_eq!(form(&["--recover", "--group", ""]), "Recover");
         for refused in [
             &[][..],
             &["--candidates", "--recover"],
@@ -196,7 +198,7 @@ mod tests {
             &["--group", "g"],
             &["--expect-notes", "j", "--recover"],
         ] {
-            assert_eq!(form(refused), Some(None), "{refused:?}");
+            assert_eq!(form(refused), "refused", "{refused:?}");
         }
     }
 }
