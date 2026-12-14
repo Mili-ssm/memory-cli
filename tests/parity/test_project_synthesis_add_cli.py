@@ -5,8 +5,9 @@ each case resets a copy, runs the command through `mem-py`, resets again and run
 stderr and every file and folder under the machine are compared. The native cases run a binary with no `mem-py` beside
 it, so a deferral fails; the deferral cases show that the binary writes nothing (no file, no folder) and hands the call
 over. Native: every successful `add` (a file or standard input as the text, a new file or a part added or replaced).
-Native too: the refusals of the paths and of the heading and text (Python's words, exit 2). Python's: `list`, `confirm`,
-every other refusal (name, a symlink, a file that does not load).
+Native too: the refusals of the paths and of the heading and text (Python's words, exit 2) and a symlink on the way to
+the file (`mem: refused: <path> is a symlink`, exit 2). Python's: `list`, `confirm`, every other refusal (name, a file
+that does not load).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.write_cli_world import (
+    LAUNCHER,
     Call,
     Machine,
     compare,
@@ -476,50 +478,6 @@ DEFERRED = {
     "text-missing": (add(body="nowhere.txt"), {}, None),
     "text-directory": (add(body="src"), {}, None),
     "text-not-utf8": (add(), {}, raw_body(b"caf\xe9\n")),
-    "memory-is-a-link": (add(), {}, with_body(BODY, link("", "away", directory=True))),
-    "syntheses-is-a-link": (add(), {}, with_body(BODY, link("syntheses", "away", directory=True))),
-    "memory-link-to-a-folder-with-the-file": (
-        add(),
-        {},
-        with_body(
-            BODY,
-            home_file("away/syntheses/plans.md", GOOD_FILE),
-            link("", "away", directory=True),
-        ),
-    ),
-    "memory-link-to-a-folder-with-syntheses": (
-        add(),
-        {},
-        with_body(
-            BODY,
-            home_file("away/syntheses/other.md", GOOD_FILE),
-            link("", "away", directory=True),
-        ),
-    ),
-    "syntheses-link-to-a-folder-with-the-file": (
-        add(),
-        {},
-        with_body(
-            BODY,
-            home_file("away/plans.md", GOOD_FILE),
-            link("syntheses", "away", directory=True),
-        ),
-    ),
-    "syntheses-link-to-a-folder-without-it": (
-        add(),
-        {},
-        with_body(
-            BODY,
-            home_file("away/other.md", GOOD_FILE),
-            link("syntheses", "away", directory=True),
-        ),
-    ),
-    "file-is-a-link": (
-        add(),
-        {},
-        with_body(BODY, link("syntheses/plans.md", "away/p.md", directory=False)),
-    ),
-    "file-is-a-dangling-link": (add(), {}, with_body(BODY, dangling("syntheses/plans.md"))),
     "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
     "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
     "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
@@ -661,6 +619,73 @@ REFUSED = {
 }
 
 
+def junction(rel: str, target: str) -> Callable[[Path], None]:
+    """A Windows junction at `.memory/<rel>` to the folder `home/<target>`: Python's `is_link` counts it as a link,
+    and making one needs no privilege (the case is skipped elsewhere)."""
+
+    def setup(work: Path) -> None:
+        if sys.platform != "win32":
+            pytest.skip("junctions are Windows folders")
+        path = work / "home" / "proj" / ".memory" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        goal = work / "home" / target
+        goal.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(path), str(goal)], check=True, capture_output=True
+        )
+
+    return setup
+
+
+LINKED = {
+    "syntheses-is-a-junction": (add(), {}, with_body(BODY, junction("syntheses", "away"))),
+    "memory-is-a-link": (add(), {}, with_body(BODY, link("", "away", directory=True))),
+    "syntheses-is-a-link": (add(), {}, with_body(BODY, link("syntheses", "away", directory=True))),
+    "memory-link-to-a-folder-with-the-file": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/syntheses/plans.md", GOOD_FILE),
+            link("", "away", directory=True),
+        ),
+    ),
+    "memory-link-to-a-folder-with-syntheses": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/syntheses/other.md", GOOD_FILE),
+            link("", "away", directory=True),
+        ),
+    ),
+    "syntheses-link-to-a-folder-with-the-file": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/plans.md", GOOD_FILE),
+            link("syntheses", "away", directory=True),
+        ),
+    ),
+    "syntheses-link-to-a-folder-without-it": (
+        add(),
+        {},
+        with_body(
+            BODY,
+            home_file("away/other.md", GOOD_FILE),
+            link("syntheses", "away", directory=True),
+        ),
+    ),
+    "file-is-a-link": (
+        add(),
+        {},
+        with_body(BODY, link("syntheses/plans.md", "away/p.md", directory=False)),
+    ),
+    "file-is-a-dangling-link": (add(), {}, with_body(BODY, dangling("syntheses/plans.md"))),
+}
+
+
 # Python ends these with a traceback (an OSError or a decode error it does not catch): its text names the interpreter's
 # frames, so only the binary's side is checked: it writes nothing and leaves the call to Python.
 RAISES = {"file-is-a-folder", "syntheses-is-a-file", "memory-is-a-file"}
@@ -680,6 +705,35 @@ def test_an_abbreviated_repeated_or_equals_form_option_is_read_natively(
 ):
     code, _, err = run_one(lone, machine, tmp_path, args)
     assert code == 0, err
+
+
+def links_of(work: Path) -> dict[str, str]:
+    """Every symbolic link under the machine and where it points (`WORK` for the machine itself)."""
+    return {
+        path.relative_to(work).as_posix(): os.readlink(path).replace(str(work), "WORK")
+        for path in sorted(work.rglob("*"))
+        if path.is_symlink() and ".git" not in path.relative_to(work).parts
+    }
+
+
+@pytest.mark.parametrize("case", list(LINKED))
+def test_a_link_on_the_way_is_refused_in_pythons_words_and_nothing_is_written(
+    case, lone, machine, tmp_path
+):
+    args, env, setup = LINKED[case]
+    calls = [Call(args, env=env)]
+    seen = []
+    for command, name in (([str(LAUNCHER)], "python"), (lone, "rust")):
+        work = reset(machine, tmp_path / name)
+        setup(work)
+        before = (snapshot(work), links_of(work))
+        [(code, out, err)] = execute(command, machine, work, calls)
+        assert (snapshot(work), links_of(work)) == before, f"{name} wrote through a link"
+        seen.append((code, out, err.replace(str(work), "WORK")))
+    assert seen[0] == seen[1]
+    code, out, err = seen[1]
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: refused: ") and err.endswith(" is a symlink\n")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

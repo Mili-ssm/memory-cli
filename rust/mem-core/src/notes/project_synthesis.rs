@@ -4,7 +4,7 @@
 //! Native for a call that Python answers with success, and for the refusals it words in `ProjectSynthesisError` (paths,
 //! heading, text, a file that does not load: `mem: <message>`, exit 2). The decisions come first and any of them can
 //! hand the call to Python: the project and its folders, the text, the secret scan, the paths against the working
-//! tree, the symlink guard (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the
+//! tree, the symlink guard (`refuse_symlink_chain`, answered `mem: refused: <path> is a symlink`), the plan in `plan.rs`, the git state in `tree.rs`. Then the
 //! writes, in Python's order: the folder (a new file only), the file. Python takes no write lock, writes no usage line
 //! and refreshes no registry for this command. The warning about uncommitted files comes after the write, from what
 //! git said before it (the write touches only the memory folder, which the freshness check leaves out).
@@ -23,7 +23,7 @@ use crate::files;
 use crate::memories::locations::Locations;
 use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen_refusing};
 use crate::platform::files::exists_reads_false;
-use crate::platform::safe_io;
+use crate::platform::safe_io::{self, SafeIoError};
 use crate::platform::sandbox;
 use crate::py;
 use std::path::{Path, PathBuf};
@@ -87,17 +87,34 @@ fn locate_project(env: &Env, cwd: &Path) -> Result<Option<(PathBuf, PathBuf)>, &
     Ok(Some((folder, tree::worktree(cwd, &root, env))))
 }
 
+/// `safe_io.refuse_symlink_chain` of the memory folder and the file: a link anywhere on the way is refused as
+/// `mem: refused: <path> is a symlink` (`common.refusal_code`, exit 2), before anything is written.
+/// The refusal names a path as `Path::display` prints it, which is pathlib's text only when the path is already in
+/// pathlib's form (`/x//y`, `./s` or `C:/s` are not): any other path is Python's to word.
+fn refuse_links(memory: &Path, path: &Path) -> Result<(), Outcome> {
+    let pathlib_form = |p: &Path| files::path_text(p).as_deref() == p.to_str();
+    match safe_io::refuse_symlink_chain(memory, path) {
+        Ok(()) => Ok(()),
+        Err(SafeIoError::Unsafe(_)) if !(pathlib_form(memory) && pathlib_form(path)) => {
+            defer_unported("a linked path Python prints in another form")
+        }
+        Err(SafeIoError::Unsafe(message)) => {
+            Err(done(String::new(), format!("mem: refused: {message}\n"), 2))
+        }
+        Err(_) => defer_unported("a path whose test fails in a way Python words differently"),
+    }
+}
+
 /// What may stand where the file goes: a regular file (a part is merged in), or nothing (the file and, if need be,
 /// its folder are made). Anything else is Python's to refuse.
 fn target_is_usable(memory: &Path, folder: &Path, path: &Path) -> bool {
-    safe_io::refuse_symlink_chain(memory, path).is_ok()
-        && match std::fs::symlink_metadata(path) {
-            Ok(meta) => meta.is_file(),
-            Err(_) => match std::fs::symlink_metadata(folder) {
-                Ok(meta) => meta.is_dir(),
-                Err(_) => std::fs::symlink_metadata(memory).map_or(true, |meta| meta.is_dir()),
-            },
-        }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.is_file(),
+        Err(_) => match std::fs::symlink_metadata(folder) {
+            Ok(meta) => meta.is_dir(),
+            Err(_) => std::fs::symlink_metadata(memory).map_or(true, |meta| meta.is_dir()),
+        },
+    }
 }
 
 /// What Python says of a refusal (`mem: <message>`, exit 2), or the hand-over for a shape this port does not judge.
@@ -177,6 +194,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     )?;
     let folder = memory.join(FOLDER);
     let path = folder.join(format!("{}.md", call.name));
+    refuse_links(&memory, &path)?;
     if !target_is_usable(&memory, &folder, &path) {
         return defer_unported("a path Python refuses or cannot make");
     }
