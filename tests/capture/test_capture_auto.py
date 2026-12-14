@@ -106,7 +106,7 @@ def test_second_run_reads_only_new_lines(world):
     assert auto(world).returncode == 0
     assert (
         window(world)["lines"] == [13, 18]
-        and len(world.calls()) == RUNS
+        and len(session_calls(world)) == RUNS
         and offset_of(world) == AFTER_APPEND
     )
 
@@ -118,7 +118,7 @@ def test_same_session_twice_adds_no_sighting(world):
     append(world.transcript, "OAOAOA")
     set_cands(world, [{**GOOD, "same_as": handle}])
     assert auto(world).returncode == 0
-    assert len(world.calls()) == RUNS
+    assert len(session_calls(world)) == RUNS
     shown = mem(world, "show", handle)
     assert shown.count("session abc") == 1, shown
 
@@ -128,12 +128,12 @@ def test_short_remainder_keeps_offset(world):
     assert auto(world).returncode == 0
     append(world.transcript, "OA")
     assert auto(world).returncode == 0
-    assert offset_of(world) == LINES and len(world.calls()) == 1
+    assert offset_of(world) == LINES and len(session_calls(world)) == 1
     append(world.transcript, "OAOAOA")
     assert auto(world).returncode == 0
     assert (
         window(world)["lines"] == [13, 20]
-        and len(world.calls()) == RUNS
+        and len(session_calls(world)) == RUNS
         and offset_of(world) == AFTER_SHORT
     )
 
@@ -142,13 +142,13 @@ def test_long_stretch_stops_at_max_windows(world):
     world.transcript.write_text(lines_for("O" * LONG, pad=1900))
     set_cands(world, [])
     assert auto(world).returncode == 0
-    assert len(world.calls()) == MAX_WINDOWS
+    assert len(session_calls(world)) == MAX_WINDOWS
     assert offset_of(world) == window(world, 3)["lines"][1] < LONG
     assert log_lines(world)[-1]["more"] is True and log_lines(world)[-1]["windows"] == MAX_WINDOWS
     assert log_lines(world)[-1]["cost"] == pytest.approx(0.09)  # the sum of the three windows
     stopped = offset_of(world)
     assert auto(world).returncode == 0
-    assert len(world.calls()) > MAX_WINDOWS and window(world)["lines"][0] == stopped + 1
+    assert len(session_calls(world)) > MAX_WINDOWS and window(world)["lines"][0] == stopped + 1
 
 
 def test_stops_after_five_new_records(world):
@@ -166,7 +166,7 @@ def test_stops_after_five_new_records(world):
         ],
     )
     assert auto(world).returncode == 0
-    assert len(world.calls()) == 1
+    assert len(session_calls(world)) == 1
     line = log_lines(world)[-1]
     assert line["written"]["remembered"] == MAX_NEW and line["more"] is True
 
@@ -184,7 +184,7 @@ def test_full_window_without_owner_lines_is_read_and_advances(world):
     set_cands(world, [])
     assert auto(world).returncode == 0
     # a full window of autonomous work is long enough to read (ADR 0049 of Agent-Skills)
-    assert len(world.calls()) == 2 and window(world, 2)["lines"][0] == first + 1
+    assert len(session_calls(world)) == 2 and window(world, 2)["lines"][0] == first + 1
 
 
 def test_failure_leaves_a_line_and_keeps_offset(world):
@@ -317,7 +317,7 @@ def test_waits_for_the_lock_then_continues(world):
     assert time.time() - began >= HOLD  # it could not start before the lock was released
     assert (
         offset_of(world) == LINES
-        and len(world.calls()) == 1
+        and len(session_calls(world)) == 1
         and log_lines(world)[-1]["skipped"] is None
     )
     assert status(world)["started"] >= began + HOLD
@@ -450,16 +450,24 @@ def test_a_success_clears_an_earlier_failure(world):
     assert status(world)["state"] == "ok" and "failure" not in status(world)
 
 
+def session_calls(world):
+    """The fake `claude` calls of `auto` itself: as a process, `auto` also starts a detached `mem-corroborate`, whose
+    own calls (it reads the same budget option) land in the same log at a time the test does not control."""
+    return [c for c in world.calls() if Path(c["cwd"]).parent.name.startswith("mem-capture-")]
+
+
+def budget_of_call(call):
+    return float(call["args"][call["args"].index("--max-budget-usd") + 1])
+
+
 @process_temp_roots
 def test_budget_option_reaches_the_session(world):
     assert auto(world, extra={capture_state.BUDGET_OPTION: "0.1"}).returncode == 0
-    args = world.calls()[0]["args"]
-    assert float(args[args.index("--max-budget-usd") + 1]) == pytest.approx(0.1)
+    assert budget_of_call(session_calls(world)[0]) == pytest.approx(0.1)
     world.transcript.write_text(lines_for("OAOAOAOAOAAA"))
     capture_state.save_session(world.data, "abc", 0, 0)
     assert auto(world, extra={capture_state.BUDGET_OPTION: "lots"}).returncode == 0
-    args = world.calls()[1]["args"]
-    assert float(args[args.index("--max-budget-usd") + 1]) == pytest.approx(0.25)
+    assert budget_of_call(session_calls(world)[1]) == pytest.approx(0.25)
 
 
 def has_content(path):
