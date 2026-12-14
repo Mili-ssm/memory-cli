@@ -1,8 +1,9 @@
 //! Mirrors `memory_cli/commands/integrate.py` (`_integrate`, `_run`).
 //!
 //! `mem [--root ROOT] synthesis integrate [FILE] [--candidates] [--recover] [--group G] [--expect-notes J]` is
-//! native for every line argparse accepts (`cli::canonical` has spelled abbreviations and `=` forms in full; each
-//! option is read here in its full spelling, its value the next word and not starting with a dash, the last
+//! native for every line argparse accepts, but a valued option whose value starts with a dash, which hands over
+//! (`cli::canonical` has spelled abbreviations and `=` forms in full; each option is read here in its full spelling,
+//! its value the next word, the last
 //! occurrence of a valued option winning as argparse's `store`). Python's own rule then decides, before any side
 //! effect: exactly one of a non-empty file, `--candidates` and `--recover`, and a non-empty `--group` or
 //! `--expect-notes` only with a file, else `give a rows file or --candidates, not both` (exit 2). The three forms:

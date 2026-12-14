@@ -470,7 +470,7 @@ pub(in crate::notes) fn plain_notes(root: &Path) -> Result<(), Unjudged> {
 }
 
 /// What [`plain_notes`] guards, for the parts a run changes: Python reads each note for `_part_of_notes` as bytes
-/// (a byte order mark keeps the note from parsing) while `discover_notes` reads LF text. A note with a carriage
+/// while `discover_notes` reads LF text; a note that starts with a byte order mark is not judged here (hands over). A note with a carriage
 /// return differs only when it could be a member of a changed part, whose `part_of` is then written in it:
 /// literally, or through an escape (a backslash), so a note with neither is no member for either reader.
 fn readable_as_python_reads(root: &Path, parts: &[String]) -> Result<(), Unjudged> {
