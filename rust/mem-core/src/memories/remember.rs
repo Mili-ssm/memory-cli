@@ -5,7 +5,7 @@
 //! The command runs in Python's order under the write lock: the refusals that print, the load, the identical-claim
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
 //! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
-//! transcript origin with an end date, or whose claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
+//! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
 //! run, a project the store links by its remote, settings Python reports problems about) is decided before the
 //! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python

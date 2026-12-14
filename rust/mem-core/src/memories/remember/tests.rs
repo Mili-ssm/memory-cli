@@ -179,10 +179,6 @@ fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the
     let plain = env(&[]);
     let mut flagged = call(&settle, &cwd, "lesson", "Fine");
     flagged.scope = Scope::Global;
-    let mut transcript = call(&plain, &cwd, "lesson", "Fine");
-    transcript.scope = Scope::Global;
-    transcript.origin = Some("transcript");
-    transcript.until = Some("2027-01-01");
     let mut bad_date = call(&plain, &cwd, "lesson", "Fine");
     bad_date.scope = Scope::Global;
     bad_date.until = Some("2027-13-45");
@@ -190,7 +186,6 @@ fn an_answer_that_reads_no_record_leaves_the_terms_list_the_state_folder_and_the
     refused.scope = Scope::Global;
     for (case, answer) in [
         ("settle flag", run(&flagged)),
-        ("transcript", run(&transcript)),
         ("bad date", run(&bad_date)),
         ("empty claim", run(&refused)),
     ] {
@@ -229,13 +224,16 @@ fn a_record_from_a_transcript_gets_the_end_its_standing_gives() {
 }
 
 #[test]
-fn a_transcript_call_with_an_end_or_a_held_claim_defers_and_a_bad_session_source_is_refused() {
+fn a_transcript_call_with_an_unestablished_end_is_refused_a_held_claim_defers_and_a_bad_session_source_is_refused()
+ {
     let world = world();
     let cwd = world.project.clone();
     let sources = ["session s1"];
     let mut ended = call(&world.env, &cwd, "lesson", "Ended");
     (ended.origin, ended.sources, ended.until) = (Some("transcript"), &sources, Some("2027-01-01"));
-    assert!(matches!(run(&ended), Outcome::Defer(_)));
+    let (_, err, code) = done(run(&ended));
+    assert_eq!(code, 2);
+    assert!(err.contains("an end date (--until, --valid-until, --for) is refused"));
     let mut first = call(&world.env, &cwd, "lesson", "Held");
     (first.origin, first.sources) = (Some("transcript"), &sources);
     done(run(&first));
@@ -308,7 +306,7 @@ fn the_end_flags_choose_the_end_and_its_mark_and_two_of_them_are_refused_before_
 }
 
 #[test]
-fn a_transcript_call_with_any_end_flag_defers() {
+fn a_transcript_call_with_any_end_flag_is_refused_until_its_sessions_establish_it() {
     let world = world();
     let cwd = world.project.clone();
     let sources = ["session s1"];
@@ -316,6 +314,8 @@ fn a_transcript_call_with_any_end_flag_defers() {
         let mut ended = call(&world.env, &cwd, "lesson", "Ended");
         (ended.origin, ended.sources) = (Some("transcript"), &sources);
         (ended.valid_until, ended.span) = (valid_until, span);
-        assert!(matches!(run(&ended), Outcome::Defer(_)));
+        let (_, err, code) = done(run(&ended));
+        assert_eq!(code, 2);
+        assert!(err.contains("is refused: the life of a record from a transcript is 30 days"));
     }
 }
