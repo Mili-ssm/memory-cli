@@ -9,10 +9,11 @@
 //! replaces the template body; the call then also lists the check problems of the new note, so the store must be one
 //! `check` judges as Python does before the write. A knowledge note in a store with syntheses names those that
 //! cover its topics. `--part-of s:HANDLE#SECTION` (knowledge notes) writes the link and the stamp of the section,
-//! then restamps the note for the part's own references as Python does (a second write, after the index); a
-//! reference that names no section, or a synthesis that does not load, is refused as Python words it (exit 1,
-//! after the forbidden-terms list is made); a reference this port does not judge goes to Python. Python takes no write lock and logs no usage line for this
-//! command.
+//! then restamps the note for the part's own references as Python does (a second write, after the index). A
+//! reference that names no section, an unknown synthesis or section, and a synthesis whose load failure the port
+//! words for certain (`synthesis/link.rs` `broken_reason`) are refused as Python words them (exit 1, after the
+//! forbidden-terms list is made); every other reference goes to Python. Python takes no write lock and logs no
+//! usage line for this command.
 
 mod plan;
 
@@ -200,7 +201,8 @@ struct Link {
     text: String,
 }
 
-/// The link of `--part-of`; `None` when the call gives none, `Err` when Python must answer.
+/// The link of `--part-of`; `None` when the call gives none, `Err` when the call ends here: handed to Python or refused
+/// natively as Python words it.
 fn link_of(
     root: &Path,
     part_of: Option<&str>,
