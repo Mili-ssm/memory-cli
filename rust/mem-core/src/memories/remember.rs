@@ -76,8 +76,10 @@ pub struct Call<'a> {
     pub topic: Option<&'a str>,
     pub reach: Option<&'a str>,
     pub weight: Option<&'a str>,
-    /// `--body-file`: a path; `-` (standard input) is never native.
+    /// `--body-file`: a path, or `-` for standard input.
     pub body_file: Option<&'a str>,
+    /// Reads standard input as Python does, for a body file `-`; `None` when the caller cannot vouch for the text.
+    pub stdin: &'a dyn Fn() -> Option<String>,
     pub force: bool,
     pub owner_approved: bool,
     /// The folder the memory goes to: the project's, or with `--global` the global one.
@@ -98,14 +100,15 @@ fn refused(message: &str, code: i32) -> Outcome {
     done(String::new(), format!("{message}\n"), code)
 }
 
-/// The body file as a path to read later. Only a regular file can be read again by Python after a deferral:
-/// standard input, a FIFO, a device or `/dev/fd/*` would reach it empty, so they defer before any read.
+/// The body file as a path to read later (`-` stays: standard input, kept by the caller for Python after a
+/// deferral). Only a regular file can be read again by Python after a deferral: a FIFO, a device or `/dev/fd/*`
+/// would reach it empty, so they defer before any read.
 fn body_path_of(path: Option<&str>) -> Result<Option<&str>, Outcome> {
     let Some(path) = path.filter(|path| !path.is_empty()) else {
         return Ok(None);
     };
     if path == "-" {
-        return defer_unported("a body on standard input");
+        return Ok(Some(path));
     }
     if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
         return defer_unported("a body file that is not a regular file");
@@ -115,10 +118,16 @@ fn body_path_of(path: Option<&str>) -> Result<Option<&str>, Outcome> {
 
 /// The text of `--body-file` as `common._memory_body` reads it: universal newlines. A file this port cannot read
 /// as Python does goes to Python.
-fn read_body(path: Option<&str>) -> Result<String, Outcome> {
+fn read_body(path: Option<&str>, stdin: &dyn Fn() -> Option<String>) -> Result<String, Outcome> {
     let Some(path) = path else {
         return Ok(String::new());
     };
+    if path == "-" {
+        return stdin().map_or_else(
+            || defer_unported("a standard input Python reads differently or this port cannot read"),
+            Ok,
+        );
+    }
     let Ok(bytes) = std::fs::read(path) else {
         return defer_unported("a body that cannot be read");
     };
@@ -492,7 +501,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         Some(project) if !call.sandboxed => plan_registry(call.env, project, call.today)?,
         _ => None,
     };
-    let body = read_body(checked.body_path)?;
+    let body = read_body(checked.body_path, call.stdin)?;
     let slug = slug_of(&claim);
     let texts = Texts {
         claim: &claim,

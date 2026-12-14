@@ -23,9 +23,13 @@ fn parse(rest: &[OsString]) -> Option<Subcommand<'_>> {
         ["log", "--all"] => Some(Subcommand::Log { all: true }),
         ["pending"] => Some(Subcommand::Pending { json: false }),
         ["pending", "--json"] => Some(Subcommand::Pending { json: true }),
-        ["due", "--minutes", minutes] if !minutes.starts_with('-') => Some(Subcommand::Due {
-            minutes: py::float(minutes)?,
-        }),
+        ["due", "--minutes", minutes]
+            if !minutes.starts_with('-') || cli::is_dash_value(&["settle", "due"], minutes) =>
+        {
+            Some(Subcommand::Due {
+                minutes: py::float(minutes)?,
+            })
+        }
         ["apply", "--verdicts", path] if !path.starts_with('-') => {
             Some(Subcommand::Apply { verdicts: path })
         }

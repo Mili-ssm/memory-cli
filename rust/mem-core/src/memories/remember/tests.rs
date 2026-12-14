@@ -42,6 +42,7 @@ fn call<'a>(env: &'a Env, cwd: &'a Path, kind: &'a str, claim: &'a str) -> Call<
         reach: None,
         weight: None,
         body_file: None,
+        stdin: &|| None,
         force: false,
         owner_approved: false,
         scope: Scope::Project,
