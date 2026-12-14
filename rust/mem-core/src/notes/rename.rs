@@ -19,7 +19,7 @@ use self::name::{naming_problem, prefix_problem, windows_device};
 use super::Stop;
 use super::check::markdown_files;
 use super::discover::{note_files, read_note, read_text};
-use super::index::{check_index, listing_paths, render_pending};
+use super::index::{check_index, check_index_after, listing_paths, render_pending};
 use super::meta::get;
 use super::resolve::{Resolved, handle, resolve_note};
 use super::synthesis::log_is_usable;
@@ -78,6 +78,8 @@ struct Plan {
     originals: Held,
     /// `listings`: the index READMEs as they were.
     listings: Held,
+    /// Why the index of the renamed store is refused, as Python words it after the rename; `None` when it renders.
+    index_refusal: Option<String>,
     group: String,
 }
 
@@ -299,7 +301,8 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
         };
         put(&mut originals, key, read_held(path)?);
     }
-    let listings = listings_of(&root)?;
+    let listings = held_listings(&root)?;
+    let index_refusal = index_after(&root, (&old_rel, &new_rel), &edits, &originals, &new)?;
     if !log_is_usable(&root.join(CURATION_LOG)) {
         return defer_unported("a curation log Python cannot append to");
     }
@@ -317,8 +320,42 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
         links,
         originals,
         listings,
+        index_refusal,
         group,
     })
+}
+
+/// The verdict on the index of the store as the rename leaves it, before the first write: the refusal Python words
+/// after the rename, or `None`. The files it hides (`.sources`) are no part of the index. An index only Python can
+/// word goes to Python.
+fn index_after(
+    root: &Path,
+    (old_rel, new_rel): (&str, &str),
+    edits: &[(PathBuf, String)],
+    originals: &Held,
+    new: &Path,
+) -> Result<Option<String>, Outcome> {
+    // The note moves with the text its own edit gives it, or the text it has now.
+    let mut moved = originals
+        .iter()
+        .find(|(path, _)| path == new)
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned());
+    let mut overlay = Vec::new();
+    for (path, text) in edits {
+        let rel = below(root, path)?;
+        if rel == old_rel {
+            moved = Some(text.clone());
+        } else {
+            overlay.push((rel, Some(text.clone())));
+        }
+    }
+    overlay.push((new_rel.to_owned(), moved));
+    overlay.push((old_rel.to_owned(), None));
+    match check_index_after(root, &overlay) {
+        Ok(()) => Ok(None),
+        Err(Stop::Message(why)) => Ok(Some(why)),
+        Err(Stop::Unsupported) => defer_unported("an index this port does not judge"),
+    }
 }
 
 /// `_index_files`: the README listings the index may rewrite, as they are now. The index must be one this port
@@ -329,6 +366,11 @@ pub(super) fn listings_of(root: &Path) -> Result<Held, Outcome> {
     if matches!(check_index(root), Err(Stop::Unsupported)) {
         return defer_unported("an index this port does not judge");
     }
+    held_listings(root)
+}
+
+/// The README listings of the store as they are now.
+fn held_listings(root: &Path) -> Result<Held, Outcome> {
     // `_index_files` lists none when the topics or the targets are refused: the same refusal ends the rename after.
     let paths = match listing_paths(root) {
         Ok(paths) => paths,
@@ -417,22 +459,24 @@ fn write_and_report(plan: &Plan) -> Outcome {
     {
         return rename_failed(from, to, error);
     }
+    let unindexed = |why: &str| {
+        refused(&format!(
+            "{} was renamed but the index was not updated ({why}): fix it, then run mem index",
+            plan.new_rel
+        ))
+    };
+    if let Some(why) = &plan.index_refusal {
+        return unindexed(why);
+    }
     match render_pending(&plan.root) {
-        Err(stop) => {
-            let why = match stop {
-                Stop::Message(message) => message,
-                Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
-            };
-            return refused(&format!(
-                "{} was renamed but the index was not updated ({why}): fix it, then run mem index",
-                plan.new_rel
-            ));
-        }
         Ok(rendered) => {
             if let Err(message) = rendered.write() {
                 return refused(&message);
             }
         }
+        Err(Stop::Message(why)) => return unindexed(&why),
+        // The decision judged this index before the first write: only a store changed since can get here.
+        Err(Stop::Unsupported) => return unindexed("the store changed during the rename"),
     }
     let log = plan.root.join(CURATION_LOG);
     let moved = Some((plan.new.as_path(), plan.old_rel.as_str()));
@@ -467,7 +511,7 @@ pub fn rename_note(call: &Request) -> Outcome {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Held, put, rename_failed};
+    use super::{Held, index_after, put, rename_failed};
     use crate::memories::Outcome;
     use std::path::{Path, PathBuf};
 
@@ -499,5 +543,29 @@ mod tests {
             stderr,
             "mem: [Errno 13] Permission denied: '/s/a.md' -> '/s/b.md'\n"
         );
+    }
+
+    /// The index is judged on the store as the rename leaves it: a new name Python reads as lone surrogates
+    /// cannot be indexed, and the call goes to Python before any write.
+    #[test]
+    fn a_new_name_the_index_cannot_judge_is_handed_over_before_the_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("topics.yaml"), "a: {}\n").unwrap();
+        let (old_rel, text) = ("knowledge/a/old.md", "---\nclaim: x\n---\n\nbody\n");
+        let mut held = Held::new();
+        for (rel, stem) in [
+            ("knowledge/a/new.md", "new"),
+            ("knowledge/a/n\u{10ff80}.md", "n"),
+        ] {
+            let new = dir.path().join(rel);
+            put(&mut held, new.clone(), text.as_bytes().to_vec());
+            let verdict = index_after(dir.path(), (old_rel, rel), &[], &held, &new);
+            let stood_in = stem == "n";
+            assert!(
+                matches!(&verdict, Err(Outcome::Defer { .. })) == stood_in,
+                "{rel}: {}",
+                verdict.is_ok()
+            );
+        }
     }
 }

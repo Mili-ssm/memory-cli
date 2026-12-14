@@ -558,6 +558,13 @@ def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):
 
 BODY_REFUSED = {
     "missing": ("nowhere.txt", None, "cannot read the body: "),
+    "dot-path": (".", None, "cannot read the body: file cannot be read (Is a directory)"),
+    "doubled-separator": ("./nowhere//x.txt", None, "cannot read the body: "),
+    "file-as-folder": (
+        "body.txt/x",
+        body_of("A body.\n"),
+        "cannot read the body: file cannot be read (Not a directory)",
+    ),
     "blank": ("body.txt", body_of("  \n\n"), "the body is empty\n"),
     "fence": (
         "body.txt",
@@ -575,6 +582,22 @@ def test_a_body_file_python_refuses_is_refused_as_python_refuses_it(case, lone, 
     )
     assert (code, out) == (1, "")
     assert err.startswith(f"mem: {message}")
+
+
+@pytest.mark.parametrize(
+    "spelling", ["", "body.txt/", "./body.txt", ".//body.txt", "sub/../body.txt"]
+)
+def test_a_body_path_is_read_as_pathlib_spells_it(spelling, lone, machine, tmp_path):
+    """An empty path is no body (`if args.body_file`); pathlib drops a trailing or doubled separator and a `.` part before it opens the file."""
+
+    def setup(work: Path) -> None:
+        body_of("A body.\n")(work)
+        (work / "home" / "proj" / "sub").mkdir()
+
+    code, out, _err = run_one(
+        lone, machine, tmp_path, [*knowledge(), "--body-file", spelling], setup=setup
+    )
+    assert (code, out) == (0, "knowledge/cache/queues-need-limits.md\n")
 
 
 @pytest.mark.parametrize("blank", ["", "\n", " \r\n\t\n"], ids=["empty", "newline", "whitespace"])

@@ -331,7 +331,8 @@ pub fn new_note(call: &Request) -> Outcome {
         Err(outcome) => return outcome,
     };
     let given = Args(call.fields);
-    let body = match call.body_file {
+    // `if args.body_file`: an empty path is no body.
+    let body = match call.body_file.filter(|source| !source.is_empty()) {
         None => None,
         Some(source) => match body_text(source, call.stdin) {
             Ok(text) => Some(text),

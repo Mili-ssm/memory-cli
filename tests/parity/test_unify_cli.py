@@ -455,12 +455,24 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
-def test_a_body_that_cannot_be_read_is_refused_in_the_words_of_the_system(lone, machine, tmp_path):
-    code, out, err = unified(
-        (lone, machine, tmp_path), unify("alpha-note", "beta-note", body="missing.md")
-    )
+# pathlib reads an empty path as `.`, a folder
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("missing.md", None),
+        ("", "Is a directory"),
+        (".", "Is a directory"),
+        ("body.md/x", "Not a directory"),
+    ],
+    ids=str,
+)
+def test_a_body_that_cannot_be_read_is_refused_in_the_words_of_the_system(
+    body, reason, lone, machine, tmp_path
+):
+    code, out, err = unified((lone, machine, tmp_path), unify("alpha-note", "beta-note", body=body))
     assert (code, out) == (1, "")
     assert err.startswith("mem: cannot read the body: ")
+    assert reason is None or f"({reason})" in err
 
 
 def soft_nothing(work: Path) -> None:
