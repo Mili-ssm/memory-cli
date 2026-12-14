@@ -165,7 +165,11 @@ def test_every_section_is_stamped_as_python_stamps_it(part_of, lone, machine, tm
 
 @pytest.mark.parametrize(
     ("heading", "handle"),
-    [("Café", "cafe"), ("Résumé Naïve", "resume-naive"), ("\uff26\uff35\uff2c\uff2c Width", "full-width")],
+    [
+        ("Café", "cafe"),
+        ("Résumé Naïve", "resume-naive"),
+        ("\uff26\uff35\uff2c\uff2c Width", "full-width"),
+    ],
     ids=["accent", "accents-and-a-space", "full-width"],
 )
 def test_a_section_with_a_non_ascii_heading_is_linked_by_its_folded_handle(
