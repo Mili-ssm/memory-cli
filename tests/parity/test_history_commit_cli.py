@@ -657,7 +657,8 @@ DEFERRED = {
         chain(gitfile, touch_note),
     ),
 }
-if sys.platform != "win32":  # Windows hands over only a lock known to fail (history_commit.rs `decide`)
+# Windows hands over only a lock known to fail (history_commit.rs `decide`)
+if sys.platform != "win32":
     DEFERRED["store-path-pathlib-rewrites"] = (["--root", "./../store", *COMMIT], {}, touch_note)
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
     DEFERRED["name-that-is-not-text"] = (COMMIT, {}, odd_name)
