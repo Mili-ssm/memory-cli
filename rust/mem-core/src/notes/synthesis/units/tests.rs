@@ -55,7 +55,11 @@ fn the_fingerprint_and_units_are_the_ones_python_computes() {
 
 #[test]
 fn a_part_the_parser_does_not_read_as_python_does_is_not_judged() {
-    for text in ["A\u{301}.", "Fact.[a](../knowledge/q/n%31.md)"] {
+    for text in [
+        "A\u{301}.",
+        "Fact.[a](../knowledge/q/n%ff.md)",
+        "Fact.[a](../knowledge/q/n%23.md)",
+    ] {
         assert_eq!(fingerprint(text), None, "{text:?}");
         assert_eq!(unit_texts(text), None, "{text:?}");
     }
@@ -63,7 +67,22 @@ fn a_part_the_parser_does_not_read_as_python_does_is_not_judged() {
 
 #[test]
 fn a_part_with_code_carriage_returns_or_known_accents_is_judged() {
-    for text in ["Ñandú.", "Use `code`.", "Fact.\r\nMore.", "~~~\nx\n~~~"] {
+    for text in [
+        "Ñandú.",
+        "Use `code`.",
+        "Fact.\r\nMore.",
+        "~~~\nx\n~~~",
+        "Fact.[a](../knowledge/q/n%31.md)",
+    ] {
         assert!(fingerprint(text).is_some(), "{text:?}");
+        assert!(unit_texts(text).is_some(), "{text:?}");
     }
+}
+
+#[test]
+fn a_part_with_no_code_or_accent_keeps_its_stamp() {
+    assert_eq!(
+        fingerprint("Values have one owner. Borrowing lends it.").as_deref(),
+        Some("d124cce79a")
+    );
 }

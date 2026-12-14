@@ -738,7 +738,7 @@ def link_journal(work: Path) -> None:
 
 ORPHAN = "[n9](../knowledge/queue/n9.md) Orphan first.\n\nSources: [n9](../knowledge/queue/n9.md)"
 ESCAPED = "Fact.[n9](../knowledge/queue/n%39.md)\n\nSources: [n9](../knowledge/queue/n9.md)"
-DEFERRED = {
+NATIVE_ON_CODE_AND_ACCENTS = {
     "unit-row-on-a-non-ascii-part": together(
         write_rows(unit_row("n1", 1, "plain", "Caf\u00e9 fact.\n\nSources: experience 2026-11-30")),
         store_file(
@@ -746,7 +746,7 @@ DEFERRED = {
             QUEUES.replace(PLAIN, "Caf\u00e9 fact.\n\nSources: experience 2026-11-30"),
         ),
     ),
-    "unit-row-on-a-part-validate-section-refuses-is-deferred": together(
+    "unit-row-on-a-part-validate-section-refuses": together(
         write_rows(unit_row("n1", 1, "plain", ORPHAN)),
         store_file("syntheses/queues.md", QUEUES.replace(PLAIN, ORPHAN)),
     ),
@@ -755,9 +755,19 @@ DEFERRED = {
         store_file("syntheses/queues.md", QUEUES.replace(PLAIN, ESCAPED)),
     ),
     "non-ascii-claim": together(
-        write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("Ñandú runs."))
+        write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("\u00d1and\u00fa runs."))
     ),
-    # a note that could be a member of the changed part: Python reads it as bytes, this port as LF text
+}
+
+
+@pytest.mark.parametrize("name", list(NATIVE_ON_CODE_AND_ACCENTS))
+def test_a_part_or_claim_with_accents_or_escapes_is_integrated_as_python_integrates_it(
+    name, lone, machine, tmp_path
+):
+    run_one(lone, machine, tmp_path, NATIVE_ON_CODE_AND_ACCENTS[name], ["--group", GROUP])
+
+
+DEFERRED = {
     "crlf-member-of-the-changed-part": together(
         write_rows(row("n1")), raw_crlf("knowledge/queue/joined.md")
     ),

@@ -5,8 +5,9 @@ knowledge notes in every state the listing sorts out) is built once; each case r
 through `mem-py`, resets again and runs the Rust binary; exit code, stdout bytes, stderr and every file and folder
 under the machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
 deferral cases show that the binary writes nothing and hands the call over. A part the
-units parser does not read as Python does (non-ASCII, code, an escaped link target), a note or synthesis that does
-not load and every refusal of Python's are Python's. A rows file is a different call: native for `append` and `unit N` rows
+units parser does not read as Python does (a character whose class the port does not know, an escape that
+Python decodes into a replacement character or a `#`), a note or synthesis that does not load and every refusal of
+Python's are Python's. A rows file is a different call: native for `append` and `unit N` rows
 (`test_synthesis_integrate_cli.py`).
 """
 
@@ -213,6 +214,52 @@ def test_the_units_and_fingerprint_of_a_part_match_python(text, lone, machine, t
     assert json.loads(out)[-1]["parts"][0]["section"] == "basics"
 
 
+CODE_AND_ACCENT_PARTS = {
+    "non-ascii": f"Ñandú is a bird. Él dijo «hola». Luego \u201cvino\u201d.\u00a0Fin.[a]({LINK})",
+    "accent-before-a-link": f"Ünïcode fact.[a]({LINK}) Más, e.g. éste. Fin; ñu.",
+    "accented-word-only": "É.\n\nñ... ¿Qué? ¡Sí!",
+    "accented-abbreviation-context": f"Voilà et al. café.[a]({LINK}) Cf. ça va.",
+    "code-span": f"Use `code. here` and more.[a]({LINK}) Next.",
+    "code-span-with-link": f"See `[a]({LINK})` then [b]({LINK}). End.",
+    "code-span-unclosed": "A lone ` tick. Second sentence.",
+    "double-tick-span": "Use ``a ` b. c`` ok. Done.",
+    "code-fence": f"Fact.[a]({LINK})\n\n```\ncode. here.\n[x]({LINK}). more\n```\n\nMore. Words.\n\nSources: x",
+    "code-fence-unclosed": "Fact.\n\n```\nnever closed. text.",
+    "indented-fence": "Fact.\n   ~~~ python\n   code. here.\n   ~~~\nAfter. it.",
+    "tilde-fence": "Fact.\n\n~~~\ncode. here.\n~~~\n",
+    "mixed-fences": "A.\n```\n~~~\nstill code.\n```\nB. c.",
+    "escaped-link": "Fact.[a](../knowledge/queue/n%31.md)",
+    "escaped-slash-and-dots": "Fact.[a](%2E%2E/knowledge/queue/n%31.md) Two.[b](..%2Fknowledge%2Fqueue%2Fn1.md#f)",
+    "escaped-space-and-accent": "One.[a](../knowledge/queue/caf%C3%A9%20x.md) Two.",
+    "escaped-outside-a-note-folder": "One.[a](../other/x%20y.md) [b](http://x.org/%7Euser). Two.",
+    "escaped-percent": "One.[a](../knowledge/queue/100%25.md) Two [b](../knowledge/queue/n1.md%20) three.",
+    "escaped-twice": "One.[a](../knowledge/queue/n%2531.md) Two.",
+    "escaped-in-a-table": "| a | b |\n| --- | --- |\n| x. | y [n](../knowledge/queue/n%31.md) |",
+    "escaped-hash-in-the-fragment": "One.[a](../knowledge/queue/n1.md#a%23b) Two.",
+    "accent-code-and-escape": "Ñu `c. d` hecho.[a](../knowledge/queue/n%31.md)\n\n~~~\nx. y\n~~~\nSources: é",
+}
+
+
+@pytest.mark.parametrize("case", CODE_AND_ACCENT_PARTS, ids=str)
+def test_the_units_and_fingerprint_of_a_part_with_code_accents_or_escapes_match_python(
+    case, lone, machine, tmp_path
+):
+    text = CODE_AND_ACCENT_PARTS[case].replace("{LINK}", LINK)
+    code, out, err = run_one(lone, machine, tmp_path, setup=with_part(text))
+    assert (code, err) == (0, "")
+    part = json.loads(out)[-1]["parts"][0]
+    assert part["section"] == "basics" and part["units"] is not None
+
+
+def test_a_part_without_code_or_accents_keeps_the_stamp_it_had(lone, machine, tmp_path):
+    """Stored `part_of_hash` stamps are the fingerprint of the part: this one was stamped by the engine before."""
+    code, out, err = run_one(
+        lone, machine, tmp_path, setup=with_part("Values have one owner. Borrowing lends it.")
+    )
+    assert (code, err) == (0, "")
+    assert json.loads(out)[-1]["parts"][0]["fingerprint"] == "d124cce79a"
+
+
 def test_a_part_that_two_headings_share_is_left_out_and_the_summary_never_listed(
     lone, machine, tmp_path
 ):
@@ -344,11 +391,12 @@ def defers(rig, args, *, oracle=True, **options):
 
 
 DEFERRED = {
-    "a-non-ascii-part": (CANDIDATES, with_part("Ñandú is a bird.")),
-    "a-code-span": (CANDIDATES, with_part("Use `code` here.")),
-    "a-code-fence": (CANDIDATES, with_part("Fact.\n\n```\ncode. here.\n```\n\nMore.")),
-    "a-tilde-fence": (CANDIDATES, with_part("Fact.\n\n~~~\ncode. here.\n~~~\n")),
-    "an-escaped-link": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%31.md)")),
+    # a class the port does not know (U+0301, Han), an escape Python decodes into U+FFFD or a `#`
+    "a-combining-accent": (CANDIDATES, with_part("A\u0301 bird.")),
+    "a-han-part": (CANDIDATES, with_part("\u65e5\u672c fact.")),
+    "a-dotless-i": (CANDIDATES, with_part("\u0131 bird.")),
+    "an-undecodable-escape": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%ff.md)")),
+    "an-escape-that-makes-a-hash": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%23x.md)")),
     "a-carriage-return": (CANDIDATES, with_part("Fact one.\r\nFact two.")),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "a-heading-the-pythons-disagree-on": (

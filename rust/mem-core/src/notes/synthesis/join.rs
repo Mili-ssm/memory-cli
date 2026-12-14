@@ -15,14 +15,18 @@ pub(in crate::notes) fn is_listed(text: &str, target: &str) -> bool {
     section::sources_line(text).is_some_and(|line| line.contains(&format!("({target})")))
 }
 
-/// `append_text(text, add, store=root)`: the part's text with `add` at its end, before its `Sources:` line. `Err`
-/// for every refusal of Python's and every shape this port does not judge: the caller cannot word it.
+/// `append_text(text, add, store=root)`: the part's text with `add` at its end, before its `Sources:` line, or the
+/// message of the `ValueError` Python raises. `None` for a shape this port does not judge.
 pub(in crate::notes) fn append_claim(
     root: &Path,
     text: &str,
     add: &str,
-) -> Result<String, Refused> {
-    section::appended(text, add, false, &check_in(root))
+) -> Option<Result<String, String>> {
+    match section::appended(text, add, false, &check_in(root)) {
+        Ok(new) => Some(Ok(new)),
+        Err(Refused::Message(why)) => Some(Err(why)),
+        Err(Refused::Unjudged(_)) => None,
+    }
 }
 
 /// `document.validate_section(text, root)` finds no problem. `false` also for a part this port does not judge.
@@ -30,15 +34,23 @@ pub(in crate::notes) fn is_accepted(root: &Path, text: &str) -> bool {
     sources::accepts(text, &|target| note_path(root, target))
 }
 
-/// `change_references(text, root/syntheses, [(unit, "add", target)])`: see [`change::add_reference`]. `None` for a
-/// part or a link this port does not judge.
+/// `change_references(text, root/syntheses, [(unit, "add", target)])` (see [`change::add_reference`]) and, for the
+/// text it gives, `validate_section`: the reference added, or the reason Python refuses, which is the reason of the
+/// proposal or the problems of the new text joined by `; `. `None` for a part or a link this port does not judge.
 pub(in crate::notes) fn with_reference(
     root: &Path,
     text: &str,
     unit: usize,
     target: &str,
 ) -> Option<Added> {
-    change::add_reference(&root.join(FOLDER), text, unit, target)
+    match change::add_reference(&root.join(FOLDER), text, unit, target)? {
+        Added::Text(new) => match check_in(root)(&new) {
+            Ok(()) => Some(Added::Text(new)),
+            Err(Refused::Message(problems)) => Some(Added::Refused(problems)),
+            Err(Refused::Unjudged(_)) => None,
+        },
+        refused @ Added::Refused(_) => Some(refused),
+    }
 }
 
 /// `prepare_add` of `syntheses/edit.py` for a file that loads: the file's text with `## heading` and `body` added and
