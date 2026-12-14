@@ -7,9 +7,10 @@
 //! write: what stays handed over is named where it is decided, and it is either a Python traceback (a log or state
 //! value of another type, [`Outcome::Defer`] of kind byte-exact: the behavior is a crash, exit code 1 and a
 //! traceback whose paths differ) or a JSON text this port's value model does not hold ([`PyValue`]: an integer past
-//! 128 bits, a lone surrogate, nesting past the bound of `syntax`: unported). `NaN`, the infinities, any float
-//! and the booleans are read and printed as Python does. `pending` is in [`pending`], `undo` in [`undo`], `apply`
-//! in [`apply`].
+//! 128 bits, a lone surrogate, nesting past the bound of `syntax`: unported). In the log, the verdicts and the state
+//! the read commands load, `NaN`, the infinities, any float and the booleans are read and printed as Python does;
+//! `apply` still reads its state through `state::read_state`, which hands over a boolean, `NaN` or a repeated key.
+//! `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`].
 
 mod apply;
 mod first_use;
