@@ -151,9 +151,9 @@ fn shown_numbers(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The file part of a link target (no `%` escape reaches here).
-fn file_part(target: &str) -> &str {
-    target.split('#').next().unwrap_or("")
+/// `_file_part`: the file part of a link target; `Unjudged` for an escape this port does not read as Python does.
+fn file_part(target: &str) -> Result<String, Unjudged> {
+    references::file_part(target).ok_or(Unjudged)
 }
 
 /// The target of the reference `span` of `text`.
@@ -169,36 +169,36 @@ fn reference_problems(
     resolve: &dyn Fn(&str) -> Option<Target>,
 ) -> Result<Vec<String>, Unjudged> {
     let found = references::parse(text);
-    if found.unjudged {
+    if found.undecodable {
         return Err(Unjudged);
     }
     let mut every: Vec<&references::RefSpan> = found.refs.iter().collect();
     every.sort_by_key(|span| span.start);
     let mut out = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for span in &every {
-        let file = file_part(target_of(text, span));
+        let file = file_part(target_of(text, span))?;
         if seen.contains(&file) {
             continue;
         }
-        seen.push(file);
-        if !listed.contains(&resolve(file).ok_or(Unjudged)?.path) {
+        if !listed.contains(&resolve(&file).ok_or(Unjudged)?.path) {
             out.push(format!(
                 "reference {file} names a note that is not on the `Sources:` line: add the note to the `Sources:` line or remove the reference"
             ));
         }
+        seen.push(file);
     }
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for span in every
         .iter()
         .filter(|span| found.orphan_starts.contains(&span.start))
     {
-        let file = file_part(target_of(text, span));
+        let file = file_part(target_of(text, span))?;
         if !seen.contains(&file) {
-            seen.push(file);
             out.push(format!(
                 "reference {file} has no sentence before it on its line: a reference stands after the sentence it supports, on the same line"
             ));
+            seen.push(file);
         }
     }
     Ok(out)
@@ -239,7 +239,7 @@ pub(super) fn problems(
     }
     let named = targets
         .iter()
-        .map(|t| resolve(t).ok_or(Unjudged))
+        .map(|t| resolve(&file_part(t)?).ok_or(Unjudged))
         .collect::<Result<Vec<_>, _>>()?;
     if linked {
         let listed: Vec<PathBuf> = named.iter().map(|n| n.path.clone()).collect();

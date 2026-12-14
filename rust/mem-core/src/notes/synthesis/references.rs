@@ -8,6 +8,7 @@
 use super::chars::{is_closer, is_word};
 use super::code::{fence_marker, next_fence, span_end};
 use crate::py;
+use crate::py::quote::unquote;
 use std::collections::BTreeMap;
 
 const SOURCES: &str = "Sources:";
@@ -22,6 +23,9 @@ pub(super) struct Found {
     pub orphan: bool,
     /// A link target with a `%` escape: Python reads it unquoted, which this port does not.
     pub unjudged: bool,
+    /// A link target with a `%` escape that Python decodes with a replacement character, or into a `#`: this port
+    /// does not read it as Python does.
+    pub undecodable: bool,
     /// The units in order: `[start, end)` offsets in the text (`Unit.span`).
     pub units: Vec<(usize, usize)>,
     /// Every reference of the body, the orphans too, in the order the parser found them.
@@ -82,6 +86,17 @@ fn inline(raw: &str) -> Vec<(usize, usize, Option<&str>)> {
     found
 }
 
+/// `units._file_part`: the file of a target, unquoted; `None` where this port does not read the escapes as Python
+/// does (a replacement character, or a `#` the escape makes: Python cut at the first `#` before it unquoted).
+pub(super) fn file_part(target: &str) -> Option<String> {
+    let file = unquote(target.split('#').next().unwrap_or(""))?;
+    (!file.contains('#')).then_some(file)
+}
+
+fn is_undecodable(target: &str) -> bool {
+    target.contains('%') && file_part(target).is_none()
+}
+
 /// `posixpath.normpath` of a relative path, as its parts.
 pub(super) fn normal_parts(path: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
@@ -103,7 +118,8 @@ pub(super) fn is_ref(target: &str) -> bool {
         return false;
     }
     let file = target.split('#').next().unwrap_or("");
-    let parts = normal_parts(file);
+    let decoded = unquote(file).unwrap_or_else(|| file.to_owned());
+    let parts = normal_parts(&decoded);
     let parts: Vec<&str> = parts.into_iter().skip_while(|p| *p == "..").collect();
     parts.len() >= MIN_NOTE_PARTS
         && NOTE_FOLDERS.contains(&parts[0])
@@ -200,17 +216,20 @@ struct Line<'a> {
     ce: usize,
     /// Whether a link target has a `%` escape.
     percent: bool,
+    /// Whether one is [`Found::undecodable`].
+    undecodable: bool,
 }
 
 impl<'a> Line<'a> {
     fn new(raw: &'a str, base: usize) -> Self {
         let mut starts = BTreeMap::new();
         let mut links = BTreeMap::new();
-        let mut percent = false;
+        let (mut percent, mut undecodable) = (false, false);
         for (open, end, target) in inline(raw) {
             starts.insert(open, end);
             if let Some(target) = target {
                 percent |= target.contains('%');
+                undecodable |= is_undecodable(target);
                 if is_ref(target) {
                     links.insert(open, (end, target));
                 }
@@ -225,6 +244,7 @@ impl<'a> Line<'a> {
             links,
             ce,
             percent,
+            undecodable,
         }
     }
 
@@ -528,6 +548,7 @@ pub(super) fn parse(text: &str) -> Found {
         let was_blank = std::mem::replace(&mut previous_blank, false);
         let line = Line::new(raw, offsets[i]);
         parser.found.unjudged |= line.percent;
+        parser.found.undecodable |= line.undecodable;
         if raw.trim_start_matches(py::is_space).starts_with('|') {
             parser.table(&line);
         } else {
