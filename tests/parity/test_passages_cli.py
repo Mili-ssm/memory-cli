@@ -77,10 +77,17 @@ DEFERRED = [
     ["..", "alpha"],
     [".hidden", "alpha"],
 ]
-LOREM = (
-    "alpha beta gamma delta epsilon zeta9 eta theta iota kappa lambda mu the of and a to in "
-    "word words wordy"
-).split()
+LOREM = [
+    *("alpha", "beta", "gamma", "delta", "epsilon", "zeta9", "eta", "theta", "iota", "kappa"),
+    *("lambda", "mu", "the", "of", "and", "a", "to", "in", "word", "words", "wordy"),
+]
+
+# every kind of separator `str.split()` knows, accents, a ligature, a zero-width space and every line ending
+WEIRD = (
+    "caf\u00e9 \u00fcber alpha\u00a0beta\u2003gamma\u3000delta "
+    "\x1czeta9\x1deta\x85theta\u2028iota\u2029alpha\u200bbeta "
+    "\ufb01 alpha-beta ALPHA \u0130stanbul na\u00efve alpha\r\nbeta\ralpha "
+)
 
 
 def _text(words: int, seed: int) -> str:
@@ -89,8 +96,7 @@ def _text(words: int, seed: int) -> str:
     for i in range(words):
         state = (state * 1103515245 + 12345) % 2**31
         word = LOREM[state % len(LOREM)]
-        out.append(word.capitalize() if i % 17 == 0 else word)
-        out.append("\n" if i % 11 == 0 else " ")
+        out.extend([word.capitalize() if i % 17 == 0 else word, "\n" if i % 11 == 0 else " "])
     return "".join(out)
 
 
@@ -131,17 +137,11 @@ def build(root: Path) -> None:
     _put(
         sources,
         "weird/w.txt",
-        "café über alpha beta gamma　delta\x1czeta9\x1d"
-        "eta\x85theta iota alpha​beta ﬁ alpha-beta ALPHA "
-        "İstanbul naïve alpha\r\nbeta\ralpha " * 120,
-    )
-    _put(
-        sources,
-        "weird/w2.txt",
-        b"\xef\xbb\xbfalpha \xff\xfe beta \xc3 gamma \xed\xa0\x80 \xf0\x9f alpha \xe2\x82 the" * 300,
+        WEIRD * 120,
     )
     (sources / "weird" / "w2.txt").write_bytes(
-        b"\xef\xbb\xbfalpha \xff\xfe beta \xc3 gamma \xed\xa0\x80 \xf0\x9f alpha \xe2\x82 the " * 300
+        b"\xef\xbb\xbfalpha \xff\xfe beta \xc3 gamma \xed\xa0\x80 \xf0\x9f alpha \xe2\x82 the "
+        * 300
     )
     if os.name != "nt":
         (sources / "mdonly" / "link.txt").symlink_to(sources / "smith" / "big.txt")
@@ -184,9 +184,7 @@ def listing(root: Path) -> dict[str, bytes | None]:
 def run(command: list[str], root: Path | None, args: list[str], work: Path, extra=None):
     work.mkdir(parents=True, exist_ok=True)
     environment = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("MEM_") and k not in PRINT_VARIABLES
+        k: v for k, v in os.environ.items() if not k.startswith("MEM_") and k not in PRINT_VARIABLES
     }
     environment |= {
         "HOME": str(work),
@@ -245,7 +243,12 @@ def test_the_matrix_is_not_vacuous(lone, store, tmp_path):
     code, out, _, log = same(lone, store, tmp_path / "a", ["smith", "alpha beta", "--count", "3"])
     assert code == 0 and out.count("== words ") == 3 and '"hits": 3' in (log or "")
     code, out, err, log = same(lone, store, tmp_path / "b", ["smith", "nomatch"])
-    assert (code, out, "no matching passage" in err, '"hits": 0' in (log or "")) == (0, "", True, True)
+    assert (code, out, "no matching passage" in err, '"hits": 0' in (log or "")) == (
+        0,
+        "",
+        True,
+        True,
+    )
     code, _, err, log = same(lone, store, tmp_path / "c", ["nosource", "alpha"])
     assert (code, "no source text" in err, log) == (1, True, None)
     code, _, err, log = same(lone, store, tmp_path / "d", ["smith", "!!"])
@@ -253,9 +256,7 @@ def test_the_matrix_is_not_vacuous(lone, store, tmp_path):
 
 
 def test_an_empty_usage_log_switch_writes_nothing(lone, store, tmp_path):
-    code, _, _, log = same(
-        lone, store, tmp_path, ["smith", "alpha"], extra={"MEM_USAGE_LOG": "0"}
-    )
+    code, _, _, log = same(lone, store, tmp_path, ["smith", "alpha"], extra={"MEM_USAGE_LOG": "0"})
     assert (code, log) == (0, None)
 
 

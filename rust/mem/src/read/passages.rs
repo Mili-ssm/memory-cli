@@ -62,7 +62,7 @@ struct Request {
 
 /// A number of the usage log, which holds a signed 64-bit integer.
 fn number(text: Option<&String>, default: usize) -> Option<usize> {
-    super::args::count(text, default).filter(|n| (1..=i64::MAX as usize).contains(n))
+    super::args::count(text, default).filter(|n| *n >= 1 && i64::try_from(*n).is_ok())
 }
 
 /// What `mem passages WORDS...` asks, `None` when Python must answer it before any store is read.
