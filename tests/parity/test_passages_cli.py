@@ -288,9 +288,9 @@ def _store_with_odd_names(root: Path, chosen: bool) -> None:
     folder = build_root / ".sources" / "odd"
     _put(folder, "plain.txt", _text(300, 1))
     odd = os.fsencode(folder) + b"/big\xff.txt"
-    try:
+    try:  # Windows names are UTF-16: such a name cannot even be decoded there
         Path(os.fsdecode(odd)).write_text(_text(900 if chosen else 50, 2), encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         pytest.skip("this file system refuses a name that is not UTF-8")
 
 
