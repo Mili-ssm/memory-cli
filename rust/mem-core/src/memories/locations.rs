@@ -49,6 +49,9 @@ fn unreachable(message: String) -> Refusal {
 
 type Found = Result<Option<Link>, Refusal>;
 
+/// The links of the store and whether Python reads them with no problem (`None`: this port cannot tell).
+type Checked = Result<(Vec<Link>, Option<bool>), Refusal>;
+
 /// The resolver of one command: the environment, and what is read once (the registry, the store's links, the
 /// answer for each project).
 pub struct Locations<'a> {
@@ -58,7 +61,7 @@ pub struct Locations<'a> {
     store: Option<PathBuf>,
     registry: OnceCell<Result<Vec<Entry>, Invalid>>,
     /// `None` when the store is not a folder; else its links and whether Python reads them with no problem.
-    links: OnceCell<Option<Result<(Vec<Link>, Option<bool>), Refusal>>>,
+    links: OnceCell<Option<Checked>>,
     resolved: RefCell<HashMap<PathBuf, Found>>,
 }
 
