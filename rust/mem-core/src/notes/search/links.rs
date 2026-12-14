@@ -231,16 +231,33 @@ pub(super) fn file_parts(text: &str) -> Vec<String> {
 /// Hub-relative paths `note` links to (a folder link means its `README.md`).
 #[must_use]
 pub fn link_targets(root: &Path, note: &Note) -> BTreeSet<String> {
+    targets_of(root, note).0
+}
+
+/// [`link_targets`] when it holds every target Python's `_link_targets` finds; `None` when a link is left out (an
+/// absolute path, a NUL, a target outside the store or one that is not text), which Python lists.
+#[must_use]
+pub(in crate::notes) fn exact_link_targets(root: &Path, note: &Note) -> Option<BTreeSet<String>> {
+    let (targets, left_out) = targets_of(root, note);
+    (!left_out).then_some(targets)
+}
+
+/// The targets, and whether a link was left out of them.
+fn targets_of(root: &Path, note: &Note) -> (BTreeSet<String>, bool) {
     let folder = note.rel.rsplit_once('/').map_or("", |(folder, _)| folder);
     let mut targets = BTreeSet::new();
+    let mut left_out = false;
     for part in file_parts(&note.body) {
         if part.starts_with('/') || part.contains('\0') {
+            left_out = true;
             continue;
         }
         let Ok(rel) = relpath(&root.join(folder).join(&part), root) else {
+            left_out = true;
             continue;
         };
         if rel.components().next() == Some(Component::ParentDir) {
+            left_out = true;
             continue;
         }
         // `/` on every OS, as Python's `as_posix()`: Windows' `relpath` joins with `\`.
@@ -249,6 +266,7 @@ pub fn link_targets(root: &Path, note: &Note) -> BTreeSet<String> {
             .map(|c| c.as_os_str().to_str())
             .collect::<Option<Vec<_>>>()
         else {
+            left_out = true;
             continue;
         };
         let rel = if parts.is_empty() {
@@ -263,5 +281,5 @@ pub fn link_targets(root: &Path, note: &Note) -> BTreeSet<String> {
             _ => rel,
         });
     }
-    targets
+    (targets, left_out)
 }

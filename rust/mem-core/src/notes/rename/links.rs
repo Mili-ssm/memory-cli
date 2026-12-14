@@ -8,6 +8,7 @@ use super::super::search::links::{is_external, mask_code, target_spans, unquote}
 use super::Unjudged;
 use crate::files;
 use crate::frontmatter::set_field;
+use crate::platform::files::relpath;
 use crate::yaml::Value;
 use std::path::Path;
 
@@ -35,9 +36,18 @@ fn byte_of(text: &str, chars: usize) -> usize {
         .map_or(text.len(), |(at, _)| at)
 }
 
-/// `_link_edits`: `text` of the file `base` with each relative link to `old` pointing at `new_name`, and their count.
-/// Links are found in the text with its code masked in place, so every offset stays valid; only the file name of
-/// the path part changes: prefix, `#anchor` and link text are kept.
+/// What a link to the old file becomes.
+#[derive(Clone, Copy)]
+enum Becomes<'a> {
+    /// The file name of the path part changes (`rename`): prefix, `#anchor` and link text are kept.
+    Name(&'a str),
+    /// The whole path part is recomputed from the folder of the file that holds the link (`unify`, `new_path`).
+    Path(&'a Path),
+}
+
+/// `_link_edits` for a rename: `text` of the file `base` with each relative link to `old` pointing at `new_name`,
+/// and their count. Links are found in the text with its code masked in place, so every offset stays valid; only
+/// the file name of the path part changes: prefix, `#anchor` and link text are kept.
 ///
 /// # Errors
 /// [`Unjudged`] for a link Python resolves in a way this port does not.
@@ -46,6 +56,40 @@ pub(super) fn link_edits(
     base: &Path,
     old: &Path,
     new_name: &str,
+    windows: bool,
+) -> Result<(String, usize), Unjudged> {
+    edit_links(text, base, old, Becomes::Name(new_name), windows)
+}
+
+/// `_link_edits` with `new_path` (resolved, like `old` and `base`): the whole path part of each link to `old`
+/// is recomputed from the folder of `base`, because the note may sit in another folder.
+///
+/// # Errors
+/// [`Unjudged`] as [`link_edits`], and for a path that cannot be made relative.
+pub(in crate::notes) fn link_edits_to(
+    text: &str,
+    base: &Path,
+    old: &Path,
+    new_path: &Path,
+    windows: bool,
+) -> Result<(String, usize), Unjudged> {
+    edit_links(text, base, old, Becomes::Path(new_path), windows)
+}
+
+/// `Path(files.relpath(new_path, base.parent)).as_posix()`.
+fn posix_relpath(new_path: &Path, base: &Path) -> Result<String, Unjudged> {
+    let unwritten = || Unjudged("a path Python words in its own way");
+    let from = base.parent().unwrap_or(base);
+    let rel = relpath(new_path, from).map_err(|_| unwritten())?;
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    parts.map(|parts| parts.join("/")).ok_or_else(unwritten)
+}
+
+fn edit_links(
+    text: &str,
+    base: &Path,
+    old: &Path,
+    becomes: Becomes,
     windows: bool,
 ) -> Result<(String, usize), Unjudged> {
     let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
@@ -63,10 +107,21 @@ pub(super) fn link_edits(
             }
             let line = &lines[at];
             let first = masked[..start].chars().count();
-            let name = raw.rsplit('/').next().unwrap_or(raw).chars().count();
-            let cut = byte_of(line, first + raw.chars().count() - name);
-            let tail = byte_of(line, first + raw.chars().count());
-            lines[at] = format!("{}{new_name}{}", &line[..cut], &line[tail..]);
+            let whole = raw.chars().count();
+            let tail = byte_of(line, first + whole);
+            lines[at] = match becomes {
+                Becomes::Name(new_name) => {
+                    let name = raw.rsplit('/').next().unwrap_or(raw).chars().count();
+                    let cut = byte_of(line, first + whole - name);
+                    format!("{}{new_name}{}", &line[..cut], &line[tail..])
+                }
+                Becomes::Path(new_path) => format!(
+                    "{}{}{}",
+                    &line[..byte_of(line, first)],
+                    posix_relpath(new_path, base)?,
+                    &line[tail..]
+                ),
+            };
             count += 1;
         }
     }

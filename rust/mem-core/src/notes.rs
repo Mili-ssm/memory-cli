@@ -27,6 +27,7 @@ mod synthesis;
 mod test_support;
 mod topic_tree;
 mod topics;
+mod unify;
 
 pub use check::{Problem, check, check_scoped};
 pub use curate::curate_notes;
@@ -66,6 +67,7 @@ pub use synthesis::{
 };
 pub use topic_tree::{Row as TopicRow, Tree as TopicTree, topic_tree};
 pub use topics::{Topics, TopicsError, unknown_topic_message};
+pub use unify::{Request as UnifyRequest, unify_notes};
 
 use crate::yaml::Value;
 
