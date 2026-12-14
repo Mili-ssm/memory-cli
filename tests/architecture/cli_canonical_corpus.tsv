@@ -48,3 +48,47 @@ rules --re a --layout=flat	rules --read a --layout flat
 rules --read=a b	rules --read=a b
 rules --more=	rules --more=
 rules --more=-x	rules --more=-x
+# a `--` that argparse reads the same without it is dropped (plain words after it, one `--`, the command's positionals within bounds)
+forget -- live-lesson	forget live-lesson
+forget --global -- live-lesson	forget --global live-lesson
+forget --because why -- live-lesson	forget --because why live-lesson
+forget --bec why --glo -- live-lesson	forget --because why --global live-lesson
+merge -- a b	merge a b
+merge a -- b	merge a b
+merge --force a -- b	merge --force a b
+distinct -- m:a m:b	distinct m:a m:b
+supersede -- old new	supersede old new
+init -- ~/fresh	init ~/fresh
+init -- fresh	init fresh
+topics -- alpha	topics alpha
+search -- cache	search cache
+search --limit 3 -- cache	search --limit 3 cache
+show -- a b c	show a b c
+read a -- b	read a b
+terms add -- x	terms add x
+move --to parent -- decision	move --to parent decision
+confirm --gl -- x	confirm --global x
+confirm --until=2030-01-01 -- x	confirm --until 2030-01-01 x
+# a `--` that stays: dash-led word after it, none after it, a second one, positionals out of bounds, no positionals, subcommands, an option that may still take the next words
+forget -- -x	forget -- -x
+forget -- -	forget -- -
+forget -- --	forget -- --
+forget --	forget --
+forget live-lesson --	forget live-lesson --
+forget a -- b	forget a -- b
+forget -- a b	forget -- a b
+forget -- a -- b	forget -- a -- b
+forget -- -- a	forget -- -- a
+merge -- a	merge -- a
+merge a -- b c	merge a -- b c
+lifetimes -- x	lifetimes -- x
+lifetimes --	lifetimes --
+synthesis -- list	synthesis -- list
+synthesis list --	synthesis list --
+rules --more -- x	rules --more -- x
+rules --read -- a	rules --read -- a
+rules --read a -- b	rules --read a -- b
+rules --more api -- x	rules --more api -- x
+forget --because -- x	forget --because -- x
+read --section -- a	read --section -- a
+forget --global -- --global	forget --global -- --global

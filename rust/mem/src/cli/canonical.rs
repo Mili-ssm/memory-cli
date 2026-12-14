@@ -4,7 +4,8 @@
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an `=`
-//! value of an option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`,
+//! value of an option of several values, a value that starts with a dash, a `--` separator that is not the plain
+//! shape of [`separator`], a help word (`-h`,
 //! `--help` and its abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text.
 //! It never guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to
 //! Python (`main`'s fallback, the hooks through it) uses the original line. `mem-settle` (`bin/mem-settle.rs`) does not
@@ -56,6 +57,8 @@ fn root(args: &[OsString], out: &mut Vec<OsString>) -> usize {
 
 fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
     let mut node: Option<&Node> = None;
+    // the plain words read so far as positionals (words an option of several values may own make this unknown)
+    let mut positionals = Some(0_usize);
     // the options that keep only their last occurrence, with where each one's words start in `out`
     let mut placed: Vec<(&Opt, usize)> = Vec::new();
     let mut words = args.iter().enumerate();
@@ -73,10 +76,18 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             continue;
         };
         if word == "--" {
+            if let Some(count) = positionals
+                && let Some(after) = separator(current, count, &args[at + 1..])
+            {
+                out.extend_from_slice(after);
+                return;
+            }
             return stop(args, at, out);
         }
         if !is_option_like(word) {
-            if !current.subcommands.is_empty() {
+            if current.subcommands.is_empty() {
+                positionals = positionals.map(|count| count + 1);
+            } else {
                 match current
                     .subcommands
                     .contains(&word)
@@ -106,7 +117,12 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         };
         let pushed: Vec<OsString> = match (opt.takes, explicit) {
             // an optional or a several-valued option reads the words after it as the commands read them
-            (Takes::Nothing | Takes::Optional | Takes::Several, None) => vec![long.into()],
+            (Takes::Nothing, None) => vec![long.into()],
+            (Takes::Optional | Takes::Several, None) => {
+                // the plain words after it may be its values or positionals: `--` is no longer certain
+                positionals = None;
+                vec![long.into()]
+            }
             // `--more=x` is `--more x`; `--read=x` is not `--read x` (a word after it is not another value)
             (Takes::One | Takes::Optional, Some(value))
                 if !value.is_empty() && !value.starts_with('-') =>
@@ -133,6 +149,27 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         }
         out.extend(pushed);
     }
+}
+
+/// The words after a `--` that argparse reads the same without it (`after`, which the caller copies without the
+/// `--`), or `None` when the line must keep it. `before` is the number of positionals read ahead of the `--`.
+///
+/// The `--` has no effect when what follows it is plain text for a command that takes exactly those positionals:
+/// every word after it is a positional (a word with no leading dash reads so anyway), and the number of them keeps
+/// the command inside its bounds (outside them argparse's refusal names the `--`, and Python words it). A second `--`
+/// is a word or is dropped, depending on the Python version; a command with subcommands reads the words after it as
+/// a command name. Checked against argparse of Python 3.12 and 3.15 by the corpus.
+fn separator<'a>(node: &Node, before: usize, after: &'a [OsString]) -> Option<&'a [OsString]> {
+    let total = before + after.len();
+    let plain = after
+        .iter()
+        .all(|word| word.to_str().is_some_and(|text| !text.starts_with('-')));
+    (node.subcommands.is_empty()
+        && !after.is_empty()
+        && plain
+        && total >= node.min_positionals
+        && node.max_positionals.is_none_or(|most| total <= most))
+    .then_some(after)
 }
 
 /// argparse keeps the last occurrence of an option that stores one value or a flag (`Repeat::Last`): removes the
@@ -253,6 +290,35 @@ mod tests {
     }
 
     #[test]
+    fn a_separator_before_plain_words_is_dropped() {
+        assert_eq!(
+            canon(&["forget", "--", "two words"]),
+            ["forget", "two words"]
+        );
+        assert_eq!(canon(&["forget", "--", ""]), ["forget", ""]);
+        // a subcommand's positionals count from its own name
+        assert_eq!(
+            canon(&["projects", "add", "--", "x"]),
+            ["projects", "add", "x"]
+        );
+        same(&["projects", "--", "add"]);
+        same(&["projects", "add", "--"]);
+        // a word that is not text stays for the parsers, with its `--`
+        let args = [OsString::from("forget"), "--".into(), non_text()];
+        assert_eq!(canonical(&args), args);
+    }
+
+    #[cfg(unix)]
+    fn non_text() -> OsString {
+        std::os::unix::ffi::OsStringExt::from_vec(vec![0xff])
+    }
+
+    #[cfg(windows)]
+    fn non_text() -> OsString {
+        std::os::windows::ffi::OsStringExt::from_wide(&[0xd800])
+    }
+
+    #[test]
     fn what_argparse_would_refuse_or_read_unclearly_stays() {
         // ambiguous (`--s` is `--source`, `--seen-on`)
         same(&["confirm", "--s", "x"]);
@@ -362,6 +428,19 @@ mod tests {
             run(&["group", "leaf", "--cl", "x"]),
             ["group", "leaf", "--cl", "x"]
         );
+        // a `--` goes where the command takes the words as positionals; not after an option that may own them, nor
+        // before a subcommand name
+        assert_eq!(run(&["plain", "--", "x"]), ["plain", "x"]);
+        assert_eq!(run(&["group", "leaf", "--", "x"]), ["group", "leaf", "x"]);
+        assert_eq!(
+            run(&["plain", "--many", "--", "x"]),
+            ["plain", "--many", "--", "x"]
+        );
+        assert_eq!(
+            run(&["plain", "--many", "x", "--", "y"]),
+            ["plain", "--many", "x", "--", "y"]
+        );
+        assert_eq!(run(&["group", "--", "leaf"]), ["group", "--", "leaf"]);
     }
 
     #[test]
