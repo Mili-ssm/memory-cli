@@ -1,21 +1,22 @@
 //! The verdicts file `mem settle apply --verdicts F` reads before it takes any lock (`settle.py::_settle_apply`):
 //! `json.loads(Path(F).read_text(encoding="utf-8"))`.
 //!
-//! The port reads a file Python reads the same way (JSON with unique keys whose numbers fit 64 bits) and words
-//! the refusals Python words: a file that cannot be opened or decoded, and JSON `syntax::check` places. What only
-//! Python's value model holds, or words by its version, is [`Outcome::Defer`].
+//! The port reads the file as Python does ([`PyValue`]: booleans, `NaN`, the infinities, integers to 128 bits, a
+//! repeated key) and words the refusals Python words: a file that cannot be opened or decoded, and JSON
+//! `syntax::check` places. What the model does not hold (a lone surrogate, an integer past 128 bits) or Python
+//! words by its version is [`Outcome::Defer`].
 
 use crate::files::{decode_utf8, io_error};
 use crate::memories::{Outcome, defer_unported, done};
 use crate::py::json::syntax::{self, Check};
+use crate::py::json::value::{self, Beyond, PyValue};
 use crate::py::universal_newlines;
-use crate::session::settle::state::Json;
 use std::path::{Component, Path, PathBuf};
 
 /// What reading the file gave.
 pub(super) enum Read {
     /// The JSON value (a list of rows when the file is well formed).
-    Rows(Json),
+    Rows(PyValue),
     /// The answer Python gives for a file it cannot read.
     Unreadable(Outcome),
 }
@@ -80,11 +81,9 @@ pub(super) fn read(arg: &str) -> Result<Read, Outcome> {
         Check::Beyond(why) => return defer_unported(why),
         Check::Valid => {}
     }
-    match serde_json::from_str::<Json>(&text) {
+    match value::build(&text) {
         Ok(rows) => Ok(Read::Rows(rows)),
-        Err(_) => defer_unported(
-            "verdicts JSON the port's value model lacks (true or false, NaN, Infinity, a lone surrogate, a repeated key or a number past 64 bits)",
-        ),
+        Err(Beyond(why)) => defer_unported(why),
     }
 }
 
@@ -99,6 +98,19 @@ mod tests {
         std::fs::write(&path, text).expect("written");
         let arg = path.to_str().expect("utf-8").to_owned();
         (folder, arg)
+    }
+
+    #[test]
+    fn what_python_reads_is_read_as_it_does() {
+        for text in [
+            "NaN",
+            "[Infinity, true, false]",
+            "[{\"a\": 1, \"a\": 2}]",
+            "[1e999]",
+        ] {
+            let (_folder, arg) = file(text);
+            assert!(matches!(read(&arg), Ok(Read::Rows(_))), "{text:?}");
+        }
     }
 
     #[test]
@@ -119,12 +131,8 @@ mod tests {
     #[test]
     fn what_only_pythons_value_model_holds_is_deferred() {
         for text in [
-            "NaN",
-            "[Infinity]",
-            "{\"a\": 1, \"a\": 2}",
             "[\"\\ud800\"]",
-            "[1e999]",
-            "[true]",
+            "[99999999999999999999999999999999999999999]",
             "[1,]",
         ] {
             let (_folder, arg) = file(text);

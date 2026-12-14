@@ -9,17 +9,15 @@
 //! decided from a read before the lock is opened; the read is repeated under the locks and a deferral there leaves
 //! only the lock file, which Python takes too. A refusal is only answered under the locks.
 
-use super::{deferred, integer, lock, read_log_lines, shown, truthy};
+use super::{integer, lock, read_log};
 use crate::files::{io_error, is_file};
 use crate::memories::{Logged, Outcome, defer_unported, done, last_logged, put_back, run_locked};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
+use crate::py::json::value::PyValue;
 use crate::session::settle::Request;
 use crate::usage;
-use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
-use serde_json::Value;
 use std::collections::HashMap;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 const DECISIONS: [&str; 3] = ["merge", "supersede", "distinct"];
@@ -36,38 +34,6 @@ struct Item {
 enum Planned {
     Refused(Outcome),
     Undo(Vec<Item>),
-}
-
-/// `files` of a log line with the keys in the order Python's dict keeps them (`serde_json` sorts its maps).
-struct Ordered(Vec<(String, Value)>);
-
-impl<'de> Deserialize<'de> for Ordered {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Keys;
-        impl<'de> Visitor<'de> for Keys {
-            type Value = Ordered;
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("an object")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Ordered, M::Error> {
-                let mut found: Vec<(String, Value)> = Vec::new();
-                while let Some((key, value)) = map.next_entry::<String, Value>()? {
-                    // a repeated key keeps its first place and takes the last value, as a dict does
-                    match found.iter_mut().find(|(name, _)| *name == key) {
-                        Some(slot) => slot.1 = value,
-                        None => found.push((key, value)),
-                    }
-                }
-                Ok(Ordered(found))
-            }
-        }
-        deserializer.deserialize_map(Keys)
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct Line {
-    files: Ordered,
 }
 
 fn refuse(code: i32, message: &str) -> Planned {
@@ -120,62 +86,43 @@ fn under_lock(folder: &Path, request: &Request, number: i128) -> Result<Outcome,
 
 /// `_undoable` and `_checked_entry` over what is on disk. `Err` is a deferral.
 fn plan(folder: &Path, number: i128) -> Result<Planned, Outcome> {
-    let unsupported = deferred;
-    let log = read_log_lines(folder)?;
-    let mut undone: HashMap<i64, Value> = HashMap::new();
-    for (_, entry) in &log {
-        if let Some(target) = integer(entry.get("undo")).map_err(unsupported)? {
-            undone.insert(target, entry.get("date").cloned().unwrap_or(Value::Null));
+    let log = read_log(folder)?;
+    let mut undone: HashMap<i128, &PyValue> = HashMap::new();
+    for entry in &log {
+        if let Some(target) = integer(entry.get("undo")) {
+            undone.insert(target, entry.get("date").unwrap_or(&PyValue::Null));
         }
     }
-    let mut found = None;
-    for (line, entry) in &log {
-        if matches!(entry.get("seq"), Some(Value::Bool(_))) {
-            return defer_unported("a settling numbered by a truth value");
-        }
-        if integer(entry.get("seq"))
-            .map_err(unsupported)?
-            .map(i128::from)
-            == Some(number)
-        {
-            found = Some((line, entry));
-            break;
-        }
-    }
-    let Some((line, entry)) = found else {
+    let found = log
+        .iter()
+        .find(|entry| integer(entry.get("seq")) == Some(number));
+    let Some(entry) = found else {
         return Ok(refuse(2, &format!("no settling {number}")));
     };
-    let key = i64::try_from(number).ok();
-    if let Some(date) = key
-        .and_then(|key| undone.get(&key))
-        .filter(|date| truthy(date))
-    {
-        let date = shown(date).map_err(unsupported)?;
+    // Python words the refusals of a record with the number as the log holds it: `True`, not `1`
+    if matches!(entry.get("seq"), Some(PyValue::Bool(_))) {
+        return defer_unported("a settling numbered by a truth value");
+    }
+    if let Some(date) = undone.get(&number).filter(|date| date.truthy()) {
         return Ok(refuse(
             2,
-            &format!("settling {number} was already undone on {date}"),
+            &format!("settling {number} was already undone on {}", date.to_text()),
         ));
     }
-    match entry.get("files") {
+    let files = match entry.get("files") {
         None => return Ok(nothing(number)),
-        Some(files) if !truthy(files) => return Ok(nothing(number)),
-        Some(Value::Object(_)) => {}
+        Some(files) if !files.truthy() => return Ok(nothing(number)),
+        Some(PyValue::Dict(files)) => files,
         Some(_) => return defer_unported("a settling whose files are not a table"),
-    }
-    let Some(decision) = entry.get("decision").and_then(Value::as_str) else {
+    };
+    let Some(decision) = entry.get("decision").and_then(PyValue::as_text) else {
         return defer_unported("a settling without a decision in text");
     };
     if !DECISIONS.contains(&decision) {
         return defer_unported("a settling of a decision other than merge, supersede or distinct");
     }
-    let Ok(Line {
-        files: Ordered(files),
-    }) = serde_json::from_str(line)
-    else {
-        return defer_unported("a settling whose files this port cannot read in order");
-    };
     let mut items = Vec::new();
-    for (handle, shas) in &files {
+    for (handle, shas) in files {
         match checked(folder, number, decision, (handle, shas))? {
             Ok(item) => items.push(item),
             Err(refusal) => return Ok(refusal),
@@ -201,11 +148,11 @@ fn checked(
     folder: &Path,
     number: i128,
     decision: &str,
-    (handle, shas): (&str, &Value),
+    (handle, shas): (&str, &PyValue),
 ) -> Result<Result<Item, Planned>, Outcome> {
     let (Some(before), Some(after)) = (
-        shas.get("before").and_then(Value::as_str),
-        shas.get("after").and_then(Value::as_str),
+        shas.get("before").and_then(PyValue::as_text),
+        shas.get("after").and_then(PyValue::as_text),
     ) else {
         return defer_unported("a settling whose hashes are not text");
     };

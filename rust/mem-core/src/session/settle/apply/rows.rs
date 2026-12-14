@@ -7,9 +7,9 @@
 use crate::memories::{
     Memory, Outcome, distinct_deferral, flagged_words, pair_deferral, supersede_deferral,
 };
+use crate::py::json::value::PyValue;
 use crate::py::{squash, strip};
 use crate::session::settle::found::{Found, newer_of, sides};
-use crate::session::settle::state::Json;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -54,16 +54,11 @@ pub(super) enum Verdict<'m> {
 }
 
 /// `_parse_row`: the four texts of an object.
-fn parse_row(number: usize, raw: &Json) -> Option<Row> {
-    let Json::Obj(pairs) = raw else {
+fn parse_row(number: usize, raw: &PyValue) -> Option<Row> {
+    if !matches!(raw, PyValue::Dict(_)) {
         return None;
-    };
-    let text = |key: &str| {
-        pairs.iter().find_map(|(name, value)| match value {
-            Json::Str(text) if name == key => Some(text.as_str()),
-            _ => None,
-        })
-    };
+    }
+    let text = |key: &str| raw.get(key).and_then(PyValue::as_text);
     let handle = |key: &str| {
         let text = strip(text(key)?);
         Some(text.strip_prefix("m:").unwrap_or(text).to_owned())
@@ -164,7 +159,7 @@ impl<'m> Judge<'m> {
     pub(super) fn judge(
         &self,
         number: usize,
-        raw: &Json,
+        raw: &PyValue,
         touched: &HashSet<String>,
         reason_ok: &mut dyn FnMut(&str) -> Result<Option<String>, Outcome>,
     ) -> Result<Verdict<'m>, Outcome> {

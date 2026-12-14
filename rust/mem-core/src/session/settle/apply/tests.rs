@@ -2,8 +2,9 @@ use super::finish::check;
 use super::log::{Settling, line};
 use super::rows::Judge;
 use crate::memories::{Memory, Outcome, Scope, parse_text};
+use crate::py::json::value::PyValue;
 use crate::session::settle::found::pending;
-use crate::session::settle::state::{Json, State};
+use crate::session::settle::state::State;
 use std::collections::HashSet;
 
 const TODAY: &str = "2026-12-08";
@@ -14,9 +15,9 @@ fn record(handle: &str, claim: &str, created: &str) -> Memory {
     parse_text(Scope::Global, handle, &text)
 }
 
-fn row(a: &str, b: &str, decision: &str, reason: &str) -> Json {
-    let text = |value: &str| Json::Str(value.to_owned());
-    Json::Obj(vec![
+fn row(a: &str, b: &str, decision: &str, reason: &str) -> PyValue {
+    let text = |value: &str| PyValue::Str(value.to_owned());
+    PyValue::Dict(vec![
         ("a".to_owned(), text(a)),
         ("b".to_owned(), text(b)),
         ("decision".to_owned(), text(decision)),
@@ -116,7 +117,7 @@ fn a_state_whose_offers_this_port_cannot_read_is_python_s() {
 
 mod under_the_lock {
     use super::super::{last_seq, under_lock};
-    use super::{Json, Outcome, TODAY, row};
+    use super::{Outcome, PyValue, TODAY, row};
     use crate::config::Env;
     use crate::session::settle::{Request, Subcommand};
     use std::collections::BTreeMap;
@@ -201,7 +202,7 @@ mod under_the_lock {
         ]);
         // a reason holding a character this build cannot fold as Python does defers (see `reason_ok`)
         let rows = |second: &str| {
-            Json::List(vec![
+            PyValue::List(vec![
                 row("old-m", "new-m", "merge", "the same lesson"),
                 row("old-s", "new-s", second, "newer \u{558} wording"),
             ])

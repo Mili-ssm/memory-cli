@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
+import random
+import struct
 import time
 import zoneinfo
 from typing import TYPE_CHECKING, Any
@@ -431,29 +434,9 @@ def git_store(work: Path) -> None:
 LOG_ARGS = ["settle", "log"]
 DUE_ARGS = ["settle", "due", "--minutes", "0"]
 DEFERRED = {
-    "state-nan": (LOG_ARGS, seeded('{"judged": [], "last_apply": NaN}')),
-    "acked-float": (LOG_ARGS, seeded(state(acked=1.5), LOGS["plain"])),
-    "acked-huge": (
-        LOG_ARGS,
-        seeded('{"judged": [], "acked": 18446744073709551615}', LOGS["plain"]),
-    ),
-    "log-nan": (LOG_ARGS, seeded(state(), '{"seq": NaN}\n')),
-    "log-infinity": (LOG_ARGS, seeded(state(), lines(entry(1), '{"x": Infinity}'))),
-    "log-huge-number": (LOG_ARGS, seeded(state(), '{"seq": 1e999}\n')),
     "log-lone-surrogate": (
         LOG_ARGS,
         seeded(state(), '{"seq": 1, "date": "\\ud800", "decision": "m"}\n'),
-    ),
-    "log-deep": (LOG_ARGS, seeded(state(), "[" * 200 + "]" * 200 + "\n")),
-    "log-seq-above-int64": (
-        LOG_ARGS,
-        seeded(state(), '{"seq": 18446744073709551615, "date": "d", "decision": "m"}\n'),
-    ),
-    "log-boolean-seq": (LOG_ARGS, seeded(state(), '{"seq": true, "date": "d", "decision": "m"}\n')),
-    "log-list-decision": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": "d", "decision": [1]}\n')),
-    "log-list-claim": (
-        LOG_ARGS,
-        seeded(state(), '{"seq": 1, "date": "d", "decision": "m", "claims": {"older": [1]}}\n'),
     ),
     "help": (["settle", "log", "--help"], seeded(state())),
     "settle-help": (["settle", "--help"], seeded(state())),
@@ -506,6 +489,26 @@ SETTLE_LINES = ".settle-log\n.settle-state.json\n.settle-lock\n.merge_file_*\n"
 # Cases where the state or the log is odd and Python answers with words the port reproduces: the whole machine
 # (every file, the exit code, both streams) must equal Python's after the call, the first use's writes included.
 COMPARED = {
+    "state-nan": (LOG_ARGS, seeded('{"judged": [], "last_apply": NaN}')),
+    "acked-float": (LOG_ARGS, seeded(state(acked=1.5), LOGS["plain"])),
+    "acked-huge": (
+        LOG_ARGS,
+        seeded('{"judged": [], "acked": 18446744073709551615}', LOGS["plain"]),
+    ),
+    "log-nan": (LOG_ARGS, seeded(state(), '{"seq": NaN}\n')),
+    "log-infinity": (LOG_ARGS, seeded(state(), lines(entry(1), '{"x": Infinity}'))),
+    "log-huge-number": (LOG_ARGS, seeded(state(), '{"seq": 1e999}\n')),
+    "log-deep": (LOG_ARGS, seeded(state(), "[" * 200 + "]" * 200 + "\n")),
+    "log-seq-above-int64": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 18446744073709551615, "date": "d", "decision": "m"}\n'),
+    ),
+    "log-boolean-seq": (LOG_ARGS, seeded(state(), '{"seq": true, "date": "d", "decision": "m"}\n')),
+    "log-list-decision": (LOG_ARGS, seeded(state(), '{"seq": 1, "date": "d", "decision": [1]}\n')),
+    "log-list-claim": (
+        LOG_ARGS,
+        seeded(state(), '{"seq": 1, "date": "d", "decision": "m", "claims": {"older": [1]}}\n'),
+    ),
     "state-not-json": (LOG_ARGS, seeded("{")),
     "state-not-json-due": (DUE_ARGS, seeded("{")),
     "first-use-log": (LOG_ARGS, None),
@@ -567,6 +570,65 @@ COMPARED = {
 def test_a_first_use_or_a_state_python_words_is_answered_natively(case, lone, machine, tmp_path):
     args, setup = COMPARED[case]
     compare(lone, machine, tmp_path, [Call(args)], setup)
+
+
+def python_float_texts() -> list[str]:
+    """Floats of every magnitude, as the shortest text Python writes them (`1e+16`, `1e-05`, `5e-324` ...)."""
+    rng = random.Random(7)
+    bits = [rng.getrandbits(64) for _ in range(40)]
+    doubles = [struct.unpack("<d", n.to_bytes(8, "little"))[0] for n in bits]
+    fixed = [
+        0.1,
+        1e15,
+        1e16,
+        1e17,
+        1e22,
+        1e23,
+        1.5e300,
+        5e-324,
+        1e-4,
+        1e-5,
+        -0.0,
+        100000.0,
+        2.5,
+        1 / 3,
+    ]
+    return [repr(x) for x in (*fixed, *doubles) if math.isfinite(x)]
+
+
+VALUES = [
+    *python_float_texts(),
+    "NaN",
+    "Infinity",
+    "-Infinity",
+    "1e999",
+    "-1e999",
+    "true",
+    "false",
+    "null",
+    "0",
+    "-0",
+    "-0.0",
+    '[1, 2.5, "it\'s", null, true]',
+    '{"k": [1e16, {"n": NaN}], "q": "a\\"b"}',
+    '"caf\\u00e9 \\ud83d\\ude00 \\n \\t"',
+    '["\\u0001", "\\u007f", "\u00a0"]',
+    "[]",
+    "{}",
+    str(2**100),
+    str(-(2**127)),
+    str(2**127 - 1),
+]
+VALUES = list(dict.fromkeys(VALUES))
+
+
+@pytest.mark.parametrize("value", VALUES)
+def test_a_value_prints_as_python_prints_it(value, lone, machine, tmp_path):
+    """The reader and the printer against Python on a generated set: each value as a date, a decision, a claim."""
+    log = lines(
+        f'{{"seq": 1, "date": {value}, "decision": {value}, "claims": {{"older": {value}}}}}'
+    )
+    compare(lone, machine, tmp_path, [Call([*LOG_ARGS, "--all"])], seeded(state(), log))
 
 
 CRASHES = {

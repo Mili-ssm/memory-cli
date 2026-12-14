@@ -2,6 +2,7 @@
 //! defensively (the rules digest, the curation passes and marks, the fill attempts).
 
 pub mod syntax;
+pub mod value;
 
 use serde_json::Value;
 use std::fmt::Write as _;

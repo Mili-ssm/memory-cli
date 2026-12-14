@@ -411,6 +411,13 @@ ANSWERED = {
     "log-not-utf8-late": lambda work: (memories(work) / LOG).write_bytes(
         (memories(work) / LOG).read_bytes() + b"\xc3"
     ),
+    "log-line-only-python-reads": append_log(
+        '{"seq": 7, "date": NaN, "x": Infinity, "y": 1e999}\n'
+    ),
+    "undone-on-a-nan-date": append_log('{"undo": 1, "date": NaN}\n'),
+    "undone-by-a-truth-value": append_log('{"undo": true, "date": [1e16, null, true]}\n'),
+    "undo-is-a-huge-int": append_log('{"undo": 18446744073709551615, "date": "2026-12-01"}\n'),
+    "undone-on-a-huge-int": append_log(f'{{"undo": 1, "date": {2**100}}}\n'),
     "undone-date-float": append_log(json.dumps({"undo": 1, "date": 1.5}) + "\n"),
     "lock-is-a-folder": lambda work: (
         (memories(work) / LOCK).unlink(),
@@ -429,19 +436,11 @@ def test_a_log_or_lock_python_words_is_answered_natively(name, lone, machine, tm
 
 
 DEFERRED = {
-    "log-line-only-python-reads": (
-        [*UNDO, "1"],
-        append_log('{"seq": 7, "date": NaN}\n'),
-    ),
     "seq-is-true": (
         [*UNDO, "1"],
         lambda work: (memories(work) / LOG).write_bytes(
             b'{"seq": true, "decision": "merge"}\n' + (memories(work) / LOG).read_bytes()
         ),
-    ),
-    "undo-is-a-huge-int": (
-        [*UNDO, "2"],
-        append_log('{"undo": 18446744073709551615, "date": "2026-12-01"}\n'),
     ),
     "decision-hold": ([*UNDO, "1"], replace_in_log('"decision": "merge"', '"decision": "hold"')),
     "decision-not-text": ([*UNDO, "1"], replace_in_log('"decision": "merge"', '"decision": 5')),
