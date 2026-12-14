@@ -457,7 +457,11 @@ DEFERRED = {
         local(**{"mem-project.yaml": "lifetimes: {forget_after: 1.5}\n"}),
         {},
     ),
-    "project-settings-text-value": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: 0o7}\n"}), {}),
+    "project-settings-text-value": (
+        LINK,
+        local(**{"mem-project.yaml": "lifetimes: {a: 0o7}\n"}),
+        {},
+    ),
     "project-settings-unparsed": (LINK, local(**{"mem-project.yaml": "a: [1\n"}), {}),
     "store-settings": (
         LINK,
@@ -524,7 +528,7 @@ def test_the_settings_file_of_the_project_is_merged_as_python_merges_it(
 
     setup = together(*([store] if store else []), project, put_settings)
     (call, _) = raw_run(lone, machine, tmp_path, LINK, setup)
-    assert call[0][0] in (0, 2), call
+    assert call[0][0] in {0, 2}, call
 
 
 def test_a_sandboxed_link_is_answered_as_python_answers(lone, machine, tmp_path):
