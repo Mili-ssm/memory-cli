@@ -200,6 +200,7 @@ def run(command: list[str], root: Path | None, args: list[str], work: Path, extr
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="surrogateescape",
         env=environment,
         cwd=work,
         check=False,
@@ -278,3 +279,31 @@ def test_a_usage_error_where_the_print_may_differ_is_left_to_python(
     variable, beside, store, tmp_path
 ):
     same(beside, store, tmp_path, ["smith", "!!"], extra={variable: "40"})
+
+
+def _store_with_odd_names(root: Path, chosen: bool) -> None:
+    """A literature note whose source folder holds a name that is not UTF-8: the largest file, or a smaller one."""
+    build_root = root
+    _put(build_root, "topics.yaml", "queue:\n  title: Queue\n")
+    _put(build_root, "literature/q/odd.md", _literature("odd"))
+    folder = build_root / ".sources" / "odd"
+    _put(folder, "plain.txt", _text(300, 1))
+    odd = os.fsencode(folder) + b"/big\xff.txt"
+    try:
+        Path(os.fsdecode(odd)).write_text(_text(900 if chosen else 50, 2), encoding="utf-8")
+    except OSError:
+        pytest.skip("this file system refuses a name that is not UTF-8")
+
+
+def test_a_source_name_that_is_not_utf8_is_left_to_python(beside, tmp_path):
+    root = tmp_path / "store"
+    _store_with_odd_names(root, chosen=True)
+    code, out, _, log = same(beside, root, tmp_path / "run", ["odd", "alpha"])
+    assert code == 0 and "big" in out and log is not None
+
+
+def test_a_name_that_is_not_utf8_and_not_chosen_changes_nothing(lone, tmp_path):
+    root = tmp_path / "store"
+    _store_with_odd_names(root, chosen=False)
+    code, out, _, _ = same(lone, root, tmp_path / "run", ["odd", "alpha"])
+    assert code == 0 and "plain.txt" in out

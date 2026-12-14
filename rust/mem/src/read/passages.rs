@@ -14,6 +14,7 @@
 use crate::cli::{self, Handled, OrDefer, Parsed};
 use clap::{Arg, Command};
 use mem_core::config::Env;
+use mem_core::files;
 use mem_core::memories::{Deferral, tokenize};
 use mem_core::notes::{self, Resolved};
 use mem_core::usage::{self, Json};
@@ -23,8 +24,6 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT_COUNT: usize = 5;
 const DEFAULT_WORDS: usize = 500;
-/// Notes an ambiguity refusal lists.
-const AMBIGUOUS_LISTED: usize = 10;
 /// `parser.error`'s usage of the top-level parser, as argparse prints it where no terminal sets the width.
 const USAGE: &str = "usage: mem [-h] [--root ROOT]\n           {check,index,find,search,passages,related,show,read,topics,stats,review,fetch-sources,search-eval,rename,note,import,import-recover,unify,new,remember,session-index,compact-log,signal,confirm,observe,refute,forget,move,triage,supersede,merge,distinct,restore,promote,memories,curate,rules,settle,project-synthesis,synthesis,terms,projects,init,lifetimes,history,memory,install-command,protocol,diagnostics} ...\n";
 /// Variables that change how argparse prints an error.
@@ -127,17 +126,9 @@ fn answer(root: &Path, request: &Request, env: &Env) -> Result<Printed, Deferral
         Resolved::One(_, rel) => Some(rel),
         Resolved::None => None,
         Resolved::Many(found) => {
-            let listed = found
-                .iter()
-                .take(AMBIGUOUS_LISTED)
-                .fold(String::new(), |acc, rel| acc + rel + "\n");
             return Ok(Printed::refuse(
                 1,
-                format!(
-                    "ambiguous: {} matches {} notes:\n{listed}",
-                    request.path,
-                    found.len()
-                ),
+                notes::ambiguous_text(&request.path, &found),
             ));
         }
     };
@@ -151,6 +142,13 @@ fn answer(root: &Path, request: &Request, env: &Env) -> Result<Printed, Deferral
     let (Some(rel), Some(source)) = (rel, source) else {
         return Ok(Printed::refuse(1, no_source(&request.path, &stem)));
     };
+    // Python prints the raw byte of an invalid name; a stand-in character would print as other bytes
+    if [&rel, &stem, &source.name]
+        .into_iter()
+        .any(|text| files::has_stand_in(text))
+    {
+        return cli::unported("a note or source name that is not UTF-8");
+    }
     let bytes = std::fs::read(&source.path)
         .or_else(|_| cli::unported("a source file Python cannot read"))?;
     let found = notes::passages(

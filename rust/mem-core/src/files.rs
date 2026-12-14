@@ -325,6 +325,13 @@ pub fn name_text(name: &OsStr) -> Option<String> {
     }
 }
 
+/// Whether `text` holds the stand-in of an invalid byte (see [`name_text`]).
+#[must_use]
+pub fn has_stand_in(text: &str) -> bool {
+    text.chars()
+        .any(|c| crate::py::json::surrogate_of(c).is_some())
+}
+
 /// The code points of a name as Python compares them: a stand-in sorts as its lone surrogate U+DC00+b.
 pub fn code_points(name: &str) -> impl Iterator<Item = u32> + '_ {
     name.chars()

@@ -24,8 +24,6 @@ use std::ffi::OsString;
 use std::path::Path;
 
 const DEFAULT_LIMIT: usize = 5;
-/// Notes an ambiguity refusal lists.
-const AMBIGUOUS_LISTED: usize = 10;
 
 fn command() -> Command {
     Command::new("related")
@@ -145,14 +143,9 @@ fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
         Resolved::One(_, rel) => Some(rel),
         Resolved::None => None,
         Resolved::Many(found) => {
-            let listed = found
-                .iter()
-                .take(AMBIGUOUS_LISTED)
-                .fold(String::new(), |acc, rel| acc + rel + "\n");
-            return Ok(Printed::refuse(format!(
-                "ambiguous: {} matches {} notes:\n{listed}",
-                request.path,
-                found.len()
+            return Ok(Printed::refuse(notes::ambiguous_text(
+                &request.path,
+                &found,
             )));
         }
     };
