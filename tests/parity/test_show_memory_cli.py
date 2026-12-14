@@ -395,6 +395,12 @@ MIXED_NATIVE = {
     "bare-memory-of-a-parent": ([SHOW, "tracked"], {"where": NESTED}),
     "bare-name-of-a-note-and-a-memory": ([SHOW, "n"], {}),
     "bare-name-of-nothing": ([SHOW, "nothing-like-it"], {}),
+    # edge words: an empty word, the dot folders, a space and a non-ASCII word resolve to nothing in Python too
+    "bare-empty-word": ([SHOW, ""], {}),
+    "bare-dot": ([SHOW, "."], {}),
+    "bare-dot-dot": ([SHOW, ".."], {}),
+    "bare-words-with-a-space": ([SHOW, "two words"], {}),
+    "bare-non-ascii-word": ([SHOW, "caché"], {}),
     "bare-name-of-nothing-and-a-memory": ([SHOW, "nothing-like-it", "m:plain"], {}),
     "bare-name-of-nothing-and-a-note": ([SHOW, "nothing-like-it", "knowledge/d/n.md"], {}),
     "bare-name-of-a-memory-prefix": ([SHOW, "caching"], {}),
