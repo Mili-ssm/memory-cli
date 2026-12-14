@@ -9,9 +9,11 @@
 //! replaces the template body; the call then also lists the check problems of the new note, so the store must be one
 //! `check` judges as Python does before the write. A knowledge note in a store with syntheses names those that
 //! cover its topics. `--part-of s:HANDLE#SECTION` (knowledge notes) writes the link and the stamp of the section,
-//! then restamps the note for the part's own references as Python does (a second write, after the index); every
-//! refusal of the section reference goes to Python. Python takes no write lock and logs no usage line for this
-//! command.
+//! then restamps the note for the part's own references as Python does (a second write, after the index). A
+//! reference that names no section, an unknown synthesis or section, and a synthesis whose load failure the port
+//! words for certain (`synthesis/link.rs` `broken_reason`) are refused as Python words them (exit 1, after the
+//! forbidden-terms list is made); every other reference goes to Python. Python takes no write lock and logs no
+//! usage line for this command.
 
 mod plan;
 
@@ -21,14 +23,15 @@ use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
 use super::search::Corpus;
-use super::synthesis::{fingerprint, load, note_fingerprint, read_body, section_ref};
+use super::synthesis::{Unlinked, fingerprint, load, note_fingerprint, read_body, section_ref};
 use super::topics::Topics;
 use super::{check_index, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
 use crate::memories::{
-    Outcome, defer_byte_exact, defer_unported, done, screen_refusing, tokenize, writable_store,
+    Outcome, Screened, defer_byte_exact, defer_unported, done, screen_refusing, tokenize,
+    writable_store,
 };
 use crate::platform::safe_io;
 use crate::yaml::Value;
@@ -198,14 +201,26 @@ struct Link {
     text: String,
 }
 
-/// The link of `--part-of`; `None` when the call gives none, `Err` when Python must answer.
-fn link_of(root: &Path, part_of: Option<&str>) -> Result<Option<Link>, Outcome> {
-    let Some(reference) = part_of else {
+/// The link of `--part-of`; `None` when the call gives none, `Err` when the call ends here: handed to Python or refused
+/// natively as Python words it.
+fn link_of(
+    root: &Path,
+    part_of: Option<&str>,
+    screened: &Screened,
+) -> Result<Option<Link>, Outcome> {
+    // Python reads an empty `--part-of` as none.
+    let Some(reference) = part_of.filter(|reference| !reference.is_empty()) else {
         return Ok(None);
     };
-    let linked = section_ref(root, reference).or_else(|_| {
-        defer_unported("a section reference Python answers or this port does not judge")
-    })?;
+    let linked = match section_ref(root, reference) {
+        Ok(linked) => linked,
+        Err(Unlinked::Defer(why)) => return defer_unported(why),
+        // Python refuses (exit 1) after its scans, which have made the forbidden-terms list by then.
+        Err(Unlinked::Refused(message)) => {
+            screened.make_list()?;
+            return Err(failed(&message));
+        }
+    };
     let stamp = fingerprint(&linked.text)
         .map_or_else(|| defer_unported("a part this port does not judge"), Ok)?;
     Ok(Some(Link {
@@ -328,7 +343,7 @@ pub fn new_note(call: &Request) -> Outcome {
         Ok(screened) => screened,
         Err(outcome) => return outcome,
     };
-    let link = match link_of(root, call.part_of) {
+    let link = match link_of(root, call.part_of, &screened) {
         Ok(link) => link,
         Err(outcome) => return outcome,
     };

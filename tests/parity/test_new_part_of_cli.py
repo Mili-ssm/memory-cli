@@ -5,13 +5,15 @@ Same method as `test_new_cli.py`: one machine (a project, a store with a topic t
 built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the Rust binary; exit
 code, stdout, stderr and every file and folder under the machine (notes as their canonical tagged form) are compared.
 The native cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the
-binary writes nothing and hands the call over. Every refusal of the section reference (none, unknown, a synthesis
-that does not load, a part this port does not judge) and every other shape of the option are Python's. Python takes
+binary writes nothing and hands the call over. A reference that names no section, an unknown synthesis or section
+and a synthesis whose first section is no summary are refused natively as Python refuses them; a synthesis whose
+error or text this port does not judge and every other shape of the option are Python's. Python takes
 no write lock and logs no usage line for `new`, so none is tested.
 """
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -99,6 +101,10 @@ def synthesis_is(text: str) -> Callable[[Path], None]:
     return setup
 
 
+def no_syntheses_folder(work: Path) -> None:
+    shutil.rmtree(work / "home" / "store" / "syntheses")
+
+
 def run_one(lone, machine, tmp_path, args, **options):
     setup = options.pop("setup", None)
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
@@ -135,6 +141,12 @@ def test_the_note_gets_the_link_and_the_stamp_of_the_part(lone, machine, tmp_pat
 def test_the_link_is_read_in_an_abbreviated_repeated_or_equals_form(tail, lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, [*linked()[:-2], *tail])
     assert (code, out) == (0, f"knowledge/cache/{SLUG}.md\n"), err
+
+
+def test_an_empty_reference_links_nothing(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, linked(""))
+    assert (code, out) == (0, f"knowledge/cache/{SLUG}.md\n"), err
+    assert "part_of" not in note_text(tmp_path)
 
 
 def test_a_part_that_cites_the_note_restamps_it_after_the_index(lone, machine, tmp_path):
@@ -232,13 +244,30 @@ def defers(rig, args, *, oracle=True, **options):
     assert "mem-py" in err and code != 0
 
 
-DEFERRED = {
+REFUSED = {
     "no-section": (linked("s:queues"), {}),
     "empty-section": (linked("s:queues#"), {}),
     "unknown-section": (linked("s:queues#nowhere"), {}),
     "no-synthesis": (linked("s:nowhere#basics"), {}),
     "bad-handle": (linked("s:Bad Handle#a"), {}),
-    "empty-reference": (linked(""), {}),
+    "no-syntheses-folder": (linked(), {"setup": no_syntheses_folder}),
+    "synthesis-without-summary": (
+        linked(),
+        {"setup": synthesis_is(QUEUES.replace("Summary", "Intro"))},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_a_reference_that_names_no_section_is_refused_as_python_refuses_it(
+    case, lone, machine, tmp_path
+):
+    args, options = REFUSED[case]
+    code, out, err = run_one(lone, machine, tmp_path, args, **options)
+    assert (code, out) == (1, "") and err.startswith("mem: "), err
+
+
+DEFERRED = {
     "literature-note": (
         [
             "new",
@@ -267,10 +296,6 @@ DEFERRED = {
     "dash-value": (linked("-s:queues#basics"), {}),
     "missing-value": ([*linked()[:-1]], {}),
     "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
-    "synthesis-without-summary": (
-        linked(),
-        {"setup": synthesis_is(QUEUES.replace("Summary", "Intro"))},
-    ),
     "accent-in-the-synthesis": (linked(), {"setup": synthesis_is(QUEUES + "\n## Résumé\n\nx\n")}),
     "code-in-the-part": (
         linked(),
