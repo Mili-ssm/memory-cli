@@ -22,9 +22,10 @@ struct Counted {
 
 /// `under_temp`: whether a project path lies in a temporary folder, so it is not counted as a project.
 ///
-/// `/tmp` and `/var/tmp` are roots whatever `gettempdir()` says. Another root is the answer of `gettempdir()`, which
-/// is `/tmp` when no `TMPDIR`, `TEMP` or `TMP` names another folder and `/tmp` is open to everyone (mode 1777): any other
-/// case is left to Python.
+/// `/tmp` and `/var/tmp` are roots whatever `gettempdir()` says. Another root is the answer of `gettempdir()`: the first
+/// of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, … where it can create a file. When `/tmp` is open to everyone (mode 1777) that
+/// answer is one of the named folders or `/tmp`, so a path under none of them is not under it either; a path under a
+/// named folder, a relative name, or a `/tmp` not open to everyone is left to Python.
 fn under_temp(env: &Env, path: &Path) -> Result<bool, Outcome> {
     if env.get("MEM_COUNT_TEMP_PROJECTS") == Some("1") {
         return Ok(false);
@@ -37,11 +38,17 @@ fn under_temp(env: &Env, path: &Path) -> Result<bool, Outcome> {
     if roots.iter().any(|root| here.starts_with(root)) {
         return Ok(true);
     }
+    if !roots[0].is_dir() || !has_mode(&roots[0], 0o777).unwrap_or(false) {
+        return defer_unported("a temporary folder Python looks for by its own rules");
+    }
     let named = ["TMPDIR", "TEMP", "TMP"]
         .iter()
-        .any(|name| env.get(name).is_some_and(|value| !value.is_empty()));
-    if named || !roots[0].is_dir() || !has_mode(&roots[0], 0o777).unwrap_or(false) {
-        return defer_unported("a temporary folder Python looks for by its own rules");
+        .filter_map(|name| env.get(name).filter(|value| !value.is_empty()));
+    for value in named {
+        let folder = Path::new(value);
+        if !folder.is_absolute() || here.starts_with(files::resolve(folder)) {
+            return defer_unported("a temporary folder Python looks for by its own rules");
+        }
     }
     Ok(false)
 }
@@ -155,10 +162,23 @@ mod tests {
     }
 
     #[test]
-    fn another_temporary_folder_is_left_to_python() {
-        let named = Env::from_pairs([("TMPDIR", "/somewhere")]);
-        // outside /tmp and /var/tmp, with TMPDIR naming a folder: only `gettempdir()` can say
-        let outside = std::path::Path::new("/usr");
-        assert!(under_temp(&named, outside).is_err());
+    fn a_path_under_a_named_temporary_folder_is_left_to_python() {
+        let named = Env::from_pairs([("TMPDIR", "/usr")]);
+        // `gettempdir()` may answer /usr or /tmp: only Python can say
+        assert!(under_temp(&named, std::path::Path::new("/usr/share")).is_err());
+        let relative = Env::from_pairs([("TMP", "scratch")]);
+        assert!(under_temp(&relative, std::path::Path::new("/usr")).is_err());
+    }
+
+    #[test]
+    fn a_path_under_no_candidate_folder_is_counted_when_tmp_is_open_to_everyone() {
+        if !super::has_mode(std::path::Path::new("/tmp"), 0o777).unwrap_or(false) {
+            return;
+        }
+        let named = Env::from_pairs([("TMPDIR", "/somewhere"), ("TEMP", "/elsewhere")]);
+        assert!(matches!(
+            under_temp(&named, std::path::Path::new("/usr")),
+            Ok(false)
+        ));
     }
 }
