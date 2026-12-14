@@ -6,11 +6,11 @@
 //! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
 use super::{Outcome, defer_unported, plan_registry, refuse};
-use crate::config::Env;
+use crate::config::{self, Env};
 use crate::memories::locations::register;
 use crate::memories::move_memory::target::relative_path;
-use crate::memories::search::Folders;
 use crate::memories::search::MAX_PARENT_FILES;
+use crate::memories::search::{Bases, Folders, shown_path};
 use crate::memories::{Memory, Scope, load_memories, load_memories_within};
 use std::path::{Path, PathBuf};
 
@@ -87,6 +87,37 @@ fn bare(handle: &str) -> &str {
 }
 
 impl Scopes<'_> {
+    /// `_memory_refused`, its first half: a record that could not be read is refused as Python words it, `mem:
+    /// <shown path>: <error>`. A YAML error whose text this port cannot give as PyYAML does, and a location
+    /// `shown_path` resolves differently, are deferred.
+    pub(in crate::memories) fn refuse_unreadable(
+        &self,
+        env: &Env,
+        memory: &Memory,
+    ) -> Result<(), Outcome> {
+        let Some(error) = &memory.error else {
+            return Ok(());
+        };
+        if error.starts_with("YAMLError:") {
+            return defer_unported("a YAML error Python words itself");
+        }
+        let Some(path) = memory.path.as_deref() else {
+            return defer_unported("a record without a path");
+        };
+        let (Ok(store), Ok(home)) = (
+            config::resolve_store(None, env),
+            config::expand_user("~", env),
+        ) else {
+            return defer_unported("a store or home Python resolves differently");
+        };
+        let bases = Bases {
+            project: self.root.as_deref(),
+            store: store.as_deref(),
+            home: Some(&home),
+        };
+        Err(refuse(&format!("{}: {error}", shown_path(path, &bases))))
+    }
+
     /// `_memory_of` for one handle: the memory the handle (with or without `m:`) names, from the chosen scope or,
     /// without `--global`, the global one when the project holds none. `Err` is Python's refusal, or a deferral
     /// (see [`Scopes::pick`]).

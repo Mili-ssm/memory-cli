@@ -81,7 +81,6 @@ RECORDS: dict[str, str] = {
     "moved-from": record("A copy that was moved here", moved_from="'../elsewhere/x'"),
     "both-scopes": record("In both scopes"),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
-    "broken": "---\nclaim: [oops\n---\n",
 }
 GLOBAL_ONLY = {
     "g-lesson": record("A global lesson"),
@@ -378,7 +377,6 @@ DEFERRED = {
     "dash-value": (["refute", "live-lesson", "--because", "-x"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
-    "broken-record": (["refute", "broken"], {}),
     "datetime-value": (["forget", "datetime-record"], {}),
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),

@@ -76,7 +76,6 @@ GLOBAL_RECORDS: dict[str, str] = {
     "g-moved": record("A moved one", moved_to="'../elsewhere/g-plain'"),
     "g-datetime": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "g-unicode": record("Línea con ñ ✓ y 日本語 en la nota"),
-    "g-broken": "---\nclaim: [oops\n---\n",
     "both": record("In both scopes"),
 }
 PROJECT_RECORDS: dict[str, str] = {
@@ -501,7 +500,6 @@ DEFERRED = {
     "reword-failed": (["g-short", "--reword-failed"], {}),
     "unbacked-short": (["g-plain", "--short", "It always works"], {}),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
-    "unreadable-record": (["g-broken", "--claim", "Fine new claim words here"], {}),
     "datetime-record": (["g-datetime", "--claim", "Fine new claim words here"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),

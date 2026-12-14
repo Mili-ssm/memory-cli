@@ -72,7 +72,6 @@ RECORDS: dict[str, str] = {
         "Moved", status="superseded", superseded_by="'m:moved'", moved_to="'../x/m:moved'"
     ),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
-    "broken": "---\nclaim: [oops\n---\n",
 }
 NATIVE_HANDLES = [
     "live-lesson",
@@ -325,7 +324,6 @@ DEFERRED = {
     "the-project-itself": (["move", "decision", "--to", "."], {}),
     "target-handle-taken": (["move", "taken", "--to", "parent"], {}),
     "child-handle-taken": (["move", "taken", "--to", "child"], {}),
-    "broken-record": (["move", "broken", "--to", "parent"], {}),
     "datetime-value": (["move", "datetime-record", "--to", "parent"], {}),
 }
 

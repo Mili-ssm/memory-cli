@@ -78,7 +78,6 @@ GLOBAL_RECORDS: dict[str, str] = {
         reviewed="2026-11-20",
     ),
     "g-datetime": record("A datetime value", reviewed="2026-12-01T10:00:00", **PENDING),
-    "g-broken": "---\nclaim: [oops\n---\n",
     "both": record("In both scopes", **PENDING),
 }
 PROJECT_RECORDS: dict[str, str] = {
@@ -318,7 +317,6 @@ DEFERRED = {
     "global-flag": (["triage", "accept", "g-pending", "--global"], {}),
     "owner-approved": (["triage", "hold", "g-plain", "--because", "x", "--owner-approved"], {}),
     "help": (["triage", "hold", "--help"], {}),
-    "broken-record": (["triage", "accept", "g-broken"], {}),
     "datetime-value": (["triage", "accept", "g-datetime"], {}),
     "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),
 }

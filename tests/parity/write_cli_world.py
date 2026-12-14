@@ -217,25 +217,36 @@ def snapshot(work: Path) -> dict[str, Any]:
 
 def _content(path: Path, relative: Path) -> Any:
     """A record as its canonical tagged form, the curation log with restore stamps masked, anything else as bytes."""
+    # a case that closes a file on purpose: its mode is what the snapshot can say
     try:
         data = path.read_bytes()
-    except (
-        PermissionError
-    ):  # a case that closes a file on purpose: its mode is what the snapshot can say
+    except PermissionError:
         return ("unreadable", path.stat().st_mode)
     if path.name == ".curation-log":
         return RESTORE_STAMP.sub(rb"\1MASKED\2", data)
     if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
-        parts = frontmatter.split(data.decode("utf-8"))
+        # a record the engine itself cannot read: its bytes are all there is to compare
+        try:
+            parts = frontmatter.split(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            return data
         if parts is None:
             return None
         return (yaml_canon.load(parts.head, "safe"), parts.body, parts.bom, parts.eol, parts.close)
     return data
 
 
-def raw(work: Path) -> dict[str, bytes]:
+def _raw_bytes(path: Path) -> bytes | tuple[str, int]:
+    """A file's bytes; a file closed on purpose has none to compare, so its mode stands for it (as in `_content`)."""
+    try:
+        return path.read_bytes()
+    except PermissionError:
+        return ("unreadable", path.stat().st_mode)
+
+
+def raw(work: Path) -> dict[str, bytes | tuple[str, int]]:
     return {
-        path.relative_to(work).as_posix(): path.read_bytes()
+        path.relative_to(work).as_posix(): _raw_bytes(path)
         for path in sorted(work.rglob("*.md"))
         if path.is_file() and ".git" not in path.relative_to(work).parts
     }

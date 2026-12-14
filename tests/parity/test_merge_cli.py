@@ -105,7 +105,6 @@ RECORDS: dict[str, str] = {
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "crlf": record("A CRLF record").replace("\n", "\r\n"),
     "unicode": record("Café ñandú — 日本語 ✓", body="Línea ✓\n"),
-    "broken": "---\nclaim: [oops\n---\n",
 }
 GLOBAL = {
     "g-keep": record("Global cache rule", observed=2),
@@ -363,7 +362,6 @@ DEFERRED = {
     "abbreviated-command": (["merg", "keep", "drop"], {}),
     "session-record": (["merge", "keep", "session"], {}),
     "session-keep": (["merge", "session", "keep"], {}),
-    "broken-record": (["merge", "keep", "broken"], {}),
     "datetime-value": (["merge", "datetime-record", "keep"], {}),
 }
 

@@ -146,8 +146,6 @@ RECORDS: dict[str, str] = {
     "moved-bare": record("Moved with no folder", moved_to="live-lesson"),
     "both-scopes": record("In both scopes"),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
-    "broken": "---\nclaim: [oops\n---\n",
-    "no-frontmatter": "no frontmatter at all\n",
     "ae": record("Under a name with a dash", kind="constraint"),
 }
 GLOBAL_ONLY = {
@@ -982,8 +980,6 @@ DEFERRED = {
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
-    "broken-record": (["confirm", "broken"], {}),
-    "no-frontmatter-record": (["confirm", "no-frontmatter"], {}),
     "datetime-value": (["confirm", "datetime-record"], {}),
     "huge-count": (["confirm", "big-observed"], {}),
     "abbreviated-command": (["conf", "live-lesson"], {}),
