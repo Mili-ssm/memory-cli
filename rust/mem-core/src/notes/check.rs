@@ -4,7 +4,8 @@
 //! Two things are left to Python by a precondition tested first: the requirements rule when
 //! `docs/requirements.md` exists, and the synthesis rule when a synthesis does not load cleanly or a section of it
 //! holds a problem (only a store whose syntheses are clean is judged here); and (inside the others) any text
-//! Python words itself (a YAML error of a note, a name that is not UTF-8, a first author that is not ASCII).
+//! Python words itself (a duplicate key or an error libyaml words differently in a note, a name that is not UTF-8,
+//! a first author that is not ASCII). Other YAML errors of a note are worded as PyYAML's `problem` and line.
 
 pub(super) mod fields;
 mod layout;
