@@ -319,7 +319,7 @@ def symlinked(work: Path) -> None:
     parent.symlink_to(work / "home" / "ws" / "real", target_is_directory=True)
 
 
-def unreadable_registry(work: Path) -> None:
+def registry_the_port_cannot_write_back(work: Path) -> None:
     registry(
         '{"child": {"path": "CHILD", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
     )(work)
@@ -354,7 +354,7 @@ REFUSED_TARGETS = {
     "no-parent-memory-folder": ("parent", drop(".memory")),
     "no-child-memory-folder": ("child", drop("proj/child/.memory")),
     "symlinked-parent-folder": ("parent", symlinked),
-    "registry-the-port-cannot-write-back": ("parent", unreadable_registry),
+    "registry-the-port-cannot-write-back": ("parent", registry_the_port_cannot_write_back),
 }
 
 

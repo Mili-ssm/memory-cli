@@ -6,8 +6,9 @@
 //! `link`). A link Python resolves by remote is recorded in the registry first (the project when it is new, then its
 //! `link`), before any refusal that follows; a flag naming a store folder that is missing is Python's own refusal.
 //! Everything else is [`Outcome::Defer`] before the first write: a git store (the merge driver), tracked
-//! files, files of a hand-written `mem-project.yaml` to merge or rewrite, a name that is not printable ASCII, a
-//! capture or curation run, an unreadable store project, and every refusal of Python's.
+//! files, files of a hand-written `mem-project.yaml` to merge or rewrite, a name that is not printable ASCII, an
+//! unreadable store project, and every other refusal of Python's. A capture or curation run of the store is refused
+//! in Python's words.
 
 mod mover;
 mod store;
@@ -272,9 +273,8 @@ fn resolve_link(
     }
 }
 
-///
-/// `records` is set to the project and slug when Python records the link it resolved by remote in the registry: that write
-/// happens before the refusals that follow, so the caller makes it however `decide` ends, unless it defers.
+/// `records` is set to the project and slug when Python records the link it resolved by remote in the registry: that
+/// write happens before the refusals that follow, so the caller makes it however `decide` ends, unless it defers.
 fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<Plan, Outcome> {
     let env = req.env;
     let Some(cwd) = req.cwd else {
