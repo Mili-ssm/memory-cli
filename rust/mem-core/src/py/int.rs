@@ -24,7 +24,7 @@ fn digit(c: char) -> Option<u32> {
 /// The sign and the decimal digits of `int(text)`, without leading zeros (`"0"` for zero); `None` where Python raises
 /// `ValueError`.
 fn parts(text: &str) -> Option<(bool, String)> {
-    let text = super::strip(text);
+    let text = super::strip_number(text);
     let (negative, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text.strip_prefix('+').unwrap_or(text)),
@@ -86,6 +86,8 @@ mod tests {
             ("\u{0663}\u{0662}", Some(32)),
             ("\u{ff11}_\u{ff12}", Some(12)),
             ("\u{3000}4\u{a0}", Some(4)),
+            ("\u{1c}1", None),
+            ("1\u{1f}", None),
             ("", None),
             ("-", None),
             ("1__0", None),

@@ -79,11 +79,18 @@ pub fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// The whitespace `int()` and `float()` drop around a number: Unicode `White_Space` only, without the ASCII separators
+/// U+001C to U+001F that `str.strip` also drops.
+#[must_use]
+pub fn strip_number(text: &str) -> &str {
+    text.trim_matches(char::is_whitespace)
+}
+
 /// `float(text)` for the forms a clock pin takes: surrounding whitespace is ignored and single underscores may sit
 /// between digits (`1_000.5`); `None` where Python raises `ValueError`.
 #[must_use]
 pub fn float(text: &str) -> Option<f64> {
-    let text = strip(text);
+    let text = strip_number(text);
     let bytes = text.as_bytes();
     let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
     let underscored = |i: usize| i > 0 && digit(i - 1) && digit(i + 1);
@@ -174,6 +181,9 @@ mod tests {
             (" 1_000.5\n", Some(1000.5)),
             ("1e3", Some(1000.0)),
             ("-.5", Some(-0.5)),
+            ("\u{1c}1.5", None),
+            ("1.5\u{1f}", None),
+            ("\u{85}1.5", Some(1.5)),
         ] {
             assert_eq!(float(text), want, "{text:?}");
         }
