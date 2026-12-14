@@ -641,9 +641,10 @@ def test_a_store_folder_that_does_not_exist_is_refused_as_python_refuses_it(
     code, out, err = renamed(
         (lone, machine, tmp_path),
         rename("lonely-note", "alone-note"),
-        env={"MEM_STORE": "/nonexistent-store"},
+        env={"MEM_STORE": str(tmp_path / "nonexistent-store")},  # the platform's own spelling
     )
-    assert (code, out, err) == (2, "", "mem: the store folder does not exist: /nonexistent-store\n")
+    missing = tmp_path / "nonexistent-store"
+    assert (code, out, err) == (2, "", f"mem: the store folder does not exist: {missing}\n")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
