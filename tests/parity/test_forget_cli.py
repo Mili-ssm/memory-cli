@@ -376,7 +376,6 @@ DEFERRED = {
     "two-handles": (["refute", "live-lesson", "decision"], {}),
     "missing-value": (["refute", "live-lesson", "--because"], {}),
     "dash-value": (["refute", "live-lesson", "--because", "-x"], {}),
-    "dashes": (["forget", "--", "live-lesson"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
     "broken-record": (["refute", "broken"], {}),
@@ -393,7 +392,6 @@ RESTORE_ARGV_CASES = {
     "no-handle": ["restore"],
     "two-handles": ["restore", "live-lesson", "decision"],
     "equals-form": ["restore", "--global=1", "g-lesson"],
-    "dashes": ["restore", "--", "live-lesson"],
     "help": ["restore", "--help"],
     "unknown-option": ["restore", "live-lesson", "--bogus"],
     "abbreviated-command": ["restor", "live-lesson"],
@@ -481,11 +479,30 @@ def restorable(command: str, handle: str = "live-lesson") -> Callable[[Path], No
         ["refute", "live-lesson", "--because=x"],
         ["refute", "live-lesson", "--becau", "x"],
         ["forget", "g-lesson", "--glob"],
+        ["forget", "--", "live-lesson"],
+        ["refute", "--because", "x", "--", "live-lesson"],
+        ["forget", "--glob", "--", "g-lesson"],
     ],
-    ids=["equals-form", "abbreviation", "abbreviated-flag"],
+    ids=[
+        "equals-form",
+        "abbreviation",
+        "abbreviated-flag",
+        "dashes",
+        "dashes-after-option",
+        "dashes-abbreviated",
+    ],
 )
-def test_an_abbreviated_option_or_an_equals_form_is_marked_natively(args, lone, machine, tmp_path):
+def test_an_abbreviated_option_an_equals_form_or_a_separator_is_marked_natively(
+    args, lone, machine, tmp_path
+):
     code, _, _ = run_one(lone, machine, tmp_path, args)
+    assert code == 0
+
+
+def test_a_restore_after_dashes_is_read_as_python_reads_it(lone, machine, tmp_path):
+    code, _, _ = run_one(
+        lone, machine, tmp_path, ["restore", "--", "live-lesson"], setup=restorable("restore")
+    )
     assert code == 0
 
 

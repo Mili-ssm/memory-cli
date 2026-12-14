@@ -153,6 +153,12 @@ def with_files(**files: str) -> Callable[[Path], None]:
 # --- what is made -------------------------------------------------------------------------------------------------
 
 
+def test_a_folder_after_dashes_becomes_a_store(native, machine, tmp_path):
+    (code, out, err), work = run_both(native, machine, tmp_path, ["init", "--", "~/fresh"])
+    assert (code, out, err) == (0, "WORK/home/fresh\n", "")
+    assert (home(work) / "fresh" / "mem-store.yaml").is_file()
+
+
 def test_a_new_folder_becomes_a_store(native, machine, tmp_path):
     (code, out, err), work = run_both(native, machine, tmp_path, ["init", "~/fresh"])
     assert (code, out, err) == (0, "WORK/home/fresh\n", "")
@@ -353,7 +359,6 @@ DEFERRED = {
     "root-equals": (["--root=x", "init", "~/fresh"], {}),
     "help": (["init", "--help"], {}),
     "option": (["init", "-x"], {}),
-    "double-dash": (["init", "--", "~/fresh"], {}),
     "two-folders": (["init", "~/a", "~/b"], {}),
     "empty-folder": (["init", ""], {}),
     "other-user": (["init", "~root/x"], {}),

@@ -248,6 +248,15 @@ def test_the_root_option_names_the_store(lone, machine, tmp_path):
     assert code == 0, err
 
 
+@pytest.mark.parametrize("dashes", [0, 1], ids=["first", "between"])
+def test_dashes_before_plain_words_are_read_as_python_reads_them(dashes, lone, machine, tmp_path):
+    words = ["lonely-note", "alone-note"]
+    code, _, err = renamed(
+        (lone, machine, tmp_path), ["rename", *words[:dashes], "--", *words[dashes:]]
+    )
+    assert code == 0, err
+
+
 OTHER_ENDINGS = {
     "crlf": b"# Other\r\n\r\n[token](../knowledge/cache/retry-with-a-token.md)\r\n",
     "bom": b"\xef\xbb\xbf# Other\n\n[token](../knowledge/cache/retry-with-a-token.md)\n",
@@ -573,7 +582,6 @@ DEFERRED = {
     # Python's traceback names the launcher, so only the binary's side is compared
     "stem-with-a-folder": (rename("lonely-note", "../x"), {"oracle": False}),
     "stem-with-a-folder-below": (rename("lonely-note", "a/b"), {"oracle": False}),
-    "double-dash": (["rename", "--", "lonely-note", "alone-note"], {}),
     "abbreviated-command": (["renam", "lonely-note", "alone-note"], {}),
     "no-store-marker": (rename("lonely-note", "alone-note"), {"setup": without_the_marker}),
     "no-store-folder": (

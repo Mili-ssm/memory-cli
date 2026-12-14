@@ -1,5 +1,5 @@
 # Shared by `rust/mem/src/cli/canonical.rs` (the rewrite) and `tests/architecture/test_cli_canonical_corpus.py` (argparse reads
-# both lines the same). Columns, tab separated: original argv, canonical argv (words space separated).
+# both lines the same). Columns, tab separated: original argv, canonical argv (words space separated; `''` is an empty word).
 remember --clai x --kin fact	remember --claim x --kind fact
 remember --claim=x --kind=fact	remember --claim x --kind fact
 remember --cla=x	remember --claim x
@@ -48,3 +48,62 @@ rules --re a --layout=flat	rules --read a --layout flat
 rules --read=a b	rules --read=a b
 rules --more=	rules --more=
 rules --more=-x	rules --more=-x
+# a `--` that argparse reads the same without it is dropped (plain words after it, one `--`, the command's positionals within bounds)
+forget -- live-lesson	forget live-lesson
+forget --global -- live-lesson	forget --global live-lesson
+forget --because why -- live-lesson	forget --because why live-lesson
+forget --bec why --glo -- live-lesson	forget --because why --global live-lesson
+merge -- a b	merge a b
+merge a -- b	merge a b
+merge --force a -- b	merge --force a b
+distinct -- m:a m:b	distinct m:a m:b
+supersede -- old new	supersede old new
+init -- ~/fresh	init ~/fresh
+init -- fresh	init fresh
+topics -- alpha	topics alpha
+search -- cache	search cache
+search --limit 3 -- cache	search --limit 3 cache
+show -- a b c	show a b c
+read a -- b	read a b
+terms add -- x	terms add x
+move --to parent -- decision	move --to parent decision
+confirm --gl -- x	confirm --global x
+confirm --until=2030-01-01 -- x	confirm --until 2030-01-01 x
+# a `--` that stays: dash-led word after it, none after it, a second one, positionals out of bounds, no positionals, subcommands, an option that may still take the next words
+forget -- -x	forget -- -x
+forget -- -	forget -- -
+forget -- --	forget -- --
+forget --	forget --
+forget live-lesson --	forget live-lesson --
+forget a -- b	forget a -- b
+forget -- a b	forget -- a b
+forget -- a -- b	forget -- a -- b
+forget -- -- a	forget -- -- a
+merge -- a	merge -- a
+merge a -- b c	merge a -- b c
+lifetimes -- x	lifetimes -- x
+lifetimes --	lifetimes --
+synthesis -- list	synthesis -- list
+synthesis list --	synthesis list --
+rules --more -- x	rules --more -- x
+rules --read -- a	rules --read -- a
+rules --read a -- b	rules --read a -- b
+rules --more api -- x	rules --more api -- x
+forget --because -- x	forget --because -- x
+read --section -- a	read --section -- a
+forget --global -- --global	forget --global -- --global
+# a command with no limit of positionals: an option after the first positional splits what argparse reads around the `--`
+show --outline -- a	show --outline a
+show a -- b	show a b
+show a --outline -- b	show a --outline -- b
+read --section x a -- b	read --section x a b
+read a --section x -- b	read a --section x -- b
+# an empty word after `--` is text like any other: dropped where the command takes it, kept where the count refuses it
+forget -- ''	forget ''
+confirm --global -- ''	confirm --global ''
+forget -- '' a	forget -- '' a
+forget a -- ''	forget a -- ''
+forget -- '' ''	forget -- '' ''
+# a command with positional choices keeps the `--`: its words are checked against the list
+curate -- apply	curate -- apply
+curate -- bogus	curate -- bogus

@@ -158,6 +158,15 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+@pytest.mark.parametrize(
+    "args",
+    [["--", "keep", "drop"], ["keep", "--", "drop"], ["--forc", "--", "negated", "negating"]],
+    ids=["dashes", "dashes-between", "dashes-after-abbreviated-flag"],
+)
+def test_the_dashes_before_the_handles_are_read_as_python_reads_them(args, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["merge", *args])
+
+
 MERGE_SCOPES = {
     "unknown-keep": (["merge", "no-such", "drop"], "project"),
     "unknown-drop": (["merge", "keep", "no-such"], "project"),
@@ -350,7 +359,6 @@ DEFERRED = {
     "same-handle-prefixed": (["merge", "keep", "m:keep"], {}),
     "equals-form": (["merge", "keep", "drop", "--force=1"], {}),
     "unknown-option": (["merge", "keep", "drop", "--because", "x"], {}),
-    "dashes": (["merge", "--", "keep", "drop"], {}),
     "help": (["merge", "--help"], {}),
     "abbreviated-command": (["merg", "keep", "drop"], {}),
     "session-record": (["merge", "keep", "session"], {}),

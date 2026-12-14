@@ -4,11 +4,11 @@
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an `=`
-//! value of an option of several values, a value that starts with a dash, the `--` separator, a help word (`-h`,
-//! `--help` and its abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text.
-//! It never guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to
-//! Python (`main`'s fallback, the hooks through it) uses the original line. `mem-settle` (`bin/mem-settle.rs`) does not
-//! normalize: it defers such forms.
+//! value of an option of several values, a value that starts with a dash, a `--` separator that is not the plain
+//! shape of [`separator`], a help word (`-h`, `--help` and its abbreviations), an unknown or ambiguous option, a
+//! command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
+//! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
+//! line. `mem-settle` (`rust/mem/src/bin/mem-settle.rs`) does not normalize: it defers such forms.
 
 #[cfg(test)]
 use super::options::Value;
@@ -56,6 +56,10 @@ fn root(args: &[OsString], out: &mut Vec<OsString>) -> usize {
 
 fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
     let mut node: Option<&Node> = None;
+    // the plain words read so far as positionals (words an option of several values may own make this unknown)
+    let mut positionals = Some(0_usize);
+    // an option that came after a positional: argparse reads the positionals in chunks around it
+    let mut split = false;
     // the options that keep only their last occurrence, with where each one's words start in `out`
     let mut placed: Vec<(&Opt, usize)> = Vec::new();
     let mut words = args.iter().enumerate();
@@ -73,10 +77,18 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             continue;
         };
         if word == "--" {
+            if let Some(count) = positionals
+                && let Some(after) = separator(current, (count, split), &args[at + 1..])
+            {
+                out.extend_from_slice(after);
+                return;
+            }
             return stop(args, at, out);
         }
         if !is_option_like(word) {
-            if !current.subcommands.is_empty() {
+            if current.subcommands.is_empty() {
+                positionals = positionals.map(|count| count + 1);
+            } else {
                 match current
                     .subcommands
                     .contains(&word)
@@ -106,7 +118,12 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         };
         let pushed: Vec<OsString> = match (opt.takes, explicit) {
             // an optional or a several-valued option reads the words after it as the commands read them
-            (Takes::Nothing | Takes::Optional | Takes::Several, None) => vec![long.into()],
+            (Takes::Nothing, None) => vec![long.into()],
+            (Takes::Optional | Takes::Several, None) => {
+                // the plain words after it may be its values or positionals: `--` is no longer certain
+                positionals = None;
+                vec![long.into()]
+            }
             // `--more=x` is `--more x`; `--read=x` is not `--read x` (a word after it is not another value)
             (Takes::One | Takes::Optional, Some(value))
                 if !value.is_empty() && !value.starts_with('-') =>
@@ -125,6 +142,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             // rewrite's reach), a flag with a value (argparse refuses it), an empty or dash-led value, several values
             _ => return stop(args, at, out),
         };
+        split |= positionals.is_none_or(|count| count > 0);
         if opt.repeat == Repeat::Last {
             if !forget_earlier(opt, &mut placed, out) {
                 return stop(args, at, out);
@@ -133,6 +151,37 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         }
         out.extend(pushed);
     }
+}
+
+/// The words after a `--` that argparse reads the same without it (`after`, which the caller copies without the
+/// `--`), or `None` when the line must keep it. `before` is the number of positionals read ahead of the `--`, and
+/// whether an option came after the first of them.
+///
+/// The `--` has no effect when what follows it is plain text for a command that takes exactly those positionals:
+/// every word after it is a positional (a word with no leading dash reads so anyway), and the number of them keeps
+/// the command inside its bounds (outside them argparse's refusal names the `--`, and Python words it). A second `--`
+/// is a word or is dropped, depending on the Python version; a command with subcommands reads the words after it as
+/// a command name; a command with positional choices keeps it (the walk would have to check each word against its
+/// list); a command with no limit of positionals (argparse's `*` and `+`) reads those on each side of an
+/// option as separate chunks, which a `--` changes. Checked against argparse of Python 3.12 and 3.15 by the corpus.
+fn separator<'a>(
+    node: &Node,
+    (before, split): (usize, bool),
+    after: &'a [OsString],
+) -> Option<&'a [OsString]> {
+    let total = before + after.len();
+    let plain = after
+        .iter()
+        .all(|word| word.to_str().is_some_and(|text| !text.starts_with('-')));
+    let choices = node.positional_choices.iter().any(|list| !list.is_empty());
+    (node.subcommands.is_empty()
+        && !choices
+        && !after.is_empty()
+        && plain
+        && !(split && node.max_positionals.is_none())
+        && total >= node.min_positionals
+        && node.max_positionals.is_none_or(|most| total <= most))
+    .then_some(after)
 }
 
 /// argparse keeps the last occurrence of an option that stores one value or a flag (`Repeat::Last`): removes the
@@ -194,6 +243,14 @@ mod tests {
         assert_eq!(canon(words), words, "{words:?} must stay as written");
     }
 
+    /// A corpus column as words: space separated, `''` standing for an empty word.
+    fn argv(column: &str) -> Vec<&str> {
+        column
+            .split(' ')
+            .map(|word| if word == "''" { "" } else { word })
+            .collect()
+    }
+
     /// The corpus `tests/architecture/test_cli_canonical_corpus.py` checks against argparse itself.
     #[test]
     fn the_shared_corpus_is_rewritten_as_argparse_reads_it() {
@@ -204,8 +261,8 @@ mod tests {
             .filter(|l| !l.starts_with('#') && !l.is_empty())
         {
             let (original, expected) = line.split_once('\t').expect("two columns");
-            let words: Vec<&str> = original.split(' ').collect();
-            let want: Vec<&str> = expected.split(' ').collect();
+            let words = argv(original);
+            let want = argv(expected);
             assert_eq!(canon(&words), want, "{line}");
             rows += 1;
         }
@@ -250,6 +307,35 @@ mod tests {
         // `--read=a b` leaves `b` a stray word for argparse: it stays as written
         same(&["rules", "--read=a", "b"]);
         same(&["rules", "--more="]);
+    }
+
+    #[test]
+    fn a_separator_before_plain_words_is_dropped() {
+        assert_eq!(
+            canon(&["forget", "--", "two words"]),
+            ["forget", "two words"]
+        );
+        assert_eq!(canon(&["forget", "--", ""]), ["forget", ""]);
+        // a subcommand's positionals count from its own name
+        assert_eq!(
+            canon(&["projects", "add", "--", "x"]),
+            ["projects", "add", "x"]
+        );
+        same(&["projects", "--", "add"]);
+        same(&["projects", "add", "--"]);
+        // a word that is not text stays for the parsers, with its `--`
+        let args = [OsString::from("forget"), "--".into(), non_text()];
+        assert_eq!(canonical(&args), args);
+    }
+
+    #[cfg(unix)]
+    fn non_text() -> OsString {
+        std::os::unix::ffi::OsStringExt::from_vec(vec![0xff])
+    }
+
+    #[cfg(windows)]
+    fn non_text() -> OsString {
+        std::os::windows::ffi::OsStringExt::from_wide(&[0xd800])
     }
 
     #[test]
@@ -362,6 +448,19 @@ mod tests {
             run(&["group", "leaf", "--cl", "x"]),
             ["group", "leaf", "--cl", "x"]
         );
+        // a `--` goes where the command takes the words as positionals; not after an option that may own them, nor
+        // before a subcommand name
+        assert_eq!(run(&["plain", "--", "x"]), ["plain", "x"]);
+        assert_eq!(run(&["group", "leaf", "--", "x"]), ["group", "leaf", "x"]);
+        assert_eq!(
+            run(&["plain", "--many", "--", "x"]),
+            ["plain", "--many", "--", "x"]
+        );
+        assert_eq!(
+            run(&["plain", "--many", "x", "--", "y"]),
+            ["plain", "--many", "x", "--", "y"]
+        );
+        assert_eq!(run(&["group", "--", "leaf"]), ["group", "--", "leaf"]);
     }
 
     #[test]

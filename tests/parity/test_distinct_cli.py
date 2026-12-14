@@ -121,6 +121,19 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--", "m:alpha", "m:beta"],
+        ["m:alpha", "--", "m:beta"],
+        ["--glob", "--", "m:alpha", "m:beta"],
+    ],
+    ids=["dashes", "dashes-between", "dashes-after-abbreviated-flag"],
+)
+def test_the_dashes_before_the_handles_are_read_as_python_reads_them(args, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["distinct", *args])
+
+
 DISTINCT_SCOPES = {
     "unknown-first": (["distinct", "m:no-such", "m:beta"], "project"),
     "unknown-second": (["distinct", "m:alpha", "m:no-such"], "project"),
@@ -298,7 +311,6 @@ DEFERRED = {
     "two-bare-names-may-be-notes": (["distinct", "alpha", "beta"], {}),
     "equals-form": (["distinct", "m:alpha", "m:beta", "--global=1"], {}),
     "unknown-option": (["distinct", "m:alpha", "m:beta", "--force"], {}),
-    "dashes": (["distinct", "--", "m:alpha", "m:beta"], {}),
     "help": (["distinct", "--help"], {}),
     "abbreviated-command": (["distinc", "m:alpha", "m:beta"], {}),
     "broken-record": (["distinct", "m:alpha", "m:broken"], {}),
