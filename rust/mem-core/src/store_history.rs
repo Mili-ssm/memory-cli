@@ -8,4 +8,5 @@ pub mod auto_state;
 pub mod commit;
 pub mod git_run;
 pub mod merge_apply;
+pub mod point;
 pub mod sync;
