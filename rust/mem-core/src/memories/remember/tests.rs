@@ -224,7 +224,7 @@ fn a_record_from_a_transcript_gets_the_end_its_standing_gives() {
 }
 
 #[test]
-fn a_transcript_call_with_an_unestablished_end_is_refused_a_held_claim_defers_and_a_bad_session_source_is_refused()
+fn a_transcript_call_with_an_unestablished_end_is_refused_a_held_claim_is_counted_and_a_bad_session_source_is_refused()
  {
     let world = world();
     let cwd = world.project.clone();
@@ -237,7 +237,10 @@ fn a_transcript_call_with_an_unestablished_end_is_refused_a_held_claim_defers_an
     let mut first = call(&world.env, &cwd, "lesson", "Held");
     (first.origin, first.sources) = (Some("transcript"), &sources);
     done(run(&first));
-    assert!(matches!(run(&first), Outcome::Defer(_)));
+    // the same session again: counted already, answered natively with exit 3
+    let (out, err, code) = done(run(&first));
+    assert_eq!(code, 3);
+    assert!(out.ends_with("\talready counted\n") && err.contains("is already counted for m:"));
     let bad = ["session s1 project zz"];
     let mut refused = call(&world.env, &cwd, "lesson", "Bad source");
     (refused.origin, refused.sources) = (Some("transcript"), &bad);

@@ -7,6 +7,7 @@
 
 use super::{Outcome, defer_unported, done};
 use crate::config::{self, Env};
+use crate::files::path_text;
 use crate::memories::scan::{ListError, read_terms, secret_in, term_hits};
 use std::path::PathBuf;
 
@@ -86,7 +87,18 @@ fn scans(
     let terms = match read_terms(&path) {
         Ok(terms) => terms,
         Err(ListError::Unreadable) => {
-            return Err(Stop::Unjudged("a forbidden-terms list that cannot be read"));
+            // `_check_terms` words it with `str(path)`, which `path_text` prints as pathlib does
+            let Some(shown) = path_text(&path) else {
+                return Err(Stop::Unjudged(
+                    "a forbidden-terms list that cannot be read, at a path pathlib words differently",
+                ));
+            };
+            return Err(Stop::Refused {
+                message: format!(
+                    "mem: the forbidden-terms list cannot be read ({shown}); nothing was written.\n"
+                ),
+                code: 2,
+            });
         }
         Err(ListError::Uncertain(why)) => return Err(Stop::Unjudged(why.0)),
     };

@@ -1000,17 +1000,11 @@ def test_a_note_with_a_secret_is_refused_as_python_refuses_it(case, lone, machin
     assert code != 0 and not out and err.startswith("mem: ")
 
 
-def test_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
-    text = b"\xff\xfe not utf-8\n"
+def test_an_unreadable_list_of_terms_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     calls = [Call(["confirm", "--global", "g-lesson", "--source", "x", "--note", "the Zebra"])]
-    compare(beside, machine, tmp_path / "beside", calls, terms(text))
-    work = reset(machine, tmp_path / "lone")
-    terms(text)(work)
-    before = snapshot(work)
-    locks = sorted(work.rglob("memory-write.lock"))
-    [(_, _, err)] = execute(lone, machine, work, calls)
-    assert "mem-py" in err and snapshot(work) == before
-    assert sorted(work.rglob("memory-write.lock")) == locks
+    [(got, out, err)] = compare(lone, machine, tmp_path, calls, terms(b"\xff\xfe not utf-8\n"))
+    assert got == 2 and not out and err.startswith("mem: the forbidden-terms list cannot be read (")
+    assert err.endswith("); nothing was written.\n")
 
 
 def test_a_term_does_not_stop_a_note_on_a_project_memory(lone, machine, tmp_path):

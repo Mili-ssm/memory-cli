@@ -47,41 +47,102 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `model.short_problems(claim, short)` is empty. `false` also for a text with a character outside ASCII,
-/// where lower-casing and the word class are Python's: the caller hands those over with the refused ones.
+/// `model.short_problems(claim, short)` for ASCII texts: the reasons the short form is stronger than its claim, in
+/// Python's order; `None` for a text with a character outside ASCII, where lower-casing and the word class are
+/// Python's: the caller hands those over.
 #[must_use]
-pub(in crate::memories) fn short_is_backed(claim: &str, short: &str) -> bool {
+pub(in crate::memories) fn short_problems(claim: &str, short: &str) -> Option<Vec<String>> {
     if !(claim.is_ascii() && short.is_ascii()) {
-        return false;
+        return None;
     }
     let (claim_words, short_words) = (words(claim), words(short));
     let hedged = |list: &[String]| list.iter().any(|w| HEDGES.contains(&w.as_str()));
+    let mut out = Vec::new();
+    if hedged(&claim_words) && !hedged(&short_words) {
+        out.push("the claim is hedged and the short form is not".to_owned());
+    }
+    let mut seen: Vec<&String> = Vec::new();
+    for word in &short_words {
+        if ABSOLUTES.contains(&word.as_str())
+            && !claim_words.contains(word)
+            && !seen.contains(&word)
+        {
+            seen.push(word);
+            out.push(format!(
+                "the short form says \"{word}\" and the claim does not"
+            ));
+        }
+    }
     let lower = short.to_ascii_lowercase();
-    let keeps_the_hedge = !hedged(&claim_words) || hedged(&short_words);
-    let adds_an_absolute = short_words
+    if ["http://", "https://", "www."]
         .iter()
-        .any(|w| ABSOLUTES.contains(&w.as_str()) && !claim_words.contains(w));
-    let holds_a_link = ["http://", "https://", "www."]
+        .any(|link| lower.contains(link))
+    {
+        out.push("the short form holds a link".to_owned());
+    }
+    if short_words
         .iter()
-        .any(|link| lower.contains(link));
-    let names_the_owner = short_words
-        .iter()
-        .any(|w| matches!(w.as_str(), "owner" | "owner's" | "owners"));
-    keeps_the_hedge && !adds_an_absolute && !holds_a_link && !names_the_owner
+        .any(|w| matches!(w.as_str(), "owner" | "owner's" | "owners"))
+    {
+        out.push("the short form says \"owner\": say \"the user\"".to_owned());
+    }
+    Some(out)
+}
+
+/// `_check_short_claim`'s refusal of a short form the owner did not read, as Python words it (without `mem: `).
+#[must_use]
+pub(in crate::memories) fn short_refusal(reasons: &[String]) -> String {
+    format!(
+        "the short form is refused: {}. Reword it, or pass --user-read if the owner read this text.",
+        reasons.join("; ")
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::short_is_backed;
+    use super::{short_problems, short_refusal};
+
+    fn problems(claim: &str, short: &str) -> Option<Vec<String>> {
+        short_problems(claim, short)
+    }
 
     #[test]
     fn a_short_form_must_not_be_stronger_than_its_claim() {
-        assert!(short_is_backed("It may help", "It may help"));
-        assert!(short_is_backed("Always do it", "Always do it"));
-        assert!(!short_is_backed("It may help", "It helps"));
-        assert!(!short_is_backed("It helps", "It always helps"));
-        assert!(!short_is_backed("It helps", "See HTTPS://a.b"));
-        assert!(!short_is_backed("It helps", "The owner's view"));
-        assert!(!short_is_backed("Caf\u{e9} helps", "Caf\u{e9} helps"));
+        assert_eq!(problems("It may help", "It may help"), Some(vec![]));
+        assert_eq!(problems("Always do it", "Always do it"), Some(vec![]));
+        assert_eq!(
+            problems("It may help", "It helps"),
+            Some(vec![
+                "the claim is hedged and the short form is not".to_owned()
+            ])
+        );
+        assert_eq!(
+            problems("It helps", "It always helps always"),
+            Some(vec![
+                "the short form says \"always\" and the claim does not".to_owned()
+            ])
+        );
+        assert_eq!(
+            problems("It helps", "See HTTPS://a.b"),
+            Some(vec!["the short form holds a link".to_owned()])
+        );
+        assert_eq!(
+            problems("It helps", "The owner's view, always www.x"),
+            Some(vec![
+                "the short form says \"always\" and the claim does not".to_owned(),
+                "the short form holds a link".to_owned(),
+                "the short form says \"owner\": say \"the user\"".to_owned(),
+            ])
+        );
+        assert_eq!(problems("Caf\u{e9} helps", "Caf\u{e9} helps"), None);
+    }
+
+    #[test]
+    fn the_refusal_joins_the_reasons() {
+        let reasons = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(
+            short_refusal(&reasons),
+            "the short form is refused: a; b. Reword it, or pass --user-read if the owner read this text."
+        );
     }
 }

@@ -17,6 +17,7 @@
 //! hand-over (the contract is on that type). One situation defers more than it looks: one live memory in the folder with text outside
 //! the `STABLE` allowlist of `text.rs` defers every write in that folder.
 
+mod again;
 mod fields;
 mod link;
 mod screen;
@@ -31,7 +32,7 @@ use super::command::{
     Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_unported, done, in_read_only_store,
     log_usage_line, plan_registry, refresh_registry, refuse_unreachable, run_locked, strict_date,
 };
-use super::model::short_is_backed;
+use super::model::{short_problems, short_refusal};
 use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic};
 use crate::config::Env;
 use crate::files;
@@ -263,6 +264,7 @@ struct Plan {
     registry: Option<register::Planned>,
     screened: Screened,
     end_refusal: Option<Outcome>,
+    lifetimes: Lifetimes,
 }
 
 /// `lines` of the related memories on stderr.
@@ -338,9 +340,14 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
     let short = short.filter(|short| !short.is_empty());
     if let Some(short) = &short
         && !call.user_read
-        && !short_is_backed(&claim, short)
     {
-        return defer_unported("a short form Python refuses or whose words this port cannot read");
+        match short_problems(&claim, short) {
+            None => return defer_unported("a short form with characters outside ASCII"),
+            Some(reasons) if !reasons.is_empty() => {
+                return Err(refused(&format!("mem: {}", short_refusal(&reasons)), 2));
+            }
+            Some(_) => {}
+        }
     }
     Ok(Stored {
         claim,
@@ -554,6 +561,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         registry,
         screened,
         end_refusal,
+        lifetimes: checked.lifetimes,
     })
 }
 
@@ -602,10 +610,10 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     }
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
     if !call.force {
-        let same = same_claims(&live, &plan.claim);
+        let same = same_claims(&candidates_of(call, &existing, &live), &plan.claim);
         if !same.is_empty() {
             plan.screened.make_list()?;
-            return Ok(duplicates(&same));
+            return Ok(shown_again(call, plan, &same));
         }
     }
     let Some(found) = related(&readable(&live), &plan.claim) else {
@@ -768,15 +776,37 @@ fn deferral_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
     deferral_by_records(call, plan, &existing)
 }
 
+/// The memories a claim is compared with: the live ones and, for a call from a session, the lapsed ones from a
+/// transcript.
+fn candidates_of<'a>(call: &Call, existing: &'a [Memory], live: &[&'a Memory]) -> Vec<&'a Memory> {
+    if transcript::from_session(call) {
+        transcript::with_lapsed(existing, live, call.today)
+    } else {
+        live.to_vec()
+    }
+}
+
+/// What a claim held already is answered with: the session onto the record, or the duplicate refusal.
+fn again_plan(call: &Call, plan: &Plan, same: &[&Memory]) -> Result<Option<again::Again>, Outcome> {
+    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
+        return defer_unported("a location Python resolves with side effects");
+    };
+    again::plan(call, &plan.lifetimes, &folders, same)
+}
+
+fn shown_again(call: &Call, plan: &Plan, same: &[&Memory]) -> Outcome {
+    match again_plan(call, plan, same) {
+        Ok(Some(again)) => again.carry_out(call),
+        Ok(None) => duplicates(same),
+        Err(deferral) => deferral,
+    }
+}
+
 /// A live memory with characters whose Unicode tables may differ, or, when no duplicate answers the call first,
 /// a set of related memories this port cannot order.
 fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<Outcome> {
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
-    let candidates = if transcript::from_session(call) {
-        transcript::with_lapsed(existing, &live, call.today)
-    } else {
-        live.clone()
-    };
+    let candidates = candidates_of(call, existing, &live);
     if candidates.iter().any(|m| {
         uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
     }) {
@@ -784,14 +814,21 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
             "a memory with characters whose Unicode tables may differ",
         ));
     }
-    if !call.force && !same_claims(&candidates, &plan.claim).is_empty() {
-        // a claim a session shows again is counted as a sighting by Python
-        return transcript::is_from(call)
-            .then(|| Outcome::unported("a claim a record from a transcript already holds"));
+    if !call.force {
+        let same = same_claims(&candidates, &plan.claim);
+        if !same.is_empty() {
+            // the answer is the duplicate refusal or the sighting; only a deferral is wanted here
+            return again_plan(call, plan, &same).err();
+        }
     }
-    related(&readable(&live), &plan.claim)
-        .is_none()
-        .then(|| Outcome::unported("a count this port cannot order"))
+    if related(&readable(&live), &plan.claim).is_none() {
+        return Some(Outcome::unported("a count this port cannot order"));
+    }
+    // the write is certain here: `_remember_log` starts a settle run after a global one (not a pipeline's)
+    (plan.target.scope == Scope::Global
+        && call.origin != Some("pipeline")
+        && call.env.get(SETTLE_FLAG) == Some("1"))
+    .then(|| Outcome::unported("a global write that may start a settle run"))
 }
 
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
@@ -812,9 +849,6 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
             .any(|date| strict_date(date).is_none())
     {
         return defer_byte_exact("a value the parser refuses");
-    }
-    if call.scope == Scope::Global && call.env.get(SETTLE_FLAG) == Some("1") {
-        return defer_unported("a global write that may start a settle run");
     }
     Ok(())
 }

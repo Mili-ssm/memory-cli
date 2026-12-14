@@ -10,7 +10,7 @@
 use super::command::act::{Call, Command, Effect, Plan, run_with};
 use super::command::scope::Naming;
 use super::command::{Outcome, defer_unported, done, refuse, run_locked};
-use super::model::short_is_backed;
+use super::model::{short_problems, short_refusal};
 use super::scan::secret_in;
 use super::write::CURATION_LOG;
 use super::{Memory, Scope, valid_short, valid_topic};
@@ -157,18 +157,7 @@ fn refused_texts(options: &Options, cleaned: &Cleaned) -> Option<String> {
 
 /// What `_memory_edit_target` refuses before the scan of the texts: a memory that is not active, a `--user-read`
 /// without `--short`, a short form stronger than its claim (the words of that refusal are Python's).
-fn checks(
-    options: &Options,
-    cleaned: &Cleaned,
-    call: &Call,
-    memory: &Memory,
-) -> Result<(), Outcome> {
-    if memory.scope == Scope::Global
-        && memory.origin != Some("pipeline")
-        && call.env.get(SETTLE_FLAG) == Some("1")
-    {
-        return defer_unported("a global write that may start a settle run");
-    }
+fn checks(options: &Options, cleaned: &Cleaned, memory: &Memory) -> Result<(), Outcome> {
     let log = memory.path.as_deref().and_then(std::path::Path::parent);
     if log.is_some_and(|folder| {
         let log = folder.join(CURATION_LOG);
@@ -192,9 +181,12 @@ fn checks(
     let claim = cleaned.claim.as_deref().unwrap_or(&memory.claim);
     if let Some(short) = cleaned.short.as_deref().filter(|short| !short.is_empty())
         && !options.user_read
-        && !short_is_backed(claim, short)
     {
-        return defer_unported("a short form Python refuses or whose words this port cannot read");
+        match short_problems(claim, short) {
+            None => return defer_unported("a short form with characters outside ASCII"),
+            Some(reasons) if !reasons.is_empty() => return Err(refuse(&short_refusal(&reasons))),
+            Some(_) => {}
+        }
     }
     Ok(())
 }
@@ -329,8 +321,18 @@ pub fn edit(call: &Call, options: &Options) -> Outcome {
         call,
         &COMMAND,
         &texts,
-        |memory| checks(options, &cleaned, call, memory),
-        |memory| plan(options, &cleaned, memory, call.today),
+        |memory| checks(options, &cleaned, memory),
+        |memory| {
+            let plan = plan(options, &cleaned, memory, call.today)?;
+            // the edit is certain here: a global one starts a settle run when the flag is on, which only Python does
+            if memory.scope == Scope::Global
+                && memory.origin != Some("pipeline")
+                && call.env.get(SETTLE_FLAG) == Some("1")
+            {
+                return defer_unported("a global write that may start a settle run");
+            }
+            Ok(plan)
+        },
     )
 }
 

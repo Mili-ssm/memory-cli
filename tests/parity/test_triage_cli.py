@@ -499,9 +499,10 @@ def test_a_reason_with_a_forbidden_term_is_refused_as_python_refuses_it(
     assert got == code and not out and err.startswith("mem: ")
 
 
-def test_a_reason_with_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
-    defers(
-        (lone, beside, machine, tmp_path),
-        ["triage", "hold", "g-plain", "--because", "the Zebra"],
-        setup=terms(b"\xff\xfe not utf-8\n"),
-    )
+def test_a_reason_with_an_unreadable_list_of_terms_is_refused_as_python_refuses_it(
+    lone, machine, tmp_path
+):
+    args = ["triage", "hold", "g-plain", "--because", "the Zebra"]
+    got, out, err = run_one(lone, machine, tmp_path, args, setup=terms(b"\xff\xfe not utf-8\n"))
+    assert got == 2 and not out and err.startswith("mem: the forbidden-terms list cannot be read (")
+    assert err.endswith("); nothing was written.\n")

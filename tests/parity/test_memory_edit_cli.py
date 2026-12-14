@@ -498,7 +498,6 @@ DEFERRED = {
     "body-file": (["g-plain", "--body-file", "body.txt"], {}),
     "body-stdin": (["g-plain", "--body-file", "-", "--claim", "Fine new claim words here"], {}),
     "reword-failed": (["g-short", "--reword-failed"], {}),
-    "unbacked-short": (["g-plain", "--short", "It always works"], {}),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
@@ -547,9 +546,13 @@ def test_a_text_with_a_forbidden_term_is_refused_as_python_refuses_it(
     assert got == code and not out and err.startswith("mem: ")
 
 
-def test_a_text_with_an_unreadable_list_of_terms_goes_to_python(lone, beside, machine, tmp_path):
-    args = ["memory", "edit", "g-plain", "--claim", "The Zebra claim"]
-    defers((lone, beside, machine, tmp_path), args, setup=terms(b"\xff\xfe not utf-8\n"))
+def test_a_text_with_an_unreadable_list_of_terms_is_refused_as_python_refuses_it(
+    lone, machine, tmp_path
+):
+    calls = [Call(["memory", "edit", "g-plain", "--claim", "The Zebra claim"])]
+    [(got, out, err)] = compare(lone, machine, tmp_path, calls, terms(b"\xff\xfe not utf-8\n"))
+    assert got == 2 and not out and err.startswith("mem: the forbidden-terms list cannot be read (")
+    assert err.endswith("); nothing was written.\n")
 
 
 @pytest.mark.skipif(
@@ -585,6 +588,47 @@ def test_a_curation_log_that_is_not_a_file_goes_to_python(lone, beside, machine,
     args = ["memory", "edit", "g-plain", "--claim", "Fine new claim words here"]
     # Python itself fails on such a log (a traceback), so there is nothing to compare
     defers((lone, beside, machine, tmp_path), args, oracle=False, setup=not_a_file_log)
+
+
+UNBACKED_SHORTS = {
+    "absolute": "It always works",
+    "twice": "It always never works always",
+    "link": "See https://example.org now",
+    "owner": "The owner says so",
+    "all-four": "Never check www.example.org; the owner's rule",
+}
+
+
+@pytest.mark.parametrize("name", list(UNBACKED_SHORTS))
+def test_a_short_form_stronger_than_its_claim_is_refused_as_python_refuses_it(
+    name, lone, machine, tmp_path
+):
+    args = ["g-plain", "--short", UNBACKED_SHORTS[name]]
+    code, out, err = run_one(lone, machine, tmp_path, args)
+    assert code == 2 and not out and err.startswith("mem: the short form is refused: ")
+
+
+def test_a_hedged_claim_needs_a_hedged_short_form_and_the_owner_may_have_read_it(
+    lone, machine, tmp_path
+):
+    hedged = ["g-plain", "--claim", "It may help with caching today"]
+    calls = [
+        Call(["memory", "edit", *hedged, "--short", "It helps"]),
+        Call(["memory", "edit", *hedged, "--short", "It helps", "--user-read"]),
+        Call(["memory", "edit", *hedged, "--short", "It may help"]),
+    ]
+    results = compare(lone, machine, tmp_path, calls)
+    assert [code for code, _, _ in results] == [2, 0, 0]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["g-plain", "--short", "It always works"], ["g-plain", "--short", "x" * 130]],
+    ids=["unbacked-short", "long-short"],
+)
+def test_a_refusal_is_native_while_the_settle_flag_is_on(args, lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, args, env={"MEM_SETTLE_AUTO": "1"})
+    assert code == 2 and err.startswith("mem: ")
 
 
 def test_a_project_edit_is_native_while_the_settle_flag_is_on(lone, machine, tmp_path):
