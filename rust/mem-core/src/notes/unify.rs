@@ -436,14 +436,14 @@ fn introduced(plan: &Plan) -> Result<Vec<Problem>, Outcome> {
     }
 }
 
-/// A store this port cannot judge once the notes are edited: the files are put back and Python answers.
+/// A store this port cannot judge once the notes are edited: the notes and the index listings are put back byte for
+/// byte (not rebuilt: a listing stale before the call must stay stale), so Python's run sees the store as it was.
 fn undone_unjudged(plan: &Plan) -> Outcome {
-    for (path, bytes) in &plan.originals {
+    for (path, bytes) in plan.originals.iter().chain(&plan.listings) {
         if let Err(error) = safe_io::replace_file(path, bytes, None) {
             return failed_at(path, &error);
         }
     }
-    let _ = apply_index(&plan.root);
     Outcome::unported("a store this port does not judge once the notes are unified")
 }
 

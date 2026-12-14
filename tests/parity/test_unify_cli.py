@@ -201,9 +201,8 @@ def test_two_notes_are_unified_with_the_index_the_log_and_the_usage_line(lone, m
     code, out, err = unified((lone, machine, tmp_path), unify("alpha-note", "beta-note"))
     assert (code, out, err) == (0, "alpha-note\tunified from 2 notes, 10 links rewritten\n", "")
     alpha = text_of(tmp_path, "knowledge/cache/alpha-note.md")
-    assert (
-        alpha.endswith(f"## Claim\n\n{BODIES['body.md']}") is False
-    )  # the body follows the frontmatter
+    # the body follows the frontmatter
+    assert alpha.split("\n---\n", 1)[1].lstrip("\n") == BODIES["body.md"]
     assert (
         "Unified claim." in alpha
         and "confidence: low" in alpha
