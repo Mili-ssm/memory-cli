@@ -325,11 +325,10 @@ def test_a_file_python_refuses_is_refused_and_left_alone(mem_binary, tmp_path, t
     assert not (tmp_path / ".curation-log").exists()
 
 
-def test_a_datetime_in_the_record_is_handed_back_before_any_side_effect(mem_binary, tmp_path):
+def test_a_datetime_in_the_record_is_written_back_as_python_writes_it(mem_binary, tmp_path):
     text = "---\nkind: lesson\nclaim: X\nstamp: 2026-12-01 10:00:00\n---\nbody\n"
     source = tmp_path / "m.md"
     source.write_bytes(text.encode())
-    done = run_rust(mem_binary, source, [Step({"observed": 2}, log="confirm")], tmp_path / "state")
-    assert done.returncode == ONLY_PYTHON, done.stderr.decode()
-    assert source.read_bytes() == text.encode()
-    assert not (tmp_path / ".curation-log").exists()
+    steps = [Step({"observed": 2}, log="confirm")]
+    (tmp_path / "cmp").mkdir()
+    assert compare(mem_binary, source, steps, tmp_path / "cmp") == "bytes"
