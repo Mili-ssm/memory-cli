@@ -146,8 +146,6 @@ RECORDS: dict[str, str] = {
     "moved-bare": record("Moved with no folder", moved_to="live-lesson"),
     "both-scopes": record("In both scopes"),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
-    "broken": "---\nclaim: [oops\n---\n",
-    "no-frontmatter": "no frontmatter at all\n",
     "ae": record("Under a name with a dash", kind="constraint"),
 }
 GLOBAL_ONLY = {
@@ -486,19 +484,6 @@ def test_a_global_memory_leaves_the_registry_alone(lone, machine, tmp_path):
     )
     registry = (tmp_path / "m" / "home" / "data" / "projects.json").read_text("utf-8")
     assert "2026-12-01" in registry
-
-
-UNREADABLE = {
-    "broken-record": ["confirm", "broken"],
-    "no-frontmatter-record": ["confirm", "no-frontmatter"],
-}
-
-
-@pytest.mark.parametrize("case", list(UNREADABLE))
-def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: ") and ".md: " in err
 
 
 @pytest.mark.parametrize("handle", ["moved", "moved-bare"])

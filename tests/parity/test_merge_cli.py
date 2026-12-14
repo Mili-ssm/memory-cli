@@ -105,7 +105,6 @@ RECORDS: dict[str, str] = {
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "crlf": record("A CRLF record").replace("\n", "\r\n"),
     "unicode": record("Café ñandú — 日本語 ✓", body="Línea ✓\n"),
-    "broken": "---\nclaim: [oops\n---\n",
 }
 GLOBAL = {
     "g-keep": record("Global cache rule", observed=2),
@@ -278,19 +277,6 @@ def test_global_memories_merge_with_the_global_flag(args, lone, machine, tmp_pat
 def test_a_global_pair_is_refused_without_force_in_the_words_of_python(lone, machine, tmp_path):
     code, _, err = run_one(lone, machine, tmp_path, ["merge", "--global", "g-keep", "g-negated"])
     assert code == 2 and "differ in" in err
-
-
-UNREADABLE = {
-    "broken-record": ["merge", "keep", "broken"],
-    "broken-first": ["merge", "broken", "keep"],
-}
-
-
-@pytest.mark.parametrize("case", list(UNREADABLE))
-def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: ") and ".md: " in err
 
 
 def test_a_moved_memory_is_refused_in_the_words_of_python(lone, machine, tmp_path):

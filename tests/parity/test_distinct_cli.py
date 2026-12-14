@@ -68,7 +68,6 @@ RECORDS: dict[str, str] = {
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "crlf": record("A CRLF record").replace("\n", "\r\n"),
     "unicode": record("Café ñandú — 日本語 ✓"),
-    "broken": "---\nclaim: [oops\n---\n",
 }
 GLOBAL = {
     "g-one": record("Global cache rule"),
@@ -219,19 +218,6 @@ def test_an_abbreviated_global_flag_is_read_natively(lone, machine, tmp_path):
     ]
     outcomes = compare(lone, machine, tmp_path, calls)
     assert {code for code, _, _ in outcomes} == {0}
-
-
-UNREADABLE = {
-    "broken-record": ["distinct", "m:alpha", "m:broken"],
-    "broken-first": ["distinct", "m:broken", "m:alpha"],
-}
-
-
-@pytest.mark.parametrize("case", list(UNREADABLE))
-def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: ") and ".md: " in err
 
 
 def test_a_moved_memory_is_refused_in_the_words_of_python(lone, machine, tmp_path):

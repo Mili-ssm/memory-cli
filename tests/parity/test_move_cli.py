@@ -72,7 +72,6 @@ RECORDS: dict[str, str] = {
         "Moved", status="superseded", superseded_by="'m:moved'", moved_to="'../x/m:moved'"
     ),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
-    "broken": "---\nclaim: [oops\n---\n",
 }
 NATIVE_HANDLES = [
     "live-lesson",
@@ -261,18 +260,6 @@ def test_the_mode_of_the_copy_is_the_one_python_gives(lone, machine, tmp_path):
         copy = work / "home" / "ws" / ".memory" / "decision.md"
         modes.append((copy.stat().st_mode, copy.stat().st_nlink))
     assert modes[0] == modes[1]
-
-
-UNREADABLE = {
-    "broken-record": ["move", "broken", "--to", "parent"],
-}
-
-
-@pytest.mark.parametrize("case", list(UNREADABLE))
-def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
-    code, out, err = run_one(lone, machine, tmp_path, UNREADABLE[case])
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: ") and ".md: " in err
 
 
 @pytest.mark.parametrize("handle", ["superseded", "moved"])

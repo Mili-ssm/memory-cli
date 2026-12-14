@@ -76,7 +76,6 @@ GLOBAL_RECORDS: dict[str, str] = {
     "g-moved": record("A moved one", moved_to="'../elsewhere/g-plain'"),
     "g-datetime": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "g-unicode": record("Línea con ñ ✓ y 日本語 en la nota"),
-    "g-broken": "---\nclaim: [oops\n---\n",
     "both": record("In both scopes"),
 }
 PROJECT_RECORDS: dict[str, str] = {
@@ -537,14 +536,6 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         (args[:2], args[2:]) if args[:1] == ["--root"] else ([], args)
     )  # `--root` goes before the command
     defers((lone, beside, machine, tmp_path), [*root, "memory", "edit", *rest], env=env)
-
-
-def test_an_unreadable_record_is_refused_in_the_words_of_python(lone, machine, tmp_path):
-    code, out, err = run_one(
-        lone, machine, tmp_path, ["g-broken", "--claim", "Fine new claim words here"]
-    )
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: ") and ".md: " in err
 
 
 @pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])

@@ -226,7 +226,12 @@ def _content(path: Path, relative: Path) -> Any:
     if path.name == ".curation-log":
         return RESTORE_STAMP.sub(rb"\1MASKED\2", data)
     if path.suffix == ".md" and relative.parts[0] == "home" and path.name != "body.md":
-        parts = frontmatter.split(data.decode("utf-8"))
+        try:
+            parts = frontmatter.split(data.decode("utf-8"))
+        except (
+            UnicodeDecodeError
+        ):  # a record the engine itself cannot read: its bytes are all there is to compare
+            return data
         if parts is None:
             return None
         return (yaml_canon.load(parts.head, "safe"), parts.body, parts.bom, parts.eol, parts.close)
@@ -237,7 +242,9 @@ def raw(work: Path) -> dict[str, bytes]:
     return {
         path.relative_to(work).as_posix(): path.read_bytes()
         for path in sorted(work.rglob("*.md"))
-        if path.is_file() and ".git" not in path.relative_to(work).parts
+        if path.is_file()
+        and ".git" not in path.relative_to(work).parts
+        and os.access(path, os.R_OK)  # a file closed on purpose has no bytes to compare
     }
 
 

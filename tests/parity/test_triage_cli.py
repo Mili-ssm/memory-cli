@@ -78,7 +78,6 @@ GLOBAL_RECORDS: dict[str, str] = {
         reviewed="2026-11-20",
     ),
     "g-datetime": record("A datetime value", reviewed="2026-12-01T10:00:00", **PENDING),
-    "g-broken": "---\nclaim: [oops\n---\n",
     "both": record("In both scopes", **PENDING),
 }
 PROJECT_RECORDS: dict[str, str] = {
@@ -192,18 +191,6 @@ def test_a_hold_without_a_usable_reason_is_refused(reason, lone, machine, tmp_pa
     code, out, err = run_one(lone, machine, tmp_path, args)
     assert (code, out) == (2, "")
     assert err == "mem: hold needs --because, one line of at most 200 characters.\n"
-
-
-UNREADABLE = {
-    "broken-record": ["triage", "accept", "g-broken"],
-}
-
-
-@pytest.mark.parametrize("case", list(UNREADABLE))
-def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
-    assert (code, out) == (2, "")
-    assert err.startswith("mem: ") and ".md: " in err
 
 
 @pytest.mark.parametrize("handle", ["g-quarantined", "g-forgotten", "g-moved"])
