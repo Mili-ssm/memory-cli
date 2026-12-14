@@ -96,6 +96,7 @@ IN_BOTH = {"live-lesson", "both-scopes"}
 NATIVE_HANDLES = [
     "live-lesson",
     "live-finding",
+    "datetime-record",
     "decision",
     "forgotten",
     "refuted",
@@ -377,7 +378,6 @@ DEFERRED = {
     "dash-value": (["refute", "live-lesson", "--because", "-x"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
-    "datetime-value": (["forget", "datetime-record"], {}),
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),
     "restore-owner-approved": (["restore", "live-lesson", "--owner-approved"], {}),

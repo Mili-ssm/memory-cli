@@ -192,6 +192,8 @@ PAIRS = [
     ("old", "session"),
     ("crlf", "unicode"),
     ("unicode", "crlf"),
+    ("datetime-record", "old"),
+    ("old", "datetime-record"),
 ]
 
 
@@ -301,7 +303,6 @@ DEFERRED = {
     "unknown-option": (["supersede", "old", "new", "--force"], {}),
     "help": (["supersede", "--help"], {}),
     "abbreviated-command": (["supersed", "old", "new"], {}),
-    "datetime-value": (["supersede", "datetime-record", "old"], {}),
 }
 
 

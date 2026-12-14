@@ -76,6 +76,7 @@ RECORDS: dict[str, str] = {
 NATIVE_HANDLES = [
     "live-lesson",
     "live-finding",
+    "datetime-record",
     "decision",
     "crlf",
     "bom",
@@ -324,7 +325,6 @@ DEFERRED = {
     "the-project-itself": (["move", "decision", "--to", "."], {}),
     "target-handle-taken": (["move", "taken", "--to", "parent"], {}),
     "child-handle-taken": (["move", "taken", "--to", "child"], {}),
-    "datetime-value": (["move", "datetime-record", "--to", "parent"], {}),
 }
 
 

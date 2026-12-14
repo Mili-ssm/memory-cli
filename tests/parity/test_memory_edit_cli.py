@@ -193,7 +193,7 @@ def test_an_abbreviated_repeated_or_equals_form_option_edits_natively(
     assert (code, out) == (0, "m:g-plain\tedited claim\n")
 
 
-@pytest.mark.parametrize("handle", ["g-plain", "g-unicode", "both"])
+@pytest.mark.parametrize("handle", ["g-plain", "g-unicode", "both", "g-datetime"])
 def test_a_claim_is_replaced_in_the_global_scope(handle, lone, machine, tmp_path):
     code, out, _ = run_one(
         lone,
@@ -500,7 +500,6 @@ DEFERRED = {
     "reword-failed": (["g-short", "--reword-failed"], {}),
     "unbacked-short": (["g-plain", "--short", "It always works"], {}),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
-    "datetime-record": (["g-datetime", "--claim", "Fine new claim words here"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
     "dash-value": (["g-plain", "--claim", "-x"], {}),

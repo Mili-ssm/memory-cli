@@ -117,16 +117,17 @@ fn a_file_that_is_no_memory_is_refused_with_pythons_error_and_left_alone() {
 }
 
 #[test]
-fn a_datetime_left_in_the_record_is_handed_to_python() {
+fn a_datetime_left_in_the_record_is_written_back_as_pyyaml_writes_it() {
     let (_dir, memory) = load(&format!(
-        "---\n{RECORD}stamp: 2026-12-01 10:00:00\n---\nb\n"
+        "---\n{RECORD}stamp: 2026-12-01T10:00:00+02:00\n---\nb\n"
     ));
-    let result = update(&memory, "2026-12-06", &[]);
+    assert!(writable(&memory).is_ok());
+    let rewritten = update(&memory, "2026-12-06", &[]).expect("written");
     assert!(
-        matches!(result, Err(UpdateError::OnlyPython(_))),
-        "{result:?}"
+        text(&rewritten).contains("stamp: 2026-12-01 10:00:00+02:00\n"),
+        "{}",
+        text(&rewritten)
     );
-    assert!(matches!(writable(&memory), Err(UpdateError::OnlyPython(_))));
     let (_dir, plain) = load("no frontmatter\n");
     assert!(
         writable(&plain).is_ok(),

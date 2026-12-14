@@ -394,7 +394,9 @@ fn dump(meta: &Meta) -> Found<Meta> {
     Ok(out)
 }
 
-/// A date of a known key as its ISO string; a time is not written by this port.
+/// A date of a known key as its ISO string. A time is refused here although the record writer now writes one:
+/// Python's merge render writes a time as its `isoformat()` string, which this port has not proven for a time, and no
+/// merge path needs it.
 fn iso(value: &Value) -> Found<Value> {
     match value {
         Value::Date(day) => Ok(Value::Str(day.clone())),

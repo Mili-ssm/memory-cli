@@ -128,9 +128,93 @@ def test_other_special_characters_match_pyyaml_bytes(rust_dump, char):
         assert ours == theirs, text
 
 
-def test_a_datetime_is_refused(mem_binary):
+_FIRST, _LAST = datetime.datetime(1000, 1, 1), datetime.datetime(2999, 12, 31, 23, 59, 59)
+DATETIMES = st.one_of(
+    st.datetimes(min_value=_FIRST, max_value=_LAST),
+    st.datetimes(
+        min_value=_FIRST,
+        max_value=_LAST,
+        timezones=st.integers(-23 * 60 - 59, 23 * 60 + 59).map(
+            lambda minutes: datetime.timezone(datetime.timedelta(minutes=minutes))
+        ),
+    ),
+)
+
+
+@settings(
+    max_examples=int(os.environ.get("YAML_PARITY_EXAMPLES", "300")),
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    derandomize=True,
+)
+@example(value=datetime.datetime(2026, 12, 1, 10, 0, 0))
+@example(value=datetime.datetime(2026, 12, 1, 10, 0, 0, 250000, datetime.UTC))
+@given(value=DATETIMES)
+def test_a_datetime_in_a_block_record_is_written_exactly_as_pyyaml_does(rust_dump, value):
+    record = {
+        "reviewed": value,
+        "list": [value + datetime.timedelta(0)],
+    }  # a copy: one object would get an anchor
+    ours, theirs = check_contract(rust_dump, record, "A")
+    assert ours == theirs
+
+
+# Every spelling of a timestamp the loader accepts, in the record shapes the writer meets: loaded from the text (so the
+# Rust timestamp parser runs, not only the canonical form) and written back, the bytes are Python's or the shape is refused.
+TIMESTAMPS = [
+    "2026-12-01T10:00:00Z", "2026-12-01T10:00:00+05", "2026-12-01T10:00:00+05:30", "2026-12-01T10:00:00-05:30",
+    "2026-12-01T10:00:00 +05:30", "2026-12-01T10:00:00  \t +05:30", "2026-12-01 10:00:00 Z", "2026-12-01t10:00:00z",
+    "2026-12-01 10:00:00", "2026-12-01T10:00:00.1Z", "2026-12-01T10:00:00.10", "2026-12-01T10:00:00.123456",
+    "2026-12-01T10:00:00.1234567", "2026-12-01T10:00:00.123456789+01:00", "2026-12-01T10:00:00.000000100",
+    "2026-1-5T9:00:00", "2026-1-5 9:00:00", "2026-12-01T9:00:00", "2026-12-01T10:00:00+05:75",
+    "2026-12-01T10:00:00+05:60", "2026-12-01T10:00:00-0530", "2026-12-01", "'2026-12-01T10:00:00Z'",
+    "2026-12-01T10:00:00+23:59", "2026-12-01T10:00:00+24:00", "2026-12-01T24:00:00", "2026-12-01T10:60:00",
+]  # fmt: skip
+TIMESTAMP_SHAPES = {
+    "scalar": "k: {t}\n",
+    "list": "k:\n  - {t}\n  - {t}\n",
+    "nested": "k:\n  a:\n    b: {t}\n",
+    "flow": "k: [{t}]\n",
+    "key": "{t}: 1\n",
+}
+
+
+@pytest.mark.parametrize("shape", sorted(TIMESTAMP_SHAPES))
+@pytest.mark.parametrize("stamp", TIMESTAMPS)
+def test_a_timestamp_loaded_from_text_is_written_as_pyyaml_does(mem_binary, stamp, shape):
+    text = TIMESTAMP_SHAPES[shape].format(t=stamp)
+    loaded = yaml_canon.load(text, "safe")
+    if loaded == yaml_canon.ERROR:
+        return
+    rust_load = subprocess.run(
+        [str(mem_binary), "__yaml-load", "--profile", "safe"],
+        input=text.encode(),
+        capture_output=True,
+        env=_environment(),
+        check=False,
+        timeout=60,
+    )
+    assert rust_load.returncode == 0, f"{text!r}: {rust_load.stderr.decode()}"
+    assert json.loads(rust_load.stdout) == loaded, text
+    value = safe_load(text)
+    expected = pyyaml_dump(value, "A")
+    # a flow-written value is refused by the port (a datetime in flow layout); in block layout the bytes are Python's
     done = subprocess.run(
-        [str(mem_binary), "__yaml-dump", "--style", "B"],
+        [str(mem_binary), "__yaml-dump", "--style", "A"],
+        input=rust_load.stdout,
+        capture_output=True,
+        env=_environment(),
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, f"{text!r}: {done.stderr.decode()}"
+    assert done.stdout.decode() == expected, text
+
+
+@pytest.mark.parametrize("style", ["B", "C"])
+def test_a_datetime_in_a_flow_layout_is_refused(mem_binary, style):
+    done = subprocess.run(
+        [str(mem_binary), "__yaml-dump", "--style", style],
         input=json.dumps(["list", [["datetime", "2026-12-05T08:20:41.000000", None]]]).encode(),
         capture_output=True,
         env=_environment(),

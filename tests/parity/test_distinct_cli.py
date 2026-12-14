@@ -190,6 +190,8 @@ PAIRS = [
     ("m:forgotten", "m:alpha"),
     ("m:crlf", "m:unicode"),
     ("m:unicode", "m:crlf"),
+    ("m:datetime-record", "m:alpha"),
+    ("m:alpha", "m:datetime-record"),
 ]
 
 
@@ -312,7 +314,6 @@ DEFERRED = {
     "unknown-option": (["distinct", "m:alpha", "m:beta", "--force"], {}),
     "help": (["distinct", "--help"], {}),
     "abbreviated-command": (["distinc", "m:alpha", "m:beta"], {}),
-    "datetime-value": (["distinct", "m:datetime-record", "m:alpha"], {}),
 }
 
 
