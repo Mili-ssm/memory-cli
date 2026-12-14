@@ -113,7 +113,13 @@ def status(w):
 
 def wait_status(w, seconds=30):
     def done():
-        return (w.state / "status.json").exists() and status(w).get("state") in {"ok", "failed"}
+        if not (w.state / "status.json").exists():
+            return False
+        try:
+            return status(w).get("state") in {"ok", "failed"}
+        except PermissionError:
+            # Windows refuses a read while the run replaces the file: read it again on the next tick
+            return False
 
     return wait_until(done, timeout=seconds, interval=0.1, message="the settle run never finished")
 
