@@ -40,6 +40,17 @@ def aged(work: Path) -> None:
         os.utime(path, (stamp, stamp))
 
 
+def with_notes(work: Path) -> None:
+    """A note written after the cutoff of `1500000000` and one written before it, both in the store."""
+    aged(work)
+    for name, stamp in {"new-one": NEW, "old-one": OLD}.items():
+        path = work / "home" / "store" / "knowledge" / "cache" / f"{name}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = f"---\nclaim: {name}\ntopics: [cache]\n---\n\n## Claim\n\nA claim.\n"
+        path.write_text(text, encoding="utf-8", newline="\n")
+        os.utime(path, (stamp, stamp))
+
+
 def passed_on(day: str):
     def setup(work: Path) -> None:
         aged(work)
@@ -79,6 +90,46 @@ def test_the_local_midnight_after_the_last_pass_raises_the_cutoff(
         "2033-05-18": 0,
     }
     assert int(out) == expected[day]
+
+
+def test_the_epoch_wins_over_an_earlier_midnight_after_the_pass(lone, machine, tmp_path):
+    # the day after 2001-09-09 starts before the epoch (2023-11-14): only the epoch cuts, so one file is newer
+    call = Call(["curate", "--new-since", "1700000000"])
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], passed_on("2001-09-09"))
+    assert (code, out, err) == (0, "1\n", "")
+
+
+@pytest.mark.parametrize("epoch", ["0", "1500000000", "1.7e9"])
+def test_the_notes_written_since_the_epoch_are_counted(epoch, lone, machine, tmp_path):
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(["curate", "--new-since", epoch])], with_notes
+    )
+    assert (code, err) == (0, "")
+    # the memories give 2, 2 and 1 (see above); the new note adds one, the old one counts only above epoch 0
+    assert int(out) == {"0": 4, "1500000000": 3, "1.7e9": 2}[epoch]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [{"MEM_PROJECT_ID": "ghost"}, {"MEM_PROJECT": "~nosuchuser_zz"}],
+    ids=["unreachable-link", "bad-project"],
+)
+def test_the_project_is_never_looked_at(env, lone, machine, tmp_path):
+    # `mem curate --global` refuses the first and crashes on the second, where the count prints
+    call = Call(["curate", "--new-since", "0"], env=env)
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], aged)
+    assert (code, out, err) == (0, "2\n", "")
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [["--done"], ["--notes"], ["--project"], ["--global"], ["--notes", "--done", "--global"]],
+    ids=lambda flags: "+".join(flag.strip("-") for flag in flags),
+)
+def test_the_count_wins_over_the_other_forms(flags, lone, machine, tmp_path):
+    call = Call(["curate", *flags, "--new-since", "1500000000"])
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], with_notes)
+    assert (code, out, err) == (0, "3\n", "")
 
 
 def test_a_store_that_is_not_a_folder_counts_the_memories_only(lone, machine, tmp_path):

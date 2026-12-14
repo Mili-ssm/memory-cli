@@ -99,7 +99,7 @@ def test_a_lesson_that_got_worse_is_printed_with_its_tallies(lone, world, tmp_pa
         assert "balance got worse" in shown[2]
     elif name != "worse-capped":
         assert "balance got worse" in shown[0]
-    assert "rules off" in shown[3] or name == "worse-global"
+    assert "rules off" in shown[3]
     if name == "worse-capped":
         assert "left out by the cap" in shown[0]
     if name == "worse-reworded":
