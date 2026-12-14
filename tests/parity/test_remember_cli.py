@@ -465,6 +465,8 @@ REFUSED = {
         "3d",
     ],
     "global-finding-without-source": ["remember", "--kind", "finding", "--claim", "f", "--global"],
+    # Python's term check makes the global forbidden-terms list before the end flags are refused
+    "global-two-end-flags": [*LESSON, "x", "--global", "--until", "2027-01-01", "--for", "3d"],
 }
 
 

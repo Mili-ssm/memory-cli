@@ -693,9 +693,12 @@ pub fn run(call: &Call) -> Remembered {
             Err(answer) => return answer,
         },
     };
-    // Python refuses two end flags after the link and before the lock
+    // Python refuses two end flags after the link and before the lock, once its term check made the global list
     let outcome = match plan.end_refusal.take() {
-        Some(refusal) => refusal,
+        Some(refusal) => plan
+            .screened
+            .make_list()
+            .map_or_else(|deferral| deferral, |()| refusal),
         None => deferral_before_lock(call, &plan)
             .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan))),
     };
