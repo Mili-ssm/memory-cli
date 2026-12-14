@@ -466,6 +466,10 @@ DEFERRED = {
     "no-number": (UNDO, None),
     "not-a-number": ([*UNDO, "x"], None),
     "abbreviated-subcommand": (["settle", "und", "1"], None),
+    "number-beyond-128-bits": ([*UNDO, "9" * 40], None),
+    "underscore-digits": ([*UNDO, "1_0"], None),
+    "unicode-digits": ([*UNDO, "\u0663"], None),
+    "padded-number": ([*UNDO, " 1"], None),
 }
 
 
