@@ -1,7 +1,7 @@
 //! Mirrors `memory_cli/commands/memory/settle.py` (`cmd_settle`).
 //!
-//! `mem settle log [--all]`, `due --minutes M`, `pending [--json]` and `undo N` (`N`: `-1` and `+1` too, up to 128
-//! bits; a word of letters is argparse's refusal, byte-exact) are native, the first use of the settle state included (`mem_core::session::settle`). So is `mem settle apply --verdicts F` for a file whose rows
+//! `mem settle log [--all]`, `due --minutes M`, `pending [--json]` and `undo N` (`N` as `int` reads it: `+1`, `1_0`, padded or
+//! non-ASCII digits, any size; a word `int` or `float` rejects is argparse's refusal, byte-exact) are native, the first use of the settle state included (`mem_core::session::settle`). So is `mem settle apply --verdicts F` for a file whose rows
 //! are only `merge` or `nothing`: one with another row, or that Python reads differently, defers. Every other `settle`
 //! subcommand, an `=` form, an abbreviation, `--help`, a value that starts with a dash and a parse error go to
 //! `mem-py` unchanged.
@@ -40,27 +40,41 @@ fn parse(rest: &[OsString]) -> Option<Subcommand<'_>> {
     }
 }
 
-/// `int(word)` for the forms argparse hands to `int` as one positional: an optional sign and ASCII digits (`-1` is a
-/// negative number, which argparse reads as a value; `+1` is a word). `None` for any other form and for a number
-/// wider than 128 bits.
-fn whole_number(word: &str) -> Option<i128> {
-    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
-    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| word.parse().ok())?
+/// `str(int(word))` for the words argparse hands to `int` as one positional: any word `int` reads (surrounding
+/// whitespace, a sign, underscores, digits of any script, any size) that does not start with a dash, and a negative
+/// number of ASCII digits (`-1`, which argparse reads as a value; `-1_0` and `-١` are read differently by the Python
+/// versions). `None` for any other form.
+fn whole_number(word: &str) -> Option<String> {
+    if let Some(digits) = word.strip_prefix('-')
+        && (digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
+    py::int::int_text(word).filter(|text| text.len() <= MOST_DIGITS)
 }
 
-/// `settle undo WORD` where `int(WORD)` cannot succeed (a word of letters): argparse refuses it and words the error.
-fn refused_number(rest: &[OsString]) -> Result<(), Deferral> {
-    match rest {
-        [undo, word]
-            if undo == "undo"
-                && word
-                    .to_str()
-                    .is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_alphabetic())) =>
-        {
-            cli::byte_exact(cli::BAD_VALUE)
+/// Python 3.11 refuses to turn a longer number to or from text (`sys.set_int_max_str_digits`); a number near that
+/// limit is Python's to answer.
+const MOST_DIGITS: usize = 4000;
+
+/// `settle undo WORD` and `settle due --minutes WORD` where the value cannot be read (`int(WORD)` or `float(WORD)`
+/// raises): argparse refuses it and words the error.
+fn refused_value(rest: &[OsString]) -> Result<(), Deferral> {
+    let refused = match rest {
+        [undo, word] if undo == "undo" => word
+            .to_str()
+            .is_some_and(|word| !word.starts_with('-') && py::int::int(word).is_none()),
+        [due, minutes, word] if due == "due" && minutes == "--minutes" => {
+            word.to_str().is_some_and(|word| {
+                word.is_ascii() && !word.starts_with('-') && py::float(word).is_none()
+            })
         }
-        _ => Ok(()),
+        _ => false,
+    };
+    if refused {
+        cli::byte_exact(cli::BAD_VALUE)
+    } else {
+        Ok(())
     }
 }
 
@@ -77,7 +91,7 @@ fn wall_clock() -> f64 {
 /// Runs `mem settle log`, `due`, `pending` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["settle"]).or_not_mine()?;
-    refused_number(rest)?;
+    refused_value(rest)?;
     let subcommand = parse(rest).or_unparsed(&["settle"], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;

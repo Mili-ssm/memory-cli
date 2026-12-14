@@ -8,13 +8,14 @@ use super::log::{Settling, code_point_order, line};
 use super::run::{Run, sorted_pair};
 use crate::memories::{Memory, Outcome, Scope, defer_unported, done, load_memories};
 use crate::platform::safe_io;
+use crate::py::json::value::PyValue;
 use crate::session::settle::STATE_NAME;
 use crate::session::settle::found::{pair_key, pending, unjudged};
-use crate::session::settle::state::{Json, State, sorted_unique};
+use crate::session::settle::state::{State, sorted_unique, strings};
 use std::collections::HashSet;
 
 /// `OFFERS_BEFORE_LEFT`: a pair offered this many times without an applied decision is left as it is.
-const OFFERS_BEFORE_LEFT: i64 = 2;
+const OFFERS_BEFORE_LEFT: i128 = 2;
 
 type Pair = (String, String);
 
@@ -24,47 +25,45 @@ type Pair = (String, String);
 /// # Errors
 /// [`Outcome::Defer`] for a state this port does not read like Python.
 pub(super) fn check(state: &State) -> Result<(), Outcome> {
-    let texts = |items: &[Json]| items.iter().all(|item| matches!(item, Json::Str(_)));
-    if let Some(Json::List(pairs)) = state.get("offered_pairs") {
+    let texts = |items: &[PyValue]| items.iter().all(|item| item.as_text().is_some());
+    if let Some(PyValue::List(pairs)) = state.get("offered_pairs") {
         for pair in pairs {
-            if let Json::List(items) = pair
+            if let PyValue::List(items) = pair
                 && !texts(items)
             {
                 return defer_unported("offered pairs that are not texts");
             }
         }
     }
-    if let Some(Json::List(items)) = state.get("offered")
+    if let Some(PyValue::List(items)) = state.get("offered")
         && !texts(items)
     {
         return defer_unported("offered handles that are not texts");
     }
     match state.get("offers") {
-        None | Some(Json::Null) => Ok(()),
-        Some(Json::Obj(counts)) if counts.iter().all(|(_, n)| matches!(n, Json::Int(_))) => Ok(()),
+        None => Ok(()),
+        Some(PyValue::Dict(counts)) if counts.iter().all(|(_, n)| n.as_int().is_some()) => Ok(()),
+        Some(other) if !other.truthy() => Ok(()),
         Some(_) => defer_unported("offers that are not a table of whole numbers"),
     }
 }
 
-fn strings(items: &[Json]) -> Vec<String> {
+fn texts_of(items: &[PyValue]) -> Vec<String> {
     items
         .iter()
-        .filter_map(|item| match item {
-            Json::Str(text) => Some(text.clone()),
-            _ => None,
-        })
+        .filter_map(|item| item.as_text().map(str::to_owned))
         .collect()
 }
 
 /// `{frozenset(p) for p in offered_pairs if list}` limited to pairs of two handles.
 fn offered_pairs(state: &State) -> Vec<Pair> {
-    let Some(Json::List(pairs)) = state.get("offered_pairs") else {
+    let Some(PyValue::List(pairs)) = state.get("offered_pairs") else {
         return Vec::new();
     };
     let mut found: Vec<Pair> = pairs
         .iter()
         .filter_map(|pair| match pair {
-            Json::List(items) => match strings(items).as_slice() {
+            PyValue::List(items) => match texts_of(items).as_slice() {
                 [a, b] if a != b => Some(sorted_pair(a, b)),
                 _ => None,
             },
@@ -76,14 +75,12 @@ fn offered_pairs(state: &State) -> Vec<Pair> {
     found
 }
 
-fn count_of(state: &State, key: &str) -> i64 {
+fn count_of(state: &State, key: &str) -> i128 {
     match state.get("offers") {
-        Some(Json::Obj(counts)) => counts
+        Some(PyValue::Dict(counts)) => counts
             .iter()
-            .find_map(|(name, count)| match count {
-                Json::Int(count) if name == key => Some(*count),
-                _ => None,
-            })
+            .find(|(name, _)| name == key)
+            .and_then(|(_, count)| count.as_int())
             .unwrap_or(0),
         _ => 0,
     }
@@ -91,7 +88,7 @@ fn count_of(state: &State, key: &str) -> i64 {
 
 impl Run<'_> {
     /// `_log_left`.
-    fn log_left(&mut self, (a, b): &Pair, count: i64) -> Result<(), Outcome> {
+    fn log_left(&mut self, (a, b): &Pair, count: i128) -> Result<(), Outcome> {
         let (newer, older) = self.judge.sides_of(a, b);
         self.seq += 1;
         let reason = format!("no decision after {count} offers");
@@ -122,7 +119,7 @@ impl Run<'_> {
         let judged_now: Vec<String> = state.judged().into_iter().map(str::to_owned).collect();
         let judged: HashSet<&str> = judged_now.iter().map(String::as_str).collect();
         let covered = match state.get("offered") {
-            Some(Json::List(items)) => strings(items),
+            Some(PyValue::List(items)) => texts_of(items),
             _ => unjudged(&after, &judged),
         };
         let still: HashSet<Pair> = pending(&after, &judged, self.request.today)
@@ -138,7 +135,7 @@ impl Run<'_> {
             let key = pair_key(&pair.0, &pair.1);
             let count = count_of(&state, &key);
             if count < OFFERS_BEFORE_LEFT {
-                offers.push((key, Json::Int(count)));
+                offers.push((key, PyValue::Int(count)));
                 retained.push(pair);
             } else {
                 self.log_left(&pair, count)?;
@@ -156,11 +153,11 @@ impl Run<'_> {
             .filter(|handle| !waiting.contains(handle.as_str()) && stems.contains(handle.as_str()))
             .cloned()
             .collect();
-        state.set("judged", Json::strings(sorted_unique(kept)));
-        state.set("offered", Json::Null);
-        state.set("offered_pairs", Json::Null);
-        state.set("offers", Json::Obj(offers));
-        state.set("last_apply", Json::Float(now));
+        state.set("judged", strings(sorted_unique(kept)));
+        state.set("offered", PyValue::Null);
+        state.set("offered_pairs", PyValue::Null);
+        state.set("offers", PyValue::Dict(offers));
+        state.set("last_apply", PyValue::Float(now));
         let path = self.folder.join(STATE_NAME);
         safe_io::replace_file(&path, state.dumps().as_bytes(), Some(0o600)).map_err(|error| {
             done(

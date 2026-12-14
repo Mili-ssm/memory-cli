@@ -6,6 +6,7 @@
 //! (a Rust string cannot hold it) and nesting past [`syntax`]'s bound.
 
 use super::syntax::{self, Check, TRAILING_COMMA, UNIT_AT_END};
+use super::{Mode, write_string};
 use crate::py::repr::{repr, repr_float};
 
 /// A text Python reads and this model cannot hold; the reason says which.
@@ -263,6 +264,52 @@ impl PyValue {
         }
     }
 
+    /// `json.dumps(value)` with the default separators and `allow_nan`: keys and texts escaped as `mode` says,
+    /// floats as `float.__repr__` prints them (`NaN` and the infinities as words), a repeated key never appears
+    /// (the model holds one).
+    #[must_use]
+    pub fn dumps(&self, mode: Mode) -> String {
+        let mut out = String::new();
+        self.write(&mut out, mode);
+        out
+    }
+
+    fn write(&self, out: &mut String, mode: Mode) {
+        match self {
+            PyValue::Null => out.push_str("null"),
+            PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            PyValue::Int(n) => out.push_str(&n.to_string()),
+            PyValue::Float(f) if f.is_nan() => out.push_str("NaN"),
+            PyValue::Float(f) if f.is_infinite() => {
+                out.push_str(if *f < 0.0 { "-Infinity" } else { "Infinity" });
+            }
+            PyValue::Float(f) => out.push_str(&repr_float(*f)),
+            PyValue::Str(text) => write_string(out, text, mode),
+            PyValue::List(items) => {
+                out.push('[');
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        out.push_str(", ");
+                    }
+                    item.write(out, mode);
+                }
+                out.push(']');
+            }
+            PyValue::Dict(pairs) => {
+                out.push('{');
+                for (at, (key, item)) in pairs.iter().enumerate() {
+                    if at > 0 {
+                        out.push_str(", ");
+                    }
+                    write_string(out, key, mode);
+                    out.push_str(": ");
+                    item.write(out, mode);
+                }
+                out.push('}');
+            }
+        }
+    }
+
     /// `repr(value)`.
     #[must_use]
     pub fn repr(&self) -> String {
@@ -300,7 +347,7 @@ impl PyValue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Beyond, PyValue, parse_value};
+    use super::{Beyond, Mode, PyValue, parse_value};
 
     fn read(text: &str) -> PyValue {
         parse_value(text).expect("held").expect("read")
@@ -357,5 +404,32 @@ mod tests {
         );
         assert!(PyValue::Float(f64::NAN).truthy());
         assert!(!PyValue::Float(-0.0).truthy());
+    }
+
+    #[test]
+    fn dumps_writes_what_python_json_dumps_writes() {
+        let text = r#"{"a": [true, false, null, -0, 1e2, -0.0, NaN, -Infinity, 1e400, 18446744073709551615, 0.1, "é\u0001"], "a": 1, "b": {}}"#;
+        assert_eq!(
+            read(text).dumps(Mode::Ascii),
+            r#"{"a": 1, "b": {}}"#,
+            "the last value of a repeated key"
+        );
+        let text = text.replace(r#""a": 1, "#, "");
+        assert_eq!(
+            read(&text).dumps(Mode::Ascii),
+            r#"{"a": [true, false, null, 0, 100.0, -0.0, NaN, -Infinity, Infinity, 18446744073709551615, 0.1, "\u00e9\u0001"], "b": {}}"#
+        );
+    }
+
+    #[test]
+    fn a_stand_in_of_an_invalid_byte_dumps_as_one_lone_surrogate() {
+        let value = PyValue::Dict(vec![(
+            "\u{10ffe9}".into(),
+            PyValue::Str("\u{10ffe9}".into()),
+        )]);
+        assert_eq!(
+            value.dumps(Mode::AsciiSurrogateEscape),
+            r#"{"\udce9": "\udce9"}"#
+        );
     }
 }

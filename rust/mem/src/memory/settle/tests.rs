@@ -59,41 +59,69 @@ fn only_the_spellings_of_python_in_full_are_native() {
 #[test]
 fn undo_reads_its_number_as_int_does() {
     for (word, number) in [
-        ("1", 1),
-        ("+1", 1),
-        ("-1", -1),
-        ("007", 7),
-        ("99999999999999999999", 99_999_999_999_999_999_999),
+        ("1", "1"),
+        ("+1", "1"),
+        ("-1", "-1"),
+        ("-0", "0"),
+        ("007", "7"),
+        ("1_0", "10"),
+        (" 1 ", "1"),
+        ("\u{663}", "3"),
+        ("\u{ff11}\u{ff12}", "12"),
+        ("99999999999999999999", "99999999999999999999"),
+        (
+            "340282366920938463463374607431768211456",
+            "340282366920938463463374607431768211456",
+        ),
     ] {
         assert_eq!(
             parse(&argv(&["undo", word])),
-            Some(Subcommand::Undo { number }),
+            Some(Subcommand::Undo {
+                number: number.to_owned()
+            }),
             "{word}"
         );
     }
+    let long = "9".repeat(4001);
     for odd in [
         &["undo"][..],
         &["undo", "x"],
-        &["undo", "1_0"],
+        &["undo", "1__0"],
         &["undo", "1.5"],
         &["undo", "+"],
         &["undo", "1", "2"],
         &["undo", "--1"],
-        &["undo", "340282366920938463463374607431768211456"],
+        &["undo", "-1_0"],
+        &["undo", "-\u{663}"],
+        &["undo", &long],
     ] {
         assert_eq!(parse(&argv(odd)), None, "{odd:?}");
     }
 }
 
 #[test]
-fn undo_of_a_word_of_letters_is_an_argparse_refusal() {
-    assert!(super::refused_number(&argv(&["undo", "x"])).is_err());
+fn a_value_int_or_float_cannot_read_is_an_argparse_refusal() {
+    for refused in [
+        &["undo", "x"][..],
+        &["undo", "1x"],
+        &["undo", "1__0"],
+        &["undo", "1.5"],
+        &["due", "--minutes", "soon"],
+        &["due", "--minutes", "1__0"],
+    ] {
+        assert!(super::refused_value(&argv(refused)).is_err(), "{refused:?}");
+    }
     for other in [
         &["undo", "1"][..],
-        &["undo", "1x"],
+        &["undo", "1_0"],
+        &["undo", "\u{663}"],
+        &["undo", "-x"],
         &["log"],
         &["undo", "x", "y"],
+        &["due", "--minutes", "1_0"],
+        &["due", "--minutes", "\u{663}"],
+        &["due", "--minutes", "-x"],
     ] {
-        assert!(super::refused_number(&argv(other)).is_ok(), "{other:?}");
+        assert!(super::refused_value(&argv(other)).is_ok(), "{other:?}");
     }
 }

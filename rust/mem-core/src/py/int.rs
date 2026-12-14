@@ -19,21 +19,22 @@ fn digit(c: char) -> Option<u32> {
     code.checked_sub(ZEROS[at]).filter(|&offset| offset < 10)
 }
 
-/// `int(text)`; a value beyond `i128` saturates (the callers only compare it); `None` where Python raises
+/// The sign and the decimal digits of `int(text)`, without leading zeros (`"0"` for zero); `None` where Python raises
 /// `ValueError`.
-#[must_use]
-pub fn int(text: &str) -> Option<i128> {
+fn parts(text: &str) -> Option<(bool, String)> {
     let text = super::strip(text);
     let (negative, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text.strip_prefix('+').unwrap_or(text)),
     };
-    let mut value: i128 = 0;
+    let mut digits = String::new();
     let mut after_digit = false;
     for c in body.chars() {
         match (digit(c), c) {
             (Some(d), _) => {
-                value = value.saturating_mul(10).saturating_add(i128::from(d));
+                if d != 0 || !digits.is_empty() {
+                    digits.push(char::from_digit(d, 10).expect("a decimal digit"));
+                }
                 after_digit = true;
             }
             (None, '_') if after_digit => after_digit = false,
@@ -44,12 +45,35 @@ pub fn int(text: &str) -> Option<i128> {
     if !after_digit {
         return None;
     }
-    Some(if negative { -value } else { value })
+    if digits.is_empty() {
+        digits.push('0');
+    }
+    Some((negative && digits != "0", digits))
+}
+
+/// `int(text)`; a value beyond `i128` saturates (the callers only compare it); `None` where Python raises
+/// `ValueError`.
+#[must_use]
+pub fn int(text: &str) -> Option<i128> {
+    let (negative, digits) = parts(text)?;
+    let magnitude = digits.parse::<i128>().unwrap_or(i128::MAX);
+    Some(if negative { -magnitude } else { magnitude })
+}
+
+/// `str(int(text))`, whatever the size; `None` where Python raises `ValueError`.
+#[must_use]
+pub fn int_text(text: &str) -> Option<String> {
+    let (negative, digits) = parts(text)?;
+    Some(if negative {
+        format!("-{digits}")
+    } else {
+        digits
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::int;
+    use super::{int, int_text};
 
     #[test]
     fn it_reads_what_python_int_reads_and_nothing_else() {
@@ -71,5 +95,22 @@ mod tests {
         ] {
             assert_eq!(int(text), value, "{text:?}");
         }
+    }
+
+    #[test]
+    fn it_writes_the_number_as_str_does_at_any_size() {
+        let past = "9".repeat(40);
+        for (text, shown) in [
+            ("-0", Some("0")),
+            ("007", Some("7")),
+            (" +1_0 ", Some("10")),
+            ("\u{0663}", Some("3")),
+            ("-\u{ff11}", Some("-1")),
+            (past.as_str(), Some(past.as_str())),
+            ("x", None),
+        ] {
+            assert_eq!(int_text(text).as_deref(), shown, "{text:?}");
+        }
+        assert_eq!(int(&past), Some(i128::MAX));
     }
 }

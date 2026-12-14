@@ -41,7 +41,7 @@ fn refusal(planned: Result<Planned, Outcome>) -> (i32, String) {
 fn the_records_come_in_the_order_the_log_names_them() {
     let folder = tempfile::tempdir().unwrap();
     settled(folder.path(), &["zeta", "alpha"]);
-    let Ok(Planned::Undo(items)) = plan(folder.path(), 1) else {
+    let Ok(Planned::Undo(items)) = plan(folder.path(), "1") else {
         panic!("not an undo");
     };
     let handles: Vec<&str> = items.iter().map(|item| item.handle.as_str()).collect();
@@ -53,7 +53,7 @@ fn a_record_edited_since_is_refused_and_nothing_is_touched() {
     let folder = tempfile::tempdir().unwrap();
     settled(folder.path(), &["a", "b"]);
     std::fs::write(folder.path().join("b.md"), "edited").unwrap();
-    let (code, err) = refusal(plan(folder.path(), 1));
+    let (code, err) = refusal(plan(folder.path(), "1"));
     assert_eq!(code, 2);
     assert!(err.starts_with("mem: m:b was changed again since settling 1"));
     assert_eq!(
@@ -67,7 +67,7 @@ fn only_the_last_record_changed_still_stops_every_restore() {
     let folder = tempfile::tempdir().unwrap();
     settled(folder.path(), &["a", "b", "c"]);
     std::fs::remove_file(folder.path().join("c.md")).unwrap();
-    let (code, err) = refusal(plan(folder.path(), 1));
+    let (code, err) = refusal(plan(folder.path(), "1"));
     assert_eq!(code, 2);
     assert!(err.starts_with("mem: m:c was changed again since settling 1"));
     for kept in ["a", "b"] {
@@ -80,12 +80,12 @@ fn only_the_last_record_changed_still_stops_every_restore() {
 fn an_unknown_or_undone_settling_is_refused() {
     let folder = tempfile::tempdir().unwrap();
     settled(folder.path(), &["a"]);
-    assert_eq!(refusal(plan(folder.path(), 5)).1, "mem: no settling 5\n");
+    assert_eq!(refusal(plan(folder.path(), "5")).1, "mem: no settling 5\n");
     let log = folder.path().join(".settle-log");
     let text = std::fs::read_to_string(&log).unwrap() + "{\"undo\": 1, \"date\": \"2026-12-07\"}\n";
     std::fs::write(log, text).unwrap();
     assert_eq!(
-        refusal(plan(folder.path(), 1)).1,
+        refusal(plan(folder.path(), "1")).1,
         "mem: settling 1 was already undone on 2026-12-07\n"
     );
 }
@@ -99,7 +99,7 @@ fn a_decision_other_than_the_three_is_left_to_python() {
         .unwrap()
         .replace("merge", "hold");
     std::fs::write(log, text).unwrap();
-    assert!(matches!(plan(folder.path(), 1), Err(Outcome::Defer(_))));
+    assert!(matches!(plan(folder.path(), "1"), Err(Outcome::Defer(_))));
 }
 
 #[test]

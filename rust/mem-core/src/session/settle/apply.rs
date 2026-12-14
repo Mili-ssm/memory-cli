@@ -21,7 +21,7 @@ mod verdicts;
 
 use super::first_use::{self, Init};
 use super::found::{Found, pending};
-use super::state::{Json, State, Stored, read_state};
+use super::state::{State, Stored, read_state};
 use super::{Request, lock, read_log};
 use crate::memories::{
     Memory, Outcome, Scope, defer_unported, done, global_lifetimes_native, load_memories,
@@ -183,7 +183,7 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r PyValue) -> Result<Loade
             work: Work::NotAList,
         });
     };
-    if !matches!(state.get("offered_pairs"), Some(Json::List(_))) {
+    if !matches!(state.get("offered_pairs"), Some(PyValue::List(_))) {
         return Ok(Loaded {
             memories,
             state,

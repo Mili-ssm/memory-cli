@@ -38,8 +38,8 @@ fn a_state_keeps_its_keys_in_order_and_floats_as_python_prints_them() {
         r#"{"judged": ["a"], "last_apply": 1796544000.25, "acked": 3, "x": {"b": 1, "a": [1.5]}}"#;
     let mut state = State::parse(text).expect("a state");
     assert_eq!(state.dumps(), text);
-    state.set("acked", crate::session::settle::state::Json::Int(4));
-    state.set("new", crate::session::settle::state::Json::Null);
+    state.set("acked", crate::py::json::value::PyValue::Int(4));
+    state.set("new", crate::py::json::value::PyValue::Null);
     assert!(
         state
             .dumps()
@@ -48,21 +48,36 @@ fn a_state_keeps_its_keys_in_order_and_floats_as_python_prints_them() {
 }
 
 #[test]
-fn a_state_this_port_cannot_write_back_is_unreadable() {
+fn a_state_python_reads_is_written_back_as_python_writes_it() {
+    for (text, written) in [
+        (
+            r#"{"judged": [], "x": true, "y": NaN, "z": -Infinity, "w": 1e400}"#,
+            r#"{"judged": [], "x": true, "y": NaN, "z": -Infinity, "w": Infinity}"#,
+        ),
+        (
+            r#"{"judged": [], "acked": 18446744073709551615, "n": -0, "f": 1e2, "g": -0.0, "h": 1E-7}"#,
+            r#"{"judged": [], "acked": 18446744073709551615, "n": 0, "f": 100.0, "g": -0.0, "h": 1e-07}"#,
+        ),
+        (
+            r#"{"judged": ["a"], "a": 1, "judged": ["b"], "a": 2}"#,
+            r#"{"judged": ["b"], "a": 2}"#,
+        ),
+    ] {
+        let state = State::parse(text).expect("a state");
+        assert_eq!(state.dumps(), written, "{text}");
+    }
+}
+
+#[test]
+fn a_state_this_port_does_not_hold_is_unreadable() {
     for text in [
         "",
         "[]",
         r#"{"judged": "x"}"#,
         r#"{"judged": [1]}"#,
-        r#"{"judged": [], "judged": []}"#,
-        r#"{"judged": [], "x": true}"#,
-        r#"{"judged": [], "x": NaN}"#,
-        r#"{"judged": [], "acked": 18446744073709551615}"#,
-        r#"{"judged": [], "acked": -0}"#,
-        r#"{"judged": [], "acked": 1e2}"#,
-        r#"{"judged": [], "acked": 123456789012345678901234567890}"#,
+        r#"{"judged": [], "acked": 123456789012345678901234567890123456789012345}"#,
+        r#"{"judged": ["\ud800"]}"#,
         r#"{"judged": []} x"#,
-        r#"{"judged": ["1.5"], "x": 1.50}"#, // the spelling `1.5` is in a string, not a number
     ] {
         assert!(State::parse(text).is_err(), "{text:?}");
     }
