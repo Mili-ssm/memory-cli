@@ -22,10 +22,10 @@ use crate::config::Env;
 use crate::files;
 use crate::memories::locations::Locations;
 use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen_refusing};
+use crate::platform::files::exists_reads_false;
 use crate::platform::safe_io;
 use crate::platform::sandbox;
 use crate::py;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const NAMES: [&str; 4] = ["organization", "plans", "pending", "conventions"];
@@ -120,7 +120,7 @@ fn check_paths(top: &Path, listed: &[String]) -> Result<Vec<String>, plan::Refus
     };
     let exists = |p: &str| match std::fs::metadata(top.join(p)) {
         Ok(_) => Ok(true),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(e) if exists_reads_false(&e) => Ok(false),
         Err(_) => Err("a path whose test fails in a way Python words differently"),
     };
     plan::covered(tree, listed, &exists)

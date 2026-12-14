@@ -92,6 +92,34 @@ pub fn link_error(path: &Path) -> io::Error {
     }
 }
 
+/// Whether every supported Python's `Path.exists()` reads this stat error as "does not exist": pathlib's
+/// `_ignore_error` on 3.12–3.13 (`ENOENT`, `ENOTDIR`, `EBADF`, `ELOOP`; on Windows also `ERROR_NOT_READY`,
+/// `ERROR_INVALID_NAME`, `ERROR_CANT_RESOLVE_FILENAME`), which 3.14's `os.path.exists` (false on any error) also
+/// reads so. Any other error raises on 3.12–3.13 and is false on 3.14: the caller hands it over.
+#[must_use]
+pub fn exists_reads_false(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        let raw = error.raw_os_error();
+        raw == Some(rustix::io::Errno::BADF.raw_os_error())
+            || raw == Some(rustix::io::Errno::LOOP.raw_os_error())
+    }
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(21 | 123 | 1921))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
 /// `error.errno == ELOOP`: the error is a refused link, whichever system made it.
 #[must_use]
 pub fn is_link_refusal(error: &io::Error) -> bool {
@@ -429,6 +457,24 @@ mod tests {
     use super::*;
     use crate::files::is_link;
     use std::io::{Read, Write};
+
+    #[test]
+    fn exists_reads_false_only_for_the_errors_every_python_ignores() {
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        assert!(exists_reads_false(&missing));
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(!exists_reads_false(&denied));
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let looped = dir.path().join("loop");
+            std::os::unix::fs::symlink(&looped, &looped).unwrap();
+            let error = std::fs::metadata(&looped).unwrap_err();
+            assert!(exists_reads_false(&error), "{error}");
+        }
+        #[cfg(windows)]
+        assert!(exists_reads_false(&io::Error::from_raw_os_error(123)));
+    }
 
     #[test]
     fn normpath_keeps_a_relative_path_relative_like_python() {
