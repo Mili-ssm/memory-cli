@@ -259,7 +259,7 @@ def test_a_pair_offered_twice_without_a_decision_is_left(lone, machine, tmp_path
     assert len(log) == 4 and all('"decision": "left"' in line for line in log[1:])
 
 
-def with_text(change: Callable[[str], str]) -> Callable[[Path], None]:
+def text_changed(change: Callable[[str], str]) -> Callable[[Path], None]:
     """The state text changed as written, for spellings `json.dumps` of a Python dict cannot give."""
 
     def setup(work: Path) -> None:
@@ -270,7 +270,7 @@ def with_text(change: Callable[[str], str]) -> Callable[[Path], None]:
 
 
 def appended(tail: str) -> Callable[[Path], None]:
-    return with_text(lambda text: text[:-1] + ", " + tail + "}")
+    return text_changed(lambda text: text[:-1] + ", " + tail + "}")
 
 
 def counts(new: str) -> Callable[[Path], None]:
@@ -281,7 +281,7 @@ def counts(new: str) -> Callable[[Path], None]:
         assert offers
         return text.replace(offers[0], re.sub(r": \d+", f": {new}", offers[0]))
 
-    return with_text(spell)
+    return text_changed(spell)
 
 
 # a state Python reads and writes back in its own spelling: the run keeps every key and writes the end of the run

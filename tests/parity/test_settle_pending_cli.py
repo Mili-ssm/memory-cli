@@ -273,7 +273,9 @@ ODD_STATES = {
     "offers-false": raw_state('"offers": false'),
     "offers-zero": raw_state('"offers": 0.0'),
     "offers-big-count": state_text(offers={"judged-a|new-b": 2**100}),
-    "offered-pairs-with-floats": raw_state('"offered_pairs": [["a", "b"]], "offers": {"a|b": 1.0e0}'),
+    "offered-pairs-with-floats": raw_state(
+        '"offered_pairs": [["a", "b"]], "offers": {"a|b": 1.0e0}'
+    ),
     "unicode-key": raw_state('"\\u00e9\\ud83d\\ude00": "\u00e9", "\u00e9": 1'),
 }
 # the same, in a state with nothing left to judge, where the run ends it (`last_apply` is set)

@@ -452,7 +452,10 @@ DEFERRED = {
 }
 
 
-BYTE_EXACT = {"minutes-text", "minutes-double-underscore"}  # argparse refuses the value: only its wording is Python's
+BYTE_EXACT = {
+    "minutes-text",
+    "minutes-double-underscore",
+}  # argparse refuses the value: only its wording is Python's
 
 
 def memories_path(work: Path) -> Path:
