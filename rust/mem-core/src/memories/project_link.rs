@@ -6,11 +6,15 @@
 //! `link`). A link Python resolves by remote is recorded in the registry first (the project when it is new, then its
 //! `link`), before any refusal that follows; a flag naming a store folder that is missing is Python's own refusal.
 //! Everything else is [`Outcome::Defer`] before the first write: a git store (the merge driver), tracked
-//! files, files of a hand-written `mem-project.yaml` to merge or rewrite, a name that is not printable ASCII, an
-//! unreadable store project, and every other refusal of Python's. A capture or curation run of the store is refused
+//! files, a `mem-project.yaml` of the project whose settings are more than whole-number `lifetimes` (text this port
+//! cannot parse, any other value), a store file with more than the link, a name that is not printable ASCII, an
+//! unreadable store project, and every other refusal of Python's. The project's `mem-project.yaml` is merged as
+//! `settings` says: its `lifetimes` join the store's file, any other key is dropped with a notice, an unreadable one is
+//! left behind. A capture or curation run of the store is refused
 //! in Python's words.
 
 mod mover;
+mod settings;
 mod store;
 mod unlink;
 
@@ -28,9 +32,10 @@ use crate::platform::sandbox;
 use crate::platform::write_lock::{self, LockError};
 use crate::store_history::auto_state::run_lock_held;
 use mover::{MAX_NAME_BYTES, Rel, Report, Unsafe};
+use settings::Local;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use store::Link;
+use store::{Link, Settings};
 
 /// `project_file.MAX_BYTES` less the room the move leaves for the link to grow (`project_move.HEADROOM`).
 const SETTINGS_LIMIT: usize = 4 * 1024 - 512;
@@ -55,6 +60,8 @@ struct Plan {
     link: Link,
     text: String,
     was_linked: bool,
+    /// What the project's own `mem-project.yaml` brings.
+    project_file: Local,
 }
 
 /// Printable ASCII: the text of a name or an alias this port compares and writes as Python does.
@@ -73,8 +80,7 @@ fn deferral(why: &'static str) -> Outcome {
 }
 
 /// The files of the project's folder, as `refuse_unsafe(local)` and `_files` see them. A symlink or special file
-/// is Python's refusal; [`Outcome::Defer`] for a folder this port does not move (a file where a folder is, a
-/// settings file to merge).
+/// is Python's refusal; [`Outcome::Defer`] for a folder this port does not move (a file where a folder is).
 fn local_files(local: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
     let Ok(meta) = std::fs::symlink_metadata(local) else {
         return Ok((Vec::new(), false));
@@ -85,11 +91,7 @@ fn local_files(local: &Path) -> Result<(Vec<Rel>, bool), Outcome> {
     if !local.is_dir() {
         return Err(deferral("a project folder this port does not move"));
     }
-    let (found, temporaries) = tree_of(local)?;
-    if found.iter().any(|rel| rel.as_slice() == [PROJECT_FILE]) {
-        return Err(deferral("a project folder this port does not move"));
-    }
-    Ok((found, temporaries))
+    tree_of(local)
 }
 
 /// [`mover::tree`] as an outcome: Python's refusal, or a deferral for what this port does not read.
@@ -204,17 +206,17 @@ fn store_folder_files(folder: &Path) -> Result<(), Outcome> {
 }
 
 /// `preflight`: the link must fit its settings file and every name must fit the store; nothing has moved.
-fn preflight(link: &Link, files: &[Rel]) -> Result<String, Outcome> {
+fn preflight(link: &Link, files: &[Rel], settings: &Settings) -> Result<String, Outcome> {
     let room = "4 KiB minus 512 bytes of room to grow";
     let fits = |text: &Option<String>| text.as_ref().is_some_and(|t| t.len() <= SETTINGS_LIMIT);
-    let text = store::link_text(link, None);
+    let text = store::link_text(link, None, settings);
     if !fits(&text) {
         let bare = Link {
             remotes: Vec::new(),
             aliases: Vec::new(),
             ..link.clone()
         };
-        if !fits(&store::link_text(&bare, None)) {
+        if !fits(&store::link_text(&bare, None, settings)) {
             return Err(refuse(&format!(
                 "the settings of the project would be larger than {room}, so nothing was moved; shorten its mem-project.yaml."
             )));
@@ -356,7 +358,18 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
     if !link.bare {
         return defer_unported("a settings file with more than the link");
     }
-    let text = preflight(&link, &files)?;
+    let present = files.iter().any(|rel| rel.as_slice() == [PROJECT_FILE]);
+    let Some(project_file) = settings::read_local(&local, present) else {
+        return defer_unported("a project settings file this port does not read");
+    };
+    let settings = Settings {
+        entries: match &project_file {
+            Local::Readable { added, .. } => added.clone(),
+            _ => Vec::new(),
+        },
+        link_first: link.folder.join(PROJECT_FILE).exists(),
+    };
+    let text = preflight(&link, &files, &settings)?;
     writable(req, &project)?;
     Ok(Plan {
         project,
@@ -365,6 +378,7 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
         was_linked: current.is_some(),
         link,
         text,
+        project_file,
     })
 }
 
@@ -390,6 +404,17 @@ fn report_lines(report: &Report, verb: &str) -> (String, String) {
     for (before, after) in &report.renamed {
         let _ = writeln!(out, "renamed\t{before}\t{after}");
     }
+    for (rel, added) in &report.merged {
+        let _ = writeln!(
+            out,
+            "merged\t{rel}\tkept from the store: -; added from yours: {}",
+            if added.is_empty() {
+                "-".to_owned()
+            } else {
+                added.join(", ")
+            }
+        );
+    }
     let mut err = String::new();
     for (rel, why) in &report.left {
         let _ = writeln!(
@@ -403,6 +428,13 @@ fn report_lines(report: &Report, verb: &str) -> (String, String) {
             "mem: left behind: {rel} is not a file a project folder holds; yours stays in .memory/."
         );
     }
+    for (rel, keys) in &report.dropped {
+        let _ = writeln!(
+            err,
+            "mem: {rel}: only lifetimes is read from a repository's settings; dropped: {}.",
+            keys.join(", ")
+        );
+    }
     (out, err)
 }
 
@@ -414,7 +446,7 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
     }
     let moved = write_lock::held_in_state(env, None, || {
         if plan.local.is_dir() {
-            mover::into_store(&plan.local, folder, &plan.files)
+            mover::into_store(&plan.local, folder, &plan.files, &plan.project_file)
         } else {
             Ok(Report::default())
         }

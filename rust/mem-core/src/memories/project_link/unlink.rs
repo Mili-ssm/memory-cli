@@ -173,7 +173,8 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     let text = if link.unlinked {
         None
     } else {
-        let Some(text) = store::link_text(&link, Some(req.today)) else {
+        let Some(text) = store::link_text(&link, Some(req.today), &store::Settings::default())
+        else {
             return defer_unported("a link text this port does not write");
         };
         if text.len() > SETTINGS_LIMIT {

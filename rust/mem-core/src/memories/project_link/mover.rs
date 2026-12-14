@@ -2,6 +2,7 @@
 //! copy under a temporary name, compare bytes, rename into place, then delete the source. A source is never removed
 //! before its bytes are verified at the target.
 
+use super::settings::{self, Local};
 use crate::memories::project_link::PROJECT_FILE;
 use crate::platform::files::replace;
 use std::io;
@@ -23,6 +24,10 @@ pub(super) struct Report {
     pub renamed: Vec<(String, String)>,
     pub left: Vec<(String, &'static str)>,
     pub ignored: Vec<String>,
+    /// `merged`: the keys of the project's settings added to a file the store already had.
+    pub merged: Vec<(String, Vec<String>)>,
+    /// `unknown_keys`: the keys of a repository's settings that are dropped.
+    pub dropped: Vec<(String, Vec<String>)>,
 }
 
 /// A move that stopped at one file: its name and the system's reason.
@@ -218,6 +223,31 @@ pub(super) fn place(
     Ok(true)
 }
 
+/// `_merge_project_file`: the project's settings into the store's file; true when the source may go.
+fn place_settings(folder: &Path, project_file: &Local, report: &mut Report) -> io::Result<bool> {
+    let Local::Readable { added, dropped } = project_file else {
+        report
+            .left
+            .push((PROJECT_FILE.to_owned(), settings::UNREADABLE));
+        return Ok(false);
+    };
+    if !dropped.is_empty() {
+        report
+            .dropped
+            .push((PROJECT_FILE.to_owned(), dropped.clone()));
+    }
+    let done = settings::merge_into(&folder.join(PROJECT_FILE), added)?;
+    if let Some(keys) = done.merged {
+        report.merged.push((PROJECT_FILE.to_owned(), keys));
+    }
+    if done.moved {
+        report.moved += 1;
+    } else {
+        report.skipped += 1;
+    }
+    Ok(true)
+}
+
 /// `_remove_empty`: the empty folders under `root`, deepest first, then `root` when nothing is left in it.
 fn remove_empty(root: &Path) {
     let mut folders = Vec::new();
@@ -246,11 +276,17 @@ pub(super) fn into_store(
     local: &Path,
     folder: &Path,
     found: &[Rel],
+    project_file: &Local,
 ) -> Result<Report, Interrupted> {
     let mut report = Report::default();
     remove_temporaries(folder);
     for rel in found {
-        let moved = place(local, folder, rel, &mut report).map_err(|error| Interrupted {
+        let placed = if rel.as_slice() == [PROJECT_FILE] {
+            place_settings(folder, project_file, &mut report)
+        } else {
+            place(local, folder, rel, &mut report)
+        };
+        let moved = placed.map_err(|error| Interrupted {
             rel: rel.join("/"),
             error,
         })?;
