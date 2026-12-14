@@ -650,7 +650,15 @@ DEFERRED = {
     "help": ([*COMMIT, "--help"], {}, None),
     "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
     "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
+    # the lock fails and names a path under the store, which pathlib prints as `../store`
+    "lock-failure-under-a-store-path-pathlib-rewrites": (
+        ["--root", "./../store", *COMMIT],
+        {},
+        chain(gitfile, touch_note),
+    ),
 }
+if sys.platform != "win32":  # Windows hands over only a lock known to fail (history_commit.rs `decide`)
+    DEFERRED["store-path-pathlib-rewrites"] = (["--root", "./../store", *COMMIT], {}, touch_note)
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
     DEFERRED["name-that-is-not-text"] = (COMMIT, {}, odd_name)
 

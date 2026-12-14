@@ -31,8 +31,8 @@ use mem_core::memories::Deferral;
 use mem_core::notes::check;
 use mem_core::py;
 use mem_core::store_history::commit::{
-    FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, Report, Request, commit_if_changed, local_stamp,
-    manual_message, oversized, session_message,
+    FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, LOCK_NAME, Report, Request, commit_if_changed,
+    local_stamp, manual_message, oversized, session_message,
 };
 use mem_core::store_history::git_run::{self, Process};
 use mem_core::store_history::merge_apply::MERGING_NAME;
@@ -137,9 +137,15 @@ fn decide(root: &Path, env: &Env) -> Result<Process, Deferral> {
     if !absent(&root.join(".git").join(MERGING_NAME)) && config::state_dir(env).is_none() {
         return cli::unported("a stopped merge with no state folder to lock in");
     }
-    // a failed lock prints a path under the store as `Path::display` does, pathlib's text only for a path already in
-    // its form (`./s`, `s//x` or `C:/s` are not)
-    if files::path_text(root).as_deref() != root.to_str() {
+    // a failed lock prints a path under the store as `Path::display` does: pathlib's text only for a path already in
+    // its form (`./s`, `s//x`, `C:/s` are not). On Windows, where pathlib turns every `/` into `\`, a store given
+    // with `/` hands over only where the lock is known to fail (`.git` not a folder, the lock a link): any other
+    // failure there (a lock that is a folder, no write access) still prints the `Path::display` text.
+    let git_dir = root.join(".git");
+    let lock_fails = !git_dir.is_dir()
+        || std::fs::symlink_metadata(git_dir.join(LOCK_NAME))
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+    if (lock_fails || !cfg!(windows)) && files::path_text(root).as_deref() != root.to_str() {
         return cli::unported("a store path Python prints in another form");
     }
     let runner = Process::new(root.to_path_buf()).or_unported("a commit without git on PATH")?;
@@ -337,30 +343,27 @@ fn repository(root_arg: Option<&str>, env: &Env, silent: bool) -> Result<PathBuf
         return Err(cli::no_store_exit(env, silent));
     };
     let git_dir = root.join(".git");
-    let Some(shown) = files::path_text(&root) else {
-        return Err(cli::unported("a store path Python cannot print"));
-    };
     if files::stat_raises(&root) || files::stat_raises(&git_dir) {
         return Err(cli::unported("a store path Python cannot stat"));
     }
-    if !root.is_dir() {
-        return Err(Ok(refusal(
-            silent,
-            &format!("the store folder does not exist: {shown}"),
-        )));
+    let refused = if !root.is_dir() {
+        Some("the store folder does not exist: {}")
+    } else if !git_dir.exists() {
+        Some("{} is not a git repository (run \"mem history init\")")
+    } else {
+        None
+    };
+    let Some(words) = refused else {
+        return Ok(root);
+    };
+    if silent {
+        return Err(Ok(0));
     }
-    if !git_dir.exists() {
-        return Err(Ok(refusal(
-            silent,
-            &format!("{shown} is not a git repository (run \"mem history init\")"),
-        )));
-    }
-    Ok(root)
-}
-
-/// A refusal of the store: exit 2 with the reason, or exit 0 with no word for the session hook.
-fn refusal(silent: bool, reason: &str) -> i32 {
-    if silent { 0 } else { cli::refuse(reason) }
+    // only a refusal prints the store, as pathlib does
+    let Some(shown) = files::path_text(&root) else {
+        return Err(cli::unported("a store path Python cannot print"));
+    };
+    Err(Ok(cli::refuse(&words.replace("{}", &shown))))
 }
 
 /// `_history_log`: the last `count` commits, one line each. Reads only; a log Python cannot print goes to Python.
