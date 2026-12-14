@@ -156,6 +156,12 @@ def test_a_section_is_added_with_a_log_line_a_new_date_and_a_usage_line(lone, ma
         ("Hot path", part(sources="Sources: https://example.org/page.")),
         ("Hot path", part(sources="Sources: experience 2026-12-01, https://example.org/p")),
         ("A", part("Líneas con acentos y 日本語.")),
+        ("Ruta crítica", part()),
+        ("Ñandú ü", part()),
+        ("Hot path 日本語", part()),
+        ("Fast 😀 path", part()),
+        ("\uff28\uff2f\uff34 \uff30\uff21\uff34\uff28", part()),
+        ("Straße İstanbul ǅ", part()),
         ("Hot path", "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n" + SOURCES + "\n"),
         ("Hot path", "Text\n\n\n" + SOURCES + "\n\n\n"),
         ("Hot path", "\n\n" + part()),
@@ -352,7 +358,8 @@ DEFERRED_ADD = {
     "code-in-the-body": (add(), part("Use `queue.put`."), {}),
     "escaped-note-link": (add(), part(sources="Sources: [x](../knowledge/cache/l%72u.md)"), {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
-    "accent-in-the-heading": (add("s:queues", "Ruta crítica"), part(), {}),
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    "unvouched-character-in-the-heading": (add("s:queues", "Hot p\u209dth"), part(), {}),
     "missing-section-option": (
         ["synthesis", "add", "s:queues", "--body-file", "body.md"],
         part(),
@@ -365,10 +372,10 @@ DEFERRED_ADD = {
         part(),
         {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
     ),
-    "accent-in-another-heading": (
+    "unvouched-character-in-another-heading": (
         add(),
         part(),
-        {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Résumé\n\ntext\n")},
+        {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Re\u209dume\n\ntext\n")},
     ),
     "broken-synthesis": (
         add(),
@@ -524,6 +531,18 @@ REFUSED_ADD_NATIVELY = {
     "empty-body": (add(), "  \n\n", {}),
     "empty-body-file-name": ([*add()[:-1], ""], part(), {}),
     "empty-handle": (add("s:queues", "!!!"), part(), {}),
+    "han-only-heading": (add("s:queues", "日本語"), part(), {}),
+    "emoji-only-heading": (add("s:queues", "😀"), part(), {}),
+    "existing-handle-in-other-case-and-accents": (
+        add("s:queues", "RÉSUMÉ"),
+        part(),
+        {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Resume\n\ntext\n")},
+    ),
+    "existing-accented-handle": (
+        add("s:queues", "resume"),
+        part(),
+        {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Résumé\n\ntext\n")},
+    ),
     "empty-heading": (add("s:queues", ""), part(), {}),
     "existing-handle": (add("s:queues", "Basics!"), part(), {}),
     "experience-with-a-bad-date": (add(), part(sources="Sources: experience 2026-13-45"), {}),
@@ -601,6 +620,22 @@ REFUSED_APPEND_NATIVELY = {
     "hard-term": (append(), "A zebra.\n", {"setup": lambda w: _terms(w, "zebra\n")}),
     "secret": (append(), "password: hunter2hunter2\n", {}),
 }
+
+
+ACCENTED_QUEUES = QUEUES + "\n## Résumé\n\ntext\n\n## Ñandú 日本語\n\ntext\n"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [add("s:queues", "Año nuevo"), append("s:queues#resume"), append("s:queues#nandu")],
+    ids=["add", "append-an-accented-section", "append-a-han-section"],
+)
+def test_a_synthesis_with_accented_headings_is_extended_as_python_extends_it(
+    args, lone, machine, tmp_path
+):
+    setup = store_file("syntheses/queues.md", ACCENTED_QUEUES)
+    code, _, err = run_one(lone, machine, tmp_path, args, part(), setup=setup)
+    assert code == 0, err
 
 
 def refused(rig, args, text, **options):

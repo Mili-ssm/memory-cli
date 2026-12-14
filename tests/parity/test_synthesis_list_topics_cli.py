@@ -167,12 +167,33 @@ def test_a_topic_filter_that_matches_the_whole_tree_and_one_that_matches_none(
             "syntheses/a.md": synthesis_text("[net]", title="日本語 ✓ ñ"),
             "syntheses/notes.txt": "not a synthesis\n",
         },
+        {
+            "syntheses/t.md": synthesis_text(
+                "[net]",
+                "## Summary\n\nx\n\n## Résumé\n\ny\n\n## 日本語 ✓\n\nz\n\n## Ñandú ü\n\nw\n",
+            )
+        },
+        {
+            "syntheses/t.md": synthesis_text(
+                "[net]", "## \uff33\uff55\uff4d\uff4d\uff41\uff52\uff59\n\nx\n"
+            )
+        },
         {"syntheses/t.md": synthesis_text("[net]", title="'quoted: title'")},
         {"syntheses/t.md": synthesis_text("[net]", title="'a  # b'")},
         {"syntheses/t.md": synthesis_text("[net]").replace("2026-12-02", "'2026-12-02'")},
         {"syntheses/t.md": synthesis_text("[net]").replace("2026-12-02", "later")},
     ],
-    ids=["none", "one", "several", "yaml-quoted-title", "hash-title", "quoted-date", "text-date"],
+    ids=[
+        "none",
+        "one",
+        "several",
+        "unicode-headings",
+        "full-width-summary",
+        "yaml-quoted-title",
+        "hash-title",
+        "quoted-date",
+        "text-date",
+    ],
 )
 def test_the_listing_of_other_stores(files, lone, machine, tmp_path):
     def setup(work: Path) -> None:
@@ -229,7 +250,17 @@ def test_a_store_that_is_named_by_root_is_listed(lone, machine, tmp_path):
         ("no frontmatter", write_in("syntheses/bad.md", "just text\n")),
         ("no summary", write_in("syntheses/bad.md", synthesis_text("[net]", "## Details\n\nx\n"))),
         ("a broken yaml", write_in("syntheses/bad.md", "---\ntitle: [oops\n---\n")),
-        ("an accent", write_in("syntheses/bad.md", synthesis_text("[net]", "## Résumé\n\nx\n"))),
+        (
+            "an accent first",
+            write_in("syntheses/bad.md", synthesis_text("[net]", "## Résumé\n\nx\n")),
+        ),
+        (
+            "a character the pythons disagree on",
+            write_in(
+                "syntheses/bad.md",
+                synthesis_text("[net]", "## Summary\n\nx\n\n## Re\u209dume\n\ny\n"),
+            ),
+        ),
         ("a crlf", write_in("syntheses/bad.md", synthesis_text("[net]").replace("\n", "\r\n"))),
     ],
     ids=lambda v: v if isinstance(v, str) else "",

@@ -259,6 +259,22 @@ def test_a_destination_that_exists_receives_the_section(lone, machine, tmp_path)
     assert "updated: '2026-12-06'" in text
 
 
+@pytest.mark.parametrize(
+    "heading",
+    ["日本語", "😀", "\uff31\uff35\uff25\uff35\uff25", "QUEUE"],
+    ids=["han-only", "emoji-only", "full-width", "case-only"],
+)
+@pytest.mark.parametrize("which", [apply, preview])
+def test_a_child_heading_that_is_empty_or_taken_by_unicode_rules_is_refused_as_python_refuses_it(
+    heading, which, lone, machine, tmp_path
+):
+    setup = together(
+        store_file("syntheses/shards.md", SHARDS + "\n## Queue\n\ntext\n"),
+        proposal_file(machine, {"child_heading": heading}),
+    )
+    run_both(lone, machine, tmp_path, which("--group", GROUP) if which is apply else which(), setup)
+
+
 def test_a_store_given_by_the_root_option_answers_too(lone, machine, tmp_path):
     work_store = str(machine.store).replace(str(machine.root), str(tmp_path / "m"))
     args = ["--root", work_store, *preview()]
@@ -460,7 +476,11 @@ def a_symlinked_history(work: Path) -> None:
 DEFERRED = {
     "an-unreadable-json": (preview(), raw_proposal("{not json")),
     "a-json-python-reads-more-of": (preview(), raw_proposal('{"a": NaN}')),
+    # a heading with a letter outside ASCII goes into the `See also` link of the parent, and a link label that is not
+    # ASCII is a part this port does not judge (`sources.rs`); a new destination would also need the YAML emitter
     "a-child-heading-with-an-accent": (preview(), "heading-with-accent"),
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    "a-child-heading-the-pythons-disagree-on": (preview(), "heading-unvouched"),
     "a-lost-figure": (preview(), "lost-figure"),
     "a-lost-reference": (preview(), "lost-reference"),
     "sources-that-miss-a-moved-note": (preview(), "short-sources"),
@@ -514,6 +534,7 @@ def deferral_setup(machine: Machine, case: str) -> Callable[[Path], None]:
     parent = {"parent_text": "Queues order work caf\u00e9.\n\nSources: experience 2026-11-30"}
     fields = {
         "heading-with-accent": {"child_heading": "Caf\u00e9 queue"},
+        "heading-unvouched": {"child_heading": "Ca\u209d queue"},
         "secret": {"child_text": CHILD.replace("in turn", "in turn sk-ant-api03-abcdefghijklmnop")},
         "lost-figure": {"child_text": CHILD.replace("3 attempts", "some attempts")},
         "lost-reference": {"child_text": CHILD.replace(f" {LINKS[0]}", "")},

@@ -356,6 +356,27 @@ SKIPPED_SYNTHESES = {
     ),
 }
 
+# Syntheses whose headings hold non-ASCII letters: Python loads or skips them as the binary does.
+UNICODE_SYNTHESES = {
+    "an-accented-heading": "## Summary\n\nx\n\n## Résumé\n\ntext\n",
+    "a-heading-with-n-and-u-diaeresis": "## Summary\n\nx\n\n## Ñandú ü\n\ntext\n",
+    "a-han-heading": "## Summary\n\nx\n\n## 日本語\n\ntext\n",
+    "an-emoji-heading": "## Summary\n\nx\n\n## 😀\n\ntext\n",
+    "headings-of-one-handle-in-two-cases": "## Summary\n\nx\n\n## Résumé\n\na\n\n## RESUME\n\nb\n",
+    "a-summary-with-an-accent": "## Sümmary\n\nx\n",
+    "a-full-width-summary": "## \uff33\uff35\uff2d\uff2d\uff21\uff32\uff39\n\nx\n",
+}
+
+
+@pytest.mark.parametrize("case", list(UNICODE_SYNTHESES))
+def test_a_synthesis_with_a_unicode_heading_is_read_as_python_reads_it(
+    case, lone, machine, tmp_path
+):
+    setup = write_in("syntheses/other.md", synthesis_text("[loose]", UNICODE_SYNTHESES[case]))
+    code, _, err = run_one(lone, machine, tmp_path, new(), setup=setup)
+    assert code in {0, 2}, err
+
+
 # What stays Python's: the binary writes nothing and hands the call over.
 DEFERRED = {
     "control-character": (new(title="two\nlines"), {}, None, None),
@@ -365,10 +386,11 @@ DEFERRED = {
         write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
         None,
     ),
-    "synthesis-with-a-non-ascii-heading": (
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    "synthesis-with-a-heading-the-pythons-disagree-on": (
         new(),
         {},
-        write_in("syntheses/other.md", synthesis_text("[loose]", "## Résumé\n\ntext\n")),
+        write_in("syntheses/other.md", synthesis_text("[loose]", "## Re\u209dume\n\ntext\n")),
         None,
     ),
     "missing-option": (new()[:-2], {}, None, None),
