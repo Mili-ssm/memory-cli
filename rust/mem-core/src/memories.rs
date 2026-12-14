@@ -85,7 +85,9 @@ pub use restore::{
     GroupMember, Logged, group_members, last_logged, log_undone, put_back, put_back_in,
     replace_text, restore,
 };
-pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
+pub use show::{
+    Call as ShowCall, Shown as MemoryShown, found as memories_found, show as show_memories,
+};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
 pub use supersede::{supersede, supersede_deferral, supersede_pair};

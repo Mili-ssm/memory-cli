@@ -25,11 +25,11 @@ pub struct Call<'a> {
     /// `MEM_SANDBOX=1`: no links, parents or children.
     pub sandboxed: bool,
     pub cwd: &'a Path,
-    /// The store folder `--root` names.
-    pub store: &'a Path,
+    /// The store folder `--root` names; `None` without one (Python then shows memories only).
+    pub store: Option<&'a Path>,
     /// An ISO date.
     pub today: &'a str,
-    /// The arguments, each starting with `m:`.
+    /// The arguments: `m:` handles, or bare handles of memories that exist.
     pub args: &'a [String],
     /// The `--section` values.
     pub sections: &'a [String],
@@ -205,6 +205,39 @@ fn repository_mark(memory: &Memory) -> Option<bool> {
     Some(marks.marks(&memory.handle))
 }
 
+/// `_find_memory` of each argument as written: whether a memory holds exactly that handle. `Err` names why Python
+/// must answer.
+///
+/// # Errors
+/// The reason for the deferral.
+pub fn found(call: &Call) -> Result<Vec<bool>, String> {
+    let loaded = loaded_lists(call)?;
+    Ok(call
+        .args
+        .iter()
+        .map(|arg| locate(&loaded.lists, arg).is_some())
+        .collect())
+}
+
+/// The lists a handle is looked up in; `Err` names why Python must answer.
+fn loaded_lists(call: &Call) -> Result<super::search::Lists, String> {
+    let request = Request {
+        cwd: Some(call.cwd),
+        env: call.env,
+        sandboxed: call.sandboxed,
+        store: call.store,
+        children: false,
+        exclude: &HashSet::new(),
+        clock: Instant::now,
+    };
+    let loaded = load_lists(&request).map_err(|e| e.0.into_owned())?;
+    if loaded.dropped.is_empty() {
+        Ok(loaded)
+    } else {
+        Err("a parent project dropped for size or time".to_owned())
+    }
+}
+
 /// Answers `mem show m:HANDLE...`; `Err` names why Python must (nothing is printed or written then).
 ///
 /// # Errors
@@ -213,19 +246,7 @@ pub fn show(call: &Call) -> Result<Shown, String> {
     if call.sections.iter().any(|section| !section.is_ascii()) {
         return Err("a section name Python case-folds".to_owned());
     }
-    let request = Request {
-        cwd: Some(call.cwd),
-        env: call.env,
-        sandboxed: call.sandboxed,
-        store: Some(call.store),
-        children: false,
-        exclude: &HashSet::new(),
-        clock: Instant::now,
-    };
-    let loaded = load_lists(&request).map_err(|e| e.0.into_owned())?;
-    if !loaded.dropped.is_empty() {
-        return Err("a parent project dropped for size or time".to_owned());
-    }
+    let loaded = loaded_lists(call)?;
     let mut shown = Shown {
         stdout: String::new(),
         stderr: String::new(),
