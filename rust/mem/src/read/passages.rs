@@ -19,15 +19,10 @@ use mem_core::memories::{Deferral, tokenize};
 use mem_core::notes::{self, Resolved};
 use mem_core::usage::{self, Json};
 use std::ffi::OsString;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_COUNT: usize = 5;
 const DEFAULT_WORDS: usize = 500;
-/// `parser.error`'s usage of the top-level parser, as argparse prints it where no terminal sets the width.
-const USAGE: &str = "usage: mem [-h] [--root ROOT]\n           {check,index,find,search,passages,related,show,read,topics,stats,review,fetch-sources,search-eval,rename,note,import,import-recover,unify,new,remember,session-index,compact-log,signal,confirm,observe,refute,forget,move,triage,supersede,merge,distinct,restore,promote,memories,curate,rules,settle,project-synthesis,synthesis,terms,projects,init,lifetimes,history,memory,install-command,protocol,diagnostics} ...\n";
-/// Variables that change how argparse prints an error.
-const PRINT_VARIABLES: [&str; 3] = ["COLUMNS", "PYTHON_COLORS", "FORCE_COLOR"];
 
 fn command() -> Command {
     Command::new("passages")
@@ -107,7 +102,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    let printed = answer(&root, &request, &env)?;
+    let printed = answer(&root, &request)?;
     let code = cli::finish(printed.out.as_bytes(), printed.err.as_bytes(), printed.code);
     if let Some((rel, hits)) = &printed.logged {
         log_usage(&root, &env, &request, rel, *hits);
@@ -116,9 +111,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 }
 
 /// `cmd_passages` over the store at `root`.
-fn answer(root: &Path, request: &Request, env: &Env) -> Result<Printed, Deferral> {
+fn answer(root: &Path, request: &Request) -> Result<Printed, Deferral> {
     if tokenize(&request.query).is_empty() {
-        return usage_error(env);
+        return usage_error();
     }
     let literature = notes::literature_rels(root)
         .or_else(|_| cli::unported("a note file Python cannot stat (`cannot read passages`)"))?;
@@ -190,16 +185,12 @@ fn answer(root: &Path, request: &Request, env: &Env) -> Result<Printed, Deferral
     })
 }
 
-/// The refusal for a query with no words: `parser.error` prints the usage of `mem` and exits 2.
-fn usage_error(env: &Env) -> Result<Printed, Deferral> {
-    let terminal = std::io::stdout().is_terminal() || std::io::stderr().is_terminal();
-    if terminal || PRINT_VARIABLES.iter().any(|name| env.get(name).is_some()) {
-        return cli::unported("a usage error argparse may print differently on this terminal");
-    }
-    Ok(Printed::refuse(
-        2,
-        format!("{USAGE}mem: error: query has no searchable words: use letters or digits\n"),
-    ))
+/// The refusal for a query with no words: `parser.error` prints the usage of `mem`, whose layout argparse changes
+/// between Python versions (and with the terminal and its variables), so Python words it.
+fn usage_error() -> Result<Printed, Deferral> {
+    cli::byte_exact(
+        "a usage error argparse words with a usage that changes with the Python version",
+    )
 }
 
 /// `Path(rel).stem`, for a name where `pathlib` and `std` agree.
