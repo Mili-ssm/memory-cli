@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -354,6 +355,10 @@ REJECTS = {
         {"one": linked(general="g-pending"), "broken": "no frontmatter at all\n"}, "a"
     ),
 }
+# pathlib folds case when it sorts paths on Windows: a reject over two counted projects goes to Python there
+FORWARDED_ON_WINDOWS = (
+    {"two-projects": REJECTS.pop("two-projects")} if sys.platform == "win32" else {}
+)
 
 
 @pytest.mark.parametrize("case", list(REJECTS))
@@ -428,6 +433,14 @@ def test_a_reason_in_the_equals_or_repeated_form_is_held_as_python_holds_it(
 ):
     code, _, _ = run_one(lone, machine, tmp_path, ["triage", "hold", "g-plain", *tail])
     assert code == 0
+
+
+@pytest.mark.parametrize("case", list(FORWARDED_ON_WINDOWS))
+def test_a_reject_over_projects_pathlib_sorts_by_folded_case_is_left_to_python(
+    case, lone, beside, machine, tmp_path
+):
+    rig = (lone, beside, machine, tmp_path)
+    defers(rig, ["triage", "reject", "g-pending"], env=COUNTED, setup=FORWARDED_ON_WINDOWS[case])
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
