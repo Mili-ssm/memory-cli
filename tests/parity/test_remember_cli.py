@@ -897,16 +897,13 @@ def test_a_forbidden_term_is_refused_on_a_global_write_as_python_refuses_it(
     assert got == code and not out and err.startswith("mem: ")
 
 
-def test_a_list_that_cannot_be_read_hands_the_global_write_to_python(
-    lone, beside, machine, tmp_path
+def test_a_list_that_cannot_be_read_refuses_the_global_write_as_python_refuses_it(
+    lone, machine, tmp_path
 ):
-    deferred(
-        (lone, beside),
-        machine,
-        tmp_path,
-        [Call([*LESSON, "x y", "--global"])],
-        terms(b"\xff\xfe not utf-8\n"),
-    )
+    calls = [Call([*LESSON, "x y", "--global"])]
+    [(got, out, err)] = compare(lone, machine, tmp_path, calls, terms(b"\xff\xfe not utf-8\n"))
+    assert got == 2 and not out and err.startswith("mem: the forbidden-terms list cannot be read (")
+    assert err.endswith("); nothing was written.\n")
 
 
 def test_a_term_does_not_stop_a_project_write(lone, machine, tmp_path):
