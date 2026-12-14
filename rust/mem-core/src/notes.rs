@@ -35,7 +35,7 @@ pub use find::{
     Detail, Filters, HitOptions, Matched, Stop, format_hit, format_hit_with, matching_notes,
     short_handles,
 };
-pub use index::{Rendered, apply_index, check_index, render_pending};
+pub use index::{Rendered, apply_index, check_index, check_index_after, render_pending};
 pub use integrate::candidates as integrate_candidates;
 pub use integrate::{IntegrateRowsRequest, integrate_rows};
 pub use new::{Request as NewRequest, new_note};
