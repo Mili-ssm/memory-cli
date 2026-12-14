@@ -22,11 +22,12 @@ mod verdicts;
 use super::first_use::{self, Init};
 use super::found::{Found, pending};
 use super::state::{Json, State, Stored, read_state};
-use super::{Request, lock, read_log_lines};
+use super::{Request, lock, read_log};
 use crate::memories::{
     Memory, Outcome, Scope, defer_unported, done, global_lifetimes_native, load_memories,
     run_locked, screen_refusing,
 };
+use crate::py::json::value::PyValue;
 use rows::Judge;
 use run::{Run, sorted_pair};
 use std::collections::HashSet;
@@ -39,7 +40,7 @@ enum Work<'r> {
     NotAList,
     /// No listing is recorded: every row is refused and nothing changes. The number of rows.
     NoListing(usize),
-    Rows(&'r [Json]),
+    Rows(&'r [PyValue]),
 }
 
 /// Everything the command reads before its first write.
@@ -77,7 +78,7 @@ pub(super) fn run(folder: &Path, request: &Request, path: &str) -> Result<Outcom
 /// pass is judged with the handles earlier rows touched, which only adds refusals before those checks, so it
 /// reaches a subset of what the pre-pass reached and cannot defer. The one scan the pre-pass does not run is the
 /// making of the list of terms; it happens at the first row that scans, before any merge has written.
-fn under_lock(folder: &Path, request: &Request, rows: &Json) -> Result<Outcome, Outcome> {
+fn under_lock(folder: &Path, request: &Request, rows: &PyValue) -> Result<Outcome, Outcome> {
     let loaded = load(folder, request, rows)?;
     if let Some(init) = &loaded.init {
         init.write(folder)?;
@@ -161,7 +162,7 @@ fn listing(memories: &[Memory], state: &State, request: &Request) -> Vec<Found> 
 }
 
 /// The reads, and every decision to defer, made without a write.
-fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'r>, Outcome> {
+fn load<'r>(folder: &Path, request: &Request, rows: &'r PyValue) -> Result<Loaded<'r>, Outcome> {
     if !global_lifetimes_native(request.env, request.store) {
         return defer_unported("lifetimes settings Python prints problems of");
     }
@@ -173,7 +174,7 @@ fn load<'r>(folder: &Path, request: &Request, rows: &'r Json) -> Result<Loaded<'
             (init.state.clone(), Some(init))
         }
     };
-    let Json::List(rows) = rows else {
+    let PyValue::List(rows) = rows else {
         return Ok(Loaded {
             memories,
             state,
@@ -222,14 +223,14 @@ fn scanned(request: &Request, reason: &str) -> Result<Option<String>, Outcome> {
 /// the highest of them).
 fn last_seq(folder: &Path) -> Result<i64, Outcome> {
     let mut top: Option<i64> = None;
-    for (_, entry) in read_log_lines(folder)? {
-        if matches!(entry.get("seq"), Some(serde_json::Value::Bool(_))) {
+    for entry in read_log(folder)? {
+        if matches!(entry.get("seq"), Some(PyValue::Bool(_))) {
             return defer_unported("a settling numbered by a truth value");
         }
-        match super::integer(entry.get("seq")) {
-            Ok(Some(seq)) => top = top.max(Some(seq)),
-            Ok(None) => {}
-            Err(_) => return defer_unported("a settling number past 64 bits"),
+        match super::integer(entry.get("seq")).map(i64::try_from) {
+            Some(Ok(seq)) => top = top.max(Some(seq)),
+            Some(Err(_)) => return defer_unported("a settling number past 64 bits"),
+            None => {}
         }
     }
     Ok(top.unwrap_or(0))

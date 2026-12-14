@@ -6,8 +6,10 @@
 //! are fixed ([`state::bad_text`]). Neither takes a lock or writes a usage line. A deferral is decided before any
 //! write: what stays handed over is named where it is decided, and it is either a Python traceback (a log or state
 //! value of another type, [`Outcome::Defer`] of kind byte-exact: the behavior is a crash, exit code 1 and a
-//! traceback whose paths differ) or a JSON text this port's reader does not hold (NaN, Infinity, a number or escape
-//! out of range, deep nesting: unported). `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`].
+//! traceback whose paths differ) or a JSON text this port's value model does not hold ([`PyValue`]: an integer past
+//! 128 bits, a lone surrogate, nesting past the bound of `syntax`: unported). `NaN`, the infinities, any float
+//! and the booleans are read and printed as Python does. `pending` is in [`pending`], `undo` in [`undo`], `apply`
+//! in [`apply`].
 
 mod apply;
 mod first_use;
@@ -24,9 +26,8 @@ use crate::memories::{
     self, Memory, Outcome, READ_ONLY_MEMORIES, Scope, Unsupported, defer_unported, done,
     in_read_only_store, load_memories,
 };
-use crate::py::repr::repr_float;
-use crate::py::{json::parse, universal_newlines};
-use serde_json::{Map, Value};
+use crate::py::json::value::{Beyond, PyValue, parse_value};
+use crate::py::universal_newlines;
 use state::refusal;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -154,17 +155,19 @@ fn deferred(error: Unsupported) -> Outcome {
 
 /// `load_state`: the state object, and the first use to write when there is no file. Anything that is not a state
 /// is answered or handed over by [`state::bad_text`].
-fn load_state(folder: &Path) -> Result<(Map<String, Value>, Option<first_use::Init>), Outcome> {
+fn load_state(folder: &Path) -> Result<(PyValue, Option<first_use::Init>), Outcome> {
     let Some(text) = state::read_text(folder)? else {
         let memories = load_memories(folder, Scope::Global);
         let init = first_use::plan(folder, &memories)?;
-        let Ok(Some(Value::Object(fresh))) = parse(&init.state.dumps()) else {
+        let Ok(Some(fresh @ PyValue::Dict(_))) = parse_value(&init.state.dumps()) else {
             return Err(unreadable_folders());
         };
         return Ok((fresh, Some(init)));
     };
-    match parse(&text) {
-        Ok(Some(Value::Object(state))) if matches!(state.get("judged"), Some(Value::Array(_))) => {
+    match parse_value(&text) {
+        Ok(Some(state @ PyValue::Dict(_)))
+            if matches!(state.get("judged"), Some(PyValue::List(_))) =>
+        {
             Ok((state, None))
         }
         _ => Err(state::bad_text(&text)),
@@ -172,33 +175,18 @@ fn load_state(folder: &Path) -> Result<(Map<String, Value>, Option<first_use::In
 }
 
 /// `settle_verdicts.read_log`: the objects among the lines. A log that cannot be read is empty; one that is not UTF-8
-/// is Python's `UnicodeDecodeError` (a refusal, exit 2); a line only Python's reader holds is handed over.
-fn read_log(folder: &Path) -> Result<Vec<Map<String, Value>>, Outcome> {
-    Ok(read_log_lines(folder)?
-        .into_iter()
-        .map(|(_, entry)| entry)
-        .collect())
-}
-
-/// A line of the log and the object it holds.
-type LogLine = (String, Map<String, Value>);
-
-/// [`read_log`] with the text of each line, for a reader that needs the order of an object's keys.
-fn read_log_lines(folder: &Path) -> Result<Vec<LogLine>, Outcome> {
+/// is Python's `UnicodeDecodeError` (a refusal, exit 2); a line whose value this port does not hold is handed over.
+fn read_log(folder: &Path) -> Result<Vec<PyValue>, Outcome> {
     let Ok(bytes) = std::fs::read(folder.join(LOG_NAME)) else {
         return Ok(Vec::new());
     };
     let text = decode_utf8(bytes).map_err(|error| refusal(&error.message))?;
     let mut found = Vec::new();
     for line in universal_newlines(&text).split('\n') {
-        match parse(line) {
-            Ok(Some(Value::Object(entry))) => found.push((line.to_owned(), entry)),
+        match parse_value(line) {
+            Ok(Some(entry @ PyValue::Dict(_))) => found.push(entry),
             Ok(_) => {}
-            Err(_) => {
-                return defer_unported(
-                    "a settle log line with NaN, Infinity, a number or escape out of range, or nesting too deep",
-                );
-            }
+            Err(Beyond(why)) => return defer_unported(why),
         }
     }
     Ok(found)
@@ -209,88 +197,86 @@ fn traceback() -> Unsupported {
     Unsupported::fixed(TRACEBACK)
 }
 
-/// A value Python handles that this port does not hold (an integer past 64 bits, a list's text).
+/// A value Python handles that this port does not hold (a set of judged stems that are not texts).
 fn odd() -> Unsupported {
     Unsupported::fixed(BEYOND)
 }
 
 /// `isinstance(value, int)`, a boolean included.
-fn integer(value: Option<&Value>) -> Result<Option<i64>, Unsupported> {
-    match value {
-        Some(Value::Bool(b)) => Ok(Some(i64::from(*b))),
-        Some(Value::Number(n)) if n.is_i64() => Ok(n.as_i64()),
-        Some(Value::Number(n)) if n.is_u64() => Err(odd()),
-        _ => Ok(None),
+fn integer(value: Option<&PyValue>) -> Option<i128> {
+    value.and_then(PyValue::as_int)
+}
+
+/// The acknowledged number, a number Python compares a `seq` with.
+enum Number {
+    Int(i128),
+    Float(f64),
+}
+
+impl Number {
+    /// `seq <= self`, exact for an integer and a float alike.
+    fn at_least(&self, seq: i128) -> bool {
+        match *self {
+            Number::Int(n) => seq <= n,
+            Number::Float(f) if f.is_nan() => false,
+            Number::Float(f) if f >= 1.8e38 => true,
+            Number::Float(f) if f <= -1.8e38 => false,
+            // an integer is at most `f` when it is at most the whole number below `f`
+            #[expect(clippy::cast_possible_truncation, reason = "bounded just above")]
+            Number::Float(f) => seq <= f.floor() as i128,
+        }
     }
 }
 
-/// Python truthiness of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
-/// `str(value)` of the values whose text this port reproduces.
-fn shown(value: &Value) -> Result<String, Unsupported> {
-    match value {
-        Value::String(s) => Ok(s.clone()),
-        Value::Null => Ok("None".to_owned()),
-        Value::Bool(b) => Ok(if *b { "True" } else { "False" }.to_owned()),
-        Value::Number(n) if n.is_i64() || n.is_u64() => Ok(n.to_string()),
-        Value::Number(n) => n.as_f64().map(repr_float).ok_or_else(odd),
-        _ => Err(odd()),
+/// `listing`'s `state.get("acked", 0)`: a number, else Python's `TypeError`.
+fn acked(state: &PyValue) -> Result<Number, Unsupported> {
+    match state.get("acked") {
+        None => Ok(Number::Int(0)),
+        Some(PyValue::Float(f)) => Ok(Number::Float(*f)),
+        Some(value) => integer(Some(value)).map(Number::Int).ok_or_else(traceback),
     }
 }
 
 /// `verdicts.listing`: one line per settling, the undone and acknowledged ones left out unless `everything`.
 /// Python raises on a value of another type where this reads one (`KeyError`, `TypeError`, `AttributeError`):
 /// that is [`Unsupported`], and the caller hands the call over.
-fn listing(
-    state: &Map<String, Value>,
-    log: &[Map<String, Value>],
-    everything: bool,
-) -> Result<Vec<String>, Unsupported> {
+fn listing(state: &PyValue, log: &[PyValue], everything: bool) -> Result<Vec<String>, Unsupported> {
     // Python compares with `acked` only when not listing everything
-    let acked = match state.get("acked") {
-        Some(value) if !everything => integer(Some(value))?.ok_or_else(traceback)?,
-        _ => 0,
+    let acked = if everything {
+        Number::Int(0)
+    } else {
+        acked(state)?
     };
-    let mut undone: HashMap<i64, Value> = HashMap::new();
+    let mut undone: HashMap<i128, &PyValue> = HashMap::new();
     for entry in log {
-        if let Some(target) = integer(entry.get("undo"))? {
-            undone.insert(target, entry.get("date").cloned().unwrap_or(Value::Null));
+        if let Some(target) = integer(entry.get("undo")) {
+            undone.insert(target, entry.get("date").unwrap_or(&PyValue::Null));
         }
     }
     let mut out = Vec::new();
     for entry in log {
-        let Some(seq) = integer(entry.get("seq"))? else {
+        let Some(seq) = integer(entry.get("seq")) else {
             continue;
         };
-        if matches!(entry.get("seq"), Some(Value::Bool(_))) {
-            return Err(odd()); // `True` prints as text
-        }
-        let undone = undone.get(&seq).filter(|date| truthy(date));
-        if !everything && (seq <= acked || undone.is_some()) {
+        let undone = undone.get(&seq).filter(|date| date.truthy());
+        if !everything && (acked.at_least(seq) || undone.is_some()) {
             continue;
         }
-        let text = |key: &str| entry.get(key).ok_or_else(traceback).and_then(shown);
+        let text = |key: &str| entry.get(key).ok_or_else(traceback).map(PyValue::to_text);
         let claim = |key: &str| match entry.get("claims") {
             None => Ok(String::new()),
-            Some(Value::Object(claims)) => claims.get(key).map_or(Ok(String::new()), shown),
+            Some(claims @ PyValue::Dict(_)) => {
+                Ok(claims.get(key).map_or_else(String::new, PyValue::to_text))
+            }
             Some(_) => Err(traceback()),
         };
         let mark = match undone {
-            Some(date) => format!("  (undone {})", shown(date)?),
+            Some(date) => format!("  (undone {})", date.to_text()),
             None => String::new(),
         };
+        let shown = entry.get("seq").map_or_else(String::new, PyValue::to_text);
         out.push(format!(
-            "{seq}\t{}\t{}\t{} | {}{mark}",
+            "{shown}\t{}\t{}\t{} | {}{mark}",
             text("date")?,
             text("decision")?,
             claim("older")?,
@@ -303,14 +289,18 @@ fn listing(
 /// `verdicts.due`: the number of new memories, `None` when the last apply is recent or nothing is new.
 fn due(
     folder: &Path,
-    state: &Map<String, Value>,
+    state: &PyValue,
     minutes: f64,
     request: &Request,
 ) -> Result<Option<usize>, Unsupported> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Python rounds an integer to a float the same way"
+    )]
     let last = match state.get("last_apply") {
-        Some(Value::Bool(b)) => Some(f64::from(u8::from(*b))),
-        Some(Value::Number(n)) => n.as_f64(),
-        _ => None,
+        Some(PyValue::Float(f)) => Some(*f),
+        Some(number) => number.as_int().map(|n| n as f64),
+        None => None,
     };
     if last.is_some_and(|last| request.now - last <= minutes * 60.0) {
         return Ok(None);
@@ -331,12 +321,12 @@ fn counts_as_new(memory: &Memory, judged: &HashSet<&str>, today: &str) -> bool {
 }
 
 /// `set(state["judged"])`: the stems, when all are text (Python raises on a list element).
-fn judged(state: &Map<String, Value>) -> Result<HashSet<&str>, Unsupported> {
-    let Some(Value::Array(list)) = state.get("judged") else {
+fn judged(state: &PyValue) -> Result<HashSet<&str>, Unsupported> {
+    let Some(PyValue::List(list)) = state.get("judged") else {
         return Err(odd());
     };
     list.iter()
-        .map(|stem| stem.as_str().ok_or_else(odd))
+        .map(|stem| stem.as_text().ok_or_else(odd))
         .collect()
 }
 

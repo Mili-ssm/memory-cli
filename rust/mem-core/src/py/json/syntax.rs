@@ -294,10 +294,10 @@ impl Scan {
     }
 }
 
-const UNIT_AT_END: &str =
+pub(super) const UNIT_AT_END: &str =
     "a \\u escape that ends the text, whose error the Python versions word differently";
 
-const TRAILING_COMMA: &str =
+pub(super) const TRAILING_COMMA: &str =
     "a comma before a closing bracket, worded by the Python version (3.13 and later name it)";
 
 fn deeper(depth: usize) -> Result<usize, Stop> {

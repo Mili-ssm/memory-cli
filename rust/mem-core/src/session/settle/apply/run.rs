@@ -13,7 +13,7 @@ use crate::memories::{
 };
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::safe_io;
-use crate::session::settle::state::Json;
+use crate::py::json::value::PyValue;
 use crate::session::settle::{LOG_NAME, Request};
 use crate::usage;
 use std::collections::HashSet;
@@ -94,7 +94,7 @@ impl<'a> Run<'a> {
     /// # Errors
     /// The answer of a command that ends here: a write that failed outside the merge, or an exception Python does
     /// not turn into a row. A deferral cannot come from `judge` here (see `under_lock`).
-    pub(super) fn row(&mut self, number: usize, raw: &Json) -> Result<(), Outcome> {
+    pub(super) fn row(&mut self, number: usize, raw: &PyValue) -> Result<(), Outcome> {
         let request = self.request;
         let verdict = self
             .judge

@@ -842,14 +842,8 @@ def test_a_verdicts_path_is_read_and_worded_in_the_form_python_opens(name, lone,
 
 
 DEFERRED = {
-    "nan": verdicts('[{"a": NaN}]'),
-    "infinity": verdicts("[Infinity]"),
-    "duplicate-keys": verdicts(
-        '[{"a": "x", "a": "y", "b": "n", "decision": "nothing", "reason": ""}]'
-    ),
-    "huge-float": verdicts("[1e999]"),
-    "boolean": verdicts("[true]"),
     "lone-surrogate": verdicts('["\\ud800"]'),
+    "integer-past-128-bits": verdicts("[" + "9" * 40 + "]"),
     # CPython 3.13 words a comma before a closing bracket, 3.12 does not: left to the installed Python
     "trailing-comma": verdicts('[{"a": 1,}]'),
     "unit-escape-at-the-end": verdicts('["\\u1234'),
@@ -875,6 +869,33 @@ def test_a_first_use_where_no_file_can_be_made_is_left_to_python_before_any_writ
     finally:
         memories(work).chmod(0o700)
     assert "mem-py" in err and code != 0, (code, err)
+
+
+PYTHON_VALUES = {
+    "nan": verdicts('[{"a": NaN}]'),
+    "infinity": verdicts("[Infinity]"),
+    "huge-float": verdicts("[1e999]"),
+    "boolean": verdicts("[true]"),
+    "boolean-top-level": verdicts("false"),
+    "integer-128-bits": verdicts("[" + str(2**127 - 1) + ", " + str(-(2**127)) + "]"),
+    "duplicate-keys": verdicts(
+        '[{"a": "x", "a": "y", "b": "n", "decision": "nothing", "reason": ""}]'
+    ),
+    "duplicate-keys-last-wins": verdicts(
+        '[{"a": 1, "a": "judged-n", "b": "new-n", "decision": "nothing", "reason": "x"}]'
+    ),
+    "values-of-every-type-beside-the-texts": verdicts(
+        '[{"a": "judged-n", "b": "new-n", "decision": "nothing", "reason": "x", '
+        '"n": NaN, "t": true, "f": [1e16, -Infinity, null], "i": -0}]'
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(PYTHON_VALUES))
+def test_a_value_only_pythons_reader_holds_is_read_as_python_reads_it(
+    name, lone, machine, tmp_path
+):
+    run_one(lone, machine, tmp_path, PYTHON_VALUES[name])
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

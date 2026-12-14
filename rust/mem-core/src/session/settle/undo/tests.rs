@@ -1,4 +1,4 @@
-use super::{Ordered, Planned, plain, plan, sha256_hex};
+use super::{Planned, plain, plan, sha256_hex};
 use crate::memories::Outcome;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -46,15 +46,6 @@ fn the_records_come_in_the_order_the_log_names_them() {
     };
     let handles: Vec<&str> = items.iter().map(|item| item.handle.as_str()).collect();
     assert_eq!(handles, ["zeta", "alpha"]);
-}
-
-#[test]
-fn a_repeated_key_keeps_its_first_place_and_the_last_value() {
-    let Ordered(found) = serde_json::from_str(r#"{"b": 1, "a": 2, "b": 3}"#).unwrap();
-    assert_eq!(
-        found,
-        [("b".to_owned(), 3.into()), ("a".to_owned(), 2.into())]
-    );
 }
 
 #[test]
