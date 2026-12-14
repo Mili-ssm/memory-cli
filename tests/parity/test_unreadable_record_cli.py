@@ -105,6 +105,15 @@ def test_an_unreadable_global_record_is_refused_in_the_words_of_python(
     refused(lone, machine, tmp_path, argv(GLOBAL_CASES[case], record))
 
 
+@pytest.mark.parametrize("record", ["g-yaml-error", "g-not-utf8"])
+@pytest.mark.parametrize("case", ["triage", "memory-edit"])
+def test_an_unreadable_global_record_named_without_the_flag_is_refused_in_the_words_of_python(
+    case, record, lone, machine, tmp_path
+):
+    """A global handle reaches its record without `--global` (`triage` has no such flag)."""
+    refused(lone, machine, tmp_path, argv(PROJECT_CASES[case], record))
+
+
 @pytest.mark.parametrize("case", ["confirm", "forget", "supersede-bad-first", "merge-bad-first"])
 def test_an_unreadable_record_in_a_read_only_store_is_refused_before_the_store(
     case, lone, machine, tmp_path
