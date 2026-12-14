@@ -386,7 +386,7 @@ DEFERRED = {
         write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
         None,
     ),
-    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    # U+209D: a letter newer than Unicode 17.0 (category Cn in Python 3.14 and 3.15); the Pythons this port answers for disagree on its NFKD
     "synthesis-with-a-heading-the-pythons-disagree-on": (
         new(),
         {},
