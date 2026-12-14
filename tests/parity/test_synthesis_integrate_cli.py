@@ -828,8 +828,39 @@ def test_other_forms_of_the_command_are_left_to_python(extra, rig):
     defers(rig, write_rows(row("n1")), extra)
 
 
-def test_a_group_without_a_file_is_left_to_python(rig):
-    defers(rig, write_rows(row("n1")), args=lambda _: ["synthesis", "integrate", "--group", GROUP])
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["--group", GROUP],
+        ["--expect-notes", "x.json"],
+        [],
+        ["--candidates", "--group", GROUP],
+        ["--group", GROUP, "--candidates"],
+    ],
+    ids=" ".join,
+)
+def test_a_group_or_expected_notes_without_a_file_is_refused_natively(
+    words, lone, machine, tmp_path
+):
+    (code, out, err), _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        write_rows(row("n1")),
+        args=lambda _: ["synthesis", "integrate", *words],
+    )
+    assert (code, out, err) == (2, "", "mem: give a rows file or --candidates, not both\n")
+
+
+def test_a_group_before_the_file_is_read_natively(lone, machine, tmp_path):
+    (code, out, err), _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        write_rows(row("n1")),
+        args=lambda work: ["synthesis", "integrate", "--group", GROUP, str(rows_path(work))],
+    )
+    assert (code, err) == (0, "") and f"group\t{GROUP}" in out.splitlines()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
