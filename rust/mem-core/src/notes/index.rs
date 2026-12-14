@@ -289,6 +289,14 @@ fn readme_text(path: &Path, rel: &str, overlay: Overlay) -> Option<Result<String
     }
 }
 
+/// Whether the README is a file once `overlay` is written, without reading it.
+fn readme_exists(path: &Path, rel: &str, overlay: Overlay) -> bool {
+    match overlay.iter().find(|(r, _)| r == rel) {
+        Some((_, text)) => text.is_some(),
+        None => files::is_file(path),
+    }
+}
+
 fn targets(
     root: &Path,
     notes: &[Note],
@@ -311,7 +319,7 @@ fn targets(
         for domain in domains(topics) {
             let rel = format!("{folder}/{domain}/README.md");
             let has_notes = !domain_notes(notes, folder, domain).is_empty();
-            if !has_notes && readme_text(&root.join(&rel), &rel, overlay).is_none() {
+            if !has_notes && !readme_exists(&root.join(&rel), &rel, overlay) {
                 continue;
             }
             let block = render_domain(folder, domain, notes, topics)?;

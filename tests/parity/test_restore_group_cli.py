@@ -297,10 +297,35 @@ def test_a_member_marked_undone_is_not_undone_again(lone, machine, tmp_path):
     assert code == 0 and out.endswith("(1 files)\n")
 
 
+def renamed_paper_group(work: Path) -> None:
+    """A renamed paper whose new file has a year the index cannot judge; the undo removes it and puts back a fine text."""
+    (store_of(work) / PAPER).parent.mkdir(parents=True, exist_ok=True)
+    (store_of(work) / PAPER).write_text(paper(HUGE_YEAR), encoding="utf-8", newline="\n")
+    entry = line(
+        PAPER,
+        paper("2020"),
+        sha(paper(HUGE_YEAR)),
+        action="rename",
+        **{"from": "literature/cache/old-paper.md"},
+    )
+    (store_of(work) / ".curation-log").write_text(entry, encoding="utf-8", newline="")
+
+
+def test_a_renamed_member_is_judged_without_the_file_the_undo_removes(lone, machine, tmp_path):
+    [(code, out, err)] = outcomes(
+        (lone, machine, tmp_path), [restore("a-paper")], renamed_paper_group
+    )
+    assert code == 0 and not err, err
+    assert out.startswith("a-paper\trestored to before rename of "), out
+    work = store_of(tmp_path / "m")
+    assert not (work / PAPER).exists() and (work / "literature/cache/old-paper.md").is_file()
+
+
 # --- what goes to Python ------------------------------------------------------------------------------------------
 
 
 PAPER = "literature/cache/a-paper.md"
+HUGE_YEAR = "1" + "0" * 39
 
 
 def paper(year: str) -> str:
@@ -311,7 +336,7 @@ def paper_group(work: Path) -> None:
     """The paper as the action left it is fine; the text the undo puts back has a year the index cannot judge."""
     (store_of(work) / PAPER).parent.mkdir(parents=True, exist_ok=True)
     (store_of(work) / PAPER).write_text(paper("2020"), encoding="utf-8", newline="\n")
-    entry = line(PAPER, paper("1" + "0" * 39), sha(paper("2020")))
+    entry = line(PAPER, paper(HUGE_YEAR), sha(paper("2020")))
     (store_of(work) / ".curation-log").write_text(entry, encoding="utf-8", newline="")
 
 

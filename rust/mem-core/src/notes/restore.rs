@@ -115,9 +115,13 @@ fn newest_group(
     Ok((group.after.as_deref() == Some(&sha256_hex(&bytes))).then_some(group))
 }
 
-/// A file name of the log Python joins to the store: only plain components stay below it.
+/// A file name of the log Python joins to the store: only plain components stay below it, spelled as the store's
+/// own names are (`a/b.md`: no empty, `.` or backslashed part), so the overlay of the undo matches it by text.
 fn below_store(rel: &str) -> bool {
     !rel.is_empty()
+        && rel
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && !part.contains('\\'))
         && Path::new(rel)
             .components()
             .all(|part| matches!(part, Component::Normal(_)))
