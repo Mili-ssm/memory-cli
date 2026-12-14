@@ -38,7 +38,7 @@ pub(in crate::notes) struct Loaded {
 }
 
 fn read_one(name: &str, path: &Path) -> Result<Loaded, Stop> {
-    read_text(path).and_then(|text| parse_one(name, &text))
+    read_text(path).and_then(|text| parse_text(name, &text, false))
 }
 
 fn read_text(path: &Path) -> Result<String, Stop> {
@@ -46,10 +46,16 @@ fn read_text(path: &Path) -> Result<String, Stop> {
     String::from_utf8(bytes).map_err(|_| Stop::Unsupported)
 }
 
-fn parse_one(name: &str, text: &str) -> Result<Loaded, Stop> {
+/// The synthesis of a file that loads; `carriage_returns` lets the file hold them (see [`entries`]).
+fn parse_text(name: &str, text: &str, carriage_returns: bool) -> Result<Loaded, Stop> {
     let (title, topics) = front_of(text).map_err(|_| Stop::Unsupported)?;
     let updated = updated_of(text).ok_or(Stop::Unsupported)?;
-    let doc = section::parse(text).map_err(|_| Stop::Unsupported)?;
+    let doc = if carriage_returns {
+        section::parse_with_carriage_returns(text)
+    } else {
+        section::parse(text)
+    }
+    .map_err(|_| Stop::Unsupported)?;
     let sections = doc
         .sections
         .into_iter()
@@ -85,7 +91,7 @@ pub(in crate::notes) fn load_one(
         return Ok(None);
     }
     let text = read_text(&path)?;
-    Ok(Some((parse_one(&name, &text)?, text)))
+    Ok(Some((parse_text(&name, &text, false)?, text)))
 }
 
 /// `document.load(root / "syntheses")`: the syntheses sorted by handle; none for a folder that is not there.
@@ -108,6 +114,56 @@ pub(in crate::notes) fn load(root: &Path) -> Result<Vec<Loaded>, Stop> {
     }
     loaded.sort_by(|a, b| a.handle.cmp(&b.handle));
     Ok(loaded)
+}
+
+/// What `document.load` gives for one file of the folder: the synthesis, or the error it records for a file that
+/// does not load (`ClassName: message`).
+pub(in crate::notes) enum Entry {
+    Loaded(Loaded),
+    /// The path from the store (with `/`), the file's path as pathlib prints it, and the error.
+    Broken {
+        rel: String,
+        path: String,
+        error: String,
+    },
+}
+
+/// `document.load(root / "syntheses")` for a caller that skips the files with an error or says so (`mem synthesis
+/// list`): the entries sorted by handle, a file with carriage returns read as Python reads it. The sections' text is
+/// as stored, so a caller must not judge it.
+///
+/// # Errors
+/// [`Stop::Unsupported`] for a file this port cannot judge the way Python loads it (a YAML error it cannot word, a
+/// byte order mark, a name or text that is not UTF-8) or a path pathlib prints in a form this port does not word.
+pub(in crate::notes) fn entries(root: &Path) -> Result<Vec<Entry>, Stop> {
+    let folder = root.join("syntheses");
+    if !files::is_dir(&folder) {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&folder).map_err(|_| Stop::Unsupported)? {
+        let entry = entry.map_err(|_| Stop::Unsupported)?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or(Stop::Unsupported)?;
+        if is_markdown(name) && files::is_file(&entry.path()) {
+            let text = read_text(&entry.path())?;
+            let handle = name[..name.len() - ".md".len()].to_owned();
+            let loaded = match broken_reason(&text).map_err(|_| Stop::Unsupported)? {
+                Some(error) => {
+                    let path = files::path_text(&entry.path()).ok_or(Stop::Unsupported)?;
+                    Entry::Broken {
+                        rel: format!("syntheses/{name}"),
+                        path,
+                        error,
+                    }
+                }
+                None => Entry::Loaded(parse_text(name, &text, true)?),
+            };
+            found.push((handle, loaded));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found.into_iter().map(|(_, entry)| entry).collect())
 }
 
 /// Some synthesis of the store certainly has an error for `document.load` (`broken_reason`): the store holds only

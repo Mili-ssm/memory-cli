@@ -245,15 +245,65 @@ def test_a_store_that_is_named_by_root_is_listed(lone, machine, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("name", "setup"),
+    ("name", "text", "error"),
     [
-        ("no frontmatter", write_in("syntheses/bad.md", "just text\n")),
-        ("no summary", write_in("syntheses/bad.md", synthesis_text("[net]", "## Details\n\nx\n"))),
-        ("a broken yaml", write_in("syntheses/bad.md", "---\ntitle: [oops\n---\n")),
+        ("no frontmatter", "just text\n", "ValueError: no YAML frontmatter"),
+        (
+            "no summary",
+            synthesis_text("[net]", "## Details\n\nx\n"),
+            "ValueError: the first section must be `## Summary`",
+        ),
+        ("a broken yaml", "---\ntitle: [oops\n---\n", "ParserError: while parsing a flow sequence"),
         (
             "an accent first",
-            write_in("syntheses/bad.md", synthesis_text("[net]", "## Résumé\n\nx\n")),
+            synthesis_text("[net]", "## R\u00e9sum\u00e9\n\nx\n"),
+            "ValueError: the first section must be `## Summary`",
         ),
+        (
+            "a frontmatter that is no mapping",
+            "---\n- a\n---\n",
+            "ValueError: frontmatter is not a mapping",
+        ),
+        (
+            "a crlf file with no summary",
+            synthesis_text("[net]", "## Details\n").replace("\n", "\r\n"),
+            "ValueError: the first section must be `## Summary`",
+        ),
+    ],
+    ids=lambda v: v if isinstance(v, str) and " " in v else "",
+)
+def test_a_synthesis_that_python_skips_is_skipped_with_its_error(name, text, error, rig):
+    lone, _, machine, tmp_path = rig
+    code, out, err = run_one(
+        lone, machine, tmp_path, LIST, setup=write_in("syntheses/bad.md", text)
+    )
+    assert code == 0 and out.startswith("s:caches"), name
+    assert err.endswith(f"/syntheses/bad.md: {error}\n") and err.count("\n") == 1, err
+
+
+@pytest.mark.parametrize(
+    "root", ["../store", "./../store", "../store/"], ids=["relative", "dot-parts", "trailing-slash"]
+)
+def test_the_skipped_path_is_the_one_pathlib_prints(root, lone, machine, tmp_path):
+    code, _, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["--root", root, *LIST],
+        setup=write_in("syntheses/bad.md", "just text\n"),
+    )
+    assert code == 0 and err.startswith("mem: skipped ../store/syntheses/bad.md: "), err
+
+
+def test_a_crlf_synthesis_is_listed_as_python_lists_it(lone, machine, tmp_path):
+    setup = write_in("syntheses/crlf.md", synthesis_text("[net]", PARTS).replace("\n", "\r\n"))
+    code, out, err = run_one(lone, machine, tmp_path, LIST, setup=setup)
+    assert (code, err) == (0, "") and "s:crlf\t2 parts, updated 2026-12-02\tExisting\n" in out
+
+
+@pytest.mark.parametrize(
+    ("name", "setup"),
+    [
         (
             "a character the pythons disagree on",
             write_in(
@@ -261,11 +311,21 @@ def test_a_store_that_is_named_by_root_is_listed(lone, machine, tmp_path):
                 synthesis_text("[net]", "## Summary\n\nx\n\n## Re\u209dume\n\ny\n"),
             ),
         ),
-        ("a crlf", write_in("syntheses/bad.md", synthesis_text("[net]").replace("\n", "\r\n"))),
+        (
+            "a yaml error this port cannot word",
+            write_in("syntheses/bad.md", "---\na: &x [*x]\n---\n"),
+        ),
+        (
+            "a lone carriage return in the frontmatter",
+            write_in(
+                "syntheses/bad.md",
+                "---\ntitle: T\ntopics: [net]\rcreated: x\nupdated: x\n---\n\n## Summary\n",
+            ),
+        ),
     ],
     ids=lambda v: v if isinstance(v, str) else "",
 )
-def test_a_synthesis_that_python_skips_or_reads_differently_goes_to_python(name, setup, rig):
+def test_a_synthesis_that_python_reads_differently_goes_to_python(name, setup, rig):
     defers(rig, LIST, setup=setup)
 
 
@@ -389,6 +449,25 @@ def test_a_synthesis_without_a_topics_field_is_refused(lone, machine, tmp_path):
     assert code == 2 and err.startswith("mem: ")
 
 
+def test_a_synthesis_with_crlf_in_its_frontmatter_is_refused_with_its_words(
+    lone, machine, tmp_path
+):
+    setup = write_in("syntheses/queues.md", synthesis_text("[queue]").replace("\n", "\r\n"))
+    code, out, err = run_one(lone, machine, tmp_path, topics("s:queues", "cache"), setup=setup)
+    assert (code, out, err) == (
+        2,
+        "",
+        "mem: queues.md has CRLF line ends: convert it to LF first\n",
+    )
+
+
+def test_a_synthesis_with_crlf_only_in_its_body_has_its_topics_replaced(lone, machine, tmp_path):
+    text = synthesis_text("[queue]", "## Summary\r\n\r\nx\r\n")
+    setup = write_in("syntheses/queues.md", text)
+    code, out, err = run_one(lone, machine, tmp_path, topics("s:queues", "cache"), setup=setup)
+    assert (code, err) == (0, "") and out.startswith("s:queues\ttopics ")
+
+
 def test_a_file_that_cannot_be_written_is_refused(lone, machine, tmp_path):
     def locked(work: Path) -> None:
         (store_of(work) / "syntheses" / "queues.md").chmod(0o444)
@@ -406,16 +485,13 @@ def test_a_sandboxed_session_answers_as_python_does(lone, machine, tmp_path):
     ("name", "args", "setup"),
     [
         ("a topic with a control character", topics("s:queues", "a\tb"), None),
-        ("a carriage return", topics("s:queues", "cache"), "crlf"),
         ("a broken yaml topic tree", topics("s:queues", "cache"), "yaml"),
     ],
     ids=lambda v: v if isinstance(v, str) and " " in v else "",
 )
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(name, args, setup, rig):
     def prepare(work: Path) -> None:
-        if setup == "crlf":
-            write_in("syntheses/queues.md", synthesis_text("[queue]").replace("\n", "\r\n"))(work)
-        elif setup == "yaml":
+        if setup == "yaml":
             (store_of(work) / "topics.yaml").write_text("a: [\n", encoding="utf-8", newline="\n")
 
     defers(rig, args, setup=prepare)

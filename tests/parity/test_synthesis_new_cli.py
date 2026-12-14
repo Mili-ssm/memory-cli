@@ -341,6 +341,12 @@ SKIPPED_SYNTHESES = {
         write_in("syntheses/other.md", synthesis_text("[loose]", "## Details\n\ntext\n")),
         None,
     ),
+    "broken-synthesis": (
+        new(),
+        {},
+        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
+        None,
+    ),
     "synthesis-with-a-tab-heading": (
         new(),
         {},
@@ -382,12 +388,6 @@ def test_a_synthesis_with_a_unicode_heading_is_read_as_python_reads_it(
 # What stays Python's: the binary writes nothing and hands the call over.
 DEFERRED = {
     "control-character": (new(title="two\nlines"), {}, None, None),
-    "broken-synthesis": (
-        new(),
-        {},
-        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
-        None,
-    ),
     # U+209D: a letter newer than Unicode 17.0 (category Cn in Python 3.14 and 3.15); the Pythons this port answers for disagree on its NFKD
     "synthesis-with-a-heading-the-pythons-disagree-on": (
         new(),

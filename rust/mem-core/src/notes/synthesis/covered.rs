@@ -62,37 +62,47 @@ fn covering(text: &str) -> Result<Option<Vec<String>>, Unjudged> {
     }
 }
 
-/// Why `document.load_one` gives the file an error (its text after `ValueError: `), when this reader sees it for
-/// certain: no frontmatter, a frontmatter that is not a mapping, a title, topics or dates that are not valid, or no
-/// `## Summary` as first section. `Ok(None)` for a file that loads, `Err` for one this reader cannot judge (a
-/// YAML error, a carriage return, a byte order mark, a heading with an accent).
+/// The error `document.load_one` records for the file (`ClassName: first line of the message`), when this reader sees
+/// it for certain: no frontmatter, YAML that libyaml refuses (its class and words), a frontmatter that is not a
+/// mapping, a title, topics or dates that are not valid, or no `## Summary` as first section. `Ok(None)` for a file
+/// that loads, `Err` for one this reader cannot judge (a YAML error it cannot word, a lone carriage return in the
+/// frontmatter, a byte order mark). A carriage return elsewhere changes nothing: Python splits the lines at `\n` and
+/// takes the frontmatter's `\r\n` as `\n`.
 pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
-    // a carriage return or a byte order mark changes what Python sees of the frontmatter and the headings
-    if text.contains(['\r', '\u{feff}']) {
+    if text.contains('\u{feff}') {
         return Err(Unjudged);
     }
     let Some(parts) = frontmatter::split(text) else {
-        return Ok(Some("no YAML frontmatter".to_owned()));
+        return Ok(Some("ValueError: no YAML frontmatter".to_owned()));
     };
-    let meta = yaml::load(&parts.head(), Profile::Safe).map_err(|_| Unjudged)?;
+    let head = parts.head();
+    if head.contains('\r') {
+        return Err(Unjudged);
+    }
+    let Ok(meta) = yaml::load(&head, Profile::Safe) else {
+        let (class, line) = yaml::pyyaml_error(&head).ok_or(Unjudged)?;
+        return Ok(Some(format!("{class}: {line}")));
+    };
     if !matches!(meta, Value::Map(_)) {
-        return Ok(Some("frontmatter is not a mapping".to_owned()));
+        return Ok(Some("ValueError: frontmatter is not a mapping".to_owned()));
     }
     if !is_title(get(&meta, "title")) {
-        return Ok(Some("title is missing".to_owned()));
+        return Ok(Some("ValueError: title is missing".to_owned()));
     }
     let topics_ok = matches!(get(&meta, "topics"),
         Some(Value::List(listed)) if listed.iter().all(|topic| matches!(topic, Value::Str(_))));
     if !topics_ok {
-        return Ok(Some("topics must be a list of topic ids".to_owned()));
+        return Ok(Some(
+            "ValueError: topics must be a list of topic ids".to_owned(),
+        ));
     }
     for key in ["created", "updated"] {
         if !is_date(get(&meta, key)) {
-            return Ok(Some(format!("{key} must be an ISO date")));
+            return Ok(Some(format!("ValueError: {key} must be an ISO date")));
         }
     }
     let summary_first = starts_with_summary(text, parts.end())?;
-    Ok((!summary_first).then(|| "the first section must be `## Summary`".to_owned()))
+    Ok((!summary_first).then(|| "ValueError: the first section must be `## Summary`".to_owned()))
 }
 
 /// `glob("*.md")`: the name ends with `.md` (in any case where the platform's file names ignore it).
@@ -120,7 +130,11 @@ pub(super) fn topics_of(text: &str) -> Result<Vec<String>, Unjudged> {
 /// The title (`_meta_title`: stripped) and the topics of a synthesis that loads cleanly.
 pub(super) fn front_of(text: &str) -> Result<(String, Vec<String>), Unjudged> {
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
-    let meta = yaml::load(&parts.head(), Profile::Safe).map_err(|_| Unjudged)?;
+    let head = parts.head();
+    if head.contains('\r') {
+        return Err(Unjudged);
+    }
+    let meta = yaml::load(&head, Profile::Safe).map_err(|_| Unjudged)?;
     let Some(Value::List(listed)) = get(&meta, "topics") else {
         return Err(Unjudged);
     };

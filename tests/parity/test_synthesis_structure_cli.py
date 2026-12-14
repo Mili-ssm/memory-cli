@@ -381,6 +381,12 @@ def test_a_synthesis_that_does_not_load_is_refused_with_the_error_python_gives(r
     refused(rig, remove(), setup=stored("syntheses/queues.md", "no frontmatter\n"))
 
 
+def test_a_synthesis_with_broken_yaml_is_refused_with_its_error(rig):
+    setup = stored("syntheses/queues.md", "---\ntitle: [oops\n---\n")
+    _, err = refused(rig, rename(), setup=setup)
+    assert err == "mem: queues.md: ParserError: while parsing a flow sequence\n"
+
+
 @pytest.mark.parametrize(
     ("heading", "setup"),
     [
@@ -590,10 +596,6 @@ LEFT = {
         stored("syntheses/queues.md", QUEUES.replace("## Last", "## La\u209dt")),
     ),
     "synthesis-with-crlf": (remove(), stored("syntheses/queues.md", QUEUES.replace("\n", "\r\n"))),
-    "synthesis-with-broken-yaml": (
-        rename(),
-        stored("syntheses/queues.md", "---\ntitle: [oops\n---\n"),
-    ),
     "remove-approved": (["synthesis", "remove", "s:queues#basics", "--owner-approved"], None),
     "detach-approved": (["synthesis", "detach", "lru", "--owner-approved"], None),
     "rename-no-heading": (["synthesis", "rename", "s:queues#basics"], None),

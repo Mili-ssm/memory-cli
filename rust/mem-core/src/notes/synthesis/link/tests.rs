@@ -100,10 +100,10 @@ fn a_synthesis_that_does_not_load_is_refused_with_the_error_python_gives_it() {
         "---\ntitle: [oops\n---\n",
     )
     .expect("synthesis");
-    assert!(matches!(
-        section_ref(dir.path(), "s:t#basics"),
-        Err(Unlinked::Defer(_))
-    ));
+    let Err(Unlinked::Refused(message)) = section_ref(dir.path(), "s:t#basics") else {
+        panic!("refused");
+    };
+    assert_eq!(message, "t.md: ParserError: while parsing a flow sequence");
 }
 
 #[test]

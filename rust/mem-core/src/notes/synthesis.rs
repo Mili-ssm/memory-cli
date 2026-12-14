@@ -64,8 +64,8 @@ pub(in crate::notes) use self::units::{
     fingerprint, is_current, note_fingerprint, short_digest, unit_texts,
 };
 pub(in crate::notes) use self::verdict::{
-    Loaded, Part as Section, has_invalid, is_summary, load, load_one, part_is_clean,
-    summary_is_clean,
+    Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
+    part_is_clean, summary_is_clean,
 };
 
 use self::covered::covered_by;

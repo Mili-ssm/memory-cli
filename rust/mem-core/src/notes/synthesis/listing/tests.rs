@@ -79,10 +79,25 @@ fn a_topic_keeps_its_descendants_and_a_topic_without_a_tree_only_itself() {
 }
 
 #[test]
-fn a_store_without_syntheses_prints_nothing_and_a_broken_one_is_handed_over() {
+fn a_broken_file_is_skipped_with_its_error_and_one_this_port_cannot_judge_is_handed_over() {
     let dir = store(&[]);
     assert_eq!(stdout(list_syntheses(dir.path(), None)), "");
     std::fs::write(dir.path().join("syntheses/x.md"), "no frontmatter").expect("write");
+    let Outcome::Done {
+        stdout,
+        stderr,
+        code,
+    } = list_syntheses(dir.path(), None)
+    else {
+        panic!("answered");
+    };
+    assert_eq!((stdout.as_str(), code), ("", 0));
+    assert!(stderr.starts_with("mem: skipped "), "{stderr}");
+    assert!(
+        stderr.ends_with("x.md: ValueError: no YAML frontmatter\n"),
+        "{stderr}"
+    );
+    std::fs::write(dir.path().join("syntheses/x.md"), "\u{feff}text").expect("write");
     assert!(matches!(
         list_syntheses(dir.path(), None),
         Outcome::Defer(_)

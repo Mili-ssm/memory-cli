@@ -106,12 +106,17 @@ fn field_range(lines: &[&str]) -> Option<(usize, usize)> {
 fn rewritten((name, old): (&str, &str), listed: &[String], today: &str) -> Result<String, Outcome> {
     match broken_reason(old) {
         Ok(None) => {}
-        Ok(Some(reason)) => return Err(refused(&format!("{name}: ValueError: {reason}"))),
+        Ok(Some(reason)) => return Err(refused(&format!("{name}: {reason}"))),
         Err(_) => return Err(Outcome::unported("a synthesis Python reads differently")),
     }
     let Some(parts) = frontmatter::split(old) else {
         return Err(Outcome::unported("a synthesis Python reads differently"));
     };
+    if old[..parts.end()].contains('\r') {
+        return Err(refused(&format!(
+            "{name} has CRLF line ends: convert it to LF first"
+        )));
+    }
     let head = parts.head();
     let mut lines: Vec<&str> = head.split('\n').collect();
     lines.pop();

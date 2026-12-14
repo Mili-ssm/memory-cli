@@ -128,6 +128,23 @@ NATIVE: dict[str, Callable[[Path], object]] = {
         r, parts="## Parte \u00c1\n\nA sentence.\n\nSources: https://a.b/c\n"
     ),
     "valid": lambda r: None,
+    "a-synthesis-with-no-title": lambda r: write(
+        r, "syntheses/one.md", "---\ntopics: [computing]\n---\n## Summary\nx\n"
+    ),
+    "a-synthesis-with-broken-yaml": lambda r: write(
+        r, "syntheses/one.md", "---\ntitle: [oops\n---\n"
+    ),
+    "a-synthesis-with-no-frontmatter": lambda r: write(r, "syntheses/one.md", "just text\n"),
+    "a-synthesis-with-no-summary": lambda r: write(
+        r,
+        "syntheses/one.md",
+        "---\ntitle: T\ntopics: [computing]\ncreated: '2026-12-01'\nupdated: '2026-12-01'\n---\n\n## Details\n\nx\n",
+    ),
+    "a-synthesis-with-crlf-and-no-summary": lambda r: write(
+        r,
+        "syntheses/one.md",
+        "---\r\ntitle: T\r\ntopics: [computing]\r\ncreated: '2026-12-01'\r\nupdated: '2026-12-01'\r\n---\r\n\r\n## Details\r\n\r\nx\r\n",
+    ),
     "bad-literature-name": lambda r: rename(
         r, LIT, "literature/computing/2017-Vaswani-attention.md"
     ),
@@ -281,9 +298,6 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     "yaml-error-in-topics": lambda r: write(r, "topics.yaml", "a: [\n"),
     "duplicate-topic": lambda r: write(r, "topics.yaml", "a: {}\na: {}\n"),
     "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
-    "a-synthesis": lambda r: write(
-        r, "syntheses/one.md", "---\ntopics: [computing]\n---\n## Summary\nx\n"
-    ),
     "synthesis-part-without-sources": lambda r: synthesis(r, parts="## Part A\n\nA sentence.\n"),
     "synthesis-reference-in-summary": lambda r: synthesis(r, summary=f"It does. {SOURCE_LINK}"),
     "synthesis-reference-not-listed": lambda r: synthesis(
