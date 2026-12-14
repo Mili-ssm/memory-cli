@@ -89,9 +89,15 @@ fn locate_project(env: &Env, cwd: &Path) -> Result<Option<(PathBuf, PathBuf)>, &
 
 /// `safe_io.refuse_symlink_chain` of the memory folder and the file: a link anywhere on the way is refused as
 /// `mem: refused: <path> is a symlink` (`common.refusal_code`, exit 2), before anything is written.
+/// The refusal names a path as `Path::display` prints it, which is pathlib's text only when the path is already in
+/// pathlib's form (`/x//y`, `./s` or `C:/s` are not): any other path is Python's to word.
 fn refuse_links(memory: &Path, path: &Path) -> Result<(), Outcome> {
+    let pathlib_form = |p: &Path| files::path_text(p).as_deref() == p.to_str();
     match safe_io::refuse_symlink_chain(memory, path) {
         Ok(()) => Ok(()),
+        Err(SafeIoError::Unsafe(_)) if !(pathlib_form(memory) && pathlib_form(path)) => {
+            defer_unported("a linked path Python prints in another form")
+        }
         Err(SafeIoError::Unsafe(message)) => {
             Err(done(String::new(), format!("mem: refused: {message}\n"), 2))
         }

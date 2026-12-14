@@ -619,7 +619,26 @@ REFUSED = {
 }
 
 
+def junction(rel: str, target: str) -> Callable[[Path], None]:
+    """A Windows junction at `.memory/<rel>` to the folder `home/<target>`: Python's `is_link` counts it as a link,
+    and making one needs no privilege (the case is skipped elsewhere)."""
+
+    def setup(work: Path) -> None:
+        if sys.platform != "win32":
+            pytest.skip("junctions are Windows folders")
+        path = work / "home" / "proj" / ".memory" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        goal = work / "home" / target
+        goal.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(path), str(goal)], check=True, capture_output=True
+        )
+
+    return setup
+
+
 LINKED = {
+    "syntheses-is-a-junction": (add(), {}, with_body(BODY, junction("syntheses", "away"))),
     "memory-is-a-link": (add(), {}, with_body(BODY, link("", "away", directory=True))),
     "syntheses-is-a-link": (add(), {}, with_body(BODY, link("syntheses", "away", directory=True))),
     "memory-link-to-a-folder-with-the-file": (
