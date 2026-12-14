@@ -34,6 +34,17 @@ impl Options<'_> {
     }
 }
 
+impl<'a> Options<'a> {
+    /// The end flags of the call (`--valid-until` is `remember`'s alone).
+    pub(super) fn end_flags(&self) -> EndFlags<'a> {
+        EndFlags {
+            until: self.until,
+            valid_until: None,
+            span: self.span,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Options;
@@ -62,17 +73,6 @@ mod tests {
             },
         ] {
             assert!(bad.parsed().is_err());
-        }
-    }
-}
-
-impl<'a> Options<'a> {
-    /// The end flags of the call (`--valid-until` is `remember`'s alone).
-    pub(super) fn end_flags(&self) -> EndFlags<'a> {
-        EndFlags {
-            until: self.until,
-            valid_until: None,
-            span: self.span,
         }
     }
 }
