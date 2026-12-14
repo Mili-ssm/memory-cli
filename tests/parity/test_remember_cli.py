@@ -505,7 +505,6 @@ DEFERRED = {
     "bad-outcome": ([*LESSON, "x y", "--source", "a", "--outcome", "nope"], {}, "project"),
     "bad-origin": ([*LESSON, "x y", "--origin", "nope"], {}, "project"),
     "for": ([*LESSON, "x y", "--for", "3d"], {}, "project"),
-    "body-stdin": ([*LESSON, "x y", "--body-file", "-"], {}, "project"),
     "body-missing": ([*LESSON, "x y", "--body-file", "nowhere.md"], {}, "project"),
     "unicode-table": ([*LESSON, "Armenian աբգ letters"], {}, "project"),
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
@@ -597,6 +596,24 @@ def test_a_body_on_standard_input_reaches_python_whole(setup, lone, beside, mach
     )
     assert written.endswith(f"---\n{STDIN_BODY}")
     deferred((lone, beside), machine, tmp_path / "lone", [call], setup)
+
+
+@pytest.mark.parametrize(
+    "text", [STDIN_BODY, "Crlf\r\nlines\r\n", "\ufeffWith a bom\n", "", "No newline"], ids=repr
+)
+def test_a_body_on_standard_input_is_read_as_python_reads_it(text, lone, machine, tmp_path):
+    call = Call([*LESSON, "piped body", "--body-file", "-"], stdin=text)
+    [(code, _, err)] = compare(lone, machine, tmp_path, [call])
+    assert code == 0, err
+
+
+def test_a_refusal_after_the_body_is_read_hands_the_bytes_to_python(
+    lone, beside, machine, tmp_path
+):
+    """A same-claim refusal Python words itself: the call is handed over with the input already read."""
+    first = Call([*LESSON, "same claim"])
+    again = Call([*LESSON, "same claim", "--body-file", "-"], stdin=STDIN_BODY)
+    compare(lone, machine, tmp_path, [first, again])
 
 
 def test_a_memory_with_characters_the_tables_may_disagree_on_hands_the_call_to_python(

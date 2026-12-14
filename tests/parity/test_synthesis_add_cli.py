@@ -168,6 +168,8 @@ def test_a_section_is_added_with_a_log_line_a_new_date_and_a_usage_line(lone, ma
         ("Hot path", part(sources="Sources: see https://example.org/, then")),
         ("1999", part()),
         ("Summary two", part()),
+        ("- dash", part()),
+        ("-5", part()),
     ],
     ids=str,
 )
@@ -358,7 +360,6 @@ DEFERRED_ADD = {
         part(),
         {},
     ),
-    "dash-heading": (add("s:queues", "- dash"), part(), {}),
     "help": (["synthesis", "add", "--help"], part(), {}),
     "carriage-returns-in-the-file": (
         add(),
