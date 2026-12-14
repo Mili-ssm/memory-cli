@@ -5,7 +5,7 @@
 //! What Python words differently (a handle in no scope, so parents and children must be read; a global one a
 //! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
-use super::{Outcome, defer_unported, plan_registry, refuse};
+use super::{Outcome, defer_unported, plan_registry, refuse, refuse_unreachable};
 use crate::config::{self, Env};
 use crate::memories::locations::register;
 use crate::memories::move_memory::target::relative_path;
@@ -40,8 +40,9 @@ pub(in crate::memories) fn load<'a>(
         return defer_unported("a project root Python resolves with side effects");
     };
     let project = match &root {
-        Some(root) => match folders.memory_folder(root) {
-            Ok(folder) => load_memories(&folder, Scope::Project),
+        Some(root) => match folders.memory_folder_or_stop(root) {
+            Ok(Ok(folder)) => load_memories(&folder, Scope::Project),
+            Ok(Err(message)) => return Err(refuse_unreachable(&message)),
             Err(_) => return defer_unported("a linked project folder"),
         },
         None => Vec::new(),

@@ -404,7 +404,9 @@ def test_the_usage_line_is_written(lone, machine, tmp_path):
     assert '"cmd": "remember"' in log and '"owner_approved": true' in log
 
 
-def test_a_project_the_registry_links_hands_the_call_to_python(lone, beside, machine, tmp_path):
+def test_a_project_linked_to_a_folder_the_store_lacks_is_refused_as_python_refuses(
+    lone, machine, tmp_path
+):
     def setup(work: Path) -> None:
         registry = work / "home" / "data" / "projects.json"
         registry.parent.mkdir(parents=True, exist_ok=True)
@@ -414,7 +416,10 @@ def test_a_project_the_registry_links_hands_the_call_to_python(lone, beside, mac
             encoding="utf-8",
         )
 
-    deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "In the store"])], setup)
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call([*LESSON, "In the store"])], setup=setup
+    )
+    assert code == 1 and not out and err.count("\n") == 1 and err.startswith("mem: ")
 
 
 REFUSED = {

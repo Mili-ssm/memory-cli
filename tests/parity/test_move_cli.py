@@ -308,7 +308,7 @@ def symlinked(work: Path) -> None:
 
 
 def unreadable_registry(work: Path) -> None:
-    registry('{"child": {"path": "CHILD", "seen": "2026-12-01", "n": 1.5}}')(work)
+    registry('{"child": {"path": "CHILD", "seen": "2026-12-01", "n": [1]}}')(work)
 
 
 DEFERRED = {

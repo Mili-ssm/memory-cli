@@ -17,7 +17,7 @@ mod remote;
 use crate::config::{Env, expand_user, resolve_store};
 use crate::files::resolve;
 pub use candidate::{LINK_REMOTES_FILE, link_candidate, slug_from};
-use links::{find_by_remote, read_links};
+use links::{find_by_remote, read_links_checked};
 use registry::read_registry;
 pub(crate) use remote::{git_remotes, normalize_remote};
 use std::cell::{OnceCell, RefCell};
@@ -34,12 +34,17 @@ pub use registry::{Entry, Invalid};
 pub enum Refusal {
     /// Python would write or print while resolving, or reads something this port does not reproduce.
     Python(String),
-    /// Python raises `LinkUnreachableError`.
-    Unreachable,
+    /// Python raises `LinkUnreachableError`; the text it carries when this port words it exactly (the command
+    /// prints it as `mem: <text>`), else `None`.
+    Unreachable(Option<String>),
 }
 
 fn python(reason: &str) -> Refusal {
     Refusal::Python(reason.to_owned())
+}
+
+fn unreachable(message: String) -> Refusal {
+    Refusal::Unreachable(Some(message))
 }
 
 type Found = Result<Option<Link>, Refusal>;
@@ -52,8 +57,8 @@ pub struct Locations<'a> {
     sandboxed: bool,
     store: Option<PathBuf>,
     registry: OnceCell<Result<Vec<Entry>, Invalid>>,
-    /// `None` when the store is not a folder.
-    links: OnceCell<Option<Result<Vec<Link>, Refusal>>>,
+    /// `None` when the store is not a folder; else its links and whether Python reads them with no problem.
+    links: OnceCell<Option<Result<(Vec<Link>, Option<bool>), Refusal>>>,
     resolved: RefCell<HashMap<PathBuf, Found>>,
 }
 
@@ -95,11 +100,11 @@ impl<'a> Locations<'a> {
     fn links(&self) -> Result<Option<&[Link]>, Refusal> {
         let found = self.links.get_or_init(|| {
             let store = self.store.as_deref().filter(|s| s.is_dir())?;
-            Some(read_links(store))
+            Some(read_links_checked(store))
         });
         match found {
             None => Ok(None),
-            Some(Ok(links)) => Ok(Some(links)),
+            Some(Ok((links, _))) => Ok(Some(links)),
             Some(Err(refusal)) => Err(refusal.clone()),
         }
     }
@@ -171,9 +176,16 @@ impl<'a> Locations<'a> {
         }
         let found = self.links()?;
         let live = found.is_some_and(|links| links.iter().any(|l| !l.unlinked));
-        let registry = self
-            .registry()
-            .map_err(|_| python("a registry of projects that cannot be read"))?;
+        // Python raises only when a live link needs the registry; else it goes on with none, and what it would
+        // record in the registry fails as quietly (`set_registry_link` swallows the `ValueError`).
+        let registry = match self.registry() {
+            Ok(registry) => registry,
+            Err(Invalid) if live => {
+                return Err(python("a registry of projects that cannot be read"));
+            }
+            Err(Invalid) => &[],
+        };
+        let registry_usable = self.registry().is_ok();
         let here = resolve(project).to_string_lossy().into_owned();
         let mut held = registry.iter().filter(|e| e.raw_path == here);
         let entry = held.next();
@@ -188,11 +200,14 @@ impl<'a> Locations<'a> {
             Some(Vec::new())
         };
         if remotes.is_none() && (live || flagged.is_some()) {
-            return Err(Refusal::Unreachable);
+            return Err(unreachable(
+                "the store holds linked projects but could not read this repository's remotes"
+                    .to_owned(),
+            ));
         }
         if let (Some(wanted), Some(remotes)) = (wanted, &remotes) {
             let link = if remotes.is_empty() {
-                Some(named(wanted, found)?)
+                Some(self.named(wanted, found, "MEM_PROJECT_ID")?)
             } else {
                 found.and_then(|links| links.iter().find(|l| l.slug == wanted))
             };
@@ -203,7 +218,7 @@ impl<'a> Locations<'a> {
             }
         }
         if let Some(slug) = flagged {
-            let link = named(slug, found)?;
+            let link = self.named(slug, found, "the registry")?;
             if !shares_remote(link, remotes.as_deref().unwrap_or_default()) {
                 return Err(python("a registry flag the repository does not fit"));
             }
@@ -215,13 +230,19 @@ impl<'a> Locations<'a> {
         let (Some(links), Some(remotes)) = (found, remotes) else {
             return Ok(None);
         };
-        self.by_remote(entry, links, &remotes)
+        self.by_remote(entry, links, &remotes, registry_usable)
     }
 
     /// `_by_remote`: the live link one of the remotes names, `origin` first. Python records the match in the
     /// registry, so that is [`Refusal::Python`] unless it has no data folder to write to.
-    fn by_remote(&self, entry: Option<&Entry>, links: &[Link], remotes: &[String]) -> Found {
-        let writes = crate::config::data_dir(self.env).is_some();
+    fn by_remote(
+        &self,
+        entry: Option<&Entry>,
+        links: &[Link],
+        remotes: &[String],
+        registry_usable: bool,
+    ) -> Found {
+        let writes = registry_usable && crate::config::data_dir(self.env).is_some();
         for remote in remotes {
             if let Some(link) = find_by_remote(links.iter().filter(|l| !l.unlinked), remote) {
                 let recorded = entry.is_some_and(|e| e.slug() == Some(link.slug.as_str()));
@@ -239,11 +260,31 @@ impl<'a> Locations<'a> {
     }
 }
 
-/// `_named`: the link whose slug is `slug`.
-fn named<'l>(slug: &str, found: Option<&'l [Link]>) -> Result<&'l Link, Refusal> {
-    found
-        .and_then(|links| links.iter().find(|l| l.slug == slug))
-        .ok_or(Refusal::Unreachable)
+impl Locations<'_> {
+    /// `_named`: the link whose slug is `slug`; `why` says what named it. The refusal carries Python's text unless
+    /// the store's links have a problem Python adds to it.
+    fn named<'l>(
+        &self,
+        slug: &str,
+        found: Option<&'l [Link]>,
+        why: &str,
+    ) -> Result<&'l Link, Refusal> {
+        let Some(links) = found else {
+            return Err(unreachable(format!(
+                "this project is linked to {slug} ({why}) but the store cannot be found"
+            )));
+        };
+        links.iter().find(|l| l.slug == slug).ok_or_else(|| {
+            let clean = matches!(self.links.get(), Some(Some(Ok((_, Some(true))))));
+            if clean {
+                unreachable(format!(
+                    "this project is linked to {slug} ({why}) but the store holds no folder for it"
+                ))
+            } else {
+                Refusal::Unreachable(None)
+            }
+        })
+    }
 }
 
 /// `_live`.

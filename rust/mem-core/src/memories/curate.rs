@@ -14,6 +14,7 @@
 mod done;
 mod queue;
 
+use super::command::refuse_unreachable;
 use super::curation::{Marks, Options, Passes, decisions, project_key};
 use super::search::{Folders, forget_after_of, marks_at_start};
 use super::{
@@ -66,9 +67,10 @@ fn places(call: &Call<'_>) -> Result<Places, Outcome> {
         return defer_unported("a project root Python resolves with side effects");
     };
     let project = match root {
-        Some(root) => match folders.memory_folder(&root) {
-            Ok(folder) if folder == root.join(PROJECT_DIR) => Some((root, folder)),
-            Ok(_) | Err(_) => return defer_unported("a linked project folder"),
+        Some(root) => match folders.memory_folder_or_stop(&root) {
+            Ok(Ok(folder)) if folder == root.join(PROJECT_DIR) => Some((root, folder)),
+            Ok(Err(message)) => return Err(refuse_unreachable(&message)),
+            Ok(Ok(_)) | Err(_) => return defer_unported("a linked project folder"),
         },
         None => None,
     };

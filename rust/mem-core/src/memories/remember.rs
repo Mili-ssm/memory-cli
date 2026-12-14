@@ -28,7 +28,8 @@ use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
     Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_unported, done, in_read_only_store,
-    log_usage_line, plan_registry, plus_days, refresh_registry, run_locked, strict_date,
+    log_usage_line, plan_registry, plus_days, refresh_registry, refuse_unreachable, run_locked,
+    strict_date,
 };
 use super::model::short_is_backed;
 use super::{
@@ -344,8 +345,10 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
     let Ok(Some(project)) = folders.project_root(call.cwd, None) else {
         return defer_unported("no project Python resolves without side effects");
     };
-    let Ok(folder) = folders.memory_folder(&project) else {
-        return defer_unported("a linked project folder");
+    let folder = match folders.memory_folder_or_stop(&project) {
+        Ok(Ok(folder)) => folder,
+        Ok(Err(message)) => return Err(refuse_unreachable(&message)),
+        Err(_) => return defer_unported("a linked project folder"),
     };
     if in_read_only_store(call.store, &[&project, &folder]) {
         return defer_unported("a read-only store");

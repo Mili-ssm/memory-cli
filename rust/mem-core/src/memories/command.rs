@@ -149,6 +149,12 @@ pub(super) fn refuse(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 2)
 }
 
+/// The answer of a command whose project is linked to a folder the store lacks (`LinkUnreachableError`, printed by
+/// `common.refusal_code`): the reason on stderr, exit 1, nothing written.
+pub(super) fn refuse_unreachable(message: &str) -> Outcome {
+    done(String::new(), format!("mem: {message}\n"), 1)
+}
+
 /// Runs `decide` under the write lock; its `Err` is an answer as much as its `Ok`. Nothing is written when the
 /// answer is [`Outcome::Defer`]. Callers settle every deferral before this; one reached here means another writer
 /// changed the record in between, and the lock file it leaves is the one `mem-py` then takes anyway.

@@ -14,6 +14,7 @@ use crate::config::{Env, data_dir};
 use crate::files::resolve;
 use crate::memories::Unsupported;
 use crate::py::json;
+use crate::py::repr::repr_float;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::fmt;
@@ -28,7 +29,12 @@ enum Scalar {
     Null,
     Bool(bool),
     Int(String),
+    /// A float, as `repr(float)` words it.
+    Float(String),
 }
+
+/// Beyond this a JSON integer is read as a float by `serde_json` and as an `int` by Python.
+const EXACT_INTEGERS: f64 = 9_223_372_036_854_775_808.0;
 
 impl<'de> Deserialize<'de> for Scalar {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -36,7 +42,7 @@ impl<'de> Deserialize<'de> for Scalar {
         impl Visitor<'_> for Reads {
             type Value = Scalar;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a text, a boolean, an integer or null")
+                f.write_str("a text, a boolean, a number or null")
             }
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Scalar, E> {
                 Ok(Scalar::Text(v.to_owned()))
@@ -52,6 +58,15 @@ impl<'de> Deserialize<'de> for Scalar {
             }
             fn visit_u64<E: de::Error>(self, v: u64) -> Result<Scalar, E> {
                 Ok(Scalar::Int(v.to_string()))
+            }
+            /// A float literal. Not taken: `-0` (an `int` for Python, a float here) and a magnitude where an
+            /// integer literal too wide for 64 bits would also arrive (Python keeps it an `int`).
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Scalar, E> {
+                if !v.is_finite() || v.abs() >= EXACT_INTEGERS || (v == 0.0 && v.is_sign_negative())
+                {
+                    return Err(E::custom("a number this port may read differently"));
+                }
+                Ok(Scalar::Float(repr_float(v)))
             }
         }
         deserializer.deserialize_any(Reads)
@@ -102,7 +117,7 @@ fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
                 Scalar::Text(v) => json::write_string(&mut out, v, json::Mode::Utf8),
                 Scalar::Null => out.push_str("null"),
                 Scalar::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
-                Scalar::Int(v) => out.push_str(v),
+                Scalar::Int(v) | Scalar::Float(v) => out.push_str(v),
             }
             out.push_str(if inner + 1 < entry.len() { ",\n" } else { "\n" });
         }
