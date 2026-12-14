@@ -12,6 +12,8 @@ YAML value this port does not hold) and what argparse answers (an abbreviated, r
 
 from __future__ import annotations
 
+import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -278,20 +280,20 @@ def test_a_synthesis_that_python_skips_is_skipped_with_its_error(name, text, err
         lone, machine, tmp_path, LIST, setup=write_in("syntheses/bad.md", text)
     )
     assert code == 0 and out.startswith("s:caches"), name
-    assert err.endswith(f"/syntheses/bad.md: {error}\n") and err.count("\n") == 1, err
+    assert err.endswith(f"{os.sep}syntheses{os.sep}bad.md: {error}\n") and err.count("\n") == 1, err
 
 
 @pytest.mark.parametrize(
     "root", ["../store", "./../store", "../store/"], ids=["relative", "dot-parts", "trailing-slash"]
 )
-def test_the_skipped_path_is_the_one_pathlib_prints(root, lone, machine, tmp_path):
-    code, _, err = run_one(
-        lone,
-        machine,
-        tmp_path,
-        ["--root", root, *LIST],
-        setup=write_in("syntheses/bad.md", "just text\n"),
-    )
+def test_the_skipped_path_is_the_one_pathlib_prints(root, rig):
+    args, setup = ["--root", root, *LIST], write_in("syntheses/bad.md", "just text\n")
+    if sys.platform == "win32":
+        # Windows pathlib prints the path with backslashes, a form this port does not print: Python answers.
+        defers(rig, args, setup=setup)
+        return
+    lone, _, machine, tmp_path = rig
+    code, _, err = run_one(lone, machine, tmp_path, args, setup=setup)
     assert code == 0 and err.startswith("mem: skipped ../store/syntheses/bad.md: "), err
 
 
