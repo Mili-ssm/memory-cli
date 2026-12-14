@@ -144,7 +144,7 @@ pub(super) fn session_key(source: &str) -> Option<String> {
 }
 
 /// `sighting_entry`: the entry of a sighting as it is stored.
-fn sighting_entry(session: &str, key: Option<&str>) -> String {
+pub(super) fn sighting_entry(session: &str, key: Option<&str>) -> String {
     key.map_or_else(
         || session.to_owned(),
         |key| format!("{session} project {key}"),
@@ -202,6 +202,49 @@ pub(super) fn session_keys(sources: &[String]) -> Vec<String> {
 /// `case_entry`: `<YYYY-MM-DD> <session> <outcome>`.
 pub(super) fn case_entry(on: &str, session: &str, outcome: &str) -> String {
     format!("{on} {session} {outcome}")
+}
+
+/// `counted`: whether the sighting entry adds nothing: its session is counted and either it names no project or
+/// the session already carries one.
+pub(super) fn counted(memory: &Memory, source: &str) -> bool {
+    let Some((session, key)) = sighting(source) else {
+        return false;
+    };
+    if !sessions(memory).contains(&session) {
+        return false;
+    }
+    key.is_none()
+        || memory
+            .sources
+            .iter()
+            .filter_map(|held| sighting(held))
+            .any(|(held, project)| held == session && project.is_some())
+}
+
+/// `has_case`: whether a case of session `key` with `outcome` adds nothing: the session has an entry with that
+/// outcome, or the outcome is `seen` and the session has any entry.
+pub(super) fn has_case(memory: &Memory, key: &str, outcome: &str) -> bool {
+    let mut mine = memory
+        .log
+        .iter()
+        .filter_map(|entry| case(entry))
+        .filter(|found| found.session == key)
+        .map(|found| found.outcome)
+        .peekable();
+    if outcome == "seen" && mine.peek().is_some() {
+        return true;
+    }
+    mine.any(|held| held == outcome)
+}
+
+/// `_log_with`: the log after adding the case of session `key`, or `None` when it adds nothing.
+pub(super) fn log_with(memory: &Memory, key: &str, on: &str, outcome: &str) -> Option<Vec<String>> {
+    if has_case(memory, key, outcome) {
+        return None;
+    }
+    let mut log = memory.log.clone();
+    log.push(case_entry(on, key, outcome));
+    Some(log)
 }
 
 /// `edge`: (child key, ancestor key) of a `project <key> under <key>` entry.

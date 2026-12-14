@@ -3,17 +3,24 @@
 //! then the writes in Python's sequence (each reads the file again, never merged) and the lines to print.
 //!
 //! A refusal is the `Err` that carries Python's message; a call this port cannot answer exactly (a source on a
-//! transcript lesson, an end date past the year 9999) is the `Err` that defers.
+//! an end date past the year 9999) is the `Err` that defers.
 
 use super::options::Options;
 use crate::memories::command::end::{End, end_choice};
 use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, defer_unported, refuse};
-use crate::memories::sightings::{session_key, standing, standing_changes};
+use crate::memories::sightings::{
+    counted as sighting_counted, log_with, normalized_sources, session_key, sessions, sighting,
+    sighting_entry, standing, standing_changes,
+};
 use crate::memories::{MANUAL, Memory};
+use crate::py::repr::repr_str;
 use crate::py::{squash, strip};
 use crate::yaml::Value;
 use std::collections::HashSet;
+
+/// The edge entries the sources of a transcript record lack (`parents.edge_entries`), read from the machine.
+pub(super) type Edges<'a> = &'a dyn Fn(&[String]) -> Result<Vec<String>, Outcome>;
 
 /// One frontmatter write: the keys in order, `None` removing the key.
 pub(super) type Write = Vec<(String, Option<Value>)>;
@@ -155,13 +162,20 @@ fn by_owner(
     })
 }
 
-/// `_confirm_check_source`, for a memory that is not from a transcript.
+/// `_confirm_check_source`.
 fn check_source(memory: &Memory, source: Option<&str>, end: &End) -> Result<(), Outcome> {
     if source.is_some_and(|source| strip(source).is_empty()) {
         return Err(refuse("--source is empty"));
     }
-    if source.is_some() && memory.origin == Some("transcript") {
-        return defer_unported("a source on a transcript lesson");
+    if let Some(source) = source
+        && memory.origin == Some("transcript")
+        && session_key(source).is_none()
+    {
+        let mut text = String::new();
+        repr_str(&mut text, source);
+        return Err(refuse(&format!(
+            "--source takes a session ('session <id>'), not {text}"
+        )));
     }
     if end.chosen && standing(memory) == Some("unconfirmed") {
         return Err(refuse(
@@ -177,17 +191,56 @@ fn check_source(memory: &Memory, source: Option<&str>, end: &End) -> Result<(), 
     Ok(())
 }
 
-/// `_confirm_is_counted` for a memory that is not from a transcript: the source, or the session it names, is
-/// already one of the sources.
+/// `_confirm_is_counted`: the source, or the session it names, is already one of the sources (a transcript
+/// lesson counts a session once, with its project when it has one).
 fn is_counted(memory: &Memory, source: &str) -> bool {
+    if memory.origin == Some("transcript") {
+        return sighting_counted(memory, source);
+    }
     let key = |text: &str| session_key(text).unwrap_or_else(|| strip(text).to_owned());
     let seen: HashSet<String> = memory.sources.iter().map(|s| key(s)).collect();
     seen.contains(&key(source))
 }
 
-/// `_confirm_counted`: the source is already counted; only `--until` or `--for` still writes.
-fn counted(memory: &Memory, source: &str, end: &End, today: &str) -> Plan {
+/// `_confirm_add_case`: a counted session gets the case `--outcome` asks for, then `--until` or `--for`.
+fn added_case(memory: &Memory, outcome: &str, log: Vec<String>, end: &End, today: &str) -> Plan {
     let handle = &memory.handle;
+    let case = vec![("log".to_owned(), Some(Value::List(strings(log))))];
+    if !end.chosen {
+        let mut lines = vec![format!("m:{handle}\tcase {outcome} added")];
+        lines.extend(manual_end_note(memory, today, false));
+        return Plan {
+            log: true,
+            writes: vec![case],
+            report: Report::Lines(lines),
+            repeated: false,
+        };
+    }
+    Plan {
+        log: true,
+        writes: vec![case, end.changes()],
+        report: Report::Lines(vec![format!(
+            "m:{handle}\tcase {outcome} added; {}",
+            end.text()
+        )]),
+        repeated: false,
+    }
+}
+
+fn strings(entries: Vec<String>) -> Vec<Value> {
+    entries.into_iter().map(Value::Str).collect()
+}
+
+/// `_confirm_counted`: the source is already counted; only `--until` or `--for` still writes.
+fn counted(memory: &Memory, options: &Options, end: &End, today: &str) -> Plan {
+    let handle = &memory.handle;
+    let source = options.source.unwrap_or_default();
+    if let (Some(outcome), Some(key)) = (options.outcome, session_key(source))
+        && memory.origin == Some("transcript")
+        && let Some(log) = log_with(memory, &key, options.seen_on.unwrap_or(today), outcome)
+    {
+        return added_case(memory, outcome, log, end, today);
+    }
     if !end.chosen {
         let mut lines = vec![format!(
             "m:{handle}\t{source} is already a source: nothing changed"
@@ -224,30 +277,109 @@ fn plain_source(memory: &Memory, source: &str, note: Option<&str>) -> Option<Wri
             .collect();
         changes.push(("sources".to_owned(), Some(Value::List(sources))));
     }
-    if let Some(note) = note.filter(|note| !strip(note).is_empty()) {
-        let body = &memory.body;
-        let head = if body.ends_with('\n') || body.is_empty() {
-            body.clone()
-        } else {
-            format!("{body}\n")
-        };
-        changes.push((
-            "body".to_owned(),
-            Some(Value::Str(format!("{head}{}\n", squash(note)))),
-        ));
-    }
+    changes.extend(noted_body(memory, note));
     (!changes.is_empty()).then_some(changes)
 }
 
-/// `_confirm_observe` for a memory that is not from a transcript or a transcript one with no source: one more
-/// observation, the renewal of its end by the lifetime of its kind, the source and the note, then `--until`/`--for`.
+/// `_noted_body`: the `body` change that appends the note, its white space collapsed; none without a note.
+fn noted_body(memory: &Memory, note: Option<&str>) -> Option<(String, Option<Value>)> {
+    let note = note.filter(|note| !strip(note).is_empty())?;
+    let body = &memory.body;
+    let head = if body.ends_with('\n') || body.is_empty() {
+        body.clone()
+    } else {
+        format!("{body}\n")
+    };
+    Some((
+        "body".to_owned(),
+        Some(Value::Str(format!("{head}{}\n", squash(note)))),
+    ))
+}
+
+/// `add_sighting` for a session not counted yet (`_confirm_observe` of a transcript lesson with a source): the
+/// case, the source (with its project when it names one), the count when the session is new, the edges and the
+/// standing, in one write, then `--until` or `--for`.
+fn sighting_write(
+    memory: &Memory,
+    options: &Options,
+    today: &str,
+    (lifetimes, edges): (&Lifetimes, Edges),
+) -> Result<Write, Outcome> {
+    let Some((key, project)) = options.source.and_then(sighting) else {
+        return defer_unported("a source that is no session entry");
+    };
+    let outcome = options.outcome.unwrap_or("seen");
+    let mut changes = Write::new();
+    if let Some(log) = log_with(memory, &key, options.seen_on.unwrap_or(today), outcome) {
+        changes.push(("log".to_owned(), Some(Value::List(strings(log)))));
+    }
+    let mut sources = if sessions(memory).contains(&key) {
+        let entry = sighting_entry(&key, project.as_deref());
+        let held: Vec<String> = memory
+            .sources
+            .iter()
+            .map(|source| match sighting(source) {
+                Some((session, _)) if session == key => entry.clone(),
+                _ => source.clone(),
+            })
+            .collect();
+        normalized_sources(&held.iter().map(String::as_str).collect::<Vec<_>>())
+    } else {
+        let observed: u64 = memory
+            .observed
+            .parse()
+            .or_else(|_| defer_unported("an observed count that is not a number"))?;
+        // `renewed` asks for the end first: past the year 9999 Python raises, whatever the memory is
+        lifetimes.end(memory.kind, today)?;
+        changes.push((
+            "observed".to_owned(),
+            Some(Value::Int((observed + 1).to_string())),
+        ));
+        changes.push(("last_observed".to_owned(), Some(date(today))));
+        changes.extend(noted_body(memory, options.note));
+        let mut sources = memory.sources.clone();
+        sources.push(sighting_entry(&key, project.as_deref()));
+        sources
+    };
+    sources.extend(edges(&sources)?);
+    let after = Memory {
+        sources: sources.clone(),
+        ..memory.clone()
+    };
+    changes.push(("sources".to_owned(), Some(Value::List(strings(sources)))));
+    let unconfirmed = lifetimes.end("unconfirmed", today)?;
+    changes.extend(standing_changes(
+        memory,
+        &after,
+        today,
+        unconfirmed.as_deref(),
+    ));
+    Ok(changes)
+}
+
+/// `_confirm_observe`: one more observation, the renewal of its end by the lifetime of its kind, the source and
+/// the note, then `--until`/`--for`; a source on a transcript lesson is a sighting of its session.
 fn observe(
     memory: &Memory,
     options: &Options,
     end: &End,
     today: &str,
-    lifetimes: &Lifetimes,
+    (lifetimes, edges): (&Lifetimes, Edges),
 ) -> Result<Plan, Outcome> {
+    if options.source.is_some() && memory.origin == Some("transcript") {
+        let mut writes = vec![sighting_write(memory, options, today, (lifetimes, edges))?];
+        if end.chosen {
+            writes.push(end.changes());
+        }
+        return Ok(Plan {
+            log: true,
+            writes,
+            report: Report::Observed {
+                end_chosen: end.chosen,
+            },
+            repeated: false,
+        });
+    }
     let observed: u64 = memory
         .observed
         .parse()
@@ -293,6 +425,7 @@ pub(super) fn plan(
     memory: &Memory,
     options: &Options,
     lifetimes: &Lifetimes,
+    edges: Edges,
     today: &str,
 ) -> Result<Plan, Outcome> {
     let end = checked_end(memory, options, today, lifetimes)?;
@@ -301,7 +434,7 @@ pub(super) fn plan(
     }
     check_source(memory, options.source, &end)?;
     match options.source {
-        Some(source) if is_counted(memory, source) => Ok(counted(memory, source, &end, today)),
-        _ => observe(memory, options, &end, today, lifetimes),
+        Some(source) if is_counted(memory, source) => Ok(counted(memory, options, &end, today)),
+        _ => observe(memory, options, &end, today, (lifetimes, edges)),
     }
 }
