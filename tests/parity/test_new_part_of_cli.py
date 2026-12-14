@@ -163,6 +163,24 @@ def test_every_section_is_stamped_as_python_stamps_it(part_of, lone, machine, tm
     assert code == 0, err
 
 
+@pytest.mark.parametrize(
+    ("heading", "handle"),
+    [
+        ("Café", "cafe"),
+        ("Résumé Naïve", "resume-naive"),
+        ("\uff26\uff35\uff2c\uff2c Width", "full-width"),
+    ],
+    ids=["accent", "accents-and-a-space", "full-width"],
+)
+def test_a_section_with_a_non_ascii_heading_is_linked_by_its_folded_handle(
+    heading, handle, lone, machine, tmp_path
+):
+    setup = synthesis_is(QUEUES + f"\n## {heading}\n\nx\n")
+    code, out, err = run_one(lone, machine, tmp_path, linked(f"s:queues#{handle}"), setup=setup)
+    assert (code, out) == (0, f"knowledge/cache/{SLUG}.md\n"), err
+    assert f"\npart_of: queues#{handle}\n" in note_text(tmp_path)
+
+
 def test_the_covering_hint_is_not_given_for_a_linked_note(lone, machine, tmp_path):
     plain = linked()[:-2]
     _, _, err = run_one(lone, machine, tmp_path / "plain", plain)
@@ -296,7 +314,6 @@ DEFERRED = {
     "dash-value": (linked("-s:queues#basics"), {}),
     "missing-value": ([*linked()[:-1]], {}),
     "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
-    "accent-in-the-synthesis": (linked(), {"setup": synthesis_is(QUEUES + "\n## Résumé\n\nx\n")}),
     "code-in-the-part": (
         linked(),
         {"setup": synthesis_is(QUEUES.replace("Queues order work.", "Use `queue.put`."))},

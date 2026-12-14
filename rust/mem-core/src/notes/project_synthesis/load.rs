@@ -7,7 +7,7 @@ use super::plan::{self, Refused};
 use super::{FOLDER, NAMES};
 use crate::files;
 use crate::frontmatter;
-use crate::notes::synthesis::{handle_of, headings};
+use crate::notes::synthesis::{handle_of, headings, vouched};
 use crate::py;
 use crate::yaml::{self, Profile, Value};
 use std::path::Path;
@@ -90,8 +90,8 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
     let found = headings(&lines, first);
     let mut parts: Vec<Part> = Vec::new();
     for (n, (at, heading)) in found.iter().enumerate() {
-        if !heading.is_ascii() {
-            return Err("a heading with an accent");
+        if !vouched(heading) {
+            return Err("a heading with a character Python's Unicode may read differently");
         }
         let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
         let span = &lines[at + 1..end];

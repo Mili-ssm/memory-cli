@@ -280,6 +280,14 @@ def run_one(lone, machine, tmp_path, setup, extra=(), *, busy=False, args=None):
     return rust[0][0], rust[1]
 
 
+@pytest.mark.parametrize("extra", ["## Résumé\n\nText.\n", "## 日本語 😀\n\nText.\n"])
+def test_a_synthesis_with_a_unicode_heading_is_integrated_as_python_integrates_it(
+    extra, lone, machine, tmp_path
+):
+    setup = together(write_rows(row("n1")), store_file("syntheses/queues.md", QUEUES + extra))
+    run_one(lone, machine, tmp_path, setup, ["--group", GROUP])
+
+
 def test_an_append_joins_the_note_to_the_part_and_is_logged(lone, machine, tmp_path):
     (code, out, err), files = run_one(
         lone, machine, tmp_path, write_rows(row("n1")), ["--group", GROUP]
@@ -758,8 +766,10 @@ DEFERRED = {
     "claim-with-code": together(
         write_rows(row("n1")), store_file("knowledge/queue/n1.md", note("`code` runs."))
     ),
-    "synthesis-with-a-heading-accent": together(
-        write_rows(row("n1")), store_file("syntheses/queues.md", QUEUES + "## Résumé\n\nText.\n")
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    "synthesis-with-a-heading-the-pythons-disagree-on": together(
+        write_rows(row("n1")),
+        store_file("syntheses/queues.md", QUEUES + "## Re\u209dume\n\nText.\n"),
     ),
 }
 

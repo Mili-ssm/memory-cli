@@ -170,6 +170,24 @@ def test_every_way_to_name_the_note_and_the_section_is_written_as_python_does(
     assert code == 0, err
 
 
+ACCENTED_QUEUES = (
+    QUEUES + "\n## Résumé\n\ntext\n\n## Ñandú 日本語\n\ntext\n\nSources: experience 2026-12-01\n"
+    "\n## 日本語\n\ntext\n"
+)
+
+
+@pytest.mark.parametrize(
+    "target", ["s:queues#basics", "s:queues#resume", "s:queues#nandu", "s:queues#summary"]
+)
+def test_a_synthesis_with_unicode_headings_takes_a_note_as_python_takes_it(
+    target, lone, machine, tmp_path
+):
+    code, _, err = attached(
+        (lone, machine, tmp_path), attach("lru", target), synthesis_is(ACCENTED_QUEUES)
+    )
+    assert code == 0, err
+
+
 def test_the_stamp_of_a_cited_note_is_a_note_stamp(lone, machine, tmp_path):
     attached((lone, machine, tmp_path), attach("lru", "s:queues#cited"))
     text = (store_of(tmp_path / "m") / "knowledge" / "cache" / "lru.md").read_text("utf-8")
@@ -266,6 +284,10 @@ REFUSED = {
         attach("lru", "s:Bad Handle#a"),
         f"mem: s:Bad Handle#a must name an existing synthesis section: {SECTION}\n",
     ),
+    "accent-in-the-target": (
+        attach("lru", "s:queues#résumé"),
+        "mem: no section résumé in s:queues\n",
+    ),
     "unknown-section": (attach("lru", "s:queues#nowhere"), "mem: no section nowhere in s:queues\n"),
     "empty-note": (attach(""), "mem: no note \n"),
     "empty-target": (
@@ -339,19 +361,20 @@ DEFERRED = {
         {"setup": stored("knowledge/cache/lru.md", b"\xef\xbb\xbf" + NOTE.encode())},
     ),
     "broken-synthesis": (attach(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
-    "accent-in-the-synthesis": (
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    "unvouched-character-in-the-synthesis": (
         attach(),
-        {"setup": synthesis_is(QUEUES + "\n## Résumé\n\ntext\n")},
+        {"setup": synthesis_is(QUEUES + "\n## Re\u209dume\n\ntext\n")},
     ),
     "carriage-returns-in-the-synthesis": (
         attach(),
         {"setup": synthesis_is(QUEUES.replace("\n", "\r\n").encode())},
     ),
-    "accent-in-the-section": (
+    "unvouched-character-in-the-section": (
         attach("lru", "s:queues#ruta"),
         {
             "setup": synthesis_is(
-                QUEUES + "\n## Ruta crítica\n\ntext\n\nSources: experience 2026-12-01\n"
+                QUEUES + "\n## Ruta cr\u209dtica\n\ntext\n\nSources: experience 2026-12-01\n"
             )
         },
     ),

@@ -14,7 +14,7 @@ use crate::notes::integrate::{member_edits, plain_notes};
 use crate::notes::synthesis::set_part_of;
 use crate::notes::synthesis::{
     apply_part_text, bumped, conserves, handle_of, is_accepted, is_summary, note_fingerprint,
-    render, supports, with_section, with_see_also,
+    render, supports, vouched, with_section, with_see_also,
 };
 use crate::py;
 use std::collections::BTreeMap;
@@ -209,8 +209,8 @@ pub(super) fn prepare(
     }
     let (syn, section) = (resolved.syn, resolved.section);
     let heading = py::squash(&proposal.child_heading);
-    if !heading.is_ascii() {
-        return defer_unported("a heading with an accent");
+    if !vouched(&heading) {
+        return defer_unported("a heading with a character Python's Unicode may read differently");
     }
     let handle = handle_of(&heading);
     if handle.is_empty()

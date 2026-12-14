@@ -111,7 +111,11 @@ fn a_part_is_cleaned_or_refused() {
             "{heading:?} {body:?}"
         );
     }
-    assert!(matches!(clean_part("é", "t"), Err(Refusal::Unjudged(_))));
+    assert_eq!(clean_part("é", "t").expect("accent").handle, "e");
+    assert!(matches!(
+        clean_part("\u{209d}", "t"),
+        Err(Refusal::Unjudged(_))
+    ));
     assert!(clean_part("h", "```\n## in code\n```").is_ok());
 }
 
@@ -197,7 +201,7 @@ fn a_file_this_port_reads_differently_is_unjudged() {
     let block = built(None);
     for text in [
         good.replace('\n', "\r\n"),
-        format!("{good}\n## \u{e9}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"),
+        format!("{good}\n## \u{209d}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"),
     ] {
         assert!(
             matches!(

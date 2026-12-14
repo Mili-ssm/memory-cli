@@ -272,6 +272,14 @@ def test_a_section_is_renamed_and_its_notes_follow_in_path_order(rig):
         (rename("queues#cited", "Cited too"), "no-prefix"),
         (rename("s:shards#basics", "Splits"), "a-section-of-another-synthesis"),
         (rename("s:queues#last", "x"), "a-one-letter-heading"),
+        (rename("s:queues#basics", "Fundación"), "an-accent"),
+        (rename("s:queues#basics", "Ñandú ü 😀"), "accents-and-an-emoji"),
+        (rename("s:queues#basics", "Straße İstanbul ǅ"), "letters-whose-case-and-nfkd-are-special"),
+        (
+            rename("s:queues#basics", "\uff22\uff21\uff33\uff29\uff23\uff33"),
+            "full-width-letters-of-the-same-handle",
+        ),
+        (rename("s:queues#last", "Último 日本語"), "han-characters-beside-letters"),
         (
             rename("s:queues#cited", "Cited", "--owner-approved", "--owner-approved"),
             "approval-repeated",
@@ -335,6 +343,35 @@ def test_a_repeated_heading_is_refused(rig):
     code, err = refused(rig, rename(), setup=stored("syntheses/queues.md", text))
     assert code == 2 and "is repeated in s:queues: rename one heading by hand" in err
     refused(rig, remove(), setup=stored("syntheses/queues.md", text))
+
+
+UNICODE_QUEUES = QUEUES.replace("## Last", "## Año nuevo").replace("## Cited", "## Résumé") + (
+    "\n## Ñandú ü\n\nText.\n\n## \uff37\uff29\uff24\uff25 😀\n\nText.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("heading", "message"),
+    [
+        ("日本語", "the heading has no letters or digits"),
+        ("😀", "the heading has no letters or digits"),
+        ("RESUME", "a section with the handle 'resume' already exists"),
+        ("résumé", "a section with the handle 'resume' already exists"),
+        ("NANDU U", "a section with the handle 'nandu-u' already exists"),
+        ("Wide", "a section with the handle 'wide' already exists"),
+    ],
+)
+def test_a_heading_is_judged_by_its_handle_as_python_judges_it(heading, message, rig):
+    setup = stored("syntheses/queues.md", UNICODE_QUEUES)
+    _, err = refused(rig, rename("s:queues#basics", heading), setup=setup)
+    assert message in err
+
+
+@pytest.mark.parametrize("target", ["resume", "ano-nuevo", "nandu-u", "wide"])
+def test_a_synthesis_with_unicode_headings_is_changed_as_python_changes_it(target, rig):
+    setup = stored("syntheses/queues.md", UNICODE_QUEUES)
+    run_one(rig, rename(f"s:queues#{target}", "Último"), setup=setup)
+    run_one(rig, remove(f"s:queues#{target}"), setup=setup)
 
 
 def test_a_synthesis_that_does_not_load_is_refused_with_the_error_python_gives(rig):
@@ -543,10 +580,14 @@ LEFT = {
     "detach-crlf": (detach(), stored("knowledge/cache/lru.md", CRLF)),
     "detach-bom": (detach(), stored("knowledge/cache/lru.md", BOM)),
     "detach-broken-yaml": (detach("broken-note"), None),
-    "heading-with-an-accent": (rename("s:queues#basics", "Fundación"), None),
-    "synthesis-with-an-accent-heading": (
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD, so it stays Python's
+    "heading-with-a-character-the-pythons-disagree-on": (
+        rename("s:queues#basics", "Ba\u209dic"),
+        None,
+    ),
+    "synthesis-with-such-a-heading": (
         rename(),
-        stored("syntheses/queues.md", QUEUES.replace("## Last", "## Último")),
+        stored("syntheses/queues.md", QUEUES.replace("## Last", "## La\u209dt")),
     ),
     "synthesis-with-crlf": (remove(), stored("syntheses/queues.md", QUEUES.replace("\n", "\r\n"))),
     "synthesis-with-broken-yaml": (

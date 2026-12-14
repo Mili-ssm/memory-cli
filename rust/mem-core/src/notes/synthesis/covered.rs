@@ -5,7 +5,7 @@
 //! the command goes to Python.
 
 use super::super::meta::get;
-use super::headings::{handle_of, headings};
+use super::headings::{handle_of, headings, vouched};
 use crate::files;
 use crate::frontmatter;
 use crate::py;
@@ -162,7 +162,7 @@ fn starts_with_summary(text: &str, front_end: usize) -> Result<bool, Unjudged> {
     let skipped = text[..front_end].matches('\n').count();
     let lines: Vec<&str> = text.split('\n').collect();
     match headings(&lines, skipped).first() {
-        Some((_, heading)) if heading.is_ascii() => Ok(handle_of(heading) == "summary"),
+        Some((_, heading)) if vouched(heading) => Ok(handle_of(heading) == "summary"),
         Some(_) => Err(Unjudged),
         None => Ok(false),
     }

@@ -43,7 +43,7 @@ mod verdict;
 pub(in crate::notes) use self::change::Added;
 pub(in crate::notes) use self::conserve::{conserves, supports, with_see_also};
 pub use self::detach::{DetachRequest, detach_note};
-pub(in crate::notes) use self::headings::{handle_of, headings};
+pub(in crate::notes) use self::headings::{handle_of, headings, vouched};
 pub(in crate::notes) use self::join::{
     append_claim, apply_part_text, is_accepted, is_listed, set_part_of, with_reference,
     with_section,

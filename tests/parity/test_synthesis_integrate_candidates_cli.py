@@ -262,6 +262,8 @@ def test_a_claim_is_printed_as_python_prints_it(claim, lone, machine, tmp_path):
         store_file("topics.yaml", "queue: {parent: queue}\nshard: {parent: queue}\n"),
         store_file("topics.yaml", "queue: {parent: shard}\nshard: {parent: queue}\n"),
         store_file("knowledge/queue/n1.md", note("A claim", "queue, shard, cache")),
+        store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vacío")),
+        store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## 日本語 ü 😀")),
     ],
     ids=[
         "bom-note",
@@ -277,6 +279,8 @@ def test_a_claim_is_printed_as_python_prints_it(claim, lone, machine, tmp_path):
         "self-parent",
         "cycle",
         "three-topics",
+        "an-accented-heading",
+        "han-and-emoji-heading",
     ],
 )
 def test_the_notes_states_and_topic_trees_match_python(setup, lone, machine, tmp_path):
@@ -346,9 +350,10 @@ DEFERRED = {
     "a-tilde-fence": (CANDIDATES, with_part("Fact.\n\n~~~\ncode. here.\n~~~\n")),
     "an-escaped-link": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%31.md)")),
     "a-carriage-return": (CANDIDATES, with_part("Fact one.\r\nFact two.")),
-    "a-non-ascii-heading": (
+    # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
+    "a-heading-the-pythons-disagree-on": (
         CANDIDATES,
-        store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vacío")),
+        store_file("syntheses/queues.md", QUEUES.replace("## Empty", "## Vac\u209do")),
     ),
     "a-broken-synthesis": (CANDIDATES, store_file("syntheses/broken.md", "no frontmatter\n")),
     "a-broken-knowledge-note": (

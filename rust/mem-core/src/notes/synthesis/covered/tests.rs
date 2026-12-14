@@ -38,7 +38,7 @@ fn a_file_python_skips_with_an_error_is_not_judged() {
         file(HEAD, "no heading\n"),
         file(HEAD, "```\n## Summary\n"),
         file(HEAD, "##\tSummary\n"),
-        file(HEAD, "## Sümmary\n"),
+        file(HEAD, "## S\u{209d}mmary\n"),
         file(
             "title: ''\ntopics: [a]\ncreated: x\nupdated: x\n",
             "## Summary\n",
@@ -131,7 +131,7 @@ fn a_file_python_loads_with_an_error_is_skipped_when_the_error_is_certain() {
 fn a_file_this_reader_cannot_judge_stops_the_folder() {
     for text in [
         file("title: T\ntopics: [a\n", "## Summary\n"),
-        file(HEAD, "## Sümmary\n"),
+        file(HEAD, "## S\u{209d}mmary\n"),
         "no frontmatter\r\n## Summary\n".to_owned(),
     ] {
         let dir = tempfile::tempdir().unwrap();

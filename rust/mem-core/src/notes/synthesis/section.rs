@@ -7,7 +7,7 @@
 //! before it writes.
 
 use super::covered::{Unjudged, topics_of};
-use super::headings::{handle_of, headings};
+use super::headings::{handle_of, headings, vouched};
 use crate::frontmatter;
 use crate::py;
 use crate::py::repr::repr_str;
@@ -67,7 +67,7 @@ pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
     let first = text[..parts.end()].matches('\n').count();
     let lines: Vec<&str> = text.split('\n').collect();
     let found = headings(&lines, first);
-    if found.iter().any(|(_, heading)| !heading.is_ascii()) {
+    if found.iter().any(|(_, heading)| !vouched(heading)) {
         return Err(Unjudged);
     }
     let sections = found
@@ -164,8 +164,8 @@ pub(super) fn add(
     }
     let doc = parse(file).map_err(|_| "a file Python reads differently")?;
     let heading = py::squash(heading);
-    if !heading.is_ascii() {
-        return Err("a heading with an accent".into());
+    if !vouched(&heading) {
+        return Err("a heading with a character Python's Unicode may read differently".into());
     }
     let handle = handle_of(&heading);
     if handle.is_empty() {
@@ -422,8 +422,8 @@ pub(super) fn renamed(
     let doc = parse(file).map_err(|_| "a file Python reads differently")?;
     let at = lone_section(&doc, name, handle)?;
     let heading = py::squash(heading);
-    if !heading.is_ascii() {
-        return Err("a heading with an accent".into());
+    if !vouched(&heading) {
+        return Err("a heading with a character Python's Unicode may read differently".into());
     }
     let new = handle_of(&heading);
     if new.is_empty() {
