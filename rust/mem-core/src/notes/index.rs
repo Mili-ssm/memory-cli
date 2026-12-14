@@ -3,7 +3,7 @@
 //! Python: a write error (permissions, a full disk) can leave the earlier READMEs already written.
 
 use super::check::Problem;
-use super::discover::{discover_notes, read_text};
+use super::discover::{Overlay, discover_notes, discover_notes_over, normalized, read_text};
 use super::meta::get;
 use super::topics::Topics;
 use super::{Note, Stop};
@@ -281,7 +281,20 @@ fn purpose(folder: &str, domain: &str) -> String {
     }
 }
 
-fn targets(root: &Path, notes: &[Note], topics: &Topics) -> Result<Vec<Target>, Stop> {
+/// A README as the store would have it once `overlay` is written: `None` when it is no file.
+fn readme_text(path: &Path, rel: &str, overlay: Overlay) -> Option<Result<String, String>> {
+    match overlay.iter().find(|(r, _)| r == rel) {
+        Some((_, text)) => text.as_deref().map(|text| Ok(normalized(text))),
+        None => files::is_file(path).then(|| read_text(path)),
+    }
+}
+
+fn targets(
+    root: &Path,
+    notes: &[Note],
+    topics: &Topics,
+    overlay: Overlay,
+) -> Result<Vec<Target>, Stop> {
     let mut found = Vec::new();
     let target = |rel: String, block: String, default: Option<String>| Target {
         path: root.join(&rel),
@@ -298,7 +311,7 @@ fn targets(root: &Path, notes: &[Note], topics: &Topics) -> Result<Vec<Target>, 
         for domain in domains(topics) {
             let rel = format!("{folder}/{domain}/README.md");
             let has_notes = !domain_notes(notes, folder, domain).is_empty();
-            if !has_notes && !files::is_file(&root.join(&rel)) {
+            if !has_notes && readme_text(&root.join(&rel), &rel, overlay).is_none() {
                 continue;
             }
             let block = render_domain(folder, domain, notes, topics)?;
@@ -313,17 +326,17 @@ fn targets(root: &Path, notes: &[Note], topics: &Topics) -> Result<Vec<Target>, 
 }
 
 /// The README text with its block rewritten; `None` when nothing is to be written.
-fn new_text(target: &Target) -> Result<Option<String>, Stop> {
+fn new_text(target: &Target, overlay: Overlay) -> Result<Option<String>, Stop> {
     let refused = |error: String| Stop::Message(format!("{}: {error}", target.rel));
-    if !files::is_file(&target.path) {
+    let Some(read) = readme_text(&target.path, &target.rel, overlay) else {
         return match &target.default {
             None => Ok(None),
             Some(default) => with_index(default, &target.block)
                 .map(Some)
                 .map_err(refused),
         };
-    }
-    let text = read_text(&target.path).map_err(refused)?;
+    };
+    let text = read.map_err(refused)?;
     let new = with_index(&text, &target.block).map_err(refused)?;
     Ok((new != text).then_some(new))
 }
@@ -344,7 +357,7 @@ pub(super) fn stale_indexes(
     topics: &Topics,
 ) -> Result<Vec<Problem>, Stop> {
     let mut problems = Vec::new();
-    for target in targets(root, notes, topics)? {
+    for target in targets(root, notes, topics, &[])? {
         if !files::is_file(&target.path) {
             if target.default.is_some() {
                 problems.push(Problem::new(
@@ -385,15 +398,15 @@ fn has_stand_in(rel: &str) -> bool {
 }
 
 /// Every README that must change, rendered; the first refusal stops the whole.
-fn pending(root: &Path) -> Result<Vec<(Target, String)>, Stop> {
+fn pending(root: &Path, overlay: Overlay) -> Result<Vec<(Target, String)>, Stop> {
     let topics = Topics::load(root)?;
-    let notes = discover_notes(root);
+    let notes = discover_notes_over(root, overlay);
     if notes.iter().any(|n| has_stand_in(&n.rel)) {
         return Err(Stop::Unsupported);
     }
     let mut pending = Vec::new();
-    for target in targets(root, &notes, &topics)? {
-        if let Some(new) = new_text(&target)? {
+    for target in targets(root, &notes, &topics, overlay)? {
+        if let Some(new) = new_text(&target, overlay)? {
             pending.push((target, new));
         }
     }
@@ -407,7 +420,7 @@ fn pending(root: &Path) -> Result<Vec<(Target, String)>, Stop> {
 pub(super) fn listing_paths(root: &Path) -> Result<Vec<PathBuf>, Stop> {
     let topics = Topics::load(root)?;
     let notes = discover_notes(root);
-    Ok(targets(root, &notes, &topics)?
+    Ok(targets(root, &notes, &topics, &[])?
         .into_iter()
         .map(|target| target.path)
         .collect())
@@ -418,7 +431,16 @@ pub(super) fn listing_paths(root: &Path) -> Result<Vec<PathBuf>, Stop> {
 /// # Errors
 /// As [`apply_index`] up to its first write.
 pub fn check_index(root: &Path) -> Result<(), Stop> {
-    pending(root).map(drop)
+    pending(root, &[]).map(drop)
+}
+
+/// [`check_index`] on the store as it would be once `overlay` is written (a file's new text, or `None` for a file
+/// that is gone): the verdict of the rebuild that follows a group undo, before its first write.
+///
+/// # Errors
+/// As [`apply_index`] up to its first write.
+pub fn check_index_after(root: &Path, overlay: &[(String, Option<String>)]) -> Result<(), Stop> {
+    pending(root, overlay).map(drop)
 }
 
 /// The index blocks, rendered and accepted, not yet written.
@@ -451,7 +473,7 @@ impl Rendered {
 /// # Errors
 /// As [`apply_index`] up to its first write.
 pub fn render_pending(root: &Path) -> Result<Rendered, Stop> {
-    pending(root).map(Rendered)
+    pending(root, &[]).map(Rendered)
 }
 
 /// Rewrites every index block and returns the store-relative paths that changed.

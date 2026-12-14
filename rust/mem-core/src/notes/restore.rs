@@ -10,7 +10,7 @@
 //! around the decision and the writes.
 
 use super::Stop;
-use super::index::{apply_index, check_index};
+use super::index::{apply_index, check_index_after};
 use super::rename::rename_message;
 use super::resolve::{Resolved, handle as note_handle, resolve_note};
 use super::stats::is_index_readme;
@@ -144,6 +144,25 @@ fn current(store: &Path, member: &GroupMember) -> Result<bool, Outcome> {
     Ok(member.after.as_deref() == Some(&sha256_hex(&bytes)))
 }
 
+/// The files the undo of `members` leaves, in memory: each member's text back at its origin, a renamed note gone.
+fn after_undo(members: &[GroupMember]) -> Vec<(String, Option<String>)> {
+    let mut files: Vec<(String, Option<String>)> = Vec::new();
+    let mut set = |rel: &str, text: Option<String>| {
+        files.retain(|(r, _)| r != rel);
+        files.push((rel.to_owned(), text));
+    };
+    for member in members {
+        set(
+            member.from.as_deref().unwrap_or(&member.handle),
+            Some(member.before.clone()),
+        );
+        if member.from.is_some() {
+            set(&member.handle, None);
+        }
+    }
+    files
+}
+
 /// `_restore_group`'s decisions: the members to undo, or the refusal when any changed since.
 fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outcome> {
     let Some(id) = logged.group.clone() else {
@@ -182,7 +201,7 @@ fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outco
         ));
     }
     let rebuild = !any_listing || dropped;
-    if rebuild && check_index(store).is_err() {
+    if rebuild && check_index_after(store, &after_undo(&kept)).is_err() {
         return Err(Outcome::unported("an index this port does not judge"));
     }
     group_writable(store, &kept)?;
@@ -554,6 +573,21 @@ mod tests {
         assert_eq!(handles, ["knowledge/a/README.md", "knowledge/a/alpha.md"]);
         // a listing as the action left it is not rebuilt; one that changed would be
         assert!(!group.rebuild);
+    }
+
+    #[test]
+    fn the_index_is_judged_on_the_texts_the_undo_puts_back() {
+        let dir = store();
+        let paper = "literature/a/p.md";
+        let text = |year: &str| format!("---\ntitle: P\nyear: {year}\n---\nB\n");
+        write(dir.path(), paper, &text("2020"));
+        let big = text(&"9".repeat(40)).replace('\n', "\\n");
+        let digest = crate::platform::file_journal::sha256_hex(text("2020").as_bytes());
+        let log = format!(
+            "{{\"t\": \"2026-12-01T10:00:00Z\", \"action\": \"edit\", \"handle\": \"{paper}\", \"before\": \"{big}\", \"group\": \"g\", \"after\": \"{digest}\"}}\n"
+        );
+        write(dir.path(), ".curation-log", &log);
+        assert!(matches!(plan(dir.path(), "p"), Err(Outcome::Defer(_))));
     }
 
     #[test]

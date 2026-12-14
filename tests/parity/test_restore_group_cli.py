@@ -300,7 +300,24 @@ def test_a_member_marked_undone_is_not_undone_again(lone, machine, tmp_path):
 # --- what goes to Python ------------------------------------------------------------------------------------------
 
 
+PAPER = "literature/cache/a-paper.md"
+
+
+def paper(year: str) -> str:
+    return f"---\ntitle: A paper\nyear: {year}\ntopics: [cache]\nkind: paper\nlevel: basic\n---\n\nText.\n"
+
+
+def paper_group(work: Path) -> None:
+    """The paper as the action left it is fine; the text the undo puts back has a year the index cannot judge."""
+    (store_of(work) / PAPER).parent.mkdir(parents=True, exist_ok=True)
+    (store_of(work) / PAPER).write_text(paper("2020"), encoding="utf-8", newline="\n")
+    entry = line(PAPER, paper("1" + "0" * 39), sha(paper("2020")))
+    (store_of(work) / ".curation-log").write_text(entry, encoding="utf-8", newline="")
+
+
+PAPER_CASE = "member-whose-restored-text-the-index-cannot-judge"
 DEFERRED = {
+    PAPER_CASE: paper_group,
     "group-of-another-kind": stored_log(line(TOKEN, "old\n", sha(STORE_FILES[TOKEN]), group=7)),
     "member-outside-the-store": stored_log(
         line(TOKEN, "old\n", sha(STORE_FILES[TOKEN])), line("../outside.md", "old\n", "0" * 64)
@@ -318,7 +335,7 @@ DEFERRED = {
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
-    args = [restore("retry-with-a-token")]
+    args = [restore("a-paper" if case == PAPER_CASE else "retry-with-a-token")]
     if (
         case != "member-with-an-origin-that-is-no-text"
     ):  # Python fails with a traceback that names its own path
