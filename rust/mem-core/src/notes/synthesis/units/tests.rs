@@ -55,14 +55,17 @@ fn the_fingerprint_and_units_are_the_ones_python_computes() {
 
 #[test]
 fn a_part_the_parser_does_not_read_as_python_does_is_not_judged() {
-    for text in [
-        "A\u{301}.",
-        "Fact.[a](../knowledge/q/n%ff.md)",
-        "Fact.[a](../knowledge/q/n%23.md)",
-    ] {
+    for text in ["A\u{301}.", "Fact.[a](../knowledge/q/n%23.md)"] {
         assert_eq!(fingerprint(text), None, "{text:?}");
         assert_eq!(unit_texts(text), None, "{text:?}");
     }
+}
+
+#[test]
+fn an_escape_decoded_into_a_replacement_character_is_judged() {
+    let text = "Fact.[a](../knowledge/q/n%ff.md)";
+    assert_eq!(unit_texts(text), Some(vec![text]));
+    assert!(fingerprint(text).is_some());
 }
 
 #[test]

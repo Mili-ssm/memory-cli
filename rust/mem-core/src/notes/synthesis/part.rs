@@ -150,7 +150,7 @@ pub(in crate::notes) fn body_text(
 /// The file a link of a part names, as `_target_problem` sees it: where it resolves and whether that is a note of
 /// the store. `None` for a target this port cannot resolve as Python does.
 pub(super) fn target_of(root: &Path, target: &str) -> Option<Target> {
-    if target.contains(['%', '\\', '\0']) {
+    if target.contains(['\\', '\0']) {
         return None;
     }
     let file = target.split('#').next().unwrap_or("");

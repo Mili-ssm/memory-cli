@@ -1,6 +1,6 @@
 //! The units of a part and its fingerprint (`syntheses/units.py` `units` and `fingerprint`), for a part this port
 //! judges as Python does: characters whose class it knows (`chars.rs`) and no link target with a `%` escape that
-//! Python decodes into a replacement character or a `#` (`py/quote.rs`). Code, carriage returns, Latin accents and
+//! Python decodes into a `#` (`py/quote.rs`). Code, carriage returns, Latin accents and
 //! other escapes are read as Python reads them. Any other part gives `None` and the command that asked hands the
 //! call to Python.
 
@@ -106,11 +106,11 @@ fn normalized(path: &str) -> String {
 }
 
 /// `units._note_key(target)` with its unquoting: the key of a target as the note the `target` argument of
-/// `note_fingerprint` names it. `None` where Python decodes an escape into a replacement character, or the path
+/// `note_fingerprint` names it. `None` where the path
 /// is absolute (`posixpath.normpath` keeps its slashes).
 fn exact_key(target: &str) -> Option<String> {
-    let file = unquote(target.split('#').next().unwrap_or(""))?;
-    let path = unquote(&file)?;
+    let file = unquote(target.split('#').next().unwrap_or(""));
+    let path = unquote(&file);
     if path.starts_with('/') {
         return None;
     }
@@ -119,7 +119,7 @@ fn exact_key(target: &str) -> Option<String> {
 
 /// The key a reference link names: `_note_key` of its `Unit.refs` entry, which `_file_part` has already unquoted.
 fn reference_key(target: &str) -> Option<String> {
-    exact_key(&unquote(target.split('#').next().unwrap_or(""))?)
+    exact_key(&unquote(target.split('#').next().unwrap_or("")))
 }
 
 /// The target of a reference link in `text`: `[label](target)` with `label_end` at the `]`.

@@ -65,12 +65,12 @@ fn every_refusal_has_pythons_words() {
 #[test]
 fn a_part_or_link_that_is_not_judged_gives_none() {
     for part in [
-        format!("One.[m](../knowledge/q/m%ff.md)\n\nSources: [n]({N})"),
+        format!("One.[m](../knowledge/q/m%23.md)\n\nSources: [n]({N})"),
         format!("One \u{301}.\n\nSources: [n]({N})"),
     ] {
         assert_eq!(add(&part, 1, N), None, "{part:?}");
     }
-    let escaped = format!("One.\n\nSources: [n]({N}), [x](../knowledge/q/m%ff.md)");
+    let escaped = format!("One.\n\nSources: [n]({N}), [x](../knowledge/q/m%23.md)");
     assert_eq!(add(&escaped, 1, N), None);
 }
 

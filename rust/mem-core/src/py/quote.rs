@@ -1,18 +1,18 @@
-//! `urllib.parse.unquote` for the texts whose result needs no replacement character.
+//! `urllib.parse.unquote`.
 
-/// `unquote(text)`: each run of ASCII characters has its `%XX` escapes read as bytes and decoded as UTF-8. `None`
-/// where Python would put a replacement character for an invalid sequence.
+/// `unquote(text)`: each run of ASCII characters has its `%XX` escapes read as bytes and decoded as UTF-8, an invalid
+/// sequence becoming one U+FFFD per maximal subpart (`errors="replace"`, as `String::from_utf8_lossy` does).
 #[must_use]
-pub fn unquote(text: &str) -> Option<String> {
+pub fn unquote(text: &str) -> String {
     if !text.contains('%') {
-        return Some(text.to_owned());
+        return text.to_owned();
     }
     let mut out = String::new();
     let mut rest = text;
     while !rest.is_empty() {
         let ascii = rest.find(|c: char| !c.is_ascii()).unwrap_or(rest.len());
         if ascii > 0 {
-            out.push_str(&String::from_utf8(decode(&rest.as_bytes()[..ascii])).ok()?);
+            out.push_str(&String::from_utf8_lossy(&decode(&rest.as_bytes()[..ascii])));
             rest = &rest[ascii..];
         } else {
             let length = rest.find(|c: char| c.is_ascii()).unwrap_or(rest.len());
@@ -20,7 +20,7 @@ pub fn unquote(text: &str) -> Option<String> {
             rest = &rest[length..];
         }
     }
-    Some(out)
+    out
 }
 
 fn decode(run: &[u8]) -> Vec<u8> {
@@ -59,14 +59,25 @@ mod tests {
             ("plain", "plain"),
             ("%25", "%"),
         ] {
-            assert_eq!(unquote(text).as_deref(), Some(plain), "{text}");
+            assert_eq!(unquote(text), plain, "{text}");
         }
     }
 
     #[test]
-    fn an_invalid_sequence_is_not_judged() {
-        for text in ["%C3", "%ff", "%C3é%A9", "a%E2%82"] {
-            assert_eq!(unquote(text), None, "{text}");
+    fn an_invalid_sequence_becomes_replacement_characters_as_python_decodes_it() {
+        // Expected values from `urllib.parse.unquote` (CPython 3.15 and 3.12 agree).
+        for (text, plain) in [
+            ("%C3", "\u{fffd}"),
+            ("%ff", "\u{fffd}"),
+            ("%C3é%A9", "\u{fffd}é\u{fffd}"),
+            ("a%E2%82", "a\u{fffd}"),
+            ("%E2%82x", "\u{fffd}x"),
+            ("%F0%9F%98", "\u{fffd}"),
+            ("%C0%80", "\u{fffd}\u{fffd}"),
+            ("%ED%A0%80", "\u{fffd}\u{fffd}\u{fffd}"),
+            ("%F4%90%80%80", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+        ] {
+            assert_eq!(unquote(text), plain, "{text}");
         }
     }
 }
