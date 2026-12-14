@@ -1,4 +1,5 @@
 use super::*;
+use crate::py;
 
 fn paths(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -10,9 +11,13 @@ fn paths_are_split_stripped_and_filtered() {
     assert_eq!(split_paths(" , "), Vec::<String>::new());
 }
 
+fn python(message: &str) -> Result<Vec<String>, Refusal> {
+    Err(Refusal::Python(message.to_owned()))
+}
+
 #[test]
-fn a_path_python_refuses_is_refused() {
-    let all = |_: &str| true;
+fn a_path_python_refuses_is_refused_in_its_words() {
+    let all = |_: &str| Ok(true);
     for bad in [
         "/abs",
         "a//b",
@@ -24,12 +29,26 @@ fn a_path_python_refuses_is_refused() {
         "./.memory/x",
         ".memory/a",
     ] {
-        assert!(covered(&paths(&[bad]), &all).is_err(), "{bad}");
+        let words = format!(
+            "invalid path {}: relative, `/`-separated, no `,` or `|`, not in .memory/",
+            py::repr::repr(bad)
+        );
+        assert_eq!(covered("t", &paths(&[bad]), &all), python(&words), "{bad}");
     }
-    assert!(covered(&[], &all).is_err());
-    assert!(covered(&paths(&["a"]), &|_| false).is_err());
     assert_eq!(
-        covered(&paths(&["a", ".", "a", "memory/x", "a/.memory"]), &all),
+        covered("t", &[], &all),
+        python("a part must cover at least one path")
+    );
+    assert_eq!(
+        covered("t", &paths(&["a"]), &|_| Ok(false)),
+        python("the path 'a' does not exist in t")
+    );
+    assert_eq!(
+        covered("t", &paths(&["a"]), &|_| Err("odd")),
+        Err(Refusal::Unjudged("odd"))
+    );
+    assert_eq!(
+        covered("t", &paths(&["a", ".", "a", "memory/x", "a/.memory"]), &all),
         Ok(paths(&["a", ".", "memory/x", "a/.memory"]))
     );
 }
@@ -61,17 +80,38 @@ fn a_part_is_cleaned_or_refused() {
         ("My Part", "my-part")
     );
     assert_eq!(part.body, "text\nmore");
-    for (heading, body) in [
-        ("#x", "t"),
-        ("---", "t"),
-        ("é", "t"),
-        ("h", ""),
-        ("h", "## inner"),
-        ("h", "```\nopen"),
-        ("h", "Covers: a | updated 2026-12-08 at no-commit"),
+    for (heading, body, words) in [
+        (
+            "#x",
+            "t",
+            "the heading must not start with `#`: the tool writes the `## `",
+        ),
+        ("---", "t", "the heading has no letters or digits"),
+        ("   ", "t", "the heading has no letters or digits"),
+        ("h", "", "the text is empty"),
+        (
+            "h",
+            "## inner",
+            "the text contains a `## ` heading: a part is one heading and its text",
+        ),
+        (
+            "h",
+            "```\nopen",
+            "the text leaves a code fence open: close it",
+        ),
+        (
+            "h",
+            "Covers: a | updated 2026-12-08 at no-commit",
+            "the text contains a stamp line: the tool writes the stamp",
+        ),
     ] {
-        assert!(clean_part(heading, body).is_err(), "{heading:?} {body:?}");
+        assert_eq!(
+            clean_part(heading, body).err(),
+            Some(Refusal::Python(words.to_owned())),
+            "{heading:?} {body:?}"
+        );
     }
+    assert!(matches!(clean_part("é", "t"), Err(Refusal::Unjudged(_))));
     assert!(clean_part("h", "```\n## in code\n```").is_ok());
 }
 
@@ -95,6 +135,7 @@ fn a_part_is_added_or_replaced_in_place() {
     let first = fresh("plans", &built(None), "2026-12-01").expect("fresh");
     let other = clean_part("Other", "more").expect("clean");
     let added = merged(
+        "plans.md",
         &first,
         "other",
         &block(&other, &paths(&["c"]), "2026-12-08", Some("0123456789ab")),
@@ -107,6 +148,7 @@ fn a_part_is_added_or_replaced_in_place() {
     );
     let part = clean_part("Part", "new text").expect("clean");
     let replaced = merged(
+        "plans.md",
         &added,
         "part",
         &block(&part, &paths(&["a"]), "2026-12-09", None),
@@ -120,19 +162,48 @@ fn a_part_is_added_or_replaced_in_place() {
 }
 
 #[test]
-fn a_file_python_refuses_or_reads_differently_is_refused() {
+fn a_file_python_refuses_is_refused_in_its_words() {
+    let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
+    let block = built(None);
+    let titleless = "no valid frontmatter with a title";
+    let again = "\n## part\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n";
+    for (text, words) in [
+        (
+            good.replace("title: Plans\n", "title: 3\n"),
+            titleless.to_owned(),
+        ),
+        (good.replace("title: Plans\n", ""), titleless.to_owned()),
+        ("no frontmatter\n".to_owned(), titleless.to_owned()),
+        (
+            good.replace("Covers: a, b | updated 2026-12-08 at no-commit", "no stamp"),
+            "the part `Part` (line 7) does not end with a stamp".to_owned(),
+        ),
+        (
+            format!("{good}{again}"),
+            "the heading `part` (line 13) has an empty or repeated handle".to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            merged("plans.md", &text, "part", &block, "2026-12-08").err(),
+            Some(Refusal::Python(format!("plans.md: {words}"))),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_this_port_reads_differently_is_unjudged() {
     let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
     let block = built(None);
     for text in [
         good.replace('\n', "\r\n"),
-        good.replace("title: Plans\n", "title: 3\n"),
-        good.replace("title: Plans\n", ""),
-        good.replace("Covers: a, b | updated 2026-12-08 at no-commit", "no stamp"),
-        format!("{good}\n## Part\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"),
-        "no frontmatter\n".to_owned(),
+        format!("{good}\n## \u{e9}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"),
     ] {
         assert!(
-            merged(&text, "part", &block, "2026-12-08").is_err(),
+            matches!(
+                merged("plans.md", &text, "part", &block, "2026-12-08"),
+                Err(Refusal::Unjudged(_))
+            ),
             "{text:?}"
         );
     }

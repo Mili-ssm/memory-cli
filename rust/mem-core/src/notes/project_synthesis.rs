@@ -1,12 +1,13 @@
 //! `mem project-synthesis add` (`commands/synthesis.py` `_ps_add`, `syntheses/project.py` `write_part`): a part, with
 //! the stamp of the commit it was written at, written into one of the four syntheses of a project's memory folder.
 //!
-//! Native for a call that Python answers with success. The decisions come first and any of them can hand the call to
-//! Python: the project and its folders, the text, the secret scan, the paths against the working tree, the symlink
-//! guard (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the writes, in Python's
-//! order: the folder (a new file only), the file. Python takes no write lock, writes no usage line and refreshes no
-//! registry for this command. The warning about uncommitted files comes after the write, from what git said before it
-//! (the write touches only the memory folder, which the freshness check leaves out).
+//! Native for a call that Python answers with success, and for the refusals it words in `ProjectSynthesisError` (paths,
+//! heading, text, a file that does not load: `mem: <message>`, exit 2). The decisions come first and any of them can
+//! hand the call to Python: the project and its folders, the text, the secret scan, the paths against the working
+//! tree, the symlink guard (`refuse_symlink_chain`), the plan in `plan.rs`, the git state in `tree.rs`. Then the
+//! writes, in Python's order: the folder (a new file only), the file. Python takes no write lock, writes no usage line
+//! and refreshes no registry for this command. The warning about uncommitted files comes after the write, from what
+//! git said before it (the write touches only the memory folder, which the freshness check leaves out).
 
 mod load;
 mod manage;
@@ -21,6 +22,7 @@ use crate::config::Env;
 use crate::files;
 use crate::memories::locations::Locations;
 use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen_refusing};
+use crate::platform::files::exists_reads_false;
 use crate::platform::safe_io;
 use crate::platform::sandbox;
 use crate::py;
@@ -98,6 +100,37 @@ fn target_is_usable(memory: &Path, folder: &Path, path: &Path) -> bool {
         }
 }
 
+/// What Python says of a refusal (`mem: <message>`, exit 2), or the hand-over for a shape this port does not judge.
+fn answered(refusal: plan::Refusal) -> Outcome {
+    match refusal {
+        plan::Refusal::Python(message) => done(String::new(), format!("mem: {message}\n"), 2),
+        plan::Refusal::Unjudged(why) => Outcome::unported(why),
+    }
+}
+
+/// `_check_paths` of the working tree `top`: the clean list of paths or Python's refusal. The existence test follows
+/// what `Path.exists` ignores. Shared by `add` and `confirm`, which Python also gives the same function.
+fn check_paths(top: &Path, listed: &[String]) -> Result<Vec<String>, plan::Refusal> {
+    // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
+    if cfg!(windows) && listed.iter().any(|p| p.contains(':')) {
+        return Err("a path Python joins differently".into());
+    }
+    let Some(tree) = top.file_name().and_then(|name| name.to_str()) else {
+        return Err("a working tree whose name Python words differently".into());
+    };
+    let exists = |p: &str| match std::fs::metadata(top.join(p)) {
+        Ok(_) => Ok(true),
+        Err(e) if exists_reads_false(&e) => Ok(false),
+        Err(_) => Err("a path whose test fails in a way Python words differently"),
+    };
+    plan::covered(tree, listed, &exists)
+}
+
+/// `--paths` as `_check_paths` cleans it, or Python's refusal.
+fn covered_paths(top: &Path, arg: &str) -> Result<Vec<String>, Outcome> {
+    check_paths(top, &plan::split_paths(arg)).map_err(answered)
+}
+
 /// The new text of the file, from what is on disk now.
 fn new_text(
     path: &Path,
@@ -115,7 +148,7 @@ fn new_text(
     let Some(text) = text else {
         return defer_unported("a synthesis that cannot be read");
     };
-    plan::merged(&text, &part.handle, block, today).or_else(defer_unported)
+    plan::merged(&format!("{name}.md"), &text, &part.handle, block, today).map_err(answered)
 }
 
 /// Runs `mem project-synthesis add`: the answer, or `Defer` before anything was written.
@@ -134,10 +167,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     let Some(body) = read_body(call.body_file, call.stdin) else {
         return defer_unported("a text Python reads differently or refuses");
     };
-    let listed = plan::split_paths(call.paths);
-    // a drive-relative path (`C:x`) makes Python's join leave the tree: Python's to refuse
-    let exists = |p: &str| !(cfg!(windows) && p.contains(':')) && top.join(p).exists();
-    let paths = plan::covered(&listed, &exists).or_else(defer_unported)?;
+    let paths = covered_paths(&top, call.paths)?;
     screen_refusing(
         call.env,
         (&[call.heading, &body], &[]),
@@ -150,7 +180,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     if !target_is_usable(&memory, &folder, &path) {
         return defer_unported("a path Python refuses or cannot make");
     }
-    let part = plan::clean_part(call.heading, &body).or_else(defer_unported)?;
+    let part = plan::clean_part(call.heading, &body).map_err(answered)?;
     let block = plan::block(&part, &paths, call.today, head.as_deref());
     let text = new_text(&path, call.name, &part, &block, call.today)?;
     if let Err(error) = write(&folder, &path, &text) {

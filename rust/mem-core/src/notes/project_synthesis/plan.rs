@@ -12,25 +12,49 @@ use crate::yaml::{self, Profile, Value};
 
 pub(super) type Refused = &'static str;
 
+/// Why a part is not written: Python's own refusal (its words, exit 2), or a shape this port does not judge.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    Python(String),
+    Unjudged(Refused),
+}
+
+impl From<Refused> for Refusal {
+    fn from(why: Refused) -> Self {
+        Refusal::Unjudged(why)
+    }
+}
+
+fn refuse<T>(message: &str) -> Result<T, Refusal> {
+    Err(Refusal::Python(message.to_owned()))
+}
+
 const PROJECT_DIR: &str = ".memory";
 const NO_COMMIT: &str = "no-commit";
 
-/// `_check_paths` without the existence test: the clean list of paths (each once, in order) or the refusal.
-/// `exists` says whether a path is in the working tree.
+/// `_check_paths`: the clean list of paths (each once, in order) or the refusal. `tree` is the working tree's name;
+/// `exists` says whether a path is in it (`Err` when the test fails in a way this port does not judge).
 pub(super) fn covered(
+    tree: &str,
     paths: &[String],
-    exists: &dyn Fn(&str) -> bool,
-) -> Result<Vec<String>, Refused> {
+    exists: &dyn Fn(&str) -> Result<bool, Refused>,
+) -> Result<Vec<String>, Refusal> {
     if paths.is_empty() {
-        return Err("a part that covers no path");
+        return refuse("a part must cover at least one path");
     }
     let mut clean: Vec<String> = Vec::new();
     for path in paths {
         if bad_path(path) {
-            return Err("a path Python refuses");
+            return refuse(&format!(
+                "invalid path {}: relative, `/`-separated, no `,` or `|`, not in .memory/",
+                py::repr::repr(path)
+            ));
         }
-        if !exists(path) {
-            return Err("a path that does not exist");
+        if !exists(path)? {
+            return refuse(&format!(
+                "the path {} does not exist in {tree}",
+                py::repr::repr(path)
+            ));
         }
         if !clean.contains(path) {
             clean.push(path.clone());
@@ -75,17 +99,17 @@ pub(super) struct Cleaned {
 }
 
 /// `_clean_part` and `_check_body`.
-pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, Refused> {
+pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, Refusal> {
     let heading = py::squash(heading);
     if heading.starts_with('#') {
-        return Err("a heading that starts with #");
+        return refuse("the heading must not start with `#`: the tool writes the `## `");
     }
     if !heading.is_ascii() {
-        return Err("a heading with an accent");
+        return Err("a heading with an accent".into());
     }
     let handle = handle_of(&heading);
     if handle.is_empty() {
-        return Err("a heading with no letters or digits");
+        return refuse("the heading has no letters or digits");
     }
     let body = body.replace("\r\n", "\n").trim_matches('\n').to_owned();
     check_body(&body)?;
@@ -96,9 +120,9 @@ pub(super) fn clean_part(heading: &str, body: &str) -> Result<Cleaned, Refused> 
     })
 }
 
-fn check_body(body: &str) -> Result<(), Refused> {
+fn check_body(body: &str) -> Result<(), Refusal> {
     if body.is_empty() {
-        return Err("an empty text");
+        return refuse("the text is empty");
     }
     let found = |text: &str| {
         let lines: Vec<&str> = text.split('\n').collect();
@@ -107,16 +131,16 @@ fn check_body(body: &str) -> Result<(), Refused> {
             .map(|(_, heading)| (*heading).to_owned())
     };
     if found(&format!("---\nx: 1\n---\n{body}")).is_some() {
-        return Err("a heading in the text");
+        return refuse("the text contains a `## ` heading: a part is one heading and its text");
     }
     if found(&format!("---\nx: 1\n---\n{body}\n## probe")).as_deref() != Some("probe") {
-        return Err("a code fence left open");
+        return refuse("the text leaves a code fence open: close it");
     }
     if body
         .split('\n')
         .any(|line| is_stamp(line.trim_end_matches(py::is_space)))
     {
-        return Err("a stamp line in the text");
+        return refuse("the text contains a stamp line: the tool writes the stamp");
     }
     Ok(())
 }
@@ -217,18 +241,25 @@ pub(super) fn fresh(name: &str, block: &[String], today: &str) -> Result<String,
 /// The lines of a file, and the line and handle of each of its parts.
 type Parsed<'a> = (Vec<&'a str>, Vec<(usize, String)>);
 
-fn parts_of(text: &str) -> Result<Parsed<'_>, Refused> {
+fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
     if text.contains(['\r', '\u{feff}']) {
-        return Err("a file with a carriage return or a byte order mark");
+        return Err("a file with a carriage return or a byte order mark".into());
+    }
+    // `_check_frontmatter`, then `_parse_part` for each part in order: the first refusal is the one Python words
+    let titled = match frontmatter::split(text) {
+        None => false,
+        Some(parts) => match yaml::load(&parts.head(), Profile::Safe) {
+            Ok(Value::Map(pairs)) => pairs
+                .iter()
+                .any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")),
+            Ok(_) => false,
+            Err(_) => return Err("a frontmatter Python refuses".into()),
+        },
+    };
+    if !titled {
+        return refuse(&format!("{file}: no valid frontmatter with a title"));
     }
     let parts = frontmatter::split(text).ok_or("a file with no frontmatter")?;
-    let meta =
-        yaml::load(&parts.head(), Profile::Safe).map_err(|_| "a frontmatter Python refuses")?;
-    let titled = matches!(&meta, Value::Map(pairs)
-        if pairs.iter().any(|(k, v)| matches!((k, v), (Value::Str(k), Value::Str(_)) if k == "title")));
-    if !titled {
-        return Err("a frontmatter with no title");
-    }
     let lines: Vec<&str> = text.split('\n').collect();
     let first = text[..parts.end()].matches('\n').count();
     let found = headings(&lines, first);
@@ -239,14 +270,20 @@ fn parts_of(text: &str) -> Result<Parsed<'_>, Refused> {
             .iter()
             .rfind(|line| !py::strip(line).is_empty());
         if !last.is_some_and(|line| is_stamp(line)) {
-            return Err("a part that does not end with a stamp");
+            return refuse(&format!(
+                "{file}: the part `{heading}` (line {}) does not end with a stamp",
+                at + 1
+            ));
         }
         if !heading.is_ascii() {
-            return Err("a heading with an accent");
+            return Err("a heading with an accent".into());
         }
         let handle = handle_of(heading);
         if handle.is_empty() || handles.iter().any(|(_, seen)| *seen == handle) {
-            return Err("a heading with an empty or repeated handle");
+            return refuse(&format!(
+                "{file}: the heading `{heading}` (line {}) has an empty or repeated handle",
+                at + 1
+            ));
         }
         handles.push((*at, handle));
     }
@@ -256,12 +293,13 @@ fn parts_of(text: &str) -> Result<Parsed<'_>, Refused> {
 /// `_merged`: the file's text with `block` in place of the part of `handle`, or after the last part when there is
 /// none, and `updated` set to `today`.
 pub(super) fn merged(
+    file: &str,
     text: &str,
     handle: &str,
     block: &[String],
     today: &str,
-) -> Result<String, Refused> {
-    let (lines, parts) = parts_of(text)?;
+) -> Result<String, Refusal> {
+    let (lines, parts) = parts_of(file, text)?;
     let mut lines: Vec<String> = lines.into_iter().map(str::to_owned).collect();
     if let Some(n) = parts.iter().position(|(_, seen)| seen == handle) {
         let end = parts.get(n + 1).map_or(lines.len(), |(next, _)| *next);
