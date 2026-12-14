@@ -9,8 +9,10 @@
 //! written.
 //!
 //! `--done` (`curate_done`) records the pass over the same folders: the decision keys and the day, in the two state
-//! files of the data folder, one after the other as Python writes them. A store that is a git repository would also
-//! be committed (`_curate_commit_pass`); that path is Python's, so such a call is a deferral.
+//! files of the data folder, one after the other as Python writes them. A store that is a git repository is then
+//! committed and synced, and its curation logs trimmed (`_curate_commit_pass`): the caller passes the validator
+//! (`mem check` sits above this module). What the commit point or the trim leave to Python (`point::decide`,
+//! `sync::start`, `trim::unread`) is a deferral settled before the first write.
 
 mod done;
 mod new_since;
@@ -26,6 +28,11 @@ use super::{
 use crate::config::{Env, STORE_MARKER, data_dir};
 use crate::files::{self, is_dir, is_link, resolve};
 use crate::platform::safe_io::replace_file;
+use crate::store_history::auto_state::run_lock_held;
+use crate::store_history::git_run::Process;
+use crate::store_history::point::{self, Commit};
+use crate::store_history::sync::Sync;
+use crate::store_history::trim;
 pub use new_since::{MemoryFiles, memory_files};
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;
@@ -338,13 +345,13 @@ fn write_state(path: &Path, text: &str) -> Result<(), Outcome> {
 /// Runs `mem curate --done` for the scopes asked: records the keys and the day of the folders covered and says how
 /// many items each held.
 #[must_use]
-pub fn curate_done(call: &Call<'_>) -> Outcome {
-    match record(call) {
+pub fn curate_done(call: &Call<'_>, commit: &Commit<'_>) -> Outcome {
+    match record(call, commit) {
         Ok(outcome) | Err(outcome) => outcome,
     }
 }
 
-fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
+fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
     let loaded = load(call, &places)?;
     let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
@@ -352,16 +359,19 @@ fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
     };
     let scopes = found(&loaded, &attempts, call.today)?;
     let covered = covered(&places, &loaded, &scopes)?;
-    if let Some(store) = call.store {
-        if std::fs::symlink_metadata(store.join(".git")).is_ok() {
-            return defer_unported("a store that is committed after the pass");
-        }
-        if !covered.is_empty() && !files::is_file(&store.join(STORE_MARKER)) {
-            return defer_unported("a read-only store");
-        }
+    let git = Repository::of(call, commit)?;
+    let read_only =
+        |store: &Path| !covered.is_empty() && !files::is_file(&store.join(STORE_MARKER));
+    if call.store.is_some_and(read_only) {
+        return defer_unported("a read-only store");
     }
     if covered.is_empty() {
-        return Ok(done(String::new(), String::new(), 0));
+        let sync = start_sync(git.as_ref(), call, commit)?;
+        return Ok(done(
+            String::new(),
+            commit_pass(git.as_ref(), call, commit, sync),
+            0,
+        ));
     }
     let Some(dir) = data_dir(call.env) else {
         return defer_unported("no data folder");
@@ -377,6 +387,7 @@ fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
         .map(|c| (c.path.as_str(), c.keys.clone()))
         .collect();
     let paths: Vec<&str> = covered.iter().map(|c| c.path.as_str()).collect();
+    let sync = start_sync(git.as_ref(), call, commit)?;
     let marks_text = done::marks_text(&marks.after_pass(&keys));
     let passes_text = done::passes_text(&passes.after_pass(&paths, call.today));
     write_state(&marks_path, &marks_text)?; // first: a failed write leaves the pass date where it was
@@ -396,7 +407,83 @@ fn record(call: &Call<'_>) -> Result<Outcome, Outcome> {
             counted(c.keys.len(), "item")
         );
     }
-    Ok(done(stdout, String::new(), 0))
+    Ok(done(
+        stdout,
+        commit_pass(git.as_ref(), call, commit, sync),
+        0,
+    ))
+}
+
+/// The store when it is a git repository (`is_repo`), with what the commit after the pass needs.
+struct Repository<'a> {
+    store: &'a Path,
+    runner: Process,
+}
+
+impl<'a> Repository<'a> {
+    /// `None` for a store that is no repository; the hand-over when Python must commit or trim. Reads only.
+    fn of(call: &Call<'a>, commit: &Commit<'_>) -> Result<Option<Self>, Outcome> {
+        let Some(store) = call.store else {
+            return Ok(None);
+        };
+        let git = store.join(".git");
+        if files::stat_raises(&git) {
+            return defer_unported("a store path Python cannot stat");
+        }
+        if !git.exists() {
+            if std::fs::symlink_metadata(&git).is_ok() {
+                return defer_unported("a .git that is a link to nothing");
+            }
+            return Ok(None);
+        }
+        let runner = point::decide(store, call.env, commit.judge).or_else(defer_unported)?;
+        if let Some(why) = trim::unread(store, commit.now) {
+            return defer_unported(why);
+        }
+        Ok(Some(Self { store, runner }))
+    }
+}
+
+/// The sync's read side, before the first write: `None` for a store that syncs nothing.
+fn start_sync<'a>(
+    git: Option<&'a Repository<'_>>,
+    call: &Call<'_>,
+    commit: &Commit<'_>,
+) -> Result<Option<Sync<'a>>, Outcome> {
+    let Some(git) = git else {
+        return Ok(None);
+    };
+    point::start_sync(git.store, call.env, &git.runner, commit.started).or_else(defer_unported)
+}
+
+/// `_curate_commit_pass`: commit the store (and sync it), then trim its logs unless a run holds the store; what it
+/// prints on stderr. Nothing for a store that is no repository.
+fn commit_pass(
+    git: Option<&Repository<'_>>,
+    call: &Call<'_>,
+    commit: &Commit<'_>,
+    sync: Option<Sync<'_>>,
+) -> String {
+    let Some(git) = git else {
+        return String::new();
+    };
+    let message =
+        |files: usize| format!("curation pass {}: {}", call.today, counted(files, "file"));
+    let report = point::commit_with(
+        git.store,
+        call.env,
+        &git.runner,
+        commit.judge,
+        commit.now.as_secs_f64(),
+        &message,
+    );
+    let push = point::sync_after(sync, &report);
+    let stderr = point::settle(git.store, call.env, &report, push);
+    // git holds the older states now: the logs keep 30 days. Not while an automatic run may be appending to them
+    if report.error.is_none() && !run_lock_held(data_dir(call.env).as_deref(), git.store) {
+        trim::trim_logs_locked(git.store, commit.now);
+    }
+    stderr
 }
 
 /// `counted`: `1 item`, `2 items`.

@@ -7,7 +7,9 @@
 //! store whose file time is after the epoch and after the local midnight that follows the last pass over the global
 //! folder. What `--new-since` still leaves to `mem-py`: a store with an integrate log (`.curation-log`: a note it wrote
 //! is not new), a state file of the data folder only Python's json reads, a last pass day at the end of the date range
-//! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. So do the rest
+//! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. A `--done`
+//! commit leaves to `mem-py` what `history commit` does (no git, a name that is not text, a store path pathlib prints
+//! differently, a sync Python must answer) and a curation log line only Python's `json` or `strptime` reads. So do the rest
 //! of the command (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) and a queue
 //! this port does not word like Python.
 
@@ -16,12 +18,13 @@ use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done, memory_files};
-use mem_core::notes::{curate_notes, discover_notes};
+use mem_core::notes::{check, curate_notes, discover_notes};
 use mem_core::platform::sandbox;
 use mem_core::py;
+use mem_core::store_history::point::Commit;
 use std::ffi::OsString;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// What the words ask for.
 #[derive(Debug, PartialEq)]
@@ -109,11 +112,24 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         today: &today,
         sandboxed: sandbox::active(&env),
     };
+    let commit = Commit {
+        judge: &judge,
+        now: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default(),
+        started: Instant::now(),
+    };
     cli::answer(if writes {
-        curate_done(&call)
+        curate_done(&call, &commit)
     } else {
         curate(&call)
     })
+}
+
+/// `invalid_changed`'s `check(store)`: the paths with a problem now; `None` when the store cannot be judged.
+fn judge(root: &Path) -> Option<Vec<String>> {
+    let found = check(root).ok()?;
+    Some(found.into_iter().map(|problem| problem.path).collect())
 }
 
 /// `_curate_new_since`: how many global memories and notes were written after the epoch and after the last pass.

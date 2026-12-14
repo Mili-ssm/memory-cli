@@ -3,15 +3,14 @@
 Same method as `test_curate_cli.py`, whose machines it reuses: each case runs the command through `mem-py` and the
 lone Rust binary on a fresh copy, and exit code, stdout, stderr and every file (the marks and the passes of the data
 folder included) are compared. The deferral cases show that the binary writes nothing and hands the call over: a
-store that is a git repository (the pass would be committed), a store without `mem-store.yaml`, a state file that
-cannot be read, a linked state file, a lesson record Python names on stderr.
+store without `mem-store.yaml`, a state file that cannot be read, a linked state file, a lesson record Python names
+on stderr. A store that is a git repository is committed after the pass: `test_curate_commit_cli.py`.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -173,12 +172,6 @@ def test_a_project_not_under_git_is_recorded_as_python_records_it(
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
-def git_store(work: Path) -> None:
-    store = work / "home" / "store"
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(store)]
-    subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
-
-
 def read_only_store(work: Path) -> None:
     (work / "home" / "store" / "mem-store.yaml").unlink()
 
@@ -207,8 +200,6 @@ def linked_marks(work: Path) -> None:
 BROKEN = {"broken": "---\nkind: lesson\nclaim: [unclosed\n---\nBody.\n"}
 
 DEFERRED: dict[str, tuple[list[str], dict[str, Any]]] = {
-    "git-store": (DONE, {"setup": git_store}),
-    "git-store-no-scope": (["curate", "--done", "--global"], {"setup": git_store}),
     "read-only-store": (DONE, {"setup": read_only_store}),
     "data-dir-is-a-file": (DONE, {"setup": data_dir_is_a_file}),
     "unwritable-data-dir": (DONE, {"setup": unwritable_data_dir}),
