@@ -3,8 +3,8 @@
 Same method as `test_curate_cli.py`: a machine (a project, a store with global lessons, a data folder with or without
 a digest) is built per store; each case runs the command through `mem-py` and the lone Rust binary on a fresh copy,
 and exit code, stdout, stderr and every file are compared. The deferral cases show the binary writes nothing and
-hands the call over: `--read` and `--unread`, odd argv forms, lessons that wait for a short form (Python asks the
-automatic fill), a memory file that cannot be read.
+hands the call over: a parse error, `--help`, lessons that wait for a short form (Python asks the automatic fill), a
+memory file that cannot be read. `--unread` and `--read` are compared in `test_rules_read_cli.py`.
 """
 
 from __future__ import annotations
@@ -108,6 +108,27 @@ def test_the_rules_are_printed_as_python_prints_them(args, store, lone, stores, 
     assert not err
 
 
+FORMS = [
+    ["--mor"],
+    ["--more=api design"],
+    ["--mor=api design"],
+    ["--more", "--more"],
+    ["--more", "", "--layout", "grouped"],
+    ["--more", "api design", "--more", "other"],
+    ["--lay", "grouped"],
+    ["--layout=digest"],
+    ["--layout", "flat", "--layout", "grouped"],
+    ["--lay=grouped", "--mor"],
+    ["--more", "-5"],
+    ["--more", "-.5", "--layout", "grouped"],
+]
+
+
+@pytest.mark.parametrize("args", FORMS, ids=[" ".join(a) for a in FORMS])
+def test_every_spelling_argparse_accepts_is_read_like_the_full_one(args, lone, stores, tmp_path):
+    compare(lone, stores["layouts"], tmp_path, [Call(["rules", *args])], digest("fresh"))
+
+
 def test_the_blocks_are_all_shown(lone, stores, tmp_path):
     machine = stores["layouts"]
     [(_, plain, _), (_, more, _)] = compare(
@@ -166,13 +187,8 @@ def with_broken_file(work: Path) -> None:
 DEFERRED = {
     "unready": ("unready", ["rules"], {}),
     "unready-more": ("unready", ["rules", "--more"], {}),
-    "read": ("layouts", ["rules", "--read", "all"], {}),
-    "unread": ("layouts", ["rules", "--unread"], {}),
     "bad-layout": ("layouts", ["rules", "--layout", "wide"], {}),
-    "abbreviated": ("layouts", ["rules", "--mor"], {}),
-    "equals": ("layouts", ["rules", "--more=api"], {}),
-    "twice": ("layouts", ["rules", "--more", "--more"], {}),
-    "empty-topic": ("layouts", ["rules", "--more", ""], {}),
+    "dash-topic": ("layouts", ["rules", "--more", "-1e3"], {}),
     "help": ("layouts", ["rules", "--help"], {}),
     "broken-file": ("layouts", ["rules"], {"setup": with_broken_file}),
     "broken-store": ("raw", ["rules"], {}),

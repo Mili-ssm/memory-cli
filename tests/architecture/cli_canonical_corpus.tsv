@@ -37,3 +37,14 @@ remember --kind lesson --global --claim x --glo --kind pitfall	remember --claim 
 remember --kind lesson --claim x --source s --source t	remember --kind lesson --claim x --source s --source t
 remember --kind lesson --outcome bogus --outcome seen --claim x	remember --kind lesson --outcome bogus --outcome seen --claim x
 remember --kind lesson --outcome seen --claim x --outcome worked	remember --kind lesson --claim x --outcome worked
+rules --mor	rules --more
+rules --more=api	rules --more api
+rules --mor=api --lay flat	rules --more api --layout flat
+rules --more --layout flat	rules --more --layout flat
+rules --unr	rules --unread
+rules --unread --unr	rules --unread
+rules --rea a b	rules --read a b
+rules --re a --layout=flat	rules --read a --layout flat
+rules --read=a b	rules --read=a b
+rules --more=	rules --more=
+rules --more=-x	rules --more=-x
