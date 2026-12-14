@@ -54,7 +54,8 @@ impl Passes {
         Ok(Self(dates.unwrap_or_default()))
     }
 
-    fn get(&self, folder: &str) -> Option<&str> {
+    /// The day of the last pass over `folder`, if any.
+    pub(crate) fn get(&self, folder: &str) -> Option<&str> {
         self.0.get(folder).map(String::as_str)
     }
 

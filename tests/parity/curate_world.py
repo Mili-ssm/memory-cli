@@ -36,7 +36,9 @@ LOADED_WORSE: dict[str, Any] = {
     "sources": "\n- session s1",
     **WORSE,
 }
-LONG_SHORT = "'" + " ".join(["Keep this long rule in mind when you work on it."] * 2) + "'"  # under the 120 of a short form
+LONG_SHORT = (
+    "'" + " ".join(["Keep this long rule in mind when you work on it."] * 2) + "'"
+)  # under the 120 of a short form
 
 PROJECT_QUEUE = {
     "cache-a": record("The cache retries failed requests three times before giving up"),

@@ -266,11 +266,8 @@ def test_the_notes_queue_ignores_the_scope_and_the_pass_flags_as_python_does(
     assert (code, err) == (0, "") and "notes disputed by a source" in out
 
 
-def test_no_store_and_a_new_since_beside_notes_are_left_to_python(lone, beside, machine, tmp_path):
-    for n, call in enumerate([
-        Call(NOTES, env={"MEM_STORE": ""}),
-        Call(["curate", "--notes", "--new-since", "0"]),
-    ]):
+def test_no_store_is_left_to_python(lone, beside, machine, tmp_path):
+    for n, call in enumerate([Call(NOTES, env={"MEM_STORE": ""})]):
         compare(beside, machine, tmp_path / f"beside{n}", [call])
         work = reset(machine, tmp_path / f"lone{n}")
         before = snapshot(work)

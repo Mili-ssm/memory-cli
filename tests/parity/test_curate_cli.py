@@ -4,7 +4,7 @@
 Same method as `test_triage_cli.py`: a machine (a project, a store with global memories, a data folder) is built per
 record set; each case runs the command through `mem-py` and the lone Rust binary on a fresh copy, and exit code,
 stdout, stderr and every file are compared. The deferral cases show that the binary writes nothing and hands the
-call over: `--new-since`, `apply`, odd argv forms, a project synthesis.
+call over: `apply`, odd argv forms, a project synthesis.
 """
 
 from __future__ import annotations
@@ -134,7 +134,6 @@ def defers(rig, args, set_name="queue", **options):
 
 
 DEFERRED = {
-    "new-since": (["curate", "--new-since", "0"], {}),
     "apply": (["curate", "apply", "--safe", "--from", "-"], {}),
     "both-scopes": (["curate", "--project", "--global"], {}),
     "all": (["curate", "--all"], {}),
@@ -146,8 +145,7 @@ DEFERRED = {
 @pytest.fixture(scope="module")
 def machines(tmp_path_factory) -> dict[str, Machine]:
     return {
-        name: build(tmp_path_factory.mktemp(f"curate-{name}"), *SETS[name])
-        for name in ("queue",)
+        name: build(tmp_path_factory.mktemp(f"curate-{name}"), *SETS[name]) for name in ("queue",)
     }
 
 

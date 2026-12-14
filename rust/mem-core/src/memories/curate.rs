@@ -13,6 +13,7 @@
 //! be committed (`_curate_commit_pass`); that path is Python's, so such a call is a deferral.
 
 mod done;
+mod new_since;
 mod queue;
 
 use super::command::refuse_unreachable;
@@ -25,6 +26,7 @@ use super::{
 use crate::config::{Env, STORE_MARKER, data_dir};
 use crate::files::{self, is_dir, is_link, resolve};
 use crate::platform::safe_io::replace_file;
+pub use new_since::{MemoryFiles, memory_files};
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
