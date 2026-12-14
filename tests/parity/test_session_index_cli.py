@@ -608,11 +608,11 @@ def test_a_missing_registry_is_created_natively(lone_commands, shared, tmp_path)
     ids=["syntax", "empty", "list", "not-mapping", "path-not-text", "no-path", "not-utf8", "bom"],
 )
 def test_a_registry_python_cannot_read_is_not_rewritten_by_either(
-    broken, commands, lone_commands, shared, tmp_path
+    broken, lone_commands, shared, tmp_path
 ):
-    """Python's link resolution raises on it, so its text is the fallback one: the binary hands the call over."""
-    code, _, _, before, after = handed_over(
-        commands, lone_commands, shared, tmp_path, mutate=rewrite(lambda *_: broken, shared)
+    """Python passes over a registry no live link needs, and so does the binary, natively: same text, file untouched."""
+    code, _, _, before, after = compare(
+        lone_commands, shared, tmp_path, mutate=rewrite(lambda *_: broken, shared)
     )
     assert before == after == broken
     assert code == 0
@@ -648,7 +648,7 @@ def test_extra_keys_stay_and_the_ones_python_writes_back_are_native(
     if "link" in extra and extra["link"] == "elsewhere":
         # a flag for a link the store lacks: Python cannot reach the folder, the project is left out of the text
         handed_over(commands, lone_commands, shared, tmp_path, mutate=mutate)
-    elif "nested" in extra or "ratio" in extra:
+    elif "nested" in extra:
         handed_over(commands, lone_commands, shared, tmp_path, mutate=mutate)
     else:
         results = compare(lone_commands, shared, tmp_path, mutate=mutate)
