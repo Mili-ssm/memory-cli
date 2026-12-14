@@ -4,11 +4,12 @@ Each case runs the Rust binary and `mem-py` itself on one deterministic machine 
 rules stores of 10d1 and the due-count stores of 10d2), each with a data folder of its own, and compares exit code,
 stdout, stderr and the bytes of the project registry before and after. Both rewrite that registry at a start (the
 binary after it has gathered every line); Python warms every data folder first (it writes the day's due-note count and
-refreshes the project's `seen` date), so a case that wants no write starts from a warmed registry.
+refreshes the project's `seen` date), so a case that wants no write starts from a warmed registry. A miss of the
+due-note count cache is written by both sides: the cases of it compare the file's bytes and mode too.
 
 A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
-cases the binary hands over (the day's due-note count missing, `--hook`, the Codex host with no `mem` on PATH, a
-pinned protocol, a parse error)
+cases the binary hands over (`--hook`, the Codex host with no `mem` on PATH, a due-count cache Python rewrites with
+floats, a parse error)
 run against the binary with `mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
 """
@@ -734,9 +735,15 @@ def test_a_call_the_binary_does_not_answer_goes_to_python(
         assert err
 
 
-def test_a_pinned_protocol_goes_to_python(commands, lone_commands, shared, tmp_path):
+def test_a_served_protocol_pin_is_native(lone_commands, shared, tmp_path):
+    """Revision 2 is served by the binary itself; a cold start (no registry, no due-count cache) writes both."""
     env = {"MEM_REQUIRE_PROTOCOL": "2"}
-    handed_over(commands, lone_commands, shared, tmp_path, ["--list", "2"], env=env, warm=False)
+    code, out, err, _, after = compare(
+        lone_commands, shared, tmp_path, ["--list", "2"], env=env, warm=False
+    )
+    assert (code, err) == (0, "")
+    assert out.startswith("memory: ")
+    assert after is not None
 
 
 @pytest.mark.parametrize("args", [[], ["--list", "3"]], ids=["plain", "list"])
@@ -881,12 +888,93 @@ def test_a_clock_pin_that_is_not_a_day_is_refused_natively(lone_commands, shared
     assert before == after
 
 
-def test_the_due_cache_of_the_day_missing_goes_to_python(commands, lone_commands, shared, tmp_path):
-    def cold(data: Path) -> None:
-        (data / "due-counts.json").unlink()
+def store_key(machine: Machine) -> str:
+    return str(machine.store.resolve())
 
-    _, out, _, _, _ = handed_over(commands, lone_commands, shared, tmp_path, mutate=cold)
+
+def entry(date: str, retests: Any = 1, rereads: Any = 0, **more: Any) -> dict[str, Any]:
+    return {"date": date, "retests": retests, "rereads": rereads, **more}
+
+
+def put_cache(content: str | dict[str, Any] | None):
+    """A `mutate` that leaves the data folder's due-count cache as `content` (text, JSON value or none)."""
+
+    def mutate(data: Path) -> None:
+        path = data / "due-counts.json"
+        path.unlink()
+        if content is not None:
+            text = content if isinstance(content, str) else json.dumps(content)
+            path.write_text(text, encoding="utf-8", newline="\n")
+
+    return mutate
+
+
+def cache_state(folder: Path) -> tuple[bytes | None, int | None]:
+    path = folder / "due-counts.json"
+    if not path.is_file():
+        return None, None
+    return path.read_bytes(), path.stat().st_mode & 0o777
+
+
+YESTERDAY = matching_store.day(-1)
+KEPT_ENTRIES = {
+    "/elsewhere/ünï": entry(TODAY.isoformat(), 4, 5, extra=[1, {"b": None, "a": True}, [], {}]),
+    "/zzz": entry(TODAY.isoformat()),
+    "/old": entry(YESTERDAY, 9, 9),
+    "/list": [1, 2],
+    "/text": "x",
+}
+CACHES: dict[str, Callable[[Machine], dict[str, Any]] | str | bytes | None] = {
+    "missing": None,
+    "stale-day": lambda m: {store_key(m): entry(YESTERDAY, 8, 8)},
+    "other-stores": lambda m: KEPT_ENTRIES,
+    "stale-and-others": lambda m: KEPT_ENTRIES | {store_key(m): entry(YESTERDAY, 8, 8)},
+    "bool-count": lambda m: {store_key(m): entry(TODAY.isoformat(), True, 2)},
+    "broken": "{not json",
+    "list": "[1]",
+    "text": '"x"',
+    "empty": "{}",
+    "not-utf8": b"\xff\xfe",
+}
+
+
+@pytest.mark.parametrize("name", list(CACHES))
+def test_a_missing_or_stale_due_cache_is_written_natively(name, lone_commands, shared, tmp_path):
+    """Python keeps the day's due-note count and writes it on a miss: the binary writes the same bytes and mode."""
+    given = CACHES[name]
+    content = given(shared) if callable(given) else given
+    if isinstance(content, bytes):
+
+        def mutate(data: Path) -> None:
+            (data / "due-counts.json").write_bytes(content)
+
+    else:
+        mutate = put_cache(content)
+    code, out, err, before, after = compare(lone_commands, shared, tmp_path, mutate=mutate)
+    assert (code, err) == (0, "")
+    assert before == after
     assert "Re-read due: " in out
+    rust, python = (cache_state(tmp_path / side_name) for side_name in ("rust", "python"))
+    assert rust == python
+    assert rust[0] is not None
+    written = json.loads(rust[0])
+    mine = written[store_key(shared)]
+    assert mine["date"] == TODAY.isoformat()
+    assert isinstance(mine["retests"], int)
+    assert rust[0].isascii()  # ensure_ascii
+    assert YESTERDAY not in rust[0].decode("ascii")  # only today's entries stay
+
+
+def test_a_due_cache_python_rewrites_with_floats_goes_to_python(
+    commands, lone_commands, shared, tmp_path
+):
+    cache = {store_key(shared) + "-x": entry(TODAY.isoformat(), 1, 2, ratio=1.5)}
+    _, out, _, _, _ = handed_over(
+        commands, lone_commands, shared, tmp_path, mutate=put_cache(cache)
+    )
+    assert "Re-read due: " in out
+    kept = json.loads((tmp_path / "lone" / "due-counts.json").read_text("utf-8"))
+    assert kept == cache  # the refused call wrote nothing
 
 
 def test_help_is_clap_s(lone_commands, tmp_path):
