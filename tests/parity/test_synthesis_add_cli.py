@@ -7,7 +7,7 @@ runs the Rust binary; exit code, stdout, stderr and every file and folder under 
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
 over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
-binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a `%` escape in a link, a character whose class
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a `%` escape that decodes to a replacement character, a `#`, a `%`, a NUL or a backslash; a character whose class
 the port does not know) and a file Python cannot load are Python's; every refusal of Python's for the call is the binary's own, worded as
 Python words it.
 """
@@ -357,7 +357,6 @@ def log_is_a_link(work: Path) -> None:
 
 DEFERRED_ADD = {
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
-    "escaped-note-link": (add(), part(sources="Sources: [x](../knowledge/cache/l%72u.md)"), {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "unvouched-character-in-the-heading": (add("s:queues", "Hot p\u209dth"), part(), {}),
@@ -818,6 +817,18 @@ JUDGED_ADD = {
     ),
     "shown-number-beside-accents": (part("Línea [16] más."), True),
     "word-like-symbols": (part("Un m\u00b2 y \u00bd litro.[LRU](" + LRU + ")", CITED), False),
+    "escaped-reference": (part("One.[x](../knowledge/cache/l%72u.md)", CITED), False),
+    "escaped-reference-unlisted": (part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED), True),
+    "escaped-source": (part("One.", "Sources: [x](../knowledge/cache/l%72u.md)"), False),
+    "escaped-source-missing": (part("One.", "Sources: [x](../knowledge/cache/n%6fne.md)"), True),
+    "escaped-same-note-twice": (
+        part(f"One.[a](../knowledge/cache/lru%2emd) Two.[b]({LRU})", CITED),
+        False,
+    ),
+    "escaped-name-with-a-space": (part("One.[a](../knowledge/cache/a%20b.md)", CITED), True),
+    "escaped-orphan": (part("[a](%2e%2e/knowledge/cache/lru.md) One.", CITED), True),
+    "escaped-link-in-code": (part("One `[a](../knowledge/cache/l%ffu.md)` here."), False),
+    "escaped-accented-name": (part("One.[a](../knowledge/cache/%C3%A9.md)", CITED), True),
     "lone-cr": (part("A\rB lone carriage return."), False),
     "lone-cr-in-a-reference-line": (part(f"One.\rTwo.[LRU]({LRU})", CITED), False),
     "cr-ends-a-line-before-a-reference": (part(f"One.\r\n[LRU]({LRU}) Two.", CITED), True),
@@ -841,8 +852,11 @@ def test_a_part_with_code_accents_or_carriage_returns_is_judged_as_python_judges
 
 
 UNJUDGED_ADD = {
-    "escaped-reference": part("One.[x](../knowledge/cache/l%72u.md)", CITED),
-    "escaped-other-link": part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED),
+    "escaped-into-a-hash": part("One.[x](../knowledge/cache/lru.md%23x)", CITED),
+    "escaped-invalid-utf8": part("One.[x](../knowledge/cache/l%ffu.md)", CITED),
+    "escaped-percent": part("One.[x](../knowledge/cache/l%25u.md)", CITED),
+    "escaped-nul": part("One.[x](../knowledge/cache/l%00u.md)", CITED),
+    "escaped-source-into-a-hash": part("One.", "Sources: [x](../knowledge/cache/lru.md%23x)"),
 }
 
 
