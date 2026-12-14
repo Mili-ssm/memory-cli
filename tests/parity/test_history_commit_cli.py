@@ -639,15 +639,14 @@ def unjudged(work: Path) -> None:
 
 DEFERRED = {
     "hook-point-unknown": ([*COMMIT, "--hook", "--point", "middle"], {}, touch_note),
-    "point-without-hook": ([*COMMIT, "--point", "start"], {}, touch_note),
-    "detached-without-hook": ([*COMMIT, "--detached"], {}, touch_note),
     "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),
-    "listing-flag": (["history", "-n", "2", "commit"], {}, touch_note),
-    "log": (["history"], {}, None),
-    "message-glued": ([*COMMIT, "-mtext"], {}, touch_note),
     "message-long": ([*COMMIT, "--message", "x"], {}, touch_note),
     "message-dash": ([*COMMIT, "-m", "-x"], {}, touch_note),
     "message-missing": ([*COMMIT, "-m"], {}, touch_note),
+    "listing-count-missing": (["history", "-n"], {}, None),
+    "listing-count-not-a-number": (["history", "-n", "x"], {}, None),
+    "listing-flag-after-commit": ([*COMMIT, "-n", "2"], {}, touch_note),
+    "listing-without-git": (["history"], {"PATH": "/nonexistent"}, None),
     "unknown-flag": ([*COMMIT, "--bogus"], {}, touch_note),
     "help": ([*COMMIT, "--help"], {}, None),
     "no-store-marker": (COMMIT, {}, chain(no_marker, touch_note)),
@@ -668,8 +667,108 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_effect(
 ):
     args, env, setup = DEFERRED[case]
     # Python itself fails there, in words of its own: a traceback for a name that is not text, git missing
-    oracle = case not in {"no-git-on-path", "name-that-is-not-text"}
+    oracle = case not in {"no-git-on-path", "name-that-is-not-text", "listing-without-git"}
     defers((lone, beside, machine, tmp_path), args, setup=setup, oracle=oracle, env=env)
+
+
+# --- the options argparse reads and the listing --------------------------------------------------------------------
+
+GLUED_AND_IGNORED = [
+    ["-mtext"],
+    ["-m=text"],
+    ["-m-x"],
+    ["-mfoo bar"],
+    ["--point", "start"],
+    ["--detached"],
+    ["-m", "x", "--point", "end", "--detached"],
+]
+
+
+@pytest.mark.parametrize("words", GLUED_AND_IGNORED, ids=repr)
+def test_an_option_argparse_reads_is_read_the_same(words, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [*COMMIT, *words], touch_note)
+    assert (code, out) == (0, "<id>\n")
+
+
+def test_a_listing_flag_before_commit_is_read_and_ignored(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, ["history", "-n", "2", "commit"], touch_note)
+    assert code == 0
+
+
+DATED = {
+    "GIT_AUTHOR_DATE": "2026-03-04T05:06:07+0000",
+    "GIT_COMMITTER_DATE": "2026-03-04T05:06:07+0000",
+}
+
+
+def fixed_commits(*subjects: str) -> Callable[[Path], None]:
+    """Setup: one empty commit per subject, with fixed dates so both runs make the same ids."""
+
+    def apply(work: Path) -> None:
+        env = {**os.environ, **DATED}
+        for subject in subjects:
+            git(store_of(work), *IDENTITY, "commit", "-q", "--allow-empty", "-m", subject, env=env)
+
+    return apply
+
+
+SUBJECTS = ("second", "ünï 100% {x}", "three\u2028parts", "a" * 200, "fifth")
+LISTINGS = {
+    "default": [],
+    "two": ["-n", "2"],
+    "plus-sign": ["-n", "+1"],
+    "zero": ["-n", "0"],
+    "negative": ["-n", "-5"],
+    "leading-zeros": ["-n", "007"],
+    "more-than-there-are": ["-n", "99"],
+}
+
+
+@pytest.mark.parametrize("case", list(LISTINGS))
+def test_the_listing_prints_the_last_commits_as_python_does(case, lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["history", *LISTINGS[case]], fixed_commits(*SUBJECTS)
+    )
+    assert (code, err) == (0, "")
+    assert out.splitlines()[-1].endswith(" first") or case != "more-than-there-are"
+
+
+def test_the_listing_is_read_only(lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["history"], chain(touch_note, fixed_commits("x")))
+
+
+def test_a_store_that_is_a_repository_through_a_git_file_is_listed(lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, ["history"], gitfile)
+    assert code == 0
+
+
+def test_a_listing_of_a_repository_without_commits_fails_in_the_words_of_git(
+    lone, machine, tmp_path
+):
+    def empty(work: Path) -> None:
+        no_repository(work)
+        git(store_of(work), "init", "-q", "-b", "main")
+
+    code, out, err = run_one(lone, machine, tmp_path, ["history"], empty)
+    assert (code, out) == (1, "") and err.startswith("mem: history: git log failed")
+
+
+def test_a_listing_of_a_store_that_is_not_a_repository_is_refused(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["history"], no_repository)
+    assert (code, out) == (2, "") and "is not a git repository" in err
+
+
+def test_a_listing_of_a_store_that_does_not_exist_is_refused(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, ["--root", "NOWHERE", "history"])
+    assert code == 2 and err.startswith("mem: the store folder does not exist: ")
+
+
+def test_a_listing_of_a_store_that_is_a_file_is_refused_as_not_existing(lone, machine, tmp_path):
+    def file_store(work: Path) -> None:
+        write(work / "home" / "afile", "x")
+
+    code, _, err = run_one(lone, machine, tmp_path, ["--root", "../afile", "history"], file_store)
+    assert code == 2 and err.startswith("mem: the store folder does not exist: ")
 
 
 # --- a store listed for push: the sync after the commit ------------------------------
