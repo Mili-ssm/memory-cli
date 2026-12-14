@@ -190,9 +190,9 @@ STORE_CALLS = {
     "synthesis-list": ("synthesis", ["list"]),
     "synthesis-split-status": ("synthesis", ["split", "--status"]),
     "synthesis-integrate": ("synthesis", ["integrate", "--candidates"]),
+    # a note path is no handle: without a store folder Python refuses it, as it does the others
+    "show-a-note": ("show", ["knowledge/cache/x.md"]),
 }
-# `show` still hands these over: Python shows memory handles without a store folder
-LEFT_TO_PYTHON = {"show-a-note": ("show", ["knowledge/cache/x.md"])}
 # on Windows pathlib rewrites a path with `/` in it (separators, doubled ones, dot parts); the port does not print
 # such a path as Python does there and leaves it to Python
 NOT_PRINTED = (
@@ -212,7 +212,6 @@ HAND_OVERS = [
     for c, s in [
         *[(c, "non-utf8") for c in STORE_CALLS],
         *[(c, s) for c in STORE_CALLS for s in SHAPES if s in NOT_PRINTED],
-        *[(c, s) for c in LEFT_TO_PYTHON for s in SHAPES if s not in NOT_REFUSALS],
     ]
     for r in (False, True)
 ] + [
@@ -234,7 +233,7 @@ def written(*roots: Path) -> dict:
 
 def attempt(commands, name: str, case, machine, tmp_path: Path):
     call, shape, via_root = case
-    verb, args = (STORE_CALLS | LEFT_TO_PYTHON)[call]
+    verb, args = STORE_CALLS[call]
     store = store_shapes(machine, tmp_path)[shape]
     env_store = f"{tmp_path}/\udcff" if shape == "empty-root-non-utf8-env" else None
     return run(

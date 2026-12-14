@@ -63,6 +63,7 @@ def record(folder: Path, handle: str, *extra: str, claim: str | None = None, bod
 
 def project_records(folder: Path) -> None:
     record(folder, "plain")
+    record(folder, "dotted.md")  # a handle ending `.md` reads as a note path, never a memory name
     record(
         folder,
         "full",
@@ -469,22 +470,113 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert "mem-py" in err and code != 0
 
 
-@pytest.mark.parametrize(
-    ("args", "where"),
-    [
-        ([SHOW, "m:plain"], "project"),
-        ([SHOW, "m:plain", "m:full"], "project"),
-        ([SHOW, "m:g-plain"], "project"),
-        ([SHOW, "m:plain"], "elsewhere"),
-    ],
-    ids=["project", "two", "global", "elsewhere"],
-)
-def test_memory_handles_are_shown_as_python_shows_them_in_a_world_without_a_store(
-    args, where, beside, machine, tmp_path
-):
-    """Python lets `show` of `m:` handles run with no store set (`_memories_need_no_store`), so the binary may
-    not print the no-store refusal for them."""
-    storeless = dataclasses.replace(
+def storeless(machine: Machine) -> Machine:
+    """The machine with no `MEM_STORE`: `show` then runs on the memories alone, or is refused."""
+    return dataclasses.replace(
         machine, env={k: v for k, v in machine.env.items() if k != "MEM_STORE"}
     )
-    compare(beside, storeless, tmp_path, [Call(args, where=where)])
+
+
+# `_memories_need_no_store`: `m:` and `p:` handles, and bare names that find a memory, are shown without a store; any
+# other argument is refused with the no-store message before anything is shown
+NO_STORE = {
+    "project": ([SHOW, "m:plain"], {}),
+    "two": ([SHOW, "m:plain", "m:full"], {}),
+    "global": ([SHOW, "m:g-plain"], {}),
+    "elsewhere": ([SHOW, "m:plain"], {"where": "elsewhere"}),
+    "missing": ([SHOW, "m:nope"], {}),
+    "one-missing": ([SHOW, "m:plain", "m:nope"], {}),
+    "ambiguous-prefix": ([SHOW, "m:caching"], {}),
+    "section": ([SHOW, "m:full", "--section", "Conclusion"], {}),
+    "outline-with-section": ([SHOW, "m:full", "--outline", "--section", "x"], {}),
+    "nested-parent": ([SHOW, "m:tracked", "m:nested-own"], {"where": NESTED}),
+    "bare-name-that-finds-a-memory": ([SHOW, "plain"], {}),
+    "bare-names-that-find-memories": ([SHOW, "plain", "full"], {}),
+    "bare-name-and-handle": ([SHOW, "m:full", "plain"], {}),
+    "bare-name-found-in-a-parent": ([SHOW, "tracked"], {"where": NESTED}),
+    "bare-name-that-finds-none": ([SHOW, "nope"], {}),
+    "handle-ending-md": ([SHOW, "m:dotted.md"], {}),
+    "bare-name-found-and-none": ([SHOW, "plain", "nope"], {}),
+    "bare-prefix-is-no-find": ([SHOW, "uniq"], {}),
+    "handle-and-note-path": ([SHOW, "m:plain", "knowledge/d/n.md"], {}),
+    "note-path-and-handle": ([SHOW, "knowledge/d/n.md", "m:plain"], {}),
+    "handle-and-synthesis": ([SHOW, "m:plain", "s:tiny"], {}),
+    "synthesis-alone": ([SHOW, "s:tiny"], {}),
+    "project-handle": ([SHOW, "p:plans"], {}),
+    "project-part": ([SHOW, "p:plans#first-plan"], {}),
+    "project-handle-and-memory": ([SHOW, "p:plans", "m:plain"], {}),
+    "project-handle-and-bare-name": ([SHOW, "p:plans", "plain"], {}),
+    "project-handle-and-note-path": ([SHOW, "p:plans", "knowledge/d/n.md"], {}),
+    "project-handle-outside-a-project": ([SHOW, "p:plans"], {"where": "elsewhere"}),
+    "project-handle-with-section": ([SHOW, "p:plans", "--section", "x"], {}),
+    "sandboxed-handle": ([SHOW, "m:plain"], {"env": {"MEM_SANDBOX": "1"}}),
+    "sandboxed-bare-name": ([SHOW, "plain"], {"env": {"MEM_SANDBOX": "1"}}),
+    "no-usage-log": ([SHOW, "m:plain"], {"env": {"MEM_USAGE_LOG": "0"}}),
+    "root-that-is-no-folder": (["--root", "NOWHERE", SHOW, "m:plain"], {}),
+    "root-that-is-no-folder-refuses-a-note": (["--root", "NOWHERE", SHOW, "a/b.md"], {}),
+    "root-that-is-no-folder-bare-name": (["--root", "NOWHERE", SHOW, "plain"], {}),
+}
+
+# what each case was written to show; the comparison with Python proves the rest
+NO_STORE_EXPECTED = {
+    "project": (0, "== m:plain (project)", ""),
+    "bare-name-that-finds-a-memory": (0, "== m:plain (project)", ""),
+    "bare-name-found-in-a-parent": (0, "(parent:", ""),
+    "bare-name-that-finds-none": (2, "", "mem: no store is set"),
+    "handle-and-note-path": (2, "", "mem: no store is set"),
+    "synthesis-alone": (2, "", "mem: no store is set"),
+    "project-handle-and-note-path": (2, "", "mem: no store is set"),
+    "missing": (1, "", "mem: no memory m:nope"),
+    "project-handle": (0, "p:plans#first-plan\tunknown", ""),
+    "root-that-is-no-folder": (0, "== m:plain (project)", ""),
+    "root-that-is-no-folder-refuses-a-note": (2, "", "the store folder does not exist"),
+}
+
+
+@pytest.mark.parametrize("case", list(NO_STORE))
+def test_memories_are_shown_as_python_shows_them_in_a_world_without_a_store(
+    case, lone, machine, tmp_path
+):
+    """Python lets `show` of handles and memory names run with no store folder (`_memories_need_no_store`) and
+    refuses any other argument; the lone binary answers by itself (a hand-over fails)."""
+    args, options = NO_STORE[case]
+    world = storeless(machine)
+    nowhere = str(tmp_path / "nowhere")
+    call = Call(
+        [nowhere if a == "NOWHERE" else a for a in args],
+        env=options.get("env", {}),
+        where=options.get("where", "project"),
+    )
+    [(code, out, err)] = compare(lone, world, tmp_path, [call])
+    want_code, want_out, want_err = NO_STORE_EXPECTED.get(case, (None, "", ""))
+    assert want_code is None or code == want_code
+    assert want_out in out
+    assert want_err in err
+
+
+NO_STORE_DEFERRED = {
+    # `--project NAME` looks the handle up in another project's records
+    "named-project": ([SHOW, "m:plain", "--project", "child"], {}),
+    # a sandboxed refusal of the missing store is worded by Python
+    "sandboxed-note-path": ([SHOW, "a/b.md"], {"MEM_SANDBOX": "1"}),
+    # a memory name ending `.md` passes Python's gate, then is read as a note path with no store (a traceback)
+    "memory-name-ending-md": ([SHOW, "dotted.md"], {}),
+}
+PYTHON_CRASHES = {"memory-name-ending-md"}
+
+
+@pytest.mark.parametrize("case", list(NO_STORE_DEFERRED))
+def test_what_the_binary_leaves_to_python_without_a_store_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    args, env = NO_STORE_DEFERRED[case]
+    world = storeless(machine)
+    call = Call(args, env=env)
+    if case not in PYTHON_CRASHES:  # a traceback names the launcher's own path
+        compare(beside, world, tmp_path / "beside", [call], CHILD)
+    work = reset(world, tmp_path / "lone")
+    CHILD(work)
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, world, work, [call])
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert "mem-py" in err and code != 0
