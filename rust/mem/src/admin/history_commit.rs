@@ -137,6 +137,11 @@ fn decide(root: &Path, env: &Env) -> Result<Process, Deferral> {
     if !absent(&root.join(".git").join(MERGING_NAME)) && config::state_dir(env).is_none() {
         return cli::unported("a stopped merge with no state folder to lock in");
     }
+    // a failed lock prints a path under the store as `Path::display` does, pathlib's text only for a path already in
+    // its form (`./s`, `s//x` or `C:/s` are not)
+    if files::path_text(root).as_deref() != root.to_str() {
+        return cli::unported("a store path Python prints in another form");
+    }
     let runner = Process::new(root.to_path_buf()).or_unported("a commit without git on PATH")?;
     oversized(root).or_unported("a name in the tree that is not text")?;
     // only whether the store can be judged natively; the result is not used
