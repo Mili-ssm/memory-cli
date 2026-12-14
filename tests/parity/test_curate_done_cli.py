@@ -13,7 +13,7 @@ import json
 import os
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.curate_world import FIVE, GLOBAL_QUEUE, PROJECT_QUEUE, SETS, build, record
@@ -206,7 +206,7 @@ def linked_marks(work: Path) -> None:
 
 BROKEN = {"broken": "---\nkind: lesson\nclaim: [unclosed\n---\nBody.\n"}
 
-DEFERRED = {
+DEFERRED: dict[str, tuple[list[str], dict[str, Any]]] = {
     "git-store": (DONE, {"setup": git_store}),
     "git-store-no-scope": (["curate", "--done", "--global"], {"setup": git_store}),
     "read-only-store": (DONE, {"setup": read_only_store}),
@@ -214,7 +214,6 @@ DEFERRED = {
     "unwritable-data-dir": (DONE, {"setup": unwritable_data_dir}),
     "marks-is-a-folder": (DONE, {"setup": marks_is_a_folder}),
     "linked-marks": (DONE, {"setup": linked_marks}),
-    "new-since": (["curate", "--done", "--new-since", "0"], {}),
 }
 
 

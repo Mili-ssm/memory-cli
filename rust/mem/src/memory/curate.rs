@@ -3,29 +3,35 @@
 //! `mem curate`, native for `[--root ROOT] curate` with any of `--project`, `--global`, `--notes` and `--done`, each at
 //! most once: the read-only curation queue (`mem_core::memories::curate`), the pass record (`--done`) and the notes
 //! queue (`mem_core::notes::curate_notes`; Python looks at `--notes` before the scope and `--done`, so they do not
-//! change it). `--new-since EPOCH` (a count of files, with the local-time cutoff and the integrate log) and the rest
-//! (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) go to `mem-py` unchanged, and
-//! so does a queue this port does not word like Python.
+//! change it). `--new-since EPOCH` counts the files written since a time: the global memories and the notes of the
+//! store whose file time is after the epoch and after the local midnight that follows the last pass over the global
+//! folder. What `--new-since` still leaves to `mem-py`: a store with an integrate log (`.curation-log`: a note it wrote
+//! is not new), a state file of the data folder only Python's json reads, a last pass day at the end of the date range
+//! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. So do the rest
+//! of the command (`apply`, `--safe`, `--from`, an `=` form, an abbreviation, `--help`, a parse error) and a queue
+//! this port does not word like Python.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done};
-use mem_core::notes::curate_notes;
+use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done, memory_files};
+use mem_core::notes::{curate_notes, discover_notes};
 use mem_core::platform::sandbox;
 use mem_core::py;
 use std::ffi::OsString;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 /// What the words ask for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum Form {
     Queue(CurateOnly),
     Notes,
     /// `--done`, for the scopes given.
     Done(CurateOnly),
-    /// `--new-since EPOCH` (which wins over everything but `apply`).
-    NewSince,
+    /// `--new-since EPOCH` (which wins over everything but `apply`), with the epoch.
+    NewSince(f64),
 }
 
 /// The scope the flags name, `None` when both are given (argparse refuses that).
@@ -40,8 +46,8 @@ fn scope(project: bool, global: bool) -> Option<CurateOnly> {
 
 /// The form the words ask for; `None` for any other shape.
 fn parse(rest: &[OsString]) -> Option<Form> {
-    let (mut project, mut global, mut notes, mut done, mut new_since) =
-        (false, false, false, false, false);
+    let (mut project, mut global, mut notes, mut done) = (false, false, false, false);
+    let mut new_since: Option<f64> = None;
     let mut words = rest.iter().map(|word| word.to_str());
     while let Some(word) = words.next() {
         let on = match word? {
@@ -51,8 +57,11 @@ fn parse(rest: &[OsString]) -> Option<Form> {
             "--done" => &mut done,
             "--new-since" => {
                 let epoch = words.next()??;
-                py::float(epoch).filter(|_| !epoch.trim().starts_with('-'))?;
-                &mut new_since
+                let value = py::float(epoch).filter(|_| !epoch.trim().starts_with('-'))?;
+                if new_since.replace(value).is_some() {
+                    return None;
+                }
+                continue;
             }
             _ => return None,
         };
@@ -61,8 +70,8 @@ fn parse(rest: &[OsString]) -> Option<Form> {
         }
     }
     let only = scope(project, global)?;
-    Some(if new_since {
-        Form::NewSince
+    Some(if let Some(epoch) = new_since {
+        Form::NewSince(epoch)
     } else if notes {
         Form::Notes
     } else if done {
@@ -81,11 +90,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (only, writes) = match form {
         Form::Queue(only) => (only, false),
         Form::Done(only) => (only, true),
-        Form::NewSince => {
-            return cli::unported(
-                "a count of files written since a time: the local-time cutoff, the integrate log and file times",
-            );
-        }
+        Form::NewSince(epoch) => return new_since(&env, root.as_deref(), epoch),
         Form::Notes => {
             let root = root
                 .filter(|folder| files::is_dir(folder))
@@ -109,6 +114,62 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     } else {
         curate(&call)
     })
+}
+
+/// `_curate_new_since`: how many global memories and notes were written after the epoch and after the last pass.
+fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
+    if cfg!(windows) {
+        return cli::unported("file times on Windows");
+    }
+    let store = root.filter(|folder| folder.is_dir());
+    if store.is_some_and(|store| std::fs::symlink_metadata(store.join(".curation-log")).is_ok()) {
+        return cli::unported("a store with an integrate log: its notes are told apart by digest");
+    }
+    let cwd = cli::current_dir()?;
+    let today = config::today(env);
+    let call = CurateCall {
+        env,
+        cwd: &cwd,
+        store,
+        only: CurateOnly::Global,
+        today: &today,
+        sandboxed: sandbox::active(env),
+    };
+    let found = match memory_files(&call, &config::local_zone()) {
+        Ok(found) => found,
+        Err(outcome) => return cli::answer(outcome),
+    };
+    let cutoff = found.after_pass.filter(|at| *at > epoch).unwrap_or(epoch);
+    let mut paths = found.paths;
+    if let Some(store) = store {
+        paths.extend(
+            discover_notes(store)
+                .iter()
+                .filter(|note| note.error.is_none())
+                .map(|note| store.join(&note.rel)),
+        );
+    }
+    let count = paths
+        .iter()
+        .filter(|path| written_after(path, cutoff))
+        .count();
+    Ok(cli::finish(format!("{count}\n").as_bytes(), b"", 0))
+}
+
+/// `path.stat().st_mtime > cutoff`; a file that cannot be read is not counted.
+fn written_after(path: &Path, cutoff: f64) -> bool {
+    let Ok(modified) = std::fs::metadata(path).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    let Ok(since) = modified.duration_since(UNIX_EPOCH) else {
+        return false;
+    };
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "CPython builds st_mtime as the double sec + nsec * 1e-9"
+    )]
+    let seconds = since.as_secs() as f64 + f64::from(since.subsec_nanos()) * 1e-9;
+    seconds > cutoff
 }
 
 #[cfg(test)]
@@ -146,7 +207,7 @@ mod tests {
             vec!["--done", "--new-since", "1.5"],
             vec!["--notes", "--new-since", "1e3", "--project"],
         ] {
-            assert_eq!(form(&since), Some(Form::NewSince), "{since:?}");
+            assert!(matches!(form(&since), Some(Form::NewSince(_))), "{since:?}");
         }
     }
 

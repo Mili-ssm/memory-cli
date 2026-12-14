@@ -4,14 +4,16 @@
 //! Read, decide, print: the memories of the asked scopes, their decision items and the lines of the queue
 //! (`queue`). Everything Python words in another way, or reads further than this port does, is the
 //! [`Outcome::Defer`] of the call, settled before anything is printed: a memory file that cannot be read (Python
-//! names it on stderr), a location Python resolves with side effects, a project synthesis, a lesson whose balance
-//! got worse. Nothing is written.
+//! names it on stderr), a location Python resolves with side effects, a project synthesis. A lesson whose balance
+//! got worse is printed with its tallies, after the rules block's cap has been counted over both scopes. Nothing is
+//! written.
 //!
 //! `--done` (`curate_done`) records the pass over the same folders: the decision keys and the day, in the two state
 //! files of the data folder, one after the other as Python writes them. A store that is a git repository would also
 //! be committed (`_curate_commit_pass`); that path is Python's, so such a call is a deferral.
 
 mod done;
+mod new_since;
 mod queue;
 
 use super::command::refuse_unreachable;
@@ -24,6 +26,7 @@ use super::{
 use crate::config::{Env, STORE_MARKER, data_dir};
 use crate::files::{self, is_dir, is_link, resolve};
 use crate::platform::safe_io::replace_file;
+pub use new_since::{MemoryFiles, memory_files};
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -144,6 +147,24 @@ fn scope_words(only: Only) -> &'static str {
     }
 }
 
+/// The memories of the scope not asked for, loaded quietly: they still count toward the cap of the rules block
+/// (`_curate_worse_lines`).
+fn unasked_memories(call: &Call<'_>, places: &Places) -> Vec<Memory> {
+    match call.only {
+        Only::Both => Vec::new(),
+        Only::Global => places
+            .project
+            .as_ref()
+            .map_or_else(Vec::new, |(_, folder)| {
+                load_memories(folder, Scope::Project)
+            }),
+        Only::Project => places
+            .global
+            .as_deref()
+            .map_or_else(Vec::new, |folder| load_memories(folder, Scope::Global)),
+    }
+}
+
 /// The decision items of every loaded scope (`_curate_decisions`).
 fn found<'a>(
     loaded: &'a [Loaded],
@@ -207,15 +228,25 @@ fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
         _ => false,
     };
     let scopes = found(&loaded, &attempts, call.today)?;
+    let unasked = unasked_memories(call, &places);
+    let raw_of = |scope: Scope| -> &[Memory] {
+        loaded
+            .iter()
+            .find(|l| l.scope == scope)
+            .map_or(unasked.as_slice(), |l| l.memories.as_slice())
+    };
     let forget_after = |memory: &Memory| forget_after_of(call.env, call.store, memory);
     let settings = Settings {
         today: call.today,
         scope_words: scope_words(call.only),
         forget_after: &forget_after,
         no_project_synthesis,
+        raw_project: raw_of(Scope::Project),
+        raw_global: raw_of(Scope::Global),
+        rules_off: call.env.get_exact("MEM_LOADED_RULES") == Some("off"),
     };
     let Ok(out) = lines(&scopes, &settings) else {
-        return defer_unported("a lesson whose balance got worse");
+        return defer_unported("a day Python's date arithmetic overflows on");
     };
     let stdout = if out.is_empty() {
         String::new()

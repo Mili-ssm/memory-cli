@@ -4,7 +4,7 @@
 Same method as `test_triage_cli.py`: a machine (a project, a store with global memories, a data folder) is built per
 record set; each case runs the command through `mem-py` and the lone Rust binary on a fresh copy, and exit code,
 stdout, stderr and every file are compared. The deferral cases show that the binary writes nothing and hands the
-call over: `--new-since`, `apply`, odd argv forms, a project synthesis, a lesson that got worse.
+call over: `apply`, odd argv forms, a project synthesis.
 """
 
 from __future__ import annotations
@@ -43,8 +43,6 @@ NATIVE = [[], ["--project"], ["--global"], ["--proj"]]
 @pytest.mark.parametrize("args", NATIVE, ids=["plain", "project", "global", "abbreviated"])
 def test_the_queue_is_printed_as_python_prints_it(args, lone, world, tmp_path):
     name, machine = world
-    if name == "worse":
-        pytest.skip("a lesson that got worse is Python's")
     [(code, out, _)] = compare(lone, machine, tmp_path, [Call(["curate", *args])])
     assert code == 0
     if name == "queue" and args != ["--global"]:
@@ -84,6 +82,32 @@ def test_five_memories_without_a_synthesis_say_so(lone, tmp_path_factory, tmp_pa
     assert "project syntheses: none yet" in out
 
 
+def test_a_lesson_that_got_worse_is_printed_with_its_tallies(lone, world, tmp_path):
+    name, machine = world
+    if not name.startswith("worse-"):
+        pytest.skip("only the sets with a lesson the rules block loads")
+    calls = [
+        Call(["curate"]),
+        Call(["curate", "--project"]),
+        Call(["curate", "--global"]),
+        Call(["curate"], env={"MEM_LOADED_RULES": "off"}),
+    ]
+    runs = compare(lone, machine, tmp_path, calls)
+    shown = [out for _, out, _ in runs]
+    if name == "worse-global":
+        assert "balance got worse" not in shown[1]  # not the scope asked for
+        assert "balance got worse" in shown[2]
+    elif name != "worse-capped":
+        assert "balance got worse" in shown[0]
+    assert "rules off" in shown[3]
+    if name == "worse-capped":
+        assert "left out by the cap" in shown[0]
+    if name == "worse-reworded":
+        assert "got worse too" in shown[0]
+        assert "this wording is the owner's" in shown[0]
+        assert "could not be written" in shown[0]
+
+
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
@@ -110,21 +134,18 @@ def defers(rig, args, set_name="queue", **options):
 
 
 DEFERRED = {
-    "new-since": (["curate", "--new-since", "0"], {}),
     "apply": (["curate", "apply", "--safe", "--from", "-"], {}),
     "both-scopes": (["curate", "--project", "--global"], {}),
     "all": (["curate", "--all"], {}),
     "help": (["curate", "--help"], {}),
     "synthesis": (["curate"], {"setup": with_synthesis}),
-    "worse": (["curate"], {"set_name": "worse"}),
 }
 
 
 @pytest.fixture(scope="module")
 def machines(tmp_path_factory) -> dict[str, Machine]:
     return {
-        name: build(tmp_path_factory.mktemp(f"curate-{name}"), *SETS[name])
-        for name in ("queue", "worse")
+        name: build(tmp_path_factory.mktemp(f"curate-{name}"), *SETS[name]) for name in ("queue",)
     }
 
 

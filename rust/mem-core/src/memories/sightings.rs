@@ -495,6 +495,24 @@ pub(super) fn tallies(memory: &Memory) -> Vec<Tally> {
     found
 }
 
+/// `reword_note`: what the automatic rewording did to this lesson, for the owner's queue; empty when it did nothing
+/// that still applies.
+pub(super) fn reword_note(memory: &Memory) -> String {
+    let versions = version_list(memory);
+    let last = versions.last().map(|(on, _)| on);
+    if let Some(on) = &memory.reworded {
+        return if Some(on) == last {
+            format!("the automatic rewording of {on} got worse too")
+        } else {
+            format!("an automatic rewording was made on {on}; this wording is the owner's")
+        };
+    }
+    match &memory.reword_failed {
+        Some(on) if Some(on) == last => "an automatic rewording could not be written".to_owned(),
+        _ => String::new(),
+    }
+}
+
 /// `mark_words`: how the current version fares when it failed at least once, else nothing.
 pub(crate) fn mark_words(memory: &Memory) -> String {
     let found = tallies(memory);

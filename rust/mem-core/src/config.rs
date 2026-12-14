@@ -392,6 +392,12 @@ pub fn today(env: &Env) -> String {
     }
 }
 
+/// The time zone of the machine (`TZ`, else the system's), in which Python's naive local times are read.
+#[must_use]
+pub fn local_zone() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::system()
+}
+
 /// `time.time()`, or `MEM_TEST_NOW` seconds when `MEM_TEST_CLOCK=1` pins it (a test-only override, like `MEM_TODAY`).
 #[must_use]
 pub fn now(env: &Env) -> f64 {

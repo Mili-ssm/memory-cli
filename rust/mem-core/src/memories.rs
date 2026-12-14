@@ -44,7 +44,9 @@ pub use command::{
     run_locked, writable_store,
 };
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
-pub use curate::{Call as CurateCall, Only as CurateOnly, curate, curate_done};
+pub use curate::{
+    Call as CurateCall, MemoryFiles, Only as CurateOnly, curate, curate_done, memory_files,
+};
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,
     decisions, due_counts, due_line,
