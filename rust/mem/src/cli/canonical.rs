@@ -59,6 +59,8 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
     let mut node: Option<&Node> = None;
     // the plain words read so far as positionals (words an option of several values may own make this unknown)
     let mut positionals = Some(0_usize);
+    // an option that came after a positional: argparse reads the positionals in chunks around it
+    let mut split = false;
     // the options that keep only their last occurrence, with where each one's words start in `out`
     let mut placed: Vec<(&Opt, usize)> = Vec::new();
     let mut words = args.iter().enumerate();
@@ -77,7 +79,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
         };
         if word == "--" {
             if let Some(count) = positionals
-                && let Some(after) = separator(current, count, &args[at + 1..])
+                && let Some(after) = separator(current, (count, split), &args[at + 1..])
             {
                 out.extend_from_slice(after);
                 return;
@@ -141,6 +143,7 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             // rewrite's reach), a flag with a value (argparse refuses it), an empty or dash-led value, several values
             _ => return stop(args, at, out),
         };
+        split |= positionals.is_none_or(|count| count > 0);
         if opt.repeat == Repeat::Last {
             if !forget_earlier(opt, &mut placed, out) {
                 return stop(args, at, out);
@@ -152,14 +155,20 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
 }
 
 /// The words after a `--` that argparse reads the same without it (`after`, which the caller copies without the
-/// `--`), or `None` when the line must keep it. `before` is the number of positionals read ahead of the `--`.
+/// `--`), or `None` when the line must keep it. `before` is the number of positionals read ahead of the `--`, and
+/// whether an option came after the first of them.
 ///
 /// The `--` has no effect when what follows it is plain text for a command that takes exactly those positionals:
 /// every word after it is a positional (a word with no leading dash reads so anyway), and the number of them keeps
 /// the command inside its bounds (outside them argparse's refusal names the `--`, and Python words it). A second `--`
 /// is a word or is dropped, depending on the Python version; a command with subcommands reads the words after it as
-/// a command name. Checked against argparse of Python 3.12 and 3.15 by the corpus.
-fn separator<'a>(node: &Node, before: usize, after: &'a [OsString]) -> Option<&'a [OsString]> {
+/// a command name; a command with no limit of positionals (argparse's `*` and `+`) reads those on each side of an
+/// option as separate chunks, which a `--` changes. Checked against argparse of Python 3.12 and 3.15 by the corpus.
+fn separator<'a>(
+    node: &Node,
+    (before, split): (usize, bool),
+    after: &'a [OsString],
+) -> Option<&'a [OsString]> {
     let total = before + after.len();
     let plain = after
         .iter()
@@ -167,6 +176,7 @@ fn separator<'a>(node: &Node, before: usize, after: &'a [OsString]) -> Option<&'
     (node.subcommands.is_empty()
         && !after.is_empty()
         && plain
+        && !(split && node.max_positionals.is_none())
         && total >= node.min_positionals
         && node.max_positionals.is_none_or(|most| total <= most))
     .then_some(after)

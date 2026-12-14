@@ -92,3 +92,9 @@ rules --more api -- x	rules --more api -- x
 forget --because -- x	forget --because -- x
 read --section -- a	read --section -- a
 forget --global -- --global	forget --global -- --global
+# a command with no limit of positionals: an option after the first positional splits what argparse reads around the `--`
+show --outline -- a	show --outline a
+show a -- b	show a b
+show a --outline -- b	show a --outline -- b
+read --section x a -- b	read --section x a b
+read a --section x -- b	read a --section x -- b
