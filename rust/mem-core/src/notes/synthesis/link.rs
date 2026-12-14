@@ -14,7 +14,7 @@
 
 use super::covered::broken_reason;
 use super::part::{log_is_usable, split_ref};
-use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
+use super::{load_one_with_carriage_returns, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, log_text_before, writable_store};
@@ -68,7 +68,7 @@ pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Link
     let Some(section) = section else {
         return Err(missing());
     };
-    let Ok(found) = load_one(root, name) else {
+    let Ok(found) = load_one_with_carriage_returns(root, name) else {
         return Err(failed_to_load(root, name));
     };
     let Some((loaded, _)) = found else {

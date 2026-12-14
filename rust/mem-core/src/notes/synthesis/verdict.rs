@@ -85,13 +85,33 @@ pub(in crate::notes) fn load_one(
     root: &Path,
     handle: &str,
 ) -> Result<Option<(Loaded, String)>, Stop> {
+    load_one_as(root, handle, false)
+}
+
+/// [`load_one`] for a file that may hold carriage returns, read as Python reads it (see [`entries`]): for a caller
+/// that takes the handles and the sections' text as stored, and only through the units parser.
+///
+/// # Errors
+/// [`Stop::Unsupported`] as for [`load_one`].
+pub(in crate::notes) fn load_one_with_carriage_returns(
+    root: &Path,
+    handle: &str,
+) -> Result<Option<(Loaded, String)>, Stop> {
+    load_one_as(root, handle, true)
+}
+
+fn load_one_as(
+    root: &Path,
+    handle: &str,
+    carriage_returns: bool,
+) -> Result<Option<(Loaded, String)>, Stop> {
     let name = format!("{handle}.md");
     let path = root.join("syntheses").join(&name);
     if !files::is_file(&path) {
         return Ok(None);
     }
     let text = read_text(&path)?;
-    Ok(Some((parse_text(&name, &text, false)?, text)))
+    Ok(Some((parse_text(&name, &text, carriage_returns)?, text)))
 }
 
 /// `document.load(root / "syntheses")`: the syntheses sorted by handle; none for a folder that is not there.

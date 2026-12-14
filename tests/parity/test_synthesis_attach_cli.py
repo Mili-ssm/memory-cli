@@ -188,6 +188,16 @@ def test_a_synthesis_with_unicode_headings_takes_a_note_as_python_takes_it(
     assert code == 0, err
 
 
+@pytest.mark.parametrize("target", ["s:queues#basics", "s:queues#cited", "s:queues#summary"])
+def test_a_synthesis_with_carriage_returns_takes_a_note_as_python_takes_it(
+    target, lone, machine, tmp_path
+):
+    """Python decodes the bytes and keeps the `\r` in the part's text, which the stamp then covers."""
+    crlf = QUEUES.replace("\n", "\r\n").encode()
+    code, _, err = attached((lone, machine, tmp_path), attach("lru", target), synthesis_is(crlf))
+    assert code == 0, err
+
+
 def test_the_stamp_of_a_cited_note_is_a_note_stamp(lone, machine, tmp_path):
     attached((lone, machine, tmp_path), attach("lru", "s:queues#cited"))
     text = (store_of(tmp_path / "m") / "knowledge" / "cache" / "lru.md").read_text("utf-8")
@@ -364,10 +374,6 @@ DEFERRED = {
     "unvouched-character-in-the-synthesis": (
         attach(),
         {"setup": synthesis_is(QUEUES + "\n## Re\u209dume\n\ntext\n")},
-    ),
-    "carriage-returns-in-the-synthesis": (
-        attach(),
-        {"setup": synthesis_is(QUEUES.replace("\n", "\r\n").encode())},
     ),
     "unvouched-character-in-the-section": (
         attach("lru", "s:queues#ruta"),
