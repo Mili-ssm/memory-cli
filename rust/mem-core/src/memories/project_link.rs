@@ -246,6 +246,32 @@ fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
     Ok(())
 }
 
+/// `locations.linked` as `mem projects link` answers it: the link, a recording to make, or the refusal Python raises.
+fn resolve_link(
+    locations: &Locations<'_>,
+    project: &Path,
+    store: &Path,
+    records: &mut Option<(PathBuf, String)>,
+) -> Result<Option<super::locations::Link>, Outcome> {
+    match locations.linked(project) {
+        Ok(current) => Ok(current),
+        // Python records the link it found in the registry while its tracked-files guard asks where the memories
+        // are (`memory_folder`), so the guard then finds them in the store.
+        Err(Refusal::Records(link)) => {
+            *records = Some((project.to_path_buf(), link.slug.clone()));
+            Ok(Some(link))
+        }
+        // Python raises from the guard or from `_linked_record`, after the merge driver it sets in a git store.
+        Err(Refusal::Unreachable(Some(message))) => {
+            if store.join(".git").exists() {
+                return defer_unported("a git store, whose merge driver Python sets");
+            }
+            Err(refuse_unreachable(&message))
+        }
+        Err(_) => defer_unported("a link Python resolves by writing a stale flag or a line"),
+    }
+}
+
 ///
 /// `records` is set to the project and slug when Python records the link it resolved by remote in the registry: that write
 /// happens before the refusals that follow, so the caller makes it however `decide` ends, unless it defers.
@@ -277,25 +303,7 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
     }
     let local = project.join(super::PROJECT_DIR);
     let (files, _) = local_files(&local)?;
-    let current = match locations.linked(&project) {
-        Ok(current) => current,
-        // Python records the link it found in the registry while its tracked-files guard asks where the memories
-        // are (`memory_folder`), so the guard then finds them in the store.
-        Err(Refusal::Records(link)) => {
-            *records = Some((project.clone(), link.slug.clone()));
-            Some(link)
-        }
-        // Python raises from the guard or from `_linked_record`, after the merge driver it sets in a git store.
-        Err(Refusal::Unreachable(Some(message))) => {
-            if store.join(".git").exists() {
-                return defer_unported("a git store, whose merge driver Python sets");
-            }
-            return Err(refuse_unreachable(&message));
-        }
-        Err(_) => {
-            return defer_unported("a link Python resolves by writing a stale flag or a line");
-        }
-    };
+    let current = resolve_link(&locations, &project, &store, records)?;
     if current.is_none() {
         tracked_guard(&project, &local)?;
     } else if local.join(".git").exists() {
