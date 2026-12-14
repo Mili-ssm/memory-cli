@@ -80,7 +80,8 @@ fn objects(text: &str) -> Result<Vec<Entry>, &'static str> {
 }
 
 /// A restore marker whose `undone` is a float (`1.0` finds line 1 in Python's lookup, `isinstance` leaves it out of
-/// the set of undone entries) or a list or object (Python's lookup raises `TypeError`).
+/// the set of undone entries) or a list or object (Python's lookup raises `TypeError`). `Undone::add` hands over the
+/// truth values and zeros of any entry.
 fn names_in_a_form_python_reads_differently(marker: &Map<String, Value>) -> bool {
     match marker.get("undone") {
         Some(Value::Array(_) | Value::Object(_)) => true,
@@ -95,12 +96,6 @@ fn stamps_of(text: &str) -> Result<Stamps, &'static str> {
     let mut undone = Undone::default();
     for entry in &entries {
         undone.add(&entry.map)?;
-        if entry.action() == Some("restore") && names_in_a_form_python_reads_differently(&entry.map)
-        {
-            return Err(
-                "an undo marker that names its entry in a form this port does not tell apart",
-            );
-        }
     }
     let gone = |entry: &Entry| undone.has(entry.number, &entry.key);
     let mut newest_live: HashMap<&str, &Entry> = HashMap::new();
@@ -119,9 +114,15 @@ fn stamps_of(text: &str) -> Result<Stamps, &'static str> {
             ((*handle).to_owned(), after.to_owned())
         })
         .collect();
+    // Python looks an undo marker up only for the newest entry of each handle
     for (handle, marker) in &newest_any {
         if marker.action() != Some("restore") {
             continue;
+        }
+        if names_in_a_form_python_reads_differently(&marker.map) {
+            return Err(
+                "an undo marker that names its entry in a form this port does not tell apart",
+            );
         }
         let named = match marker.map.get("undone") {
             Some(Value::String(key)) => entries.iter().rev().find(|e| &e.key == key),

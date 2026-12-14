@@ -8,7 +8,7 @@
 //! folder, except a note whose current text is what `mem synthesis integrate` last wrote (the digests of the store's
 //! `.curation-log`, `mem_core::notes::integrate_stamps`). What `--new-since` still leaves to `mem-py`: an integrate
 //! log with a line only Python's json reads, that is not UTF-8 or that holds an undo marker naming its entry as a
-//! float, list or object, a state file of the data folder only Python's json reads, a last pass day at the end of the date range
+//! float, list, object, truth value or zero in a form Python reads differently, a state file of the data folder only Python's json reads, a last pass day at the end of the date range
 //! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. A `--done`
 //! commit leaves to `mem-py` what `history commit` does (no git, a name that is not text, a store path pathlib prints
 //! differently, a sync Python must answer) and a curation log line only Python's `json` or `strptime` reads. So do the rest
@@ -26,7 +26,7 @@ use mem_core::platform::sandbox;
 use mem_core::py;
 use mem_core::store_history::point::Commit;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// What the words ask for.
@@ -183,18 +183,27 @@ fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
 /// be read there is not counted either (Python's `OSError` ends the file's turn).
 fn written_by_integrate(path: &Path, store: Option<&Path>, stamps: &Stamps) -> bool {
     let digest = store
-        .and_then(|store| path.strip_prefix(store).ok())
-        .and_then(|rel| {
-            rel.components()
-                .map(|part| part.as_os_str().to_str())
-                .collect::<Option<Vec<_>>>()
-        })
+        .and_then(|store| relative_to(path, store))
         .and_then(|parts| stamps.digest(&parts.join("/")));
     let Some(digest) = digest else { return false };
     match std::fs::read(path) {
         Ok(bytes) => sha256_hex(&bytes) == digest,
         Err(_) => true,
     }
+}
+
+/// `path.relative_to(store)` as the names of its parts, or `None` when the path is not under the store. Like
+/// pathlib, a `.` part counts for nothing on either side.
+fn relative_to<'a>(path: &'a Path, store: &'a Path) -> Option<Vec<&'a str>> {
+    let names = |path: &'a Path| -> Vec<&'a std::ffi::OsStr> {
+        path.components()
+            .filter(|part| !matches!(part, Component::CurDir))
+            .map(Component::as_os_str)
+            .collect()
+    };
+    let (path_parts, store_parts) = (names(path), names(store));
+    let rel = path_parts.strip_prefix(store_parts.as_slice())?;
+    rel.iter().map(|part| part.to_str()).collect()
 }
 
 /// `path.stat().st_mtime > cutoff`; a file that cannot be read is not counted.
