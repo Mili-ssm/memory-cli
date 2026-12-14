@@ -6,7 +6,9 @@
 use super::{Call, End, refused};
 use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, defer_unported};
-use crate::memories::sightings::{session_like, sighting, standing_changes};
+use crate::memories::sightings::{
+    session_like, sighting, standing as standing_of, standing_changes,
+};
 use crate::memories::{Memory, Scope, WEIGHTS};
 use crate::yaml::Value;
 
@@ -63,28 +65,54 @@ pub(super) fn check_sessions(call: &Call) -> Result<(), Outcome> {
 
 /// What the standing of a new record from a transcript decides.
 pub(super) struct Standing {
-    pub(super) end: End,
+    /// The end date the standing gives; `None` when the call chose one (it is the caller's).
+    pub(super) end: Option<End>,
     pub(super) released: Option<String>,
     pub(super) triage: Option<&'static str>,
 }
 
-/// `write._standing_fields` for a record written by `remember`: its end date follows its standing (an end chosen
-/// by hand is Python's: `_remember_check_end` refuses it unless the record is established).
-pub(super) fn standing(
-    call: &Call,
-    scope: Scope,
-    sources: &[String],
-    lifetimes: &Lifetimes,
-) -> Result<Standing, Outcome> {
-    if call.until.is_some() || call.valid_until.is_some() || call.span.is_some() {
-        return defer_unported("an end date on a record from a transcript");
-    }
+/// The draft record `_remember_check_end` and `write._standing_fields` ask the standing of.
+fn draft(call: &Call, scope: Scope, sources: &[String]) -> Memory {
     let mut draft = Memory::base(scope, "");
     draft.origin = Some("transcript");
     draft.weight = call
         .weight
         .and_then(|weight| WEIGHTS.iter().copied().find(|known| *known == weight));
     draft.sources = sources.to_vec();
+    draft
+}
+
+/// `_remember_check_end`, for an end chosen by hand on a record from a transcript: refused unless its sessions
+/// already establish it (`sources` as `normalized_sources` gives them, before the edges).
+pub(super) fn end_refusal(
+    call: &Call,
+    scope: Scope,
+    sources: &[String],
+    lifetimes: &Lifetimes,
+) -> Result<Option<Outcome>, Outcome> {
+    if standing_of(&draft(call, scope, sources)) == Some("established") {
+        return Ok(None);
+    }
+    let Some(days) = lifetimes.of("unconfirmed") else {
+        return defer_unported("a record from a transcript with no life without a session");
+    };
+    Ok(Some(refused(
+        &format!(
+            "mem: an end date (--until, --valid-until, --for) is refused: the life of a record from a transcript is {days} days from the last session that showed it."
+        ),
+        2,
+    )))
+}
+
+/// `write._standing_fields` for a record written by `remember`: its end date follows its standing, unless the call
+/// chose one (`chosen`: `_remember_check_end` refused it unless the record is established).
+pub(super) fn standing(
+    call: &Call,
+    scope: Scope,
+    sources: &[String],
+    (lifetimes, chosen): (&Lifetimes, bool),
+) -> Result<Standing, Outcome> {
+    let draft = draft(call, scope, sources);
     let unconfirmed = lifetimes.end("unconfirmed", call.today)?;
     let mut end = None;
     let mut released = None;
@@ -103,11 +131,11 @@ pub(super) fn standing(
         }
     }
     Ok(Standing {
-        end: End {
+        end: (!chosen).then_some(End {
             date: end,
             chosen: false,
             mark: None,
-        },
+        }),
         released,
         triage,
     })

@@ -497,17 +497,29 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         released: None,
         triage: None,
     };
+    let mut end_refusal = checked.end_refusal;
     if transcript::is_from(call) {
         let place = Place {
             env: call.env,
             sandboxed: call.sandboxed,
             cwd: call.cwd,
         };
+        let chosen = fields.end.chosen;
+        if chosen && end_refusal.is_none() {
+            end_refusal =
+                transcript::end_refusal(call, target.scope, &fields.sources, &checked.lifetimes)?;
+        }
         let edges = edge_entries(&place, folders, &fields.sources)?;
         fields.sources.extend(edges);
-        let standing =
-            transcript::standing(call, target.scope, &fields.sources, &checked.lifetimes)?;
-        fields.end = standing.end;
+        let standing = transcript::standing(
+            call,
+            target.scope,
+            &fields.sources,
+            (&checked.lifetimes, chosen),
+        )?;
+        if let Some(end) = standing.end {
+            fields.end = end;
+        }
         fields.released = standing.released;
         fields.triage = standing.triage;
     }
@@ -541,7 +553,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         rendered: join(&head, body),
         registry,
         screened,
-        end_refusal: checked.end_refusal,
+        end_refusal,
     })
 }
 
