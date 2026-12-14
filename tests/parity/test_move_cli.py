@@ -242,8 +242,20 @@ def test_the_usage_line_the_log_and_the_marks_are_written(lone, machine, tmp_pat
         None,
         '{"child": {"path": "CHILD", "seen": "2026-12-06"}, "proj": {"path": "PROJECT", "seen": "2026-12-01"}}',
         '{\n  "proj": {\n    "path": "PROJECT",\n    "seen": "2026-12-06"\n  }\n}\n',
+        '{"child": {"path": "CHILD", "seen": "2026-12-06", "n": [1, [2, {"a": null}], []], "e": {}}}',
+        '{"child": {"path": "CHILD", "seen": "2026-12-06", "i": -0, "f": -0.0}}',
+        '{"child": {"path": "CHILD", "seen": "2026-12-06", "a": NaN, "b": 1e999, "c": -Infinity}}',
+        '{"child": {"path": "CHILD", "seen": "2026-12-06", "n": 123456789012345678901}}',
     ],
-    ids=["child-only", "compact-with-project", "child-missing"],
+    ids=[
+        "child-only",
+        "compact-with-project",
+        "child-missing",
+        "nested-values",
+        "negative-zero",
+        "non-finite",
+        "big-integer",
+    ],
 )
 def test_the_project_registry_is_refreshed_byte_for_byte(content, lone, machine, tmp_path):
     code, _, _ = run_one(
@@ -308,7 +320,9 @@ def symlinked(work: Path) -> None:
 
 
 def unreadable_registry(work: Path) -> None:
-    registry('{"child": {"path": "CHILD", "seen": "2026-12-01", "n": [1]}}')(work)
+    registry(
+        '{"child": {"path": "CHILD", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
+    )(work)
 
 
 DEFERRED = {

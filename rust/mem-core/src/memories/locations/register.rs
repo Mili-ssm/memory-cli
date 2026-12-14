@@ -13,132 +13,50 @@
 use crate::config::{Env, data_dir};
 use crate::files::resolve;
 use crate::memories::Unsupported;
-use crate::py::json;
-use crate::py::repr::repr_float;
-use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
-use serde_json::Value;
-use std::fmt;
+use crate::py::json::dump::dumps_indented;
+use crate::py::json::value::{Beyond, PyValue, parse_value};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const REGISTRY_FILE: &str = "projects.json";
 
-/// A value of an entry this port can write back byte for byte.
-enum Scalar {
-    Text(String),
-    Null,
-    Bool(bool),
-    Int(String),
-    /// A float, as `repr(float)` words it.
-    Float(String),
+/// One registry entry: its keys in file order.
+type Entry = Vec<(String, PyValue)>;
+/// The registry: names and entries in file order.
+type Registry = Vec<(String, Entry)>;
+
+/// `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"`.
+fn dump(registry: &[(String, Entry)]) -> String {
+    let value = PyValue::Dict(
+        registry
+            .iter()
+            .map(|(name, entry)| (name.clone(), PyValue::Dict(entry.clone())))
+            .collect(),
+    );
+    dumps_indented(&value) + "\n"
 }
 
-/// Beyond this a JSON integer is read as a float by `serde_json` and as an `int` by Python.
-const EXACT_INTEGERS: f64 = 9_223_372_036_854_775_808.0;
-
-impl<'de> Deserialize<'de> for Scalar {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Reads;
-        impl Visitor<'_> for Reads {
-            type Value = Scalar;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a text, a boolean, a number or null")
+/// The registry `read_registry` accepts: a mapping of mappings, each with a text `path`.
+fn usable(value: PyValue) -> Option<Registry> {
+    let PyValue::Dict(pairs) = value else {
+        return None;
+    };
+    pairs
+        .into_iter()
+        .map(|(name, entry)| match entry {
+            PyValue::Dict(keys) if matches!(entry_path(&keys), Some(PyValue::Str(_))) => {
+                Some((name, keys))
             }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<Scalar, E> {
-                Ok(Scalar::Text(v.to_owned()))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Scalar, E> {
-                Ok(Scalar::Null)
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Scalar, E> {
-                Ok(Scalar::Bool(v))
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Scalar, E> {
-                Ok(Scalar::Int(v.to_string()))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Scalar, E> {
-                Ok(Scalar::Int(v.to_string()))
-            }
-            /// A float literal. Not taken: `-0` (an `int` for Python, a float here) and a magnitude where an
-            /// integer literal too wide for 64 bits would also arrive (Python keeps it an `int`).
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Scalar, E> {
-                if !v.is_finite() || v.abs() >= EXACT_INTEGERS || (v == 0.0 && v.is_sign_negative())
-                {
-                    return Err(E::custom("a number this port may read differently"));
-                }
-                Ok(Scalar::Float(repr_float(v)))
-            }
-        }
-        deserializer.deserialize_any(Reads)
-    }
-}
-
-/// A mapping in file order; a repeated key is refused (Python keeps the first place and the last value).
-struct Ordered<V>(Vec<(String, V)>);
-
-impl<'de, V: Deserialize<'de>> Deserialize<'de> for Ordered<V> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Reads<V>(std::marker::PhantomData<V>);
-        impl<'de, V: Deserialize<'de>> Visitor<'de> for Reads<V> {
-            type Value = Ordered<V>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a mapping")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<V>, A::Error> {
-                let mut found: Vec<(String, V)> = Vec::new();
-                while let Some((key, value)) = map.next_entry::<String, V>()? {
-                    if found.iter().any(|(known, _)| *known == key) {
-                        return Err(de::Error::custom("a repeated key"));
-                    }
-                    found.push((key, value));
-                }
-                Ok(Ordered(found))
-            }
-        }
-        deserializer.deserialize_map(Reads(std::marker::PhantomData))
-    }
-}
-
-/// `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"` for a registry of scalar-valued entries.
-fn dump(registry: &[(String, Vec<(String, Scalar)>)]) -> String {
-    if registry.is_empty() {
-        return "{}\n".to_owned();
-    }
-    let mut out = String::from("{\n");
-    for (at, (name, entry)) in registry.iter().enumerate() {
-        out.push_str("  ");
-        json::write_string(&mut out, name, json::Mode::Utf8);
-        out.push_str(": {\n");
-        for (inner, (key, value)) in entry.iter().enumerate() {
-            out.push_str("    ");
-            json::write_string(&mut out, key, json::Mode::Utf8);
-            out.push_str(": ");
-            match value {
-                Scalar::Text(v) => json::write_string(&mut out, v, json::Mode::Utf8),
-                Scalar::Null => out.push_str("null"),
-                Scalar::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
-                Scalar::Int(v) | Scalar::Float(v) => out.push_str(v),
-            }
-            out.push_str(if inner + 1 < entry.len() { ",\n" } else { "\n" });
-        }
-        out.push_str(if at + 1 < registry.len() {
-            "  },\n"
-        } else {
-            "  }\n"
-        });
-    }
-    out.push_str("}\n");
-    out
-}
-
-/// Whether `read_registry` accepts the value: a mapping of mappings, each with a text `path`.
-fn usable(value: &Value) -> bool {
-    value.as_object().is_some_and(|map| {
-        map.values().all(|v| {
-            v.as_object()
-                .is_some_and(|e| e.get("path").is_some_and(Value::is_string))
+            _ => None,
         })
-    })
+        .collect()
+}
+
+fn entry_path(entry: &Entry) -> Option<&PyValue> {
+    entry
+        .iter()
+        .find(|(key, _)| key == "path")
+        .map(|(_, value)| value)
 }
 
 /// What `register_project` writes: the file and the bytes, and whether they differ from what the file holds.
@@ -157,7 +75,7 @@ impl Planned {
 }
 
 /// `_registry_name` for a project the registry does not hold: the folder's name, `-2`, `-3` ... when taken.
-fn free_name(registry: &[(String, Vec<(String, Scalar)>)], path: &str) -> String {
+fn free_name(registry: &[(String, Entry)], path: &str) -> String {
     let base = Path::new(path)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -178,7 +96,7 @@ struct Loaded {
     data: PathBuf,
     path: String,
     current: Option<String>,
-    registry: Vec<(String, Vec<(String, Scalar)>)>,
+    registry: Registry,
 }
 
 /// Reads the registry. `None` when Python reads nothing it writes back (no data folder, a registry it cannot read,
@@ -200,24 +118,16 @@ fn load(env: &Env, project: &Path) -> Result<Option<Loaded>, Unsupported> {
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(_) => return Ok(None), // `read_registry` raises: nothing is written
     };
-    let mut registry: Vec<(String, Vec<(String, Scalar)>)> = Vec::new();
+    let mut registry: Registry = Vec::new();
     if let Some(file) = &current {
-        match json::parse(file) {
-            Err(json::OnlyPython) => {
-                return Err(Unsupported::new("a registry only Python's json reads"));
-            }
-            Ok(Some(value)) if usable(&value) => {}
-            Ok(_) => return Ok(None),
+        match parse_value(file) {
+            Err(Beyond(why)) => return Err(Unsupported::new(why)),
+            Ok(None) => return Ok(None),
+            Ok(Some(value)) => match usable(value) {
+                Some(held) => registry = held,
+                None => return Ok(None),
+            },
         }
-        let Ok(Ordered(parsed)) = serde_json::from_str::<Ordered<Ordered<Scalar>>>(file) else {
-            return Err(Unsupported::new(
-                "a registry entry this port does not write back",
-            ));
-        };
-        registry = parsed
-            .into_iter()
-            .map(|(name, Ordered(entry))| (name, entry))
-            .collect();
     }
     Ok(Some(Loaded {
         data,
@@ -231,7 +141,7 @@ impl Loaded {
     fn held(&self) -> Option<usize> {
         self.registry.iter().position(|(_, entry)| {
             entry.iter().any(|(key, value)| {
-                key == "path" && matches!(value, Scalar::Text(v) if *v == self.path)
+                key == "path" && matches!(value, PyValue::Str(v) if *v == self.path)
             })
         })
     }
@@ -259,14 +169,14 @@ pub fn plan(env: &Env, project: &Path, today: &str) -> Result<Option<Planned>, U
     };
     let at = loaded.held().unwrap_or_else(|| {
         let name = free_name(&loaded.registry, &loaded.path);
-        let entry = vec![("path".to_owned(), Scalar::Text(loaded.path.clone()))];
+        let entry = vec![("path".to_owned(), PyValue::Str(loaded.path.clone()))];
         loaded.registry.push((name, entry));
         loaded.registry.len() - 1
     });
     let entry = &mut loaded.registry[at].1;
     match entry.iter_mut().find(|(key, _)| key == "seen") {
-        Some((_, value)) => *value = Scalar::Text(today.to_owned()),
-        None => entry.push(("seen".to_owned(), Scalar::Text(today.to_owned()))),
+        Some((_, value)) => *value = PyValue::Str(today.to_owned()),
+        None => entry.push(("seen".to_owned(), PyValue::Str(today.to_owned()))),
     }
     Ok(Some(loaded.planned()))
 }
@@ -290,9 +200,9 @@ pub fn set_link(env: &Env, project: &Path, today: &str, slug: &str) {
     };
     let entry = &mut loaded.registry[at].1;
     match entry.iter_mut().find(|(key, _)| key == "link") {
-        Some((_, Scalar::Text(held))) if held == slug => return,
-        Some((_, value)) => *value = Scalar::Text(slug.to_owned()),
-        None => entry.push(("link".to_owned(), Scalar::Text(slug.to_owned()))),
+        Some((_, PyValue::Str(held))) if held == slug => return,
+        Some((_, value)) => *value = PyValue::Str(slug.to_owned()),
+        None => entry.push(("link".to_owned(), PyValue::Str(slug.to_owned()))),
     }
     let _ = write(&loaded.planned());
 }
@@ -308,7 +218,7 @@ pub fn clear_link(env: &Env, project: &Path) {
     };
     let entry = &mut loaded.registry[at].1;
     match entry.iter().position(|(key, _)| key == "link") {
-        Some(place) if !matches!(entry[place].1, Scalar::Null) => {
+        Some(place) if !matches!(entry[place].1, PyValue::Null) => {
             entry.remove(place);
         }
         _ => return,
