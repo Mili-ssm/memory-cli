@@ -6,7 +6,7 @@ file and folder of the machine, and the repository (the commits with their trees
 and the files `mem` keeps under `.git`). The native cases run a binary with no `mem-py` beside it, so a deferral
 fails them; the deferral cases show that the binary changes neither the machine nor the repository and hands the call
 over. The session hook's form (`--hook`, `--point`, `--detached`) is native, also as an abbreviated option or `--point=start`: the hook log and
-the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a store without `mem-store.yaml`, one `mem check` cannot judge, no git.
+the record of a failed commit are compared with the rest. Not native: `history push` and the other `history` words, a store `mem check` cannot judge, no git.
 
 A store listed in the `push` file is synced after the commit (the last section): each case builds a bare remote beside the
 store (`home/remote/.git`, which the snapshot skips, so `remote_log` compares what the push left there). A sync that
@@ -639,7 +639,6 @@ def unjudged(work: Path) -> None:
 
 DEFERRED = {
     "hook-point-unknown": ([*COMMIT, "--hook", "--point", "middle"], {}, touch_note),
-    "hook-not-a-repository": ([*COMMIT, "--hook"], {}, no_repository),
     "message-long": ([*COMMIT, "--message", "x"], {}, touch_note),
     "message-dash": ([*COMMIT, "-m", "-x"], {}, touch_note),
     "message-missing": ([*COMMIT, "-m"], {}, touch_note),
@@ -649,14 +648,18 @@ DEFERRED = {
     "listing-without-git": (["history"], {"PATH": "/nonexistent"}, None),
     "unknown-flag": ([*COMMIT, "--bogus"], {}, touch_note),
     "help": ([*COMMIT, "--help"], {}, None),
-    "no-store-marker": (COMMIT, {}, chain(no_marker, touch_note)),
-    "gitfile": (COMMIT, {}, chain(gitfile, touch_note)),
-    "not-a-repository": (COMMIT, {}, no_repository),
-    "lock-is-a-link": (COMMIT, {}, chain(lock_link, touch_note)),
     "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
     "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
-    "store-that-does-not-exist": (["--root", "NOWHERE", *COMMIT], {}, None),
+    # the lock fails and names a path under the store, which pathlib prints as `../store`
+    "lock-failure-under-a-store-path-pathlib-rewrites": (
+        ["--root", "./../store", *COMMIT],
+        {},
+        chain(gitfile, touch_note),
+    ),
 }
+# Windows hands over only a lock known to fail (history_commit.rs `decide`)
+if sys.platform != "win32":
+    DEFERRED["store-path-pathlib-rewrites"] = (["--root", "./../store", *COMMIT], {}, touch_note)
 if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
     DEFERRED["name-that-is-not-text"] = (COMMIT, {}, odd_name)
 
@@ -669,6 +672,44 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_effect(
     # Python itself fails there, in words of its own: a traceback for a name that is not text, git missing
     oracle = case not in {"no-git-on-path", "name-that-is-not-text", "listing-without-git"}
     defers((lone, beside, machine, tmp_path), args, setup=setup, oracle=oracle, env=env)
+
+
+# --- the stores Python refuses or commits through in its own words ---------------------------------------------------
+
+
+def test_a_store_that_is_not_a_repository_is_refused(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, COMMIT, no_repository)
+    assert (code, out) == (2, "") and "is not a git repository" in err
+
+
+def test_the_session_hook_is_silent_for_a_store_that_is_not_a_repository(lone, machine, tmp_path):
+    assert run_one(lone, machine, tmp_path, [*COMMIT, "--hook"], no_repository) == (0, "", "")
+
+
+def test_a_store_folder_that_does_not_exist_is_refused(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["--root", "NOWHERE", *COMMIT])
+    assert (code, out) == (2, "") and err.startswith("mem: the store folder does not exist: ")
+
+
+def test_the_session_hook_is_silent_for_a_store_folder_that_does_not_exist(lone, machine, tmp_path):
+    args = ["--root", "NOWHERE", *COMMIT, "--hook"]
+    assert run_one(lone, machine, tmp_path, args) == (0, "", "")
+
+
+def test_a_store_without_its_marker_is_committed(lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, COMMIT, chain(no_marker, touch_note))
+    assert (code, out) == (0, "<id>\n")
+
+
+def test_a_store_that_is_a_repository_through_a_git_file_fails_at_the_lock(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, COMMIT, chain(gitfile, touch_note))
+    assert code == 1 and err.startswith("mem: history: lock: ")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs a privilege there")
+def test_a_commit_lock_that_is_a_link_fails_at_the_lock(lone, machine, tmp_path):
+    code, _, err = run_one(lone, machine, tmp_path, COMMIT, chain(lock_link, touch_note))
+    assert code == 1 and err.startswith("mem: history: lock: ")
 
 
 # --- the options argparse reads and the listing --------------------------------------------------------------------

@@ -2,10 +2,12 @@
 //!
 //! `mem [--root ROOT] history commit [-m TEXT] [--hook [--detached] [--point start|end]]`, native for a store that
 //! is a git repository whose commit this port can finish as Python does (`hook.rs`: the session hook's form).
-//! Everything else goes to `mem-py` unchanged, before any side effect: `-n`, `=` forms and abbreviations,
-//! `--point` or `--detached` without `--hook`, a store that is not a repository (or whose `.git` is a file; the hook
-//! form is silent there, but Python says so), a stopped-merge marker with no state folder to take the write lock in, a store without
-//! `mem-store.yaml` or one `mem check` cannot judge, a name in the tree that is not text, no git on `PATH`.
+//! A store that is not a folder or not a repository is refused in Python's words (the hook form is silent, exit 0);
+//! a store without `mem-store.yaml`, one whose `.git` is a file and a commit lock that is a link are committed as
+//! Python does (the lock fails in its words). Everything else goes to `mem-py` unchanged, before any side effect:
+//! `-n`, `=` forms and abbreviations, `--point` or `--detached` without `--hook`, a stopped-merge marker with no state
+//! folder to take the write lock in, a store `mem check` cannot judge, a name in the tree that is not text, no git on
+//! `PATH`.
 //!
 //! A store listed in the `push` config file is synced after the commit (`mem_core::store_history::sync`): the
 //! merge of an upstream that is ahead, the push, or a word for why not (`mem: history: push <word>`; `busy` also
@@ -29,8 +31,8 @@ use mem_core::memories::Deferral;
 use mem_core::notes::check;
 use mem_core::py;
 use mem_core::store_history::commit::{
-    FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, Report, Request, commit_if_changed, local_stamp,
-    manual_message, oversized, session_message,
+    FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, LOCK_NAME, Report, Request, commit_if_changed,
+    local_stamp, manual_message, oversized, session_message,
 };
 use mem_core::store_history::git_run::{self, Process};
 use mem_core::store_history::merge_apply::MERGING_NAME;
@@ -129,24 +131,30 @@ fn absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The git runner, once the call is one this port answers; `None` when Python must answer it.
-fn decide(root: &Path, env: &Env) -> Option<Process> {
-    let git_dir = root.join(".git");
-    let lock_is_link = std::fs::symlink_metadata(git_dir.join("mem-commit.lock"))
-        .is_ok_and(|meta| meta.file_type().is_symlink());
-    let ready = root.is_dir()
-        && git_dir.is_dir()
-        && !lock_is_link
-        // a stopped merge is finished or rolled back under the memory write lock, which needs its folder
-        && (absent(&git_dir.join(MERGING_NAME)) || config::state_dir(env).is_some())
-        && root.join(config::STORE_MARKER).is_file();
-    if !ready {
-        return None;
+/// The git runner, once the call is one this port answers; the hand-over, with its reason, when Python must answer.
+fn decide(root: &Path, env: &Env) -> Result<Process, Deferral> {
+    // a stopped merge is finished or rolled back under the memory write lock, which needs its folder
+    if !absent(&root.join(".git").join(MERGING_NAME)) && config::state_dir(env).is_none() {
+        return cli::unported("a stopped merge with no state folder to lock in");
     }
-    let runner = Process::new(root.to_path_buf())?;
-    oversized(root)?;
-    check(root).ok()?; // only whether the store can be judged natively; the result is not used
-    Some(runner)
+    // a failed lock prints a path under the store as `Path::display` does: pathlib's text only for a path already in
+    // its form (`./s`, `s//x`, `C:/s` are not). On Windows, where pathlib turns every `/` into `\`, a store given
+    // with `/` hands over only where the lock is known to fail (`.git` not a folder, the lock a link): any other
+    // failure there (a lock that is a folder, no write access) still prints the `Path::display` text.
+    let git_dir = root.join(".git");
+    let lock_fails = !git_dir.is_dir()
+        || std::fs::symlink_metadata(git_dir.join(LOCK_NAME))
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+    if (lock_fails || !cfg!(windows)) && files::path_text(root).as_deref() != root.to_str() {
+        return cli::unported("a store path Python prints in another form");
+    }
+    let runner = Process::new(root.to_path_buf()).or_unported("a commit without git on PATH")?;
+    oversized(root).or_unported("a name in the tree that is not text")?;
+    // only whether the store can be judged natively; the result is not used
+    check(root)
+        .ok()
+        .or_unported("a store `mem check` cannot judge")?;
+    Ok(runner)
 }
 
 /// `invalid_changed`'s `check(store)`: the paths with a problem now; `None` when the store cannot be judged.
@@ -328,36 +336,40 @@ fn run_hook(
     0
 }
 
-/// `_history_repo` for the listing: the refusals Python words, or the store as a repository; `Err` is the call's
-/// answer.
-fn repository(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
+/// `_history_repo`: the store as a repository, or `Err` with the call's answer: Python's words, or for the session
+/// hook (`silent`) exit 0 without a word.
+fn repository(root_arg: Option<&str>, env: &Env, silent: bool) -> Result<PathBuf, Handled> {
     let Some(root) = cli::resolve_store(root_arg, env).map_err(Err)? else {
-        return Err(cli::no_store_exit(env, false));
+        return Err(cli::no_store_exit(env, silent));
     };
     let git_dir = root.join(".git");
-    let Some(shown) = files::path_text(&root) else {
-        return Err(cli::unported("a store path Python cannot print"));
-    };
     if files::stat_raises(&root) || files::stat_raises(&git_dir) {
         return Err(cli::unported("a store path Python cannot stat"));
     }
-    if !root.is_dir() {
-        return Err(Ok(cli::refuse(&format!(
-            "the store folder does not exist: {shown}"
-        ))));
+    let refused = if !root.is_dir() {
+        Some("the store folder does not exist: {}")
+    } else if !git_dir.exists() {
+        Some("{} is not a git repository (run \"mem history init\")")
+    } else {
+        None
+    };
+    let Some(words) = refused else {
+        return Ok(root);
+    };
+    if silent {
+        return Err(Ok(0));
     }
-    if !git_dir.exists() {
-        return Err(Ok(cli::refuse(&format!(
-            "{shown} is not a git repository (run \"mem history init\")"
-        ))));
-    }
-    Ok(root)
+    // only a refusal prints the store, as pathlib does
+    let Some(shown) = files::path_text(&root) else {
+        return Err(cli::unported("a store path Python cannot print"));
+    };
+    Err(Ok(cli::refuse(&words.replace("{}", &shown))))
 }
 
 /// `_history_log`: the last `count` commits, one line each. Reads only; a log Python cannot print goes to Python.
 fn list(root_arg: Option<&str>, count: i64) -> Handled {
     let env = Env::from_process();
-    let root = match repository(root_arg, &env) {
+    let root = match repository(root_arg, &env, false) {
         Ok(root) => root,
         Err(answer) => return answer,
     };
@@ -394,14 +406,13 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Call::Log(count) => return list(root_arg, count),
     };
     let env = Env::from_process();
-    let Some(root): Option<PathBuf> = cli::resolve_store(root_arg, &env)? else {
-        // no store: the session hook is silent, the command says so
-        return cli::no_store_exit(&env, asked.hook.is_some());
+    let root = match repository(root_arg, &env, asked.hook.is_some()) {
+        Ok(root) => root,
+        Err(answer) => return answer,
     };
     // `_commit_points` reads the sync's clock before `invalid_changed` judges the store: the budget counts the check
     let budget_start = Instant::now();
-    let runner =
-        decide(&root, &env).or_unported("a store whose git state this port does not handle")?;
+    let runner = decide(&root, &env)?;
     let sync = start_sync(&root, &env, &runner, &asked, budget_start)?;
     if let Some(hook) = asked.hook {
         return Ok(run_hook(&root, &env, &runner, &asked, hook, started, sync));
