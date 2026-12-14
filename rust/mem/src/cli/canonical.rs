@@ -5,11 +5,10 @@
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an `=`
 //! value of an option of several values, a value that starts with a dash, a `--` separator that is not the plain
-//! shape of [`separator`], a help word (`-h`,
-//! `--help` and its abbreviations), an unknown or ambiguous option, a command the table lacks, a word that is not text.
-//! It never guesses: an unchanged word reaches the command parsers as it does today. A path that forwards argv to
-//! Python (`main`'s fallback, the hooks through it) uses the original line. `mem-settle` (`bin/mem-settle.rs`) does not
-//! normalize: it defers such forms.
+//! shape of [`separator`], a help word (`-h`, `--help` and its abbreviations), an unknown or ambiguous option, a
+//! command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
+//! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
+//! line. `mem-settle` (`rust/mem/src/bin/mem-settle.rs`) does not normalize: it defers such forms.
 
 #[cfg(test)]
 use super::options::Value;
@@ -162,7 +161,8 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
 /// every word after it is a positional (a word with no leading dash reads so anyway), and the number of them keeps
 /// the command inside its bounds (outside them argparse's refusal names the `--`, and Python words it). A second `--`
 /// is a word or is dropped, depending on the Python version; a command with subcommands reads the words after it as
-/// a command name; a command with no limit of positionals (argparse's `*` and `+`) reads those on each side of an
+/// a command name; a command with positional choices keeps it (the walk would have to check each word against its
+/// list); a command with no limit of positionals (argparse's `*` and `+`) reads those on each side of an
 /// option as separate chunks, which a `--` changes. Checked against argparse of Python 3.12 and 3.15 by the corpus.
 fn separator<'a>(
     node: &Node,
@@ -173,7 +173,9 @@ fn separator<'a>(
     let plain = after
         .iter()
         .all(|word| word.to_str().is_some_and(|text| !text.starts_with('-')));
+    let choices = node.positional_choices.iter().any(|list| !list.is_empty());
     (node.subcommands.is_empty()
+        && !choices
         && !after.is_empty()
         && plain
         && !(split && node.max_positionals.is_none())
@@ -241,6 +243,14 @@ mod tests {
         assert_eq!(canon(words), words, "{words:?} must stay as written");
     }
 
+    /// A corpus column as words: space separated, `''` standing for an empty word.
+    fn argv(column: &str) -> Vec<&str> {
+        column
+            .split(' ')
+            .map(|word| if word == "''" { "" } else { word })
+            .collect()
+    }
+
     /// The corpus `tests/architecture/test_cli_canonical_corpus.py` checks against argparse itself.
     #[test]
     fn the_shared_corpus_is_rewritten_as_argparse_reads_it() {
@@ -251,8 +261,8 @@ mod tests {
             .filter(|l| !l.starts_with('#') && !l.is_empty())
         {
             let (original, expected) = line.split_once('\t').expect("two columns");
-            let words: Vec<&str> = original.split(' ').collect();
-            let want: Vec<&str> = expected.split(' ').collect();
+            let words = argv(original);
+            let want = argv(expected);
             assert_eq!(canon(&words), want, "{line}");
             rows += 1;
         }

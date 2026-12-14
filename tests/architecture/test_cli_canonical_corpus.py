@@ -20,6 +20,11 @@ ROWS = [
 ]
 
 
+def argv(column: str) -> list[str]:
+    """A corpus column as words: space separated, `''` standing for an empty word."""
+    return ["" if word == "''" else word for word in column.split()]
+
+
 def outcome(words: list[str]) -> tuple[str, str]:
     """What argparse makes of `words`: the namespace, or the exit code with what it printed."""
     out, err = io.StringIO(), io.StringIO()
@@ -33,4 +38,4 @@ def outcome(words: list[str]) -> tuple[str, str]:
 
 @pytest.mark.parametrize(("original", "canonical"), ROWS, ids=[row[0] for row in ROWS])
 def test_argparse_reads_the_canonical_line_as_the_original(original: str, canonical: str) -> None:
-    assert outcome(canonical.split()) == outcome(original.split())
+    assert outcome(argv(canonical)) == outcome(argv(original))

@@ -1,5 +1,5 @@
 # Shared by `rust/mem/src/cli/canonical.rs` (the rewrite) and `tests/architecture/test_cli_canonical_corpus.py` (argparse reads
-# both lines the same). Columns, tab separated: original argv, canonical argv (words space separated).
+# both lines the same). Columns, tab separated: original argv, canonical argv (words space separated; `''` is an empty word).
 remember --clai x --kin fact	remember --claim x --kind fact
 remember --claim=x --kind=fact	remember --claim x --kind fact
 remember --cla=x	remember --claim x
@@ -98,3 +98,12 @@ show a -- b	show a b
 show a --outline -- b	show a --outline -- b
 read --section x a -- b	read --section x a b
 read a --section x -- b	read a --section x -- b
+# an empty word after `--` is text like any other: dropped where the command takes it, kept where the count refuses it
+forget -- ''	forget ''
+confirm --global -- ''	confirm --global ''
+forget -- '' a	forget -- '' a
+forget a -- ''	forget a -- ''
+forget -- '' ''	forget -- '' ''
+# a command with positional choices keeps the `--`: its words are checked against the list
+curate -- apply	curate -- apply
+curate -- bogus	curate -- bogus
