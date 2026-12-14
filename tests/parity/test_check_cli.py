@@ -124,6 +124,9 @@ def part_of(root: Path, value: str) -> None:
 
 # name -> mutation of a fresh copy of the valid hub; every one of these runs natively.
 NATIVE: dict[str, Callable[[Path], object]] = {
+    "synthesis-accented-heading": lambda r: synthesis(
+        r, parts="## Parte \u00c1\n\nA sentence.\n\nSources: https://a.b/c\n"
+    ),
     "valid": lambda r: None,
     "bad-literature-name": lambda r: rename(
         r, LIT, "literature/computing/2017-Vaswani-attention.md"
@@ -289,9 +292,6 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     ),
     "synthesis-part-with-code": lambda r: synthesis(
         r, parts="## Part A\n\nA `code` sentence.\n\nSources: https://a.b/c\n"
-    ),
-    "synthesis-accented-heading": lambda r: synthesis(
-        r, parts="## Parte \u00c1\n\nA sentence.\n\nSources: https://a.b/c\n"
     ),
     "synthesis-with-successor": lambda r: (
         synthesis(r),
