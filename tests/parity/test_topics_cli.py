@@ -133,12 +133,18 @@ NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
         ["alpha"],
     ),
     "duplicate-key-in-note": (
-        lambda r: (store(r), write(r, "knowledge/alpha/twice.md", "---\nclaim: a\nclaim: b\n---\n")),
+        lambda r: (
+            store(r),
+            write(r, "knowledge/alpha/twice.md", "---\nclaim: a\nclaim: b\n---\n"),
+        ),
         [],
     ),
     "non-ascii-unknown-id": (store, ["é"]),
-    "non-ascii-unknown-id-upper": (store, ["BÊTA-É"]),
-    "non-ascii-unknown-id-close": (store, ["Gamma-Ÿ"]),
+    "non-ascii-unknown-id-with-close-ids": (
+        lambda r: store(r, TOPICS + "bêta-x: {}\nÿ-gamma: {}\n"),
+        ["BÊTA"],
+    ),
+    "non-ascii-unknown-id-contained": (lambda r: store(r, TOPICS + "xéy: {}\n"), ["É"]),
     "topic-ids-by-code-point": (
         lambda r: store(r, "b: {}\nB: {}\n_x: {}\na1: {parent: b}\nA1: {parent: b}\n"),
         [],
