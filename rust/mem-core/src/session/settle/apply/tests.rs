@@ -129,8 +129,7 @@ mod under_the_lock {
         std::fs::write(folder.join(format!("{handle}.md")), text).expect("a record");
     }
 
-    /// A folder with two pairs the listing offers: `old-m`/`new-m` (can merge) and `old-s`/`new-s`, whose old
-    /// record holds a datetime, which this port does not write back (a supersede or a distinct of it is Python's).
+    /// A folder with two pairs the listing offers: `old-m`/`new-m` and `old-s`/`new-s`.
     fn folder() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("a folder");
         let path = dir.path();
@@ -152,17 +151,6 @@ mod under_the_lock {
             "Review the release notes before tagging",
             "2026-11-01",
         );
-        let old = path.join("old-s.md");
-        let text = std::fs::read_to_string(&old).expect("a record");
-        std::fs::write(
-            &old,
-            text.replacen(
-                "observed: 2\n",
-                "observed: 2\nseen: 2026-11-01 10:00:00\n",
-                1,
-            ),
-        )
-        .expect("a record");
         write_record(
             path,
             "new-s",
@@ -211,10 +199,11 @@ mod under_the_lock {
             ("XDG_CONFIG_HOME", home_path.as_str()),
             ("XDG_STATE_HOME", home_path.as_str()),
         ]);
+        // a reason holding a character this build cannot fold as Python does defers (see `reason_ok`)
         let rows = |second: &str| {
             Json::List(vec![
                 row("old-m", "new-m", "merge", "the same lesson"),
-                row("old-s", "new-s", second, "newer wording"),
+                row("old-s", "new-s", second, "newer \u{558} wording"),
             ])
         };
         let before = snapshot(dir.path());

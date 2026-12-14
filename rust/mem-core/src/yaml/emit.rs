@@ -14,9 +14,11 @@
 //!   then reads them back changed;
 //! - an empty-string key is written `'': v`; PyYAML writes `? ''` then `: v`; a key holding CR is the reverse
 //!   (`? "\r"` here, `"\r": v` there); both read back the same;
-//! - a datetime is refused: the engine writes dates only, and in a flow collection libyaml cannot keep the colon
-//!   of a time plain, which PyYAML writes as `!!timestamp '...'`.
+//! - a datetime is written as PyYAML does (`isoformat(' ')`, plain) in [`Layout::Block`] only; in the flow layouts it
+//!   is refused, because libyaml cannot keep the colon of a time plain in a flow collection, which PyYAML writes as
+//!   `!!timestamp '...'`.
 
+use super::python::str_of;
 use super::scalar::{self, Kind};
 use super::{Error, Profile, Value};
 use libyaml_safer::{Emitter, Encoding, Event, MappingStyle, ScalarStyle, SequenceStyle};
@@ -97,11 +99,13 @@ fn emit_value(emitter: &mut Emitter, value: &Value, layout: Layout) -> Result<()
             scalar::resolve(text, Profile::Safe) == Kind::Str,
             true,
         ),
-        Value::DateTime { .. } => {
+        Value::DateTime { .. } if layout != Layout::Block => {
             return Err(Error::new(
-                "a datetime cannot be written: the engine writes dates only",
+                "a datetime cannot be written in a flow collection",
             ));
         }
+        // `represent_datetime`: `data.isoformat(' ')`, which is Python's `str(datetime)`.
+        Value::DateTime { .. } => scalar_event("timestamp", &str_of(value), true, false),
         Value::List(items) => {
             let style = if flow(value, layout) {
                 SequenceStyle::Flow
@@ -152,7 +156,7 @@ impl From<libyaml_safer::Error> for Error {
 /// module documentation.
 ///
 /// # Errors
-/// When the value holds a datetime, or the emitter refuses it.
+/// When the value holds a datetime in a flow layout, or the emitter refuses it.
 pub fn dump(value: &Value, layout: Layout) -> Result<String, Error> {
     let mut out = Vec::new();
     {
@@ -260,6 +264,31 @@ mod tests {
             block(&value),
             "nil: null\nbool: false\nbig: -100000000000000000000\ndate: 2026-12-05\nfloat: 1.5\n"
         );
+    }
+
+    #[test]
+    fn a_datetime_is_written_as_pyyaml_does_in_block_layout_only() {
+        let at = |text: &str, offset| Value::DateTime {
+            text: text.into(),
+            offset,
+        };
+        let value = map(vec![
+            ("naive", at("2026-12-01T10:00:00.000000", None)),
+            ("micro", at("2026-12-01T10:00:00.250000", None)),
+            ("utc", at("2026-12-01T10:00:00.000000", Some(0))),
+            ("east", at("2026-12-01T10:00:00.000000", Some(19800))),
+            ("west", at("2026-12-01T10:00:00.000000", Some(-3600))),
+        ]);
+        let text = block(&value);
+        assert_eq!(
+            text,
+            "naive: 2026-12-01 10:00:00\nmicro: 2026-12-01 10:00:00.250000\nutc: 2026-12-01 10:00:00+00:00\n\
+             east: 2026-12-01 10:00:00+05:30\nwest: 2026-12-01 10:00:00-01:00\n"
+        );
+        assert_eq!(load(&text, Profile::Safe).unwrap(), value);
+        for layout in [Layout::LeafFlow, Layout::Flow] {
+            assert!(dump(&value, layout).is_err(), "{layout:?}");
+        }
     }
 
     #[test]

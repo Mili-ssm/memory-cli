@@ -178,7 +178,7 @@ fn reparsed(memory: &Memory) -> Result<Memory, UpdateError> {
 /// frontmatter, not a mapping) passes: the update then fails the way Python's does.
 ///
 /// # Errors
-/// [`UpdateError::OnlyPython`] when the record holds a value this port cannot write back (a datetime).
+/// [`UpdateError::OnlyPython`] when the emitter refuses a value of the record (none the engine's loader reads).
 pub fn writable(memory: &Memory) -> Result<(), UpdateError> {
     let Some(path) = memory.path.as_deref() else {
         return Ok(());
