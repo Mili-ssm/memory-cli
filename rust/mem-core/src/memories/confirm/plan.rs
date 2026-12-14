@@ -2,8 +2,8 @@
 //! (`commands/memory/marks.py::_confirm_apply` and the functions it calls): the options checked in Python's order,
 //! then the writes in Python's sequence (each reads the file again, never merged) and the lines to print.
 //!
-//! A refusal is the `Err` that carries Python's message; a call this port cannot answer exactly (a source on a
-//! an end date past the year 9999) is the `Err` that defers.
+//! A refusal is the `Err` that carries Python's message; a call this port cannot answer exactly (an end date past
+//! the year 9999) is the `Err` that defers.
 
 use super::options::Options;
 use crate::memories::command::end::{End, end_choice};
