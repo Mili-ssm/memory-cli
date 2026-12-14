@@ -3,7 +3,7 @@
 Same method as `test_curate_cli.py`: a machine (a project, a store with global memories, a registered second
 project, a data folder) is built per record set; each case runs the command through `mem-py` and the lone Rust
 binary on a fresh copy, and exit code, stdout, stderr and every file are compared. The deferral cases show the
-binary writes nothing and hands the call over: odd argv forms, an unregistered project, a memory file that cannot
+binary writes nothing and hands the call over: odd argv forms, a link file Python reports a problem about, a non-ASCII name, a memory file that cannot
 be read, a long hyphenated claim that `--pretty --full` would wrap.
 """
 
@@ -237,6 +237,56 @@ def test_a_store_root_and_a_folder_outside_the_project_are_read_as_python_reads_
     compare(lone, machine, tmp_path, calls, register_other)
 
 
+def linked(work: Path) -> None:
+    """The registered project, and three linked projects of the store: by slug, by alias, and one that left."""
+    register_other(work)
+    projects = work / "home" / "store" / "projects"
+    for slug, link in (
+        ("atlas", "remotes: []\n  aliases: [Hub, other-name]"),
+        ("beta", "remotes: []\n  aliases: [Hub]"),
+        ("gone", "remotes: []\n  aliases: [ghost]\n  unlinked: 2026-11-01"),
+        ("other", "remotes: []"),
+    ):
+        folder = projects / slug
+        write(folder, f"{slug}-only", **fields(f"Only in the linked project {slug}", topic="misc"))
+        (folder / "mem-project.yaml").write_text(
+            f"link:\n  {link}\n", encoding="utf-8", newline="\n"
+        )
+
+
+LINKED = [
+    ["--project", "atlas"],
+    ["--project", "ATLAS", "--full"],
+    ["--project", " atlas "],
+    ["--project", "hub"],
+    ["--project", "OTHER-NAME", "--dead"],
+    ["--project", "other"],
+    ["--project", "gone"],
+    ["--project", "ghost"],
+    ["--project", "nowhere"],
+    ["--project", "atlas", "--quarantine"],
+]
+
+
+@pytest.mark.parametrize("args", LINKED, ids=[" ".join(a) for a in LINKED])
+def test_a_project_named_by_a_link_or_by_nothing_is_read_as_python_reads_it(
+    args, lone, world, tmp_path
+):
+    _, machine = world
+    compare(lone, machine, tmp_path, [Call(["memories", *args])], linked)
+
+
+def test_a_project_with_no_store_or_no_registry_is_refused_as_python_refuses_it(
+    lone, world, tmp_path
+):
+    _, machine = world
+    calls = [
+        Call(["memories", "--project", "atlas"]),
+        Call(["memories", "--project", "atlas"], env={"MEM_STORE": str(tmp_path / "no-store")}),
+    ]
+    compare(lone, machine, tmp_path, calls)
+
+
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
@@ -244,6 +294,13 @@ def with_broken_file(work: Path) -> None:
     register_other(work)
     (work / "home" / "proj" / ".memory" / "broken.md").write_text(
         "no frontmatter\n", encoding="utf-8"
+    )
+
+
+def with_broken_link(work: Path) -> None:
+    linked(work)
+    (work / "home" / "store" / "projects" / "beta" / "mem-project.yaml").write_text(
+        "link: [not, a, mapping]\n", encoding="utf-8", newline="\n"
     )
 
 
@@ -261,7 +318,8 @@ DEFERRED = {
     ),
     "odd-columns": (["memories", "--pretty", "--full"], {"env": {"COLUMNS": "6_0"}}),
     "global-and-all": (["memories", "--global", "--all"], {}),
-    "unregistered": (["memories", "--project", "nowhere"], {}),
+    "non-ascii-project": (["memories", "--project", "Ünï"], {"setup": linked}),
+    "unreadable-link": (["memories", "--project", "atlas"], {"setup": with_broken_link}),
     "bad-kind": (["memories", "--kind", "nonsense"], {}),
     "bad-limit": (["memories", "--limit", "-1"], {}),
     "help": (["memories", "--help"], {}),
