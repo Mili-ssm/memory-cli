@@ -75,7 +75,7 @@ fn refuse(code: i32, message: &str) -> Planned {
 }
 
 /// Runs the command in the memories `folder`.
-pub(super) fn run(folder: &Path, request: &Request, number: i64) -> Result<Outcome, Outcome> {
+pub(super) fn run(folder: &Path, request: &Request, number: i128) -> Result<Outcome, Outcome> {
     // a refusal is answered under the locks, which Python takes first; only a hand-over is decided here
     if let Err(deferral @ Outcome::Defer(_)) = plan(folder, number) {
         return Err(deferral);
@@ -88,7 +88,7 @@ pub(super) fn run(folder: &Path, request: &Request, number: i64) -> Result<Outco
 }
 
 /// What Python does with both locks held: read again, check, write, print.
-fn under_lock(folder: &Path, request: &Request, number: i64) -> Result<Outcome, Outcome> {
+fn under_lock(folder: &Path, request: &Request, number: i128) -> Result<Outcome, Outcome> {
     let items = match plan(folder, number)? {
         Planned::Refused(outcome) => return Ok(outcome),
         Planned::Undo(items) => items,
@@ -119,7 +119,7 @@ fn under_lock(folder: &Path, request: &Request, number: i64) -> Result<Outcome, 
 }
 
 /// `_undoable` and `_checked_entry` over what is on disk. `Err` is a deferral.
-fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
+fn plan(folder: &Path, number: i128) -> Result<Planned, Outcome> {
     let unsupported = deferred;
     let log = read_log_lines(folder)?;
     let mut undone: HashMap<i64, Value> = HashMap::new();
@@ -133,7 +133,11 @@ fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
         if matches!(entry.get("seq"), Some(Value::Bool(_))) {
             return defer_unported("a settling numbered by a truth value");
         }
-        if integer(entry.get("seq")).map_err(unsupported)? == Some(number) {
+        if integer(entry.get("seq"))
+            .map_err(unsupported)?
+            .map(i128::from)
+            == Some(number)
+        {
             found = Some((line, entry));
             break;
         }
@@ -141,7 +145,11 @@ fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
     let Some((line, entry)) = found else {
         return Ok(refuse(2, &format!("no settling {number}")));
     };
-    if let Some(date) = undone.get(&number).filter(|date| truthy(date)) {
+    let key = i64::try_from(number).ok();
+    if let Some(date) = key
+        .and_then(|key| undone.get(&key))
+        .filter(|date| truthy(date))
+    {
         let date = shown(date).map_err(unsupported)?;
         return Ok(refuse(
             2,
@@ -176,7 +184,7 @@ fn plan(folder: &Path, number: i64) -> Result<Planned, Outcome> {
     Ok(Planned::Undo(items))
 }
 
-fn nothing(number: i64) -> Planned {
+fn nothing(number: i128) -> Planned {
     refuse(
         1,
         &format!("settling {number} changed no record: nothing to undo"),
@@ -191,7 +199,7 @@ fn plain(handle: &str) -> bool {
 /// `_checked_entry`: the record and its log entry, once both are as the settling left them; the refusal when not.
 fn checked(
     folder: &Path,
-    number: i64,
+    number: i128,
     decision: &str,
     (handle, shas): (&str, &Value),
 ) -> Result<Result<Item, Planned>, Outcome> {

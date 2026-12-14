@@ -3,7 +3,8 @@
 One machine is built once; each case resets a copy, runs the command through `mem-py`, resets it again and runs the
 Rust binary. Compared: exit code, stdout, stderr and every file under the machine (the list byte for byte). The native
 cases run a binary with no `mem-py` beside it, so a deferral fails; the deferral cases show it writes nothing.
-Not native: `remove`, `--kind`, `=` forms, abbreviations, `--help`, `--root` and a list the port cannot look up.
+Not native: `=` forms, abbreviations, `--help`, `--root` and a list the port cannot look up; what argparse refuses
+(no subcommand, `--kind` without `--soft`, an unknown kind) is a byte-exact hand-over: only its wording is Python's.
 """
 
 from __future__ import annotations
@@ -125,6 +126,61 @@ def test_a_term_is_added_as_python_does(case, words, lone, machine, tmp_path):
     run(lone, machine, tmp_path, ["terms", "add", *words], listed(CONTENTS[case]))
 
 
+KINDS = [
+    ["--soft", "--kind", "note", "x"],
+    ["x", "--kind", "pitfall", "--soft"],
+    ["--kind", "synthesis", "--soft", "gamma"],
+    ["--soft", "--kind", "note", "gamma"],
+    ["--soft", "--kind", "decision", "beta"],
+    ["--soft", "--kind", "state", "soft: x"],
+    ["--soft", "--kind", "lesson", "   "],
+]
+
+
+@pytest.mark.parametrize("words", KINDS, ids=[repr(w) for w in KINDS])
+@pytest.mark.parametrize("case", ["none", "terms", "no-final-newline"])
+def test_a_soft_term_for_one_kind_is_added_as_python_does(case, words, lone, machine, tmp_path):
+    run(lone, machine, tmp_path, ["terms", "add", *words], listed(CONTENTS[case]))
+
+
+REMOVES = [
+    "acme",
+    "beta",
+    "gamma",
+    "  acme ",
+    "Acme",
+    "padded",
+    "nope",
+    "",
+    "café",
+    "# c",
+    "soft: beta",
+]
+
+
+@pytest.mark.parametrize("term", REMOVES, ids=repr)
+@pytest.mark.parametrize(
+    "case", ["none", "terms", "no-final-newline", "crlf", "final-cr", "bom", "empty", "unicode"]
+)
+def test_a_term_is_removed_as_python_does(case, term, lone, machine, tmp_path):
+    run(lone, machine, tmp_path, ["terms", "remove", term], listed(CONTENTS[case]))
+
+
+def test_every_line_of_a_term_is_removed_and_counted(lone, machine, tmp_path):
+    content = "acme\nsoft: acme\n# keep\n\nsoft[note]: acme\nother\n"
+    [(code, out, _)] = run(lone, machine, tmp_path, ["terms", "remove", "acme"], listed(content))
+    assert (code, out) == (0, "removed 3\n")
+
+
+def test_removing_from_a_list_that_cannot_be_used_is_refused_in_the_words_of_python(
+    lone, machine, tmp_path
+):
+    [(code, _, err)] = run(
+        lone, machine, tmp_path, ["terms", "remove", "x"], listed(b"\xff\xfe bad\n")
+    )
+    assert code == 2 and "cannot be used" in err
+
+
 def test_adding_twice_lists_the_second_time(lone, machine, tmp_path):
     results = run(
         lone, machine, tmp_path, [["terms", "add", "t"], ["terms", "add", "t"], ["terms", "list"]]
@@ -154,8 +210,8 @@ def test_a_list_that_is_a_folder_is_refused_in_the_words_of_python(lone, machine
     assert code == 2 and "cannot be used" in err
 
 
-def defers(rig, args, setup=None, **options):
-    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+def defers(rig, args, setup=None, kind="unported", **options):
+    """Python answers: the binary leaves the machine as it was, names the missing launcher and the kind of hand-over."""
     lone, beside, machine, tmp_path = rig
     calls = [Call(args, **options)]
     python = outcome([str(LAUNCHER)], machine, tmp_path / "m", calls, setup)
@@ -168,19 +224,19 @@ def defers(rig, args, setup=None, **options):
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0
+    assert f"hand-over ({kind})" in err
 
 
 DEFERRED = {
-    "remove": (["terms", "remove", "acme"], {}),
-    "kind": (["terms", "add", "x", "--soft", "--kind", "note"], {}),
     "kind-without-soft": (["terms", "add", "x", "--kind", "note"], {}),
+    "kind-unknown": (["terms", "add", "x", "--soft", "--kind", "bogus"], {}),
+    "no-subcommand": (["terms"], {}),
     "help": (["terms", "--help"], {}),
     "list-help": (["terms", "list", "--help"], {}),
     "list-extra": (["terms", "list", "x"], {}),
     "add-without-term": (["terms", "add"], {}),
     "add-two-terms": (["terms", "add", "a", "b"], {}),
     "dash-term": (["terms", "add", "-x"], {}),
-    "no-subcommand": (["terms"], {}),
     "root-option": (["--root", "STORE", "terms", "list"], {}),
 }
 
@@ -197,9 +253,23 @@ def test_a_sandboxed_list_prints_what_python_prints(lone, machine, tmp_path):
     run(lone, machine, tmp_path, ["terms", "list"], listed(LIST), env={"MEM_SANDBOX": "1"})
 
 
+BYTE_EXACT = {  # argparse refuses these: only its usage text is left to Python
+    "kind-without-soft",
+    "kind-unknown",
+    "no-subcommand",
+    "add-without-term",
+    "add-two-terms",
+    "help",
+    "list-help",
+    "dash-term",
+    "list-extra",
+}
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     args, env = DEFERRED[case]
-    defers((lone, beside, machine, tmp_path), args, listed(LIST), env=env)
+    kind = "byte-exact" if case in BYTE_EXACT else "unported"
+    defers((lone, beside, machine, tmp_path), args, listed(LIST), kind=kind, env=env)

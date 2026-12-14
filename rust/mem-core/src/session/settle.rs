@@ -46,7 +46,7 @@ pub enum Subcommand<'a> {
     /// `settle pending [--json]`.
     Pending { json: bool },
     /// `settle undo N`.
-    Undo { number: i64 },
+    Undo { number: i128 },
     /// `settle apply --verdicts F`.
     Apply { verdicts: &'a str },
 }

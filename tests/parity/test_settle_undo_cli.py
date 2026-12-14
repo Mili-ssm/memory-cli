@@ -376,7 +376,7 @@ def rig(lone, beside, machine, tmp_path):
     return lone, beside, machine, tmp_path
 
 
-def defers(rig, args, setup=None, *, crashes=False, **options):
+def defers(rig, args, setup=None, *, crashes=False, kind=None, **options):
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machine, tmp_path = rig
     if not crashes:  # a traceback names the path of the launcher, so it cannot be compared
@@ -388,6 +388,7 @@ def defers(rig, args, setup=None, *, crashes=False, **options):
     [(code, _, err)] = execute(lone, machine, work, [Call(args, **options)])
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0, (code, err)
+    assert kind is None or f"hand-over ({kind})" in err, err
 
 
 def replace_in_log(old: str, new: str) -> Callable[[Path], None]:
@@ -461,23 +462,38 @@ DEFERRED = {
         lambda work: (memories(work) / CURATION).write_bytes(b"\xff\n"),
     ),
     "help": ([*UNDO, "--help"], None),
-    "negative": ([*UNDO, "-1"], None),
-    "plus-sign": ([*UNDO, "+1"], None),
     "two-numbers": ([*UNDO, "1", "2"], None),
     "no-number": (UNDO, None),
     "not-a-number": ([*UNDO, "x"], None),
-    "number-too-large": ([*UNDO, "99999999999999999999"], None),
     "abbreviated-subcommand": (["settle", "und", "1"], None),
+    "number-beyond-128-bits": ([*UNDO, "9" * 40], None),
+    "underscore-digits": ([*UNDO, "1_0"], None),
+    "unicode-digits": ([*UNDO, "\u0663"], None),
+    "padded-number": ([*UNDO, " 1"], None),
 }
 
 
+BYTE_EXACT = {
+    "not-a-number",
+    "two-numbers",
+    "no-number",
+    "help",
+    "abbreviated-subcommand",
+}  # argparse refuses it: only its wording is Python's
 CRASHES = {"files-a-list"}  # Python ends in a traceback
+
+
+@pytest.mark.parametrize("number", ["1", "+1", "-1", "0", "-0", "007", "99999999999999999999"])
+def test_a_number_int_reads_is_answered_natively(number, lone, machine, tmp_path):
+    results, _ = run_one(lone, machine, tmp_path, [[*UNDO, number]])
+    assert results[0][0] in {0, 2}
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
-    defers(rig, args, setup, crashes=case in CRASHES)
+    kind = "byte-exact" if case in BYTE_EXACT else None
+    defers(rig, args, setup, crashes=case in CRASHES, kind=kind)
 
 
 def test_an_accepted_protocol_runs_native(lone, machine, tmp_path):

@@ -89,7 +89,7 @@ pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
 pub use supersede::{supersede, supersede_deferral, supersede_pair};
-pub use terms::{Request as TermsRequest, terms_command};
+pub use terms::{Class as TermsClass, Request as TermsRequest, terms_command};
 pub use triage::{Verb as TriageVerb, triage};
 pub use unsupported::Unsupported;
 pub use write::{

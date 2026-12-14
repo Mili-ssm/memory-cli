@@ -23,7 +23,7 @@ mod options;
 mod unparsed;
 
 pub(crate) use canonical::canonical;
-pub(crate) use unparsed::unparsed;
+pub(crate) use unparsed::{BAD_VALUE, unparsed};
 
 use clap::{ArgMatches, Command, error::ErrorKind};
 use mem_core::config::{self, Env};

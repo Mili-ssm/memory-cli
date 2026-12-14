@@ -1,18 +1,18 @@
-use super::{Asked, Hook, finish, parse, run};
+use super::{Asked, Call, Hook, finish, parse, run};
 use crate::cli::argv;
 use mem_core::config::Env;
 use mem_core::memories::Deferral;
 use mem_core::store_history::commit::{IN_PROGRESS_TEXT, Report};
 
-fn manual(text: &str) -> Asked<'_> {
-    Asked { text, hook: None }
+fn manual(text: &str) -> Call<'_> {
+    Call::Commit(Asked { text, hook: None })
 }
 
-fn session<'a>(text: &'a str, point: &'static str, detached: bool) -> Asked<'a> {
-    Asked {
+fn session<'a>(text: &'a str, point: &'static str, detached: bool) -> Call<'a> {
+    Call::Commit(Asked {
         text,
         hook: Some(Hook { point, detached }),
-    }
+    })
 }
 
 #[test]
@@ -35,20 +35,59 @@ fn only_commit_with_an_optional_message_is_native() {
         Some(manual("text"))
     );
     assert_eq!(parse(&argv(&["commit", "-m", ""])), Some(manual("")));
+    // the text glued to `-m`, a listing flag before `commit`, and `--point` or `--detached` without `--hook`
+    // (argparse reads them and ignores them) are read as argparse reads them
+    for (words, text) in [
+        (&["commit", "-mtext"][..], "text"),
+        (&["commit", "-m=text"], "text"),
+        (&["commit", "-m-x"], "-x"),
+        (&["commit", "-mfoo bar"], "foo bar"),
+        (&["-n", "3", "commit", "-m", "x"], "x"),
+        (&["-n", "-1", "commit"], ""),
+        (&["commit", "--point", "end"], ""),
+        (&["commit", "--detached"], ""),
+        (&["commit", "-m", "x", "--point", "end"], "x"),
+    ] {
+        assert_eq!(parse(&argv(words)), Some(manual(text)), "{words:?}");
+    }
     for other in [
-        argv(&[]),
         argv(&["log"]),
         argv(&["commit", "-m"]),
         argv(&["commit", "-m", "-x"]),
-        argv(&["commit", "-mtext"]),
+        argv(&["commit", "-m="]),
+        argv(&["commit", "-m", "a", "-mb"]),
         argv(&["commit", "--message", "x"]),
-        argv(&["commit", "-m", "x", "--point", "end"]),
-        argv(&["commit", "--point", "end"]),
-        argv(&["commit", "--detached"]),
-        argv(&["-n", "3", "commit"]),
+        argv(&["commit", "--point", "middle"]),
+        argv(&["commit", "-n", "3"]),
+        argv(&["-n", "3", "-n", "4", "commit"]),
+        argv(&["-n3", "commit"]),
         argv(&["commit", "extra"]),
     ] {
         assert_eq!(parse(&other), None, "{other:?}");
+    }
+}
+
+#[test]
+fn the_listing_reads_its_count_as_int_does() {
+    assert_eq!(parse(&argv(&[])), Some(Call::Log(10)));
+    for (words, count) in [
+        (&["-n", "2"][..], 2),
+        (&["-n", "+3"], 3),
+        (&["-n", "-1"], -1),
+        (&["-n", "007"], 7),
+    ] {
+        assert_eq!(parse(&argv(words)), Some(Call::Log(count)), "{words:?}");
+    }
+    for other in [
+        &["-n"][..],
+        &["-n", "x"],
+        &["-n", "1_0"],
+        &["-n", " 1"],
+        &["-n", "99999999999999999999"],
+        &["-n", "2", "extra"],
+        &["-n", "2", "init"],
+    ] {
+        assert_eq!(parse(&argv(other)), None, "{other:?}");
     }
 }
 

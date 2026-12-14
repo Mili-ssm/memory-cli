@@ -25,7 +25,7 @@ const NO_VALUE: &str = "a missing option value";
 const BAD_CHOICE: &str = "an invalid choice";
 const NO_REQUIRED: &str = "a missing required option";
 const HELP: &str = "a help request";
-const BAD_VALUE: &str = "a value argparse cannot convert";
+pub(crate) const BAD_VALUE: &str = "a value argparse cannot convert";
 const CONFLICT: &str = "options argparse allows only one of";
 const FEW_WORDS: &str = "a missing positional argument";
 

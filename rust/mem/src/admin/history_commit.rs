@@ -24,13 +24,15 @@ use self::hook::Hook;
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
+use mem_core::files;
 use mem_core::memories::Deferral;
 use mem_core::notes::check;
+use mem_core::py;
 use mem_core::store_history::commit::{
     FAILED_NAME, HELD_NAME, IN_PROGRESS_TEXT, Report, Request, commit_if_changed, local_stamp,
     manual_message, oversized, session_message,
 };
-use mem_core::store_history::git_run::Process;
+use mem_core::store_history::git_run::{self, Process};
 use mem_core::store_history::merge_apply::MERGING_NAME;
 use mem_core::store_history::sync::{self, PUSHED, Start, Sync};
 use mem_core::usage::{self, Json};
@@ -49,25 +51,58 @@ struct Asked<'a> {
     hook: Option<Hook>,
 }
 
-/// `None` for any other shape: a repeated or abbreviated option, `=` forms, `--point` or `--detached` without
-/// `--hook` (argparse accepts them and ignores them), a point that is not `start` or `end`, a text that looks like an
-/// option, stray words.
-fn parse(rest: &[OsString]) -> Option<Asked<'_>> {
-    let (commit, options) = rest.split_first()?;
-    if commit != "commit" {
-        return None;
+/// What the words after `history` ask: the commit, or the listing of the last `count` commits.
+#[derive(Debug, PartialEq, Eq)]
+enum Call<'a> {
+    Commit(Asked<'a>),
+    Log(i64),
+}
+
+/// The commits `mem history` lists without `-n`.
+const LISTED: i64 = 10;
+
+/// `-n N` of the listing: `int()` of a sign and ASCII digits that fit 64 bits (any other form is Python's).
+fn listing_count(word: &str) -> Option<i64> {
+    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
+    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| word.parse().ok())?
+}
+
+/// `-m` of the commit: the next word, which must not look like an option, or the text glued to it (`-mTEXT`,
+/// `-m=TEXT`: both versions of argparse read the rest of the word as the value).
+fn message<'a>(word: &'a str, rest: &mut std::slice::Iter<'a, OsString>) -> Option<&'a str> {
+    match word.strip_prefix("-m") {
+        Some("") => rest.next()?.to_str().filter(|text| !text.starts_with('-')),
+        Some(glued) => {
+            Some(glued.strip_prefix('=').unwrap_or(glued)).filter(|text| !text.is_empty())
+        }
+        None => None,
     }
+}
+
+/// `None` for any other shape: a listing flag after `commit`, a repeated or abbreviated option, `--long=value`
+/// forms, a point that is not `start` or `end`, a text that looks like an option, stray words.
+fn parse(rest: &[OsString]) -> Option<Call<'_>> {
+    let (count, words) = match rest {
+        [flag, number, tail @ ..] if flag == "-n" => (Some(listing_count(number.to_str()?)?), tail),
+        _ => (None, rest),
+    };
+    match words.split_first() {
+        None => Some(Call::Log(count.unwrap_or(LISTED))),
+        Some((commit, options)) if commit == "commit" => parse_commit(options).map(Call::Commit),
+        Some(_) => None,
+    }
+}
+
+/// The options of `commit`; `--point` and `--detached` are read and ignored without `--hook`, as argparse does.
+fn parse_commit(options: &[OsString]) -> Option<Asked<'_>> {
     let (mut text, mut hook, mut point, mut detached) = (None, false, None, false);
     let mut words = options.iter();
     while let Some(word) = words.next() {
-        match word.to_str()? {
-            "-m" if text.is_none() => {
-                text = Some(
-                    words
-                        .next()?
-                        .to_str()
-                        .filter(|text| !text.starts_with('-'))?,
-                );
+        let word = word.to_str()?;
+        match word {
+            _ if word.starts_with("-m") && text.is_none() => {
+                text = Some(message(word, &mut words)?);
             }
             "--hook" if !hook => hook = true,
             "--detached" if !detached => detached = true,
@@ -80,9 +115,6 @@ fn parse(rest: &[OsString]) -> Option<Asked<'_>> {
             }
             _ => return None,
         }
-    }
-    if !hook && (point.is_some() || detached) {
-        return None;
     }
     Some(Asked {
         text: text.unwrap_or(""),
@@ -296,6 +328,58 @@ fn run_hook(
     0
 }
 
+/// `_history_repo` for the listing: the refusals Python words, or the store as a repository; `Err` is the call's
+/// answer.
+fn repository(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
+    let Some(root) = cli::resolve_store(root_arg, env).map_err(Err)? else {
+        return Err(cli::no_store_exit(env, false));
+    };
+    let git_dir = root.join(".git");
+    let Some(shown) = files::path_text(&root) else {
+        return Err(cli::unported("a store path Python cannot print"));
+    };
+    if files::stat_raises(&root) || files::stat_raises(&git_dir) {
+        return Err(cli::unported("a store path Python cannot stat"));
+    }
+    if !root.is_dir() {
+        return Err(Ok(cli::refuse(&format!(
+            "the store folder does not exist: {shown}"
+        ))));
+    }
+    if !git_dir.exists() {
+        return Err(Ok(cli::refuse(&format!(
+            "{shown} is not a git repository (run \"mem history init\")"
+        ))));
+    }
+    Ok(root)
+}
+
+/// `_history_log`: the last `count` commits, one line each. Reads only; a log Python cannot print goes to Python.
+fn list(root_arg: Option<&str>, count: i64) -> Handled {
+    let env = Env::from_process();
+    let root = match repository(root_arg, &env) {
+        Ok(root) => root,
+        Err(answer) => return answer,
+    };
+    let runner = Process::new(root).or_unported("a history listing without git on PATH")?;
+    let number = format!("-n{}", count.max(1));
+    let args = ["log", number.as_str(), "--date=short", "--format=%h %ad %s"];
+    match git_run::checked(&runner, &args) {
+        Ok(done) => {
+            let Ok(text) = String::from_utf8(done.stdout) else {
+                return cli::unported("a commit log that is not UTF-8");
+            };
+            let lines = py::splitlines(&text).join("\n");
+            Ok(cli::finish(format!("{lines}\n").as_bytes(), b"", 0))
+        }
+        Err(error) => Ok(cli::finish(
+            b"",
+            format!("mem: history: {}\n", error.0).as_bytes(),
+            1,
+        )),
+    }
+}
+
 /// Runs `mem history commit` and returns its exit code; `None` when the call is not one this binary handles by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     // `cmd_history`'s `time.monotonic()`: before the store is resolved and judged, as the hook log's `ms` counts it
@@ -305,7 +389,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if rest.first().is_some_and(|word| word == "merge-file") {
         return cli::not_mine();
     }
-    let asked = parse(rest).or_unparsed(&["history"], rest)?;
+    let asked = match parse(rest).or_unparsed(&["history"], rest)? {
+        Call::Commit(asked) => asked,
+        Call::Log(count) => return list(root_arg, count),
+    };
     let env = Env::from_process();
     let Some(root): Option<PathBuf> = cli::resolve_store(root_arg, &env)? else {
         // no store: the session hook is silent, the command says so
