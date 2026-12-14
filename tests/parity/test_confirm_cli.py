@@ -146,6 +146,10 @@ RECORDS: dict[str, str] = {
     "moved-bare": record("Moved with no folder", moved_to="live-lesson"),
     "both-scopes": record("In both scopes"),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
+    "datetime-zulu": record("A datetime with Z", reviewed="2026-12-01T10:00:00Z"),
+    "datetime-offset": record("A datetime with an offset", reviewed="2026-12-01 10:00:00 +05:30"),
+    "datetime-fraction": record("A seven-digit fraction", reviewed="2026-12-01T10:00:00.1234567"),
+    "datetime-hour": record("A single-digit hour", reviewed="2026-1-5T9:00:00"),
     "ae": record("Under a name with a dash", kind="constraint"),
 }
 GLOBAL_ONLY = {
@@ -274,6 +278,10 @@ NATIVE_HANDLES = [
     "live-lesson",
     "live-finding",
     "datetime-record",
+    "datetime-zulu",
+    "datetime-offset",
+    "datetime-fraction",
+    "datetime-hour",
     "finding-soon",
     "finding-later",
     "state-ended",
