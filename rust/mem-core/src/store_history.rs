@@ -10,3 +10,4 @@ pub mod git_run;
 pub mod merge_apply;
 pub mod point;
 pub mod sync;
+pub mod trim;
