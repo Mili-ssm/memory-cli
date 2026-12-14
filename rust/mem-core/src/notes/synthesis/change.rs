@@ -1,12 +1,12 @@
 //! `change_references` of `syntheses/edit.py` (`_RefEditor`), for `mem synthesis refs` and the one proposal
 //! `mem synthesis integrate` makes, an `add`: the reference to a note listed on the part's `Sources:` line goes at the end of one unit, after the
-//! references already there. The part is one this port judges as Python does (`verdict::judged`): any other part
-//! gives `None`.
+//! references already there. The part is one this port reads as Python does (characters it knows, no escape Python
+//! decodes into a replacement character or a `#`): any other part gives `None`.
 
+use super::chars::all_known;
 use super::references;
 use super::section::sources_line;
 use super::sources::{is_relative, links};
-use super::verdict::judged;
 use crate::files;
 use crate::py;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,17 @@ pub(super) fn resolved(base: &Path, target: &str) -> Option<PathBuf> {
     Some(files::resolve(&base.join(file)))
 }
 
+/// `_resolved(base, target)` for the links of the part and of its `Sources:` line: the target unquoted as
+/// `urllib.parse.unquote` does. `None` for an escape that Python decodes into a replacement character or a `#`, a
+/// NUL or a `\` (a separator on Windows only).
+fn resolved_unquoted(base: &Path, target: &str) -> Option<PathBuf> {
+    let file = references::file_part(target)?;
+    if file.contains(['\0', '\\']) {
+        return None;
+    }
+    Some(files::resolve(&base.join(file)))
+}
+
 /// A link of the `Sources:` line: its label and its target.
 struct Listed<'a> {
     label: &'a str,
@@ -49,7 +60,7 @@ fn listed<'a>(text: &'a str, base: &Path) -> Option<Vec<Listed<'a>>> {
             Some(Listed {
                 label: &line[range.start + 1..label_end],
                 target,
-                file: resolved(base, target)?,
+                file: resolved_unquoted(base, target)?,
             })
         })
         .collect()
@@ -86,11 +97,11 @@ struct Editor<'a> {
 
 impl<'a> Editor<'a> {
     fn new(base: &'a Path, text: &'a str) -> Option<Self> {
-        if !judged(text) {
+        if !all_known(text) {
             return None;
         }
         let found = references::parse(text);
-        if found.unjudged {
+        if found.undecodable {
             return None;
         }
         Some(Editor {
@@ -107,7 +118,7 @@ impl<'a> Editor<'a> {
     /// `judge`: apply one proposal; `Some(reason)` when refused. `None` for a link this port cannot resolve.
     fn judge(&mut self, order: usize, p: Proposal) -> Result<Option<String>, Unresolved> {
         let n = p.unit;
-        let want = resolved(self.base, p.target).ok_or(Unresolved)?;
+        let want = resolved_unquoted(self.base, p.target).ok_or(Unresolved)?;
         if !(1..=self.found.units.len()).contains(&n) {
             return Ok(Some(format!("the part has no unit {n}")));
         }
@@ -143,7 +154,9 @@ impl<'a> Editor<'a> {
         for (i, r) in self.found.refs.iter().enumerate() {
             let inside =
                 (start..end).contains(&r.start) && !self.found.orphan_starts.contains(&r.start);
-            if inside && resolved(self.base, &self.text[r.label_end + 2..r.end - 1])? == want {
+            if inside
+                && resolved_unquoted(self.base, &self.text[r.label_end + 2..r.end - 1])? == want
+            {
                 own.push(i);
             }
         }

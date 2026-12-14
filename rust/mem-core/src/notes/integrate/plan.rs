@@ -16,8 +16,8 @@ use crate::notes::discover_notes;
 use crate::notes::meta::get;
 use crate::notes::resolve::{Resolved, resolve_note};
 use crate::notes::synthesis::{
-    Added, append_claim, apply_part_text, bumped, fingerprint, is_accepted, is_current, is_handle,
-    is_listed, is_summary, load_one, note_fingerprint, set_part_of, unit_texts, with_reference,
+    Added, append_claim, apply_part_text, bumped, fingerprint, is_current, is_handle, is_listed,
+    is_summary, load_one, note_fingerprint, set_part_of, unit_texts, with_reference,
 };
 use crate::py;
 use crate::yaml::Value;
@@ -255,8 +255,7 @@ impl<'a> Build<'a> {
                 return Ok(Err(why.to_owned()));
             }
             let added = format!("{claim} [{stem}]({target}){sources}");
-            let new = append_claim(self.root, &self.parts[index].text, &added);
-            return new.map(Ok).map_err(|_| Unjudged);
+            return append_claim(self.root, &self.parts[index].text, &added).ok_or(Unjudged);
         };
         let count = unit_texts(&part.old).ok_or(Unjudged)?.len();
         let unit = match number.parse::<usize>() {
@@ -267,13 +266,14 @@ impl<'a> Build<'a> {
         let listed = if sources.is_empty() {
             part.text.clone()
         } else {
-            append_claim(self.root, &part.text, &sources).map_err(|_| Unjudged)?
+            match append_claim(self.root, &part.text, &sources).ok_or(Unjudged)? {
+                Ok(text) => text,
+                Err(why) => return Ok(Err(why)),
+            }
         };
         match with_reference(self.root, &listed, unit, &target).ok_or(Unjudged)? {
             Added::Refused(why) => Ok(Err(why)),
-            // A problem `validate_section` words is Python's to word.
-            Added::Text(new) if is_accepted(self.root, &new) => Ok(Ok(new)),
-            Added::Text(_) => Err(Unjudged),
+            Added::Text(new) => Ok(Ok(new)),
         }
     }
 
