@@ -362,3 +362,61 @@ def reset_with(machine: Machine, folder: Path, setup) -> Path:
     work = reset(machine, folder)
     setup(work)
     return work
+
+
+MEMORY = "memories/g-same-1.md"
+
+
+def memory_logged(handle: str, logs_in: str = "store"):
+    """A setup: `aged` and a log saying integrate wrote the current text of the global memory `g-same-1`."""
+
+    def setup(work: Path) -> None:
+        aged(work)
+        memory = work / "home" / "store" / MEMORY
+        line = {
+            "t": "2026-12-06T08:00:00Z",
+            "action": "integrate",
+            "handle": handle,
+            "before": "older",
+            "after": sha(memory.read_bytes()),
+        }
+        log = work / "home" / logs_in / ".curation-log"
+        log.write_bytes(f"{json.dumps(line)}\n".encode())
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    "shape",  # (--root, MEM_MEMORIES, the handle in the log, the folder holding the log)
+    [
+        pytest.param(("store", "store/memories", MEMORY, "store"), id="plain"),
+        pytest.param(("./store", "store/memories", MEMORY, "store"), id="root-with-a-dot"),
+        pytest.param(("store", "./store/memories", MEMORY, "store"), id="memories-with-a-dot"),
+        pytest.param((".", "store/memories", f"store/{MEMORY}", "."), id="root-is-the-dot"),
+    ],
+)
+@NATIVE
+def test_a_dot_part_of_the_store_path_counts_for_nothing(shape, lone, machine, tmp_path):
+    root, memories, handle, logs_in = shape
+    """pathlib drops `.` parts: the memory is under the store however either path is written."""
+    call = Call(
+        ["--root", root, "curate", "--new-since", "1500000000"],
+        env={"MEM_MEMORIES": memories},
+        where=".",
+    )
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], memory_logged(handle, logs_in))
+    assert (code, out, err) == (0, "1\n", "")
+
+
+def undo_marker_of_a_later_integrate(work: Path) -> None:
+    """A restore marker with a list `undone` for a handle whose newest entry is a later integrate entry."""
+    logged(
+        '{"action": "restore", "handle": "knowledge/cache/new-one.md", "undone": [0]}', rewritten
+    )(work)
+
+
+@NATIVE
+def test_an_odd_undo_marker_that_is_not_the_newest_entry_is_not_looked_at(lone, machine, tmp_path):
+    call = Call(["curate", "--new-since", "1500000000"])
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], undo_marker_of_a_later_integrate)
+    assert (code, out, err) == (0, MEMORIES_ONLY, "")
