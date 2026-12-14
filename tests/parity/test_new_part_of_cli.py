@@ -13,6 +13,7 @@ no write lock and logs no usage line for `new`, so none is tested.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -98,6 +99,10 @@ def synthesis_is(text: str) -> Callable[[Path], None]:
         )
 
     return setup
+
+
+def no_syntheses_folder(work: Path) -> None:
+    shutil.rmtree(work / "home" / "store" / "syntheses")
 
 
 def run_one(lone, machine, tmp_path, args, **options):
@@ -245,6 +250,7 @@ REFUSED = {
     "unknown-section": (linked("s:queues#nowhere"), {}),
     "no-synthesis": (linked("s:nowhere#basics"), {}),
     "bad-handle": (linked("s:Bad Handle#a"), {}),
+    "no-syntheses-folder": (linked(), {"setup": no_syntheses_folder}),
     "synthesis-without-summary": (
         linked(),
         {"setup": synthesis_is(QUEUES.replace("Summary", "Intro"))},
