@@ -1,7 +1,8 @@
 //! The units of a part and its fingerprint (`syntheses/units.py` `units` and `fingerprint`), for a part this port
-//! judges as Python does: ASCII, no code, no carriage return and no link target with a `%` escape (Python reads
-//! that unquoted). Any other part gives `None` and the command that asked hands the call to Python.
+//! judges as Python does: characters whose class it knows (`chars.rs`) and no link target with a `%` escape (Python
+//! reads that unquoted). Any other part gives `None` and the command that asked hands the call to Python.
 
+use super::chars::all_known;
 use super::references::{self, RefSpan};
 use super::verdict::judged;
 use crate::py;
@@ -12,8 +13,14 @@ use sha2::{Digest, Sha256};
 const GAP: &[u8] = b" \t,;";
 const DIGEST_LENGTH: usize = 10;
 
-fn read(text: &str) -> Option<references::Found> {
-    if !judged(text) {
+/// The parse of a text this port reads as Python does: `strict` for ASCII with no code and no carriage return (the
+/// listings of the units), else any text of known characters (the stamps of a part).
+fn read(text: &str, strict: bool) -> Option<references::Found> {
+    if !(if strict {
+        judged(text)
+    } else {
+        all_known(text)
+    }) {
         return None;
     }
     let found = references::parse(text);
@@ -22,7 +29,7 @@ fn read(text: &str) -> Option<references::Found> {
 
 /// The texts of the units of `text`, numbered from 1 in order (`units.units(text)[0]`); `None` for a part not judged.
 pub(in crate::notes) fn unit_texts(text: &str) -> Option<Vec<&str>> {
-    let found = read(text)?;
+    let found = read(text, true)?;
     Some(found.units.iter().map(|&(a, b)| &text[a..b]).collect())
 }
 
@@ -55,7 +62,7 @@ pub(super) fn without_references(
 /// `units.without_references(text)`: the body without its references, the `Sources:` line as it is; `None` for a
 /// part not judged.
 pub(super) fn without_all_references(text: &str) -> Option<String> {
-    let found = read(text)?;
+    let found = read(text, true)?;
     let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
     Some(body + &text[found.body_end..])
 }
@@ -68,7 +75,7 @@ pub(in crate::notes) fn short_digest(bytes: &[u8]) -> String {
 /// `units.fingerprint`: a short hash of the text without its `Sources:` line, its references and surrounding
 /// white space; `None` for a part not judged.
 pub(in crate::notes) fn fingerprint(text: &str) -> Option<String> {
-    let found = read(text)?;
+    let found = read(text, false)?;
     let body = without_references(text, (0, found.body_end), found.refs.iter().collect());
     Some(short_digest(crate::py::strip(&body).as_bytes()))
 }
@@ -98,7 +105,7 @@ fn target_of<'a>(text: &'a str, r: &RefSpan) -> &'a str {
 /// note and the table rows, each as plain text with white space collapsed; the whole-part fingerprint for a note no
 /// unit cites. `target` is the note as a reference names it. `None` for a part not judged.
 pub(in crate::notes) fn note_fingerprint(text: &str, target: &str) -> Option<String> {
-    let found = read(text)?;
+    let found = read(text, false)?;
     let key = note_key(target);
     let owned = |(a, b): (usize, usize)| -> Vec<&RefSpan> {
         found

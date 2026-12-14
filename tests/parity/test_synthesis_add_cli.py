@@ -7,8 +7,8 @@ runs the Rust binary; exit code, stdout, stderr and every file and folder under 
 canonical tagged form, the curation log and the usage log as bytes) are compared. The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call
 over. A text on standard input is read first, then decided: native when it passes the same checks, and when the
-binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (code, a `%` escape or an accent beside a
-reference) and a file Python cannot load are Python's; every refusal of Python's for the call is the binary's own, worded as
+binary defers after reading it, `mem-py` runs as a child and gets the bytes (Task 12d2b3). The note options of `add`, a part Python may accept that the binary does not judge (a `%` escape that decodes to a replacement character, a `#`, a `%`, a NUL or a backslash; a character whose class
+the port does not know) and a file Python cannot load are Python's; every refusal of Python's for the call is the binary's own, worded as
 Python words it.
 """
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -357,8 +358,6 @@ def log_is_a_link(work: Path) -> None:
 
 DEFERRED_ADD = {
     "note-options": (add("s:queues", "H", "--note-slug", "n"), part(), {}),
-    "code-in-the-body": (add(), part("Use `queue.put`."), {}),
-    "escaped-note-link": (add(), part(sources="Sources: [x](../knowledge/cache/l%72u.md)"), {}),
     "level-three-heading": (add(), "### Inner\n\ntext\n\n" + SOURCES + "\n", {}),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "unvouched-character-in-the-heading": (add("s:queues", "Hot p\u209dth"), part(), {}),
@@ -755,11 +754,110 @@ def test_a_part_whose_references_python_refuses_is_refused_as_python_does(
     refused((lone, machine, tmp_path), add(), REFUSED_ADD[case])
 
 
+# Parts with code, carriage returns, accents and escaped brackets, judged by Python's `validate_section` and by the
+# binary alone: `compare` fails unless both give the same files, output and error, so a pass is a native verdict. The
+# flag is the verdict both reach (True: refused).
+FENCE = "```\nx = a[1]\n[LRU](" + LRU + ")\n```"
+JUDGED_ADD = {
+    "code-span": (part("Use `queue.put`."), False),
+    "code-span-hides-a-shown-number": (part("Index `a[1]` here."), False),
+    "number-beside-a-code-span": (part("Index `a` and [2] here."), True),
+    "code-span-over-two-parts-of-the-line": (part("A `b` and `c[3]` d."), False),
+    "number-between-two-spans": (part("A `b`[4]`c` d."), True),
+    "span-joined-by-removal": (part("A [5`x`] d."), True),
+    "double-backtick-span": (part("Use ``a ` b[6]`` here."), False),
+    "unclosed-backtick": (part("A ` tick [7] here."), True),
+    "fence-backticks": (part(f"Run:\n\n{FENCE}\n\nDone."), False),
+    "fence-tildes": (part("Run:\n\n~~~\nx[8]\n~~~\n\nDone."), False),
+    "fence-closed-by-the-other-marker": (part("```\nx[9]\n~~~\n\nDone."), False),
+    "unclosed-fence": (part("```\nx[10]\n\nDone."), True),
+    "fence-closing-line-with-text": (part("```\nx[11]\n``` and more\n\nDone."), False),
+    "fence-indented-three-is-no-code-for-the-numbers": (part("   ```\nx[12]\n   ```\n"), True),
+    "fence-indented-four-is-text": (part("    ```\nx[13]\n    ```\n"), True),
+    "link-in-a-code-span-is-no-reference": (part(f"Use `[LRU]({LRU})` raw.", UNLISTED), False),
+    "link-in-a-code-span-and-one-outside": (
+        part(f"One.[LRU]({LRU}) and `[Paper]({PAPER})` raw.", CITED),
+        False,
+    ),
+    "link-outside-a-code-span-unlisted": (
+        part(f"One.[LRU]({LRU}) and `x` then [Paper]({PAPER}) there.", CITED),
+        True,
+    ),
+    "link-in-a-fence-is-no-reference": (part(f"Text.\n\n{FENCE}\n", UNLISTED), False),
+    "link-after-an-unclosed-backtick": (part(f"A ` tick.[LRU]({LRU})", UNLISTED), True),
+    "reference-after-a-code-span": (part(f"`code` [LRU]({LRU}) text.", CITED), False),
+    "reference-after-code-in-a-sentence": (part(f"Use `a.b` here.[LRU]({LRU})", CITED), False),
+    "code-in-a-table-row": (
+        f"| `a` | b |\n|---|---|\n| `c` [LRU]({LRU}) | d |\n\n{CITED}\n",
+        False,
+    ),
+    "code-in-the-sources-line": (part(f"One.[LRU]({LRU})", CITED + " `x`"), False),
+    "two-tildes-are-no-fence": (part("A ~~ b [14] ~~ c."), True),
+    "escaped-bracket-is-a-shown-number": (part("Write \\[15] here."), True),
+    "escaped-link-is-a-link": (part(f"Write \\[x\\]({LRU}) here.", CITED), False),
+    "accent-with-a-reference": (part(f"Líneas.[LRU]({LRU})", CITED), False),
+    "accent-after-a-reference": (part(f"One.[LRU]({LRU}) Línea dos.", CITED), False),
+    "accent-beside-an-orphan": (
+        part(f"Ñandú [LRU]({LRU}) eviction.\n\n[LRU]({LRU}) Orphan.", CITED),
+        True,
+    ),
+    "closing-quotes": (
+        part(f"\u201cCaches evict.\u201d[LRU]({LRU}) \u00abOther.\u00bb[LRU]({LRU})", CITED),
+        False,
+    ),
+    "no-break-space-before-a-reference": (part(f"Caches evict.\u00a0[LRU]({LRU})", CITED), False),
+    "unicode-spaces-between-sentences": (part(f"One.\u2003Two.\u202f[LRU]({LRU})", CITED), False),
+    "abbreviation-after-an-accent": (part(f"Café e.g. by age.[LRU]({LRU})", CITED), False),
+    "accent-in-a-label": (part(f"One.[Línea]({LRU})", CITED), False),
+    "accent-in-the-sources-line": (part(f"One.[LRU]({LRU})", f"Sources: [Línea]({LRU})"), False),
+    "experience-before-an-accent": (part("Texto.", "Sources: experience 2026-12-01é"), True),
+    "experience-after-an-accent": (part("Texto.", "Sources: éexperience 2026-12-01"), True),
+    "experience-beside-punctuation": (
+        part("Texto.", "Sources: \u201cexperience 2026-12-01\u201d"),
+        False,
+    ),
+    "shown-number-beside-accents": (part("Línea [16] más."), True),
+    "word-like-symbols": (part("Un m\u00b2 y \u00bd litro.[LRU](" + LRU + ")", CITED), False),
+    "escaped-reference": (part("One.[x](../knowledge/cache/l%72u.md)", CITED), False),
+    "escaped-reference-unlisted": (part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED), True),
+    "escaped-source": (part("One.", "Sources: [x](../knowledge/cache/l%72u.md)"), False),
+    "escaped-source-missing": (part("One.", "Sources: [x](../knowledge/cache/n%6fne.md)"), True),
+    "escaped-same-note-twice": (
+        part(f"One.[a](../knowledge/cache/lru%2emd) Two.[b]({LRU})", CITED),
+        False,
+    ),
+    "escaped-name-with-a-space": (part("One.[a](../knowledge/cache/a%20b.md)", CITED), True),
+    "escaped-orphan": (part("[a](%2e%2e/knowledge/cache/lru.md) One.", CITED), True),
+    "escaped-link-in-code": (part("One `[a](../knowledge/cache/l%ffu.md)` here."), False),
+    "escaped-accented-name": (part("One.[a](../knowledge/cache/%C3%A9.md)", CITED), True),
+    "lone-cr": (part("A\rB lone carriage return."), False),
+    "lone-cr-in-a-reference-line": (part(f"One.\rTwo.[LRU]({LRU})", CITED), False),
+    "cr-ends-a-line-before-a-reference": (part(f"One.\r\n[LRU]({LRU}) Two.", CITED), True),
+    "cr-in-a-fence": (part("```\r\nx[17]\r\n```\r\n\r\nDone."), False),
+    "cr-after-a-sources-line": (part("Texto.", "Sources: experience 2026-12-01\r"), False),
+    "cr-in-a-table-row": (
+        f"| a | b |\r\n|---|---|\r\n| x [LRU]({LRU}) | y |\r\n\n{CITED}\n",
+        False,
+    ),
+    "cr-in-a-number-line": (part("One [18]\rtwo."), True),
+}
+
+
+@pytest.mark.parametrize("case", list(JUDGED_ADD))
+def test_a_part_with_code_accents_or_carriage_returns_is_judged_as_python_judges_it(
+    case, lone, machine, tmp_path
+):
+    text, is_refused = JUDGED_ADD[case]
+    code, out, err = run_one(lone, machine, tmp_path, add(), text)
+    assert (code != 0) == is_refused, (code, out, err)
+
+
 UNJUDGED_ADD = {
-    "escaped-reference": part("One.[x](../knowledge/cache/l%72u.md)", CITED),
-    "escaped-other-link": part("One.[x](%2e%2e/knowledge/cache/lru.md)", UNLISTED),
-    "accent-with-a-reference": part(f"Líneas.[LRU]({LRU})", CITED),
-    "code-with-a-reference": part(f"Use `put`.[LRU]({LRU})", CITED),
+    "escaped-into-a-hash": part("One.[x](../knowledge/cache/lru.md%23x)", CITED),
+    "escaped-invalid-utf8": part("One.[x](../knowledge/cache/l%ffu.md)", CITED),
+    "escaped-percent": part("One.[x](../knowledge/cache/l%25u.md)", CITED),
+    "escaped-nul": part("One.[x](../knowledge/cache/l%00u.md)", CITED),
+    "escaped-source-into-a-hash": part("One.", "Sources: [x](../knowledge/cache/lru.md%23x)"),
 }
 
 
@@ -843,11 +941,18 @@ NATIVE_STDIN = {
     "append": (DASH_APPEND, "More about queues.\n", {}),
     "no-final-newline": (DASH_ADD, part().rstrip("\n"), {}),
     "bom-and-crlf": (DASH_ADD, "\ufeff" + part("Con BOM.").replace("\n", "\r\n"), {"env": UTF8}),
+    "lone-cr-kept-by-python-on-unix": (DASH_ADD, part("A\rB lone carriage return."), {}),
     "accents": (DASH_ADD, part("Líneas con acentos y 日本語."), {"env": UTF8}),
     "accents-append": (DASH_APPEND, "Línea con acento.\n", {"env": UTF8}),
     "add-1mib": (DASH_ADD, part("x" * (1 << 20)), {}),
     "append-1mib": (DASH_APPEND, "y" * (1 << 20) + "\n", {}),
 }
+# Python's text-mode standard input on Windows turns a lone carriage return into a line break: the binary forwards it
+FORWARDED_ON_WINDOWS = (
+    {"lone-cr-kept-by-python-on-unix": NATIVE_STDIN.pop("lone-cr-kept-by-python-on-unix")}
+    if sys.platform == "win32"
+    else {}
+)
 
 
 @pytest.mark.parametrize("case", list(NATIVE_STDIN))
@@ -859,7 +964,6 @@ def test_a_text_on_standard_input_is_written_as_python_does(case, lone, machine,
 
 
 FORWARDED = {
-    "lone-cr-kept-by-python-on-unix": (DASH_ADD, part("A\rB lone carriage return."), {}),
     "accents-without-utf8-vouched": (
         DASH_ADD,
         part("Línea."),
@@ -870,6 +974,7 @@ FORWARDED = {
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
     "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
 }
+FORWARDED.update(FORWARDED_ON_WINDOWS)
 
 
 REFUSED_FROM_STDIN = {
@@ -933,9 +1038,10 @@ def test_the_input_is_forwarded_whole_and_nothing_is_written_before_the_decision
     )
     work = reset(machine, tmp_path / "work")
     before = snapshot(work)
-    text = part("x" * (1 << 20) + "\rB lone carriage return")  # a text only Python can read
+    # a text only Python can read: a combining accent (U+0301) next to a bracket, whose class the port does not know
+    text = part("x" * (1 << 20) + "\u0301 [see] it")
     out = tmp_path / "out"
-    calls = [Call(DASH_ADD, env={"STUB_OUT": str(out)}, stdin=text)]
+    calls = [Call(DASH_ADD, env={"STUB_OUT": str(out), **UTF8}, stdin=text)]
     [(code, stdout, err)] = execute([str(folder / "mem")], machine, work, calls)
     assert (code, stdout, err) == (5, "", "from-python\n")
     assert out.with_suffix(".stdin").read_bytes() == text.encode("utf-8")

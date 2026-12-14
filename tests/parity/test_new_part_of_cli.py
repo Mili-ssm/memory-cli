@@ -155,6 +155,27 @@ def test_a_part_that_cites_the_note_restamps_it_after_the_index(lone, machine, t
     assert "\npart_of: queues#cited\npart_of_hash: u:" in note_text(tmp_path)
 
 
+CODED = {
+    "inline-code": ("Queues order work.", "Use `queue.put` for the work."),
+    "fence": ("Queues order work.", "Run:\n\n```\nqueue.put(1)\n```\n\nQueues order work."),
+    "accents": ("Queues order work.", "Las colas ordenan el trabajo. Línea más."),
+    "code-around-a-reference": (
+        f"Limits matter.[Limits]({OWN})",
+        f"Use `limit` here. Limits matter.[Limits]({OWN}) `x` too.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(CODED))
+def test_a_part_with_code_or_accents_is_stamped_as_python_stamps_it(case, lone, machine, tmp_path):
+    old, new = CODED[case]
+    part_of = "s:queues#cited" if "Limits" in old else "s:queues#basics"
+    code, _, err = run_one(
+        lone, machine, tmp_path, linked(part_of), setup=synthesis_is(QUEUES.replace(old, new))
+    )
+    assert code == 0, err
+
+
 @pytest.mark.parametrize(
     "part_of", ["s:queues#summary", "queues#basics", "s:queues#other", "s:queues#cited"], ids=str
 )
@@ -314,10 +335,6 @@ DEFERRED = {
     "dash-value": (linked("-s:queues#basics"), {}),
     "missing-value": ([*linked()[:-1]], {}),
     "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
-    "code-in-the-part": (
-        linked(),
-        {"setup": synthesis_is(QUEUES.replace("Queues order work.", "Use `queue.put`."))},
-    ),
     "carriage-returns-in-the-synthesis": (
         linked(),
         {"setup": synthesis_is(QUEUES.replace("\n", "\r\n"))},

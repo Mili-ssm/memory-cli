@@ -787,6 +787,10 @@ EDITED = {
         ),
         target="s:queues#basics",
     ),
+    "a-body-with-code": edit(
+        body_of("A fact with `code` stands here.", "Sources: experience 2026-11-30"),
+        target="s:queues#basics",
+    ),
     "the-summary": edit("What it says, said again.\n", target="s:queues#summary"),
     "a-part-with-its-references-kept": edit(
         UNCHANGED.replace("Queues order the waiting", "Queues order all the waiting")
@@ -900,10 +904,6 @@ def test_the_guards_say_which_reference_or_text_they_found(rig):
 
 LEFT_TO_PYTHON = {
     "refs-in-a-part-with-code": refs(f"facts | 2 | add {LRU}"),
-    "edit-a-body-with-code": edit(
-        body_of("A fact with `code` stands here.", "Sources: experience 2026-11-30"),
-        target="s:queues#basics",
-    ),
 }
 
 

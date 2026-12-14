@@ -160,17 +160,6 @@ def store_file(rel: str, text: str) -> Callable[[Path], None]:
 
 
 DEFERRED = {
-    "a-linked-part-no-judge-reads": (
-        {
-            **FILES,
-            "syntheses/linked.md": LINKED.replace(") here.", ") `here`."),
-            "topics.yaml": TOPICS + "linked: {}\n",
-        },
-        store_file(
-            "knowledge/linked/a.md",
-            note("Linked", "linked", part_of="linked#part", part_of_hash="a" * 10),
-        ),
-    ),
     "a-synthesis-that-does-not-load": (
         FILES,
         store_file("syntheses/broken.md", "not a synthesis\n"),
@@ -209,11 +198,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert "mem-py" in err and code != 0
 
 
+@pytest.mark.parametrize("code", [False, True], ids=["text", "code"])
 @pytest.mark.parametrize("stamp", ["a" * 10, "u:" + "0" * 10], ids=["plain", "unit"])
 def test_a_stamp_on_a_part_with_links_is_judged_as_python_judges_it(
-    stamp, lone, tmp_path_factory, tmp_path
+    stamp, code, lone, tmp_path_factory, tmp_path
 ):
-    files = {**FILES, "syntheses/linked.md": LINKED, "topics.yaml": TOPICS + "linked: {}\n"}
+    linked = LINKED.replace(") here.", ") `here`.") if code else LINKED
+    files = {**FILES, "syntheses/linked.md": linked, "topics.yaml": TOPICS + "linked: {}\n"}
     machine = build(tmp_path_factory.mktemp("curate-notes-stamp"), files)
     setup = store_file(
         "knowledge/linked/a.md",
@@ -221,6 +212,30 @@ def test_a_stamp_on_a_part_with_links_is_judged_as_python_judges_it(
     )
     code, out, err = run_one(lone, machine, tmp_path, setup=setup)
     assert (code, err) == (0, "") and "s:linked#part" in out
+
+
+@pytest.mark.parametrize("closer", ["\u201d", "\u00bb"], ids=["curly-quote", "guillemet"])
+@pytest.mark.parametrize("unit", [True, False], ids=["unit", "whole-part"])
+def test_a_current_stamp_after_a_closing_quote_is_read_as_python_reads_it(
+    closer, unit, lone, tmp_path_factory, tmp_path
+):
+    """The closers after a sentence's full stop decide where a unit ends, so they change both stamps."""
+    part = f"It is done.{closer} [a note](../knowledge/linked/a.md)\n\nSources: [a](../knowledge/linked/a.md)"
+    target = "../knowledge/linked/a.md"
+    stamp = units.note_fingerprint(part, target) if unit else units.fingerprint(part)
+    linked = LINKED.replace(
+        "See [a note](../knowledge/linked/a.md) here.\n\nSources: [a](../knowledge/linked/a.md)\n",
+        part + "\n",
+    )
+    assert linked != LINKED
+    files = {**FILES, "syntheses/linked.md": linked, "topics.yaml": TOPICS + "linked: {}\n"}
+    machine = build(tmp_path_factory.mktemp("curate-notes-closer"), files)
+    setup = store_file(
+        "knowledge/linked/a.md",
+        note("Linked", "linked", part_of="linked#part", part_of_hash=stamp),
+    )
+    code, out, err = run_one(lone, machine, tmp_path, setup=setup)
+    assert (code, err) == (0, "") and "s:linked#part" not in out
 
 
 def test_an_abbreviated_notes_flag_prints_the_queue_as_python_does(

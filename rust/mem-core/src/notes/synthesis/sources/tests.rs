@@ -36,11 +36,10 @@ fn a_part_python_may_refuse_or_this_port_does_not_judge_is_not() {
         "A.[n](../knowledge/a/b.md)\n\nSources: experience 2026-12-01\n",
         "[n](../knowledge/a/b.md) A.\n\nSources: [n](../knowledge/a/b.md)\n",
         "A [3] b.\n\nSources: experience 2026-12-01\n",
-        "A é [b](c.md).\n\nSources: experience 2026-12-01\n",
         "A.\n\nSources: [1], experience 2026-12-01\n",
-        "A `code`.\n\nSources: experience 2026-12-01\n",
-        "A.\n\nSources: experience 2026-12-01 é\n",
-        "A.\r\n\r\nSources: experience 2026-12-01\n",
+        "A `code[3]` [4].\n\nSources: experience 2026-12-01\n",
+        "A.\n\nSources: experience 2026-12-01é\n",
+        "A.\n\nSources: éexperience 2026-12-01\n",
         "  \n",
     ] {
         assert!(!accepts(text, &file_of), "{text:?}");
@@ -135,15 +134,39 @@ fn the_problems_of_a_part_are_worded_in_the_order_python_gives_them() {
 #[test]
 fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
     for text in [
-        "A `code`.\n\nSources: experience 2026-12-01\n",
-        "A é [b](c.md).\n\nSources: experience 2026-12-01\n",
-        "A é [3].\n",
-        "A.\n\nSources: experience 2026-12-01 é\n",
-        "A.[n](../knowledge/a/b%61.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
+        "A \u{301} [b](c.md).\n\nSources: experience 2026-12-01\n",
+        "A \u{301} [3].\n",
+        "A.\n\nSources: experience 2026-12-01 \u{301}\n",
+        "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
+        "A.[n](../knowledge/a/b%ff.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
         "  \n",
     ] {
         assert!(problems(text, &stored).is_err(), "{text:?}");
     }
     let unresolved = |_: &str| None;
     assert!(problems("A.\n\nSources: [n](../knowledge/a/b.md)\n", &unresolved).is_err());
+}
+
+#[test]
+fn a_part_with_code_carriage_returns_or_known_accents_is_judged() {
+    for text in [
+        "A `code[3]`.\n\nSources: experience 2026-12-01\n",
+        "```\nx[3]\n```\n\nSources: experience 2026-12-01\n",
+        "A.\r\n\r\nSources: experience 2026-12-01\r\n",
+        "A \u{e9} [b](c.md).\n\nSources: experience 2026-12-01 \u{e9}\n",
+        "A\rB.\n\nSources: experience 2026-12-01\n",
+    ] {
+        assert!(accepts(text, &file_of), "{text:?}");
+    }
+    let found = problems("A `x` [3] \u{e9}.\n\nSources: nothing\n", &stored).expect("judged");
+    assert_eq!(found.len(), 2, "{found:?}");
+}
+
+#[test]
+fn an_escaped_link_is_judged_by_its_unquoted_file() {
+    let text = "A.[n](../knowledge/a/b%61.md) B.[n](../knowledge/a/ba.md)\n\nSources: [n](../knowledge/a/%62a.md)\n";
+    assert_eq!(
+        problems(text, &stored).expect("judged"),
+        Vec::<String>::new()
+    );
 }

@@ -270,6 +270,9 @@ NATIVE: dict[str, Callable[[Path], object]] = {
     "second-note-in-domain": knowledge_pair,
     "crlf-note": lambda r: write(r, KNOW, knowledge_note().replace("\n", "\r\n").encode()),
     "bom-note": lambda r: write(r, KNOW, b"\xef\xbb\xbf" + knowledge_note().encode()),
+    "synthesis-part-with-code": lambda r: synthesis(
+        r, parts="## Part A\n\nA `code` sentence.\n\nSources: https://a.b/c\n"
+    ),
 }
 
 # name -> mutation; each one holds something the binary leaves to Python.
@@ -289,9 +292,6 @@ DEFERRED: dict[str, Callable[[Path], object]] = {
     ),
     "synthesis-source-not-a-note": lambda r: synthesis(
         r, parts="## Part A\n\nA sentence.\n\nSources: [x](../knowledge/nope.md)\n"
-    ),
-    "synthesis-part-with-code": lambda r: synthesis(
-        r, parts="## Part A\n\nA `code` sentence.\n\nSources: https://a.b/c\n"
     ),
     "synthesis-with-successor": lambda r: (
         synthesis(r),

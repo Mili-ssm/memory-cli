@@ -5,13 +5,15 @@
 //! place in its sentence are kept too, for the fingerprint and the listing of `mem synthesis integrate --candidates`
 //! (`units.units`, `units.fingerprint`).
 
+use super::chars::{is_closer, is_word};
+use super::code::{fence_marker, next_fence, span_end};
 use crate::py;
+use crate::py::quote::unquote;
 use std::collections::BTreeMap;
 
 const SOURCES: &str = "Sources:";
 const NOTE_FOLDERS: [&str; 3] = ["literature", "knowledge", "research"];
 const GAP: &[u8] = b" \t,;";
-const CLOSERS: &[u8] = b"\"')]";
 const MIN_NOTE_PARTS: usize = 2;
 
 /// What the body holds: the targets of its references in order, and whether one has no owner.
@@ -21,6 +23,9 @@ pub(super) struct Found {
     pub orphan: bool,
     /// A link target with a `%` escape: Python reads it unquoted, which this port does not.
     pub unjudged: bool,
+    /// A link target with a `%` escape that Python decodes with a replacement character, or into a `#`: this port
+    /// does not read it as Python does.
+    pub undecodable: bool,
     /// The units in order: `[start, end)` offsets in the text (`Unit.span`).
     pub units: Vec<(usize, usize)>,
     /// Every reference of the body, the orphans too, in the order the parser found them.
@@ -51,6 +56,47 @@ fn link_at(raw: &str, open: usize) -> Option<(usize, &str)> {
         .then(|| (close + 2 + length + 1, &rest[..length]))
 }
 
+/// `units._inline`: the code spans and the links of a line, as (start, end, target of a link); nothing inside one
+/// splits or links.
+fn inline(raw: &str) -> Vec<(usize, usize, Option<&str>)> {
+    let bytes = raw.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'`' => {
+                let ticks = bytes[at..].iter().take_while(|b| **b == b'`').count();
+                if let Some(end) = span_end(raw, at) {
+                    found.push((at, end, None));
+                    at = end;
+                } else {
+                    at += ticks;
+                }
+            }
+            b'[' => match link_at(raw, at) {
+                Some((end, target)) => {
+                    found.push((at, end, Some(target)));
+                    at = end;
+                }
+                None => at += 1,
+            },
+            _ => at += 1,
+        }
+    }
+    found
+}
+
+/// `units._file_part`: the file of a target, unquoted; `None` where this port does not read the escapes as Python
+/// does (a replacement character, or a `#` the escape makes: Python cut at the first `#` before it unquoted).
+pub(super) fn file_part(target: &str) -> Option<String> {
+    let file = unquote(target.split('#').next().unwrap_or(""))?;
+    (!file.contains('#')).then_some(file)
+}
+
+fn is_undecodable(target: &str) -> bool {
+    target.contains('%') && file_part(target).is_none()
+}
+
 /// `posixpath.normpath` of a relative path, as its parts.
 pub(super) fn normal_parts(path: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
@@ -72,7 +118,8 @@ pub(super) fn is_ref(target: &str) -> bool {
         return false;
     }
     let file = target.split('#').next().unwrap_or("");
-    let parts = normal_parts(file);
+    let decoded = unquote(file).unwrap_or_else(|| file.to_owned());
+    let parts = normal_parts(&decoded);
     let parts: Vec<&str> = parts.into_iter().skip_while(|p| *p == "..").collect();
     parts.len() >= MIN_NOTE_PARTS
         && NOTE_FOLDERS.contains(&parts[0])
@@ -88,8 +135,9 @@ fn has_scheme(target: &str) -> bool {
         && chars.find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))) == Some(':')
 }
 
+/// `re.search(r"\w", text)`.
 fn has_word(text: &str) -> bool {
-    text.bytes().any(|b| b.is_ascii_alphanumeric() || b == b'_')
+    text.chars().any(is_word)
 }
 
 /// `units._ABBREVIATION`: the text ends with `e.g`, `i.e`, `et al`, `vs` or `cf` as a word of its own.
@@ -168,25 +216,23 @@ struct Line<'a> {
     ce: usize,
     /// Whether a link target has a `%` escape.
     percent: bool,
+    /// Whether one is [`Found::undecodable`].
+    undecodable: bool,
 }
 
 impl<'a> Line<'a> {
     fn new(raw: &'a str, base: usize) -> Self {
         let mut starts = BTreeMap::new();
         let mut links = BTreeMap::new();
-        let mut at = 0;
-        let mut percent = false;
-        while let Some(open) = raw[at..].find('[').map(|n| n + at) {
-            match link_at(raw, open) {
-                Some((end, target)) => {
-                    percent |= target.contains('%');
-                    starts.insert(open, end);
-                    if is_ref(target) {
-                        links.insert(open, (end, target));
-                    }
-                    at = end;
+        let (mut percent, mut undecodable) = (false, false);
+        for (open, end, target) in inline(raw) {
+            starts.insert(open, end);
+            if let Some(target) = target {
+                percent |= target.contains('%');
+                undecodable |= is_undecodable(target);
+                if is_ref(target) {
+                    links.insert(open, (end, target));
                 }
-                None => at = open + 1,
             }
         }
         let ce = raw.trim_end_matches(py::is_space).len();
@@ -198,6 +244,7 @@ impl<'a> Line<'a> {
             links,
             ce,
             percent,
+            undecodable,
         }
     }
 
@@ -251,7 +298,11 @@ impl<'a> Line<'a> {
                 while k > self.indent && GAP.contains(&self.at(k - 1)) {
                     k -= 1;
                 }
-                let trailing = k > self.indent && b".!?\"')]".contains(&self.at(k - 1));
+                let trailing = k > self.indent
+                    && self.raw[..k]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| matches!(c, '.' | '!' | '?') || is_closer(c));
                 self.span(s, trailing)
             })
             .collect()
@@ -272,12 +323,20 @@ impl<'a> Line<'a> {
     /// `(end of the run of `.!?` at k, end of the closers after it)`.
     fn punct_end(&self, k: usize) -> (usize, usize) {
         let j = self.skip(k + 1, b".!?");
-        (j, self.skip(j, CLOSERS))
+        let closers = self.raw[j..self.ce]
+            .chars()
+            .take_while(|c| is_closer(*c))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        (j, j + closers)
     }
 
     /// Whether the punctuation at `k` (run to `j`, closers to `t`) ends the unit that began at `ustart`.
     fn ends_unit(&self, (k, j, t): (usize, usize, usize), ustart: usize) -> bool {
-        let space = t < self.ce && py::is_space(char::from(self.at(t)));
+        let space = self.raw[t.min(self.ce)..]
+            .chars()
+            .next()
+            .is_some_and(|c| t < self.ce && py::is_space(c));
         if !(t >= self.ce || space || self.links.contains_key(&t)) {
             return false;
         }
@@ -445,7 +504,7 @@ impl Parser<'_> {
     }
 }
 
-/// `units._parse` for the references: those of the body of an ASCII `text` with no code, whether one is an
+/// `units._parse` for the references: those of the body of a `text` whose characters [`super::chars::is_known`], whether one is an
 /// orphan, and the spans of the units. The body is everything before a closing `Sources:` line.
 pub(super) fn parse(text: &str) -> Found {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -471,7 +530,17 @@ pub(super) fn parse(text: &str) -> Found {
         count,
     };
     let mut previous_blank = true;
+    let mut fence = None;
     for (i, raw) in lines[..count].iter().enumerate() {
+        let raw = raw.trim_end_matches('\r');
+        if let Some(marker) = fence_marker(raw) {
+            fence = next_fence(fence, marker);
+            previous_blank = false;
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
         if py::strip(raw).is_empty() {
             previous_blank = true;
             continue;
@@ -479,6 +548,7 @@ pub(super) fn parse(text: &str) -> Found {
         let was_blank = std::mem::replace(&mut previous_blank, false);
         let line = Line::new(raw, offsets[i]);
         parser.found.unjudged |= line.percent;
+        parser.found.undecodable |= line.undecodable;
         if raw.trim_start_matches(py::is_space).starts_with('|') {
             parser.table(&line);
         } else {

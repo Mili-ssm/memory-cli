@@ -1,9 +1,10 @@
-//! The problems of a part (`syntheses/document.py` `validate_section`), for the parts this port can judge: no code,
-//! a closing `Sources:` line of ASCII and, when the body has `[` and non-ASCII text, none that this port cannot
-//! read. [`problems`] words each problem as Python does, in its order; [`check`] is the verdict an edit needs;
+//! The problems of a part (`syntheses/document.py` `validate_section`), for the parts this port can judge: when the
+//! text has `[` and non-ASCII text, only characters whose class this port knows (`chars.rs`). [`problems`] words each problem as Python does, in its order; [`check`] is the verdict an edit needs;
 //! [`accepts`] only whether there is none. A part this port cannot judge is `Unjudged`: the command hands the call
 //! to Python.
 
+use super::chars::{all_known, is_word};
+use super::code::without_code;
 use super::covered::Unjudged;
 use super::references;
 use super::section::Refused;
@@ -72,14 +73,9 @@ pub(super) fn is_relative(target: &str) -> bool {
     !scheme
 }
 
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-/// `\bexperience (\d{4}-\d{2}-\d{2})\b` with a real date, in an ASCII text.
+/// `\bexperience (\d{4}-\d{2}-\d{2})\b` with a real date, in a text of known characters.
 fn has_experience(loose: &str) -> bool {
     const WORD: &str = "experience ";
-    let bytes = loose.as_bytes();
     loose.match_indices(WORD).any(|(at, _)| {
         let from = at + WORD.len();
         let date = loose.get(from..from + 10);
@@ -93,13 +89,13 @@ fn has_experience(loose: &str) -> bool {
             })
         });
         shaped
-            && (at == 0 || !is_word(bytes[at - 1]))
-            && bytes.get(from + 10).is_none_or(|b| !is_word(*b))
+            && !loose[..at].chars().next_back().is_some_and(is_word)
+            && !loose[from + 10..].chars().next().is_some_and(is_word)
             && date.is_some_and(|d| iso_date(d).is_ok())
     })
 }
 
-/// `https://[^\s,;)\]]+` in an ASCII text.
+/// `https://[^\s,;)\]]+` in a text of known characters.
 fn has_bare_url(loose: &str) -> bool {
     loose.match_indices("https://").any(|(at, _)| {
         loose[at + 8..]
@@ -126,10 +122,11 @@ fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: u
         || has_bare_url(&loose)
 }
 
-/// `document._number_problems`: each `[3]` that is not the label of a link, as written, once. For text with no code.
+/// `document._number_problems`: each `[3]` outside code that is not the label of a link, as written, once. For a
+/// text of known characters: no other digit than `0`-`9` is one.
 fn shown_numbers(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for line in text.split('\n') {
+    for line in without_code(text).split('\n') {
         for (at, _) in line.match_indices('[') {
             let rest = &line[at + 1..];
             let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -154,9 +151,9 @@ fn shown_numbers(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The file part of a link target (no `%` escape reaches here).
-fn file_part(target: &str) -> &str {
-    target.split('#').next().unwrap_or("")
+/// `_file_part`: the file part of a link target; `Unjudged` for an escape this port does not read as Python does.
+fn file_part(target: &str) -> Result<String, Unjudged> {
+    references::file_part(target).ok_or(Unjudged)
 }
 
 /// The target of the reference `span` of `text`.
@@ -172,36 +169,36 @@ fn reference_problems(
     resolve: &dyn Fn(&str) -> Option<Target>,
 ) -> Result<Vec<String>, Unjudged> {
     let found = references::parse(text);
-    if found.unjudged {
+    if found.undecodable {
         return Err(Unjudged);
     }
     let mut every: Vec<&references::RefSpan> = found.refs.iter().collect();
     every.sort_by_key(|span| span.start);
     let mut out = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for span in &every {
-        let file = file_part(target_of(text, span));
+        let file = file_part(target_of(text, span))?;
         if seen.contains(&file) {
             continue;
         }
-        seen.push(file);
-        if !listed.contains(&resolve(file).ok_or(Unjudged)?.path) {
+        if !listed.contains(&resolve(&file).ok_or(Unjudged)?.path) {
             out.push(format!(
                 "reference {file} names a note that is not on the `Sources:` line: add the note to the `Sources:` line or remove the reference"
             ));
         }
+        seen.push(file);
     }
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for span in every
         .iter()
         .filter(|span| found.orphan_starts.contains(&span.start))
     {
-        let file = file_part(target_of(text, span));
+        let file = file_part(target_of(text, span))?;
         if !seen.contains(&file) {
-            seen.push(file);
             out.push(format!(
                 "reference {file} has no sentence before it on its line: a reference stands after the sentence it supports, on the same line"
             ));
+            seen.push(file);
         }
     }
     Ok(out)
@@ -213,9 +210,6 @@ pub(super) fn problems(
     text: &str,
     resolve: &dyn Fn(&str) -> Option<Target>,
 ) -> Result<Vec<String>, Unjudged> {
-    if text.contains(['`', '\r']) || text.contains("~~~") {
-        return Err(Unjudged);
-    }
     let lines: Vec<&str> = text.split('\n').collect();
     let last = lines
         .iter()
@@ -225,7 +219,7 @@ pub(super) fn problems(
     let closed = line.starts_with(SOURCES);
     let linked = lines[..last].iter().any(|l| l.contains('['));
     let bracket_unread = linked || (!closed && line.contains('['));
-    if !text.is_ascii() && (bracket_unread || (closed && !line.is_ascii())) {
+    if !text.is_ascii() && (bracket_unread || (closed && !line.is_ascii())) && !all_known(text) {
         return Err(Unjudged);
     }
     let mut out = shown_numbers(text);
@@ -245,7 +239,7 @@ pub(super) fn problems(
     }
     let named = targets
         .iter()
-        .map(|t| resolve(t).ok_or(Unjudged))
+        .map(|t| resolve(&file_part(t)?).ok_or(Unjudged))
         .collect::<Result<Vec<_>, _>>()?;
     if linked {
         let listed: Vec<PathBuf> = named.iter().map(|n| n.path.clone()).collect();
