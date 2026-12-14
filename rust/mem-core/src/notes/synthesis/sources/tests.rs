@@ -170,6 +170,20 @@ fn an_escape_decoded_into_a_replacement_character_is_judged() {
 }
 
 #[test]
+fn a_reference_that_a_second_unquoting_changes_is_not_judged() {
+    // Python resolves `references()` targets, already unquoted, and unquotes them again: `a%2541` names `aA`.
+    for text in [
+        "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/aA.md)\n",
+        "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/a%2541.md)\n",
+    ] {
+        assert!(problems(text, &stored).is_err(), "{text:?}");
+    }
+    // `%25u` decodes into `%u`, which stays as it is.
+    let text = "A.[x](../knowledge/a/a%25u.md)\n\nSources: [x](../knowledge/a/a%25u.md)\n";
+    assert!(problems(text, &stored).is_ok());
+}
+
+#[test]
 fn an_escaped_link_is_judged_by_its_unquoted_file() {
     let text = "A.[n](../knowledge/a/b%61.md) B.[n](../knowledge/a/ba.md)\n\nSources: [n](../knowledge/a/%62a.md)\n";
     assert_eq!(

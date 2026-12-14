@@ -21,7 +21,7 @@ const MIN_NOTE_PARTS: usize = 2;
 pub(super) struct Found {
     pub targets: Vec<String>,
     pub orphan: bool,
-    /// A link target with a `%` escape: Python reads it unquoted, which this port does not.
+    /// A link target with a `%`: the guards of an edit (`guard.rs`) leave such a part to Python.
     pub unjudged: bool,
     /// A link target with a `%` escape that Python decodes into a `#`: this port does not read it as Python does.
     pub undecodable: bool,

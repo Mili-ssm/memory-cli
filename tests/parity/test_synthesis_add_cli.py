@@ -913,6 +913,13 @@ def test_a_part_with_code_accents_or_carriage_returns_is_judged_as_python_judges
 UNJUDGED_ADD = {
     "escaped-into-a-hash": part("One.[x](../knowledge/cache/lru.md%23x)", CITED),
     "escaped-nul": part("One.[x](../knowledge/cache/l%00u.md)", CITED),
+    # Python unquotes a reference twice (`references()` then `_resolved`): `l%2572u` names `lru.md`
+    "reference-escaped-twice-names-a-listed-note": part(
+        "One.[x](../knowledge/cache/l%2572u.md)", CITED
+    ),
+    "reference-escaped-twice-names-an-unlisted-note": part(
+        "One.[x](../knowledge/cache/l%2572u.md)", UNLISTED
+    ),
     "escaped-source-into-a-hash": part("One.", "Sources: [x](../knowledge/cache/lru.md%23x)"),
 }
 

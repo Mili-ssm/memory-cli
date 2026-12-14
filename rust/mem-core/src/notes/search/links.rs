@@ -8,6 +8,7 @@
 use super::super::Note;
 use super::super::meta::in_fence;
 use crate::platform::files::relpath;
+use crate::py::quote::unquote;
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -149,29 +150,6 @@ fn replace_code_spans(text: &str, blank: impl Fn(&str) -> String) -> String {
     }
     out.push_str(&text[copied..]);
     out
-}
-
-/// `urllib.parse.unquote`: `%XX` escapes decoded as UTF-8, invalid bytes replaced.
-pub(in crate::notes) fn unquote(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_owned();
-    }
-    let bytes = text.as_bytes();
-    let mut raw = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let hex = |i: usize| bytes.get(i).and_then(|b| char::from(*b).to_digit(16));
-        if bytes[at] == b'%'
-            && let (Some(high), Some(low)) = (hex(at + 1), hex(at + 2))
-        {
-            raw.push(u8::try_from(high * 16 + low).unwrap_or(0));
-            at += 3;
-        } else {
-            raw.push(bytes[at]);
-            at += 1;
-        }
-    }
-    String::from_utf8_lossy(&raw).into_owned()
 }
 
 /// `_target_spans`: the byte span of the target of each inline link in `line`, and of its reference definition

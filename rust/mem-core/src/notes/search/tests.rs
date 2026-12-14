@@ -1,4 +1,4 @@
-use super::links::{blank_code_spans, file_parts, link_targets, unquote};
+use super::links::{blank_code_spans, file_parts, link_targets};
 use super::{Corpus, split_by_cutoff};
 use crate::notes::Note;
 use crate::yaml::Value;
@@ -123,12 +123,6 @@ fn code_spans_close_on_a_run_of_the_same_width_and_never_cross_a_blank_line() {
     assert_eq!(blank_code_spans("a `b\n \nc` d"), "a `b\n \nc` d");
     assert_eq!(blank_code_spans("a ``b` c"), "a ``b` c");
     assert_eq!(blank_code_spans("``` `x` ```"), "");
-}
-
-#[test]
-fn targets_decode_and_normalize_like_python() {
-    assert_eq!(unquote("a%20b%C3%A9%zz%4"), "a b\u{e9}%zz%4");
-    assert_eq!(unquote("%FF"), "\u{fffd}");
 }
 
 #[test]

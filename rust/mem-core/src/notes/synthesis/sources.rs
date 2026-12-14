@@ -10,6 +10,7 @@ use super::references;
 use super::section::Refused;
 use crate::py;
 use crate::py::dates::iso_date;
+use crate::py::quote::unquote;
 use std::path::PathBuf;
 
 const NO_SOURCES: &str = "the part must end with a `Sources:` line citing a note link, an https URL or `experience <date>`";
@@ -162,7 +163,7 @@ fn target_of<'a>(text: &'a str, span: &references::RefSpan) -> &'a str {
 }
 
 /// `document._unlisted_problems` and `_orphan_problems` for a part with `[` in its body: the references on no
-/// `Sources:` line and those with no sentence. `Unjudged` for a target this port cannot resolve.
+/// `Sources:` line and those with no sentence. `Unjudged` for a target this port cannot resolve, or one that a second unquoting would change.
 fn reference_problems(
     text: &str,
     listed: &[PathBuf],
@@ -180,6 +181,10 @@ fn reference_problems(
         let file = file_part(target_of(text, span))?;
         if seen.contains(&file) {
             continue;
+        }
+        // `_unlisted_problems` resolves the already unquoted `references()` target, which `_resolved` unquotes again.
+        if unquote(&file) != file {
+            return Err(Unjudged);
         }
         if !listed.contains(&resolve(&file).ok_or(Unjudged)?.path) {
             out.push(format!(

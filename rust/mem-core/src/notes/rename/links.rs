@@ -4,11 +4,12 @@
 
 use super::super::discover::split;
 use super::super::meta::get;
-use super::super::search::links::{is_external, mask_code, target_spans, unquote};
+use super::super::search::links::{is_external, mask_code, target_spans};
 use super::Unjudged;
 use crate::files;
 use crate::frontmatter::set_field;
 use crate::platform::files::relpath;
+use crate::py::quote::unquote;
 use crate::yaml::Value;
 use std::path::Path;
 

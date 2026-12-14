@@ -1,7 +1,7 @@
 //! `change_references` of `syntheses/edit.py` (`_RefEditor`), for `mem synthesis refs` and the one proposal
 //! `mem synthesis integrate` makes, an `add`: the reference to a note listed on the part's `Sources:` line goes at the end of one unit, after the
 //! references already there. The part is one this port reads as Python does (characters it knows, no escape Python
-//! decodes into a `#`): any other part gives `None`.
+//! decodes into a `#`, a NUL or a `\`): any other part gives `None`.
 
 use super::chars::all_known;
 use super::references;

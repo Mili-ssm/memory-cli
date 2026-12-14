@@ -106,8 +106,7 @@ fn normalized(path: &str) -> String {
 }
 
 /// `units._note_key(target)` with its unquoting: the key of a target as the note the `target` argument of
-/// `note_fingerprint` names it. `None` where the path
-/// is absolute (`posixpath.normpath` keeps its slashes).
+/// `note_fingerprint` names it. `None` where the path is absolute (`posixpath.normpath` keeps its slashes).
 fn exact_key(target: &str) -> Option<String> {
     let file = unquote(target.split('#').next().unwrap_or(""));
     let path = unquote(&file);
