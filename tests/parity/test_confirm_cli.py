@@ -273,6 +273,7 @@ def seed_registry(content: str | None) -> Callable[[Path], None]:
 NATIVE_HANDLES = [
     "live-lesson",
     "live-finding",
+    "datetime-record",
     "finding-soon",
     "finding-later",
     "state-ended",
@@ -980,7 +981,6 @@ DEFERRED = {
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
-    "datetime-value": (["confirm", "datetime-record"], {}),
     "huge-count": (["confirm", "big-observed"], {}),
     "abbreviated-command": (["conf", "live-lesson"], {}),
 }

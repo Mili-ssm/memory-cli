@@ -128,9 +128,41 @@ def test_other_special_characters_match_pyyaml_bytes(rust_dump, char):
         assert ours == theirs, text
 
 
-def test_a_datetime_is_refused(mem_binary):
+_FIRST, _LAST = datetime.datetime(1000, 1, 1), datetime.datetime(2999, 12, 31, 23, 59, 59)
+DATETIMES = st.one_of(
+    st.datetimes(min_value=_FIRST, max_value=_LAST),
+    st.datetimes(
+        min_value=_FIRST,
+        max_value=_LAST,
+        timezones=st.integers(-23 * 60 - 59, 23 * 60 + 59).map(
+            lambda minutes: datetime.timezone(datetime.timedelta(minutes=minutes))
+        ),
+    ),
+)
+
+
+@settings(
+    max_examples=int(os.environ.get("YAML_PARITY_EXAMPLES", "300")),
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    derandomize=True,
+)
+@example(value=datetime.datetime(2026, 12, 1, 10, 0, 0))
+@example(value=datetime.datetime(2026, 12, 1, 10, 0, 0, 250000, datetime.UTC))
+@given(value=DATETIMES)
+def test_a_datetime_in_a_block_record_is_written_exactly_as_pyyaml_does(rust_dump, value):
+    record = {
+        "reviewed": value,
+        "list": [value + datetime.timedelta(0)],
+    }  # a copy: one object would get an anchor
+    ours, theirs = check_contract(rust_dump, record, "A")
+    assert ours == theirs
+
+
+@pytest.mark.parametrize("style", ["B", "C"])
+def test_a_datetime_in_a_flow_layout_is_refused(mem_binary, style):
     done = subprocess.run(
-        [str(mem_binary), "__yaml-dump", "--style", "B"],
+        [str(mem_binary), "__yaml-dump", "--style", style],
         input=json.dumps(["list", [["datetime", "2026-12-05T08:20:41.000000", None]]]).encode(),
         capture_output=True,
         env=_environment(),

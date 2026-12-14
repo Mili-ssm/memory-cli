@@ -163,7 +163,9 @@ def test_a_handle_not_in_the_chosen_scope_is_refused_as_python_refuses_it(
 # --- hold -------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("handle", ["g-pending", "g-pending-finding", "g-plain", "g-worse", "both"])
+@pytest.mark.parametrize(
+    "handle", ["g-pending", "g-pending-finding", "g-plain", "g-worse", "both", "g-datetime"]
+)
 def test_a_global_lesson_is_held_as_python_does(handle, lone, machine, tmp_path):
     code, out, _ = run_one(lone, machine, tmp_path, ["triage", "hold", handle, "--because", "why"])
     assert (code, out) == (0, f"m:{handle}\theld\n")
@@ -203,7 +205,7 @@ def test_a_hold_that_python_refuses_is_refused_in_its_words(handle, lone, machin
 # --- accept and reject --------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("handle", ["g-pending", "g-pending-finding", "both"])
+@pytest.mark.parametrize("handle", ["g-pending", "g-pending-finding", "both", "g-datetime"])
 def test_a_lesson_awaiting_triage_is_accepted_as_python_does(handle, lone, machine, tmp_path):
     code, out, _ = run_one(lone, machine, tmp_path, ["triage", "accept", handle])
     assert (code, out) == (0, f"m:{handle}\taccepted\n")
@@ -317,8 +319,6 @@ DEFERRED = {
     "global-flag": (["triage", "accept", "g-pending", "--global"], {}),
     "owner-approved": (["triage", "hold", "g-plain", "--because", "x", "--owner-approved"], {}),
     "help": (["triage", "hold", "--help"], {}),
-    "datetime-value": (["triage", "accept", "g-datetime"], {}),
-    "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),
 }
 
 

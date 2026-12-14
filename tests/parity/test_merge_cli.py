@@ -224,6 +224,8 @@ PAIRS = [
     ("forgotten", "keep"),
     ("crlf", "unicode"),
     ("unicode", "crlf"),
+    ("datetime-record", "keep"),
+    ("keep", "datetime-record"),
 ]
 
 
@@ -362,7 +364,6 @@ DEFERRED = {
     "abbreviated-command": (["merg", "keep", "drop"], {}),
     "session-record": (["merge", "keep", "session"], {}),
     "session-keep": (["merge", "session", "keep"], {}),
-    "datetime-value": (["merge", "datetime-record", "keep"], {}),
 }
 
 

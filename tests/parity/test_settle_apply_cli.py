@@ -722,6 +722,35 @@ def lock_is_a_link(work: Path) -> None:
     (memories(work) / LOCK).symlink_to("elsewhere")
 
 
+WITH_A_DATETIME = {
+    "supersede-old": (
+        "judged-n",
+        together(
+            with_text("judged-n", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
+            verdicts([MERGE_M, row("judged-n", "new-n", "supersede")]),
+        ),
+    ),
+    "distinct": (
+        "new-f",
+        together(
+            with_text("new-f", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
+            verdicts([MERGE_M, row("judged-f", "new-f", "distinct")]),
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(WITH_A_DATETIME))
+def test_a_record_holding_a_datetime_is_written_back_as_python_writes_it(
+    name, lone, machine, tmp_path
+):
+    """`run_one` proves every file equal to Python's; the datetime is pinned so a dropped value fails."""
+    handle, setup = WITH_A_DATETIME[name]
+    (code, out, _), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 0 and "applied" in out, out
+    assert "'datetime', '2026-11-01T10:00:00.000000'" in str(files[FOLDER + f"{handle}.md"])
+
+
 # Python writes the state on first use and words a state or a lock it cannot read: the whole machine must equal it.
 ANSWERED = {
     "no-state": together(no_state, verdicts([MERGE_M])),
@@ -813,14 +842,6 @@ def test_a_verdicts_path_is_read_and_worded_in_the_form_python_opens(name, lone,
 
 
 DEFERRED = {
-    "supersede-old-with-a-datetime": together(
-        with_text("judged-n", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
-        verdicts([MERGE_M, row("judged-n", "new-n", "supersede")]),
-    ),
-    "distinct-with-a-datetime": together(
-        with_text("new-f", "observed: 2\n", "observed: 2\nseen: 2026-11-01 10:00:00\n"),
-        verdicts([MERGE_M, row("judged-f", "new-f", "distinct")]),
-    ),
     "nan": verdicts('[{"a": NaN}]'),
     "infinity": verdicts("[Infinity]"),
     "duplicate-keys": verdicts(
