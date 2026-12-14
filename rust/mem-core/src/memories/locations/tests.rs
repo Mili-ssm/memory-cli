@@ -77,6 +77,11 @@ fn is_python(answer: &Result<PathBuf, Refusal>) -> bool {
     matches!(answer, Err(Refusal::Python(_)))
 }
 
+/// Python records the link it found in the registry, and says which.
+fn records(answer: &Result<PathBuf, Refusal>, slug: &str) -> bool {
+    matches!(answer, Err(Refusal::Records(link)) if link.slug == slug)
+}
+
 #[test]
 fn a_project_with_no_link_keeps_its_memory_folder() {
     let m = machine();
@@ -204,9 +209,9 @@ fn a_link_found_by_remote_is_recorded_by_python_only_when_there_is_a_registry_to
     let m = machine();
     link(&m, "demo", "  remotes: [x.org/a]\n");
     link(&m, "aaa", "  remotes: [x.org/a]\n");
-    assert!(is_python(&folder(&m, &[], Some(&["x.org/a"]))));
+    assert!(records(&folder(&m, &[], Some(&["x.org/a"])), "aaa"));
     register(&m, "");
-    assert!(is_python(&folder(&m, &[], Some(&["x.org/a"]))));
+    assert!(records(&folder(&m, &[], Some(&["x.org/a"])), "aaa"));
     let none = Env::from_pairs([
         ("MEM_STORE", m.store.to_str().unwrap()),
         ("MEM_SANDBOX", "0"),

@@ -2,7 +2,8 @@
 //! folder of a project, which is the store folder it is linked to or its own `.memory/`.
 //!
 //! Resolution only reads. Python also writes while it resolves (it records a link it found by remote in the registry,
-//! drops a stale flag) and prints a line when it does; every such case is [`Refusal::Python`], so the caller hands
+//! drops a stale flag) and prints a line when it does. A link found by remote is [`Refusal::Records`] (a caller that
+//! can record it itself does); every other such case is [`Refusal::Python`], so the caller hands
 //! the command to Python and the write or the line happens there. Where Python raises `LinkUnreachableError`
 //! (a project linked to a folder the store lacks, remotes git cannot read) the answer is [`Refusal::Unreachable`]:
 //! a caller that Python keeps going there (a parent that is not usable) may do the same, any other hands over.
@@ -37,6 +38,9 @@ pub enum Refusal {
     /// Python raises `LinkUnreachableError`; the text it carries when this port words it exactly (the command
     /// prints it as `mem: <text>`), else `None`.
     Unreachable(Option<String>),
+    /// Python resolves the project to this link, found by remote, and records it in the registry on the way
+    /// (`set_registry_link`). A caller that can make that write itself does so; any other hands over.
+    Records(Link),
 }
 
 fn python(reason: &str) -> Refusal {
@@ -250,7 +254,7 @@ impl<'a> Locations<'a> {
             if let Some(link) = find_by_remote(links.iter().filter(|l| !l.unlinked), remote) {
                 let recorded = entry.is_some_and(|e| e.slug() == Some(link.slug.as_str()));
                 if writes && !recorded {
-                    return Err(python("a link found by remote, which Python records"));
+                    return Err(Refusal::Records(link.clone()));
                 }
                 return Ok(Some(link.clone()));
             }

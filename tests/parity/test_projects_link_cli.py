@@ -289,6 +289,68 @@ def test_the_registry_is_written_as_python_does(case, lone, machine, tmp_path):
     run(lone, machine, tmp_path, LINK, registry)
 
 
+FOUND = in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"]))
+
+
+REGISTERED = {
+    "registry-without-the-project": REGISTRIES["other-project"],
+    "project-registered-without-a-link": REGISTRIES["registered"],
+    "empty-registry": REGISTRIES["empty"],
+    "nested-values-kept": '{\n  "elsewhere": {\n    "path": "/nowhere",\n    "seen": "2026-11-01",\n    "n": [1, {"a": null}],\n    "f": -0.0\n  }\n}\n',
+}
+
+
+@pytest.mark.parametrize("case", sorted(REGISTERED))
+def test_a_link_found_by_remote_is_recorded_in_the_registry_as_python_records_it(
+    case, lone, machine, tmp_path
+):
+    """Python flags the project in the registry while it resolves the link, before the move."""
+
+    def registry(work: Path) -> None:
+        FOUND(work)
+        put(
+            work / "home" / "data" / "projects.json",
+            REGISTERED[case].replace("WORK", json.dumps(str(work))[1:-1]),
+        )
+
+    [(code, out, _)] = run(lone, machine, tmp_path, LINK, registry)
+    assert code == 0 and out.startswith("updated acme-app\t")
+
+
+def test_a_link_found_by_remote_with_no_registry_is_recorded(lone, machine, tmp_path):
+    [(code, out, _)] = run(lone, machine, tmp_path, LINK, FOUND)
+    assert code == 0 and out.startswith("updated acme-app\t")
+
+
+def test_the_flag_is_written_before_a_refusal_that_follows_it(lone, machine, tmp_path):
+    """A name over 200 bytes is refused after the resolution: the registry already holds the flag."""
+    setup = together(FOUND, local(**{"x" * 201 + ".md": "x\n"}))
+    [(code, _, err)] = run(lone, machine, tmp_path, LINK, setup)
+    assert code == 2 and "longer than" in err
+
+
+def test_tracked_memories_of_a_project_found_by_remote_move_as_a_linked_project_does(
+    lone, machine, tmp_path
+):
+    """The guard asks where the memories are, which records the link: they are in the store, not the repository."""
+    setup = together(FOUND, tracked_memory)
+    [(code, out, _)] = run(lone, machine, tmp_path, LINK, setup)
+    assert code == 0 and out.startswith("updated acme-app\t")
+
+
+def test_a_registry_flag_naming_a_folder_the_store_lacks_is_refused_as_python_refuses(
+    lone, machine, tmp_path
+):
+    [(code, _, err)] = run(lone, machine, tmp_path, LINK, flagged("old"))
+    assert code == 1 and "linked to old (the registry) but the store holds no folder" in err
+
+
+def test_a_registry_flag_naming_a_folder_the_store_lacks_in_a_git_store_goes_to_python(
+    lone, beside, machine, tmp_path
+):
+    defers((lone, beside, machine, tmp_path), LINK, together(flagged("old"), git_store))
+
+
 # --- what Python answers -------------------------------------------------------------------------------------------
 
 
@@ -382,12 +444,6 @@ NATIVE_REFUSALS = {
 
 
 DEFERRED = {
-    "registry-link-to-a-missing-folder": (LINK, flagged("old"), {}),
-    "live-link-found-by-remote": (
-        LINK,
-        in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"])),
-        {},
-    ),
     "help": ([*LINK, "--help"], None, {}),
     "dash-value": ([*LINK, "--name", "-a"], None, {}),
     "extra-word": ([*LINK, "extra"], None, {}),
