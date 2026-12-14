@@ -300,13 +300,11 @@ def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, besi
 PYTHON_WORDS_THE_CALL = {
     "show::run",  # without a store, a bare name may find a memory: Python answers (`_memories_need_no_store`)
 }
-# valid calls that the binary hands to Python in this world, where Python words the refusal: `new` and `synthesis new`
-# need a writable store (`writable_store`), `project-synthesis add` a project (`notes/project_synthesis.rs`), and
-# `remember` a project or global folder Python resolves without side effects (`memories/remember.rs`, `locate_project`),
+# valid calls that the binary hands to Python in this world, where Python words the refusal: `project-synthesis add`
+# a project (`notes/project_synthesis.rs`), and `remember` a project or global folder Python resolves without side
+# effects (`memories/remember.rs`, `locate_project`),
 # `history merge-file` files that do not exist (Python words the read error after `mem history merge-file:`)
 BINARY_HANDS_THE_CALL_OVER = {
-    "edit::new::run",
-    "edit::synthesis::run",
     "edit::project_synthesis::run",
     "remember::run",
     "history_merge_file::run",

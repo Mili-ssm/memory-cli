@@ -550,15 +550,22 @@ def test_a_blank_body_on_stdin_goes_to_python(blank, lone, beside, machine, tmp_
     defers((lone, beside, machine, tmp_path), [*knowledge(), "--body-file", "-"], stdin=blank)
 
 
-def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     def read_only(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
-    defers((lone, beside, machine, tmp_path), knowledge(), setup=read_only)
+    code, out, err = run_one(lone, machine, tmp_path, knowledge(), setup=read_only)
+    assert (code, out, err) == (
+        2,
+        "",
+        'mem: new writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
 
 
-def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *knowledge()])
+def test_a_store_that_does_not_exist_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["--root", "NOWHERE", *knowledge()])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: the store folder does not exist: ")
 
 
 def test_an_index_that_cannot_be_written_is_the_error_of_the_write_not_a_created_note(

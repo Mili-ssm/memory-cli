@@ -768,15 +768,22 @@ def test_an_appended_text_whose_references_python_refuses_is_refused_as_python_d
     refused((lone, machine, tmp_path), args, text, **options)
 
 
-def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     def read_only(work: Path) -> None:
         (store_of(work) / "mem-store.yaml").unlink()
 
-    defers((lone, beside, machine, tmp_path), add(), part(), setup=read_only)
+    code, out, err = run_one(lone, machine, tmp_path, add(), part(), setup=read_only)
+    assert (code, out, err) == (
+        2,
+        "",
+        'mem: synthesis writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
 
 
-def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *add()], part())
+def test_a_store_that_does_not_exist_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["--root", "NOWHERE", *add()], part())
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: the store folder does not exist: ")
 
 
 # --- a text on standard input (Task 12d2b3) ---------------------------------------------------------------------

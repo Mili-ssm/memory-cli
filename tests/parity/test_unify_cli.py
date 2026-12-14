@@ -620,13 +620,30 @@ DEFERRED = {
     ),
     "dash-note": (unify("-alpha-note", "beta-note"), {}),
     "abbreviated-command": (["unif", "alpha-note", "beta-note", "--body-file", "body.md"], {}),
-    "no-store-marker": (unify("alpha-note", "beta-note"), {"setup": without_the_marker}),
-    "no-store-folder": (
-        unify("alpha-note", "beta-note"),
-        {"env": {"MEM_STORE": "/nonexistent-store"}},
-    ),
     "an-unreadable-note": (unify("alpha-note", "beta-note"), {"setup": unreadable_note}),
 }
+
+
+def test_a_store_without_its_marker_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = unified(
+        (lone, machine, tmp_path), unify("alpha-note", "beta-note"), without_the_marker
+    )
+    assert (code, out, err) == (
+        2,
+        "",
+        'mem: unify writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
+
+
+def test_a_store_folder_that_does_not_exist_is_refused_as_python_refuses_it(
+    lone, machine, tmp_path
+):
+    code, out, err = unified(
+        (lone, machine, tmp_path),
+        unify("alpha-note", "beta-note"),
+        env={"MEM_STORE": "/nonexistent-store"},
+    )
+    assert (code, out, err) == (2, "", "mem: the store folder does not exist: /nonexistent-store\n")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
