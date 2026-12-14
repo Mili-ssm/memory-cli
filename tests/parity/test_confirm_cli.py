@@ -449,6 +449,11 @@ REGISTRIES = {
     "name-taken": '{\n  "proj": {\n    "path": "/elsewhere/proj",\n    "seen": "2026-12-01"\n  }\n}\n',
     "empty": "{}\n",
     "compact": '{"proj": {"path": "PROJECT", "seen": "2026-12-01"}}',
+    "nested-values": '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": [1, [2, {"a": null}], []], "e": {}}}',
+    "negative-zero": '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "i": -0, "f": -0.0}}',
+    "non-finite": '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "a": NaN, "b": 1e999, "c": -Infinity}}',
+    "big-integer": '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 123456789012345678901, "m": 18446744073709551616}}',
+    "repeated-key": '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "k": 1, "z": 2, "k": 3}}',
     "float-entry": '{\n  "proj": {\n    "path": "PROJECT",\n    "seen": "2026-12-01",\n    "n": 1.5,\n    "m": 1e-07\n  }\n}\n',
     # Python reads no registry here and goes on with none, writing nothing back
     "unreadable": "{oops",
@@ -1057,7 +1062,7 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
     lone, beside, machine, tmp_path
 ):
-    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": [1]}}'
+    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 123456789012345678901234567890123456789012}}'
     calls = [Call(["confirm", "live-lesson"])]
     compare(beside, machine, tmp_path / "beside", calls, seed_registry(registry))
     work = reset(machine, tmp_path / "lone")

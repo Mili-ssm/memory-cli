@@ -619,11 +619,11 @@ def test_a_registry_python_cannot_read_is_not_rewritten_by_either(
 
 
 def test_a_registry_only_python_reads_is_left_to_python(commands, lone_commands, shared, tmp_path):
-    def nan(registry: dict[str, Any], name: str) -> str:
-        registry[name]["weird"] = 1
-        return json.dumps(registry, indent=2).replace('"weird": 1', '"weird": NaN') + "\n"
+    def huge(registry: dict[str, Any], name: str) -> str:
+        registry[name]["weird"] = 10**42  # past the 128 bits the port writes back
+        return json.dumps(registry, indent=2) + "\n"
 
-    handed_over(commands, lone_commands, shared, tmp_path, mutate=rewrite(nan, shared))
+    handed_over(commands, lone_commands, shared, tmp_path, mutate=rewrite(huge, shared))
 
 
 @pytest.mark.parametrize(
@@ -634,8 +634,9 @@ def test_a_registry_only_python_reads_is_left_to_python(commands, lone_commands,
         {"note": "kept", "n": 3, "ok": True},
         {"nested": {"a": 1}},
         {"ratio": 1.5},
+        {"weird": float("nan"), "far": float("inf"), "zero": -0.0},
     ],
-    ids=["link", "null-link", "scalars", "nested", "float"],
+    ids=["link", "null-link", "scalars", "nested", "float", "nan-inf-negative-zero"],
 )
 def test_extra_keys_stay_and_the_ones_python_writes_back_are_native(
     extra, commands, lone_commands, shared, tmp_path
@@ -647,8 +648,6 @@ def test_extra_keys_stay_and_the_ones_python_writes_back_are_native(
     mutate = rewrite(decorate, shared)
     if "link" in extra and extra["link"] == "elsewhere":
         # a flag for a link the store lacks: Python cannot reach the folder, the project is left out of the text
-        handed_over(commands, lone_commands, shared, tmp_path, mutate=mutate)
-    elif "nested" in extra:
         handed_over(commands, lone_commands, shared, tmp_path, mutate=mutate)
     else:
         results = compare(lone_commands, shared, tmp_path, mutate=mutate)

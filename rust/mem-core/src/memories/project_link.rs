@@ -3,9 +3,12 @@
 //!
 //! Native for the plain shapes, in Python's order of writes: the store folder, the files one by one under the write
 //! lock, the `link:` of the folder's `mem-project.yaml`, then the registry (the project when it is new, then its
-//! `link`). Everything else is [`Outcome::Defer`] before the first write: a git store (the merge driver), tracked
-//! files, files of a hand-written `mem-project.yaml` to merge or rewrite, a name that is not printable ASCII, a
-//! capture or curation run, an unreadable store project, and every refusal of Python's.
+//! `link`). A link Python resolves by remote is recorded in the registry first (the project when it is new, then its
+//! `link`), before any refusal that follows; a flag naming a store folder that is missing is Python's own refusal.
+//! Everything else is [`Outcome::Defer`] before the first write: a git store (the merge driver), tracked
+//! files, files of a hand-written `mem-project.yaml` to merge or rewrite, a name that is not printable ASCII, an
+//! unreadable store project, and every other refusal of Python's. A capture or curation run of the store is refused
+//! in Python's words.
 
 mod mover;
 mod store;
@@ -13,9 +16,9 @@ mod unlink;
 
 pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 
-use super::command::{Outcome, defer_unported, done};
+use super::command::{Outcome, defer_unported, done, refuse_unreachable};
 use super::lifetimes::PROJECT_FILE;
-use super::locations::{Locations, git_remotes, register};
+use super::locations::{Locations, Refusal, git_remotes, register};
 use crate::config::{Env, data_dir, resolve_store};
 use crate::files::{os_message, resolve};
 use crate::platform::locks;
@@ -244,7 +247,35 @@ fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
     Ok(())
 }
 
-fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
+/// `locations.linked` as `mem projects link` answers it: the link, a recording to make, or the refusal Python raises.
+fn resolve_link(
+    locations: &Locations<'_>,
+    project: &Path,
+    store: &Path,
+    records: &mut Option<(PathBuf, String)>,
+) -> Result<Option<super::locations::Link>, Outcome> {
+    match locations.linked(project) {
+        Ok(current) => Ok(current),
+        // Python records the link it found in the registry while its tracked-files guard asks where the memories
+        // are (`memory_folder`), so the guard then finds them in the store.
+        Err(Refusal::Records(link)) => {
+            *records = Some((project.to_path_buf(), link.slug.clone()));
+            Ok(Some(link))
+        }
+        // Python raises from the guard or from `_linked_record`, after the merge driver it sets in a git store.
+        Err(Refusal::Unreachable(Some(message))) => {
+            if store.join(".git").exists() {
+                return defer_unported("a git store, whose merge driver Python sets");
+            }
+            Err(refuse_unreachable(&message))
+        }
+        Err(_) => defer_unported("a link Python resolves by writing a stale flag or a line"),
+    }
+}
+
+/// `records` is set to the project and slug when Python records the link it resolved by remote in the registry: that
+/// write happens before the refusals that follow, so the caller makes it however `decide` ends, unless it defers.
+fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<Plan, Outcome> {
     let env = req.env;
     let Some(cwd) = req.cwd else {
         return defer_unported("no working folder");
@@ -272,9 +303,7 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
     }
     let local = project.join(super::PROJECT_DIR);
     let (files, _) = local_files(&local)?;
-    let Ok(current) = locations.linked(&project) else {
-        return defer_unported("a link Python resolves by writing");
-    };
+    let current = resolve_link(&locations, &project, &store, records)?;
     if current.is_none() {
         tracked_guard(&project, &local)?;
     } else if local.join(".git").exists() {
@@ -434,8 +463,26 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
 /// Runs `mem projects link` for the current project. [`Outcome::Defer`] leaves everything as it was.
 #[must_use]
 pub fn link_project(req: &Request<'_>) -> Outcome {
-    match decide(req) {
+    let mut records = None;
+    let answer = decide(req, &mut records);
+    if let Some((project, slug)) = &records
+        && !matches!(answer, Err(Outcome::Defer(_)))
+        && let Err(deferred) = record_found_link(req, project, slug)
+    {
+        return deferred;
+    }
+    match answer {
         Ok(plan) => carry_out(req, &plan),
         Err(outcome) => outcome,
     }
+}
+
+/// `set_registry_link(project, slug)` for the link `mem projects link` found by remote: the project is registered,
+/// then flagged. The registry is checked first, so a registry this port cannot write is a deferral that wrote nothing.
+fn record_found_link(req: &Request<'_>, project: &Path, slug: &str) -> Result<(), Outcome> {
+    if register::plan(req.env, project, req.today).is_err() {
+        return defer_unported("a registry or store this port cannot write");
+    }
+    register::set_link(req.env, project, req.today, slug);
+    Ok(())
 }

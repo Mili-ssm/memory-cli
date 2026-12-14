@@ -1,14 +1,14 @@
-use super::{Ordered, Scalar, dump, plan, refresh, write};
+use super::{Registry, dump, plan, refresh, usable, write};
 use crate::config::Env;
+use crate::py::json::value::parse_value;
 use std::path::Path;
 
 /// What Python's `json.dumps(reg, indent=2, ensure_ascii=False) + "\n"` writes for this registry.
 const PYTHON_BYTES: &str = "{\n  \"demo\": {\n    \"path\": \"/home/u/demo\",\n    \"seen\": \"2026-12-06\"\n  },\n  \"demo-2\": {\n    \"path\": \"/home/u/otro/demo\",\n    \"seen\": \"2026-12-01\",\n    \"link\": \"slug\"\n  },\n  \"café \\\"q\\\"\": {\n    \"path\": \"/home/ü/ñandú/日本\\n\\u001f\\\\\",\n    \"seen\": \"2026-12-05\",\n    \"link\": null,\n    \"n\": 3,\n    \"ok\": true\n  }\n}\n";
 const TODAY: &str = "2026-12-06";
 
-fn entries(text: &str) -> Vec<(String, Vec<(String, Scalar)>)> {
-    let Ordered(parsed) = serde_json::from_str::<Ordered<Ordered<Scalar>>>(text).expect("parses");
-    parsed.into_iter().map(|(n, Ordered(e))| (n, e)).collect()
+fn entries(text: &str) -> Registry {
+    usable(parse_value(text).expect("held").expect("json")).expect("a registry")
 }
 
 fn registry_of(data: &Path, text: &str) {
@@ -67,27 +67,55 @@ fn a_write_that_would_change_the_file_goes_to_python() {
 }
 
 #[test]
-fn values_that_this_port_cannot_write_back_go_to_python() {
+fn values_this_port_cannot_hold_go_to_python() {
     let root = tempfile::tempdir().expect("tempdir");
-    let demo = root.path().join("demo");
-    let ok = file_for(&demo, TODAY);
+    let ok = file_for(&root.path().join("demo"), TODAY);
     for odd in [
-        "\"link\": [1]",
-        "\"link\": {\"a\": 1}",
-        "\"link\": -0",
-        "\"link\": -0.0",
-        "\"link\": 123456789012345678901",
-        "\"link\": 1e5", // Python writes it back as 100000.0
+        "\"link\": 123456789012345678901234567890123456789012", // past 128 bits
+        "\"link\": \"\\ud800\"",                                // a lone surrogate
     ] {
         let text = ok.replace("\"link\": \"slug\"", odd);
         assert!(run(root.path(), Some(&text)).is_err(), "{odd}");
     }
+}
+
+#[test]
+fn nested_and_unusual_values_are_written_back_as_python_dumps_them() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let demo = root.path().join("demo");
+    let ok = file_for(&demo, TODAY);
+    // Each value, written as Python's `json.dumps(indent=2)` words it, is a fixpoint of the write.
+    for (read, written) in [
+        ("[1]", "[\n      1\n    ]"),
+        ("[]", "[]"),
+        ("{}", "{}"),
+        (
+            "{\"a\": [null, {\"b\": 1}]}",
+            "{\n      \"a\": [\n        null,\n        {\n          \"b\": 1\n        }\n      ]\n    }",
+        ),
+        ("-0", "0"),
+        ("-0.0", "-0.0"),
+        ("1e999", "Infinity"),
+        ("-1e999", "-Infinity"),
+        ("NaN", "NaN"),
+        ("123456789012345678901", "123456789012345678901"),
+        ("1e5", "100000.0"),
+    ] {
+        let text = ok.replace("\"link\": \"slug\"", &format!("\"link\": {read}"));
+        let want = ok.replace("\"link\": \"slug\"", &format!("\"link\": {written}"));
+        assert_eq!(dump(&entries(&text)), want, "{read}");
+    }
+}
+
+#[test]
+fn a_repeated_key_keeps_its_place_and_takes_the_last_value() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let ok = file_for(&root.path().join("demo"), TODAY);
     let repeated = ok.replace(
         "\"link\": \"slug\"",
-        "\"link\": \"a\",\n    \"link\": \"b\"",
+        "\"link\": \"a\",\n    \"link\": \"slug\"",
     );
-    assert!(run(root.path(), Some(&repeated)).is_err());
-    assert!(run(root.path(), Some("{\"a\": NaN}")).is_err());
+    assert_eq!(dump(&entries(&repeated)), ok);
 }
 
 #[test]

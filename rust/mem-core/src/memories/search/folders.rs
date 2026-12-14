@@ -55,6 +55,7 @@ fn refused(refusal: Refusal) -> Unsupported {
         Refusal::Unreachable(_) => {
             Unsupported::new("a linked project whose folder cannot be reached")
         }
+        Refusal::Records(_) => Unsupported::new("a link found by remote, which Python records"),
     }
 }
 
