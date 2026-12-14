@@ -160,17 +160,6 @@ def store_file(rel: str, text: str) -> Callable[[Path], None]:
 
 
 DEFERRED = {
-    "a-linked-part-no-judge-reads": (
-        {
-            **FILES,
-            "syntheses/linked.md": LINKED.replace(") here.", ") `here`."),
-            "topics.yaml": TOPICS + "linked: {}\n",
-        },
-        store_file(
-            "knowledge/linked/a.md",
-            note("Linked", "linked", part_of="linked#part", part_of_hash="a" * 10),
-        ),
-    ),
     "a-synthesis-that-does-not-load": (
         FILES,
         store_file("syntheses/broken.md", "not a synthesis\n"),
@@ -209,11 +198,13 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     assert "mem-py" in err and code != 0
 
 
+@pytest.mark.parametrize("code", [False, True], ids=["text", "code"])
 @pytest.mark.parametrize("stamp", ["a" * 10, "u:" + "0" * 10], ids=["plain", "unit"])
 def test_a_stamp_on_a_part_with_links_is_judged_as_python_judges_it(
-    stamp, lone, tmp_path_factory, tmp_path
+    stamp, code, lone, tmp_path_factory, tmp_path
 ):
-    files = {**FILES, "syntheses/linked.md": LINKED, "topics.yaml": TOPICS + "linked: {}\n"}
+    linked = LINKED.replace(") here.", ") `here`.") if code else LINKED
+    files = {**FILES, "syntheses/linked.md": linked, "topics.yaml": TOPICS + "linked: {}\n"}
     machine = build(tmp_path_factory.mktemp("curate-notes-stamp"), files)
     setup = store_file(
         "knowledge/linked/a.md",

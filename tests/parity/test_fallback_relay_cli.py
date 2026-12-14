@@ -31,10 +31,10 @@ if (
 pytestmark = pytest.mark.slow
 
 QUEUES = "---\ntitle: Queues\ntopics: [queue]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n## Summary\n\nx\n"
-# A lone carriage return in the text (read only by Python): the binary reads standard input, hands the call over and
-# forwards the bytes to the child.
+# A byte that is not UTF-8 in the text (Python decodes it in a way of its own): the binary reads standard input,
+# hands the call over and forwards the bytes to the child.
 CALL = ["synthesis", "add", "s:queues", "--section", "Hot", "--body-file", "-"]
-FORWARDED_TEXT = b"A\rB lone carriage return.\n\nSources: experience 2026-12-01\n"
+FORWARDED_TEXT = b"A \xff byte that is not UTF-8.\n\nSources: experience 2026-12-01\n"
 LATE = 3  # seconds the stub waits before it writes; a child that survives the parent writes its file by then
 
 
