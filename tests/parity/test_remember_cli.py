@@ -530,11 +530,6 @@ DEFERRED = {
         {},
         "project",
     ),
-    "short-the-claim-does-not-back": (
-        [*LESSON, "x y", "--short", "It always works"],
-        {},
-        "project",
-    ),
     "short-with-non-ascii": ([*LESSON, "x y", "--short", "Caf\u00e9 short"], {}, "project"),
     "until-not-a-date": ([*LESSON, "x y", "--until", "2027-02-30"], {}, "project"),
     "until-short-form": ([*LESSON, "x y", "--until", "2027-1-1"], {}, "project"),
@@ -904,6 +899,41 @@ def test_a_list_that_cannot_be_read_refuses_the_global_write_as_python_refuses_i
     [(got, out, err)] = compare(lone, machine, tmp_path, calls, terms(b"\xff\xfe not utf-8\n"))
     assert got == 2 and not out and err.startswith("mem: the forbidden-terms list cannot be read (")
     assert err.endswith("); nothing was written.\n")
+
+
+SETTLE = {"MEM_SETTLE_AUTO": "1"}
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("empty-claim", [*LESSON, " ", "--global"]),
+        ("unbacked-short", [*LESSON, "x y", "--global", "--short", "It always works"]),
+        ("pipeline-write", [*LESSON, "x y", "--global", "--origin", "pipeline"]),
+    ],
+)
+def test_a_global_call_that_starts_no_settle_run_is_native_while_the_flag_is_on(
+    name, args, lone, machine, tmp_path
+):
+    [(code, _, err)] = compare(lone, machine, tmp_path, [Call(args, env=SETTLE)], seeded_global)
+    assert code == (0 if name == "pipeline-write" else 2), err
+
+
+SHORTS = {
+    "absolute": "It always works",
+    "link": "See www.example.org",
+    "owner": "The owner says so",
+    "three": "Never see HTTP://example.org, owner",
+}
+
+
+@pytest.mark.parametrize("name", list(SHORTS))
+def test_a_short_form_stronger_than_its_claim_is_refused_as_python_refuses_it(
+    name, lone, machine, tmp_path
+):
+    args = [*LESSON, "A claim that helps", "--short", SHORTS[name]]
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert code == 2 and not out and err.startswith("mem: the short form is refused: ")
 
 
 def test_a_term_does_not_stop_a_project_write(lone, machine, tmp_path):

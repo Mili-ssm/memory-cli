@@ -32,7 +32,7 @@ use super::command::{
     Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_unported, done, in_read_only_store,
     log_usage_line, plan_registry, refresh_registry, refuse_unreachable, run_locked, strict_date,
 };
-use super::model::short_is_backed;
+use super::model::{short_problems, short_refusal};
 use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic};
 use crate::config::Env;
 use crate::files;
@@ -340,9 +340,14 @@ fn refusals(call: &Call) -> Result<Stored, Outcome> {
     let short = short.filter(|short| !short.is_empty());
     if let Some(short) = &short
         && !call.user_read
-        && !short_is_backed(&claim, short)
     {
-        return defer_unported("a short form Python refuses or whose words this port cannot read");
+        match short_problems(&claim, short) {
+            None => return defer_unported("a short form with characters outside ASCII"),
+            Some(reasons) if !reasons.is_empty() => {
+                return Err(refused(&format!("mem: {}", short_refusal(&reasons)), 2));
+            }
+            Some(_) => {}
+        }
     }
     Ok(Stored {
         claim,
@@ -816,9 +821,14 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
             return again_plan(call, plan, &same).err();
         }
     }
-    related(&readable(&live), &plan.claim)
-        .is_none()
-        .then(|| Outcome::unported("a count this port cannot order"))
+    if related(&readable(&live), &plan.claim).is_none() {
+        return Some(Outcome::unported("a count this port cannot order"));
+    }
+    // the write is certain here: `_remember_log` starts a settle run after a global one (not a pipeline's)
+    (plan.target.scope == Scope::Global
+        && call.origin != Some("pipeline")
+        && call.env.get(SETTLE_FLAG) == Some("1"))
+    .then(|| Outcome::unported("a global write that may start a settle run"))
 }
 
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
@@ -839,9 +849,6 @@ fn parsed(call: &Call) -> Result<(), Outcome> {
             .any(|date| strict_date(date).is_none())
     {
         return defer_byte_exact("a value the parser refuses");
-    }
-    if call.scope == Scope::Global && call.env.get(SETTLE_FLAG) == Some("1") {
-        return defer_unported("a global write that may start a settle run");
     }
     Ok(())
 }
