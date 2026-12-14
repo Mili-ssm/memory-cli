@@ -53,6 +53,8 @@ fn call<'a>(env: &'a Env, cwd: &'a Path, kind: &'a str, claim: &'a str) -> Call<
         outcome: None,
         seen_on: None,
         until: None,
+        valid_until: None,
+        span: None,
     }
 }
 
@@ -245,4 +247,75 @@ fn a_transcript_call_with_an_end_or_a_held_claim_defers_and_a_bad_session_source
     assert_eq!(code, 2);
     assert!(err.contains("is not a session entry"));
     assert!(!world.project.join(".memory/bad-source.md").exists());
+}
+
+#[test]
+fn the_end_flags_choose_the_end_and_its_mark_and_two_of_them_are_refused_before_any_write() {
+    let world = world();
+    let cwd = world.project.clone();
+    let written = |name: &str| {
+        std::fs::read_to_string(world.project.join(format!(".memory/{name}.md"))).expect("written")
+    };
+    let mut span = call(&world.env, &cwd, "lesson", "By span");
+    span.span = Some("3d");
+    done(run(&span));
+    assert!(written("by-span").contains("valid_until: '2026-12-09'\nvalid_until_set: manual\n"));
+    let mut none = call(&world.env, &cwd, "lesson", "By none");
+    none.span = Some("none");
+    done(run(&none));
+    let text = written("by-none");
+    assert!(text.contains("valid_until_set: manual\n") && !text.contains("valid_until:"));
+    let mut default = call(&world.env, &cwd, "state", "By default");
+    default.span = Some("default");
+    done(run(&default));
+    let text = written("by-default");
+    assert!(text.contains("valid_until: '2027-01-05'\n") && !text.contains("valid_until_set"));
+    let mut valid = call(&world.env, &cwd, "lesson", "By valid until");
+    valid.valid_until = Some("2027-01-01");
+    done(run(&valid));
+    assert!(
+        written("by-valid-until").contains("valid_until: '2027-01-01'\nvalid_until_set: manual\n")
+    );
+    for (until, valid_until, span, text) in [
+        (
+            Some("2027-01-01"),
+            Some("2027-01-02"),
+            None,
+            "--until and --valid-until are one flag: give only one",
+        ),
+        (
+            Some("2027-01-01"),
+            None,
+            Some("3d"),
+            "--until and --for cannot be used together",
+        ),
+        (
+            None,
+            Some("2027-01-01"),
+            Some("none"),
+            "--valid-until and --for cannot be used together",
+        ),
+    ] {
+        let mut both = call(&world.env, &cwd, "lesson", "Refused ends");
+        (both.until, both.valid_until, both.span) = (until, valid_until, span);
+        let (out, err, code) = done(run(&both));
+        assert_eq!(
+            (out.as_str(), err.as_str(), code),
+            ("", &*format!("mem: {text}\n"), 2)
+        );
+    }
+    assert!(!world.project.join(".memory/refused-ends.md").exists());
+}
+
+#[test]
+fn a_transcript_call_with_any_end_flag_defers() {
+    let world = world();
+    let cwd = world.project.clone();
+    let sources = ["session s1"];
+    for (valid_until, span) in [(Some("2027-01-01"), None), (None, Some("default"))] {
+        let mut ended = call(&world.env, &cwd, "lesson", "Ended");
+        (ended.origin, ended.sources) = (Some("transcript"), &sources);
+        (ended.valid_until, ended.span) = (valid_until, span);
+        assert!(matches!(run(&ended), Outcome::Defer(_)));
+    }
 }

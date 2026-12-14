@@ -1,16 +1,16 @@
 //! Mirrors `memory_cli/commands/memory/remember.py` (`cmd_remember`).
 //!
 //! `mem remember`, native for `[--root ROOT] remember --kind KIND --claim CLAIM` with any of `--context`,
-//! `--topic`, `--reach`, `--weight`, `--origin`, `--outcome`, `--short`, `--seen-on`, `--until` (or `--valid-until`),
+//! `--topic`, `--reach`, `--weight`, `--origin`, `--outcome`, `--short`, `--seen-on`, `--until`, `--valid-until`,
+//! `--for SPAN` (`<N>d`, `none`, `default`; two end flags are Python's refusal, said after the automatic link),
 //! `--body-file PATH`, `--source` (repeated), `--global`, `--force`, `--owner-approved`, `--user-read`, each other
 //! option at most once, its value in the next word or after `=` (`mem_core::memories::remember`). Everything else goes to
-//! `mem-py` unchanged, decided before the first write: `--for` (the lifetimes of
-//! `--for`), `--until` together with `--valid-until`, `--help`, a parse error,
+//! `mem-py` unchanged, decided before the first write: `--help`, a parse error,
 //! an abbreviated option, an empty `=` value, a value that starts with `-` unless argparse certainly reads it as a
 //! value (a whole negative number such as `-5`, or a word with a space, judged by `cli::is_dash_value`; `-` alone
 //! is a value too; any other dash-led word goes to `mem-py`), a body on standard input (`--body-file -`) Python
 //! would decode differently (read last, after every other decision; a hand-over then forwards the bytes), and a call the engine cannot answer like Python
-//! before it writes (a transcript origin with an end date or a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
+//! before it writes (a transcript origin with an end date (`--until`, `--valid-until` or `--for`) or a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -40,8 +40,10 @@ struct Options<'a> {
     short: Option<&'a str>,
     outcome: Option<&'a str>,
     seen_on: Option<&'a str>,
-    /// `--until`; `--valid-until` is the same option for Python, and both together are its error.
     until: Option<&'a str>,
+    valid_until: Option<&'a str>,
+    /// `--for`.
+    span: Option<&'a str>,
     sources: Vec<&'a str>,
     force: bool,
     owner_approved: bool,
@@ -92,7 +94,9 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             "--short" => set(&mut options.short, value())?,
             "--outcome" => set(&mut options.outcome, value())?,
             "--seen-on" => set(&mut options.seen_on, value())?,
-            "--until" | "--valid-until" => set(&mut options.until, value())?,
+            "--until" => set(&mut options.until, value())?,
+            "--valid-until" => set(&mut options.valid_until, value())?,
+            "--for" => set(&mut options.span, value())?,
             "--source" => options.sources.push(value()?),
             "--global" if inline.is_none() => flag(&mut options.global)?,
             "--user-read" if inline.is_none() => flag(&mut options.user_read)?,
@@ -155,6 +159,8 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         outcome: options.outcome,
         seen_on: options.seen_on,
         until: options.until,
+        valid_until: options.valid_until,
+        span: options.span,
     };
     let remembered = memories::remember(&call);
     answer(remembered, &mut |lines| text_mode::write_stderr(lines))
@@ -228,6 +234,9 @@ mod tests {
             vec!["--outcome", "worked", "--seen-on", "2026-12-01"],
             vec!["--until", "2027-01-01"],
             vec!["--valid-until", "2027-01-01"],
+            vec!["--for", "3d"],
+            vec!["--for=none", "--until=2027-01-01"],
+            vec!["--until", "2027-01-01", "--valid-until", "2027-01-02"],
             vec!["--topic=x", "--source=a", "--weight=light"],
             vec!["--topic=-x", "--source=-a"],
             vec!["--topic", "-5", "--context", "-a b"],
@@ -236,9 +245,10 @@ mod tests {
             assert!(parse(&with(&good)).is_some(), "{good:?}");
         }
         for other in [
-            vec!["--for", "3d"],
-            vec!["--until", "2027-01-01", "--valid-until", "2027-01-02"],
+            vec!["--for", "3d", "--for", "4d"],
             vec!["--until", "2027-01-01", "--until", "2027-01-02"],
+            vec!["--for"],
+            vec!["--for="],
             vec!["--origin", "web", "--origin", "web"],
             vec!["--global", "--global"],
             vec!["--source"],
