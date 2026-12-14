@@ -17,6 +17,7 @@
 //! hand-over (the contract is on that type). One situation defers more than it looks: one live memory in the folder with text outside
 //! the `STABLE` allowlist of `text.rs` defers every write in that folder.
 
+mod again;
 mod fields;
 mod link;
 mod screen;
@@ -263,6 +264,7 @@ struct Plan {
     registry: Option<register::Planned>,
     screened: Screened,
     end_refusal: Option<Outcome>,
+    lifetimes: Lifetimes,
 }
 
 /// `lines` of the related memories on stderr.
@@ -554,6 +556,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         registry,
         screened,
         end_refusal,
+        lifetimes: checked.lifetimes,
     })
 }
 
@@ -602,10 +605,10 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     }
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
     if !call.force {
-        let same = same_claims(&live, &plan.claim);
+        let same = same_claims(&candidates_of(call, &existing, &live), &plan.claim);
         if !same.is_empty() {
             plan.screened.make_list()?;
-            return Ok(duplicates(&same));
+            return Ok(shown_again(call, plan, &same));
         }
     }
     let Some(found) = related(&readable(&live), &plan.claim) else {
@@ -768,15 +771,37 @@ fn deferral_before_lock(call: &Call, plan: &Plan) -> Option<Outcome> {
     deferral_by_records(call, plan, &existing)
 }
 
+/// The memories a claim is compared with: the live ones and, for a call from a session, the lapsed ones from a
+/// transcript.
+fn candidates_of<'a>(call: &Call, existing: &'a [Memory], live: &[&'a Memory]) -> Vec<&'a Memory> {
+    if transcript::from_session(call) {
+        transcript::with_lapsed(existing, live, call.today)
+    } else {
+        live.to_vec()
+    }
+}
+
+/// What a claim held already is answered with: the session onto the record, or the duplicate refusal.
+fn again_plan(call: &Call, plan: &Plan, same: &[&Memory]) -> Result<Option<again::Again>, Outcome> {
+    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
+        return defer_unported("a location Python resolves with side effects");
+    };
+    again::plan(call, &plan.lifetimes, &folders, same)
+}
+
+fn shown_again(call: &Call, plan: &Plan, same: &[&Memory]) -> Outcome {
+    match again_plan(call, plan, same) {
+        Ok(Some(again)) => again.carry_out(call),
+        Ok(None) => duplicates(same),
+        Err(deferral) => deferral,
+    }
+}
+
 /// A live memory with characters whose Unicode tables may differ, or, when no duplicate answers the call first,
 /// a set of related memories this port cannot order.
 fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<Outcome> {
     let live: Vec<&Memory> = existing.iter().filter(|m| m.is_live(call.today)).collect();
-    let candidates = if transcript::from_session(call) {
-        transcript::with_lapsed(existing, &live, call.today)
-    } else {
-        live.clone()
-    };
+    let candidates = candidates_of(call, existing, &live);
     if candidates.iter().any(|m| {
         uncertain(&m.claim) || m.context.as_deref().is_some_and(uncertain) || uncertain(&m.body)
     }) {
@@ -784,10 +809,12 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
             "a memory with characters whose Unicode tables may differ",
         ));
     }
-    if !call.force && !same_claims(&candidates, &plan.claim).is_empty() {
-        // a claim a session shows again is counted as a sighting by Python
-        return transcript::is_from(call)
-            .then(|| Outcome::unported("a claim a record from a transcript already holds"));
+    if !call.force {
+        let same = same_claims(&candidates, &plan.claim);
+        if !same.is_empty() {
+            // the answer is the duplicate refusal or the sighting; only a deferral is wanted here
+            return again_plan(call, plan, &same).err();
+        }
     }
     related(&readable(&live), &plan.claim)
         .is_none()

@@ -299,7 +299,7 @@ fn noted_body(memory: &Memory, note: Option<&str>) -> Option<(String, Option<Val
 /// `add_sighting` for a session not counted yet (`_confirm_observe` of a transcript lesson with a source): the
 /// case, the source (with its project when it names one), the count when the session is new, the edges and the
 /// standing, in one write, then `--until` or `--for`.
-fn sighting_write(
+pub(in crate::memories) fn sighting_write(
     memory: &Memory,
     options: &Options,
     today: &str,

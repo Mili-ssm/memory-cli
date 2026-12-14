@@ -30,6 +30,8 @@ use crate::usage::{self, Json};
 use plan::{Plan, Report, manual_end_note, plan};
 use std::path::{Path, PathBuf};
 
+pub(in crate::memories) use plan::sighting_write;
+
 pub use options::Options;
 
 /// What the command is asked.

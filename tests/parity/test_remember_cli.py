@@ -1205,15 +1205,73 @@ def _holds_a_transcript_claim(work: Path) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "extra",
-    [sessions("session s1"), [], sessions("notes/a.md")],
-    ids=["from-a-session", "no-source", "plain-source"],
-)
-def test_an_identical_claim_held_from_a_transcript_is_left_to_python_before_any_write(
-    extra, lone, beside, machine, tmp_path
+def _holds_global(work: Path) -> None:
+    folder = work / "home" / "store" / "memories"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = record(
+        "A session claim", origin="transcript", sources="\n- session s0", valid_until="2099-01-01"
+    )
+    (folder / "a-session-claim.md").write_text(text, encoding="utf-8")
+
+
+def _holds_two_transcript_claims(work: Path) -> None:
+    """The claim a session shows again, a lapsed copy of another one, and a count of sessions already held."""
+    _holds_a_transcript_claim(work)
+    folder = work / "home" / "proj" / ".memory"
+    (folder / "lapsed-claim.md").write_text(
+        record(
+            "Lapsed claim",
+            origin="transcript",
+            sources=f"\n- session s0 project {KEY_A}\n- session s5",
+            valid_until="2020-01-01",
+        ),
+        encoding="utf-8",
+    )
+
+
+SHOWN_AGAIN = {
+    "new-session": sessions("session s1"),
+    "new-session-with-a-project": sessions(f"session s1 project {KEY_A}"),
+    "counted-session": sessions("session s0"),
+    "counted-session-gains-a-project": sessions(f"Session  S0 project {KEY_B}"),
+    "new-session-with-a-case": [*sessions("session s1"), "--outcome", "worked"],
+    "new-session-seen-on-a-day": [
+        *sessions("session s1"),
+        "--outcome",
+        "failed",
+        "--seen-on",
+        "2026-12-01",
+    ],
+    "counted-session-with-a-new-case": [*sessions("session s0"), "--outcome", "failed"],
+    "counted-session-with-a-case-it-has": [*sessions("session s0"), "--outcome", "seen"],
+    "forced": [*sessions("session s1"), "--force"],
+    "no-source": [],
+    "plain-source": sessions("notes/a.md"),
+}
+
+
+@pytest.mark.parametrize("scope", [[], ["--global"]], ids=["project", "global"])
+@pytest.mark.parametrize("name", list(SHOWN_AGAIN))
+def test_a_claim_a_transcript_record_holds_is_answered_as_python_answers_it(
+    name, scope, lone, machine, tmp_path
 ):
-    args = [*FROM_SESSION, "--weight", "medium", *extra]
+    args = [*FROM_SESSION, "--weight", "medium", *scope, *SHOWN_AGAIN[name]]
+    setup = _holds_global if scope else _holds_a_transcript_claim
+    compare(lone, machine, tmp_path, [Call(args)], setup)
+
+
+def test_a_lapsed_record_from_a_transcript_takes_the_session_back(lone, machine, tmp_path):
+    args = [*LESSON, "Lapsed claim", "--origin", "transcript", *sessions("session s9")]
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args)], _holds_two_transcript_claims
+    )
+    assert code == 3 and "added to" in err and out.endswith("sighting\n")
+
+
+def test_two_sessions_shown_again_in_one_call_go_to_python_before_any_write(
+    lone, beside, machine, tmp_path
+):
+    args = [*FROM_SESSION, *sessions("session s1", "session s2")]
     deferred((lone, beside), machine, tmp_path, [Call(args)], _holds_a_transcript_claim)
 
 
