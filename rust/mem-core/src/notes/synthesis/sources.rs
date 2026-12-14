@@ -1,9 +1,10 @@
-//! The problems of a part (`syntheses/document.py` `validate_section`), for the parts this port can judge: no code,
-//! a closing `Sources:` line of ASCII and, when the body has `[` and non-ASCII text, none that this port cannot
-//! read. [`problems`] words each problem as Python does, in its order; [`check`] is the verdict an edit needs;
+//! The problems of a part (`syntheses/document.py` `validate_section`), for the parts this port can judge: when the
+//! text has `[` and non-ASCII text, only characters whose class this port knows (`chars.rs`). [`problems`] words each problem as Python does, in its order; [`check`] is the verdict an edit needs;
 //! [`accepts`] only whether there is none. A part this port cannot judge is `Unjudged`: the command hands the call
 //! to Python.
 
+use super::chars::{all_known, is_word};
+use super::code::without_code;
 use super::covered::Unjudged;
 use super::references;
 use super::section::Refused;
@@ -72,14 +73,9 @@ pub(super) fn is_relative(target: &str) -> bool {
     !scheme
 }
 
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-/// `\bexperience (\d{4}-\d{2}-\d{2})\b` with a real date, in an ASCII text.
+/// `\bexperience (\d{4}-\d{2}-\d{2})\b` with a real date, in a text of known characters.
 fn has_experience(loose: &str) -> bool {
     const WORD: &str = "experience ";
-    let bytes = loose.as_bytes();
     loose.match_indices(WORD).any(|(at, _)| {
         let from = at + WORD.len();
         let date = loose.get(from..from + 10);
@@ -93,13 +89,13 @@ fn has_experience(loose: &str) -> bool {
             })
         });
         shaped
-            && (at == 0 || !is_word(bytes[at - 1]))
-            && bytes.get(from + 10).is_none_or(|b| !is_word(*b))
+            && !loose[..at].chars().next_back().is_some_and(is_word)
+            && !loose[from + 10..].chars().next().is_some_and(is_word)
             && date.is_some_and(|d| iso_date(d).is_ok())
     })
 }
 
-/// `https://[^\s,;)\]]+` in an ASCII text.
+/// `https://[^\s,;)\]]+` in a text of known characters.
 fn has_bare_url(loose: &str) -> bool {
     loose.match_indices("https://").any(|(at, _)| {
         loose[at + 8..]
@@ -126,10 +122,11 @@ fn has_citation(line: &str, found: &[(std::ops::Range<usize>, &str)], targets: u
         || has_bare_url(&loose)
 }
 
-/// `document._number_problems`: each `[3]` that is not the label of a link, as written, once. For text with no code.
+/// `document._number_problems`: each `[3]` outside code that is not the label of a link, as written, once. For a
+/// text of known characters: no other digit than `0`-`9` is one.
 fn shown_numbers(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for line in text.split('\n') {
+    for line in without_code(text).split('\n') {
         for (at, _) in line.match_indices('[') {
             let rest = &line[at + 1..];
             let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -213,9 +210,6 @@ pub(super) fn problems(
     text: &str,
     resolve: &dyn Fn(&str) -> Option<Target>,
 ) -> Result<Vec<String>, Unjudged> {
-    if text.contains(['`', '\r']) || text.contains("~~~") {
-        return Err(Unjudged);
-    }
     let lines: Vec<&str> = text.split('\n').collect();
     let last = lines
         .iter()
@@ -225,7 +219,7 @@ pub(super) fn problems(
     let closed = line.starts_with(SOURCES);
     let linked = lines[..last].iter().any(|l| l.contains('['));
     let bracket_unread = linked || (!closed && line.contains('['));
-    if !text.is_ascii() && (bracket_unread || (closed && !line.is_ascii())) {
+    if !text.is_ascii() && (bracket_unread || (closed && !line.is_ascii())) && !all_known(text) {
         return Err(Unjudged);
     }
     let mut out = shown_numbers(text);

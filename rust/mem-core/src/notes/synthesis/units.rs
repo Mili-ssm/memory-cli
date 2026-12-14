@@ -1,9 +1,9 @@
 //! The units of a part and its fingerprint (`syntheses/units.py` `units` and `fingerprint`), for a part this port
-//! judges as Python does: ASCII, no code, no carriage return and no link target with a `%` escape (Python reads
-//! that unquoted). Any other part gives `None` and the command that asked hands the call to Python.
+//! judges as Python does: characters whose class it knows (`chars.rs`) and no link target with a `%` escape (Python
+//! reads that unquoted). Any other part gives `None` and the command that asked hands the call to Python.
 
+use super::chars::all_known;
 use super::references::{self, RefSpan};
-use super::verdict::judged;
 use crate::py;
 use crate::yaml::Value;
 use sha2::{Digest, Sha256};
@@ -13,7 +13,7 @@ const GAP: &[u8] = b" \t,;";
 const DIGEST_LENGTH: usize = 10;
 
 fn read(text: &str) -> Option<references::Found> {
-    if !judged(text) {
+    if !all_known(text) {
         return None;
     }
     let found = references::parse(text);
