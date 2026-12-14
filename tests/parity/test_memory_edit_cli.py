@@ -501,7 +501,6 @@ DEFERRED = {
     "reword-failed": (["g-short", "--reword-failed"], {}),
     "unbacked-short": (["g-plain", "--short", "It always works"], {}),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
-    "unreadable-record": (["g-broken", "--claim", "Fine new claim words here"], {}),
     "datetime-record": (["g-datetime", "--claim", "Fine new claim words here"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
@@ -538,6 +537,14 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         (args[:2], args[2:]) if args[:1] == ["--root"] else ([], args)
     )  # `--root` goes before the command
     defers((lone, beside, machine, tmp_path), [*root, "memory", "edit", *rest], env=env)
+
+
+def test_an_unreadable_record_is_refused_in_the_words_of_python(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, ["g-broken", "--claim", "Fine new claim words here"]
+    )
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".md: " in err
 
 
 @pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])
