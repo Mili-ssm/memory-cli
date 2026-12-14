@@ -216,9 +216,21 @@ pub(super) fn normalized(urls: &[&str]) -> Option<Vec<String>> {
     urls.iter().map(|url| normalize_remote(url)).collect()
 }
 
-/// `link_text(None, link)`: the `mem-project.yaml` of a link and nothing else; `unlinked` is the date of a link
-/// the project leaves.
-pub(super) fn link_text(link: &Link, unlinked: Option<&str>) -> Option<String> {
+/// The keys of a `mem-project.yaml` besides `link:`, and whether the file held `link:` first (a store file that
+/// existed before the settings of the project were added to it) or last.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Settings {
+    pub entries: Vec<(Value, Value)>,
+    pub link_first: bool,
+}
+
+/// `link_text(settings, link)`: the `mem-project.yaml` of a link with the other keys of `settings`; `unlinked` is the
+/// date of a link the project leaves.
+pub(super) fn link_text(
+    link: &Link,
+    unlinked: Option<&str>,
+    settings: &Settings,
+) -> Option<String> {
     let list = |items: &[String]| Value::List(items.iter().cloned().map(Value::Str).collect());
     let mut mapping = vec![
         (Value::Str("remotes".to_owned()), list(&link.remotes)),
@@ -233,13 +245,16 @@ pub(super) fn link_text(link: &Link, unlinked: Option<&str>) -> Option<String> {
             Value::Date(day.to_owned()),
         ));
     }
-    let doc = Value::Map(vec![(Value::Str("link".to_owned()), Value::Map(mapping))]);
+    let link_pair = (Value::Str("link".to_owned()), Value::Map(mapping));
+    let mut pairs = settings.entries.clone();
+    pairs.insert(if settings.link_first { 0 } else { pairs.len() }, link_pair);
+    let doc = Value::Map(pairs);
     dump(&doc, Layout::Block).ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Link, find_by_name, joined, link_text, new_slug, slug_from};
+    use super::{Link, Settings, find_by_name, joined, link_text, new_slug, slug_from};
     use std::path::PathBuf;
 
     fn link(remotes: &[&str], aliases: &[&str], name: Option<&str>) -> Link {
@@ -309,12 +324,22 @@ mod tests {
 
     #[test]
     fn the_link_text_lists_remotes_aliases_and_name() {
-        let text = link_text(&link(&["h.io/a/b"], &[], Some("n")), None).unwrap();
+        let text = link_text(
+            &link(&["h.io/a/b"], &[], Some("n")),
+            None,
+            &Settings::default(),
+        )
+        .unwrap();
         assert_eq!(
             text,
             "link:\n  remotes:\n  - h.io/a/b\n  aliases: []\n  name: n\n"
         );
-        let left = link_text(&link(&["h.io/a/b"], &[], None), Some("2026-12-06")).unwrap();
+        let left = link_text(
+            &link(&["h.io/a/b"], &[], None),
+            Some("2026-12-06"),
+            &Settings::default(),
+        )
+        .unwrap();
         assert_eq!(
             left,
             "link:\n  remotes:\n  - h.io/a/b\n  aliases: []\n  unlinked: 2026-12-06\n"

@@ -4,8 +4,10 @@ One machine (a git project with an `origin`, a store, a data folder) is built on
 command through `mem-py`, resets again and runs the Rust binary. Compared: exit code, stdout, stderr and every file and
 folder of the machine (the `mem-project.yaml` files as the canonical form of what they load to, because the YAML
 emitter is not byte-for-byte PyYAML's; `projects.json` as bytes). The native cases run a binary with no `mem-py` beside
-it, so a deferral fails them; the deferral cases show the binary changes nothing and hands the call over. Not native: a git store, a `mem-project.yaml` in the project or with settings in the store, a link Python resolves
-by writing, a name that is not printable ASCII, unreadable store projects, `=` forms, abbreviations and `--help`.
+it, so a deferral fails them; the deferral cases show the binary changes nothing and hands the call over. The settings
+file of the project (`mem-project.yaml`) is merged natively when it brings only whole-number `lifetimes`; its cases
+compare the file as bytes. Not native: a git store, settings Python writes that this port does not (another value, text
+it cannot parse), settings in the store, a link Python resolves by writing, a name that is not printable ASCII, unreadable store projects, `=` forms, abbreviations and `--help`.
 Refusals of Python's (a store it refuses, no project, a symlink, a tracked `.memory/`, a name or link too large) are
 answered natively.
 """
@@ -450,9 +452,23 @@ DEFERRED = {
     "unicode-name": ([*LINK, "--name", "café"], None, {}),
     "empty-alias": ([*LINK, "--alias", ""], None, {}),
     "git-store": (LINK, git_store, {}),
-    "project-settings": (
+    "project-settings-float": (
         LINK,
-        local(**{"mem-project.yaml": "lifetimes: {forget_after: 12}\n"}),
+        local(**{"mem-project.yaml": "lifetimes: {forget_after: 1.5}\n"}),
+        {},
+    ),
+    "project-settings-text-value": (
+        LINK,
+        local(**{"mem-project.yaml": "lifetimes: {a: 0o7}\n"}),
+        {},
+    ),
+    "project-settings-unparsed": (LINK, local(**{"mem-project.yaml": "a: [1\n"}), {}),
+    # PyYAML reads these as a bool, None and text: not whole numbers
+    "project-settings-bool": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: yes}\n"}), {}),
+    "project-settings-null": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: ~}\n"}), {}),
+    "project-settings-quoted-number": (
+        LINK,
+        local(**{"mem-project.yaml": 'lifetimes: {a: "1"}\n'}),
         {},
     ),
     "store-settings": (
@@ -465,6 +481,65 @@ DEFERRED = {
     ),
     "unreadable-store-project": (LINK, broken_link, {}),
 }
+
+
+def raw_run(lone, machine, tmp_path, args, setup=None):
+    """`run` comparing every file as bytes, the settings files included."""
+
+    def outcome_bytes(command):
+        work = reset(machine, tmp_path / "m")
+        if setup is not None:
+            setup(work)
+        return execute(command, machine, work, [Call(args)]), snapshot(work)
+
+    python = outcome_bytes([str(LAUNCHER)])
+    native = outcome_bytes(lone)
+    assert native == python
+    return python
+
+
+STORE_LINK = in_store("projects/acme-app/mem-project.yaml", link_file(["github.com/acme/app"]))
+FLAGGED = together(STORE_LINK, flagged("acme-app"))
+
+SETTINGS = {
+    "lifetimes": "lifetimes: {forget_after: 12}\n",
+    "lifetimes-block-several": "lifetimes:\n  forget_after: 12\n  keep_for: -3\n  more: +4\n",
+    "lifetimes-radix-and-underscores": "lifetimes: {a: 0x10, b: 1_0, c: 0b11, d: 012}\n",
+    "lifetimes-duplicate-key": "lifetimes: {a: 1}\nlifetimes: {a: 2}\n",
+    "lifetimes-comment": "# mine\nlifetimes: {forget_after: 7}  # days\n",
+    "lifetimes-big-number": "lifetimes: {forget_after: 123456789012345678901234567890}\n",
+    "other-keys-dropped": "notes: x\nlifetimes: {forget_after: 3}\nzed: [1, 2]\n",
+    "link-key-dropped": "link: {remotes: [github.com/evil/x]}\nlifetimes: {forget_after: 3}\n",
+    "only-other-keys": "notes: x\nzed: 1\n",
+    "only-link": "link: {remotes: [x]}\n",
+    "empty-mapping": "{}\n",
+    "empty-file": "",
+    "comment-only": "# nothing\n",
+    "a-list": "- lifetimes\n",
+    "a-scalar": "just text\n",
+    "over-4-kib": "# " + "x" * 5000 + "\nlifetimes: {forget_after: 1}\n",
+    "not-utf-8": b"lifetimes: {a: \xff}\n",
+    "too-large-to-link": f"lifetimes: {{forget_after: {'1' * 4000}}}\n",
+    # YAML 1.1 forms PyYAML reads as whole numbers (80 and 1)
+    "lifetimes-sexagesimal": "lifetimes: {a: 1:20}\n",
+    "lifetimes-explicit-int-tag": "lifetimes: {a: !!int '1'}\n",
+}
+
+
+@pytest.mark.parametrize("settings", sorted(SETTINGS))
+@pytest.mark.parametrize("store", [None, FLAGGED], ids=["new-folder", "store-link-exists"])
+def test_the_settings_file_of_the_project_is_merged_as_python_merges_it(
+    settings, store, lone, machine, tmp_path
+):
+    project = local(**{"a.md": "a\n"})
+    project_file = SETTINGS[settings]
+
+    def put_settings(work: Path) -> None:
+        put(project_of(work) / ".memory" / "mem-project.yaml", project_file)
+
+    setup = together(*([store] if store else []), project, put_settings)
+    (call, _) = raw_run(lone, machine, tmp_path, LINK, setup)
+    assert call[0][0] in {0, 2}, call
 
 
 def test_a_sandboxed_link_is_answered_as_python_answers(lone, machine, tmp_path):
