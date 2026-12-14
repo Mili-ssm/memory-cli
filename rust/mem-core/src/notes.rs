@@ -11,6 +11,7 @@ mod index;
 mod integrate;
 mod meta;
 mod new;
+mod passages;
 mod project_synthesis;
 mod recover;
 mod related;
@@ -39,6 +40,7 @@ pub use index::{Rendered, apply_index, check_index, render_pending};
 pub use integrate::candidates as integrate_candidates;
 pub use integrate::{IntegrateRowsRequest, integrate_rows};
 pub use new::{Request as NewRequest, new_note};
+pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages, source_text};
 pub use project_synthesis::{
     NamedProject, PartShown as ProjectPartShown, Request as ProjectPartRequest,
     add_part as add_project_part, confirm_part as confirm_project_part,
