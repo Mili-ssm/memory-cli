@@ -202,6 +202,30 @@ def test_a_session_start_is_native_and_logged(commands, shared, tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    "cache",
+    [
+        b"{}",
+        b'{"/other": {"date": "2000-01-01", "retests": 1, "rereads": 1}}',
+        b'{"/other": {"date": "' + TODAY.isoformat().encode() + b'", "retests": 4, "rereads": 5}}',
+        b"{not json",
+    ],
+    ids=["empty", "stale-day", "other-store-today", "broken"],
+)
+def test_a_stale_due_cache_is_rewritten_natively(cache, commands, shared, tmp_path):
+    """Python's hook keeps the day's due-note count when it misses: the files (bytes) and the mode agree."""
+    out = native(
+        commands, shared, tmp_path, payload(shared), data_files=STATUS | {"due-counts.json": cache}
+    )  # `native` compares every file of the data folder, so the cache bytes agree too
+    assert b"Re-read due: " in out[1]
+    assert out[3]["due-counts.json"] != cache
+    modes = {
+        name: (tmp_path / name / "due-counts.json").stat().st_mode & 0o777
+        for name in ("python", "lone")
+    }
+    assert modes["lone"] == modes["python"]
+
+
 INPUTS = {
     "no-input": None,
     "empty": b"",

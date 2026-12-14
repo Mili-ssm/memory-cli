@@ -48,7 +48,12 @@ fn native(env: &Env, input: &str) -> Option<String> {
         return None;
     }
     let began = Instant::now();
-    let Started { text, stats, .. } = session_start(&Index {
+    let Started {
+        text,
+        stats,
+        due_cache,
+        ..
+    } = session_start(&Index {
         cwd: &cwd,
         env,
         store: store.as_deref(),
@@ -56,6 +61,9 @@ fn native(env: &Env, input: &str) -> Option<String> {
         writes_registry: false,
     })
     .ok()?;
+    if let Some(cache) = due_cache {
+        cache.write();
+    }
     log::append(
         env,
         &log::Entry {
