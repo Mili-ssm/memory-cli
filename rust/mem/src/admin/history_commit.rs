@@ -357,9 +357,6 @@ fn repository(root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
 /// `_history_log`: the last `count` commits, one line each. Reads only; a log Python cannot print goes to Python.
 fn list(root_arg: Option<&str>, count: i64) -> Handled {
     let env = Env::from_process();
-    if cli::defers_for_sandbox(&env) {
-        return cli::unported("a sandboxed history listing");
-    }
     let root = match repository(root_arg, &env) {
         Ok(root) => root,
         Err(answer) => return answer,
