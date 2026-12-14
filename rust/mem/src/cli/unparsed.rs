@@ -450,6 +450,24 @@ mod tests {
     use super::super::options::Repeat;
     use super::*;
 
+    /// `is_negative_number` holds only while no parser has an option argparse calls negative-number-like
+    /// (`_has_negative_number_optionals`: `-\.?\d` from Python 3.14, `^-\d+$|^-\d*\.\d+$` before): with one,
+    /// argparse reads `-5` as an option, so a new such option must come with a change to that rule.
+    #[test]
+    fn no_parser_has_an_option_that_looks_like_a_negative_number() {
+        for node in NODES {
+            for name in node.options.iter().flat_map(|opt| opt.names) {
+                let rest = name.strip_prefix('-').unwrap_or("");
+                let rest = rest.strip_prefix('.').unwrap_or(rest);
+                assert!(
+                    !rest.starts_with(|c: char| c.is_ascii_digit()),
+                    "{} has {name}: revisit is_negative_number",
+                    node.path
+                );
+            }
+        }
+    }
+
     const fn opt(
         names: &'static [&'static str],
         takes: Takes,
