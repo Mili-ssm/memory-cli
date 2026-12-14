@@ -420,6 +420,18 @@ DEFERRED: dict[str, tuple[Any, dict[str, Any], bool]] = {
 }
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows hands every call to Python")
+@pytest.mark.parametrize("args", [HOOK, ("signal",)], ids=["hook", "plain"])
+def test_on_windows_every_call_is_python_s_with_nothing_written(args, commands, tmp_path):
+    kw = {"args": args}
+    data = hook_input(STRONG_BRIEF) if args == HOOK else STRONG_BRIEF
+    expected = side(commands["python"], tmp_path / "python", data, **kw)
+    assert side(commands["rust"], tmp_path / "rust", data, **kw) == expected
+    code, out, err, _ = side(commands["lone"], tmp_path / "lone", data, **kw)
+    assert code != 0 and out == b""
+    assert "mem-py" in err
+
+
 @POSIX
 @pytest.mark.parametrize("case", DEFERRED, ids=list(DEFERRED))
 def test_what_the_binary_cannot_match_is_python_s_with_nothing_written(case, commands, tmp_path):
