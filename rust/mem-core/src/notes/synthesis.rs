@@ -67,7 +67,7 @@ pub(in crate::notes) use self::verdict::{
 };
 
 use self::covered::covered_by;
-use self::part::{Unread, body_text};
+pub(in crate::notes) use self::part::{Unread, body_text};
 use self::plan::{Options, Plan, Stop, checked_topics, plan};
 pub(in crate::notes) use self::plan::{is_handle, render};
 use super::topics::{Topics, TopicsError};

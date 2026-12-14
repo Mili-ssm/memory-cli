@@ -10,7 +10,7 @@
 //!
 //! The pure parts are in `name.rs` (the naming rules) and `links.rs` (the text of a rewritten file).
 
-mod links;
+pub(super) mod links;
 mod name;
 
 use self::links::{handle_fields, link_edits};
@@ -40,7 +40,7 @@ const NOTE_PATH_PARTS: usize = 3;
 
 /// What this port does not judge as Python does: the reason, and the call goes to Python.
 #[derive(Debug, Clone, Copy)]
-struct Unjudged(&'static str);
+pub(super) struct Unjudged(pub(super) &'static str);
 
 /// What the call asks.
 pub struct Request<'a> {
@@ -52,9 +52,9 @@ pub struct Request<'a> {
 }
 
 /// A file with the bytes it held before the call, as an ordered map holds it: a key put again keeps its place.
-type Held = Vec<(PathBuf, Vec<u8>)>;
+pub(super) type Held = Vec<(PathBuf, Vec<u8>)>;
 
-fn put(held: &mut Held, path: PathBuf, bytes: Vec<u8>) {
+pub(super) fn put(held: &mut Held, path: PathBuf, bytes: Vec<u8>) {
     match held.iter_mut().find(|(key, _)| *key == path) {
         Some(slot) => slot.1 = bytes,
         None => held.push((path, bytes)),
@@ -80,16 +80,16 @@ struct Plan {
     group: String,
 }
 
-fn refused(message: &str) -> Outcome {
+pub(super) fn refused(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 1)
 }
 
-fn unjudged<T>(Unjudged(why): Unjudged) -> Result<T, Outcome> {
+pub(super) fn unjudged<T>(Unjudged(why): Unjudged) -> Result<T, Outcome> {
     defer_unported(why)
 }
 
 /// `path.relative_to(root).as_posix()` of a path below the root.
-fn below(root: &Path, path: &Path) -> Result<String, Outcome> {
+pub(super) fn below(root: &Path, path: &Path) -> Result<String, Outcome> {
     let parts: Option<Vec<&str>> = path
         .strip_prefix(root)
         .ok()
@@ -208,7 +208,7 @@ fn link_plan(
 }
 
 /// `_rename_refuse_locked`: the files and folders the call must write and cannot.
-fn locked_refusal(root: &Path, paths: &[&Path]) -> Result<Option<String>, Outcome> {
+pub(super) fn locked_refusal(root: &Path, paths: &[&Path]) -> Result<Option<String>, Outcome> {
     let mut locked = Vec::new();
     for path in paths.iter().filter(|path| !platform_files::can_write(path)) {
         locked.push(below(root, path)?);
@@ -216,7 +216,7 @@ fn locked_refusal(root: &Path, paths: &[&Path]) -> Result<Option<String>, Outcom
     Ok((!locked.is_empty()).then(|| format!("not writable: {}", locked.join(", "))))
 }
 
-fn read_held(path: &Path) -> Result<Vec<u8>, Outcome> {
+pub(super) fn read_held(path: &Path) -> Result<Vec<u8>, Outcome> {
     let Ok(bytes) = std::fs::read(path) else {
         return defer_unported("a file this port cannot read as Python does");
     };
@@ -322,7 +322,7 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
 
 /// `_index_files`: the README listings the index may rewrite, as they are now. The index must be one this port
 /// renders as Python does.
-fn listings_of(root: &Path) -> Result<Held, Outcome> {
+pub(super) fn listings_of(root: &Path) -> Result<Held, Outcome> {
     // Python writes first and refuses after (exit 1), and the check also fails for an index this port does not
     // render: the outcome is not decided here.
     if check_index(root).is_err() {
@@ -339,7 +339,7 @@ fn listings_of(root: &Path) -> Result<Held, Outcome> {
     Ok(held)
 }
 
-fn failed_at(path: &Path, error: &std::io::Error) -> Outcome {
+pub(super) fn failed_at(path: &Path, error: &std::io::Error) -> Outcome {
     refused(&files::io_error(path, error).message)
 }
 
@@ -361,28 +361,38 @@ fn rename_failed(from: &Path, to: &Path, error: std::io::Error) -> Outcome {
 }
 
 /// `_with_changed_listings` and `_log_group`: one entry per changed file, sharing the group, as the files are now.
-fn log_entries(plan: &Plan, now: &str) -> Result<String, Outcome> {
+/// `moved` is the file that was renamed and the path it had before.
+pub(super) fn log_entries(
+    root: &Path,
+    (listings, originals): (&Held, &Held),
+    group: &str,
+    action: &str,
+    moved: Option<(&Path, &str)>,
+) -> Result<String, Outcome> {
     let mut changed = Held::new();
-    for (path, before) in &plan.listings {
+    for (path, before) in listings {
         let now_bytes = std::fs::read(path).map_err(|e| failed_at(path, &e))?;
         if now_bytes != *before {
             put(&mut changed, path.clone(), before.clone());
         }
     }
-    for (path, before) in &plan.originals {
+    for (path, before) in originals {
         put(&mut changed, path.clone(), before.clone());
     }
+    // `_group_entries` stamps with the real clock, which no test pin changes.
+    let now = usage::utc_now();
     let mut entries = String::new();
     for (path, before) in &changed {
         let after = std::fs::read(path).map_err(|e| failed_at(path, &e))?;
-        let handle = below(&plan.root, path)?;
+        let handle = below(root, path)?;
         let before = String::from_utf8_lossy(before);
         let digest = sha256_hex(&after);
-        let group = (handle.as_str(), plan.group.as_str());
-        entries.push_str(&if *path == plan.new {
-            moved_group_line(now, "rename", group, (&before, &digest), &plan.old_rel)
-        } else {
-            crate::memories::group_line(now, "rename", group, (&before, &digest))
+        let at = (handle.as_str(), group);
+        entries.push_str(&match moved {
+            Some((new, from)) if path == new => {
+                moved_group_line(&now, action, at, (&before, &digest), from)
+            }
+            _ => crate::memories::group_line(&now, action, at, (&before, &digest)),
         });
     }
     Ok(entries)
@@ -421,8 +431,9 @@ fn write_and_report(plan: &Plan) -> Outcome {
         }
     }
     let log = plan.root.join(CURATION_LOG);
-    // `_group_entries` stamps with the real clock, which no test pin changes.
-    let entries = match log_entries(plan, &usage::utc_now()) {
+    let moved = Some((plan.new.as_path(), plan.old_rel.as_str()));
+    let held = (&plan.listings, &plan.originals);
+    let entries = match log_entries(&plan.root, held, &plan.group, "rename", moved) {
         Ok(entries) => entries,
         Err(outcome) => return outcome,
     };

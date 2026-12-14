@@ -1,0 +1,528 @@
+//! `mem unify KEEP OTHER... --body-file PATH [--owner-approved] [--drop]` (`commands/edit.py` `cmd_unify`,
+//! `unify_notes`): the notes joined into the first one, which takes the new text, the union of the topics and the
+//! lowest confidence; each other note gets `superseded_by` and stays as a file; every link to an other note
+//! points at the kept one.
+//!
+//! The decisions come first and any of them can hand the call to Python: the text and its scans, the notes, the
+//! new text of every file the unify edits, the problems the store has now, the files the log will hold. A
+//! refusal Python words before it writes is answered here, with exit code 1 (the forbidden-terms list is made
+//! first, as Python's scan makes it). The writes follow in Python's order, one by one: the edited files, the index,
+//! then the check of the store: a problem the unify introduced puts every file back (the undo) and refuses. The
+//! log and the usage line come last. Python takes no write lock for this command.
+//!
+//! The naming rules live in [`super::rename`], whose link rewrite, listings and log entries this command reuses.
+
+use super::Note;
+use super::Stop;
+use super::check::{Problem, check, markdown_files, text_is_judged};
+use super::discover::{discover_notes, note_files, read_note, read_text, stat_raises};
+use super::index::{apply_index, render_pending};
+use super::meta::get;
+use super::rename::links::link_edits_to;
+use super::rename::{
+    Held, below, failed_at, listings_of, locked_refusal, log_entries, put, read_held, refused,
+    unjudged,
+};
+use super::resolve::{Resolved, handle, resolve_note};
+use super::search::exact_link_targets;
+use super::stats::is_index_readme;
+use super::synthesis::{Unread, body_text, log_is_usable};
+use crate::config::Env;
+use crate::files;
+use crate::frontmatter::{self, set_field};
+use crate::memories::{
+    Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
+};
+use crate::platform::safe_io;
+use crate::usage::{self, Json};
+use crate::yaml::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+const CURATION_LOG: &str = ".curation-log";
+const LISTED: usize = 10;
+/// `_CONFIDENCE_ORDER`.
+const CONFIDENCE: [&str; 3] = ["low", "medium", "high"];
+
+/// What the call asks.
+pub struct Request<'a> {
+    pub env: &'a Env,
+    pub store: Option<&'a Path>,
+    /// The working folder, for the usage line; `None` when it cannot be read.
+    pub cwd: Option<&'a Path>,
+    pub keep: &'a str,
+    pub others: &'a [&'a str],
+    pub body_file: &'a str,
+    /// Reads standard input as Python does, for `body_file` `-`; `None` when the caller cannot vouch for the text.
+    pub stdin: &'a dyn Fn() -> Option<String>,
+    pub drop: bool,
+    pub approved: bool,
+    pub today: &'a str,
+    /// The id of the group the log entries share (`uuid.uuid4().hex`); `None` when it cannot be made.
+    pub new_group: &'a dyn Fn() -> Option<String>,
+}
+
+/// Everything the writes need, decided.
+struct Plan {
+    root: PathBuf,
+    keep_rel: String,
+    notes: usize,
+    links: usize,
+    edits: Vec<(PathBuf, String)>,
+    /// The problems of the store before the unify.
+    before: Vec<Problem>,
+    /// `originals`: the edited files as they were.
+    originals: Held,
+    /// `listings`: the index READMEs as they were.
+    listings: Held,
+    group: String,
+}
+
+/// `_resolve_notes`: the notes the arguments name, each a path and its path below the root.
+fn resolved(root: &Path, args: &[&str]) -> Result<Vec<(PathBuf, String)>, Outcome> {
+    let typed = note_files(root);
+    let mut found = Vec::new();
+    for arg in args {
+        match resolve_note(root, arg, true) {
+            Resolved::Many(rels) => {
+                let listed: Vec<&str> = rels.iter().take(LISTED).map(String::as_str).collect();
+                return Err(refused(&format!(
+                    "ambiguous: {arg} matches {} notes: {}",
+                    rels.len(),
+                    listed.join(", ")
+                )));
+            }
+            Resolved::One(path, rel) if typed.iter().any(|(_, _, other)| *other == rel) => {
+                if safe_io::refuse_symlink_chain(root, &path).is_err() {
+                    return defer_unported("a link among the notes");
+                }
+                found.push((path, rel));
+            }
+            _ => return Err(refused(&format!("no note {arg}"))),
+        }
+    }
+    Ok(found)
+}
+
+/// `_unify_readable_notes`: the parsed notes, refusing the same note twice, an unreadable one and mixed types.
+fn readable(root: &Path, named: &[(PathBuf, String)]) -> Result<Vec<Note>, Outcome> {
+    let distinct: BTreeSet<&String> = named.iter().map(|(_, rel)| rel).collect();
+    if distinct.len() != named.len() {
+        return Err(refused(
+            "the same note is named twice: unify needs different notes",
+        ));
+    }
+    let kinds = note_files(root);
+    let mut notes = Vec::new();
+    for (path, rel) in named {
+        let Some((kind, _, _)) = kinds.iter().find(|(_, _, other)| other == rel) else {
+            return defer_unported("a note this port does not list");
+        };
+        let note = read_note(kind, path, rel.clone());
+        if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {
+            return defer_unported("a note Python cannot read as this port does");
+        }
+        notes.push(note);
+    }
+    if notes.iter().any(|note| note.kind != notes[0].kind) {
+        return Err(refused(
+            "the notes are of different types: unify joins notes of one type",
+        ));
+    }
+    Ok(notes)
+}
+
+/// The text of a `superseded_by` value; a refusal needs it, so any other kind of value goes to Python.
+fn superseded_by(note: &Note) -> Result<Option<&str>, Outcome> {
+    match get(&note.meta, "superseded_by") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Str(name)) => Ok(Some(name)),
+        Some(_) => defer_unported("a superseded_by Python words in its own way"),
+    }
+}
+
+/// `_unify_refuse_superseded`: a note already superseded, and any note in the store that a note to unify supersedes.
+fn refuse_superseded(root: &Path, notes: &[Note]) -> Result<(), Outcome> {
+    for note in notes {
+        if let Some(by) = superseded_by(note)? {
+            return Err(refused(&format!(
+                "{} is already superseded by {by}",
+                note.rel
+            )));
+        }
+    }
+    let handles: BTreeSet<&str> = notes.iter().map(|note| handle(&note.rel)).collect();
+    for note in discover_notes(root) {
+        if !matches!(note.meta, Value::Map(_)) {
+            continue;
+        }
+        if matches!(
+            get(&note.meta, "superseded_by"),
+            Some(Value::List(_) | Value::Map(_))
+        ) {
+            return defer_byte_exact("a value Python cannot look up");
+        }
+        if let Some(by) = superseded_by(&note)?
+            && handles.contains(by)
+        {
+            return Err(refused(&format!(
+                "{} is already superseded by {by}: unify into the note that replaced it, or leave it",
+                note.rel
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The links of a note as Python lists them, or the hand-over for one this port leaves out.
+fn targets(root: &Path, note: &Note) -> Result<BTreeSet<String>, Outcome> {
+    exact_link_targets(root, note).map_or_else(
+        || defer_unported("a link Python lists and this port leaves out"),
+        Ok,
+    )
+}
+
+/// `_unify_refuse_lost_links`: a unified text that drops links of the notes, unless the owner passed `--drop`.
+fn refuse_lost_links(root: &Path, notes: &[Note], body: &str, drop: bool) -> Result<(), Outcome> {
+    let mut had = BTreeSet::new();
+    for note in notes {
+        had.extend(targets(root, note)?);
+    }
+    let unified = Note {
+        body: body.to_owned(),
+        ..notes[0].clone()
+    };
+    let kept = targets(root, &unified)?;
+    let lost: Vec<String> = had
+        .into_iter()
+        .filter(|rel| !kept.contains(rel) && !notes.iter().any(|note| note.rel == *rel))
+        .collect();
+    if lost.is_empty() || drop {
+        return Ok(());
+    }
+    Err(refused(&format!(
+        "the unified text drops the links {}; use --drop if that is meant.",
+        lost.join(", ")
+    )))
+}
+
+/// The topics of a note; any other shape than a list of texts (or none) is Python's.
+fn topics_of(note: &Note) -> Result<Vec<String>, Outcome> {
+    match get(&note.meta, "topics") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::List(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Str(name) => Ok(name.clone()),
+                _ => defer_unported("a topic Python writes in its own way"),
+            })
+            .collect(),
+        Some(_) => defer_unported("a topics field Python reads in its own way"),
+    }
+}
+
+fn set(text: &str, key: &str, value: &Value) -> Result<String, Outcome> {
+    set_field(text, key, Some(value))
+        .or_else(|_| defer_unported("a field Python writes in its own way"))
+}
+
+/// `_unify_keep_text`: the text of the kept note: the new body, the union of the topics, the lowest confidence.
+fn keep_text(notes: &[Note], body: &str, today: &str) -> Result<String, Outcome> {
+    let keep = &notes[0];
+    let text = &keep.text;
+    let Some(parts) = frontmatter::split(text) else {
+        return Err(refused(&format!("{} has no frontmatter", keep.rel)));
+    };
+    let mut union = topics_of(keep)?;
+    for other in &notes[1..] {
+        for topic in topics_of(other)? {
+            if !union.contains(&topic) {
+                union.push(topic);
+            }
+        }
+    }
+    let joined = format!("{}{body}", &text[..parts.end()]);
+    let union = Value::List(union.into_iter().map(Value::Str).collect());
+    let mut new_text = set(&joined, "topics", &union)?;
+    if keep.kind == "knowledge" {
+        let lowest = notes
+            .iter()
+            .filter_map(|note| match get(&note.meta, "confidence") {
+                Some(Value::Str(level)) => CONFIDENCE.iter().position(|known| known == level),
+                _ => None,
+            })
+            .min();
+        if let Some(rank) = lowest {
+            new_text = set(
+                &new_text,
+                "confidence",
+                &Value::Str(CONFIDENCE[rank].to_owned()),
+            )?;
+        }
+        new_text = set(&new_text, "updated", &Value::Str(today.to_owned()))?;
+    }
+    Ok(new_text)
+}
+
+/// `_unify_rewrite_links`: every link to an other note points at the kept note, the files added to `edits`; the
+/// count.
+fn rewrite_links(
+    root: &Path,
+    edits: &mut Vec<(PathBuf, String)>,
+    others: &[(&Path, &str)],
+    keep: &Path,
+) -> Result<usize, Outcome> {
+    let Ok(markdown) = markdown_files(root) else {
+        return defer_unported("a store Python walks differently");
+    };
+    let mut links = 0;
+    for path in markdown {
+        if files::is_link(&path) {
+            return defer_unported("a link among the notes");
+        }
+        let rel = below(root, &path)?;
+        if others.iter().any(|(other, _)| *other == path) || is_index_readme(&rel) {
+            continue;
+        }
+        let original = match edits.iter().find(|(edited, _)| *edited == path) {
+            Some((_, text)) => text.clone(),
+            None => read_text(&path).map_err(|why| {
+                refused(&format!(
+                    "cannot read {rel} to rewrite its links ({why}): fix it, then unify"
+                ))
+            })?,
+        };
+        let mut text = original.clone();
+        for (other, _) in others {
+            let (edited, count) =
+                link_edits_to(&text, &path, other, keep, cfg!(windows)).or_else(unjudged)?;
+            (text, links) = (edited, links + count);
+        }
+        if text != original {
+            put_edit(edits, path, text);
+        }
+    }
+    Ok(links)
+}
+
+/// A key put again keeps its place, as in a dict.
+fn put_edit(edits: &mut Vec<(PathBuf, String)>, path: PathBuf, text: String) {
+    match edits.iter_mut().find(|(edited, _)| *edited == path) {
+        Some(slot) => slot.1 = text,
+        None => edits.push((path, text)),
+    }
+}
+
+/// The problems `after` holds beyond `before`: counted by file and message, so a second copy is new.
+fn new_problems(before: &[Problem], after: Vec<Problem>) -> Vec<Problem> {
+    let count = |problems: &[Problem]| {
+        let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for p in problems {
+            *counts
+                .entry((p.path.clone(), p.message.clone()))
+                .or_default() += 1;
+        }
+        counts
+    };
+    let (was, now) = (count(before), count(&after));
+    after
+        .into_iter()
+        .filter(|p| {
+            let key = (p.path.clone(), p.message.clone());
+            now[&key] > was.get(&key).copied().unwrap_or(0)
+        })
+        .collect()
+}
+
+/// The decisions: the plan the writes follow, or the answer (a refusal, or a hand-over to Python).
+fn decide(call: &Request, store: &Path, body: &str) -> Result<Plan, Outcome> {
+    let Ok(root) = files::real_path(store) else {
+        return defer_unported("a store Python resolves differently");
+    };
+    if stat_raises(&root) {
+        return defer_byte_exact("a stat Python raises on");
+    }
+    let args: Vec<&str> = std::iter::once(call.keep)
+        .chain(call.others.iter().copied())
+        .collect();
+    let named = resolved(&root, &args)?;
+    let notes = readable(&root, &named)?;
+    refuse_superseded(&root, &notes)?;
+    refuse_lost_links(&root, &notes, body, call.drop)?;
+
+    let keep_handle = handle(&notes[0].rel).to_owned();
+    let mut edits = vec![(named[0].0.clone(), keep_text(&notes, body, call.today)?)];
+    for (other, (path, _)) in notes.iter().zip(&named).skip(1) {
+        let text = set(
+            &other.text,
+            "superseded_by",
+            &Value::Str(keep_handle.clone()),
+        )?;
+        edits.push((path.clone(), text));
+    }
+    let others: Vec<(&Path, &str)> = named[1..]
+        .iter()
+        .map(|(path, rel)| (path.as_path(), rel.as_str()))
+        .collect();
+    let links = rewrite_links(&root, &mut edits, &others, &named[0].0)?;
+    let paths: Vec<&Path> = edits.iter().map(|(path, _)| path.as_path()).collect();
+    if let Some(problem) = locked_refusal(&root, &paths)? {
+        return Err(refused(&problem));
+    }
+    if edits.iter().any(|(_, text)| !text_is_judged(text)) {
+        return defer_unported("a link Python reads differently on Windows");
+    }
+    let Ok(before) = check(&root) else {
+        return defer_unported("a store this port does not judge");
+    };
+    let mut originals = Held::new();
+    for (path, _) in &edits {
+        put(&mut originals, path.clone(), read_held(path)?);
+    }
+    let listings = listings_of(&root)?;
+    if !log_is_usable(&root.join(CURATION_LOG)) {
+        return defer_unported("a curation log Python cannot append to");
+    }
+    let Some(group) = (call.new_group)() else {
+        return defer_unported("no random id for the log group");
+    };
+    Ok(Plan {
+        root,
+        keep_rel: notes[0].rel.clone(),
+        notes: notes.len(),
+        links,
+        edits,
+        before,
+        originals,
+        listings,
+        group,
+    })
+}
+
+/// `_unify_undo_on_problems`: every file put back, the index rebuilt, and the problems raised.
+fn undone(plan: &Plan, problems: &[Problem]) -> Outcome {
+    for (path, bytes) in &plan.originals {
+        if let Err(error) = safe_io::replace_file(path, bytes, None) {
+            return failed_at(path, &error);
+        }
+    }
+    let _ = apply_index(&plan.root);
+    let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    refused(&format!(
+        "the unified notes have {} problems, so nothing was written:\n{}",
+        problems.len(),
+        listed.join("\n")
+    ))
+}
+
+/// `_unify_new_problems`: the `check` problems the edits introduced; an index that cannot be updated is one.
+/// `Err` is the answer when the store cannot be judged or the index cannot be written.
+fn introduced(plan: &Plan) -> Result<Vec<Problem>, Outcome> {
+    match render_pending(&plan.root) {
+        Err(Stop::Message(message)) => Ok(vec![Problem {
+            path: plan.keep_rel.clone(),
+            line: 1,
+            message: format!("the index was not updated ({message})"),
+        }]),
+        Err(Stop::Unsupported) => Err(undone_unjudged(plan)),
+        Ok(rendered) => {
+            if let Err(message) = rendered.write() {
+                return Err(refused(&message));
+            }
+            check(&plan.root)
+                .map(|after| new_problems(&plan.before, after))
+                .map_err(|_| undone_unjudged(plan))
+        }
+    }
+}
+
+/// A store this port cannot judge once the notes are edited: the notes and the index listings are put back byte for
+/// byte (not rebuilt: a listing stale before the call must stay stale), so Python's run sees the store as it was.
+fn undone_unjudged(plan: &Plan) -> Outcome {
+    for (path, bytes) in plan.originals.iter().chain(&plan.listings) {
+        if let Err(error) = safe_io::replace_file(path, bytes, None) {
+            return failed_at(path, &error);
+        }
+    }
+    Outcome::unported("a store this port does not judge once the notes are unified")
+}
+
+/// The side effects in Python's order and what the command then says.
+fn write_and_report(call: &Request, plan: &Plan) -> Outcome {
+    for (path, text) in &plan.edits {
+        if let Err(error) = safe_io::replace_file(path, text.as_bytes(), None) {
+            return failed_at(path, &error);
+        }
+    }
+    let problems = match introduced(plan) {
+        Ok(problems) => problems,
+        Err(outcome) => return outcome,
+    };
+    if !problems.is_empty() {
+        return undone(plan, &problems);
+    }
+    let held = (&plan.listings, &plan.originals);
+    let entries = match log_entries(&plan.root, held, &plan.group, "unify", None) {
+        Ok(entries) => entries,
+        Err(outcome) => return outcome,
+    };
+    let log = plan.root.join(CURATION_LOG);
+    if let Err(error) = safe_io::append_text(&log, &entries) {
+        return failed_at(&log, &error);
+    }
+    let int = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+    usage::log_usage(
+        Some(&plan.root),
+        &[
+            ("cmd", Json::Str("unify".to_owned())),
+            ("notes", int(plan.notes)),
+            ("links", int(plan.links)),
+            ("drop", Json::Bool(call.drop)),
+        ],
+        call.env,
+        &usage::utc_stamp(call.env),
+        call.cwd,
+    );
+    done(
+        format!(
+            "{}\tunified from {} notes, {} links rewritten\n",
+            handle(&plan.keep_rel),
+            plan.notes,
+            plan.links
+        ),
+        String::new(),
+        0,
+    )
+}
+
+/// Runs `mem unify`: the answer, or `Defer` before anything was written.
+#[must_use]
+pub fn unify_notes(call: &Request) -> Outcome {
+    let store = match writable_store(call.store) {
+        Ok(store) => store,
+        Err(outcome) => return outcome,
+    };
+    let body = match body_text(call.body_file, call.stdin) {
+        Ok(text) => text,
+        Err(Unread::Refused(message)) => return refused(&message),
+        Err(Unread::Unjudged) => {
+            return Outcome::unported("a body Python reads differently or refuses");
+        }
+    };
+    let texts = [body.as_str()];
+    let screened = match screen_refusing(call.env, (&texts, &texts), "note", true, call.approved) {
+        Ok(screened) => screened,
+        Err(outcome) => return outcome,
+    };
+    let decision = decide(call, store, &body);
+    // Python makes the forbidden-terms list in its scan, before it looks at the notes.
+    if !matches!(decision, Err(Outcome::Defer(_)))
+        && let Err(outcome) = screened.make_list()
+    {
+        return outcome;
+    }
+    match decision {
+        Ok(plan) => write_and_report(call, &plan),
+        Err(outcome) => outcome,
+    }
+}

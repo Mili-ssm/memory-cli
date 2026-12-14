@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
+pub(super) use links::exact_link_targets;
 pub use links::link_targets;
 
 const BM25_K1: f64 = 2.0;
