@@ -730,10 +730,12 @@ def test_the_listing_prints_the_last_commits_as_python_does(case, lone, machine,
         lone, machine, tmp_path, ["history", *LISTINGS[case]], fixed_commits(*SUBJECTS)
     )
     assert (code, err) == (0, "")
-    assert out.splitlines()[-1].endswith(" first") or case != "more-than-there-are"
+    if case == "more-than-there-are":
+        assert out.splitlines()[-1].endswith(" first")
 
 
 def test_the_listing_is_read_only(lone, machine, tmp_path):
+    """`compare` asserts the store's snapshot and git state equal Python's, which only reads."""
     run_one(lone, machine, tmp_path, ["history"], chain(touch_note, fixed_commits("x")))
 
 
