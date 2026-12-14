@@ -12,7 +12,9 @@ not text.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import sys
 from typing import TYPE_CHECKING
 
@@ -208,9 +210,15 @@ def test_a_busy_commit_lock_leaves_the_logs(lone, machine, tmp_path):
         release_held()
 
 
+def _writable_then(func: Callable[[str], object], path: str, _error: BaseException) -> None:
+    """git leaves its objects read-only, which Windows will not delete: clear the flag and retry."""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
 def test_a_store_without_a_repository_is_not_committed_or_trimmed(lone, machine, tmp_path):
     def bare(work: Path) -> None:
-        shutil.rmtree(store_of(work) / ".git")
+        shutil.rmtree(store_of(work) / ".git", onexc=_writable_then)
         logs(entry(OLD))(work)
 
     run_one(lone, machine, tmp_path, bare)
