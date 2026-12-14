@@ -35,7 +35,7 @@ pub fn topic_tree(root: &Path, topic: Option<&str>) -> Result<Tree, Stop> {
     if files::stat_raises(&root.join("topics.yaml")) || discover::stat_raises(root) {
         return Err(Stop::Unsupported);
     }
-    let known = Topics::load(root)?;
+    let known = Topics::load_worded(root)?;
     let topic = topic.filter(|t| !t.is_empty());
     if let Some(topic) = topic
         && !known.contains(topic)

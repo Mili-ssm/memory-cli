@@ -2,11 +2,11 @@
 //! `commands.read.format_hit`, `short_handles`). The command layer (paging, output) lives in the binary.
 
 use super::Note;
-use super::discover::{discover_notes, note_files};
+use super::discover::{discover_notes, is_unworded, note_files};
 use super::meta::{get, in_fence, title};
 use super::resolve::handle;
 use super::show::{key_facts, summary_lines};
-use super::topics::{Topics, TopicsError, unknown_topic_message};
+use super::topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};
 use crate::memories::tokenize;
 use crate::py;
 use crate::yaml::Value;
@@ -37,6 +37,12 @@ pub enum Stop {
     Message(String),
     /// A case this port does not reproduce: the caller runs the Python engine.
     Unsupported,
+}
+
+impl From<TopicsFailure> for Stop {
+    fn from(failure: TopicsFailure) -> Self {
+        failure.error.into()
+    }
 }
 
 impl From<TopicsError> for Stop {
@@ -86,18 +92,13 @@ fn in_scope(meta: &Value, scope: Option<&std::collections::HashSet<&str>>) -> bo
         if listed.iter().any(|t| matches!(t, Value::Str(s) if scope.contains(s.as_str()))))
 }
 
-/// A duplicate key is the one YAML error whose message is ours (`load_yaml`), not PyYAML's.
-fn is_duplicate_key(error: &str) -> bool {
-    error.starts_with("invalid YAML in frontmatter: found duplicate key ")
-}
-
 /// The parsable typed notes that match every filter. A note that cannot be read is skipped with a warning.
 ///
 /// # Errors
 /// [`Stop`]: an unknown topic or a topics file Python rejects (its message), or a case left to Python.
 pub fn matching_notes(root: &Path, filters: &Filters) -> Result<Matched, Stop> {
     let types = types(filters);
-    let known = Topics::load(root)?;
+    let known = Topics::load_worded(root)?;
     let topic = filters.topic.filter(|t| !t.is_empty());
     if let Some(topic) = topic
         && !known.contains(topic)
@@ -107,11 +108,7 @@ pub fn matching_notes(root: &Path, filters: &Filters) -> Result<Matched, Stop> {
     let scope = topic.map(|t| known.descendants(t));
     let mut matched = Matched::default();
     for note in discover_notes(root) {
-        if note
-            .error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("invalid YAML") && !is_duplicate_key(e))
-        {
+        if note.error.as_deref().is_some_and(is_unworded) {
             return Err(Stop::Unsupported); // PyYAML's wording
         }
         if note.error.is_some() || !matches!(note.meta, Value::Map(_)) {

@@ -12,10 +12,35 @@
 
 use libyaml_safer::{ErrorKind, EventData, Parser};
 
+/// What libyaml refused in a text, where its words can be vouched for.
+struct Refusal {
+    class: &'static str,
+    context: Option<&'static str>,
+    problem: &'static str,
+    /// 0-based line of the problem mark (`problem_mark.line`).
+    line: usize,
+}
+
 /// The class name and first message line PyYAML raises for `text`, or `None` when libyaml accepts it or the wording is
 /// not certain.
 #[must_use]
 pub fn pyyaml_error(text: &str) -> Option<(&'static str, String)> {
+    let refusal = refusal(text)?;
+    Some((
+        refusal.class,
+        refusal.context.unwrap_or(refusal.problem).to_owned(),
+    ))
+}
+
+/// The `problem` of the `MarkedYAMLError` PyYAML raises for `text` and the 0-based line of its `problem_mark` (what
+/// `notes.note._yaml_problem` reports), or `None` as for [`pyyaml_error`].
+#[must_use]
+pub fn pyyaml_problem(text: &str) -> Option<(&'static str, usize)> {
+    let refusal = refusal(text)?;
+    Some((refusal.problem, refusal.line))
+}
+
+fn refusal(text: &str) -> Option<Refusal> {
     let mut input = text.as_bytes();
     let mut parser = Parser::new();
     parser.set_input_string(&mut input);
@@ -50,14 +75,19 @@ pub fn pyyaml_error(text: &str) -> Option<(&'static str, String)> {
             ErrorKind::Parser => "ParserError",
             _ => return None,
         };
-        let first = error.context().unwrap_or_else(|| error.problem());
-        return Some((class, first.to_owned()));
+        let mark = error.problem_mark()?;
+        return Some(Refusal {
+            class,
+            context: error.context(),
+            problem: error.problem(),
+            line: usize::try_from(mark.line).ok()?,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pyyaml_error;
+    use super::{pyyaml_error, pyyaml_problem};
 
     fn first(text: &str) -> Option<String> {
         pyyaml_error(text).map(|(_, line)| line)
@@ -77,6 +107,19 @@ mod tests {
             first("a: b: c\n").as_deref(),
             Some("mapping values are not allowed in this context")
         );
+    }
+
+    #[test]
+    fn the_problem_and_its_line_are_the_marked_ones() {
+        assert_eq!(
+            pyyaml_problem("a: 1\nb: [oops\n"),
+            Some(("did not find expected ',' or ']'", 2))
+        );
+        assert_eq!(
+            pyyaml_problem("a: [\n"),
+            Some(("did not find expected node content", 1))
+        );
+        assert_eq!(pyyaml_problem("a: fine\n"), None);
     }
 
     #[test]

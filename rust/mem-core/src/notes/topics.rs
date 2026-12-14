@@ -17,6 +17,19 @@ pub enum TopicsError {
     Unsupported,
 }
 
+/// A [`TopicsError`] with the line of `topics.yaml` Python reports it at (`FrontmatterError.line`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopicsFailure {
+    pub error: TopicsError,
+    pub line: usize,
+}
+
+impl From<TopicsFailure> for TopicsError {
+    fn from(failure: TopicsFailure) -> Self {
+        failure.error
+    }
+}
+
 /// The topic ids with their parent (`None` when it has none or it is not a string), in file order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Topics(Vec<Topic>);
@@ -35,7 +48,16 @@ impl Topics {
     /// # Errors
     /// [`TopicsError`]: the file is missing, not UTF-8 or not a mapping, or a case left to Python.
     pub fn load(root: &Path) -> Result<Self, TopicsError> {
-        Self::read(root, true)
+        Self::read(root, true, false).map_err(|failure| failure.error)
+    }
+
+    /// Like [`Topics::load`], but a YAML error of the file is the message Python prints, where libyaml's words are
+    /// certain (the commands that print it).
+    ///
+    /// # Errors
+    /// As [`Topics::load`].
+    pub fn load_worded(root: &Path) -> Result<Self, TopicsFailure> {
+        Self::read(root, true, true)
     }
 
     /// Like [`Topics::load`], but an id that is not text is left out: Python keeps it as a key no topic matches,
@@ -44,30 +66,34 @@ impl Topics {
     /// # Errors
     /// As [`Topics::load`], except for the non-text ids.
     pub fn load_ignoring_odd_ids(root: &Path) -> Result<Self, TopicsError> {
-        Self::read(root, false)
+        Self::read(root, false, false).map_err(|failure| failure.error)
     }
 
-    fn read(root: &Path, strict: bool) -> Result<Self, TopicsError> {
+    fn read(root: &Path, strict: bool, worded: bool) -> Result<Self, TopicsFailure> {
         let path = root.join("topics.yaml");
+        let first_line = |error| TopicsFailure { error, line: 1 };
         if !files::is_file(&path) {
-            return Err(TopicsError::Message("topics.yaml is missing".into()));
+            return Err(first_line(TopicsError::Message(
+                "topics.yaml is missing".into(),
+            )));
         }
         let text = read_text(&path).map_err(|error| {
-            if error == NOT_UTF8 {
+            first_line(if error == NOT_UTF8 {
                 TopicsError::Message(error)
             } else {
                 TopicsError::Unsupported
-            }
+            })
         })?;
-        Self::parse(&text, strict)
+        Self::parse(&text, strict, worded)
     }
 
     #[cfg(test)]
     pub(super) fn from_text(text: &str) -> Result<Self, TopicsError> {
-        Self::parse(text, true)
+        Self::parse(text, true, false).map_err(|failure| failure.error)
     }
 
-    fn parse(text: &str, strict: bool) -> Result<Self, TopicsError> {
+    fn parse(text: &str, strict: bool, worded: bool) -> Result<Self, TopicsFailure> {
+        let first_line = |error| TopicsFailure { error, line: 1 };
         match yaml::load(text, Profile::Hub) {
             Ok(Value::Map(pairs)) => {
                 let mut topics = Vec::new();
@@ -82,16 +108,24 @@ impl Topics {
                                 matches!(&entry, Value::Map(_)) && get(&entry, "parent").is_none();
                             topics.push(Topic { id, parent, domain });
                         }
-                        _ if strict => return Err(TopicsError::Unsupported),
+                        _ if strict => return Err(first_line(TopicsError::Unsupported)),
                         _ => {}
                     }
                 }
                 Ok(Self(topics))
             }
-            Ok(_) => Err(TopicsError::Message(
+            Ok(_) => Err(first_line(TopicsError::Message(
                 "topics.yaml must be a mapping of topic ids".into(),
-            )),
-            Err(_) => Err(TopicsError::Unsupported),
+            ))),
+            // `_yaml_problem` with the file's first line being line 1
+            Err(error) if worded => match super::discover::worded(text, &error) {
+                Some((problem, line)) => Err(TopicsFailure {
+                    error: TopicsError::Message(format!("invalid YAML in topics.yaml: {problem}")),
+                    line: line.map_or(1, |line| line + 1),
+                }),
+                None => Err(first_line(TopicsError::Unsupported)),
+            },
+            Err(_) => Err(first_line(TopicsError::Unsupported)),
         }
     }
 
@@ -166,14 +200,20 @@ impl Topics {
     }
 }
 
+/// Python's `str.lower()` for a text of ASCII and Latin letters (U+00A0 to U+024F: Latin-1 Supplement, Latin
+/// Extended-A and B), whose case mappings have not changed since Unicode 5 so every Python version and Rust agree;
+/// `None` for any other character, where the Unicode version or the final-sigma rule could differ.
+fn python_lower(text: &str) -> Option<String> {
+    text.chars()
+        .all(|c| c.is_ascii() || ('\u{a0}'..='\u{24f}').contains(&c))
+        .then(|| text.to_lowercase())
+}
+
 /// `_unknown_topic_message`: what to try instead of an id that does not exist. `None` for a topic with a character
-/// outside ASCII, where Python's `lower()` is not reproduced.
+/// whose Python `lower()` is not reproduced (see [`python_lower`]).
 #[must_use]
 pub fn unknown_topic_message(topic: &str, known: &Topics) -> Option<String> {
-    if !topic.is_ascii() {
-        return None;
-    }
-    let lower = topic.to_ascii_lowercase();
+    let lower = python_lower(topic)?;
     let words: HashSet<&str> = lower.split('-').collect();
     let mut close: Vec<&str> = known
         .ids()

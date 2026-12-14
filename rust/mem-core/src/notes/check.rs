@@ -23,7 +23,7 @@ pub(in crate::notes) use self::links::markdown_files;
 pub(in crate::notes) use self::schema::{slug, starts_with_author};
 use super::discover::discover_notes;
 use super::index::stale_indexes;
-use super::topics::{Topics, TopicsError};
+use super::topics::{Topics, TopicsError, TopicsFailure};
 use super::{Note, Stop};
 use crate::files;
 use std::fmt;
@@ -89,11 +89,11 @@ fn has_stand_in(text: &str) -> bool {
     files::code_points(text).any(|c| (0xdc80..=0xdcff).contains(&c))
 }
 
-fn topics_problem(error: TopicsError) -> Result<Problem, Stop> {
-    match error {
+fn topics_problem(failure: TopicsFailure) -> Result<Problem, Stop> {
+    match failure.error {
         TopicsError::Message(message) => Ok(Problem::new(
             "topics.yaml",
-            1,
+            failure.line,
             format!(
                 "topics file unusable ({message}): restore topics.yaml as a mapping of topic ids"
             ),
@@ -108,7 +108,7 @@ fn topics_problem(error: TopicsError) -> Result<Problem, Stop> {
 /// [`Stop::Unsupported`] for a store with a case left to Python (see the module doc).
 pub fn check(root: &Path) -> Result<Vec<Problem>, Stop> {
     let mut problems = Vec::new();
-    let topics = match Topics::load(root) {
+    let topics = match Topics::load_worded(root) {
         Ok(topics) => Some(topics),
         Err(error) => {
             problems.push(topics_problem(error)?);

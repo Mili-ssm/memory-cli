@@ -6,7 +6,7 @@ use super::check::scope;
 use super::discover::{discover_notes, read_text};
 use super::search::links::relative_links;
 use super::synthesis::Library;
-use super::topics::{Topics, TopicsError};
+use super::topics::{Topics, TopicsError, TopicsFailure};
 use super::{Note, Stop};
 use crate::files;
 use crate::platform::files::normpath;
@@ -46,11 +46,17 @@ pub struct Summary {
 /// cleanly, a topics file Python words an error for, a link or a name it reads differently).
 pub fn summarize(root: &Path) -> Result<Summary, Stop> {
     let notes = discover_notes(root);
-    let topics = match Topics::load(root) {
+    let topics = match Topics::load_worded(root) {
         Ok(topics) => topics.ids().collect::<HashSet<_>>().len(),
         // `_stats_topic_count`: a `FrontmatterError` counts none
-        Err(TopicsError::Message(_)) => 0,
-        Err(TopicsError::Unsupported) => return Err(Stop::Unsupported),
+        Err(TopicsFailure {
+            error: TopicsError::Message(_),
+            ..
+        }) => 0,
+        Err(TopicsFailure {
+            error: TopicsError::Unsupported,
+            ..
+        }) => return Err(Stop::Unsupported),
     };
     Ok(Summary {
         kinds: KINDS.map(|kind| notes.iter().filter(|n| n.kind == kind).count()),
