@@ -28,3 +28,12 @@ fn a_heading_with_a_character_the_pythons_disagree_on_is_not_vouched() {
         assert!(!vouched(heading), "{heading}");
     }
 }
+
+#[test]
+fn the_unicode_tables_are_the_ones_the_unvouched_sweep_read() {
+    assert_eq!(
+        unicode_normalization::UNICODE_VERSION,
+        (18, 0, 0),
+        "the NFKD tables changed: redo the UNVOUCHED sweep against Python 3.12 to 3.15, then update this version"
+    );
+}

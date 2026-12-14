@@ -24,7 +24,8 @@ fn fence_marker(line: &str) -> Option<char> {
 /// 3.12 to 3.15 (Unicode 15.0 to 17.0) disagree about the ASCII letters or digits their NFKD holds (subscript
 /// letters, a Latin letter and segmented capitals added to Unicode after one of the two). A heading with one of them
 /// has the handle Python's version decides: [`vouched`] is false and the caller hands the call over. Sorted;
-/// found on 2026-12-14 by comparing this build's NFKD of every code point with Python 3.12 and 3.15; redo it when `unicode-normalization` or the supported Pythons change.
+/// found on 2026-12-14 by comparing this build's NFKD of every code point with Python 3.12, 3.13, 3.14 and 3.15; redo
+/// it when `unicode-normalization` or the supported Pythons change.
 const UNVOUCHED: [(u32, u32); 3] = [(0x209d, 0x209f), (0xa7f1, 0xa7f1), (0x1ccd6, 0x1ccf9)];
 
 /// Whether the handle of `heading` is the same in every Python this port answers for (see [`UNVOUCHED`]).

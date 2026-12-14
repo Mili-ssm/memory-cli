@@ -26,7 +26,9 @@ sha2 = "0.10"
 sha1 = "0.10"
 # A rollback journal keeps each original as `base64.b64encode` text, so Python's `base64.b64decode` must read what the port writes.
 base64 = "0.22"
-unicode-normalization = "0.1.26"
+# Pinned exactly: `UNVOUCHED` (notes/synthesis/headings.rs) was swept against this version's Unicode tables, so a bump
+# must redo the sweep (the unit test `the_unicode_tables_are_the_ones_the_unvouched_sweep_read` fails until it is).
+unicode-normalization = "=0.1.26"
 tempfile = "3"
 caseless = "0.2.2"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
