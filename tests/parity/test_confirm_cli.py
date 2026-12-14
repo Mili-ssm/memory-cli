@@ -134,6 +134,13 @@ RECORDS: dict[str, str] = {
         sources="\n- session s1",
         valid_until=day(20),
     ),
+    "transcript-logged": record(
+        "A transcript lesson with cases",
+        origin="transcript",
+        weight="light",
+        sources="\n- session s1 project aaaaaaaaaaaa\n- session s2",
+        log="\n- 2026-12-01 session s1 worked\n- 2026-12-02 session s2 seen",
+    ),
     "live-sessioned": record(
         "A lesson that names a session", sources="\n- session s1\n- notes.txt"
     ),
@@ -811,6 +818,64 @@ def test_a_source_is_added_to_a_memory_that_is_not_from_a_transcript(
     assert code in {0, 3}, err
 
 
+TRANSCRIPT_SOURCES = [
+    ["--source", "session s9"],
+    ["--source", "session s1"],
+    ["--source", "Session   S9", "--note", "Seen again   in\tanother session"],
+    ["--source", "session s9 project aaaaaaaaaaaa"],
+    ["--source", "session s1 project aaaaaaaaaaaa"],
+    ["--source", "session s1 project aaaaaaaaaaaa", "--outcome", "failed"],
+    ["--source", "session s9", "--outcome", "worked", "--seen-on", "2026-12-01"],
+    ["--source", "session s1", "--outcome", "worked"],
+    ["--source", "session s1", "--outcome", "seen"],
+    ["--source", "session s2", "--outcome", "seen"],
+    ["--source", "session s2", "--outcome", "failed", "--until", "2027-02-01"],
+    ["--source", "session s1", "--until", "2027-02-01"],
+    ["--source", "session s9", "--for", "none"],
+    ["--source", "session s9", "--until", "2027-02-01"],
+    ["--source", "notes.txt"],
+    ["--source", "it's a note"],
+    ["--source", "session s9 project zz"],
+    ["--source", "ñandú ✓\t"],
+    ["--source", "  "],
+]
+TRANSCRIPT_HANDLES = [
+    "transcript",
+    "transcript-ended",
+    "transcript-unconfirmed",
+    "transcript-confirmed",
+    "transcript-forgotten",
+    "transcript-manual-past",
+    "transcript-logged",
+]
+
+
+@pytest.mark.parametrize("options", TRANSCRIPT_SOURCES, ids=lambda o: " ".join(o)[:60])
+@pytest.mark.parametrize("handle", TRANSCRIPT_HANDLES)
+def test_a_source_on_a_transcript_lesson_is_a_sighting_as_python_writes_it(
+    handle, options, lone, machine, tmp_path
+):
+    code, _, err = run_one(lone, machine, tmp_path, ["confirm", handle, *options])
+    assert code in {0, 2, 3}, err
+
+
+@pytest.mark.parametrize("handle", ["g-quarantined", "g-strong", "g-released", "g-triage"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--source", "session s9"],
+        ["--source", "session s9 project bbbbbbbbbbbb"],
+        ["--source", "session s1 project bbbbbbbbbbbb", "--outcome", "worked"],
+        ["--source", "session s1"],
+    ],
+    ids=lambda o: " ".join(o)[:60],
+)
+def test_a_source_on_a_global_transcript_lesson_is_a_sighting_as_python_writes_it(
+    handle, options, lone, machine, tmp_path
+):
+    run_one(lone, machine, tmp_path, ["confirm", "--global", handle, *options], where="project")
+
+
 @pytest.mark.parametrize("handle", SOURCE_HANDLES)
 def test_a_source_and_a_note_are_written_in_python_order_and_form(handle, lone, machine, tmp_path):
     code, _, _ = run_one(
@@ -960,16 +1025,6 @@ def test_a_term_does_not_stop_a_note_on_a_project_memory(lone, machine, tmp_path
 
 
 DEFERRED = {
-    "source-transcript": (["confirm", "transcript", "--source", "session s9"], {}),
-    "source-transcript-by-note": (
-        ["confirm", "transcript", "--source", "session s9", "--note", "text"],
-        {},
-    ),
-    "outcome-transcript": (
-        ["confirm", "transcript", "--source", "session s9", "--outcome", "worked"],
-        {},
-    ),
-    "source-not-a-session-on-a-transcript": (["confirm", "transcript", "--source", "notes"], {}),
     "until-not-a-date": (["confirm", "live-lesson", "--until", "soon"], {}),
     "until-not-a-real-day": (["confirm", "live-lesson", "--until", "2027-02-30"], {}),
     "until-padded": (["confirm", "live-lesson", "--until", " 2027-01-01"], {}),

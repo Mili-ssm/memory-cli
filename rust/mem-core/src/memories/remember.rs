@@ -5,7 +5,7 @@
 //! The command runs in Python's order under the write lock: the refusals that print, the load, the identical-claim
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
 //! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
-//! transcript origin with an end date, or whose claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
+//! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
 //! run, a project the store links by its remote, settings Python reports problems about) is decided before the
 //! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
@@ -39,6 +39,7 @@ use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
+use crate::memories::sightings::{Place, edge_entries};
 use crate::py::{line_count, squash, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
@@ -496,12 +497,29 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         released: None,
         triage: None,
     };
+    let mut end_refusal = checked.end_refusal;
     if transcript::is_from(call) {
-        let edges = transcript::edge_entries(call, folders, &fields.sources)?;
+        let place = Place {
+            env: call.env,
+            sandboxed: call.sandboxed,
+            cwd: call.cwd,
+        };
+        let chosen = fields.end.chosen;
+        if chosen && end_refusal.is_none() {
+            end_refusal =
+                transcript::end_refusal(call, target.scope, &fields.sources, &checked.lifetimes)?;
+        }
+        let edges = edge_entries(&place, folders, &fields.sources)?;
         fields.sources.extend(edges);
-        let standing =
-            transcript::standing(call, target.scope, &fields.sources, &checked.lifetimes)?;
-        fields.end = standing.end;
+        let standing = transcript::standing(
+            call,
+            target.scope,
+            &fields.sources,
+            (&checked.lifetimes, chosen),
+        )?;
+        if let Some(end) = standing.end {
+            fields.end = end;
+        }
         fields.released = standing.released;
         fields.triage = standing.triage;
     }
@@ -535,7 +553,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         rendered: join(&head, body),
         registry,
         screened,
-        end_refusal: checked.end_refusal,
+        end_refusal,
     })
 }
 

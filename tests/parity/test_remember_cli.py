@@ -464,6 +464,18 @@ REFUSED = {
         "--for",
         "3d",
     ],
+    "transcript-with-two-end-flags": [
+        *LESSON,
+        "x y",
+        "--origin",
+        "transcript",
+        "--source",
+        "session s1",
+        "--until",
+        "2027-01-01",
+        "--for",
+        "3d",
+    ],
     "global-finding-without-source": ["remember", "--kind", "finding", "--claim", "f", "--global"],
     # Python's term check makes the global forbidden-terms list before the end flags are refused
     "global-two-end-flags": [*LESSON, "x", "--global", "--until", "2027-01-01", "--for", "3d"],
@@ -505,41 +517,6 @@ DEFERRED = {
     "global-settle-flag": ([*LESSON, "x y", "--global"], {"MEM_SETTLE_AUTO": "1"}, "project"),
     "global-uncertain-context": (
         [*LESSON, "x y", "--context", "a \ua7dc b", "--global"],
-        {},
-        "project",
-    ),
-    "transcript-with-an-end": (
-        [
-            *LESSON,
-            "x y",
-            "--origin",
-            "transcript",
-            "--source",
-            "session s1",
-            "--until",
-            "2027-01-01",
-        ],
-        {},
-        "project",
-    ),
-    "transcript-with-a-span": (
-        [*LESSON, "x y", "--origin", "transcript", "--source", "session s1", "--for", "default"],
-        {},
-        "project",
-    ),
-    "transcript-with-two-end-flags": (
-        [
-            *LESSON,
-            "x y",
-            "--origin",
-            "transcript",
-            "--source",
-            "session s1",
-            "--until",
-            "2027-01-01",
-            "--for",
-            "3d",
-        ],
         {},
         "project",
     ),
@@ -1074,6 +1051,66 @@ def test_a_record_from_a_transcript_is_written_as_python_writes_it(
     args = [*TRANSCRIPTS[name], *weights, *scope]
     [(code, out, _)] = compare(lone, machine, tmp_path, [Call(args)])
     assert code == 0 and out.startswith("m:")
+
+
+TRANSCRIPT_ENDS = {
+    "established-until": ["--weight", "light", *sessions("session s1"), "--until", "2027-01-01"],
+    "established-valid-until": [
+        "--weight",
+        "medium",
+        *sessions("session s1", "session s2"),
+        "--valid-until",
+        "2027-01-01",
+    ],
+    "established-for-days": ["--weight", "light", *sessions("session s1"), "--for", "5d"],
+    "established-for-none": ["--weight", "light", *sessions("session s1"), "--for", "none"],
+    "established-for-default": ["--weight", "light", *sessions("session s1"), "--for", "default"],
+    "established-with-an-outcome": [
+        "--weight",
+        "light",
+        *sessions("session s1"),
+        "--outcome",
+        "worked",
+        "--until",
+        "2027-01-01",
+    ],
+    "unconfirmed-until": ["--weight", "medium", *sessions("session s1"), "--until", "2027-01-01"],
+    "unconfirmed-for": ["--weight", "strong", *sessions("session s1", "session s2"), "--for", "3d"],
+    "no-session-for": ["--weight", "medium", "--for", "default"],
+    "plain-source-valid-until": [
+        "--weight",
+        "medium",
+        *sessions("notes/a.md"),
+        "--valid-until",
+        "2027-01-01",
+    ],
+}
+
+
+@pytest.mark.parametrize("scope", [[], ["--global"]], ids=["project", "global"])
+@pytest.mark.parametrize("name", list(TRANSCRIPT_ENDS))
+def test_an_end_date_on_a_record_from_a_transcript_is_taken_or_refused_as_python_does(
+    name, scope, lone, machine, tmp_path
+):
+    args = [*FROM_SESSION, *TRANSCRIPT_ENDS[name], *scope]
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args)])
+    assert (code == 2 and "is refused" in err) or (code == 0 and out.startswith("m:"))
+
+
+@pytest.mark.parametrize("weight", ["light", "medium", "strong"])
+def test_a_global_record_from_two_projects_with_an_end_date_is_released_as_python_releases_it(
+    weight, lone, machine, tmp_path
+):
+    args = [
+        *FROM_SESSION,
+        "--weight",
+        weight,
+        "--global",
+        "--until",
+        "2027-01-01",
+        *sessions(f"session s1 project {KEY_A}", f"session s2 project {KEY_B}", "session s3"),
+    ]
+    compare(lone, machine, tmp_path, [Call(args)])
 
 
 @pytest.mark.parametrize("weight", ["light", "medium", "strong"])

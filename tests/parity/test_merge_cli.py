@@ -102,6 +102,26 @@ RECORDS: dict[str, str] = {
     "forgotten": record("Forgotten idea", status="forgotten", forgotten=day(-9)),
     "moved": record("Moved", moved_to="'../x/m:moved'"),
     "session": record("From a session", origin="transcript", sources=entries("session s1")),
+    "session-two": record(
+        "From another session", origin="transcript", sources=entries("session s2")
+    ),
+    "session-again": record(
+        "From the same session", origin="transcript", sources=entries("session s1")
+    ),
+    "session-light": record(
+        "From a light session", origin="transcript", weight="light", sources=entries("session s3")
+    ),
+    "session-keyed": record(
+        "From a keyed session",
+        origin="transcript",
+        sources=entries("session s5 project aaaaaaaaaaaa"),
+    ),
+    "session-dated": record(
+        "From a dated session",
+        origin="transcript",
+        valid_until="2026-12-20",
+        sources=entries("session s6"),
+    ),
     "datetime-record": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "crlf": record("A CRLF record").replace("\n", "\r\n"),
     "unicode": record("Café ñandú — 日本語 ✓", body="Línea ✓\n"),
@@ -111,6 +131,22 @@ GLOBAL = {
     "g-drop": record("Global caching rule", observed=5, body="Global dropped body.\n"),
     "g-negated": record("Global rule is not valid"),
     "both-keep": record("Same in both scopes"),
+    "g-session-a": record(
+        "Global session alpha lesson",
+        origin="transcript",
+        weight="strong",
+        sources=entries("session s1 project aaaaaaaaaaaa"),
+    ),
+    "g-session-b": record(
+        "Global session beta lesson",
+        origin="transcript",
+        sources=entries("session s2 project bbbbbbbbbbbb"),
+    ),
+    "g-session-c": record(
+        "Global session gamma lesson",
+        origin="transcript",
+        sources=entries("session s1 project aaaaaaaaaaaa"),
+    ),
 }
 IN_BOTH = {"keep", "drop"}
 
@@ -234,6 +270,41 @@ def test_two_memories_merge_as_python_does(first, second, lone, machine, tmp_pat
     code, out, _ = run_one(lone, machine, tmp_path, ["merge", first, second])
     assert code == 0
     assert out.startswith(f"m:{first}\tobserved ") and out.endswith(f", merged m:{second}\n")
+
+
+SESSION_PAIRS = {
+    "plain-keeps-a-session": ["keep", "session"],
+    "session-keeps-a-plain": ["session", "keep"],
+    "two-sessions": ["session", "session-two"],
+    "two-sessions-reversed": ["session-two", "session"],
+    "the-same-session": ["session", "session-again"],
+    "a-light-session-and-another": ["session-light", "session"],
+    "a-keyed-session-and-another": ["session-keyed", "session"],
+    "a-session-with-an-end-date": ["session-dated", "session-two"],
+    "a-session-and-an-end-date-kept": ["session", "session-dated"],
+    "with-the-logs-merged": ["session", "log-a"],
+}
+
+
+@pytest.mark.parametrize("case", list(SESSION_PAIRS))
+def test_records_from_a_session_merge_as_python_does(case, lone, machine, tmp_path):
+    code, _, _ = run_one(lone, machine, tmp_path, ["merge", "--force", *SESSION_PAIRS[case]])
+    assert code == 0
+
+
+GLOBAL_SESSION_PAIRS = {
+    "two-projects-establish-the-release": ["g-session-a", "g-session-b"],
+    "a-weak-global-lesson-kept": ["g-session-b", "g-session-a"],
+    "the-same-project-twice": ["g-session-a", "g-session-c"],
+    "a-plain-global-record-kept": ["g-keep", "g-session-a"],
+}
+
+
+@pytest.mark.parametrize("case", list(GLOBAL_SESSION_PAIRS))
+def test_global_records_from_a_session_merge_as_python_does(case, lone, machine, tmp_path):
+    args = ["merge", "--global", "--force", *GLOBAL_SESSION_PAIRS[case]]
+    code, _, _ = run_one(lone, machine, tmp_path, args)
+    assert code == 0
 
 
 def test_the_prefix_of_a_handle_is_optional(lone, machine, tmp_path):
@@ -367,8 +438,6 @@ DEFERRED = {
     "unknown-option": (["merge", "keep", "drop", "--because", "x"], {}),
     "help": (["merge", "--help"], {}),
     "abbreviated-command": (["merg", "keep", "drop"], {}),
-    "session-record": (["merge", "keep", "session"], {}),
-    "session-keep": (["merge", "session", "keep"], {}),
 }
 
 
