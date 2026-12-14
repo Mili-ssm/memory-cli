@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -967,6 +968,9 @@ FORWARDED = {
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
     "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
 }
+# Python's text-mode standard input on Windows turns a lone carriage return into a line break: the binary forwards it
+if sys.platform == "win32":
+    FORWARDED["lone-cr-kept-by-python-on-unix"] = NATIVE_STDIN.pop("lone-cr-kept-by-python-on-unix")
 
 
 REFUSED_FROM_STDIN = {
