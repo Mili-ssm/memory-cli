@@ -14,7 +14,7 @@ pub mod settle;
 mod status;
 mod store;
 
-pub use index::{Index, Started, fixed_rules, session_index, session_start};
+pub use index::{Index, Started, fixed_rules, session_start};
 pub use status::store_dir;
 pub use store::DueCache;
 

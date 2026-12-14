@@ -370,14 +370,6 @@ fn triage_line(global: &[Memory], day: &str) -> Option<String> {
     ))
 }
 
-/// The text of a session start from `request`, without the final newline `print` adds.
-///
-/// # Errors
-/// [`Unsupported`] for a case Python must answer: it would write, or print what this port does not reproduce.
-pub fn session_index(request: &Index<'_>) -> Result<String, Unsupported> {
-    session_start(request).map(|started| started.text)
-}
-
 /// A session start's text and the numbers of its rules block (what the hook log records).
 pub struct Started {
     pub text: String,
@@ -390,10 +382,11 @@ pub struct Started {
     pub due_cache: Option<DueCache>,
 }
 
-/// [`session_index`] with the rules numbers.
+/// The text of a session start from `request` (without the final newline `print` adds) and the numbers of its rules
+/// block.
 ///
 /// # Errors
-/// As [`session_index`].
+/// [`Unsupported`] for a case Python must answer: it would print or write what this port does not reproduce.
 pub fn session_start(request: &Index<'_>) -> Result<Started, Unsupported> {
     // the notes are counted while the memories load: the walk and the reads touch other files
     std::thread::scope(|scope| {
@@ -411,7 +404,7 @@ pub fn session_start(request: &Index<'_>) -> Result<Started, Unsupported> {
     })
 }
 
-/// `session_index` with the count of the store's notes (asked for only when the store is a folder) given as a call.
+/// `session_start` with the count of the store's notes (asked for only when the store is a folder) given as a call.
 fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started, Unsupported> {
     let env = request.env;
     let codex = env.get_exact("MEM_HOST") == Some("codex");

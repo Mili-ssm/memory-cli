@@ -66,3 +66,26 @@ fn the_write_leaves_the_file_and_no_temporary_one() {
         1
     );
 }
+
+#[test]
+fn a_text_the_model_cannot_hold_is_left_to_python_before_any_write() {
+    for existing in [
+        r#"{"/o": {"date": "2027-01-14", "x": "\ud800"}}"#,
+        r#"{"/z": {"date": "2027-01-15", "n": 12345678901234567890123456789012345678901234567890}}"#,
+    ] {
+        assert!(planned(Some(existing), "/s").is_err(), "{existing}");
+    }
+}
+
+#[test]
+fn an_integer_past_64_bits_is_kept_as_python_keeps_it() {
+    let text = planned(
+        Some(r#"{"/z": {"date": "2027-01-15", "retests": 12345678901234567890123, "rereads": 1}}"#),
+        "/s",
+    )
+    .unwrap();
+    assert!(
+        text.contains("\"retests\": 12345678901234567890123\n"),
+        "{text}"
+    );
+}

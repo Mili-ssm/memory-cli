@@ -965,6 +965,39 @@ def test_a_missing_or_stale_due_cache_is_written_natively(name, lone_commands, s
     assert YESTERDAY not in rust[0].decode("ascii")  # only today's entries stay
 
 
+def test_a_count_past_64_bits_is_a_hit_and_the_cache_is_left_alone(lone_commands, shared, tmp_path):
+    """`type(x) is int` takes any size: Python prints the sum and writes nothing, and so does the binary."""
+    cache = {store_key(shared): entry(TODAY.isoformat(), 12345678901234567890123, 1)}
+    code, out, err, before, after = compare(
+        lone_commands, shared, tmp_path, mutate=put_cache(cache)
+    )
+    assert (code, err) == (0, "")
+    assert before == after
+    assert "Re-read due: 12345678901234567890124 notes are" in out
+    for side_name in ("rust", "python"):
+        assert json.loads((tmp_path / side_name / "due-counts.json").read_text("utf-8")) == cache
+
+
+def test_a_lone_surrogate_in_the_due_cache_goes_to_python(
+    commands, lone_commands, shared, tmp_path
+):
+    """Python reads it and keeps it when it rewrites the file; the model cannot hold it, so the call is handed over."""
+    cache = (
+        '{"/other": {"date": "'
+        + TODAY.isoformat()
+        + '", "retests": 1, "rereads": 0, "x": "\\ud800"}}'
+    )
+    _, out, _, _, _ = handed_over(
+        commands, lone_commands, shared, tmp_path, mutate=put_cache(cache)
+    )
+    assert "Re-read due: " in out
+    assert (tmp_path / "lone" / "due-counts.json").read_text(
+        "utf-8"
+    ) == cache  # the refused call wrote nothing
+    python = (tmp_path / "with" / "python" / "due-counts.json").read_text("utf-8")
+    assert "\\ud800" in python  # Python kept the entry: a rewrite that dropped it would diverge
+
+
 def test_a_due_cache_python_rewrites_with_floats_goes_to_python(
     commands, lone_commands, shared, tmp_path
 ):

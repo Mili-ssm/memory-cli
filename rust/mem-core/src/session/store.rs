@@ -7,13 +7,13 @@
 mod keep;
 
 use super::Unsupported;
-use super::status::{REASON_CAP, parse, read_text};
+use super::status::{REASON_CAP, read_text};
 use crate::config::Env;
 use crate::files::resolve;
 use crate::notes::due_counts;
+use crate::py::json::value::PyValue;
 use crate::py::squash;
 pub use keep::DueCache;
-use serde_json::Value;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -86,23 +86,21 @@ fn sync_lines(store: &Path, git: &Path, env: &Env, now: f64) -> Vec<String> {
     }
 }
 
-/// `_cached`: today's counts kept for `key`, `None` on anything Python does not take as a hit.
-fn cached(cache: &Path, key: &str, today: &str) -> Result<Option<(i64, i64)>, Unsupported> {
-    let Some(text) = read_text(cache) else {
+/// `_cached`: today's counts kept for `key`, `None` on anything Python does not take as a hit. A count of any size
+/// the model holds is a hit, as Python's `type(x) is int` takes it.
+fn cached(cache: &Path, key: &str, today: &str) -> Result<Option<(i128, i128)>, Unsupported> {
+    let Some(known) = keep::read(cache)? else {
         return Ok(None);
     };
-    let Some(Value::Object(known)) = parse(&text)? else {
-        return Ok(None);
-    };
-    let Some(Value::Object(hit)) = known.get(key) else {
+    let Some((_, hit @ PyValue::Dict(_))) = known.iter().rev().find(|(name, _)| name == key) else {
         return Ok(None);
     };
     // `type(x) is int`: a boolean or a float is not a hit
     let count = |name: &str| match hit.get(name) {
-        Some(Value::Number(n)) => n.as_i64(),
+        Some(PyValue::Int(n)) => Some(*n),
         _ => None,
     };
-    let fresh = hit.get("date").and_then(Value::as_str) == Some(today);
+    let fresh = hit.get("date").and_then(PyValue::as_text) == Some(today);
     Ok(match (fresh, count("retests"), count("rereads")) {
         (true, Some(retests), Some(rereads)) => Some((retests, rereads)),
         _ => None,
@@ -128,7 +126,10 @@ fn due_total(
         .ok_or_else(|| Unsupported::new("a store path that is not UTF-8"))?;
     let file = data.join(DUE_CACHE_NAME);
     if let Some((retests, rereads)) = cached(&file, key, today)? {
-        return Ok((i128::from(retests) + i128::from(rereads), None));
+        let sum = retests.checked_add(rereads);
+        return sum
+            .map(|n| (n, None))
+            .ok_or_else(|| Unsupported::new("a due count whose sum needs more than 128 bits"));
     }
     let (retests, rereads) = due_counts(store, today);
     let write = keep::plan(&file, key, today, (retests, rereads))?;
