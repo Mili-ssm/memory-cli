@@ -19,8 +19,8 @@ pub(super) fn is_closer(c: char) -> bool {
 /// Whether this port knows the class of `c`.
 pub(super) fn is_known(c: char) -> bool {
     c.is_ascii()
-        || matches!(c, '\u{80}'..='\u{24f}' | '\u{2000}'..='\u{206f}' | '\u{20a0}'..='\u{20cf}')
-            && !matches!(c, '\u{130}' | '\u{131}' | '\u{17f}')
+        || (matches!(c, '\u{80}'..='\u{24f}' | '\u{2000}'..='\u{206f}' | '\u{20a0}'..='\u{20cf}')
+            && !matches!(c, '\u{130}' | '\u{131}' | '\u{17f}'))
 }
 
 /// Whether every character of `text` is one this port knows.
@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn known_characters_are_classed_as_python_classes_them() {
-        let known = (0x80..0x24f)
+        let known = (0x80..0x250)
             .chain(0x2000..0x2070)
             .chain(0x20a0..0x20d0)
             .filter_map(char::from_u32)
