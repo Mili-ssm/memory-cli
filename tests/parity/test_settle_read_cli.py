@@ -412,7 +412,7 @@ def rig(lone, beside, machine, tmp_path):
     return lone, beside, machine, tmp_path
 
 
-def defers(rig, args, setup=None, *, crashes=False, **options):
+def defers(rig, args, setup=None, *, crashes=False, kind=None, **options):
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machine, tmp_path = rig
     calls = [Call(args, **options)]
@@ -425,6 +425,7 @@ def defers(rig, args, setup=None, *, crashes=False, **options):
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert "mem-py" in err and code != 0, (code, err)
+    assert kind is None or f"hand-over ({kind})" in err, err
 
 
 def git_store(work: Path) -> None:
@@ -441,6 +442,7 @@ DEFERRED = {
     "help": (["settle", "log", "--help"], seeded(state())),
     "settle-help": (["settle", "--help"], seeded(state())),
     "minutes-text": (["settle", "due", "--minutes", "soon"], seeded(state())),
+    "minutes-double-underscore": (["settle", "due", "--minutes", "1__0"], seeded(state())),
     "minutes-missing": (["settle", "due"], seeded(state())),
     "unknown-option": (["settle", "log", "--since", "1"], seeded(state())),
     "abbreviated-command": (["settl", "log"], seeded(state())),
@@ -448,6 +450,9 @@ DEFERRED = {
     "dashes": (["settle", "--", "log"], seeded(state())),
     "option-before-subcommand": (["settle", "--all", "log"], seeded(state())),
 }
+
+
+BYTE_EXACT = {"minutes-text", "minutes-double-underscore"}  # argparse refuses the value: only its wording is Python's
 
 
 def memories_path(work: Path) -> Path:
@@ -660,7 +665,7 @@ ENVIRONMENTS = {
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     args, setup = DEFERRED[case]
-    defers(rig, args, setup)
+    defers(rig, args, setup, kind="byte-exact" if case in BYTE_EXACT else None)
 
 
 @pytest.mark.parametrize("case", list(CRASHES))

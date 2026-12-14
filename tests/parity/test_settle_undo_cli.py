@@ -465,10 +465,9 @@ DEFERRED = {
     "no-number": (UNDO, None),
     "not-a-number": ([*UNDO, "x"], None),
     "abbreviated-subcommand": (["settle", "und", "1"], None),
-    "number-beyond-128-bits": ([*UNDO, "9" * 40], None),
-    "underscore-digits": ([*UNDO, "1_0"], None),
-    "unicode-digits": ([*UNDO, "\u0663"], None),
-    "padded-number": ([*UNDO, " 1"], None),
+    "double-underscore": ([*UNDO, "1__0"], None),
+    "negative-underscore": ([*UNDO, "-1_0"], None),
+    "number-past-4000-digits": ([*UNDO, "9" * 4001], None),
 }
 
 
@@ -478,11 +477,37 @@ BYTE_EXACT = {
     "no-number",
     "help",
     "abbreviated-subcommand",
+    "double-underscore",
 }  # argparse refuses it: only its wording is Python's
 CRASHES = {"files-a-list"}  # Python ends in a traceback
 
 
-@pytest.mark.parametrize("number", ["1", "+1", "-1", "0", "-0", "007", "99999999999999999999"])
+NUMBERS = [
+    "1",
+    "+1",
+    "-1",
+    "0",
+    "-0",
+    "007",
+    "99999999999999999999",
+    "9" * 40,  # past 128 bits: no settling has it, and Python words it as `int` prints it
+    "-" + "9" * 40,
+    "1" + "0" * 3999,
+    "1_0",
+    "+0_0_1",
+    " 1",
+    "1 ",
+    "\t+1\n",
+    " -1",
+    "\u0663",  # Arabic-Indic digit three
+    "\u0661\u0662",
+    "\uff11\uff12",  # full-width
+    "1_\uff12",
+    "\u3000\u0661\u00a0",  # Unicode spaces
+]
+
+
+@pytest.mark.parametrize("number", NUMBERS)
 def test_a_number_int_reads_is_answered_natively(number, lone, machine, tmp_path):
     results, _ = run_one(lone, machine, tmp_path, [[*UNDO, number]])
     assert results[0][0] in {0, 2}

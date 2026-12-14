@@ -102,6 +102,11 @@ def state_text(**changes: Any) -> str:
     return json.dumps({"judged": JUDGED, "last_apply": None, "acked": 0, "offered": None} | changes)
 
 
+def raw_state(tail: str, judged: list[str] = JUDGED) -> str:
+    """A state text written by hand, with values `json.dumps` of a Python dict could not spell."""
+    return f'{{"judged": {json.dumps(judged)}, {tail}}}'
+
+
 def seeded(state: str | bytes | None, *more: Callable[[Path], None]) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         if isinstance(state, str):
@@ -251,6 +256,44 @@ PAIRS_STATE = {
     "unicode-judged": state_text(judged=["judged-a", "é\U0001f600", "tab\there"]),
     "extra-keys": state_text(extra={"b": 1, "a": [1.5, None, "x"]}, offered_pairs=[["x", "y"]]),
 }
+
+# Python reads and writes these back (`json.dumps` of what `json.loads` held): booleans, NaN and the infinities, floats
+# in their own spelling, a repeated key, integers past 64 bits, a count that is a boolean.
+ODD_STATES = {
+    "nan": raw_state('"last_apply": NaN'),
+    "infinities": raw_state('"last_apply": -Infinity, "acked": 1e400, "x": [Infinity, -1e999]'),
+    "boolean": raw_state('"acked": true, "x": [false, null]'),
+    "duplicate-key": raw_state('"acked": 1, "x": 5, "acked": 7, "x": {"y": 1, "y": 2}'),
+    "huge-int": raw_state('"acked": 18446744073709551615, "x": -9223372036854775809'),
+    "int-of-127-bits": raw_state('"acked": ' + str(2**126)),
+    "odd-float": raw_state('"last_apply": 1e2, "x": [1E5, 1.0e-7, 0.1e1, 123456789012345678901.5]'),
+    "negative-zero": raw_state('"acked": -0, "x": [-0.0, -0e5]'),
+    "last-judged-repeated": raw_state('"judged": ["judged-a"]', judged=[]),
+    "offers-bool-count": state_text(offers={"judged-a|new-b": True}),
+    "offers-false": raw_state('"offers": false'),
+    "offers-zero": raw_state('"offers": 0.0'),
+    "offers-big-count": state_text(offers={"judged-a|new-b": 2**100}),
+    "offered-pairs-with-floats": raw_state('"offered_pairs": [["a", "b"]], "offers": {"a|b": 1.0e0}'),
+    "unicode-key": raw_state('"\\u00e9\\ud83d\\ude00": "\u00e9", "\u00e9": 1'),
+}
+# the same, in a state with nothing left to judge, where the run ends it (`last_apply` is set)
+ODD_STATES |= {
+    f"{name}-all-judged": text.replace(json.dumps(JUDGED), json.dumps(list(RECORDS)), 1)
+    for name, text in list(ODD_STATES.items())
+    if json.dumps(JUDGED) in text
+}
+
+
+@pytest.mark.parametrize("name", list(ODD_STATES))
+@pytest.mark.parametrize("flag", [[], ["--json"]], ids=["text", "json"])
+def test_a_state_python_writes_back_in_its_own_spelling_is_written_back_as_python_does(
+    name, flag, lone, machine, tmp_path
+):
+    results, files, _ = run_one(
+        lone, machine, tmp_path, [[*PENDING, *flag]], seeded(ODD_STATES[name])
+    )
+    assert results[0][0] == 0
+    assert state_bytes(files)
 
 
 @pytest.mark.parametrize("name", list(PAIRS_STATE))
@@ -491,12 +534,10 @@ def test_a_state_gitignore_or_lock_python_words_is_answered_natively(name, lone,
 
 DEFERRED = {
     "state-judged-numbers": (PENDING, seeded('{"judged": [1, 2]}')),
-    "state-nan": (PENDING, seeded('{"judged": [], "last_apply": NaN}')),
-    "state-boolean": (PENDING, seeded('{"judged": [], "acked": true}')),
-    "state-duplicate-key": (PENDING, seeded('{"judged": [], "judged": ["a"]}')),
-    "state-huge-int": (PENDING, seeded('{"judged": [], "acked": 18446744073709551615}')),
-    "state-odd-float": (PENDING, seeded('{"judged": [], "last_apply": 1e2}')),
-    "state-negative-zero": (PENDING, seeded('{"judged": [], "acked": -0}')),
+    "state-past-128-bits": (PENDING, seeded(raw_state('"acked": ' + "9" * 40))),
+    "state-lone-surrogate": (PENDING, seeded(raw_state('"x": "\\ud800"'))),
+    "state-too-deep": (PENDING, seeded(raw_state('"x": ' + "[" * 600 + "]" * 600))),
+    "judged-past-128-bits": (PENDING, seeded('{"judged": [' + "9" * 40 + "]}")),
     "offers-not-counts": (PENDING, seeded(state_text(offers={"judged-a|new-b": "1"}))),
     "offers-a-list": (PENDING, seeded(state_text(offers=[1]))),
     "offers-float-count": (PENDING, seeded(state_text(offers={"judged-a|new-b": 1.5}))),
