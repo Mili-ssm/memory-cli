@@ -1,16 +1,17 @@
 //! `mem memories` (`cmd_memories`, `_print_memories` and what they call).
 
 use super::super::command::scope;
+use super::super::project_link::stored_folder;
 use super::super::search::{Folders, forget_after_of, status_label, unconfirmed};
 use super::super::{
     Memory, Outcome, Scope, defer_byte_exact, defer_unported, done, load_memories, quarantined,
 };
 use super::no_read_errors;
-use crate::config::Env;
+use crate::config::{Env, resolve_store};
 use crate::py::textwrap::fill;
 use crate::py::{shlex_quote as quoted, squash};
 use std::cmp::Reverse;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `_DEFAULT_PAGE`: memories a listing prints without `--limit` or `--kind` (`--names` and `--limit 0` print all).
 const DEFAULT_PAGE: usize = 50;
@@ -60,6 +61,27 @@ pub struct Call<'a> {
     pub options: &'a Options,
 }
 
+/// `_stored_link` for a name the registry lacks: the folder of the live link of the store with that slug or alias,
+/// else the refusal `_other_projects` prints.
+fn linked_folder(env: &Env, name: &str) -> Result<PathBuf, Outcome> {
+    let Ok(store) = resolve_store(None, env) else {
+        return defer_unported("a store path Python expands differently");
+    };
+    let found = match store.filter(|folder| folder.is_dir()) {
+        Some(store) => stored_folder(&store, name).or_else(|()| {
+            defer_unported("a link or a name this port does not read as Python does")
+        })?,
+        None => None,
+    };
+    found.ok_or_else(|| {
+        done(
+            String::new(),
+            format!("mem: no project named {name} (see mem projects list)\n"),
+            2,
+        )
+    })
+}
+
 /// The memories of the asked scope, loaded.
 fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
     let loaded = match &call.options.which {
@@ -67,10 +89,12 @@ fn load(call: &Call<'_>) -> Result<Vec<Memory>, Outcome> {
             let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
                 return defer_unported("a location Python resolves with side effects");
             };
-            let Ok(Some(folder)) = folders.registered_folder(name) else {
-                return defer_unported(
-                    "a project Python looks up in its links or words an error for",
-                );
+            let Ok(registered) = folders.registered_folder(name) else {
+                return defer_unported("a registry of projects Python words itself");
+            };
+            let folder = match registered {
+                Some(folder) => folder,
+                None => linked_folder(call.env, name)?,
             };
             if !folder.is_dir() {
                 return defer_byte_exact(

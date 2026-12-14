@@ -24,6 +24,8 @@ pub struct Choice<'a> {
     pub left: Vec<(&'a Memory, &'static str)>,
     /// Lessons that would qualify but have no valid short form.
     pub unready: usize,
+    /// The same lessons, in the order `choose` met them.
+    pub unready_lessons: Vec<&'a Memory>,
 }
 
 impl<'a> Choice<'a> {
@@ -211,6 +213,7 @@ pub fn choose<'a>(project: &'a [Memory], global: &'a [Memory], today: &str) -> C
             ready.push(m);
         } else {
             out.unready += 1;
+            out.unready_lessons.push(m);
         }
     }
     let (mut ordered, others): (Vec<&Memory>, Vec<&Memory>) =

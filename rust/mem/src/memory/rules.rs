@@ -2,7 +2,8 @@
 //!
 //! `mem rules`, native for `[--more [TOPIC]] [--layout flat|grouped|digest] [--unread | --read HANDLE... | all]`.
 //! The command line arrives in canonical form (`cli::canonical`: abbreviations and `--more=x` already spelled out).
-//! `--help`, a parse error and a store with lessons that wait for a short form go to `mem-py` unchanged.
+//! `--help`, a parse error and a fill attempts count beyond 64 bits go to `mem-py` unchanged. The line about lessons
+//! that wait for a short form is worded here from the fill attempts, as Python does without running the fill.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};

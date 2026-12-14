@@ -103,7 +103,11 @@ impl Fill<'_> {
     ///
     /// # Errors
     /// [`Unsupported`] from the attempts entry of the lesson.
-    pub(super) fn wont_write(&self, memory: &Memory, today: &str) -> Result<bool, Unsupported> {
+    pub(in crate::memories) fn wont_write(
+        &self,
+        memory: &Memory,
+        today: &str,
+    ) -> Result<bool, Unsupported> {
         if !(eligible(memory, today)
             && memory.triage != Some("pending")
             && memory.load != Some("index"))

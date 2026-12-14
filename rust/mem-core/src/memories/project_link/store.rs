@@ -110,6 +110,37 @@ pub(super) fn read_links(store: &Path) -> Option<Vec<Link>> {
     Some(links)
 }
 
+/// `find_by_name`: the link whose slug is `text`, else the first (by slug) whose alias is, ignoring case. `None`
+/// for a name this port does not fold the case of as Python does (not ASCII).
+fn find_by_name<'a>(links: &'a [Link], text: &str) -> Option<&'a Link> {
+    let wanted = crate::py::strip(text).to_lowercase();
+    if !wanted.is_ascii() {
+        return None;
+    }
+    let mut ordered: Vec<&Link> = links.iter().collect();
+    ordered.sort_by(|a, b| a.slug.cmp(&b.slug));
+    ordered
+        .iter()
+        .find(|link| link.slug.to_lowercase() == wanted)
+        .or_else(|| {
+            ordered
+                .iter()
+                .find(|link| link.aliases.iter().any(|a| a.to_lowercase() == wanted))
+        })
+        .copied()
+}
+
+/// `_stored_link`: the memory folder of the live link of `store` named `name` by its slug or alias. `Err` when
+/// this port cannot read the links as Python does, or cannot fold the case of the name; `Ok(None)` for no such link.
+pub(in crate::memories) fn stored_folder(store: &Path, name: &str) -> Result<Option<PathBuf>, ()> {
+    if !name.is_ascii() {
+        return Err(());
+    }
+    let links = read_links(store).ok_or(())?;
+    let live: Vec<Link> = links.into_iter().filter(|link| !link.unlinked).collect();
+    Ok(find_by_name(&live, name).map(|link| link.folder.clone()))
+}
+
 /// `find_by_remote`: the first link by slug that lists `remote`.
 fn find_by_remote<'a>(links: &'a [Link], remote: &str) -> Option<&'a Link> {
     links
@@ -208,7 +239,7 @@ pub(super) fn link_text(link: &Link, unlinked: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Link, joined, link_text, new_slug, slug_from};
+    use super::{Link, find_by_name, joined, link_text, new_slug, slug_from};
     use std::path::PathBuf;
 
     fn link(remotes: &[&str], aliases: &[&str], name: Option<&str>) -> Link {
@@ -221,6 +252,28 @@ mod tests {
             bare: true,
             unlinked: false,
         }
+    }
+
+    #[test]
+    fn a_name_is_a_slug_first_then_the_first_alias_by_slug_ignoring_case() {
+        let named = |slug: &str, aliases: &[&str]| Link {
+            slug: slug.into(),
+            ..link(&[], aliases, None)
+        };
+        let links = [
+            named("zeta", &["Hub"]),
+            named("beta", &["hub"]),
+            named("hub", &[]),
+        ];
+        let found = |text: &str| find_by_name(&links, text).map(|l| l.slug.as_str());
+        assert_eq!(found(" HUB "), Some("hub"));
+        assert_eq!(found("beta"), Some("beta"));
+        assert_eq!(found("nothing"), None);
+        assert_eq!(
+            find_by_name(&links[..2], "hub").map(|l| l.slug.as_str()),
+            Some("beta")
+        );
+        assert_eq!(found("hüb"), None);
     }
 
     #[test]
