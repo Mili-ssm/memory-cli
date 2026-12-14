@@ -5,8 +5,10 @@
 //! queue (`mem_core::notes::curate_notes`; Python looks at `--notes` before the scope and `--done`, so they do not
 //! change it). `--new-since EPOCH` counts the files written since a time: the global memories and the notes of the
 //! store whose file time is after the epoch and after the local midnight that follows the last pass over the global
-//! folder. What `--new-since` still leaves to `mem-py`: a store with an integrate log (`.curation-log`: a note it wrote
-//! is not new), a state file of the data folder only Python's json reads, a last pass day at the end of the date range
+//! folder, except a note whose current text is what `mem synthesis integrate` last wrote (the digests of the store's
+//! `.curation-log`, `mem_core::notes::integrate_stamps`). What `--new-since` still leaves to `mem-py`: an integrate
+//! log with a line only Python's json reads, that is not UTF-8 or that holds an undo marker naming its entry as a
+//! float, list or object, a state file of the data folder only Python's json reads, a last pass day at the end of the date range
 //! (no day after it) or whose local midnight the time zone repeats or skips, and file times on Windows. A `--done`
 //! commit leaves to `mem-py` what `history commit` does (no git, a name that is not text, a store path pathlib prints
 //! differently, a sync Python must answer) and a curation log line only Python's `json` or `strptime` reads. So do the rest
@@ -18,7 +20,8 @@ use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done, memory_files};
-use mem_core::notes::{check, curate_notes, discover_notes};
+use mem_core::notes::{Stamps, check, curate_notes, discover_notes, integrate_stamps};
+use mem_core::platform::file_journal::sha256_hex;
 use mem_core::platform::sandbox;
 use mem_core::py;
 use mem_core::store_history::point::Commit;
@@ -138,9 +141,13 @@ fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
         return cli::unported("file times on Windows");
     }
     let store = root.filter(|folder| folder.is_dir());
-    if store.is_some_and(|store| std::fs::symlink_metadata(store.join(".curation-log")).is_ok()) {
-        return cli::unported("a store with an integrate log: its notes are told apart by digest");
-    }
+    let stamps = match store {
+        Some(store) => match integrate_stamps(store) {
+            Ok(stamps) => stamps,
+            Err(why) => return cli::unported(why),
+        },
+        None => Stamps::default(),
+    };
     let cwd = cli::current_dir()?;
     let today = config::today(env);
     let call = CurateCall {
@@ -167,9 +174,27 @@ fn new_since(env: &Env, root: Option<&Path>, epoch: f64) -> Handled {
     }
     let count = paths
         .iter()
-        .filter(|path| written_after(path, cutoff))
+        .filter(|path| written_after(path, cutoff) && !written_by_integrate(path, store, &stamps))
         .count();
     Ok(cli::finish(format!("{count}\n").as_bytes(), b"", 0))
+}
+
+/// `_written_by_integrate`: the file's current text is what `mem synthesis integrate` last wrote. A file that cannot
+/// be read there is not counted either (Python's `OSError` ends the file's turn).
+fn written_by_integrate(path: &Path, store: Option<&Path>, stamps: &Stamps) -> bool {
+    let digest = store
+        .and_then(|store| path.strip_prefix(store).ok())
+        .and_then(|rel| {
+            rel.components()
+                .map(|part| part.as_os_str().to_str())
+                .collect::<Option<Vec<_>>>()
+        })
+        .and_then(|parts| stamps.digest(&parts.join("/")));
+    let Some(digest) = digest else { return false };
+    match std::fs::read(path) {
+        Ok(bytes) => sha256_hex(&bytes) == digest,
+        Err(_) => true,
+    }
 }
 
 /// `path.stat().st_mtime > cutoff`; a file that cannot be read is not counted.
