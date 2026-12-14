@@ -259,6 +259,56 @@ def test_a_pair_offered_twice_without_a_decision_is_left(lone, machine, tmp_path
     assert len(log) == 4 and all('"decision": "left"' in line for line in log[1:])
 
 
+def text_changed(change: Callable[[str], str]) -> Callable[[Path], None]:
+    """The state text changed as written, for spellings `json.dumps` of a Python dict cannot give."""
+
+    def setup(work: Path) -> None:
+        path = memories(work) / STATE
+        path.write_text(change(path.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def appended(tail: str) -> Callable[[Path], None]:
+    return text_changed(lambda text: text[:-1] + ", " + tail + "}")
+
+
+def counts(new: str) -> Callable[[Path], None]:
+    """Every offer count of the state spelled `new`."""
+
+    def spell(text: str) -> str:
+        offers = re.search(r'"offers": \{[^}]*\}', text)
+        assert offers
+        return text.replace(offers[0], re.sub(r": \d+", f": {new}", offers[0]))
+
+    return text_changed(spell)
+
+
+# a state Python reads and writes back in its own spelling: the run keeps every key and writes the end of the run
+ODD_STATE_STEPS = {
+    "nan-and-infinities": appended('"n": NaN, "i": -Infinity, "j": 1e400'),
+    "booleans": appended('"b": true, "c": [false, null]'),
+    "repeated-key": appended('"x": 1, "y": 3, "x": 2'),
+    "past-64-bits": appended('"h": 18446744073709551615, "g": -9223372036854775809'),
+    "float-spellings": appended('"f": 1e2, "z": -0.0, "w": [1E-7, 0.1e1]'),
+    "negative-zero": appended('"acked_too": -0'),
+    "boolean-offer-counts": counts("true"),
+    "huge-offer-counts": counts(str(2**100)),
+}
+
+
+@pytest.mark.parametrize("name", list(ODD_STATE_STEPS))
+@pytest.mark.parametrize("twice", [False, True], ids=["offered-once", "offered-twice"])
+def test_a_state_in_pythons_own_spelling_is_changed_and_written_back_as_python_does(
+    name, twice, lone, machine, tmp_path
+):
+    steps = [python_pending(machine)] if twice else []
+    setup = together(*steps, ODD_STATE_STEPS[name], verdicts([MERGE_M, NOTHING_N]))
+    (code, _, _), files = run_one(lone, machine, tmp_path, setup)
+    assert code == 0
+    assert files[FOLDER + STATE].startswith(b'{"judged": [')
+
+
 def test_a_pair_offered_once_stays_pending(lone, machine, tmp_path):
     (code, _, _), files = run_one(lone, machine, tmp_path, verdicts([MERGE_M]))
     state = json.loads(files[FOLDER + STATE].replace(b'"last_apply": T', b'"last_apply": 0'))

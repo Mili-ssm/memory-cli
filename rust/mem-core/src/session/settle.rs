@@ -8,8 +8,8 @@
 //! value of another type, [`Outcome::Defer`] of kind byte-exact: the behavior is a crash, exit code 1 and a
 //! traceback whose paths differ) or a JSON text this port's value model does not hold ([`PyValue`]: an integer past
 //! 128 bits, a lone surrogate, nesting past the bound of `syntax`: unported). In the log, the verdicts and the state
-//! the read commands load, `NaN`, the infinities, any float and the booleans are read and printed as Python does;
-//! `apply` still reads its state through `state::read_state`, which hands over a boolean, `NaN` or a repeated key.
+//! the read commands load and the write commands (`pending`, `apply`) change and write back, `NaN`, the infinities, any
+//! float, the booleans and integers to 128 bits are read and printed as Python does ([`state`]).
 //! `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`].
 
 mod apply;
@@ -39,7 +39,7 @@ const TRACEBACK: &str = "a settle value of another type, where Python ends in a 
 const BEYOND: &str = "a settle value whose Python text or number this port does not hold";
 
 /// The subcommand asked for.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Subcommand<'a> {
     /// `settle log [--all]`.
     Log { all: bool },
@@ -47,8 +47,8 @@ pub enum Subcommand<'a> {
     Due { minutes: f64 },
     /// `settle pending [--json]`.
     Pending { json: bool },
-    /// `settle undo N`.
-    Undo { number: i128 },
+    /// `settle undo N`: `N` as `str(int(word))` writes it, whatever its size.
+    Undo { number: String },
     /// `settle apply --verdicts F`.
     Apply { verdicts: &'a str },
 }
@@ -82,7 +82,7 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
         .map_err(|_| unreadable_folders())?;
     let Some(folder) = folder.filter(|folder| is_dir(folder)) else {
         // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due
-        return Ok(match request.subcommand {
+        return Ok(match &request.subcommand {
             Subcommand::Due { .. } => done(String::new(), String::new(), 1),
             Subcommand::Undo { .. } | Subcommand::Apply { .. } => done(
                 String::new(),
@@ -95,8 +95,8 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
     if in_read_only_store(request.store, &[&folder]) {
         return Ok(done(String::new(), format!("{READ_ONLY_MEMORIES}\n"), 2));
     }
-    match request.subcommand {
-        Subcommand::Pending { json } => pending::run(&folder, request, json),
+    match &request.subcommand {
+        Subcommand::Pending { json } => pending::run(&folder, request, *json),
         Subcommand::Undo { number } => undo::run(&folder, request, number),
         Subcommand::Apply { verdicts } => apply::run(&folder, request, verdicts),
         Subcommand::Log { .. } | Subcommand::Due { .. } => read(&folder, request),
@@ -111,9 +111,9 @@ fn unreadable_folders() -> Outcome {
 /// over is decided before the first write; an answer that is an error still comes after the first use, as in Python.
 fn read(folder: &Path, request: &Request) -> Result<Outcome, Outcome> {
     let (state, init) = load_state(folder)?;
-    let answer = match request.subcommand {
+    let answer = match &request.subcommand {
         Subcommand::Log { all } => read_log(folder).and_then(|log| {
-            let lines = listing(&state, &log, all).map_err(deferred)?;
+            let lines = listing(&state, &log, *all).map_err(deferred)?;
             Ok(Outcome::Done {
                 stdout: if lines.is_empty() {
                     String::new()
@@ -125,7 +125,7 @@ fn read(folder: &Path, request: &Request) -> Result<Outcome, Outcome> {
             })
         }),
         Subcommand::Due { minutes } => {
-            match due(folder, &state, minutes, request).map_err(deferred)? {
+            match due(folder, &state, *minutes, request).map_err(deferred)? {
                 Some(count) => Ok(done(format!("{count}\n"), String::new(), 0)),
                 None => Ok(done(String::new(), String::new(), 1)),
             }

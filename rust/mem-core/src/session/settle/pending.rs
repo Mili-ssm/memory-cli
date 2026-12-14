@@ -5,7 +5,7 @@
 //! of the store's `.gitignore` when a `.git` is there, see [`first_use`]), loads the memories, finds the pairs and
 //! writes the state again. The port does the same writes in the same order. A lock, state or `.gitignore` Python
 //! cannot use is answered with its words, under the lock, which is created first as in Python. What the port cannot
-//! match (a state it cannot write back, see [`super::state`]) is [`Outcome::Defer`], decided from a read before
+//! match (a state outside the value model, see [`super::state`]) is [`Outcome::Defer`], decided from a read before
 //! the lock is opened, so a deferral leaves nothing behind. The memories and the state are read again under the
 //! lock, as Python reads them there; a change in between that the port cannot handle defers too, and the lock file
 //! left is the one Python takes.
@@ -17,9 +17,10 @@ mod tests;
 
 use super::first_use::{self, Init, replace_state};
 use super::found::{self, Found, pair_key, pending, sides, unjudged};
-use super::state::{Json, State, Stored, read_state, sorted_unique};
+use super::state::{State, Stored, read_state, sorted_unique, strings};
 use super::{Request, lock};
 use crate::memories::{Outcome, Scope, defer_unported, done, load_memories};
+use crate::py::json::value::PyValue;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -89,21 +90,23 @@ fn offer(
     found: &[Found],
     unjudged: Vec<String>,
     now: f64,
-) -> Result<Vec<(&'static str, Json)>, Outcome> {
+) -> Result<Vec<(&'static str, PyValue)>, Outcome> {
     if found.is_empty() {
         let judged = state.judged().into_iter().map(str::to_owned);
         let all = sorted_unique(judged.chain(unjudged).collect());
         return Ok(vec![
-            ("judged", Json::strings(all)),
-            ("offered", Json::Null),
-            ("offered_pairs", Json::Null),
-            ("offers", Json::Obj(Vec::new())),
-            ("last_apply", Json::Float(now)),
+            ("judged", strings(all)),
+            ("offered", PyValue::Null),
+            ("offered_pairs", PyValue::Null),
+            ("offers", PyValue::Dict(Vec::new())),
+            ("last_apply", PyValue::Float(now)),
         ]);
     }
+    // `state.get("offers") or {}`: any false value is no offers
     let before = match state.get("offers") {
-        None | Some(Json::Null) => &[][..],
-        Some(Json::Obj(pairs)) => pairs.as_slice(),
+        None => &[][..],
+        Some(PyValue::Dict(pairs)) => pairs.as_slice(),
+        Some(other) if !other.truthy() => &[][..],
         Some(_) => return defer_unported("offers that are not a table of counts"),
     };
     let mut offers = Vec::new();
@@ -111,21 +114,23 @@ fn offer(
         let key = pair_key(&pair.a, &pair.b);
         let count = match before.iter().find(|(name, _)| *name == key) {
             None => 0,
-            Some((_, Json::Int(count))) => *count,
-            Some(_) => return defer_unported("an offer count that is not an integer"),
+            Some((_, count)) => match count.as_int() {
+                Some(count) => count,
+                None => return defer_unported("an offer count that is not an integer"),
+            },
         };
         let Some(next) = count.checked_add(1) else {
             return defer_unported("an offer count too large");
         };
-        offers.push((key, Json::Int(next)));
+        offers.push((key, PyValue::Int(next)));
     }
     let pairs = found.iter().map(|pair| {
         let (first, second) = sides(&pair.a, &pair.b);
-        Json::strings([first, second])
+        strings([first, second])
     });
     Ok(vec![
-        ("offered", Json::strings(unjudged)),
-        ("offered_pairs", Json::List(pairs.collect())),
-        ("offers", Json::Obj(offers)),
+        ("offered", strings(unjudged)),
+        ("offered_pairs", PyValue::List(pairs.collect())),
+        ("offers", PyValue::Dict(offers)),
     ])
 }

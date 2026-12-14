@@ -41,7 +41,7 @@ fn refuse(code: i32, message: &str) -> Planned {
 }
 
 /// Runs the command in the memories `folder`.
-pub(super) fn run(folder: &Path, request: &Request, number: i128) -> Result<Outcome, Outcome> {
+pub(super) fn run(folder: &Path, request: &Request, number: &str) -> Result<Outcome, Outcome> {
     // a refusal is answered under the locks, which Python takes first; only a hand-over is decided here
     if let Err(deferral @ Outcome::Defer(_)) = plan(folder, number) {
         return Err(deferral);
@@ -54,7 +54,7 @@ pub(super) fn run(folder: &Path, request: &Request, number: i128) -> Result<Outc
 }
 
 /// What Python does with both locks held: read again, check, write, print.
-fn under_lock(folder: &Path, request: &Request, number: i128) -> Result<Outcome, Outcome> {
+fn under_lock(folder: &Path, request: &Request, number: &str) -> Result<Outcome, Outcome> {
     let items = match plan(folder, number)? {
         Planned::Refused(outcome) => return Ok(outcome),
         Planned::Undo(items) => items,
@@ -85,7 +85,7 @@ fn under_lock(folder: &Path, request: &Request, number: i128) -> Result<Outcome,
 }
 
 /// `_undoable` and `_checked_entry` over what is on disk. `Err` is a deferral.
-fn plan(folder: &Path, number: i128) -> Result<Planned, Outcome> {
+fn plan(folder: &Path, number: &str) -> Result<Planned, Outcome> {
     let log = read_log(folder)?;
     let mut undone: HashMap<i128, &PyValue> = HashMap::new();
     for entry in &log {
@@ -93,9 +93,12 @@ fn plan(folder: &Path, number: i128) -> Result<Planned, Outcome> {
             undone.insert(target, entry.get("date").unwrap_or(&PyValue::Null));
         }
     }
-    let found = log
-        .iter()
-        .find(|entry| integer(entry.get("seq")) == Some(number));
+    // a log holds no number past 128 bits ([`read_log`] hands such a line over), so none matches one
+    let wanted = number.parse::<i128>().ok();
+    let found = wanted.and_then(|wanted| {
+        log.iter()
+            .find(|entry| integer(entry.get("seq")) == Some(wanted))
+    });
     let Some(entry) = found else {
         return Ok(refuse(2, &format!("no settling {number}")));
     };
@@ -103,7 +106,10 @@ fn plan(folder: &Path, number: i128) -> Result<Planned, Outcome> {
     if matches!(entry.get("seq"), Some(PyValue::Bool(_))) {
         return defer_unported("a settling numbered by a truth value");
     }
-    if let Some(date) = undone.get(&number).filter(|date| date.truthy()) {
+    if let Some(date) = wanted
+        .and_then(|wanted| undone.get(&wanted))
+        .filter(|date| date.truthy())
+    {
         return Ok(refuse(
             2,
             &format!("settling {number} was already undone on {}", date.to_text()),
@@ -131,7 +137,7 @@ fn plan(folder: &Path, number: i128) -> Result<Planned, Outcome> {
     Ok(Planned::Undo(items))
 }
 
-fn nothing(number: i128) -> Planned {
+fn nothing(number: &str) -> Planned {
     refuse(
         1,
         &format!("settling {number} changed no record: nothing to undo"),
@@ -146,7 +152,7 @@ fn plain(handle: &str) -> bool {
 /// `_checked_entry`: the record and its log entry, once both are as the settling left them; the refusal when not.
 fn checked(
     folder: &Path,
-    number: i128,
+    number: &str,
     decision: &str,
     (handle, shas): (&str, &PyValue),
 ) -> Result<Result<Item, Planned>, Outcome> {
