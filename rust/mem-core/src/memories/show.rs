@@ -85,7 +85,7 @@ fn days_between(since: &str, until: &str) -> Option<i32> {
 }
 
 /// `_tally_line`.
-fn tally_line(number: usize, tally: &Tally, until: &str) -> Option<String> {
+pub(super) fn tally_line(number: usize, tally: &Tally, until: &str) -> Option<String> {
     let days = days_between(&tally.since, until)?;
     Some(format!(
         "version {number} since {} ({days} day{}): worked {}, failed {}: {}",

@@ -2,12 +2,14 @@
 //! `_curate_*_lines` it joins, `_grouped_pairs`, `_by_reason`, `_tagged`).
 //!
 //! Pure: the decision items, the loaded memories and the lifetimes arrive as arguments. What Python words from a
-//! tally of versions (`_curate_worse_lines`) is [`Unsupported`] where it would print, so the caller hands the call
-//! to Python.
+//! tally of versions (`_curate_worse_lines`) is [`Unsupported`] only for a date it cannot subtract, so the caller
+//! hands the call to Python.
 
 use crate::memories::curation::Decisions;
+use crate::memories::rules::choose;
 use crate::memories::search::{Stage, stage};
-use crate::memories::sightings::{got_worse, projects, sessions};
+use crate::memories::show::tally_line;
+use crate::memories::sightings::{Tally, got_worse, projects, reword_note, sessions, tallies};
 use crate::memories::{
     Memory, SHORT_LIMIT, Scope, Unsupported, differing_words, quarantined, standing,
 };
@@ -38,6 +40,12 @@ pub(super) struct Settings<'a> {
     /// The project has a folder for syntheses with none in it, and `--global` was not asked: the "none yet" block
     /// may print.
     pub(super) no_project_synthesis: bool,
+    /// Both scopes as loaded, superseded memories included: the cap of the rules block counts what the scope not
+    /// asked for holds too.
+    pub(super) raw_project: &'a [Memory],
+    pub(super) raw_global: &'a [Memory],
+    /// `MEM_LOADED_RULES=off` (`_rules_off`).
+    pub(super) rules_off: bool,
 }
 
 /// `counted`: `1 file`, `2 files`.
@@ -348,17 +356,70 @@ fn awaiting_lines(live: &[&Memory]) -> Vec<String> {
     out
 }
 
-/// `_curate_worse_lines`: a lesson whose balance got worse is printed with its tallies, which this port does not
-/// read; the call goes to Python when the queue would hold one.
-fn worse_check(scopes: &[Scoped<'_>]) -> Result<(), Unsupported> {
-    if scopes
+/// `_curate_worse_lines`: the lessons whose balance got worse that the rules block loads, or leaves out over the
+/// cap, among the scopes asked, with the last two tallies of each.
+fn worse_lines(scopes: &[Scoped<'_>], settings: &Settings<'_>) -> Result<Vec<String>, Unsupported> {
+    let choice = choose(settings.raw_project, settings.raw_global, settings.today);
+    let found = choice
+        .loaded
         .iter()
-        .flat_map(|s| &s.memories)
-        .any(|m| got_worse(m))
-    {
-        return Err(Unsupported::fixed("a lesson whose balance got worse"));
+        .map(|m| (*m, true))
+        .chain(choice.over_the_limit().map(|m| (m, false)));
+    let worse: Vec<(&Memory, bool)> = found
+        .filter(|(m, _)| {
+            got_worse(m) && m.superseded_by.is_none() && scopes.iter().any(|s| s.scope == m.scope)
+        })
+        .collect();
+    if worse.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(())
+    let mut out = vec![
+        "balance got worse after loading (decide: reword it or go back with mem memory edit <h> --short, drop it with mem forget <h>, or keep the wording with mem triage accept <h>)".to_owned(),
+    ];
+    for (m, loaded) in worse {
+        let state = if settings.rules_off {
+            "rules off"
+        } else if loaded {
+            "loaded"
+        } else {
+            "left out by the cap"
+        };
+        let note = reword_note(m);
+        let note = if note.is_empty() {
+            note
+        } else {
+            format!("; {note}")
+        };
+        out.push(format!(
+            "  m:{}  {state}{note}  {}",
+            m.handle,
+            preview(&m.claim)
+        ));
+        out.extend(tally_lines(m, settings.today)?);
+    }
+    Ok(out)
+}
+
+/// The last two tallies of a lesson, each up to the day of the next version, the last up to today.
+fn tally_lines(memory: &Memory, today: &str) -> Result<Vec<String>, Unsupported> {
+    let all = tallies(memory);
+    let first = all.len().saturating_sub(2);
+    let found: &[Tally] = &all[first..];
+    let ends = found
+        .iter()
+        .skip(1)
+        .map(|t| t.since.as_str())
+        .chain([today]);
+    found
+        .iter()
+        .zip(ends)
+        .enumerate()
+        .map(|(i, (tally, end))| {
+            tally_line(first + i + 1, tally, end)
+                .map(|line| format!("    {line}"))
+                .ok_or_else(|| Unsupported::fixed("a day Python's date arithmetic overflows on"))
+        })
+        .collect()
 }
 
 fn quarantine_lines(every: &[&Memory]) -> Vec<String> {
@@ -491,12 +552,11 @@ fn no_synthesis_lines(scopes: &[Scoped<'_>], today: &str) -> Vec<String> {
 /// `_curate_report`: every decision the owner or the pipeline has to take, as the lines `mem curate` prints.
 ///
 /// # Errors
-/// [`Unsupported`] for a lesson whose balance got worse, which Python prints with its tallies.
+/// [`Unsupported`] for a day Python's date arithmetic overflows on, in the tallies of a lesson that got worse.
 pub(super) fn lines(
     scopes: &[Scoped<'_>],
     settings: &Settings<'_>,
 ) -> Result<Vec<String>, Unsupported> {
-    worse_check(scopes)?;
     let every: Vec<&Memory> = scopes
         .iter()
         .flat_map(|s| s.memories.iter().copied())
@@ -520,6 +580,7 @@ pub(super) fn lines(
     out.extend(seen_lines(scopes));
     out.extend(stale_lines(scopes));
     out.extend(awaiting_lines(&live));
+    out.extend(worse_lines(scopes, settings)?);
     out.extend(quarantine_lines(&every));
     out.extend(unconfirmed_lines(&live, &unconfirmed));
     out.extend(unread_lines(&live));

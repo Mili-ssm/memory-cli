@@ -26,11 +26,19 @@ pub struct Choice<'a> {
     pub unready: usize,
 }
 
-impl Choice<'_> {
+impl<'a> Choice<'a> {
     /// `got_worse` lessons among the loaded ones.
     #[must_use]
     pub fn worse_loaded(&self) -> usize {
         self.loaded.iter().filter(|m| got_worse(m)).count()
+    }
+
+    /// The lessons that would load but did not fit the limit, in order.
+    pub fn over_the_limit(&self) -> impl Iterator<Item = &'a Memory> + '_ {
+        self.left
+            .iter()
+            .filter(|(_, why)| *why == OVER)
+            .map(|(m, _)| *m)
     }
 }
 
