@@ -68,15 +68,15 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Err(done) = cli::sandbox_gate(&env, "unify", &[("body_file", words.body_file)]) {
         return done;
     }
-    let root = cli::resolve_store(root_arg, &env)?;
-    if root.is_none() {
-        return cli::refuse_no_store(&env);
-    }
+    let root = match cli::writable_store_folder(root_arg, &env, "unify") {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     let cwd = std::env::current_dir().ok();
     let today = config::today(&env);
     let request = UnifyRequest {
         env: &env,
-        store: root.as_deref(),
+        store: Some(&root),
         cwd: cwd.as_deref(),
         keep: words.keep,
         others: &words.others,

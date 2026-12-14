@@ -25,12 +25,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["rename"]).or_not_mine()?;
     let (note, new_stem) = words(rest).or_unparsed(&["rename"], rest)?;
     let env = Env::from_process();
-    let root = cli::resolve_store(root_arg, &env)?;
-    if root.is_none() {
-        return cli::refuse_no_store(&env);
-    }
+    let root = match cli::writable_store_folder(root_arg, &env, "rename") {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     let request = RenameRequest {
-        store: root.as_deref(),
+        store: Some(&root),
         note,
         new_stem,
         new_group: &cli::new_group,

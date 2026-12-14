@@ -212,6 +212,27 @@ pub(crate) fn store_folder_refusing(root_arg: Option<&str>, env: &Env) -> Result
     }
 }
 
+/// [`store_folder_refusing`] for a command that writes to the store (`_store_refusal`): a store folder without its
+/// marker is refused in Python's words, naming `command` (the top-level word) and exit 2. `None` (Python answers)
+/// when the marker's `stat` raises there.
+pub(crate) fn writable_store_folder(
+    root_arg: Option<&str>,
+    env: &Env,
+    command: &str,
+) -> Result<PathBuf, Handled> {
+    let root = store_folder_refusing(root_arg, env)?;
+    let marker = root.join(config::STORE_MARKER);
+    if files::stat_raises(&marker) {
+        return Err(unported("a store marker Python cannot stat"));
+    }
+    if !files::is_file(&marker) {
+        return Err(Ok(refuse(&format!(
+            "{command} writes to the store, which is read-only: it has no mem-store.yaml (create a store with \"mem init\")."
+        ))));
+    }
+    Ok(root)
+}
+
 /// `_store_refusal` for a store path that is no folder: the line Python prints and the exit status 2; `None` when
 /// Python must answer (a `stat` it raises on, a path that is not text).
 pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
