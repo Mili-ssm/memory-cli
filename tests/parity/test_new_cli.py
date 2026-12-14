@@ -426,7 +426,6 @@ DEFERRED = {
         {},
         both(body_of("Text\n"), write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n")),
     ),
-    "part-of": ([*knowledge(), "--part-of", "s:a#b"], {}, None),
     "unknown-topic": (knowledge(topics="nowhere"), {}, None),
     "topic-without-root": (knowledge(topics="loose"), {}, None),
     "dangling-link-as-note": (knowledge(), {}, dangling_note),
