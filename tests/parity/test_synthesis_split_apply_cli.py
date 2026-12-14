@@ -476,9 +476,6 @@ def a_symlinked_history(work: Path) -> None:
 DEFERRED = {
     "an-unreadable-json": (preview(), raw_proposal("{not json")),
     "a-json-python-reads-more-of": (preview(), raw_proposal('{"a": NaN}')),
-    # a heading with a letter outside ASCII goes into the `See also` link of the parent, and a link label that is not
-    # ASCII is a part this port does not judge (`sources.rs`); a new destination would also need the YAML emitter
-    "a-child-heading-with-an-accent": (preview(), "heading-with-accent"),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "a-child-heading-the-pythons-disagree-on": (preview(), "heading-unvouched"),
     "a-lost-figure": (preview(), "lost-figure"),
@@ -573,6 +570,11 @@ def test_a_refusal_of_python_is_answered_as_python_answers_it(case, lone, machin
         setup = deferral_setup(machine, setup)
     (code, out, err), _ = run_both(lone, machine, tmp_path, args, setup, journal_left=True)
     assert (code, out) == (2, "") and err.startswith("mem: "), (code, out, err)
+
+
+def test_a_child_heading_with_an_accent_is_split_as_python_splits_it(lone, machine, tmp_path):
+    """The accent goes into the `See also` link label of the parent: a part judged natively (`sources.rs`)."""
+    run_both(lone, machine, tmp_path, preview(), deferral_setup(machine, "heading-with-accent"))
 
 
 @pytest.mark.parametrize("case", DEFERRED, ids=str)
