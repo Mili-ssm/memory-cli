@@ -20,6 +20,8 @@ pub(in crate::memories) struct Scopes<'a> {
     cwd: PathBuf,
     /// The project root, when the working folder is in one.
     pub(in crate::memories) root: Option<PathBuf>,
+    /// The folder the project's memories were read from (`memory_folder(root)`).
+    pub(in crate::memories) project_folder: Option<PathBuf>,
     pub(in crate::memories) project: Vec<Memory>,
     pub(in crate::memories) global: Vec<Memory>,
 }
@@ -39,13 +41,16 @@ pub(in crate::memories) fn load<'a>(
     let Ok(root) = folders.project_root(cwd, None) else {
         return defer_unported("a project root Python resolves with side effects");
     };
-    let project = match &root {
+    let (project_folder, project) = match &root {
         Some(root) => match folders.memory_folder_or_stop(root) {
-            Ok(Ok(folder)) => load_memories(&folder, Scope::Project),
+            Ok(Ok(folder)) => {
+                let memories = load_memories(&folder, Scope::Project);
+                (Some(folder), memories)
+            }
             Ok(Err(message)) => return Err(refuse_unreachable(&message)),
             Err(_) => return defer_unported("a linked project folder"),
         },
-        None => Vec::new(),
+        None => (None, Vec::new()),
     };
     let global = match folders.memories_root(store) {
         Ok(Some(folder)) => load_memories(&folder, Scope::Global),
@@ -56,6 +61,7 @@ pub(in crate::memories) fn load<'a>(
         folders,
         cwd: cwd.to_path_buf(),
         root,
+        project_folder,
         project,
         global,
     })

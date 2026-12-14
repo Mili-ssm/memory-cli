@@ -2,8 +2,9 @@
 //!
 //! `mem memories`, native for the exact spellings of `--project NAME | --global | --all`, `--kind KIND`, `--dead`,
 //! `--names`, `--quarantine`, `--pretty`, `--full`, `--limit N` and `--offset N`, each at most once. Everything else
-//! (an `=` form, an abbreviation, `--help`, a parse error) goes to `mem-py` unchanged, and so does a project that is
-//! not registered. `--pretty --full` wraps claims to the terminal width: `COLUMNS`, else 100 when stdout is not a
+//! (an `=` form, an abbreviation, `--help`, a parse error) goes to `mem-py` unchanged, and so does a project name that is not ASCII or whose links the store holds in a form
+//! Python reports a problem about. A project that is registered, or linked by slug or alias, is read here; one that is
+//! neither is refused in Python's words. `--pretty --full` wraps claims to the terminal width: `COLUMNS`, else 100 when stdout is not a
 //! terminal; a terminal is Python's to measure.
 
 use crate::cli;

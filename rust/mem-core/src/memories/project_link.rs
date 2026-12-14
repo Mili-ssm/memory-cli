@@ -14,6 +14,7 @@ mod mover;
 mod store;
 mod unlink;
 
+pub(in crate::memories) use store::stored_folder;
 pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 
 use super::command::{Outcome, defer_unported, done, refuse_unreachable};
