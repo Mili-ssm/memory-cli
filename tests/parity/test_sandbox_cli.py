@@ -59,6 +59,7 @@ WINDOWS_ONLY = pytest.mark.skipif(
 # refusal trigger (a file option, `--url` or the projects line); the others only have to be unchanged by the sandbox.
 REFUSING = {
     "edit::new::run": "sandbox_gate",
+    "edit::unify::run": "sandbox_gate",
     "edit::synthesis::run": "sandbox_gate",
     "edit::integrate::run": "sandbox_gate",
     "edit::project_synthesis::run": "sandbox_gate",
@@ -161,6 +162,7 @@ FILE_COMMANDS: dict[str, Callable[[str], list[str]]] = {
         path,
     ],
     "synthesis-integrate": lambda path: ["synthesis", "integrate", path],
+    "unify": lambda path: ["unify", "queues", "caches", "--body-file", path],
     "project-synthesis": lambda path: [
         *("project-synthesis", "add", "plans", "The plan", "--paths", "src/a.py"),
         *("--body-file", path),
@@ -295,6 +297,7 @@ OPTION_OF = {
     "synthesis-add": "body-file",
     "synthesis-append": "body-file",
     "synthesis-integrate": "file",
+    "unify": "body-file",
     "project-synthesis": "body-file",
 }
 COMMAND = pytest.mark.parametrize("name", FILE_COMMANDS)
