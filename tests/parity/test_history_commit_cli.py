@@ -769,7 +769,9 @@ def test_a_listing_of_a_store_that_is_a_file_is_refused_as_not_existing(lone, ma
     def file_store(work: Path) -> None:
         write(work / "home" / "afile", "x")
 
-    code, _, err = run_one(lone, machine, tmp_path, ["--root", "../afile", "history"], file_store)
+    # the platform's separator: a `/` path on Windows is one Python prints with backslashes, which the port hands over
+    up = os.path.join("..", "afile")
+    code, _, err = run_one(lone, machine, tmp_path, ["--root", up, "history"], file_store)
     assert code == 2 and err.startswith("mem: the store folder does not exist: ")
 
 
