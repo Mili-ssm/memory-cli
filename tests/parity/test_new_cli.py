@@ -395,6 +395,15 @@ def bad_markers(work: Path) -> None:
     path.write_text("<!-- hub:index:start -->\n", encoding="utf-8")
 
 
+def doubled_markers(work: Path) -> None:
+    path = work / "home" / "store" / "knowledge" / "README.md"
+    path.write_text(
+        "<!-- hub:index:start -->\n<!-- hub:index:start -->\n<!-- hub:index:end -->\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def existing_folder(work: Path) -> None:
     (work / "home" / "store" / "research" / "2026-12-cache-study").mkdir()
 
@@ -420,9 +429,6 @@ def folder_is_file(work: Path) -> None:
 
 
 DEFERRED = {
-    "body-missing": ([*knowledge(), "--body-file", "nowhere.txt"], {}, None),
-    "body-blank": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("  \n\n")),
-    "body-fence": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("---\nx\n")),
     "unknown-topic": (knowledge(topics="nowhere"), {}, None),
     "topic-without-root": (knowledge(topics="loose"), {}, None),
     "dangling-link-as-note": (knowledge(), {}, dangling_note),
@@ -441,7 +447,6 @@ DEFERRED = {
     "bad-url": (literature(url="ftp://x"), {}, None),
     "research-bad-name": (research(slug="Not Ok"), {}, None),
     "skipped-note": (knowledge(), {}, broken_note),
-    "refused-index": (knowledge(), {}, bad_markers),
     "missing-option": (knowledge()[:-2], {}, None),
     "bad-choice": (knowledge(level="deep"), {}, None),
     "help": (["new", "--help"], {}, None),
@@ -522,6 +527,22 @@ def test_a_scan_refusal_is_worded_as_python_words_it(case, lone, machine, tmp_pa
     assert code == expected and not out and err.startswith("mem: ")
 
 
+INDEX_REFUSED = {
+    "stray-start-marker": bad_markers,
+    "doubled-start-marker": doubled_markers,
+}
+
+
+@pytest.mark.parametrize("case", list(INDEX_REFUSED))
+def test_a_refused_index_after_the_write_is_worded_as_python_words_it(
+    case, lone, machine, tmp_path
+):
+    """Python writes the note, then refuses the index it cannot render (exit 1): the note stays."""
+    code, out, err = run_one(lone, machine, tmp_path, knowledge(), setup=INDEX_REFUSED[case])
+    assert (code, out) == (1, "")
+    assert err.startswith("mem: knowledge/cache/queues-need-limits.md was created but the index")
+
+
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
@@ -535,10 +556,34 @@ def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):
     assert code == 0
 
 
+BODY_REFUSED = {
+    "missing": ("nowhere.txt", None, "cannot read the body: "),
+    "blank": ("body.txt", body_of("  \n\n"), "the body is empty\n"),
+    "fence": (
+        "body.txt",
+        body_of("---\nx\n"),
+        "the body starts with a frontmatter fence: pass the text after the frontmatter\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(BODY_REFUSED))
+def test_a_body_file_python_refuses_is_refused_as_python_refuses_it(case, lone, machine, tmp_path):
+    source, setup, message = BODY_REFUSED[case]
+    code, out, err = run_one(
+        lone, machine, tmp_path, [*knowledge(), "--body-file", source], setup=setup
+    )
+    assert (code, out) == (1, "")
+    assert err.startswith(f"mem: {message}")
+
+
 @pytest.mark.parametrize("blank", ["", "\n", " \r\n\t\n"], ids=["empty", "newline", "whitespace"])
-def test_a_blank_body_on_stdin_goes_to_python(blank, lone, beside, machine, tmp_path):
-    """Python refuses a blank body. The input is given, not inherited: an inherited stdin differs per runner."""
-    defers((lone, beside, machine, tmp_path), [*knowledge(), "--body-file", "-"], stdin=blank)
+def test_a_blank_body_on_stdin_is_refused_as_python_refuses_it(blank, lone, machine, tmp_path):
+    """The input is given, not inherited: an inherited stdin differs per runner."""
+    code, out, err = run_one(
+        lone, machine, tmp_path, [*knowledge(), "--body-file", "-"], stdin=blank
+    )
+    assert (code, out, err) == (1, "", "mem: the body is empty\n")
 
 
 def test_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):

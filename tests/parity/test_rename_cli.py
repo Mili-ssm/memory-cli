@@ -422,6 +422,30 @@ def test_a_markdown_file_that_cannot_be_read_stops_the_rename(lone, machine, tmp
     )
 
 
+INDEX_REFUSED = {
+    "stray-start-marker": stored("knowledge/README.md", "<!-- hub:index:start -->\n"),
+    "doubled-start-marker": stored(
+        "knowledge/README.md",
+        "<!-- hub:index:start -->\n<!-- hub:index:start -->\n<!-- hub:index:end -->\n",
+    ),
+    "end-before-start": stored(
+        "knowledge/cache/README.md", "<!-- hub:index:end -->\n<!-- hub:index:start -->\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(INDEX_REFUSED))
+def test_a_refused_index_after_the_rename_is_worded_as_python_words_it(
+    case, lone, machine, tmp_path
+):
+    """Python renames, then refuses the index it cannot render (exit 1): the note stays renamed, nothing is logged."""
+    code, out, err = renamed(
+        (lone, machine, tmp_path), rename("lonely-note", "alone-note"), INDEX_REFUSED[case]
+    )
+    assert (code, out) == (1, "")
+    assert err.startswith("mem: knowledge/queue/alone-note.md was renamed but the index")
+
+
 def locked_file(work: Path) -> None:
     (store_of(work) / "docs" / "guide.md").chmod(stat.S_IREAD)
 

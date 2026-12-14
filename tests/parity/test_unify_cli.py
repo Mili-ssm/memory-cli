@@ -624,6 +624,29 @@ DEFERRED = {
 }
 
 
+INDEX_REFUSED = {
+    "stray-start-marker": stored("knowledge/README.md", "<!-- hub:index:start -->\n"),
+    "doubled-start-marker": stored(
+        "knowledge/README.md",
+        "<!-- hub:index:start -->\n<!-- hub:index:start -->\n<!-- hub:index:end -->\n",
+    ),
+    "end-before-start": stored(
+        "knowledge/cache/README.md", "<!-- hub:index:end -->\n<!-- hub:index:start -->\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(INDEX_REFUSED))
+def test_a_store_whose_index_is_refused_is_unified_as_python_unifies_it(
+    case, lone, machine, tmp_path
+):
+    code, out, err = unified(
+        (lone, machine, tmp_path), unify("alpha-note", "beta-note"), INDEX_REFUSED[case]
+    )
+    assert (code, out) == (1, "")
+    assert err.startswith("mem: the unified notes have 1 problems, so nothing was written:\n")
+
+
 def test_a_store_without_its_marker_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     code, out, err = unified(
         (lone, machine, tmp_path), unify("alpha-note", "beta-note"), without_the_marker
