@@ -947,6 +947,12 @@ NATIVE_STDIN = {
     "add-1mib": (DASH_ADD, part("x" * (1 << 20)), {}),
     "append-1mib": (DASH_APPEND, "y" * (1 << 20) + "\n", {}),
 }
+# Python's text-mode standard input on Windows turns a lone carriage return into a line break: the binary forwards it
+FORWARDED_ON_WINDOWS = (
+    {"lone-cr-kept-by-python-on-unix": NATIVE_STDIN.pop("lone-cr-kept-by-python-on-unix")}
+    if sys.platform == "win32"
+    else {}
+)
 
 
 @pytest.mark.parametrize("case", list(NATIVE_STDIN))
@@ -968,9 +974,7 @@ FORWARDED = {
     "sandbox": (DASH_ADD, part(), {"env": {"MEM_SANDBOX": "1"}}),
     "note-option": ([*DASH_ADD, "--note-slug", "n"], part(), {}),
 }
-# Python's text-mode standard input on Windows turns a lone carriage return into a line break: the binary forwards it
-if sys.platform == "win32":
-    FORWARDED["lone-cr-kept-by-python-on-unix"] = NATIVE_STDIN.pop("lone-cr-kept-by-python-on-unix")
+FORWARDED.update(FORWARDED_ON_WINDOWS)
 
 
 REFUSED_FROM_STDIN = {
