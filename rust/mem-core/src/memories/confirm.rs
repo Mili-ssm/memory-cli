@@ -80,7 +80,7 @@ struct Decision {
 fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     let root = scopes.root.clone();
     let memory = scopes.chosen(call.handle, call.is_global, Naming::GlobalFlag)?;
-    scopes.unreadable(call.env, memory)?;
+    scopes.refuse_unreadable(call.env, memory)?;
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     if in_read_only_store(call.store, &[path]) {
         return defer_unported("a record in a read-only store");

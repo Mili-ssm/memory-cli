@@ -60,16 +60,9 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
         return defer_unported("a pair that is not two records");
     };
     let both = [first, second];
-    for memory in both {
-        scopes.unreadable(call.env, memory)?;
-        if in_read_only_store(
-            call.store,
-            &[memory.path.as_deref().unwrap_or(Path::new(""))],
-        ) {
-            return defer_unported("a record in a read-only store");
-        }
-    }
-    writable_records(call.store, both)?;
+    writable_records_with(call.store, both, |memory| {
+        scopes.refuse_unreadable(call.env, memory)
+    })?;
     if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
         return Err(refused);
     }
@@ -99,13 +92,27 @@ impl Located {
     }
 }
 
-/// Both records are readable and outside a read-only store.
+/// Both records are readable and outside a read-only store; an unreadable one is a deferral (a caller with no
+/// environment to word Python's refusal).
 pub(super) fn writable_records(store: Option<&Path>, both: [&Memory; 2]) -> Result<(), Outcome> {
-    for memory in both {
-        let path = memory.path.as_deref().unwrap_or(Path::new(""));
+    writable_records_with(store, both, |memory| {
         if memory.error.is_some() {
             return defer_unported("an unreadable record");
         }
+        Ok(())
+    })
+}
+
+/// `writable_records` with the answer to an unreadable record given by `unreadable` (`Ok` when it is readable).
+/// Each record is checked whole, as Python does: unreadable first, then the read-only store.
+pub(super) fn writable_records_with(
+    store: Option<&Path>,
+    both: [&Memory; 2],
+    unreadable: impl Fn(&Memory) -> Result<(), Outcome>,
+) -> Result<(), Outcome> {
+    for memory in both {
+        unreadable(memory)?;
+        let path = memory.path.as_deref().unwrap_or(Path::new(""));
         if in_read_only_store(store, &[path]) {
             return defer_unported("a record in a read-only store");
         }

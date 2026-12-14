@@ -90,7 +90,7 @@ impl Scopes<'_> {
     /// `_memory_refused`, its first half: a record that could not be read is refused as Python words it, `mem:
     /// <shown path>: <error>`. A YAML error whose text this port cannot give as PyYAML does, and a location
     /// `shown_path` resolves differently, are deferred.
-    pub(in crate::memories) fn unreadable(
+    pub(in crate::memories) fn refuse_unreadable(
         &self,
         env: &Env,
         memory: &Memory,
