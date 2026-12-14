@@ -6,7 +6,7 @@
 //! The command runs in Python's order: the write lock, the memories of the project and of the global scope, the
 //! refusals, the scan of the note, the option checks, the log line, the writes, the registry refresh of the
 //! project, the usage line. Everything the port cannot answer the way Python does (a handle that is not in the
-//! chosen scope, so parents and children must be read, an unreadable record, settings Python cannot be matched on, a registry it cannot write back, a note a scan refuses or cannot vouch for) is decided before the lock is taken and returns [`Outcome::Defer`], so the caller hands the whole
+//! chosen scope, so parents and children must be read, an unreadable record, settings with a problem only Python can word, a registry it cannot write back, a note a scan refuses or cannot vouch for) is decided before the lock is taken and returns [`Outcome::Defer`], so the caller hands the whole
 //! command to Python and no lock file or state folder exists. The decision is made again under the lock: what
 //! another writer changed meanwhile is read, and a refusal is answered there, as Python does.
 
