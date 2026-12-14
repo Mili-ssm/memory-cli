@@ -15,7 +15,7 @@
 mod detached;
 mod input;
 mod offload_policy;
-mod payload;
+pub(in crate::hooks) mod payload;
 pub(in crate::hooks) mod post_compact;
 mod pre_compact;
 mod session_end;

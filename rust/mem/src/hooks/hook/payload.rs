@@ -24,13 +24,19 @@ pub(super) fn source(payload: Option<&Map<String, Value>>) -> Option<&str> {
 
 /// `cwd_of`: the payload's `cwd` when it is an existing folder, else the current folder. `None` when the folder named
 /// would be spelled differently by Python's `Path` (relative, `//`, `.`, a trailing slash): Python answers then.
-pub(super) fn project_folder(
+pub(in crate::hooks) fn project_folder(
     payload: Option<&Map<String, Value>>,
     current: &Path,
 ) -> Option<PathBuf> {
     let named = payload
         .and_then(|map| map.get("cwd"))
-        .and_then(Value::as_str)
+        .and_then(Value::as_str);
+    folder_named(named, current)
+}
+
+/// [`project_folder`] for the `cwd` text already taken from the payload.
+pub(in crate::hooks) fn folder_named(named: Option<&str>, current: &Path) -> Option<PathBuf> {
+    let named = named
         .filter(|value| !value.is_empty())
         .map(Path::new)
         .filter(|folder| folder.is_dir());
