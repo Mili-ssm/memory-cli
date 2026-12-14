@@ -23,18 +23,16 @@ mod screen;
 mod text;
 mod transcript;
 
+use super::command::end::{End, EndFlags, end_choice, span_parses};
 use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
     Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_unported, done, in_read_only_store,
-    log_usage_line, plan_registry, plus_days, refresh_registry, refuse_unreachable, run_locked,
-    strict_date,
+    log_usage_line, plan_registry, refresh_registry, refuse_unreachable, run_locked, strict_date,
 };
 use super::model::short_is_backed;
-use super::{
-    MANUAL, Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic,
-};
+use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter;
@@ -93,8 +91,22 @@ pub struct Call<'a> {
     pub outcome: Option<&'a str>,
     /// `--seen-on`: a date as typed.
     pub seen_on: Option<&'a str>,
-    /// `--until` or `--valid-until`: a date as typed.
+    /// `--until`: a date as typed.
     pub until: Option<&'a str>,
+    /// `--valid-until`: a date as typed.
+    pub valid_until: Option<&'a str>,
+    /// `--for`: `<N>d`, `none` or `default` as typed.
+    pub span: Option<&'a str>,
+}
+
+impl<'a> Call<'a> {
+    fn end_flags(&self) -> EndFlags<'a> {
+        EndFlags {
+            until: self.until,
+            valid_until: self.valid_until,
+            span: self.span,
+        }
+    }
 }
 
 fn refused(message: &str, code: i32) -> Outcome {
@@ -140,6 +152,7 @@ fn read_body(path: Option<&str>, stdin: &dyn Fn() -> Option<String>) -> Result<S
 
 /// What the options settle for the new file besides the claim.
 struct Fields {
+    /// The end date chosen by hand or the lifetime of its kind, and the mark.
     end: End,
     sources: Vec<String>,
     log: Vec<String>,
@@ -147,12 +160,6 @@ struct Fields {
     /// The release date and triage a record from a transcript gets from its standing.
     released: Option<String>,
     triage: Option<&'static str>,
-}
-
-/// The end date of the memory: chosen by hand (`--until`, marked `manual`), or the lifetime of its kind.
-struct End {
-    date: Option<String>,
-    manual: bool,
 }
 
 /// The frontmatter of the new file, in `write._RENDER_ORDER`: a key is written when its value is set.
@@ -174,7 +181,7 @@ fn record(call: &Call, claim: &str, context: Option<&str>, fields: &Fields) -> V
     let some = |value: Option<&str>| value.map(text);
     put("context", some(context));
     put("valid_until", some(fields.end.date.as_deref()));
-    put("valid_until_set", some(fields.end.manual.then_some(MANUAL)));
+    put("valid_until_set", some(fields.end.mark));
     put(
         "sources",
         (!fields.sources.is_empty()).then(|| list(&fields.sources)),
@@ -254,6 +261,7 @@ struct Plan {
     rendered: String,
     registry: Option<register::Planned>,
     screened: Screened,
+    end_refusal: Option<Outcome>,
 }
 
 /// `lines` of the related memories on stderr.
@@ -403,6 +411,8 @@ fn check_options(call: &Call) -> Result<(), Outcome> {
 struct Checked<'a> {
     body_path: Option<&'a str>,
     end: End,
+    /// Python's refusal of two end flags, answered after the link (`_remember_check_end` follows `auto_link`).
+    end_refusal: Option<Outcome>,
     lifetimes: Lifetimes,
 }
 
@@ -413,22 +423,18 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
     let Some(lifetimes) = load_for(call.env, call.store, project_folder, target.scope) else {
         return defer_unported("settings Python reports problems about");
     };
-    let end = if let Some(date) = call.until {
-        End {
-            date: Some(date.to_owned()),
-            manual: true,
-        }
+    let (end, end_refusal) = match end_choice(call.end_flags(), call.kind, call.today, &lifetimes) {
+        Ok(end) => (end, None),
+        Err(refusal @ Outcome::Done { .. }) => (End::not_chosen(), Some(refusal)),
+        Err(deferral) => return Err(deferral),
+    };
+    // no flag: the end is the lifetime of the kind, with no mark (`write_memory` computes it)
+    let end = if end.chosen || end_refusal.is_some() {
+        end
     } else {
-        let date = match lifetimes.of(call.kind) {
-            Some(days) => match plus_days(call.today, days) {
-                Some(end) => Some(end),
-                None => return defer_unported("an end date past the year 9999"),
-            },
-            None => None,
-        };
         End {
-            date,
-            manual: false,
+            date: lifetimes.end(call.kind, call.today)?,
+            ..end
         }
     };
     if files::is_link(&target.folder) || (target.folder.exists() && !target.folder.is_dir()) {
@@ -437,6 +443,7 @@ fn check_files<'a>(call: &Call<'a>, target: &Target) -> Result<Checked<'a>, Outc
     Ok(Checked {
         body_path,
         end,
+        end_refusal,
         lifetimes,
     })
 }
@@ -528,6 +535,7 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         rendered: join(&head, body),
         registry,
         screened,
+        end_refusal: checked.end_refusal,
     })
 }
 
@@ -676,7 +684,7 @@ pub fn run(call: &Call) -> Remembered {
     if let Some(outcome) = deferral_before_lock(call, &first) {
         return Remembered::plain(outcome);
     }
-    let (plan, linking) = match link::decide(call, &first.target) {
+    let (mut plan, linking) = match link::decide(call, &first.target) {
         Err(outcome) => return Remembered::plain(outcome),
         Ok(link::Decision::Stay) => (first, no_link(String::new())),
         Ok(link::Decision::Notice(notice)) => (first, no_link(notice)),
@@ -685,8 +693,12 @@ pub fn run(call: &Call) -> Remembered {
             Err(answer) => return answer,
         },
     };
-    let outcome = deferral_before_lock(call, &plan)
-        .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan)));
+    // Python refuses two end flags after the link and before the lock
+    let outcome = match plan.end_refusal.take() {
+        Some(refusal) => refusal,
+        None => deferral_before_lock(call, &plan)
+            .unwrap_or_else(|| run_locked(call.env, || apply(call, &plan))),
+    };
     // a notice that the store holds the folder is Python's to print again when it takes the call over
     let announced = if matches!(outcome, Outcome::Defer(_)) && !linking.written {
         String::new()
@@ -764,11 +776,12 @@ fn deferral_by_records(call: &Call, plan: &Plan, existing: &[Memory]) -> Option<
 /// The values the parser of Python refuses before anything else runs, and the calls only Python answers: a
 /// transcript origin (sessions and their standing), a global write while the settle flag may start a run.
 fn parsed(call: &Call) -> Result<(), Outcome> {
-    let dates = [call.until, call.seen_on];
+    let dates = [call.until, call.valid_until, call.seen_on];
     if !KINDS.contains(&call.kind)
         || call.reach.is_some_and(|reach| !REACHES.contains(&reach))
         || call.weight.is_some_and(|weight| !WEIGHTS.contains(&weight))
         || call.origin.is_some_and(|origin| !ORIGINS.contains(&origin))
+        || call.span.is_some_and(|span| !span_parses(span))
         || call
             .outcome
             .is_some_and(|outcome| !OUTCOMES.contains(&outcome))

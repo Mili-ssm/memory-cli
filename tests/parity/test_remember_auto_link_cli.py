@@ -276,17 +276,22 @@ def test_an_empty_project_variable_links_like_an_unset_one(lone, machine, tmp_pa
     assert code == 0 and LINKED in err
 
 
-def test_two_end_flags_link_first_and_are_refused_after(beside, machine, tmp_path):
-    """Python checks the end after the link: the refusal follows the announcement. The binary hands the call over."""
+def test_two_end_flags_link_first_and_are_refused_after(lone, machine, tmp_path):
+    """Python checks the end after the link: the refusal follows the announcement."""
     args = [*REMEMBER, "--until", "2027-01-01", "--valid-until", "2027-01-02"]
-    code, _, err = run(beside, machine, tmp_path, args=args)
+    code, _, err = run(lone, machine, tmp_path, args=args)
     assert code == 2 and err.startswith(LINKED) and "give only one" in err
 
 
-def test_an_end_date_with_a_span_links_first_and_is_refused_after(beside, machine, tmp_path):
+def test_an_end_date_with_a_span_links_first_and_is_refused_after(lone, machine, tmp_path):
     args = [*REMEMBER, "--until", "2027-01-01", "--for", "3d"]
-    code, _, err = run(beside, machine, tmp_path, args=args)
+    code, _, err = run(lone, machine, tmp_path, args=args)
     assert code == 2 and err.startswith(LINKED) and "cannot be used together" in err
+
+
+def test_a_span_is_written_in_the_linked_folder(lone, machine, tmp_path):
+    code, out, err = run(lone, machine, tmp_path, args=[*REMEMBER, "--for", "3d"])
+    assert code == 0 and "projects/acme-app/" in out and err.startswith(LINKED)
 
 
 def test_a_project_linked_already_is_not_linked_again(lone, machine, tmp_path):

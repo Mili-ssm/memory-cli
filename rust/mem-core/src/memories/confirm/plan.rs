@@ -5,7 +5,8 @@
 //! A refusal is the `Err` that carries Python's message; a call this port cannot answer exactly (a source on a
 //! transcript lesson, an end date past the year 9999) is the `Err` that defers.
 
-use super::options::{End, Options, end_choice};
+use super::options::Options;
+use crate::memories::command::end::{End, end_choice};
 use crate::memories::command::lifetimes::Lifetimes;
 use crate::memories::command::{Outcome, defer_unported, refuse};
 use crate::memories::sightings::{session_key, standing, standing_changes};
@@ -79,7 +80,7 @@ fn checked_end(
     today: &str,
     lifetimes: &Lifetimes,
 ) -> Result<End, Outcome> {
-    let mut end = end_choice(options, memory.kind, today, lifetimes)?;
+    let mut end = end_choice(options.end_flags(), memory.kind, today, lifetimes)?;
     if memory.origin == Some("transcript") && options.span == Some("default") {
         end = standing_end(memory, today, lifetimes)?;
     }

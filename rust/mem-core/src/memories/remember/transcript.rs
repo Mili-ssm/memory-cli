@@ -148,7 +148,7 @@ pub(super) fn standing(
     sources: &[String],
     lifetimes: &Lifetimes,
 ) -> Result<Standing, Outcome> {
-    if call.until.is_some() {
+    if call.until.is_some() || call.valid_until.is_some() || call.span.is_some() {
         return defer_unported("an end date on a record from a transcript");
     }
     let mut draft = Memory::base(scope, "");
@@ -177,7 +177,8 @@ pub(super) fn standing(
     Ok(Standing {
         end: End {
             date: end,
-            manual: false,
+            chosen: false,
+            mark: None,
         },
         released,
         triage,
