@@ -463,11 +463,14 @@ def budget_of_call(call):
 @process_temp_roots
 def test_budget_option_reaches_the_session(world):
     assert auto(world, extra={capture_state.BUDGET_OPTION: "0.1"}).returncode == 0
-    assert budget_of_call(session_calls(world)[0]) == pytest.approx(0.1)
+    # exactly one session call: a changed cwd prefix fails here, not as an IndexError
+    [first] = session_calls(world)
+    assert budget_of_call(first) == pytest.approx(0.1)
     world.transcript.write_text(lines_for("OAOAOAOAOAAA"))
     capture_state.save_session(world.data, "abc", 0, 0)
     assert auto(world, extra={capture_state.BUDGET_OPTION: "lots"}).returncode == 0
-    assert budget_of_call(session_calls(world)[1]) == pytest.approx(0.25)
+    [_, second] = session_calls(world)
+    assert budget_of_call(second) == pytest.approx(0.25)
 
 
 def has_content(path):
