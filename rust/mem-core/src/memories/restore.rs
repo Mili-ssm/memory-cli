@@ -68,6 +68,7 @@ pub struct Logged {
 }
 
 /// A file of a group action that no restore has undone yet.
+#[derive(Debug, PartialEq, Eq)]
 pub struct GroupMember {
     /// The file the action changed, below the store.
     pub handle: String,
@@ -107,17 +108,7 @@ pub fn group_members(folder: &Path, group: &str) -> Result<Vec<GroupMember>, Out
     let Some(text) = read_log(folder)? else {
         return Ok(Vec::new());
     };
-    let found = log::group_members(&text, group).map_err(Outcome::deferred)?;
-    Ok(found
-        .into_iter()
-        .map(|m| GroupMember {
-            handle: m.handle,
-            before: m.before,
-            after: m.after,
-            from: m.from,
-            key: m.key,
-        })
-        .collect())
+    log::group_members(&text, group).map_err(Outcome::deferred)
 }
 
 /// `safe_io.replace_file(path, text)` of one member of a group undo.

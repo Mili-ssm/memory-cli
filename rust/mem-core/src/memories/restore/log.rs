@@ -4,6 +4,7 @@
 //! The text is read by the caller; a line only Python's `json` reads, or an entry whose fields print differently
 //! from `str()` of a Python value this port does not model, is an `Err` with the reason: the call goes to Python.
 
+use super::GroupMember;
 use crate::py::json;
 use crate::py::strip;
 use serde_json::{Map, Value};
@@ -29,19 +30,6 @@ pub(super) struct Found {
     pub(super) group: Option<String>,
     /// The `after` digest when it is text; any other value never equals a digest.
     pub(super) after: Option<String>,
-}
-
-/// A file of a group action that no restore has undone, as `_restore_group_members` reads it.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Member {
-    pub(super) handle: String,
-    pub(super) before: String,
-    /// The digest of the text the action left; `None` when the entry has none as text.
-    pub(super) after: Option<String>,
-    /// Where the note was before a rename (`"from" in e`).
-    pub(super) from: Option<String>,
-    /// The hash of its line: what the undo marker names.
-    pub(super) key: String,
 }
 
 fn text_of(entry: &Map<String, Value>, field: &str) -> Option<String> {
@@ -182,7 +170,7 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
 ///
 /// # Errors
 /// The reason the call goes to Python (a line only Python reads, a member Python would fail on).
-pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<Member>, &'static str> {
+pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<GroupMember>, &'static str> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut parsed: Vec<Option<Map<String, Value>>> = Vec::with_capacity(lines.len());
     for line in &lines {
@@ -216,7 +204,7 @@ pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<Member>, &'st
             Some(Value::String(from)) => Some(from.clone()),
             Some(_) => return Err("a group entry whose origin is not text"),
         };
-        members.push(Member {
+        members.push(GroupMember {
             handle,
             before: before.clone(),
             after: text_of(entry, "after"),
