@@ -4,7 +4,8 @@ Same method as `test_forget_cli.py`: one machine (a project in a git repository,
 data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the
 Rust binary; exit code, stdout, stderr and every file under the machine are compared. The native cases run a
 binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing,
-takes no lock and hands the call over. A `reject` that would unlink project records is Python's.
+takes no lock and hands the call over. A `reject` unlinks the project records of every counted project natively; a
+registry, a folder or a record it cannot read as Python does is Python's.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from parity.write_cli_world import (
     TODAY,
     Call,
     Machine,
+    child_project,
     compare,
     execute,
     init_project,
@@ -284,6 +286,101 @@ def test_a_reason_that_matches_no_term_goes_through(text, lone, machine, tmp_pat
     assert code == 0
 
 
+# --- reject: the project records of the counted projects are unlinked --------------------------------------------
+
+COUNTED = {"MEM_COUNT_TEMP_PROJECTS": "1"}
+
+
+def linked(**extra: str) -> str:
+    return record("A linked project lesson", **extra)
+
+
+def registry_of(text: str) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        path = work / "home" / "data" / "projects.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def in_order(*setups: Callable[[Path], None]) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        for each in setups:
+            each(work)
+
+    return setup
+
+
+def twin(work: Path) -> None:
+    """The registry holds one folder under two names."""
+    path = work / "home" / "data" / "projects.json"
+    known = json.loads(path.read_text(encoding="utf-8"))
+    known["twin"] = dict(known["a"])
+    path.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def no_folders(work: Path) -> None:
+    """The registry holds a path that is no folder and an empty path."""
+    path = work / "home" / "data" / "projects.json"
+    known = json.loads(path.read_text(encoding="utf-8"))
+    known["gone"] = {"path": str(work / "home" / "gone"), "seen": "2026-12-01"}
+    known["blank"] = {"path": "", "seen": "2026-12-01"}
+    path.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+REJECTS = {
+    "no-registry": None,
+    "one-linked": child_project(
+        {
+            "one": linked(general="g-pending"),
+            "other": linked(general="g-plain"),
+            "none": linked(),
+            "quoted": linked(general="'g-pending'"),
+            "double": linked(general='"g-pending"'),
+            "kept": linked(promote="no", general="g-pending", reviewed=day(-2)),
+        },
+        "a",
+    ),
+    "two-projects": in_order(
+        child_project({"z-one": linked(general="g-pending")}, "b"),
+        child_project({"a-one": linked(general="g-pending"), "a-two": linked(general="g-x")}, "a"),
+    ),
+    "paths-that-are-no-folder": in_order(
+        child_project({"one": linked(general="g-pending")}, "a"), no_folders
+    ),
+    "empty-project": child_project({}, "a"),
+    "broken-other": child_project(
+        {"one": linked(general="g-pending"), "broken": "no frontmatter at all\n"}, "a"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REJECTS))
+def test_a_reject_unlinks_the_project_records_as_python_does(case, lone, machine, tmp_path):
+    code, out, _ = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["triage", "reject", "g-pending"],
+        env=COUNTED,
+        setup=REJECTS[case],
+    )
+    assert code == 0
+    assert out.startswith("m:g-pending\trejected\nunlinked ")
+
+
+def test_a_reject_that_leaves_the_temporary_test_to_python_still_agrees(beside, machine, tmp_path):
+    """Without `MEM_COUNT_TEMP_PROJECTS` the machine's projects are or are not counted by what `gettempdir()` finds."""
+    compare(
+        beside,
+        machine,
+        tmp_path,
+        [Call(["triage", "reject", "g-pending"])],
+        child_project({"one": linked(general="g-pending")}, "a"),
+    )
+
+
 # --- what stays with Python ---------------------------------------------------------------------------------------
 
 
@@ -305,7 +402,6 @@ def defers(rig, args, **options):
 
 
 DEFERRED = {
-    "reject-would-unlink": (["triage", "reject", "g-pending"], {}),
     "reject-project-scope": (["triage", "reject", "p-pending", "--project-scope"], {}),
     "no-verb": (["triage"], {}),
     "unknown-verb": (["triage", "bogus", "g-plain"], {}),
@@ -340,6 +436,30 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
 ):
     args, env = DEFERRED[case]
     defers((lone, beside, machine, tmp_path), args, env=env)
+
+
+REJECT_DEFERRALS = {
+    "one-folder-under-two-names": in_order(
+        child_project({"one": linked(general="g-pending")}, "a"), twin
+    ),
+    "registry-not-json": registry_of("{not json"),
+    "registry-wrong-shape": registry_of("[]\n"),
+    "record-that-may-name-it": child_project(
+        {"broken": "no frontmatter\ngeneral: g-pending\n"}, "a"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REJECT_DEFERRALS))
+def test_a_reject_python_refuses_by_what_it_cannot_read_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    defers(
+        (lone, beside, machine, tmp_path),
+        ["triage", "reject", "g-pending"],
+        env=COUNTED,
+        setup=REJECT_DEFERRALS[case],
+    )
 
 
 def test_a_reason_with_a_secret_is_refused_as_python_refuses_it(lone, machine, tmp_path):
