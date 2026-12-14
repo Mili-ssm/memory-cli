@@ -4,8 +4,8 @@
 //! `[--root ROOT] triage accept HANDLE [--project-scope]` and `[--root ROOT] triage reject HANDLE`, each option given once and spelled in full with
 //! its value in the next word (`mem_core::memories::triage`). Any other option (`--help`, `--global`), a value that
 //! starts with a dash, an `=` form, a parse error, an abbreviated option or a call the engine cannot answer like
-//! Python before it writes (a reject that would unlink project records) goes to `mem-py` unchanged: the decision is
-//! made before the lock and the first write.
+//! Python before it writes (a reject whose registry, project folder or project record the engine cannot read as Python
+//! does) goes to `mem-py` unchanged: the decision is made before the lock and the first write.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
