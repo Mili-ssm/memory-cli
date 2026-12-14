@@ -452,6 +452,10 @@ def test_unlinked_mentions_of_a_float_year_match_python(subject, beside, stores,
     same(beside, "matcher", stores, tmp_path, [subject, "--unlinked-mentions", "--detail", "paths"])
 
 
+# The breaks whose error is printed natively with libyaml's words; every other one may be handed over.
+NATIVE_BREAKS = {"yaml", "yaml-note"}
+
+
 @pytest.mark.parametrize("how", list(BREAKS))
 def test_related_over_a_broken_store_matches_python(how, beside, lone, tmp_path, stores):
     """The errors the corpus load can raise are printed natively with Python's words, or handed over."""
@@ -460,6 +464,7 @@ def test_related_over_a_broken_store_matches_python(how, beside, lone, tmp_path,
         python = same(beside, f"topics-{how}", stores, tmp_path / "beside", args)
         code, out, err = run(lone, stores[f"topics-{how}"], args, tmp_path / "lone")
         if "mem-py" in err:
+            assert how not in NATIVE_BREAKS
             assert code != 0
         else:
             assert (code, out, err) == python
