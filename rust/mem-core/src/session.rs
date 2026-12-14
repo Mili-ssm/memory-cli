@@ -2,8 +2,9 @@
 //! the failures of the background runs, the settled line, the files a project left behind, its parents and
 //! children, and the store's history, sync and review lines.
 //!
-//! Reads only. Where Python would write (the day's due-count cache, the registry while it resolves a link) or print
-//! a line, the answer is [`Unsupported`] and the caller hands the command to Python.
+//! Reads only: a write Python makes comes back as a plan for the caller to perform (the day's due-count cache,
+//! [`DueCache`]). Where Python would write something else (the registry while it resolves a link) or print a line,
+//! the answer is [`Unsupported`] and the caller hands the command to Python.
 
 pub mod compact_log;
 pub mod handoff;
@@ -15,6 +16,7 @@ mod store;
 
 pub use index::{Index, Started, fixed_rules, session_index, session_start};
 pub use status::store_dir;
+pub use store::DueCache;
 
 use crate::config::{Env, data_dir};
 use crate::files::is_dir;
@@ -43,9 +45,24 @@ pub struct Notices {
     pub store_due: Vec<String>,
 }
 
+/// The notices of a read-only caller: a miss of the due-count cache, which Python writes, is [`Unsupported`].
+///
 /// # Errors
 /// [`Unsupported`] for a case Python must answer.
 pub fn notices(request: &Request) -> Result<Notices, Unsupported> {
+    match notices_with_write(request)? {
+        (_, Some(_)) => Err(Unsupported::new(
+            "the due-count cache is missing or stale: Python writes it",
+        )),
+        (found, None) => Ok(found),
+    }
+}
+
+/// [`notices`], with the write of the due-count cache Python makes on a miss, for the caller to perform.
+///
+/// # Errors
+/// [`Unsupported`] for a case Python must answer.
+fn notices_with_write(request: &Request) -> Result<(Notices, Option<DueCache>), Unsupported> {
     let env = request.env;
     let folders = Folders::new(env, sandbox::active(env))?;
     let project = folders.project_root(request.cwd, None)?;
@@ -74,12 +91,13 @@ pub fn notices(request: &Request) -> Result<Notices, Unsupported> {
         lines.extend(project::parents_line(&folders, request.cwd)?);
         lines.extend(project::children_line(&folders, project)?);
     }
-    let store_due = match store_dir {
+    let (store_due, write) = match store_dir {
         Some(store) => store::due_lines(store, request.today, data, env, now)?,
-        None => Vec::new(),
+        None => (Vec::new(), None),
     };
-    Ok(Notices {
+    let found = Notices {
         notice: (!lines.is_empty()).then(|| lines.join("\n")),
         store_due,
-    })
+    };
+    Ok((found, write))
 }

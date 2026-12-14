@@ -4,13 +4,14 @@
 //! opens a session (`mem-core/session/index.rs`). As `search.rs`, the binary prints only what the Python engine prints
 //! and any other call returns `None` and goes to `mem-py` unchanged.
 //!
-//! The project's entry in the registry is written here, after every line is gathered, as Python writes it first and
-//! prints after.
+//! The project's entry in the registry and the day's due-count cache (when it is missing or stale) are written here,
+//! after every line is gathered, as Python writes them first and prints after.
 //!
 //! Left to Python, by design: `--hook` (the hook's input, log and plugin-root record: Task 11), `MEM_HOST=codex` with no
 //! `mem` launcher on PATH (Python then names the absolute command), a protocol-pinned session, a parse
-//! error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for (Python would write the due-count
-//! cache, or print what the port does not reproduce). Every line is gathered before any is written, so a call that
+//! error, an abbreviated option, a `--list` that is not a plain integer, and whatever `mem-core` returns `Unsupported` for, which names its own reason in the
+//! hand-over (Python would print what the port does not reproduce, or rewrite a due-count cache holding floats or
+//! numbers serde cannot read). Every line is gathered before any is written, so a call that
 //! turns out to need Python has printed nothing.
 //!
 //! `--help` comes from clap.
@@ -20,6 +21,7 @@ use crate::cli::{Handled, OrDefer};
 use clap::{Arg, ArgAction, Command};
 use mem_core::config::Env;
 use mem_core::memories::locations::register;
+use mem_core::memories::{Deferral, Kind};
 use mem_core::session::{Index, Started, session_start};
 use std::ffi::OsString;
 
@@ -94,18 +96,25 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let store = cli::resolve_store(root_arg, &env)?;
     let cwd = cli::current_dir()?;
-    let Started { text, registry, .. } = session_start(&Index {
+    let Started {
+        text,
+        registry,
+        due_cache,
+        ..
+    } = session_start(&Index {
         cwd: &cwd,
         env: &env,
         store: store.as_deref(),
         limit,
         writes_registry: true,
     })
-    .ok()
-    .or_unported("a session index this port cannot build")?;
+    .map_err(|why| Deferral::new(Kind::Unported, why.0))?;
     if let Some(planned) = registry {
         // Python's `register_project` swallows a failed write: the text is printed all the same
         let _ = register::write(&planned);
+    }
+    if let Some(cache) = due_cache {
+        cache.write();
     }
     Ok(cli::finish(format!("{text}\n").as_bytes(), b"", 0))
 }

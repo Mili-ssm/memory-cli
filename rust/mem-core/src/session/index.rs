@@ -3,13 +3,13 @@
 //! memories, cut to 1,500 characters.
 //!
 //! Reads only. Python also refreshes the project's entry in the registry (`register`) and keeps the day's due-note
-//! count. The registry change comes back in [`Started`] for a caller that asked to write it ([`Index::writes_registry`]),
-//! so nothing is written before every decision is made; where the registry change is not asked for or the due-note
-//! count would be written, and wherever a piece of the text is [`Unsupported`], the answer is that error and the
-//! command goes to Python before it prints anything.
+//! count. Both writes come back in [`Started`] for the caller to perform ([`Index::writes_registry`] asks for the
+//! registry's), so nothing is written before every decision is made; where the registry change is not asked for,
+//! and wherever a piece of the text is [`Unsupported`], the answer is that error and the command goes to Python
+//! before it prints anything.
 
 use super::project::memories_label;
-use super::{Notices, Request, Unsupported, notices};
+use super::{DueCache, Notices, Request, Unsupported, notices_with_write};
 use crate::config::now;
 use crate::config::{Env, data_dir, today};
 use crate::files::{self, code_points, is_dir, subfolders};
@@ -263,6 +263,7 @@ struct Places {
     global: Loaded,
     notices: Notices,
     registry: Option<register::Planned>,
+    due_cache: Option<DueCache>,
 }
 
 /// The folders of a start, its notices and the registry check (`_session_text` up to `session_index`), then both
@@ -274,7 +275,7 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
     let project = folders.project_root(request.cwd, None)?;
     let store_dir = request.store.filter(|s| is_dir(s)).map(Path::to_owned);
     let memories_root = folders.memories_root(store_dir.as_deref())?;
-    let found = notices(&Request {
+    let (found, due_cache) = notices_with_write(&Request {
         cwd: request.cwd,
         env,
         store: request.store,
@@ -330,6 +331,7 @@ fn places(request: &Index<'_>, day: &str) -> Result<Places, Unsupported> {
         global,
         notices: found,
         registry,
+        due_cache,
     })
 }
 
@@ -383,6 +385,9 @@ pub struct Started {
     /// The registry write Python makes at this start, for the caller to perform once the text is settled (only
     /// when the request asked for it).
     pub registry: Option<register::Planned>,
+    /// The day's due-count cache Python writes on a miss, for the caller to write once the text is settled
+    /// ([`DueCache::write`]).
+    pub due_cache: Option<DueCache>,
 }
 
 /// [`session_index`] with the rules numbers.
@@ -424,6 +429,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
         global,
         notices,
         registry,
+        due_cache,
     } = found;
     let due = due_of(env, &day, &project, &global)?;
 
@@ -478,6 +484,7 @@ fn text_of(request: &Index<'_>, notes: impl FnOnce() -> usize) -> Result<Started
         text,
         stats,
         registry,
+        due_cache,
     })
 }
 
