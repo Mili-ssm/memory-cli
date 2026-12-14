@@ -463,6 +463,14 @@ DEFERRED = {
         {},
     ),
     "project-settings-unparsed": (LINK, local(**{"mem-project.yaml": "a: [1\n"}), {}),
+    # PyYAML reads these as a bool, None and text: not whole numbers
+    "project-settings-bool": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: yes}\n"}), {}),
+    "project-settings-null": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: ~}\n"}), {}),
+    "project-settings-quoted-number": (
+        LINK,
+        local(**{"mem-project.yaml": 'lifetimes: {a: "1"}\n'}),
+        {},
+    ),
     "store-settings": (
         LINK,
         in_store(
@@ -512,6 +520,9 @@ SETTINGS = {
     "over-4-kib": "# " + "x" * 5000 + "\nlifetimes: {forget_after: 1}\n",
     "not-utf-8": b"lifetimes: {a: \xff}\n",
     "too-large-to-link": f"lifetimes: {{forget_after: {'1' * 4000}}}\n",
+    # YAML 1.1 forms PyYAML reads as whole numbers (80 and 1)
+    "lifetimes-sexagesimal": "lifetimes: {a: 1:20}\n",
+    "lifetimes-explicit-int-tag": "lifetimes: {a: !!int '1'}\n",
 }
 
 

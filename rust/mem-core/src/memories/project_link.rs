@@ -9,9 +9,9 @@
 //! files, a `mem-project.yaml` of the project whose settings are more than whole-number `lifetimes` (text this port
 //! cannot parse, any other value), a store file with more than the link, a name that is not printable ASCII, an
 //! unreadable store project, and every other refusal of Python's. The project's `mem-project.yaml` is merged as
-//! `settings` says: its `lifetimes` join the store's file, any other key is dropped with a notice, an unreadable one is
-//! left behind. A capture or curation run of the store is refused
-//! in Python's words.
+//! `settings` says: its `lifetimes` join the store's file, any other key is dropped with a notice, and a file too
+//! large, not UTF-8 or not a mapping is left behind (one that cannot be read at all goes to Python). A capture or
+//! curation run of the store is refused in Python's words.
 
 mod mover;
 mod settings;
