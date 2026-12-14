@@ -119,9 +119,7 @@ where
     P: Fn(&Memory) -> Result<Plan, Outcome>,
 {
     let memory = scopes.chosen(call.handle, call.is_global, command.naming)?;
-    if memory.error.is_some() {
-        return defer_unported("an unreadable record");
-    }
+    scopes.unreadable(call.env, memory)?;
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     if in_read_only_store(call.store, &[path]) {
         return defer_unported("a record in a read-only store");

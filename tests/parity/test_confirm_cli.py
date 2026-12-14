@@ -488,6 +488,19 @@ def test_a_global_memory_leaves_the_registry_alone(lone, machine, tmp_path):
     assert "2026-12-01" in registry
 
 
+UNREADABLE = {
+    "broken-record": ["confirm", "broken"],
+    "no-frontmatter-record": ["confirm", "no-frontmatter"],
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".md: " in err
+
+
 @pytest.mark.parametrize("handle", ["moved", "moved-bare"])
 def test_a_moved_memory_is_refused_in_the_words_of_python(handle, lone, machine, tmp_path):
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(["confirm", handle])])
@@ -982,8 +995,6 @@ DEFERRED = {
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
-    "broken-record": (["confirm", "broken"], {}),
-    "no-frontmatter-record": (["confirm", "no-frontmatter"], {}),
     "datetime-value": (["confirm", "datetime-record"], {}),
     "huge-count": (["confirm", "big-observed"], {}),
     "abbreviated-command": (["conf", "live-lesson"], {}),

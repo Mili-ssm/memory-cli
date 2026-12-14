@@ -295,6 +295,19 @@ def test_a_global_memory_leaves_the_registry_alone(lone, machine, tmp_path):
     assert "2026-12-01" in registry
 
 
+UNREADABLE = {
+    "refute": ["refute", "broken", "--because", "x"],
+    "forget": ["forget", "broken", "--because", "x"],
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".md: " in err
+
+
 @pytest.mark.parametrize("command", ["refute", "forget"])
 def test_a_moved_memory_is_refused_in_the_words_of_python(command, lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, [command, "moved", "--because", "x"])
@@ -378,7 +391,6 @@ DEFERRED = {
     "dash-value": (["refute", "live-lesson", "--because", "-x"], {}),
     "help": (["refute", "--help"], {}),
     "unknown-option": (["forget", "live-lesson", "--bogus"], {}),
-    "broken-record": (["refute", "broken"], {}),
     "datetime-value": (["forget", "datetime-record"], {}),
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),

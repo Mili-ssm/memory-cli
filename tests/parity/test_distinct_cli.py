@@ -221,6 +221,19 @@ def test_an_abbreviated_global_flag_is_read_natively(lone, machine, tmp_path):
     assert {code for code, _, _ in outcomes} == {0}
 
 
+UNREADABLE = {
+    "broken-record": ["distinct", "m:alpha", "m:broken"],
+    "broken-first": ["distinct", "m:broken", "m:alpha"],
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".md: " in err
+
+
 def test_a_moved_memory_is_refused_in_the_words_of_python(lone, machine, tmp_path):
     outcomes = compare(
         lone,
@@ -313,7 +326,6 @@ DEFERRED = {
     "unknown-option": (["distinct", "m:alpha", "m:beta", "--force"], {}),
     "help": (["distinct", "--help"], {}),
     "abbreviated-command": (["distinc", "m:alpha", "m:beta"], {}),
-    "broken-record": (["distinct", "m:alpha", "m:broken"], {}),
     "datetime-value": (["distinct", "m:datetime-record", "m:alpha"], {}),
 }
 

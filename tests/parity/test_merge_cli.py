@@ -280,6 +280,19 @@ def test_a_global_pair_is_refused_without_force_in_the_words_of_python(lone, mac
     assert code == 2 and "differ in" in err
 
 
+UNREADABLE = {
+    "broken-record": ["merge", "keep", "broken"],
+    "broken-first": ["merge", "broken", "keep"],
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".md: " in err
+
+
 def test_a_moved_memory_is_refused_in_the_words_of_python(lone, machine, tmp_path):
     outcomes = compare(
         lone,
@@ -363,7 +376,6 @@ DEFERRED = {
     "abbreviated-command": (["merg", "keep", "drop"], {}),
     "session-record": (["merge", "keep", "session"], {}),
     "session-keep": (["merge", "session", "keep"], {}),
-    "broken-record": (["merge", "keep", "broken"], {}),
     "datetime-value": (["merge", "datetime-record", "keep"], {}),
 }
 

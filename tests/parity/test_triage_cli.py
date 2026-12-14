@@ -194,6 +194,18 @@ def test_a_hold_without_a_usable_reason_is_refused(reason, lone, machine, tmp_pa
     assert err == "mem: hold needs --because, one line of at most 200 characters.\n"
 
 
+UNREADABLE = {
+    "broken-record": ["triage", "accept", "g-broken"],
+}
+
+
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_an_unreadable_record_is_refused_in_the_words_of_python(case, lone, machine, tmp_path):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(UNREADABLE[case])])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and ".md: " in err
+
+
 @pytest.mark.parametrize("handle", ["g-quarantined", "g-forgotten", "g-moved"])
 def test_a_hold_that_python_refuses_is_refused_in_its_words(handle, lone, machine, tmp_path):
     code, out, err = run_one(lone, machine, tmp_path, ["triage", "hold", handle, "--because", "x"])
@@ -318,7 +330,6 @@ DEFERRED = {
     "global-flag": (["triage", "accept", "g-pending", "--global"], {}),
     "owner-approved": (["triage", "hold", "g-plain", "--because", "x", "--owner-approved"], {}),
     "help": (["triage", "hold", "--help"], {}),
-    "broken-record": (["triage", "accept", "g-broken"], {}),
     "datetime-value": (["triage", "accept", "g-datetime"], {}),
     "datetime-hold": (["triage", "hold", "g-datetime", "--because", "x"], {}),
 }

@@ -60,6 +60,15 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
         return defer_unported("a pair that is not two records");
     };
     let both = [first, second];
+    for memory in both {
+        scopes.unreadable(call.env, memory)?;
+        if in_read_only_store(
+            call.store,
+            &[memory.path.as_deref().unwrap_or(Path::new(""))],
+        ) {
+            return defer_unported("a record in a read-only store");
+        }
+    }
     writable_records(call.store, both)?;
     if let Some(refused) = both.iter().find_map(|memory| scope::moved(memory)) {
         return Err(refused);
