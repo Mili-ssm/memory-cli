@@ -10,6 +10,7 @@ use crate::config::Env;
 use crate::files::{self, MAX_FILE_BYTES};
 use crate::memories::locations::Locations;
 use crate::memories::{Memory, Outcome, Scope, defer_unported, load_memories};
+use crate::platform::files::can_write;
 use crate::platform::modes::has_mode;
 use crate::platform::safe_io::read_bounded;
 use std::path::{Path, PathBuf};
@@ -23,9 +24,9 @@ struct Counted {
 /// `under_temp`: whether a project path lies in a temporary folder, so it is not counted as a project.
 ///
 /// `/tmp` and `/var/tmp` are roots whatever `gettempdir()` says. Another root is the answer of `gettempdir()`: the first
-/// of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, … where it can create a file. When `/tmp` is open to everyone (mode 1777) that
-/// answer is one of the named folders or `/tmp`, so a path under none of them is not under it either; a path under a
-/// named folder, a relative name, or a `/tmp` not open to everyone is left to Python.
+/// of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, … where it can create a file. When `/tmp` is open to everyone (mode 1777) and
+/// writable, that answer is one of the named folders or `/tmp`, so a path under none of them is not under it either; a
+/// path under a named folder, a relative name, or any other `/tmp` is left to Python.
 fn under_temp(env: &Env, path: &Path) -> Result<bool, Outcome> {
     if env.get("MEM_COUNT_TEMP_PROJECTS") == Some("1") {
         return Ok(false);
@@ -38,7 +39,8 @@ fn under_temp(env: &Env, path: &Path) -> Result<bool, Outcome> {
     if roots.iter().any(|root| here.starts_with(root)) {
         return Ok(true);
     }
-    if !roots[0].is_dir() || !has_mode(&roots[0], 0o777).unwrap_or(false) {
+    // `gettempdir()` takes /tmp only where it can create a file there (a full disk is not foreseen)
+    if !roots[0].is_dir() || !has_mode(&roots[0], 0o777).unwrap_or(false) || !can_write(&roots[0]) {
         return defer_unported("a temporary folder Python looks for by its own rules");
     }
     let named = ["TMPDIR", "TEMP", "TMP"]

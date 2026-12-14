@@ -13,7 +13,7 @@ use super::{
     refresh_registry,
 };
 use crate::config::Env;
-use crate::files::io_error;
+use crate::files::{io_error, oserror_text};
 use crate::memories::locations::register;
 use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
@@ -91,7 +91,8 @@ fn rewrite(
     log_before(record, action, now).map_err(|error| error.message)?;
     update(record, today, changes).map_err(|error| match error {
         UpdateError::Python(error) => error.message,
-        other => other.to_string(),
+        UpdateError::Io(error) => oserror_text(&error),
+        UpdateError::OnlyPython(why) => why,
     })
 }
 
