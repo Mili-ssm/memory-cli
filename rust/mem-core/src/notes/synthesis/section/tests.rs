@@ -29,11 +29,14 @@ fn the_sections_of_a_file_are_read_with_their_text() {
     );
     for odd in [
         FILE.replace('\n', "\r\n"),
-        format!("{FILE}\n## Résumé\n"),
+        format!("{FILE}\n## \u{209d}\n"),
         FILE.replace("## Summary", "## Intro"),
     ] {
         assert!(parse(&odd).is_err(), "{odd:?}");
     }
+    let accented = format!("{FILE}\n## Résumé\n");
+    let doc = parse(&accented).expect("a heading with an accent is read");
+    assert_eq!(doc.sections.last().expect("section").handle, "resume");
 }
 
 #[test]
@@ -89,8 +92,14 @@ fn an_add_python_refuses_is_worded_and_one_this_port_does_not_judge_is_not() {
             "{heading} {text}"
         );
     }
+    assert_eq!(
+        add(FILE, ("Ruta crítica", "T"), TODAY, &yes)
+            .expect("accent")
+            .handle,
+        "ruta-critica"
+    );
     for (heading, text) in [
-        ("Ruta crítica", "T"),
+        ("Ruta \u{209d}", "T"),
         ("H", "### Inner\n"),
         ("H", "##Inner\n"),
         ("H", "```\n## Inner\n```\n"),
@@ -217,9 +226,19 @@ fn a_rename_python_refuses_is_worded() {
         "the handle 'one' is repeated in s:s: rename one heading by hand"
     );
     assert_eq!(
-        renamed(THREE, ("s", "one"), "Año", TODAY).expect_err("accent"),
-        Refused::Unjudged("a heading with an accent")
+        renamed(THREE, ("s", "one"), "Año", TODAY)
+            .expect("accent")
+            .handle,
+        "ano"
     );
+    assert_eq!(
+        words("one", "日本語"),
+        "the heading has no letters or digits"
+    );
+    assert!(matches!(
+        renamed(THREE, ("s", "one"), "\u{209d}", TODAY),
+        Err(Refused::Unjudged(_))
+    ));
 }
 
 #[test]
