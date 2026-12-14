@@ -2,12 +2,15 @@
 time is after the epoch and after the local midnight that follows the last pass over the global folder.
 
 Each case runs through `mem-py` and the lone Rust binary on a fresh copy of one machine; stdout, stderr and files are
-compared. The file times are set by `setup`, so the counts do not depend on the day the test runs. What the binary
-leaves to Python (an integrate log beside the notes) is checked to be left before any write.
+compared. The file times are set by `setup`, so the counts do not depend on the day the test runs. A note whose text is
+what `mem synthesis integrate` last wrote (the digests of the store's `.curation-log`) is not counted. What the binary
+leaves to Python (a log line only Python's json reads, a log that is not UTF-8, an undo marker naming its entry as a
+float) is checked to be left before any write.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -150,15 +153,172 @@ def test_a_store_that_is_not_a_folder_counts_the_memories_only(lone, machine, tm
     compare(lone, machine, tmp_path, [call], aged)
 
 
-def with_log(work: Path) -> None:
-    aged(work)
-    (work / "home" / "store" / ".curation-log").write_text("", encoding="utf-8", newline="\n")
+NEW_NOTE = "knowledge/cache/new-one.md"
+OLD_NOTE = "knowledge/cache/old-one.md"
+
+
+def sha(text: str | bytes) -> str:
+    return hashlib.sha256(text.encode("utf-8") if isinstance(text, str) else text).hexdigest()
+
+
+def note_text(work: Path, rel: str) -> str:
+    return (work / "home" / "store" / rel).read_text(encoding="utf-8")
+
+
+def integrated(work: Path, rel: str, after: str | None = None, before: str = "older") -> dict:
+    """The log entry `mem synthesis integrate` leaves for a note: `after` is the digest of its current text."""
+    after = sha(note_text(work, rel).encode()) if after is None else after
+    return {"t": "2026-12-06T08:00:00Z", "action": "integrate", "handle": rel, "before": before,
+            "after": after}  # fmt: skip
+
+
+def logged(*lines, newline: str = "\n"):
+    """A setup: the notes of `with_notes`, then a log of these lines (a dict, or a function of `work` giving one)."""
+
+    def setup(work: Path) -> None:
+        with_notes(work)
+        texts = [
+            line if isinstance(line, str) else json.dumps(line(work) if callable(line) else line)
+            for line in lines
+        ]
+        log = work / "home" / "store" / ".curation-log"
+        log.write_bytes("".join(text + newline for text in texts).encode("utf-8"))
+
+    return setup
+
+
+def with_undone_integrate(by_number: bool, edited: bool = False, newline: str = "\n"):
+    """An integrate entry that a restore cancelled: the note holds the text integrate put back (`before`)."""
+
+    def setup(work: Path) -> None:
+        with_notes(work)
+        line = json.dumps(
+            integrated(work, NEW_NOTE, after=sha("gone"), before=note_text(work, NEW_NOTE))
+        )
+        ref = 0 if by_number else hashlib.sha256(line.encode()).hexdigest()[:16]
+        marker = {
+            "t": "2026-12-06T08:01:00Z",
+            "action": "restore",
+            "handle": NEW_NOTE,
+            "undone": ref,
+        }
+        log = work / "home" / "store" / ".curation-log"
+        log.write_bytes(f"{line}{newline}{json.dumps(marker)}{newline}".encode())
+        if edited:
+            note = work / "home" / "store" / NEW_NOTE
+            note.write_text(note_text(work, NEW_NOTE) + "More.\n", encoding="utf-8", newline="\n")
+            os.utime(note, (NEW, NEW))
+
+    return setup
+
+
+def with_undone_confirm(work: Path) -> None:
+    """The integrate entry, then a newer entry of another action that a restore cancelled: the integrate one is live."""
+    logged(rewritten)(work)
+    confirm = json.dumps({
+        "t": "2026-12-06T08:02:00Z",
+        "action": "confirm",
+        "handle": NEW_NOTE,
+        "before": "x",
+    })
+    key = hashlib.sha256(confirm.encode()).hexdigest()[:16]
+    marker = {"t": "2026-12-06T08:03:00Z", "action": "restore", "handle": NEW_NOTE, "undone": key}
+    log = work / "home" / "store" / ".curation-log"
+    with log.open("a", encoding="utf-8", newline="\n") as out:
+        out.write(f"{confirm}\n{json.dumps(marker)}\n")
+
+
+def rewritten(work: Path) -> dict:
+    return integrated(work, NEW_NOTE)
+
+
+def edited_after(work: Path) -> dict:
+    return integrated(work, NEW_NOTE, after=sha("the text integrate wrote"))
+
+
+def of_a_missing_note(work: Path) -> dict:
+    return {**integrated(work, NEW_NOTE), "handle": "knowledge/cache/gone.md"}
+
+
+def of_the_old_note_after_the_cutoff(work: Path) -> dict:
+    return integrated(work, OLD_NOTE)
+
+
+def by_a_later_entry(work: Path) -> dict:
+    return integrated(work, NEW_NOTE, after="x")
+
+
+MEMORIES_ONLY = (
+    "2\n"  # the two memories of `aged`; the new note adds one unless integrate wrote its text
+)
+WITH_NEW_NOTE = "3\n"
+
+
+@pytest.mark.parametrize(
+    ("setup", "expected"),
+    [
+        pytest.param(logged(), WITH_NEW_NOTE, id="empty-log"),
+        pytest.param(logged(rewritten), MEMORIES_ONLY, id="rewritten-by-integrate"),
+        pytest.param(logged(edited_after), WITH_NEW_NOTE, id="edited-after-integrate"),
+        pytest.param(logged(of_a_missing_note), WITH_NEW_NOTE, id="log-naming-a-missing-note"),
+        pytest.param(
+            logged(of_a_missing_note, rewritten), MEMORIES_ONLY, id="missing-note-and-a-live-one"
+        ),
+        pytest.param(
+            logged("not json", '{"handle": ', "[1]", '{"handle": 3}', rewritten),
+            MEMORIES_ONLY,
+            id="malformed-lines",
+        ),
+        pytest.param(logged(rewritten, newline="\r\n"), MEMORIES_ONLY, id="crlf-log"),
+        pytest.param(logged(rewritten, newline="\r"), MEMORIES_ONLY, id="cr-log"),
+        pytest.param(logged(rewritten, by_a_later_entry), WITH_NEW_NOTE, id="newest-entry-wins"),
+        pytest.param(logged(by_a_later_entry, rewritten), MEMORIES_ONLY, id="newest-entry-wins-2"),
+        pytest.param(
+            logged(of_the_old_note_after_the_cutoff), WITH_NEW_NOTE, id="stamp-of-another-note"
+        ),
+        pytest.param(with_undone_confirm, MEMORIES_ONLY, id="newer-entry-undone"),
+        pytest.param(with_undone_integrate(by_number=False), MEMORIES_ONLY, id="undone-by-key"),
+        pytest.param(with_undone_integrate(by_number=True), MEMORIES_ONLY, id="undone-by-line"),
+        pytest.param(
+            with_undone_integrate(by_number=False, newline="\r\n"),
+            MEMORIES_ONLY,
+            id="undone-by-key-crlf",
+        ),
+        pytest.param(
+            with_undone_integrate(by_number=False, edited=True),
+            WITH_NEW_NOTE,
+            id="undone-then-edited",
+        ),
+    ],
+)
+@NATIVE
+def test_a_note_integrate_wrote_is_not_new(setup, expected, lone, machine, tmp_path):
+    call = Call(["curate", "--new-since", "1500000000"])
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
+    assert (code, out, err) == (0, expected, "")
+
+
+def bytes_log(content: bytes):
+    def setup(work: Path) -> None:
+        with_notes(work)
+        (work / "home" / "store" / ".curation-log").write_bytes(content)
+
+    return setup
 
 
 @pytest.mark.parametrize(
     "setup",
-    [with_log, *([aged] if sys.platform == "win32" else [])],
-    ids=["integrate-log", *(["windows-file-times"] if sys.platform == "win32" else [])],
+    [
+        pytest.param(logged('{"handle": "a.md", "x": NaN}'), id="nan-in-a-line"),
+        pytest.param(logged('{"handle": "a.md", "x": "\\ud800"}'), id="lone-surrogate"),
+        pytest.param(
+            logged('{"action": "restore", "handle": "a.md", "undone": 1.0}'), id="undone-float"
+        ),
+        pytest.param(
+            logged('{"action": "restore", "handle": "a.md", "undone": true}'), id="undone-true"
+        ),
+        *([pytest.param(aged, id="windows-file-times")] if sys.platform == "win32" else []),
+    ],
 )
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     setup, lone, beside, machine, tmp_path
@@ -171,3 +331,34 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     [(code, _, err)] = execute(lone, machine, work, [call])
     assert snapshot(work) == before
     assert "mem-py" in err and code != 0
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        pytest.param(bytes_log(b"\xff\xfe\n"), id="not-utf8"),
+        pytest.param(
+            logged('{"action": "restore", "handle": "a.md", "undone": [1]}'), id="undone-list"
+        ),
+    ],
+)
+def test_a_log_that_crashes_python_is_left_to_it_before_any_write(
+    setup, lone, beside, machine, tmp_path
+):
+    """Python ends in a traceback, whose paths differ by binary: only the code and the hand-over are compared."""
+    call = Call(["curate", "--new-since", "0"])
+    [(code, out, err)] = execute(
+        beside, machine, reset_with(machine, tmp_path / "beside", setup), [call]
+    )
+    assert code == 1 and not out and "Traceback" in err
+    work = reset_with(machine, tmp_path / "lone", setup)
+    before = snapshot(work)
+    [(lone_code, _, lone_err)] = execute(lone, machine, work, [call])
+    assert snapshot(work) == before
+    assert "mem-py" in lone_err and lone_code != 0
+
+
+def reset_with(machine: Machine, folder: Path, setup) -> Path:
+    work = reset(machine, folder)
+    setup(work)
+    return work
