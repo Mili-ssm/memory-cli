@@ -112,7 +112,12 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         .or_unparsed(&["synthesis", "split"], rest)
         .map_err(|held| left_to_python(rest, held))?;
     let env = Env::from_process();
-    let root = match cli::store_folder_refusing(root_arg, &env) {
+    let writes = matches!(call, Call::Recover | Call::Apply { .. });
+    let root = match if writes {
+        cli::writable_store_folder(root_arg, &env, "synthesis")
+    } else {
+        cli::store_folder_refusing(root_arg, &env)
+    } {
         Ok(root) => root,
         Err(done) => return done,
     };

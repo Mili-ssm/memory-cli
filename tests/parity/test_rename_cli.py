@@ -583,11 +583,6 @@ DEFERRED = {
     "stem-with-a-folder": (rename("lonely-note", "../x"), {"oracle": False}),
     "stem-with-a-folder-below": (rename("lonely-note", "a/b"), {"oracle": False}),
     "abbreviated-command": (["renam", "lonely-note", "alone-note"], {}),
-    "no-store-marker": (rename("lonely-note", "alone-note"), {"setup": without_the_marker}),
-    "no-store-folder": (
-        rename("lonely-note", "alone-note"),
-        {"env": {"MEM_STORE": "/nonexistent-store"}},
-    ),
     "broken-topics": (rename("lonely-note", "alone-note"), {"setup": with_a_broken_index}),
     "distinct-from-with-a-number": (
         rename("retry-with-a-token", "retry-with-a-nonce"),
@@ -627,6 +622,29 @@ def test_a_sandboxed_rename_writes_what_python_writes(lone, machine, tmp_path):
         (lone, machine, tmp_path), rename("lonely-note", "alone-note"), env={"MEM_SANDBOX": "1"}
     )
     assert code == 0
+
+
+def test_a_store_without_its_marker_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, out, err = renamed(
+        (lone, machine, tmp_path), rename("lonely-note", "alone-note"), without_the_marker
+    )
+    assert (code, out, err) == (
+        2,
+        "",
+        'mem: rename writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
+
+
+def test_a_store_folder_that_does_not_exist_is_refused_as_python_refuses_it(
+    lone, machine, tmp_path
+):
+    code, out, err = renamed(
+        (lone, machine, tmp_path),
+        rename("lonely-note", "alone-note"),
+        env={"MEM_STORE": str(tmp_path / "nonexistent-store")},  # the platform's own spelling
+    )
+    missing = tmp_path / "nonexistent-store"
+    assert (code, out, err) == (2, "", f"mem: the store folder does not exist: {missing}\n")
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

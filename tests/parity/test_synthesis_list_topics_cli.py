@@ -375,7 +375,6 @@ def test_a_sandboxed_session_answers_as_python_does(lone, machine, tmp_path):
     ("name", "args", "setup"),
     [
         ("a topic with a control character", topics("s:queues", "a\tb"), None),
-        ("a store that is not marked", topics("s:queues", "cache"), "unmarked"),
         ("a carriage return", topics("s:queues", "cache"), "crlf"),
         ("a broken yaml topic tree", topics("s:queues", "cache"), "yaml"),
     ],
@@ -383,14 +382,24 @@ def test_a_sandboxed_session_answers_as_python_does(lone, machine, tmp_path):
 )
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(name, args, setup, rig):
     def prepare(work: Path) -> None:
-        if setup == "unmarked":
-            (store_of(work) / "mem-store.yaml").unlink()
-        elif setup == "crlf":
+        if setup == "crlf":
             write_in("syntheses/queues.md", synthesis_text("[queue]").replace("\n", "\r\n"))(work)
         elif setup == "yaml":
             (store_of(work) / "topics.yaml").write_text("a: [\n", encoding="utf-8", newline="\n")
 
     defers(rig, args, setup=prepare)
+
+
+def test_a_store_that_is_not_marked_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    def unmarked(work: Path) -> None:
+        (store_of(work) / "mem-store.yaml").unlink()
+
+    code, out, err = run_one(lone, machine, tmp_path, topics("s:queues", "cache"), setup=unmarked)
+    assert (code, out, err) == (
+        2,
+        "",
+        'mem: synthesis writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
 
 
 # --- refs and the rest of argparse's ---------------------------------------------------------------------------------

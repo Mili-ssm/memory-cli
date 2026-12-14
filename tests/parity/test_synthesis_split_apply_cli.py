@@ -269,6 +269,28 @@ def test_a_store_given_by_the_root_option_answers_too(lone, machine, tmp_path):
 # --- what the binary refuses in Python's words ---------------------------------------------------------------------
 
 
+def unmarked(machine: Machine) -> Callable[[Path], None]:
+    """The proposal, in a store without its `mem-store.yaml`: Python's dispatch calls it read-only."""
+    with_proposal = proposal_file(machine)
+
+    def setup(work: Path) -> None:
+        with_proposal(work)
+        (store_of(work) / "mem-store.yaml").unlink()
+
+    return setup
+
+
+@pytest.mark.parametrize("args", [apply(), [*SPLIT, "--recover"]], ids=["apply", "recover"])
+def test_a_split_that_writes_is_refused_on_a_read_only_store(args, lone, machine, tmp_path):
+    (code, out, err), _ = run_both(lone, machine, tmp_path, args, unmarked(machine))
+    assert (code, out) == (2, "") and "writes to the store, which is read-only" in err, err
+
+
+def test_a_preview_still_runs_on_a_read_only_store(lone, machine, tmp_path):
+    (code, _, err), _ = run_both(lone, machine, tmp_path, preview(), unmarked(machine))
+    assert (code, err) == (0, ""), err
+
+
 def stale(work: Path) -> None:
     store_file("knowledge/queue/n0.md", note("queues#basics", "queue") + "\nmore\n")(work)
 

@@ -114,11 +114,14 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Err(done) = cli::sandbox_gate(&env, "new", &given) {
         return done;
     }
-    let root = cli::resolve_store(root_arg, &env)?;
+    let root = match cli::writable_store_folder(root_arg, &env, "new") {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     let today = config::today(&env);
     let request = NewRequest {
         env: &env,
-        store: root.as_deref(),
+        store: Some(&root),
         kind: words.kind,
         fields: &words.fields,
         body_file: words.body_file,

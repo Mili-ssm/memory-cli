@@ -402,15 +402,20 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env, setup=setup, stdin=stdin)
 
 
-def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     def read_only(work: Path) -> None:
         (store_of(work) / "mem-store.yaml").unlink()
 
-    defers((lone, beside, machine, tmp_path), new(), setup=read_only)
+    code, err = refused((lone, machine, tmp_path), new(), setup=read_only)
+    assert (code, err) == (
+        2,
+        'mem: synthesis writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
 
 
-def test_a_store_that_does_not_exist_goes_to_python(lone, beside, machine, tmp_path):
-    defers((lone, beside, machine, tmp_path), ["--root", "NOWHERE", *new()])
+def test_a_store_that_does_not_exist_is_refused_as_python_refuses_it(lone, machine, tmp_path):
+    code, err = refused((lone, machine, tmp_path), ["--root", "NOWHERE", *new()])
+    assert code == 2 and err.startswith("mem: the store folder does not exist: ")
 
 
 def refused(rig, args, **options):

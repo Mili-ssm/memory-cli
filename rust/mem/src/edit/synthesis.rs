@@ -27,6 +27,7 @@ use mem_core::notes::{
     list_syntheses, new_synthesis, replace_topics, restructure_section, write_part,
 };
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 /// The verbs `parse` matches.
 const VERBS: [&str; 11] = [
@@ -296,6 +297,15 @@ fn sandbox_files<'a>(call: &Call<'a>) -> Vec<(&'static str, &'a str)> {
     }
 }
 
+/// The store of the call: `list` only reads it, every other verb writes (`_SYNTHESIS_WRITES`).
+fn store_for(call: &Call, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, Handled> {
+    if matches!(call, Call::List(_)) {
+        cli::store_folder_refusing(root_arg, env)
+    } else {
+        cli::writable_store_folder(root_arg, env, "synthesis")
+    }
+}
+
 /// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
@@ -317,19 +327,19 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
         return done;
     }
+    let root = match store_for(&call, root_arg, &env) {
+        Ok(root) => root,
+        Err(done) => return done,
+    };
     if let Call::List(topic) = call {
-        return match cli::store_folder_refusing(root_arg, &env) {
-            Ok(root) => cli::answer(list_syntheses(&root, topic)),
-            Err(done) => done,
-        };
+        return cli::answer(list_syntheses(&root, topic));
     }
-    let root = cli::resolve_store(root_arg, &env)?;
     let today = config::today(&env);
     let cwd = std::env::current_dir().ok();
     let outcome = match call {
         Call::New(words) => new_synthesis(&NewSynthesisRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             title: words.title,
             topics: words.topics,
@@ -341,7 +351,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         }),
         Call::Topics(target, topics) => replace_topics(&TopicsRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             target,
             topics,
@@ -350,7 +360,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Call::List(_) => return cli::not_mine(),
         Call::Refs { target, file } => change_refs(&RefsRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             target,
             file,
@@ -363,7 +373,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
             approved,
         } => restructure_section(&SectionRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             action: heading.map_or(SectionAction::Remove, |heading| SectionAction::Rename {
                 heading,
@@ -375,20 +385,20 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         }),
         Call::Detach(note) => detach_note(&DetachRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             note,
         }),
         Call::Attach(note, target) => attach_note(&AttachRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             note,
             target,
         }),
         Call::Part(words) => write_part(&PartRequest {
             env: &env,
-            store: root.as_deref(),
+            store: Some(&root),
             cwd: cwd.as_deref(),
             verb: words.verb,
             target: words.target,

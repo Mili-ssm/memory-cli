@@ -575,11 +575,19 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
     defers(rig, args, setup=setup)
 
 
-def test_a_store_that_is_not_marked_goes_to_python(rig):
+def test_a_store_that_is_not_marked_is_refused_as_python_refuses_it(rig):
     def unmarked(work: Path) -> None:
         (store_of(work) / "mem-store.yaml").unlink()
 
-    defers(rig, rename(), setup=unmarked)
+    assert refused(rig, rename(), setup=unmarked) == (
+        2,
+        'mem: synthesis writes to the store, which is read-only: it has no mem-store.yaml (create a store with "mem init").\n',
+    )
+
+
+def test_a_store_folder_that_does_not_exist_is_refused_as_python_refuses_it(rig):
+    code, err = refused(rig, ["--root", "NOWHERE", *rename()])
+    assert code == 2 and err.startswith("mem: the store folder does not exist: ")
 
 
 def test_a_sandboxed_session_answers_as_python_does(rig):
