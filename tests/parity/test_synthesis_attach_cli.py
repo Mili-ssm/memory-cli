@@ -192,7 +192,7 @@ def test_a_synthesis_with_unicode_headings_takes_a_note_as_python_takes_it(
 def test_a_synthesis_with_carriage_returns_takes_a_note_as_python_takes_it(
     target, lone, machine, tmp_path
 ):
-    """Python decodes the bytes and keeps the `\r` in the part's text, which the stamp then covers."""
+    r"""Python decodes the bytes and keeps the `\r` in the part's text, which the stamp then covers."""
     crlf = QUEUES.replace("\n", "\r\n").encode()
     code, _, err = attached((lone, machine, tmp_path), attach("lru", target), synthesis_is(crlf))
     assert code == 0, err

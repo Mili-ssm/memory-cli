@@ -198,6 +198,15 @@ STORED = {
         QUEUES.replace("updated: 2026-12-02\n", "updated: 2026-12-02\nowner: me\n"),
     ),
     "open-fence-at-the-end": ("queues", QUEUES + "\n```\n## code\n"),
+    # Python decodes the bytes and keeps the `\r` of every line
+    "crlf": ("queues", QUEUES.replace("\n", "\r\n")),
+    "crlf-without-a-final-newline": ("queues", QUEUES.replace("\n", "\r\n").rstrip("\r\n")),
+    "crlf-with-blank-lines-at-the-end": ("queues", QUEUES.replace("\n", "\r\n") + "\r\n\r\n"),
+    "crlf-in-the-body-only": ("queues", QUEUES.replace("\n\n## ", "\r\n\r\n## ")),
+    "crlf-with-a-quoted-date": (
+        "queues",
+        QUEUES.replace("updated: 2026-12-02", "updated: '2026-12-02'").replace("\n", "\r\n"),
+    ),
     "only-the-summary": ("shards", SHARDS),
 }
 
@@ -314,6 +323,35 @@ def test_every_appended_text_is_merged_as_python_does(target, text, lone, machin
     assert code == 0, err
 
 
+@pytest.mark.parametrize(
+    ("target", "text"),
+    [
+        ("s:queues#basics", "More.\n"),
+        ("s:queues#basics", "More.\n\nSources: experience 2026-12-05\n"),
+        (
+            "s:queues#cited",
+            f"More.\n\nSources: [Paper](../literature/cache/paper.md), [LRU]({LRU})\n",
+        ),
+        ("s:queues#last", "Final again.\n"),
+        ("s:queues#summary", "More summary.\n"),
+    ],
+    ids=str,
+)
+def test_text_is_appended_to_a_file_with_carriage_returns_as_python_appends_it(
+    target, text, lone, machine, tmp_path
+):
+    setup = store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())
+    code, _, err = run_one(lone, machine, tmp_path, append(target), text, setup=setup)
+    assert code == 0, err
+
+
+def test_a_long_section_of_a_file_with_carriage_returns_is_warned_about(lone, machine, tmp_path):
+    long = QUEUES.replace("Queues order work.", ("word " * 790).strip())
+    setup = store_file("syntheses/queues.md", long.replace("\n", "\r\n").encode())
+    code, _, err = run_one(lone, machine, tmp_path, append(), ("more " * 20) + "\n", setup=setup)
+    assert code == 0 and "words: consider splitting it" in err
+
+
 def test_a_long_section_after_an_append_is_warned_about(lone, machine, tmp_path):
     setup = store_file(
         "syntheses/queues.md", QUEUES.replace("Queues order work.", ("word " * 790).strip())
@@ -367,25 +405,10 @@ DEFERRED_ADD = {
         {},
     ),
     "help": (["synthesis", "add", "--help"], part(), {}),
-    "carriage-returns-in-the-file": (
-        add(),
-        part(),
-        {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
-    ),
     "unvouched-character-in-another-heading": (
         add(),
         part(),
         {"setup": store_file("syntheses/queues.md", QUEUES + "\n## Re\u209dume\n\ntext\n")},
-    ),
-    "broken-synthesis": (
-        add(),
-        part(),
-        {"setup": store_file("syntheses/queues.md", "---\ntitle: [oops\n---\n")},
-    ),
-    "synthesis-without-summary": (
-        add(),
-        part(),
-        {"setup": store_file("syntheses/queues.md", QUEUES.replace("## Summary", "## Intro"))},
     ),
     "log-is-a-folder": (add(), part(), {"setup": log_is_a_folder, "oracle": False}),
     "log-is-a-link": (add(), part(), {"setup": log_is_a_link}),
@@ -499,11 +522,6 @@ DEFERRED_APPEND = {
         "More.\n\nSources: experience 2026-12-01, [é](../knowledge/cache/lru.md)\n",
         {},
     ),
-    "carriage-returns-in-the-file": (
-        append(),
-        "More.\n",
-        {"setup": store_file("syntheses/queues.md", QUEUES.replace("\n", "\r\n").encode())},
-    ),
     "log-is-a-folder": (append(), "More.\n", {"setup": log_is_a_folder, "oracle": False}),
 }
 
@@ -524,6 +542,21 @@ def test_what_the_binary_leaves_to_python_in_append_is_left_before_any_write(
 
 # What Python refuses, answered by the binary with Python's words, exit code and no write.
 REFUSED_ADD_NATIVELY = {
+    "broken-synthesis": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", "---\ntitle: [oops\n---\n")},
+    ),
+    "synthesis-without-summary": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", QUEUES.replace("## Summary", "## Intro"))},
+    ),
+    "broken-synthesis-with-carriage-returns": (
+        add(),
+        part(),
+        {"setup": store_file("syntheses/queues.md", b"---\r\ntitle: [oops\r\n---\r\n")},
+    ),
     "an-empty-url": (add(), part(sources="Sources: see https://, x"), {}),
     "bad-handle": (add("s:Bad Handle"), part(), {}),
     "body-with-a-fence": (add(), "---\nx\n---\n" + part(), {}),
@@ -589,6 +622,21 @@ REFUSED_ADD_NATIVELY = {
     ),
 }
 REFUSED_APPEND_NATIVELY = {
+    "broken-synthesis": (
+        append(),
+        "More.\n",
+        {"setup": store_file("syntheses/queues.md", "---\ntitle: [oops\n---\n")},
+    ),
+    "synthesis-without-summary": (
+        append(),
+        "More.\n",
+        {"setup": store_file("syntheses/queues.md", QUEUES.replace("## Summary", "## Intro"))},
+    ),
+    "broken-synthesis-with-carriage-returns": (
+        append(),
+        "More.\n",
+        {"setup": store_file("syntheses/queues.md", b"---\r\ntitle: [oops\r\n---\r\n")},
+    ),
     "adds-nothing": (append(), "Sources: experience 2026-11-30\n", {}),
     "empty-section": (append("s:queues#"), "More.\n", {}),
     "empty-text": (append(), "  \n", {}),

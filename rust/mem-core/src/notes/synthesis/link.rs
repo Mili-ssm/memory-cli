@@ -6,7 +6,7 @@
 //! section, the new text, the log) come first and any of them can hand the call to Python; every refusal of
 //! Python's is answered with exit code 2 and its words (no note, ambiguous, not a knowledge note, a synthesis that
 //! does not load, no such section) and, for a note with no frontmatter, after the log line Python writes first.
-//! Left to Python: a note with a carriage return or a byte order mark, a synthesis whose error is not one this
+//! A synthesis with carriage returns is read as Python reads it (its section's text keeps them). Left to Python: a note with a carriage return or a byte order mark, a synthesis whose error is not one this
 //! port can tell, a log Python cannot append to (its message carries the system's error text), and the argparse
 //! answers (clap's own text comes later, owner ruling). The writes follow in Python's order: the log
 //! line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches no

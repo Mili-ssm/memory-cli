@@ -22,6 +22,7 @@
 //! system's error text). An empty `--body-file` name is an empty text, which the section checks refuse natively.
 
 use super::FOLDER;
+use super::covered::broken_reason;
 use super::section::{self, Refused};
 use super::sources::{self, State, Target};
 use crate::config::Env;
@@ -200,7 +201,7 @@ fn failed(message: &str) -> Outcome {
 
 /// `_long_note`: the warning for a section that grew past the limit, empty otherwise.
 fn long_note(handle: &str, section: &str, file: &str) -> String {
-    let Ok(doc) = section::parse(file) else {
+    let Ok(doc) = section::parse_with_carriage_returns(file) else {
         return String::new();
     };
     let words = doc
@@ -333,6 +334,11 @@ pub fn write_part(call: &PartRequest) -> Outcome {
     };
     let edited = match edited {
         Ok(edited) => edited,
+        Err(Refused::Unjudged(section::UNREAD)) => match broken_reason(&file) {
+            // `load_one` records the error and the command words it with the file's name
+            Ok(Some(reason)) => return refusal(&screened, &format!("{handle}.md: {reason}")),
+            _ => return Outcome::unported(section::UNREAD),
+        },
         Err(Refused::Message(message)) => return refusal(&screened, &message),
         Err(Refused::Unjudged(why)) => return Outcome::unported(why),
     };
