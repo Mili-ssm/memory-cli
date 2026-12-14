@@ -360,7 +360,6 @@ DEFERRED = {
         attach(),
         {"setup": stored("knowledge/cache/lru.md", b"\xef\xbb\xbf" + NOTE.encode())},
     ),
-    "broken-synthesis": (attach(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "unvouched-character-in-the-synthesis": (
         attach(),
@@ -400,6 +399,11 @@ REFUSED_WITH_A_SETUP = {
         attach(),
         synthesis_is(QUEUES.replace("## Summary", "## Intro")),
         "mem: queues.md: ValueError: the first section must be `## Summary`\n",
+    ),
+    "synthesis-with-broken-yaml": (
+        attach(),
+        synthesis_is("---\ntitle: [oops\n---\n"),
+        "mem: queues.md: ParserError: while parsing a flow sequence\n",
     ),
     "synthesis-without-frontmatter": (
         attach(),

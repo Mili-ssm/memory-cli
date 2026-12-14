@@ -23,7 +23,9 @@ use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
 use super::search::Corpus;
-use super::synthesis::{Unlinked, fingerprint, load, note_fingerprint, read_body, section_ref};
+use super::synthesis::{
+    Entry, Unlinked, entries, fingerprint, note_fingerprint, read_body, section_ref,
+};
 use super::topics::Topics;
 use super::{check_index, render_pending};
 use crate::config::Env;
@@ -112,10 +114,14 @@ fn similar_hint(root: &Path, query: &str, rel: &str) -> String {
 /// cannot read a synthesis as Python does.
 fn covering_hint(root: &Path, known: &Topics, topics: &str) -> Option<String> {
     let own = known.leaves(&listed_topics(topics));
-    let loaded = load(root).ok()?;
+    let loaded = entries(root).ok()?;
     let mut hint = String::new();
     for syn in loaded
         .iter()
+        .filter_map(|entry| match entry {
+            Entry::Loaded(syn) => Some(syn),
+            Entry::Broken { .. } => None,
+        })
         .filter(|syn| own.iter().any(|t| syn.topics.iter().any(|s| s == t)))
     {
         let _ = writeln!(

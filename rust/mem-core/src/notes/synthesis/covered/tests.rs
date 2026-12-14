@@ -1,4 +1,4 @@
-use super::{Covering, Unjudged, covered_by, front_of, topics_of};
+use super::{Covering, Unjudged, broken_reason, covered_by, front_of, topics_of};
 
 fn file(head: &str, body: &str) -> String {
     format!("---\n{head}---\n\n{body}")
@@ -119,7 +119,10 @@ fn a_file_python_loads_with_an_error_is_skipped_when_the_error_is_certain() {
         ),
         file("title: T\ntopics: [a]\nupdated: x\n", "## Summary\n"),
         file("- a\n- b\n", "## Summary\n"),
+        file("title: T\ntopics: [a\n", "## Summary\n"),
         "no frontmatter\n## Summary\n".to_owned(),
+        "no frontmatter\r\n## Summary\n".to_owned(),
+        file(HEAD, "## Other\n").replace('\n', "\r\n"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("x.md"), &text).unwrap();
@@ -130,12 +133,40 @@ fn a_file_python_loads_with_an_error_is_skipped_when_the_error_is_certain() {
 #[test]
 fn a_file_this_reader_cannot_judge_stops_the_folder() {
     for text in [
-        file("title: T\ntopics: [a\n", "## Summary\n"),
         file(HEAD, "## S\u{209d}mmary\n"),
-        "no frontmatter\r\n## Summary\n".to_owned(),
+        file(
+            "title: T\r\ntopics: [a]\rcreated: x\nupdated: x\n",
+            "## Summary\n",
+        ),
+        "\u{feff}no frontmatter\n".to_owned(),
     ] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("x.md"), &text).unwrap();
         assert_eq!(covered_by(dir.path()), Err(Unjudged), "{text:?}");
     }
+}
+
+#[test]
+fn the_error_of_a_broken_file_is_worded_as_python_words_it() {
+    for (text, error) in [
+        (
+            "no frontmatter\n".to_owned(),
+            "ValueError: no YAML frontmatter",
+        ),
+        (
+            file("title: [oops\n", "## Summary\n"),
+            "ParserError: while parsing a flow sequence",
+        ),
+        (
+            file("- a\n", "## Summary\n"),
+            "ValueError: frontmatter is not a mapping",
+        ),
+        (
+            file(HEAD, "## Details\n").replace('\n', "\r\n"),
+            "ValueError: the first section must be `## Summary`",
+        ),
+    ] {
+        assert_eq!(broken_reason(&text), Ok(Some(error.to_owned())), "{text:?}");
+    }
+    assert_eq!(broken_reason(&file(HEAD, "## Summary\r\n")), Ok(None));
 }

@@ -49,7 +49,7 @@ fn failed_to_load(root: &Path, name: &str) -> Unlinked {
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| broken_reason(&text).ok().flatten());
     match reason {
-        Some(reason) => Unlinked::Refused(format!("{file}: ValueError: {reason}")),
+        Some(reason) => Unlinked::Refused(format!("{file}: {reason}")),
         None => Unlinked::Defer("a synthesis Python reads differently"),
     }
 }

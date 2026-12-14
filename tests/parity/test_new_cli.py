@@ -225,7 +225,7 @@ def terms(text: str) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     return setup
 
@@ -265,7 +265,7 @@ def write_in(rel: str, text: str) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         path = work / "home" / "store" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     return setup
 
@@ -423,11 +423,6 @@ DEFERRED = {
     "body-missing": ([*knowledge(), "--body-file", "nowhere.txt"], {}, None),
     "body-blank": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("  \n\n")),
     "body-fence": ([*knowledge(), "--body-file", "body.txt"], {}, body_of("---\nx\n")),
-    "body-with-a-broken-synthesis": (
-        [*knowledge(), "--body-file", "body.txt"],
-        {},
-        both(body_of("Text\n"), write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n")),
-    ),
     "unknown-topic": (knowledge(topics="nowhere"), {}, None),
     "topic-without-root": (knowledge(topics="loose"), {}, None),
     "dangling-link-as-note": (knowledge(), {}, dangling_note),
@@ -445,11 +440,6 @@ DEFERRED = {
     "year-repeated": (literature(slug="2021-cache"), {}, None),
     "bad-url": (literature(url="ftp://x"), {}, None),
     "research-bad-name": (research(slug="Not Ok"), {}, None),
-    "knowledge-with-a-broken-synthesis": (
-        knowledge(),
-        {},
-        write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n"),
-    ),
     "skipped-note": (knowledge(), {}, broken_note),
     "refused-index": (knowledge(), {}, bad_markers),
     "missing-option": (knowledge()[:-2], {}, None),
@@ -586,3 +576,14 @@ def test_an_index_that_cannot_be_written_is_the_error_of_the_write_not_a_created
         "[WinError 5] Access is denied" if sys.platform == "win32" else "[Errno 21] Is a directory"
     )
     assert runs[0][:3] == (1, "", f"mem: {refused}")
+
+
+@pytest.mark.parametrize("with_body", [False, True], ids=["knowledge", "body"])
+def test_a_synthesis_with_broken_yaml_is_skipped_as_python_skips_it(
+    with_body, lone, machine, tmp_path
+):
+    broken = write_in("syntheses/broken.md", "---\ntitle: [oops\n---\n")
+    args = [*knowledge(), "--body-file", "body.txt"] if with_body else knowledge()
+    setup = both(body_of("Text\n"), broken) if with_body else broken
+    code, _, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert code == 0, err

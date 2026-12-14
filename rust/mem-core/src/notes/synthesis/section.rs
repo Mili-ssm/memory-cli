@@ -59,7 +59,17 @@ pub(super) struct Doc<'a> {
 /// `load_one` and `_sections_of`: the sections of a file that loads. `Unjudged` for a file Python reads
 /// differently or refuses: one with a carriage return, a byte order mark or a heading with an accent.
 pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
-    if text.contains(['\r', '\u{feff}']) {
+    if text.contains('\r') {
+        return Err(Unjudged);
+    }
+    parse_with_carriage_returns(text)
+}
+
+/// [`parse`] for a file that may hold carriage returns, which Python keeps in the lines and the sections' text (it
+/// splits at `\n` only and drops a line's trailing `\r` for the heading and fence tests): for a caller that reads
+/// the handles and headings, not what stands in a section's text.
+pub(super) fn parse_with_carriage_returns(text: &str) -> Result<Doc<'_>, Unjudged> {
+    if text.contains('\u{feff}') {
         return Err(Unjudged);
     }
     topics_of(text)?;

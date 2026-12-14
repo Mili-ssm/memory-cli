@@ -208,7 +208,7 @@ pub(super) fn synthesis_text(path: &Path, handle: &str) -> Result<String, Stop> 
     };
     match broken_reason(&text) {
         Ok(None) => Ok(text),
-        Ok(Some(reason)) => Err(Stop::Refused(format!("{handle}.md: ValueError: {reason}"))),
+        Ok(Some(reason)) => Err(Stop::Refused(format!("{handle}.md: {reason}"))),
         Err(_) => Err(Outcome::unported("a synthesis Python reads differently").into()),
     }
 }

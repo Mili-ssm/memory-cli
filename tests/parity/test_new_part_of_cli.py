@@ -294,6 +294,7 @@ REFUSED = {
         linked(),
         {"setup": synthesis_is(QUEUES.replace("Summary", "Intro"))},
     ),
+    "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
 }
 
 
@@ -334,7 +335,6 @@ DEFERRED = {
     ),
     "dash-value": (linked("-s:queues#basics"), {}),
     "missing-value": ([*linked()[:-1]], {}),
-    "broken-synthesis": (linked(), {"setup": synthesis_is("---\ntitle: [oops\n---\n")}),
     "carriage-returns-in-the-synthesis": (
         linked(),
         {"setup": synthesis_is(QUEUES.replace("\n", "\r\n"))},

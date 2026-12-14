@@ -61,7 +61,19 @@ fn readable(note: &Note) -> Option<&Value> {
 /// # Errors
 /// [`Stop::Unsupported`] for a synthesis that does not load cleanly or whose sections hold a problem.
 pub(super) fn syntheses(context: &Context, out: &mut Vec<Problem>) -> Result<(), Stop> {
-    let loaded = synthesis::load(context.root).map_err(|_| Stop::Unsupported)?;
+    let mut loaded = Vec::new();
+    for entry in synthesis::entries(context.root).map_err(|_| Stop::Unsupported)? {
+        match entry {
+            synthesis::Entry::Loaded(found) => loaded.push(found),
+            synthesis::Entry::Broken { rel, error, .. } => out.push(Problem::new(
+                &rel,
+                1,
+                format!(
+                    "synthesis cannot be parsed ({error}): fix the frontmatter and start the body with `## Summary`"
+                ),
+            )),
+        }
+    }
     for note in context.notes {
         if let Some(meta) = readable(note)
             && let Some(Value::Str(part)) = get(meta, "part_of")

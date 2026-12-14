@@ -648,7 +648,6 @@ DEFERRED = {
     "listing-without-git": (["history"], {"PATH": "/nonexistent"}, None),
     "unknown-flag": ([*COMMIT, "--bogus"], {}, touch_note),
     "help": ([*COMMIT, "--help"], {}, None),
-    "check-cannot-judge": (COMMIT, {}, chain(unjudged, touch_note)),
     "no-git-on-path": (COMMIT, {"PATH": "/nonexistent"}, touch_note),
     # the lock fails and names a path under the store, which pathlib prints as `../store`
     "lock-failure-under-a-store-path-pathlib-rewrites": (
@@ -694,6 +693,13 @@ def test_a_store_folder_that_does_not_exist_is_refused(lone, machine, tmp_path):
 def test_the_session_hook_is_silent_for_a_store_folder_that_does_not_exist(lone, machine, tmp_path):
     args = ["--root", "NOWHERE", *COMMIT, "--hook"]
     assert run_one(lone, machine, tmp_path, args) == (0, "", "")
+
+
+def test_a_broken_synthesis_is_judged_by_check_and_held_back_as_python_does(
+    lone, machine, tmp_path
+):
+    code, out, _ = run_one(lone, machine, tmp_path, COMMIT, chain(unjudged, touch_note))
+    assert code == 0 and out == "<id>\n"
 
 
 def test_a_store_without_its_marker_is_committed(lone, machine, tmp_path):
