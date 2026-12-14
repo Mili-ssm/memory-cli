@@ -492,7 +492,9 @@ def restorable(command: str, handle: str = "live-lesson") -> Callable[[Path], No
         "dashes-abbreviated",
     ],
 )
-def test_an_abbreviated_option_an_equals_form_or_a_separator_is_marked_natively(args, lone, machine, tmp_path):
+def test_an_abbreviated_option_an_equals_form_or_a_separator_is_marked_natively(
+    args, lone, machine, tmp_path
+):
     code, _, _ = run_one(lone, machine, tmp_path, args)
     assert code == 0
 
