@@ -11,6 +11,7 @@ mod index;
 mod integrate;
 mod meta;
 mod new;
+mod passages;
 mod project_synthesis;
 mod recover;
 mod related;
@@ -39,6 +40,7 @@ pub use index::{Rendered, apply_index, check_index, check_index_after, render_pe
 pub use integrate::candidates as integrate_candidates;
 pub use integrate::{IntegrateRowsRequest, integrate_rows};
 pub use new::{Request as NewRequest, new_note};
+pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages, source_text};
 pub use project_synthesis::{
     NamedProject, PartShown as ProjectPartShown, Request as ProjectPartRequest,
     add_part as add_project_part, confirm_part as confirm_project_part,
@@ -47,7 +49,7 @@ pub use project_synthesis::{
 pub use recover::{INTEGRATE_FOLDER, SPLIT_FOLDER, recover as recover_journal};
 pub use related::{MentionUnsupported, Related, related, title_of, unlinked_mentions};
 pub use rename::{Request as RenameRequest, rename_note};
-pub use resolve::{Resolved, resolve_note};
+pub use resolve::{Resolved, ambiguous_text, resolve_note};
 pub use restore::{Named, Request as RestoreRequest, named_record, restore_record};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
 pub use show::{Answer, Flags, Mode, note_block, synthesis_block};

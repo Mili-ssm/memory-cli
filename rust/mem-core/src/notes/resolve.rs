@@ -25,6 +25,20 @@ pub(super) fn handle(rel: &str) -> &str {
     part.and_then(|p| p.to_str()).unwrap_or("")
 }
 
+/// Notes an ambiguity refusal lists.
+const AMBIGUOUS_LISTED: usize = 10;
+
+/// What `common.resolve_note` prints to stderr for an argument that names several notes: the first ten, one per line.
+#[must_use]
+pub fn ambiguous_text(arg: &str, found: &[String]) -> String {
+    let listed: String = found
+        .iter()
+        .take(AMBIGUOUS_LISTED)
+        .flat_map(|rel| [rel.as_str(), "\n"])
+        .collect();
+    format!("ambiguous: {arg} matches {} notes:\n{listed}", found.len())
+}
+
 fn sorted(mut rels: Vec<String>) -> Vec<String> {
     rels.sort_by(|a, b| files::code_points(a).cmp(files::code_points(b)));
     rels

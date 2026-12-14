@@ -18,13 +18,12 @@ use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, log_text_before, writable_store};
-use crate::notes::resolve::{Resolved, handle, resolve_note};
+use crate::notes::resolve::{Resolved, ambiguous_text, handle, resolve_note};
 use crate::platform::safe_io;
 use crate::usage::{self, Json};
 use std::path::Path;
 
 const BOM: &str = "\u{feff}";
-const LISTED: usize = 10;
 
 /// A section a note links to: `part_of` and the text its stamp comes from.
 pub(in crate::notes) struct Linked {
@@ -105,12 +104,7 @@ fn refused(message: &str) -> Outcome {
 
 /// `_ambiguous`: the first ten matches.
 pub(super) fn ambiguous(arg: &str, found: &[String]) -> Outcome {
-    let mut text = format!("ambiguous: {arg} matches {} notes:\n", found.len());
-    for rel in found.iter().take(LISTED) {
-        text.push_str(rel);
-        text.push('\n');
-    }
-    done(String::new(), text, 2)
+    done(String::new(), ambiguous_text(arg, found), 2)
 }
 
 /// The note as Python reads it (`_read_text` changes nothing in it) and what the call makes of it.

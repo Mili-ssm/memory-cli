@@ -97,6 +97,7 @@ ARGV = {
     "protocol::run": ("protocol",),
     "report::run": ("diagnostics",),
     "edit::rename::run": ("rename", "note", "new-note"),
+    "passages::run": ("passages", "x", "y"),
     "related::run": ("related", "x"),
     "review::run": ("review",),
     "stats::run": ("stats",),

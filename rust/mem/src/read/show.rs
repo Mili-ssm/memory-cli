@@ -23,8 +23,6 @@ use mem_core::usage::{self, Json};
 use std::ffi::OsString;
 use std::path::Path;
 
-const AMBIGUOUS_LISTED: usize = 10;
-
 fn command() -> Command {
     Command::new("show")
         .bin_name("mem show")
@@ -372,12 +370,7 @@ fn note_part(root: &Path, arg: &str, mode: &Mode) -> Part {
             }
         }
         Resolved::Many(found) => {
-            let listed: String = found
-                .iter()
-                .take(AMBIGUOUS_LISTED)
-                .flat_map(|rel| [rel.as_str(), "\n"])
-                .collect();
-            let stderr = format!("ambiguous: {arg} matches {} notes:\n{listed}", found.len());
+            let stderr = notes::ambiguous_text(arg, &found);
             Part {
                 blocks: vec![format!(
                     "== {arg}\n(ambiguous: {} notes match)",

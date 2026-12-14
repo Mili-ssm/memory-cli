@@ -21,7 +21,7 @@ use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
 use mem_core::memories::{Deferral, Kind};
 use memory::{confirm, curate, mark, memories, moves, pairs, remember, rules, settle, triage};
-use read::{check, find, index, related, review, search, show, stats, topics};
+use read::{check, find, index, passages, related, review, search, show, stats, topics};
 use std::ffi::OsString;
 
 mod admin;
@@ -72,6 +72,7 @@ const COMMANDS: &[Command] = &[
     compact_log::run,
     protocol::run,
     report::run,
+    passages::run,
     related::run,
     review::run,
     stats::run,
