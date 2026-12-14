@@ -4,10 +4,10 @@
 Same method as `test_synthesis_new_cli.py`: one machine (a project, a store with a topic tree and syntheses, a data
 folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the Rust
 binary with no `mem-py` beside it; exit code, stdout, stderr and every file under the machine are compared, so a
-deferral fails. `list` and `topics` are native with every refusal of Python's. What stays Python's, before any write:
-a synthesis that Python loads with an error (its `skipped` line names a path), one this port reads differently,
-and what argparse answers (an abbreviated, repeated or `=`
-option, `--help`).
+deferral fails. `list` and `topics` are native with every refusal of Python's, a synthesis Python loads with an
+error (no frontmatter, a YAML error, no `## Summary` first) and a CRLF file included. What stays Python's, before
+any write: a synthesis this port reads differently (a heading or character the Python versions read differently, a
+YAML value this port does not hold) and what argparse answers (an abbreviated, repeated or `=` option, `--help`).
 """
 
 from __future__ import annotations
