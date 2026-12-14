@@ -3,22 +3,32 @@
 //! back the text the record had before its newest logged change that no restore has used yet, and log that it was
 //! used.
 //!
-//! Native for a record whose newest entry is its own. The undo of a group action (a rename, unify or distinct of
-//! several files: an entry with a `group`) goes to Python, as does a log this port does not read as Python does.
+//! The newest change may be a group action (a rename, unify or distinct of several files: entries sharing a
+//! `group`): then every file of the group is put back, or none (`_restore_group`). A log this port does not read as
+//! Python does goes to Python.
 //! Every decision, the refusals included, is made before the first write; the write lock is taken as in Python,
 //! around the decision and the writes.
 
+use super::Stop;
+use super::index::{apply_index, check_index_after};
+use super::rename::rename_message;
 use super::resolve::{Resolved, handle as note_handle, resolve_note};
+use super::stats::is_index_readme;
 use super::synthesis::is_handle;
 use crate::config::{self, Env};
 use crate::files;
-use crate::memories::{Logged, Outcome, done, last_logged, put_back_in, run_locked};
+use crate::memories::{
+    GroupMember, Logged, Outcome, done, group_members, last_logged, log_undone, put_back_in,
+    replace_text, run_locked,
+};
+use crate::platform::file_journal::sha256_hex;
 use crate::platform::files as platform_files;
 use crate::usage::{self, Json};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const SYNTHESES_DIR: &str = "syntheses";
 const CURATION_LOG: &str = ".curation-log";
+const SOURCES_DIR: &str = ".sources";
 
 /// What the command needs: the store (a folder), the handle as typed.
 pub struct Request<'a> {
@@ -61,6 +71,14 @@ struct Plan {
     scope: &'static str,
     logged: Logged,
     stderr: String,
+    /// Set when the newest change is a group action: the files to put back instead of `path`.
+    group: Option<Group>,
+}
+
+/// The files of a group action to undo, and whether the indexes are rebuilt after them.
+struct Group {
+    members: Vec<GroupMember>,
+    rebuild: bool,
 }
 
 fn refusal(stderr: &str, message: &str) -> Outcome {
@@ -77,11 +95,158 @@ fn synthesis_of(store: &Path, reference: &str) -> Option<(String, PathBuf)> {
         .then(|| (handle.to_owned(), path))
 }
 
-/// `_synthesis_newest_group`: the store's log names a group action as the newest change to the synthesis.
-fn group_to_python(store: &Path, rel: &str) -> Result<(), Outcome> {
-    match last_logged(store, rel)? {
-        Some(entry) if entry.grouped => Err(Outcome::unported("the undo of a group action")),
-        _ => Ok(()),
+/// `_synthesis_newest_group`: the store's log names a group action as the newest change to the synthesis, which
+/// is so when the file is as that action left it (or the synthesis has no entry of its own).
+fn newest_group(
+    store: &Path,
+    rel: &str,
+    path: &Path,
+    own: Option<&Logged>,
+) -> Result<Option<Logged>, Outcome> {
+    let Some(group) = last_logged(store, rel)?.filter(|entry| entry.grouped) else {
+        return Ok(None);
+    };
+    if own.is_none() {
+        return Ok(Some(group));
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return Err(Outcome::unported("a synthesis this port cannot read"));
+    };
+    Ok((group.after.as_deref() == Some(&sha256_hex(&bytes))).then_some(group))
+}
+
+/// A file name of the log Python joins to the store: only plain components stay below it, spelled as the store's
+/// own names are (`a/b.md`: no empty, `.` or backslashed part), so the overlay of the undo matches it by text.
+fn below_store(rel: &str) -> bool {
+    !rel.is_empty()
+        && rel
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && !part.contains('\\'))
+        && Path::new(rel)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// `Path(name).stem`.
+fn stem(rel: &str) -> &str {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    match name.rfind('.') {
+        Some(at) if at > 0 && at + 1 < name.len() => &name[..at],
+        _ => name,
+    }
+}
+
+/// `_restore_file_current`: the file of the logged change is still as that change left it.
+fn current(store: &Path, member: &GroupMember) -> Result<bool, Outcome> {
+    let path = store.join(&member.handle);
+    if !files::is_file(&path) {
+        return Ok(false);
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Err(Outcome::unported("a file this port cannot read"));
+    };
+    Ok(member.after.as_deref() == Some(&sha256_hex(&bytes)))
+}
+
+/// The files the undo of `members` leaves, in memory: each member's text back at its origin, a renamed note gone.
+fn after_undo(members: &[GroupMember]) -> Vec<(String, Option<String>)> {
+    let mut files: Vec<(String, Option<String>)> = Vec::new();
+    let mut set = |rel: &str, text: Option<String>| {
+        files.retain(|(r, _)| r != rel);
+        files.push((rel.to_owned(), text));
+    };
+    for member in members {
+        set(
+            member.from.as_deref().unwrap_or(&member.handle),
+            Some(member.before.clone()),
+        );
+        if member.from.is_some() {
+            set(&member.handle, None);
+        }
+    }
+    files
+}
+
+/// `_restore_group`'s decisions: the members to undo, or the refusal when any changed since.
+fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outcome> {
+    let Some(id) = logged.group.clone() else {
+        return Err(Outcome::unported("a group of another kind"));
+    };
+    let members = group_members(store, &id)?;
+    if members.iter().any(|m| {
+        !below_store(&m.handle) || m.from.as_deref().is_some_and(|from| !below_store(from))
+    }) {
+        return Err(Outcome::unported("a group entry outside the store"));
+    }
+    let mut moved = Vec::new();
+    let mut kept = Vec::new();
+    let mut any_listing = false;
+    let mut dropped = false;
+    for member in members {
+        let listing = is_index_readme(&member.handle);
+        any_listing |= listing;
+        let is_current = current(store, &member)?;
+        if !listing && !is_current {
+            moved.push(member.handle);
+        } else if listing && !is_current {
+            dropped = true;
+        } else {
+            kept.push(member);
+        }
+    }
+    if !moved.is_empty() {
+        return Err(refusal(
+            "",
+            &format!(
+                "{} changed since {}, so nothing was restored: restore or edit those files by hand",
+                moved.join(", "),
+                logged.action
+            ),
+        ));
+    }
+    let rebuild = !any_listing || dropped;
+    if rebuild && check_index_after(store, &after_undo(&kept)).is_err() {
+        return Err(Outcome::unported("an index this port does not judge"));
+    }
+    group_writable(store, &kept)?;
+    Ok(Plan {
+        path: store.to_owned(),
+        log_folder: store.to_owned(),
+        log_handle: String::new(),
+        label,
+        scope: "note",
+        stderr: String::new(),
+        logged,
+        group: Some(Group {
+            members: kept,
+            rebuild,
+        }),
+    })
+}
+
+/// Python's errors for a folder or log it cannot write name a random temporary file: that is left to Python.
+fn group_writable(store: &Path, members: &[GroupMember]) -> Result<(), Outcome> {
+    let log = store.join(CURATION_LOG);
+    let log_ok = if files::is_file(&log) {
+        platform_files::can_write(&log)
+    } else {
+        platform_files::can_write(store)
+    };
+    let folders_ok = members.iter().all(|member| {
+        let at = |rel: &str| {
+            store
+                .join(rel)
+                .parent()
+                .is_none_or(platform_files::can_write)
+        };
+        at(&member.handle) && at(member.from.as_deref().unwrap_or(&member.handle))
+    });
+    if log_ok && folders_ok && platform_files::can_write(store) {
+        Ok(())
+    } else {
+        Err(Outcome::unported(
+            "a folder or log this process cannot write",
+        ))
     }
 }
 
@@ -102,7 +267,10 @@ fn plan_synthesis(store: &Path, reference: &str) -> Result<Plan, Outcome> {
     };
     let folder = store.join(SYNTHESES_DIR);
     let entry = last_logged(&folder, &handle)?;
-    group_to_python(store, &format!("{SYNTHESES_DIR}/{handle}.md"))?;
+    let rel = format!("{SYNTHESES_DIR}/{handle}.md");
+    if let Some(group) = newest_group(store, &rel, &path, entry.as_ref())? {
+        return plan_group(store, format!("s:{handle}"), group);
+    }
     let Some(logged) = entry else {
         return Err(refusal(
             "",
@@ -117,6 +285,7 @@ fn plan_synthesis(store: &Path, reference: &str) -> Result<Plan, Outcome> {
         scope: "synthesis",
         stderr: skipped_line(&logged),
         logged,
+        group: None,
     })
 }
 
@@ -129,7 +298,7 @@ fn plan_note(store: &Path, path: PathBuf, rel: &str) -> Result<Plan, Outcome> {
         ));
     };
     if logged.grouped {
-        return Err(Outcome::unported("the undo of a group action"));
+        return plan_group(store, label, logged);
     }
     Ok(Plan {
         path,
@@ -139,6 +308,7 @@ fn plan_note(store: &Path, path: PathBuf, rel: &str) -> Result<Plan, Outcome> {
         scope: "note",
         stderr: String::new(),
         logged,
+        group: None,
     })
 }
 
@@ -154,7 +324,9 @@ fn decide(req: &Request) -> Result<Plan, Outcome> {
         Named::Synthesis => plan_synthesis(req.store, req.handle),
         Named::Note(path, rel) => plan_note(req.store, path.clone(), rel),
     }?;
-    writable(&plan)?;
+    if plan.group.is_none() {
+        writable(&plan)?;
+    }
     Ok(plan)
 }
 
@@ -177,17 +349,55 @@ fn writable(plan: &Plan) -> Result<(), Outcome> {
     }
 }
 
+/// `_restore_member`: one file of the group gets its text back (a renamed note moves back with its sources), and
+/// the log says so.
+fn undo_member(store: &Path, member: &GroupMember, now: &str) -> Result<(), String> {
+    let target = store.join(member.from.as_deref().unwrap_or(&member.handle));
+    replace_text(&target, &member.before).map_err(|e| e.message)?;
+    if let Some(from) = &member.from {
+        let renamed = store.join(&member.handle);
+        std::fs::remove_file(&renamed).map_err(|e| files::io_error(&renamed, &e).message)?;
+        let folder = store.join(SOURCES_DIR);
+        let (sources, was) = (folder.join(stem(&member.handle)), folder.join(stem(from)));
+        if sources.is_dir() && !was.exists() {
+            std::fs::rename(&sources, &was).map_err(|e| rename_message(&sources, &was, e))?;
+        }
+    }
+    log_undone(store, member, now).map_err(|e| e.message)
+}
+
+/// `_restore_members`: every member in log order, then the indexes when they are rebuilt.
+fn undo_group(store: &Path, group: &Group, now: &str) -> Result<(), String> {
+    for member in &group.members {
+        undo_member(store, member, now)?;
+    }
+    if group.rebuild {
+        apply_index(store).map_err(|stop| match stop {
+            Stop::Message(message) => message,
+            Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
+        })?;
+    }
+    Ok(())
+}
+
+fn put_back_text(plan: &Plan, now: &str) -> Result<(), String> {
+    match &plan.group {
+        Some(group) => undo_group(&plan.path, group, now),
+        None => put_back_in(
+            &plan.path,
+            &plan.log_folder,
+            &plan.log_handle,
+            &plan.logged,
+            now,
+        )
+        .map_err(|error| error.message),
+    }
+}
+
 fn apply(req: &Request, plan: &Plan) -> Outcome {
     // Python stamps the undo marker with the real clock, whatever `MEM_TEST_CLOCK` pins
-    let written = put_back_in(
-        &plan.path,
-        &plan.log_folder,
-        &plan.log_handle,
-        &plan.logged,
-        &usage::utc_now(),
-    );
-    if let Err(error) = written {
-        return refusal(&plan.stderr, &error.message);
+    if let Err(message) = put_back_text(plan, &usage::utc_now()) {
+        return refusal(&plan.stderr, &message);
     }
     let entry = [
         ("cmd", Json::Str("restore".to_owned())),
@@ -200,9 +410,12 @@ fn apply(req: &Request, plan: &Plan) -> Outcome {
         &usage::utc_stamp(req.env),
         Some(req.cwd),
     );
+    let files = plan.group.as_ref().map_or(String::new(), |group| {
+        format!(" ({} files)", group.members.len())
+    });
     done(
         format!(
-            "{}\trestored to before {} of {}\n",
+            "{}\trestored to before {} of {}{files}\n",
             plan.label, plan.logged.action, plan.logged.day
         ),
         plan.stderr.clone(),
@@ -324,25 +537,80 @@ mod tests {
         assert!(refused(plan(dir.path(), "s:topic-one").err().unwrap()).contains("read-only"));
     }
 
+    fn group_line(handle: &str, after: &str) -> String {
+        entry(
+            handle,
+            &format!(", \"group\": \"g\", \"after\": \"{after}\""),
+        )
+    }
+
     #[test]
-    fn the_undo_of_a_group_action_goes_to_python() {
+    fn a_group_with_a_changed_file_is_refused_naming_the_files() {
         let dir = store();
         write(
             dir.path(),
-            "syntheses/.curation-log",
-            &entry("topic-one", ""),
+            ".curation-log",
+            &(group_line("knowledge/a/alpha.md", "0") + &group_line("knowledge/a/beta.md", "0")),
         );
+        let said = refused(plan(dir.path(), "alpha").err().unwrap());
+        assert_eq!(
+            said,
+            "mem: knowledge/a/alpha.md, knowledge/a/beta.md changed since edit, so nothing was restored: restore or edit those files by hand\n"
+        );
+    }
+
+    #[test]
+    fn a_group_of_files_as_the_action_left_them_is_planned_in_log_order() {
+        let dir = store();
+        write(dir.path(), "knowledge/a/README.md", "listing\n");
+        let digest = crate::platform::file_journal::sha256_hex;
+        let alpha = digest(b"---\ntitle: A\n---\nnow\n");
         write(
             dir.path(),
             ".curation-log",
-            &(entry("syntheses/topic-one.md", ", \"group\": \"g\"")
-                + &entry("knowledge/a/alpha.md", ", \"group\": \"g\"")),
+            &(group_line("knowledge/a/README.md", &digest(b"listing\n"))
+                + &group_line("knowledge/a/alpha.md", &alpha)),
         );
-        for handle in ["s:topic-one", "alpha"] {
-            assert!(
-                matches!(plan(dir.path(), handle), Err(Outcome::Defer(_))),
-                "{handle}"
-            );
-        }
+        let planned = plan(dir.path(), "alpha").ok().unwrap();
+        let group = planned.group.unwrap();
+        let handles: Vec<_> = group.members.iter().map(|m| m.handle.as_str()).collect();
+        assert_eq!(handles, ["knowledge/a/README.md", "knowledge/a/alpha.md"]);
+        // a listing as the action left it is not rebuilt; one that changed would be
+        assert!(!group.rebuild);
+    }
+
+    #[test]
+    fn the_index_is_judged_on_the_texts_the_undo_puts_back() {
+        let dir = store();
+        let paper = "literature/a/p.md";
+        let text = |year: &str| format!("---\ntitle: P\nyear: {year}\n---\nB\n");
+        write(dir.path(), paper, &text("2020"));
+        let big = text(&"9".repeat(40)).replace('\n', "\\n");
+        let digest = crate::platform::file_journal::sha256_hex(text("2020").as_bytes());
+        let log = format!(
+            "{{\"t\": \"2026-12-01T10:00:00Z\", \"action\": \"edit\", \"handle\": \"{paper}\", \"before\": \"{big}\", \"group\": \"g\", \"after\": \"{digest}\"}}\n"
+        );
+        write(dir.path(), ".curation-log", &log);
+        assert!(matches!(plan(dir.path(), "p"), Err(Outcome::Defer(_))));
+    }
+
+    #[test]
+    fn a_group_of_another_kind_goes_to_python() {
+        let dir = store();
+        write(
+            dir.path(),
+            ".curation-log",
+            &entry("knowledge/a/alpha.md", ", \"group\": 7"),
+        );
+        assert!(matches!(plan(dir.path(), "alpha"), Err(Outcome::Defer(_))));
+    }
+
+    #[test]
+    fn python_stem_drops_one_suffix_unless_the_name_is_all_dot() {
+        use super::stem;
+        assert_eq!(stem("knowledge/a/x.y.md"), "x.y");
+        assert_eq!(stem("a/.md"), ".md");
+        assert_eq!(stem("a/b."), "b.");
+        assert_eq!(stem("b"), "b");
     }
 }

@@ -151,14 +151,36 @@ pub(in crate::memories) fn restore_in(
     (before, key): (&str, &str),
     now: &str,
 ) -> Result<(), PyError> {
-    safe_io::replace_file(path, before.as_bytes(), None).map_err(|e| {
+    replace_text(path, before)?;
+    log_undone(log_folder, handle, key, now)
+}
+
+/// `safe_io.replace_file(path, text.encode("utf-8"))`: the file gets exactly this text, through a temporary file.
+///
+/// # Errors
+/// The exception Python raises when the file cannot be replaced.
+pub(in crate::memories) fn replace_text(path: &Path, text: &str) -> Result<(), PyError> {
+    safe_io::replace_file(path, text.as_bytes(), None).map_err(|e| {
         // the error of a temporary file wraps its cause: its text holds the errno and the temporary name
         let mut error = io_error(path, &e);
         if e.raw_os_error().is_none() {
             error.message = oserror_text(&e);
         }
         error
-    })?;
+    })
+}
+
+/// `safe_io.append_text(log, undo_marker_line(handle, entry))`: the log of `log_folder` says the entry with `key`
+/// was used by a restore.
+///
+/// # Errors
+/// The exception Python raises when the log cannot be appended.
+pub(in crate::memories) fn log_undone(
+    log_folder: &Path,
+    handle: &str,
+    key: &str,
+    now: &str,
+) -> Result<(), PyError> {
     let log = log_folder.join(CURATION_LOG);
     safe_io::append_text(&log, &marker(now, handle, key)).map_err(|e| io_error(&log, &e))
 }

@@ -4,6 +4,7 @@
 //! The text is read by the caller; a line only Python's `json` reads, or an entry whose fields print differently
 //! from `str()` of a Python value this port does not model, is an `Err` with the reason: the call goes to Python.
 
+use super::GroupMember;
 use crate::py::json;
 use crate::py::strip;
 use serde_json::{Map, Value};
@@ -25,6 +26,17 @@ pub(super) struct Found {
     pub(super) skipped: usize,
     /// The entry names a group action (its `group` field is truthy in Python).
     pub(super) grouped: bool,
+    /// The `group` when it is text: the one kind of group this port compares as Python does.
+    pub(super) group: Option<String>,
+    /// The `after` digest when it is text; any other value never equals a digest.
+    pub(super) after: Option<String>,
+}
+
+fn text_of(entry: &Map<String, Value>, field: &str) -> Option<String> {
+    match entry.get(field) {
+        Some(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    }
 }
 
 /// Python's truth value of a JSON value.
@@ -146,14 +158,66 @@ pub(super) fn last_entry(text: &str, handle: &str) -> Result<Option<Found>, &'st
             day,
             skipped,
             grouped: truthy(entry.get("group")),
+            group: text_of(entry, "group").filter(|text| !text.is_empty()),
+            after: text_of(entry, "after"),
         }));
     }
     Ok(None)
 }
 
+/// `_restore_group_members` over the text of the store's log: the entries of `group` no restore has undone, oldest
+/// first. Every line is read, whatever its handle.
+///
+/// # Errors
+/// The reason the call goes to Python (a line only Python reads, a member Python would fail on).
+pub(super) fn group_members(text: &str, group: &str) -> Result<Vec<GroupMember>, &'static str> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut parsed: Vec<Option<Map<String, Value>>> = Vec::with_capacity(lines.len());
+    for line in &lines {
+        parsed.push(match json::parse(line) {
+            Err(_) => return Err("a log line only Python's json reads"),
+            Ok(Some(Value::Object(map))) => Some(map),
+            Ok(_) => None,
+        });
+    }
+    let mut undone = Undone::default();
+    for entry in parsed.iter().flatten() {
+        undone.add(entry)?;
+    }
+    let keys = entry_keys(&lines);
+    let mut members = Vec::new();
+    for (number, entry) in parsed.iter().enumerate() {
+        let Some(entry) = entry else { continue };
+        let Some(Value::String(before)) = entry.get("before") else {
+            continue;
+        };
+        let same_group = entry.get("group") == Some(&Value::String(group.to_owned()));
+        let restore = entry.get("action") == Some(&Value::String("restore".to_owned()));
+        if restore || !same_group || undone.has(number, &keys[number]) {
+            continue;
+        }
+        let Some(handle) = text_of(entry, "handle") else {
+            return Err("a group entry with no file name");
+        };
+        let from = match entry.get("from") {
+            None => None,
+            Some(Value::String(from)) => Some(from.clone()),
+            Some(_) => return Err("a group entry whose origin is not text"),
+        };
+        members.push(GroupMember {
+            handle,
+            before: before.clone(),
+            after: text_of(entry, "after"),
+            from,
+            key: keys[number].clone(),
+        });
+    }
+    Ok(members)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::last_entry;
+    use super::{group_members, last_entry};
 
     fn line(action: &str, before: &str) -> String {
         format!(
@@ -241,5 +305,46 @@ mod tests {
         let odd = "{\"t\": 5, \"action\": \"x\", \"handle\": \"a\", \"before\": \"b\"}\n";
         assert!(last_entry(odd, "a").is_err());
         assert_eq!(last_entry("\n \n", "a"), Ok(None));
+    }
+
+    fn member(handle: &str, group: &str, extra: &str) -> String {
+        format!(
+            "{{\"action\": \"rename\", \"handle\": \"{handle}\", \"group\": \"{group}\", \"before\": \"b\", \"after\": \"d\"{extra}}}\n"
+        )
+    }
+
+    #[test]
+    fn the_members_are_the_group_entries_no_restore_used_in_log_order() {
+        let first = member("a.md", "g", "");
+        let second = member("b.md", "g", ", \"from\": \"c.md\"");
+        let text = format!(
+            "{}{first}{}{second}{}",
+            member("x.md", "other", ""),
+            "{\"action\": \"restore\", \"handle\": \"z\", \"group\": \"g\", \"before\": \"b\"}\n",
+            "not json\n"
+        );
+        let found = group_members(&text, "g").unwrap();
+        let named: Vec<_> = found
+            .iter()
+            .map(|m| (m.handle.as_str(), m.from.as_deref()))
+            .collect();
+        assert_eq!(named, [("a.md", None), ("b.md", Some("c.md"))]);
+        // a marker for the first one's key leaves the second only
+        let marked = format!(
+            "{text}{{\"action\": \"restore\", \"handle\": \"a.md\", \"undone\": \"{}\"}}\n",
+            found[0].key
+        );
+        let left = group_members(&marked, "g").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].handle, "b.md");
+    }
+
+    #[test]
+    fn a_member_python_would_fail_on_goes_to_python() {
+        assert!(group_members(&member("a.md", "g", ", \"from\": 3"), "g").is_err());
+        let nameless = "{\"group\": \"g\", \"before\": \"b\"}\n";
+        assert!(group_members(nameless, "g").is_err());
+        assert_eq!(group_members(nameless, "h").unwrap().len(), 0);
+        assert!(group_members("{\"before\": NaN}\n", "g").is_err());
     }
 }

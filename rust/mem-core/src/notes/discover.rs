@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 const BOM: char = '\u{feff}';
 
 /// `_read_text` after the read: LF endings (Python's text mode turns a lone CR into LF too) and no BOM.
-fn normalized(text: &str) -> String {
+pub(super) fn normalized(text: &str) -> String {
     let text = text.strip_prefix(BOM).unwrap_or(text);
     universal_newlines(text)
 }
@@ -47,6 +47,11 @@ pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize
 }
 
 pub(super) fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
+    note_from(kind, rel, read_text(path))
+}
+
+/// A note as [`read_note`] builds it from the result of reading its text.
+fn note_from(kind: &'static str, rel: String, read: Result<String, String>) -> Note {
     let failed = |error: String, body: String, text: String, error_line: usize| Note {
         kind,
         rel: rel.clone(),
@@ -57,7 +62,7 @@ pub(super) fn read_note(kind: &'static str, path: &Path, rel: String) -> Note {
         error: Some(error),
         error_line,
     };
-    let text = match read_text(path) {
+    let text = match read {
         Ok(text) => text,
         Err(error) => return failed(error, String::new(), String::new(), 1),
     };
@@ -117,6 +122,59 @@ pub(super) fn stat_raises(root: &Path) -> bool {
     candidates(root)
         .iter()
         .any(|(_, path, _)| files::stat_raises(path))
+}
+
+/// A file's text in memory instead of on disk: `None` is a file that is gone (`rel` is relative to the root).
+pub(super) type Overlay<'a> = &'a [(String, Option<String>)];
+
+/// The kind of note a store-relative path names, if it is one (the globs of [`candidates`], no hidden component).
+fn note_kind(rel: &str) -> Option<&'static str> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let [kind, _, name] = parts[..] else {
+        return None;
+    };
+    if parts.iter().skip(1).any(|part| part.starts_with('.')) {
+        return None;
+    }
+    match kind {
+        "research" if files::is_named(name, "README.md") => Some("research"),
+        "literature" | "knowledge"
+            if name
+                .get(name.len().saturating_sub(3)..)
+                .is_some_and(|tail| files::is_named(tail, ".md"))
+                && !files::is_named(name, "README.md") =>
+        {
+            Some(if kind == "literature" {
+                "literature"
+            } else {
+                "knowledge"
+            })
+        }
+        _ => None,
+    }
+}
+
+/// [`discover_notes`] as the store would be once `overlay` is written.
+pub(super) fn discover_notes_over(root: &Path, overlay: Overlay) -> Vec<Note> {
+    let replaced = |rel: &str| overlay.iter().find(|(r, _)| r == rel).map(|(_, t)| t);
+    let mut notes: Vec<Note> = note_files(root)
+        .into_iter()
+        .filter_map(|(kind, path, rel)| match replaced(&rel) {
+            None => Some(read_note(kind, &path, rel)),
+            Some(None) => None,
+            Some(Some(text)) => Some(note_from(kind, rel, Ok(normalized(text)))),
+        })
+        .collect();
+    for (rel, text) in overlay {
+        let Some((kind, text)) = note_kind(rel).zip(text.as_ref()) else {
+            continue;
+        };
+        if !notes.iter().any(|n| n.rel == *rel) {
+            notes.push(note_from(kind, rel.clone(), Ok(normalized(text))));
+        }
+    }
+    notes.sort_by(|a, b| files::code_points(&a.rel).cmp(files::code_points(&b.rel)));
+    notes
 }
 
 /// The typed notes below `root`, sorted by path.

@@ -60,7 +60,26 @@ pub struct Logged {
     pub skipped: usize,
     /// The entry belongs to a group action (a rename, unify or distinct of several files).
     pub grouped: bool,
+    /// The group when it is text (a group of any other kind is [`Logged::grouped`] but goes to Python).
+    pub group: Option<String>,
+    /// The digest of the text the logged action left, when the entry has one as text.
+    pub after: Option<String>,
     key: String,
+}
+
+/// A file of a group action that no restore has undone yet.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GroupMember {
+    /// The file the action changed, below the store.
+    pub handle: String,
+    /// Its text before the action.
+    pub before: String,
+    /// The digest of its text after the action, when the entry has one as text.
+    pub after: Option<String>,
+    /// Where the note was before a rename.
+    pub from: Option<String>,
+    /// The hash of its log line, which the undo marker names.
+    pub key: String,
 }
 
 /// `records.last_log_entry` for the record `handle` in `folder`; `Defer` when the log is not read exactly as
@@ -75,8 +94,37 @@ pub fn last_logged(folder: &Path, handle: &str) -> Result<Option<Logged>, Outcom
         day: found.day,
         skipped: found.skipped,
         grouped: found.grouped,
+        group: found.group,
+        after: found.after,
         key: found.key,
     }))
+}
+
+/// `_restore_group_members`: the files of `group` no restore has undone, oldest first, from the log in `folder`.
+///
+/// # Errors
+/// The [`Outcome::Defer`] that hands the call to Python.
+pub fn group_members(folder: &Path, group: &str) -> Result<Vec<GroupMember>, Outcome> {
+    let Some(text) = read_log(folder)? else {
+        return Ok(Vec::new());
+    };
+    log::group_members(&text, group).map_err(Outcome::deferred)
+}
+
+/// `safe_io.replace_file(path, text)` of one member of a group undo.
+///
+/// # Errors
+/// The exception Python raises when the file cannot be replaced.
+pub fn replace_text(path: &Path, text: &str) -> Result<(), PyError> {
+    write::replace_text(path, text)
+}
+
+/// The undo marker of one member: the log in `log_folder` says the entry with `member.key` was used.
+///
+/// # Errors
+/// The exception Python raises when the log cannot be appended.
+pub fn log_undone(log_folder: &Path, member: &GroupMember, now: &str) -> Result<(), PyError> {
+    write::log_undone(log_folder, &member.handle, &member.key, now)
 }
 
 /// `journal.restore`: the record at `path` gets the logged text back and the log marks the entry as used. `now` is

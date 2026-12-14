@@ -344,7 +344,7 @@ fn failed_at(path: &Path, error: &std::io::Error) -> Outcome {
 }
 
 /// `Path.rename`: the text of its `OSError` names both paths.
-fn rename_failed(from: &Path, to: &Path, error: std::io::Error) -> Outcome {
+pub(super) fn rename_message(from: &Path, to: &Path, error: std::io::Error) -> String {
     let error = if cfg!(windows) {
         Win32Error::wrap(error)
     } else {
@@ -353,7 +353,11 @@ fn rename_failed(from: &Path, to: &Path, error: std::io::Error) -> Outcome {
     let mut message = files::io_error(from, &error).message;
     message.push_str(" -> ");
     repr_str(&mut message, &to.to_string_lossy());
-    refused(&message)
+    message
+}
+
+fn rename_failed(from: &Path, to: &Path, error: std::io::Error) -> Outcome {
+    refused(&rename_message(from, to, error))
 }
 
 /// `_with_changed_listings` and `_log_group`: one entry per changed file, sharing the group, as the files are now.

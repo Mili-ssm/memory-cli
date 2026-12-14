@@ -81,7 +81,10 @@ pub use remember::{
     Call as RememberCall, Remembered, may_hold_secret, run as remember, same_claim, slug_of,
     uncertain, words as claim_words,
 };
-pub use restore::{Logged, last_logged, put_back, put_back_in, restore};
+pub use restore::{
+    GroupMember, Logged, group_members, last_logged, log_undone, put_back, put_back_in,
+    replace_text, restore,
+};
 pub use show::{Call as ShowCall, Shown as MemoryShown, show as show_memories};
 pub(crate) use sightings::quarantined;
 pub use sightings::standing;
