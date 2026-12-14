@@ -3,8 +3,9 @@
 //! `mem show` (alias `read`) for notes, memory handles (`m:...`), syntheses (`s:...`) and project handles (`p:...`),
 //! alone or mixed, native. The binary handles the call only when it can print exactly what the Python engine prints;
 //! any other call goes to `mem-py` unchanged: `--ranges` without `--outline` (argparse words the usage error), a
-//! memory handle with `--project NAME` of a registered or linked project, a protocol-pinned session, a bare word that
-//! may name a memory while a store is set.
+//! memory handle, or a bare word that names no note, with `--project NAME` of a registered or linked project, a
+//! protocol-pinned session. A bare word that names no note is shown as the memory it finds (`_is_memory_arg`), else
+//! as a missing note.
 //!
 //! With no store folder (none set, or a path that is no folder) Python shows `m:`/`p:` handles and bare names that
 //! find a memory (`mem._memories_need_no_store`) and refuses every other call with the no-store message, before
@@ -202,8 +203,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if whole("s:") {
         return show_syntheses(root, &env, &paths, &mode, flags);
     }
-    if with_prefix("m:") + with_prefix("s:") + with_prefix("p:") == 0 {
-        return show_notes(root, &env, &paths, &sections, &mode);
+    let bare = bare_memories(root, &env, project.as_deref(), &paths)?;
+    if with_prefix("m:") + with_prefix("s:") + with_prefix("p:") == 0 && !bare.contains(&true) {
+        return Ok(show_notes(root, &env, &paths, &sections, &mode));
     }
     let call = Mixed {
         root: Some(root),
@@ -213,7 +215,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         mode: &mode,
         flags,
     };
-    show_mixed(&call, &paths)
+    show_mixed(&call, &paths, &bare)
 }
 
 /// `_memories_need_no_store` for a call with no store folder: `Ok` when every argument is an `m:` or `p:` handle or
@@ -288,7 +290,7 @@ fn show_memories_only(env: &Env, paths: &[String], sections: &[String], mode: &M
         mode,
         flags,
     };
-    show_mixed(&call, paths)
+    show_mixed(&call, paths, &[])
 }
 
 /// `_other_projects` of `--project NAME`: `Some(2)` after saying the project is unknown, `None` when it is registered.
@@ -308,30 +310,59 @@ fn unknown_project(env: &Env, name: &str) -> Result<Option<i32>, Deferral> {
     }
 }
 
-/// Shows notes only (every path is a note, found or shaped like one).
-fn show_notes(
-    root: &Path,
-    env: &Env,
-    paths: &[String],
-    sections: &[String],
-    mode: &Mode,
-) -> Handled {
-    if !paths.iter().all(|p| note_like(root, p)) {
-        return cli::unported("a path that is no note or handle");
-    }
+/// Shows notes only (every path is a note: found, shaped like one, or a bare word that names no memory either).
+fn show_notes(root: &Path, env: &Env, paths: &[String], sections: &[String], mode: &Mode) -> i32 {
     match show(root, paths, mode) {
         Ok(shown) => {
             log_usage(Some(root), env, (&shown, &[]), sections, mode);
-            Ok(0)
+            0
         }
-        Err(code) => Ok(code),
+        Err(code) => code,
     }
 }
 
-/// A path that can only be a note, or that names one; any other bare word may name a memory, which only Python
-/// decides.
+/// A path that can only be a note, or that names one; any other bare word may name a memory (`_is_memory_arg`).
 fn note_like(root: &Path, path: &str) -> bool {
     note_shaped(path) || !matches!(notes::resolve_note(root, path, true), Resolved::None)
+}
+
+/// Whether each argument is a bare word that names a memory and no note, as `_is_memory_arg` tells for the words
+/// `m:`, `s:` and `p:` do not start; the memories are looked up only when such a word is there.
+fn bare_memories(
+    root: &Path,
+    env: &Env,
+    project: Option<&str>,
+    paths: &[String],
+) -> Result<Vec<bool>, Deferral> {
+    let handle = |path: &String| ["m:", "s:", "p:"].iter().any(|p| path.starts_with(p));
+    let words: Vec<String> = paths
+        .iter()
+        .filter(|path| !handle(path) && !note_like(root, path))
+        .cloned()
+        .collect();
+    if words.is_empty() {
+        return Ok(vec![false; paths.len()]);
+    }
+    if project.is_some() {
+        return cli::unported("a memory name looked up in a registered project (--project NAME)");
+    }
+    let cwd = cli::current_dir()?;
+    let today = config::today(env);
+    let found = memories_found(&ShowCall {
+        env,
+        sandboxed: sandbox::active(env),
+        cwd: &cwd,
+        store: Some(root),
+        today: &today,
+        args: &words,
+        sections: &[],
+    })
+    .map_err(Deferral::unclassified)?;
+    let mut found = found.into_iter();
+    Ok(paths
+        .iter()
+        .map(|path| words.contains(path) && found.next().unwrap_or(false))
+        .collect())
 }
 
 /// A call with handles of several kinds (or `p:`), shown one argument at a time as Python's `_show_mixed` does.
@@ -471,12 +502,13 @@ fn note_part(root: &Path, arg: &str, mode: &Mode) -> Part {
     }
 }
 
-fn show_mixed(call: &Mixed, paths: &[String]) -> Handled {
+/// `bare` tells which arguments are memory names without `m:` (see [`bare_memories`]; empty without a store).
+fn show_mixed(call: &Mixed, paths: &[String], bare: &[bool]) -> Handled {
     let cwd = cli::current_dir()?;
     let mut all = Part::default();
     let mut stopped = false;
     // every decision to hand the call over comes before the first print
-    for arg in paths {
+    for (at, arg) in paths.iter().enumerate() {
         let part = if arg.starts_with("p:") {
             let Some(part) = project_part(call, arg, &cwd)? else {
                 all.stderr.push_str("mem: not inside a project\n");
@@ -486,13 +518,11 @@ fn show_mixed(call: &Mixed, paths: &[String]) -> Handled {
             part
         } else if arg.starts_with("s:") {
             synthesis_part(call, arg)?
-        } else if arg.starts_with("m:") || call.root.is_none() {
-            // without a store every argument is a handle or a bare name that found a memory (`gate_without_store`)
-            memory_part(call, arg, &cwd)?
-        } else if let Some(root) = call.root.filter(|root| note_like(root, arg)) {
+        } else if let Some(root) = call.root.filter(|_| !arg.starts_with("m:") && !bare[at]) {
             note_part(root, arg, call.mode)
         } else {
-            return cli::unported("a path that is no note or handle");
+            // without a store every argument is a handle or a bare name that found a memory (`gate_without_store`)
+            memory_part(call, arg, &cwd)?
         };
         all.blocks.extend(part.blocks);
         all.stderr.push_str(&part.stderr);
