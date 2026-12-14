@@ -8,6 +8,10 @@ use crate::py::squash;
 use crate::yaml::Value;
 use std::collections::HashSet;
 
+mod edges;
+
+pub(super) use edges::{Place, edge_entries};
+
 const SHORT_DATE_LEN: usize = 10;
 const MAX_SESSION_ID: usize = 200;
 const SESSION_PREFIX: &str = "session ";

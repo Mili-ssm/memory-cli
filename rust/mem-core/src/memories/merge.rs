@@ -2,9 +2,10 @@
 //! into another of the same scope: the kept one counts both observations, takes the other's body under a dated
 //! heading and merges the logs and versions; the other is marked superseded by it.
 //!
-//! Native when both handles are in the scope the call names (the project's, or the global one with `--global`),
-//! neither record comes from a session (a merge then renews the standing of the sources) and the claims need no
-//! `--force` or the flag is given. Everything else (a handle in another scope, a parent or child holding it,
+//! Native when both handles are in the scope the call names (the project's, or the global one with `--global`)
+//! and the claims need no `--force` or the flag is given. A record from a session adds the merged sources and,
+//! when the kept one is from a session, its standing (`_merge_session_changes`); `settle apply` still leaves
+//! such a pair to Python. Everything else (a handle in another scope, a parent or child holding it,
 //! the same handle twice, a record the port cannot write back) goes to Python before any write. The pair is
 //! decided as `command::act` decides one memory, but the writes touch two records, so the driver is here.
 
@@ -13,8 +14,12 @@ use super::command::lifetimes::load_for;
 use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::mark::with_note;
 use super::matching::flagged_words;
-use super::pair::{Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
-use super::sightings::{merged_log, merged_versions};
+use super::pair::{Located, Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
+use super::search::Folders;
+use super::sightings::{
+    Place, edge_entries, merged_log, merged_versions, normalized_sources, sessions, standing,
+    standing_changes,
+};
 use super::{Memory, Scope, log_before, update, writable};
 use crate::config::Env;
 use crate::py::strip;
@@ -26,7 +31,11 @@ use std::path::Path;
 struct Decision {
     pair: Pair,
     observed: u64,
+    session: Vec<Change>,
 }
+
+/// One frontmatter change: the key, `None` removing it.
+type Change = (String, Option<Value>);
 
 fn count(memory: &Memory) -> Result<u64, Outcome> {
     memory
@@ -43,6 +52,63 @@ fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
         return defer_unported("a record from a session: the merge renews its standing");
     }
     Ok(())
+}
+
+/// `_merge_session_changes`, when either record comes from a session: the merged `sources`, and when the kept
+/// record is one, its standing once the merge gives it enough evidence or a new session.
+fn session_changes(call: &Call, located: &Located) -> Result<Vec<Change>, Outcome> {
+    let (keep, drop) = (&located.first, &located.second);
+    if ![keep, drop]
+        .iter()
+        .any(|memory| memory.origin == Some("transcript"))
+    {
+        return Ok(Vec::new());
+    }
+    let held: Vec<&str> = keep
+        .sources
+        .iter()
+        .chain(&drop.sources)
+        .map(String::as_str)
+        .collect();
+    let mut sources = normalized_sources(&held);
+    let list = |entries: &[String]| {
+        Some(Value::List(
+            entries.iter().cloned().map(Value::Str).collect(),
+        ))
+    };
+    if keep.origin != Some("transcript") {
+        return Ok(vec![("sources".to_owned(), list(&sources))]);
+    }
+    let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
+        return defer_unported("a location Python resolves with side effects");
+    };
+    let place = Place {
+        env: call.env,
+        sandboxed: call.sandboxed,
+        cwd: call.cwd,
+    };
+    sources.extend(edge_entries(&place, &folders, &sources)?);
+    let folder = located
+        .root()
+        .and_then(|root| folders.memory_folder(root).ok());
+    let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), keep.scope) else {
+        return defer_unported("settings Python reports problems about");
+    };
+    let after = Memory {
+        sources: sources.clone(),
+        ..keep.clone()
+    };
+    let unconfirmed = lifetimes.end("unconfirmed", call.today)?;
+    let mut changes = vec![("sources".to_owned(), list(&sources))];
+    if standing(&after) == Some("established") || sessions(&after).len() > sessions(keep).len() {
+        changes.extend(standing_changes(
+            keep,
+            &after,
+            call.today,
+            unconfirmed.as_deref(),
+        ));
+    }
+    Ok(changes)
 }
 
 /// The sum of both counts, when this port can write both records back.
@@ -76,7 +142,6 @@ pub fn global_lifetimes_native(env: &Env, store: Option<&Path>) -> bool {
 fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
     let pair = locate(call, drop)?;
     let (keep, drop) = (&pair.first, &pair.second);
-    no_session([keep, drop])?;
     let flagged = flagged_words(&keep.claim, &drop.claim);
     if !flagged.is_empty() && !force {
         return Err(refusal(
@@ -88,9 +153,11 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
         ));
     }
     let observed = rewritable(keep, drop)?;
+    let session = session_changes(call, &pair)?;
     Ok(Decision {
         pair: pair.planned(call)?,
         observed,
+        session,
     })
 }
 
@@ -99,8 +166,8 @@ fn kept_changes(
     keep: &Memory,
     drop: &Memory,
     observed: u64,
-    today: &str,
-) -> Vec<(String, Option<Value>)> {
+    (today, session): (&str, &[Change]),
+) -> Vec<Change> {
     let mut changes = vec![(
         "observed".to_owned(),
         Some(Value::Int(observed.to_string())),
@@ -114,6 +181,7 @@ fn kept_changes(
     }
     let list =
         |entries: Vec<String>| Some(Value::List(entries.into_iter().map(Value::Str).collect()));
+    changes.extend(session.iter().cloned());
     let log = merged_log(keep, drop);
     if log != keep.log {
         changes.push(("log".to_owned(), list(log)));
@@ -126,7 +194,8 @@ fn kept_changes(
 }
 
 /// `_merge_pair`'s writes, in Python's order: both log lines, the mark on the dropped record, the kept record.
-/// `observed` is the sum [`pair_deferral`] gave; `now` is the stamp `usage::utc_stamp` gives. The line it prints.
+/// `observed` is the sum [`pair_deferral`] gave, `session` the changes of a record from a session (none for
+/// `settle apply`); `now` is the stamp `usage::utc_stamp` gives. The line it prints.
 ///
 /// What Python's merge can raise: `OSError` and `ValueError` (reads, writes, a decode error, a frontmatter that
 /// is no mapping), `yaml.YAMLError` (not a `ValueError`) and nothing else this port reaches.
@@ -137,9 +206,10 @@ pub fn merge_pair(
     keep: &Memory,
     drop: &Memory,
     observed: u64,
+    session: &[Change],
     (today, now): (&str, &str),
 ) -> Result<String, PairFailure> {
-    let changes = kept_changes(keep, drop, observed, today);
+    let changes = kept_changes(keep, drop, observed, (today, session));
     let drop_changes = [
         (
             "status".to_owned(),
@@ -170,6 +240,7 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
         &pair.first,
         &pair.second,
         decision.observed,
+        &decision.session,
         (call.today, now.as_str()),
     );
     finish(call, "merge", pair, written)

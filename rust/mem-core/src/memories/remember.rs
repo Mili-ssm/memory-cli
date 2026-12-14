@@ -39,6 +39,7 @@ use crate::frontmatter;
 use crate::memories::KINDS;
 use crate::memories::locations::register;
 use crate::memories::search::Folders;
+use crate::memories::sightings::{Place, edge_entries};
 use crate::py::{line_count, squash, universal_newlines};
 use crate::usage::Json;
 use crate::yaml::{self, Layout, Value};
@@ -497,7 +498,12 @@ fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
         triage: None,
     };
     if transcript::is_from(call) {
-        let edges = transcript::edge_entries(call, folders, &fields.sources)?;
+        let place = Place {
+            env: call.env,
+            sandboxed: call.sandboxed,
+            cwd: call.cwd,
+        };
+        let edges = edge_entries(&place, folders, &fields.sources)?;
         fields.sources.extend(edges);
         let standing =
             transcript::standing(call, target.scope, &fields.sources, &checked.lifetimes)?;

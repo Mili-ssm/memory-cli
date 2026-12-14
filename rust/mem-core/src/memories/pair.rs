@@ -74,6 +74,11 @@ pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
 }
 
 impl Located {
+    /// The project the pair's scope belongs to, when it is a project one.
+    pub(super) fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     /// The pair with the registry change its first record's scope needs.
     pub(super) fn planned(self, call: &Call) -> Result<Pair, Outcome> {
         let registry = scope::registry(
