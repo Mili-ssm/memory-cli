@@ -3,8 +3,8 @@
 //! reads that unquoted). Any other part gives `None` and the command that asked hands the call to Python.
 
 use super::chars::all_known;
-use super::verdict::judged;
 use super::references::{self, RefSpan};
+use super::verdict::judged;
 use crate::py;
 use crate::yaml::Value;
 use sha2::{Digest, Sha256};
@@ -16,7 +16,11 @@ const DIGEST_LENGTH: usize = 10;
 /// The parse of a text this port reads as Python does: `strict` for ASCII with no code and no carriage return (the
 /// listings of the units), else any text of known characters (the stamps of a part).
 fn read(text: &str, strict: bool) -> Option<references::Found> {
-    if !(if strict { judged(text) } else { all_known(text) }) {
+    if !(if strict {
+        judged(text)
+    } else {
+        all_known(text)
+    }) {
         return None;
     }
     let found = references::parse(text);

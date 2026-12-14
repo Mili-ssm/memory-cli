@@ -65,6 +65,5 @@ fn a_part_the_parser_does_not_read_as_python_does_is_not_judged() {
 fn a_part_with_code_carriage_returns_or_known_accents_is_judged() {
     for text in ["Ñandú.", "Use `code`.", "Fact.\r\nMore.", "~~~\nx\n~~~"] {
         assert!(fingerprint(text).is_some(), "{text:?}");
-        assert!(unit_texts(text).is_some(), "{text:?}");
     }
 }
