@@ -13,6 +13,9 @@ use crate::py;
 use crate::py::repr::repr_str;
 
 pub(super) const SUMMARY: &str = "summary";
+/// Why an edit hands the call over when the file does not load as this port reads it ([`Refused::Unjudged`]); a
+/// caller that can word Python's error for a file that does not load tells them apart by this text.
+pub(super) const UNREAD: &str = "a file Python reads differently";
 const SOURCES: &str = "Sources:";
 
 /// Why an edit gives no text.
@@ -106,11 +109,15 @@ pub(in crate::notes) fn bumped(text: &str, today: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut done = false;
     for line in head.split_inclusive('\n') {
-        if !done && line.starts_with("updated:") {
+        // `^updated:[ \t]*[^\r\n]*(?=\r?$)`: the value runs to the line end or a CR just before it, which is kept;
+        // a line with a CR elsewhere does not match, and the search goes on
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let value_end = content.strip_suffix('\r').map_or(content.len(), str::len);
+        if !done && content.starts_with("updated:") && !content[..value_end].contains('\r') {
             out.push_str("updated: '");
             out.push_str(today);
             out.push('\'');
-            out.push_str(&line[line.trim_end_matches('\n').len()..]);
+            out.push_str(&line[value_end..]);
             done = true;
         } else {
             out.push_str(line);
@@ -172,7 +179,7 @@ pub(super) fn add(
     if !py::strip(body).is_empty() {
         check(body)?; // `_synthesis_require_valid_section`: a blank text has no problem, only the empty-text refusal
     }
-    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
     let heading = py::squash(heading);
     if !vouched(&heading) {
         return Err("a heading with a character Python's Unicode may read differently".into());
@@ -361,7 +368,7 @@ pub(super) fn append(
     today: &str,
     check: Check,
 ) -> Result<Edited, Refused> {
-    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
     let target = target_of(&doc, name, handle)?;
     let new = appended(&target.text, body, handle == SUMMARY, check)?;
     Ok(replaced(&doc, target, &new, (handle, today)))
@@ -382,7 +389,7 @@ pub(super) fn edit(
     if handle != SUMMARY && !py::strip(body).is_empty() {
         check(body)?; // `_synthesis_require_valid_section`
     }
-    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let target = target_of(&doc, name, handle)?;
     let text = cleaned(body);
     if text.is_empty() {
@@ -429,7 +436,7 @@ pub(super) fn renamed(
     heading: &str,
     today: &str,
 ) -> Result<Edited, Refused> {
-    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let at = lone_section(&doc, name, handle)?;
     let heading = py::squash(heading);
     if !vouched(&heading) {
@@ -458,7 +465,7 @@ pub(super) fn without(
     (name, handle): (&str, &str),
     today: &str,
 ) -> Result<String, Refused> {
-    let doc = parse(file).map_err(|_| "a file Python reads differently")?;
+    let doc = parse(file).map_err(|_| UNREAD)?;
     let at = lone_section(&doc, name, handle)?;
     let target = &doc.sections[at];
     let mut lines = doc.lines.clone();

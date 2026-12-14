@@ -184,6 +184,16 @@ def test_every_section_is_stamped_as_python_stamps_it(part_of, lone, machine, tm
     assert code == 0, err
 
 
+@pytest.mark.parametrize("part_of", ["s:queues#basics", "s:queues#cited", "s:queues#summary"])
+def test_a_synthesis_with_carriage_returns_is_stamped_as_python_stamps_it(
+    part_of, lone, machine, tmp_path
+):
+    r"""Python keeps the `\r` of the bytes it decodes in the part's text, which the stamp covers."""
+    setup = synthesis_is(QUEUES.replace("\n", "\r\n"))
+    code, _, err = run_one(lone, machine, tmp_path, linked(part_of), setup=setup)
+    assert code == 0, err
+
+
 @pytest.mark.parametrize(
     ("heading", "handle"),
     [
@@ -335,10 +345,6 @@ DEFERRED = {
     ),
     "dash-value": (linked("-s:queues#basics"), {}),
     "missing-value": ([*linked()[:-1]], {}),
-    "carriage-returns-in-the-synthesis": (
-        linked(),
-        {"setup": synthesis_is(QUEUES.replace("\n", "\r\n"))},
-    ),
 }
 
 

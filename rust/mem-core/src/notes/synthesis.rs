@@ -65,7 +65,7 @@ pub(in crate::notes) use self::units::{
 };
 pub(in crate::notes) use self::verdict::{
     Entry, Loaded, Part as Section, entries, has_invalid, is_summary, load, load_one,
-    part_is_clean, summary_is_clean,
+    load_one_with_carriage_returns, part_is_clean, summary_is_clean,
 };
 
 use self::covered::covered_by;

@@ -6,7 +6,7 @@
 //! section, the new text, the log) come first and any of them can hand the call to Python; every refusal of
 //! Python's is answered with exit code 2 and its words (no note, ambiguous, not a knowledge note, a synthesis that
 //! does not load, no such section) and, for a note with no frontmatter, after the log line Python writes first.
-//! Left to Python: a note with a carriage return or a byte order mark, a synthesis whose error is not one this
+//! A synthesis with carriage returns is read as Python reads it (its section's text keeps them). Left to Python: a note with a carriage return or a byte order mark, a synthesis whose error is not one this
 //! port can tell, a log Python cannot append to (its message carries the system's error text), and the argparse
 //! answers (clap's own text comes later, owner ruling). The writes follow in Python's order: the log
 //! line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches no
@@ -14,7 +14,7 @@
 
 use super::covered::broken_reason;
 use super::part::{log_is_usable, split_ref};
-use super::{load_one, note_fingerprint, plan::is_handle, set_part_of};
+use super::{load_one_with_carriage_returns, note_fingerprint, plan::is_handle, set_part_of};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, log_text_before, writable_store};
@@ -68,7 +68,7 @@ pub(in crate::notes) fn section_ref(root: &Path, reference: &str) -> Result<Link
     let Some(section) = section else {
         return Err(missing());
     };
-    let Ok(found) = load_one(root, name) else {
+    let Ok(found) = load_one_with_carriage_returns(root, name) else {
         return Err(failed_to_load(root, name));
     };
     let Some((loaded, _)) = found else {
