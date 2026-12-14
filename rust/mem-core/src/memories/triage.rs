@@ -3,18 +3,21 @@
 //! the order of the writes are the shared handle-based command (`command::act`); here is only what changes in the
 //! record.
 //!
-//! `hold` and `accept` are native. `reject` unlinks the project records of every counted project before it retires
-//! the lesson (a read of the registry and of each project's folder, and a partial failure Python words by what was
-//! done so far), so a reject that would write goes to Python; one it refuses is answered here.
+//! All three are native. `reject` unlinks the project records of every counted project (`unlink`) before it retires
+//! the lesson, and words a failure by what was done so far. What Python refuses or words by reading a place the port
+//! cannot read as it does (a registry, a project folder, a project record that may name the lesson but fails to
+//! parse, a temporary-folder test that depends on `gettempdir()`) goes to Python before anything is written.
 
-use super::command::act::{Call, Command, Effect, Plan, run as act};
+use super::command::act::{Call, Command, Effect, Failure, Plan, run as act};
 use super::command::scope::Naming;
 use super::command::{Outcome, done, refuse, run_locked};
 use super::model::TRIAGE_REASON_LIMIT;
 use super::sightings::{got_worse, quarantined};
-use super::{Memory, valid_triage_reason};
+use super::{Memory, defer_unported, valid_triage_reason, writable};
 use crate::py::squash;
 use crate::yaml::Value;
+
+mod unlink;
 
 /// The triage verb of the call.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,8 +95,85 @@ fn plan(memory: &Memory, changes: Vec<(String, Option<Value>)>, said: &str) -> P
     }
 }
 
+/// `_reject`: the project records that name the lesson unlinked one by one, then the lesson forgotten. A failure of
+/// either step says what was done so far.
+fn reject(memory: &Memory, call: &Call) -> Result<Plan, Outcome> {
+    let records = unlink::linked(call.env, call.sandboxed, &memory.handle)?;
+    if records.iter().any(|record| writable(record).is_err()) {
+        return defer_unported("a project record whose YAML this port does not write back");
+    }
+    let mut done: Vec<String> = Vec::new();
+    let mut effects = Vec::new();
+    for record in records {
+        let failure = Failure {
+            head: "reject failed while unlinking the project records".to_owned(),
+            tail: format!(
+                "unlinked so far: {}; the global record is still active",
+                listed(&done)
+            ),
+        };
+        done.push(format!("m:{}", record.handle));
+        effects.push(Effect::Other {
+            record: Box::new(record),
+            action: "triage",
+            changes: vec![
+                ("promote".to_owned(), Some(Value::Str("no".to_owned()))),
+                ("general".to_owned(), None),
+            ],
+            failure,
+        });
+    }
+    effects.push(Effect::Worded {
+        action: "forget",
+        changes: vec![
+            (
+                "status".to_owned(),
+                Some(Value::Str("forgotten".to_owned())),
+            ),
+            (
+                "forgotten".to_owned(),
+                Some(Value::Date(call.today.to_owned())),
+            ),
+            ("triage".to_owned(), None),
+            ("triage_reason".to_owned(), None),
+        ],
+        failure: Failure {
+            head: format!("reject failed while retiring m:{}", memory.handle),
+            tail: format!(
+                "the project records were already unlinked: {}; the global record is still active",
+                listed(&done)
+            ),
+        },
+    });
+    let n = done.len();
+    let mut lines = vec![
+        format!("m:{}\trejected", memory.handle),
+        format!(
+            "unlinked {n} project record{}",
+            if n == 1 { "" } else { "s" }
+        ),
+    ];
+    lines.extend(done.iter().map(|handle| format!("{handle}\tunlinked")));
+    Ok(Plan {
+        effects,
+        stderr: String::new(),
+        notice: String::new(),
+        lines,
+    })
+}
+
+/// `', '.join(done) or 'none'`.
+fn listed(done: &[String]) -> String {
+    if done.is_empty() {
+        "none".to_owned()
+    } else {
+        done.join(", ")
+    }
+}
+
 /// `_triage_decide` for `accept` and `reject` of an active lesson, after the `--project-scope` check.
-fn decide(verb: Verb, memory: &Memory, today: &str) -> Result<Plan, Outcome> {
+fn decide(verb: Verb, memory: &Memory, call: &Call) -> Result<Plan, Outcome> {
+    let today = call.today;
     if memory.status != "active" {
         return Err(refuse(&format!(
             "m:{} is {}: only an active general lesson awaits triage",
@@ -111,9 +191,7 @@ fn decide(verb: Verb, memory: &Memory, today: &str) -> Result<Plan, Outcome> {
         return Err(unawaited(memory));
     }
     if verb == Verb::Reject {
-        return Err(Outcome::unported(
-            "a reject unlinks the project records of every counted project",
-        ));
+        return reject(memory, call);
     }
     Ok(plan(
         memory,
@@ -153,6 +231,6 @@ pub fn triage(verb: Verb, call: &Call) -> Outcome {
             // the lookup falls back to the global scope
             return Err(refuse(&format!("no memory named m:{}", memory.handle)));
         }
-        decide(verb, memory, call.today)
+        decide(verb, memory, call)
     })
 }

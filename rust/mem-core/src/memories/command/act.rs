@@ -13,7 +13,7 @@ use super::{
     refresh_registry,
 };
 use crate::config::Env;
-use crate::files::io_error;
+use crate::files::{io_error, oserror_text};
 use crate::memories::locations::register;
 use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
@@ -52,6 +52,48 @@ pub(in crate::memories) enum Effect {
     Update(Vec<(String, Option<Value>)>),
     /// `journal.restore`: the text put back and the log entry with this key marked as used.
     Restore { before: String, key: String },
+    /// `log_before` and `update` of another record than the one the command names (`triage reject` unlinks the
+    /// records of the projects), the error worded as `failure` words it.
+    Other {
+        record: Box<Memory>,
+        action: &'static str,
+        changes: Vec<(String, Option<Value>)>,
+        failure: Failure,
+    },
+    /// `log_before` and `update` of the memory the command names, in one `try` of Python's: the error worded as
+    /// `failure` words it.
+    Worded {
+        action: &'static str,
+        changes: Vec<(String, Option<Value>)>,
+        failure: Failure,
+    },
+}
+
+/// How a command words an error of the writes it wraps: `<head> (<error>); <tail>`.
+pub(in crate::memories) struct Failure {
+    pub(in crate::memories) head: String,
+    pub(in crate::memories) tail: String,
+}
+
+impl Failure {
+    fn word(&self, error: &str) -> String {
+        format!("{} ({error}); {}", self.head, self.tail)
+    }
+}
+
+/// `log_before` then `update` of one record: the record as it is after, or the text of the error.
+fn rewrite(
+    record: &Memory,
+    action: &str,
+    changes: &[(String, Option<Value>)],
+    (now, today): (&str, &str),
+) -> Result<Memory, String> {
+    log_before(record, action, now).map_err(|error| error.message)?;
+    update(record, today, changes).map_err(|error| match error {
+        UpdateError::Python(error) => error.message,
+        UpdateError::Io(error) => oserror_text(&error),
+        UpdateError::OnlyPython(why) => why,
+    })
 }
 
 /// What the command does to the memory and prints.
@@ -141,7 +183,7 @@ where
         let rewrites_yaml = plan
             .effects
             .iter()
-            .any(|effect| matches!(effect, Effect::Update(_)));
+            .any(|effect| matches!(effect, Effect::Update(_) | Effect::Worded { .. }));
         if rewrites_yaml && writable(memory).is_err() {
             return defer_unported("a record whose YAML this port does not write back");
         }
@@ -221,6 +263,21 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
                 )
                 .map_err(|error| error.message)
             }
+            Effect::Other {
+                record,
+                action,
+                changes,
+                failure,
+            } => rewrite(record, action, changes, (&now, call.today))
+                .map(drop)
+                .map_err(|error| failure.word(&error)),
+            Effect::Worded {
+                action,
+                changes,
+                failure,
+            } => rewrite(&after, action, changes, (&now, call.today))
+                .map(|updated| after = updated)
+                .map_err(|error| failure.word(&error)),
         };
         if let Err(message) = result {
             let message = match undo {
