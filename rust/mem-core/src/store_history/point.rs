@@ -26,6 +26,15 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(10);
 /// `invalid_changed`'s `check(store)`: the paths with a problem now; `None` when the store cannot be judged.
 pub type Judge<'a> = &'a dyn Fn(&Path) -> Option<Vec<String>>;
 
+/// What a command that commits brings: the validator and the clocks, which reach the code as parameters.
+pub struct Commit<'a> {
+    pub judge: Judge<'a>,
+    /// `time.time()`, the real clock: the age of a left-over `index.lock` and of a curation log entry.
+    pub now: Duration,
+    /// The start of the commit point, from which the sync's budget runs.
+    pub started: Instant,
+}
+
 fn absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
@@ -154,7 +163,8 @@ fn held_note(root: &Path, word: &str) -> Option<String> {
     (!held.is_empty()).then(|| format!("held back: {}", held.join(", ")))
 }
 
-/// What a call that is not silent prints on stderr once the commit ran: the warnings, the failure and the push word.
+/// What a call that is not silent prints on stderr once the commit ran: the warnings, the failure and the word of
+/// a push that failed.
 /// Logs them too, and forgets the reason of an older failure unless this one is a failure to remember (a stopped
 /// merge has its own session-start line).
 #[must_use]
@@ -166,17 +176,12 @@ pub fn settle(root: &Path, env: &Env, report: &Report, push: Option<&str>) -> St
     if let Some(reason) = &report.error {
         let _ = writeln!(stderr, "mem: history: {reason}");
     }
-    match push {
-        Some(PUSHED) => {
-            let _ = writeln!(stderr, "mem: history: {PUSHED}");
+    // a sync that pushed is no warning: `mem history commit` says it itself, a curation pass does not
+    if let Some(word) = push.filter(|word| *word != PUSHED) {
+        let _ = writeln!(stderr, "mem: history: push {word}");
+        if let Some(note) = held_note(root, word) {
+            let _ = writeln!(stderr, "mem: history: {note}");
         }
-        Some(word) => {
-            let _ = writeln!(stderr, "mem: history: push {word}");
-            if let Some(note) = held_note(root, word) {
-                let _ = writeln!(stderr, "mem: history: {note}");
-            }
-        }
-        None => {}
     }
     log_report(root, env, report, push);
     if report

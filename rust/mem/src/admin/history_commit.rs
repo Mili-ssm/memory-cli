@@ -33,7 +33,7 @@ use mem_core::py;
 use mem_core::store_history::commit::{Report, local_stamp, manual_message, session_message};
 use mem_core::store_history::git_run::{self, Process};
 use mem_core::store_history::point;
-use mem_core::store_history::sync::Sync;
+use mem_core::store_history::sync::{PUSHED, Sync};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -135,6 +135,9 @@ fn problems(root: &Path) -> Option<Vec<String>> {
 /// What the call prints and its exit code once the commit ran, after the usage lines of the warnings and the failure.
 fn finish(root: &Path, env: &Env, report: &Report, push: Option<&str>) -> (String, String, i32) {
     let mut stderr = point::settle(root, env, report, push);
+    if push == Some(PUSHED) {
+        let _ = writeln!(stderr, "mem: history: {PUSHED}");
+    }
     if report.error.is_none() {
         for path in &report.held {
             let _ = writeln!(stderr, "held back: {path}");
