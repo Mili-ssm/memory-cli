@@ -137,14 +137,6 @@ pub(in crate::notes) fn body_text(
     })
 }
 
-/// `common._read_body` of a file or of standard input: its text with LF ends and one at the end; `None` for what Python refuses.
-pub(in crate::notes) fn read_body(
-    source: &str,
-    stdin: &dyn Fn() -> Option<String>,
-) -> Option<String> {
-    body_text(source, stdin).ok()
-}
-
 /// The file a link of a part names, as `_target_problem` sees it: where it resolves and whether that is a note of
 /// the store. `None` for a target this port cannot resolve as Python does.
 pub(super) fn target_of(root: &Path, target: &str) -> Option<Target> {

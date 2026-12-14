@@ -8,6 +8,8 @@
 //! refusal Python words before it writes is answered here, with exit code 1 (the forbidden-terms list is made
 //! first, as Python's scan makes it). The writes follow in Python's order, one by one: the edited files, the index,
 //! then the check of the store: a problem the unify introduced puts every file back (the undo) and refuses. The
+//! log and the usage line come last. A store whose index Python refuses is answered as Python answers it (the
+//! problem the index raises after the edits, with the undo); only an index Python alone can word goes to Python.
 //! log and the usage line come last. Python takes no write lock for this command.
 //!
 //! The naming rules live in [`super::rename`], whose link rewrite, listings and log entries this command reuses.

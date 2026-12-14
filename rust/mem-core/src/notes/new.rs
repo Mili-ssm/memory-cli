@@ -3,10 +3,12 @@
 //! Native for the three types written by flags alone. The steps: the decisions (scans of the texts, the plan in
 //! `plan.rs`, the paths, the hints that need a read of the store) come first and any of them can hand the call to
 //! Python; the writes follow in Python's order (the forbidden-terms list when there was none, the folder, the note,
-//! the index blocks); the hints that depend on the written store come last. A taken research folder or note path
+//! the index blocks; an index Python refuses once the note is written is answered with its "created but" text, one
+//! only Python can word goes to Python); the hints that depend on the written store come last. A taken research folder or note path
 //! is answered here as Python words it (after the term list is made, before any other write); every other refusal
 //! of Python's goes to Python. `--body-file` (a file or standard input, read as `synthesis add` reads its text)
-//! replaces the template body; the call then also lists the check problems of the new note, so the store must be one
+//! replaces the template body (a body Python refuses, whether unreadable, blank or fenced, is refused here as it words
+//! it; one only Python can read goes to Python); the call then also lists the check problems of the new note, so the store must be one
 //! `check` judges as Python does before the write. A knowledge note in a store with syntheses names those that
 //! cover its topics. `--part-of s:HANDLE#SECTION` (knowledge notes) writes the link and the stamp of the section,
 //! then restamps the note for the part's own references as Python does (a second write, after the index). A
@@ -22,12 +24,13 @@ use super::check::{check, text_is_judged};
 use super::discover::{read_text, split};
 use super::find::Filters;
 use super::meta::title;
+use super::rename::refused;
 use super::search::Corpus;
 use super::synthesis::{
-    Entry, Unlinked, entries, fingerprint, note_fingerprint, read_body, section_ref,
+    Entry, Unlinked, Unread, body_text, entries, fingerprint, note_fingerprint, section_ref,
 };
 use super::topics::Topics;
-use super::{check_index, render_pending};
+use super::{Stop, check_index_after, render_pending};
 use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
@@ -302,9 +305,10 @@ fn decide(
     if body.is_some() && (!text_is_judged(&planned.text) || check(root).is_err()) {
         return defer_unported("a store whose check Python words itself");
     }
-    // Python writes first and refuses after (exit 1), and the check also fails for an index this port does not
-    // render: the outcome is not decided here.
-    if check_index(root).is_err() {
+    // Python writes first and refuses after (exit 1, "created but the index was not updated"): a refusal it words
+    // is answered by the write path below; what only Python can word is handed over.
+    let written = [(planned.rel.clone(), Some(planned.text.clone()))];
+    if matches!(check_index_after(root, &written), Err(Stop::Unsupported)) {
         return defer_unported("an index this port does not judge");
     }
     if similar_query(call.kind, args).is_some()
@@ -329,9 +333,12 @@ pub fn new_note(call: &Request) -> Outcome {
     let given = Args(call.fields);
     let body = match call.body_file {
         None => None,
-        Some(source) => match read_body(source, call.stdin) {
-            Some(text) => Some(text),
-            None => return Outcome::unported("a body Python reads differently or refuses"),
+        Some(source) => match body_text(source, call.stdin) {
+            Ok(text) => Some(text),
+            Err(Unread::Refused(message)) => return refused(&message),
+            Err(Unread::Unjudged) => {
+                return Outcome::unported("a body Python reads differently or refuses");
+            }
         },
     };
     let secret: Vec<&str> = SECRET_FIELDS
@@ -407,8 +414,8 @@ fn write_and_report(
     match render_pending(root) {
         Err(stop) => {
             let why = match stop {
-                super::Stop::Message(message) => message,
-                super::Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
+                Stop::Message(message) => message,
+                Stop::Unsupported => "the index cannot be rebuilt".to_owned(),
             };
             return failed(&format!(
                 "{} was created but the index was not updated ({why}): fix it, then run mem index",

@@ -5,7 +5,8 @@
 //! every file that links to the note, the files the log will hold, the symlinks and files this port reads
 //! differently. A refusal Python words before it writes is answered here, with exit code 1. The writes follow in
 //! Python's order, one by one and never merged (the rewritten files, the note, its sources folder, the index, the
-//! log), and a failure stops where Python stops: nothing is rolled back, as in Python. Python takes no write lock
+//! log), and a failure stops where Python stops: nothing is rolled back, as in Python (an index Python refuses after
+//! the rename is answered with its "renamed but" text; one only Python can word goes to Python). Python takes no write lock
 //! and logs no usage line for this command.
 //!
 //! The pure parts are in `name.rs` (the naming rules) and `links.rs` (the text of a rewritten file).
@@ -323,13 +324,16 @@ fn decide(call: &Request) -> Result<Plan, Outcome> {
 /// `_index_files`: the README listings the index may rewrite, as they are now. The index must be one this port
 /// renders as Python does.
 pub(super) fn listings_of(root: &Path) -> Result<Held, Outcome> {
-    // Python writes first and refuses after (exit 1), and the check also fails for an index this port does not
-    // render: the outcome is not decided here.
-    if check_index(root).is_err() {
+    // Python writes first and refuses after (exit 1, "renamed but the index was not updated"): a refusal it words is
+    // answered by the write path; what only Python can word is handed over.
+    if matches!(check_index(root), Err(Stop::Unsupported)) {
         return defer_unported("an index this port does not judge");
     }
-    let Ok(paths) = listing_paths(root) else {
-        return defer_unported("an index Python words itself");
+    // `_index_files` lists none when the topics or the targets are refused: the same refusal ends the rename after.
+    let paths = match listing_paths(root) {
+        Ok(paths) => paths,
+        Err(Stop::Message(_)) => Vec::new(),
+        Err(Stop::Unsupported) => return defer_unported("an index Python words itself"),
     };
     let mut held = Held::new();
     for path in paths.into_iter().filter(|path| files::is_file(path)) {
