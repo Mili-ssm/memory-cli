@@ -449,13 +449,13 @@ REGISTRIES = {
     "name-taken": '{\n  "proj": {\n    "path": "/elsewhere/proj",\n    "seen": "2026-12-01"\n  }\n}\n',
     "empty": "{}\n",
     "compact": '{"proj": {"path": "PROJECT", "seen": "2026-12-01"}}',
-}
-# a registry `Locations` cannot read makes the binary defer while it resolves the project: Python prints nothing
-UNREADABLE_REGISTRIES = {
+    "float-entry": '{\n  "proj": {\n    "path": "PROJECT",\n    "seen": "2026-12-01",\n    "n": 1.5,\n    "m": 1e-07\n  }\n}\n',
+    # Python reads no registry here and goes on with none, writing nothing back
     "unreadable": "{oops",
     "wrong-shape": '{"proj": {"seen": "2026-12-01"}}',
-    "linked": '{"proj": {"path": "PROJECT", "link": "slug", "seen": "2026-12-01"}}',
 }
+# the registry flags a project the store holds no folder for: Python stops with one line on stderr
+LINKED_REGISTRY = '{"proj": {"path": "PROJECT", "link": "slug", "seen": "2026-12-01"}}'
 
 
 @pytest.mark.parametrize("registry", list(REGISTRIES))
@@ -469,18 +469,16 @@ def test_the_project_registry_is_refreshed_byte_for_byte(registry, lone, machine
     )
 
 
-@pytest.mark.parametrize("registry", list(UNREADABLE_REGISTRIES))
-def test_a_registry_that_locations_cannot_use_goes_to_python(
-    registry, lone, beside, machine, tmp_path
+def test_a_project_the_registry_links_to_a_folder_the_store_lacks_is_refused_as_python_refuses(
+    lone, machine, tmp_path
 ):
-    setup = seed_registry(UNREADABLE_REGISTRIES[registry])
-    calls = [Call(["confirm", "live-lesson"])]
-    compare(beside, machine, tmp_path / "beside", calls, setup)
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    [(_, _, err)] = execute(lone, machine, work, calls)
-    assert "mem-py" in err and snapshot(work) == before
+    compare(
+        lone,
+        machine,
+        tmp_path,
+        [Call(["confirm", "live-lesson"])],
+        seed_registry(LINKED_REGISTRY),
+    )
 
 
 def test_a_global_memory_leaves_the_registry_alone(lone, machine, tmp_path):
@@ -1059,7 +1057,7 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, 
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
     lone, beside, machine, tmp_path
 ):
-    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 1.5}}'
+    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": [1]}}'
     calls = [Call(["confirm", "live-lesson"])]
     compare(beside, machine, tmp_path / "beside", calls, seed_registry(registry))
     work = reset(machine, tmp_path / "lone")

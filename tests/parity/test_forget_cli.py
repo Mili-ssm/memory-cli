@@ -522,7 +522,7 @@ def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_is_written(
     command, lone, beside, machine, tmp_path
 ):
-    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 1.5}}'
+    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": [1]}}'
     seed = seed_registry(registry)
 
     def setup(work: Path) -> None:

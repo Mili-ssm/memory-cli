@@ -382,7 +382,7 @@ def test_a_pair_is_merged_outside_any_repository_as_python_does(lone, machine, t
 def test_a_registry_the_port_cannot_write_back_goes_to_python_before_any_write(
     lone, beside, machine, tmp_path
 ):
-    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": 1.5}}'
+    registry = '{"proj": {"path": "PROJECT", "seen": "2026-12-01", "n": [1]}}'
     defers(
         (lone, beside, machine, tmp_path),
         ["merge", "keep", "drop"],

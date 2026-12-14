@@ -71,7 +71,14 @@ fn values_that_this_port_cannot_write_back_go_to_python() {
     let root = tempfile::tempdir().expect("tempdir");
     let demo = root.path().join("demo");
     let ok = file_for(&demo, TODAY);
-    for odd in ["\"link\": 1.5", "\"link\": [1]", "\"link\": {\"a\": 1}"] {
+    for odd in [
+        "\"link\": [1]",
+        "\"link\": {\"a\": 1}",
+        "\"link\": -0",
+        "\"link\": -0.0",
+        "\"link\": 123456789012345678901",
+        "\"link\": 1e5", // Python writes it back as 100000.0
+    ] {
         let text = ok.replace("\"link\": \"slug\"", odd);
         assert!(run(root.path(), Some(&text)).is_err(), "{odd}");
     }
@@ -81,6 +88,19 @@ fn values_that_this_port_cannot_write_back_go_to_python() {
     );
     assert!(run(root.path(), Some(&repeated)).is_err());
     assert!(run(root.path(), Some("{\"a\": NaN}")).is_err());
+}
+
+#[test]
+fn floats_are_written_back_as_python_words_them() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let demo = root.path().join("demo");
+    let ok = file_for(&demo, TODAY);
+    for float in [
+        "1.5", "0.1", "100000.0", "1e-07", "2.5e-05", "1e+16", "-12.25",
+    ] {
+        let text = ok.replace("\"link\": \"slug\"", &format!("\"link\": {float}"));
+        assert_eq!(run(root.path(), Some(&text)), Ok(()), "{float}");
+    }
 }
 
 #[test]

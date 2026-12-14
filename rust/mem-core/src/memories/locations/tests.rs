@@ -133,7 +133,10 @@ fn the_project_id_decides_when_the_repository_fits() {
     assert_eq!(folder(&m, &id, Some(&[])), Ok(m.project.join(".memory"))); // the link has a remote, the repository none
     assert_eq!(
         folder(&m, &[("MEM_PROJECT_ID", "ghost")], Some(&[])),
-        Err(Refusal::Unreachable)
+        Err(Refusal::Unreachable(Some(
+            "this project is linked to ghost (MEM_PROJECT_ID) but the store holds no folder for it"
+                .to_owned()
+        )))
     );
 }
 
@@ -180,10 +183,20 @@ fn a_flag_that_changes_the_registry_or_prints_is_left_to_python() {
     register(&m, r#", "link": "ghost""#);
     assert_eq!(
         folder(&m, &[], Some(&["x.org/a"])),
-        Err(Refusal::Unreachable)
+        Err(Refusal::Unreachable(Some(
+            "this project is linked to ghost (the registry) but the store holds no folder for it"
+                .to_owned()
+        )))
     );
     register(&m, r#", "link": "demo""#);
-    assert_eq!(folder(&m, &[], None), Err(Refusal::Unreachable)); // git cannot read the remotes
+    // git cannot read the remotes
+    assert_eq!(
+        folder(&m, &[], None),
+        Err(Refusal::Unreachable(Some(
+            "the store holds linked projects but could not read this repository's remotes"
+                .to_owned()
+        )))
+    );
 }
 
 #[test]
@@ -225,7 +238,8 @@ fn a_mark_left_by_unlinking_clears_a_flag_only_when_one_is_there() {
 fn a_registry_that_cannot_be_used_is_left_to_python() {
     let m = machine();
     fs::write(m.data.join("projects.json"), "{").unwrap();
-    assert!(is_python(&folder(&m, &[], Some(&[]))));
+    // no live link needs it: Python goes on with none
+    assert_eq!(folder(&m, &[], Some(&[])), Ok(m.project.join(".memory")));
     fs::write(
         m.data.join("projects.json"),
         r#"{"a": {"path": "/x"}, "b": {"path": "/x"}}"#,
@@ -251,6 +265,9 @@ fn a_store_that_is_not_a_folder_holds_no_link() {
     assert_eq!(folder(&m, &[], Some(&[])), Ok(m.project.join(".memory")));
     assert_eq!(
         folder(&m, &[("MEM_PROJECT_ID", "demo")], Some(&[])),
-        Err(Refusal::Unreachable)
+        Err(Refusal::Unreachable(Some(
+            "this project is linked to demo (MEM_PROJECT_ID) but the store cannot be found"
+                .to_owned()
+        )))
     );
 }

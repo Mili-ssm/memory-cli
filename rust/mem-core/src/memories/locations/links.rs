@@ -158,6 +158,7 @@ pub(super) fn read_links_checked(store: &Path) -> Result<(Vec<Link>, Option<bool
 
 /// `read_links`: every project folder of the store with a `link:` mapping, in slug order. An unreadable
 /// `projects/` folder has none.
+#[cfg(test)]
 pub(super) fn read_links(store: &Path) -> Result<Vec<Link>, Refusal> {
     read_links_checked(store).map(|(links, _)| links)
 }

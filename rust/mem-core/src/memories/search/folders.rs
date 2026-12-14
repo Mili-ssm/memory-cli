@@ -52,7 +52,9 @@ pub(crate) struct Folders<'a> {
 fn refused(refusal: Refusal) -> Unsupported {
     match refusal {
         Refusal::Python(reason) => Unsupported::new(reason),
-        Refusal::Unreachable => Unsupported::new("a linked project whose folder cannot be reached"),
+        Refusal::Unreachable(_) => {
+            Unsupported::new("a linked project whose folder cannot be reached")
+        }
     }
 }
 
@@ -79,6 +81,22 @@ impl<'a> Folders<'a> {
         self.locations.memory_folder(project).map_err(refused)
     }
 
+    /// `memory_folder` where `LinkUnreachableError` ends the command: its text (Python prints `mem: <text>` and
+    /// exits 1) for a linked project whose folder cannot be reached, as the inner `Err`.
+    ///
+    /// # Errors
+    /// [`Unsupported`] for what this port leaves to Python, an unreachable link whose text it cannot word included.
+    pub(crate) fn memory_folder_or_stop(
+        &self,
+        project: &Path,
+    ) -> Result<Result<PathBuf, String>, Unsupported> {
+        match self.locations.memory_folder(project) {
+            Ok(folder) => Ok(Ok(folder)),
+            Err(Refusal::Unreachable(Some(message))) => Ok(Err(message)),
+            Err(refusal) => Err(refused(refusal)),
+        }
+    }
+
     /// `memory_folder` where Python's `LinkUnreachableError` is an answer, not a stop: `None` for a linked project
     /// whose folder cannot be reached (the session start leaves that project out).
     pub(crate) fn reachable_memory_folder(
@@ -87,7 +105,7 @@ impl<'a> Folders<'a> {
     ) -> Result<Option<PathBuf>, Unsupported> {
         match self.locations.memory_folder(project) {
             Ok(folder) => Ok(Some(folder)),
-            Err(Refusal::Unreachable) => Ok(None),
+            Err(Refusal::Unreachable(_)) => Ok(None),
             Err(refusal) => Err(refused(refusal)),
         }
     }
@@ -164,7 +182,7 @@ impl<'a> Folders<'a> {
     fn usable_memory(&self, folder: &Path) -> Result<bool, Unsupported> {
         let memory = match self.locations.memory_folder(folder) {
             Ok(memory) => memory,
-            Err(Refusal::Unreachable) => return Ok(false), // Python: not usable, the walk goes on above
+            Err(Refusal::Unreachable(_)) => return Ok(false), // Python: not usable, the walk goes on above
             Err(refusal) => return Err(refused(refusal)),
         };
         Ok(std::fs::symlink_metadata(&memory)
