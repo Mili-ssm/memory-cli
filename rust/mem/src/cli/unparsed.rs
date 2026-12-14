@@ -17,6 +17,9 @@ use std::iter::Peekable;
 const ABBREVIATED: &str = "an abbreviated option";
 const EQUALS: &str = "an --opt=value form";
 const DASH_VALUE: &str = "a value that starts with a dash";
+/// `-` alone is no dash-led value (argparse reads it as a word): it is Python's standard input form, which a command
+/// that has not ported the read hands over.
+const STDIN_VALUE: &str = "a - value (standard input) this command does not read";
 const SEPARATOR: &str = "a -- separator";
 const REFUSED: &str = "an option argparse refuses";
 const STRAY: &str = "an argument this command does not take";
@@ -247,11 +250,11 @@ fn read_option<'n, 'w>(
             if !as_value(node, value)? {
                 return Some(Read::Refused(NO_VALUE));
             }
-            taken_with(
-                opt,
-                value,
-                form.or(value.starts_with('-').then_some(DASH_VALUE)),
-            )
+            let why = match value {
+                "-" => Some(STDIN_VALUE),
+                _ => is_option_like(value).then_some(DASH_VALUE),
+            };
+            taken_with(opt, value, form.or(why))
         }
     }
 }
@@ -298,7 +301,7 @@ fn take_values<'w>(
 fn taken_all<'a>(opt: &'a Opt, values: &[&str], form: Option<&'static str>) -> Option<Read<'a>> {
     let form = form.or(values
         .iter()
-        .any(|value| value.starts_with('-'))
+        .any(|value| is_option_like(value))
         .then_some(DASH_VALUE));
     for value in values {
         match taken_with(opt, value, form)? {
@@ -447,6 +450,24 @@ mod tests {
     use super::super::options::Repeat;
     use super::*;
 
+    /// `is_negative_number` holds only while no parser has an option argparse calls negative-number-like
+    /// (`_has_negative_number_optionals`: `-\.?\d` from Python 3.14, `^-\d+$|^-\d*\.\d+$` before): with one,
+    /// argparse reads `-5` as an option, so a new such option must come with a change to that rule.
+    #[test]
+    fn no_parser_has_an_option_that_looks_like_a_negative_number() {
+        for node in NODES {
+            for name in node.options.iter().flat_map(|opt| opt.names) {
+                let rest = name.strip_prefix('-').unwrap_or("");
+                let rest = rest.strip_prefix('.').unwrap_or(rest);
+                assert!(
+                    !rest.starts_with(|c: char| c.is_ascii_digit()),
+                    "{} has {name}: revisit is_negative_number",
+                    node.path
+                );
+            }
+        }
+    }
+
     const fn opt(
         names: &'static [&'static str],
         takes: Takes,
@@ -574,6 +595,7 @@ mod tests {
         // a value with spaces, however it starts, and a whole negative number
         assert_eq!(demo(&["--claim", "two words"]), None);
         assert_eq!(demo(&["--claim", "-a b"]), unported(DASH_VALUE));
+        assert_eq!(demo(&["--claim", "-"]), unported(STDIN_VALUE));
         assert_eq!(demo(&["--claim", "-5"]), unported(DASH_VALUE));
         assert_eq!(demo(&["--claim", "-.5"]), unported(DASH_VALUE));
         assert_eq!(demo(&["--claim", "-1.5"]), unported(DASH_VALUE));

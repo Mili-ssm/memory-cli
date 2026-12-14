@@ -264,7 +264,7 @@ DUE_STATES = {
 
 @pytest.mark.parametrize("name", list(DUE_STATES))
 @pytest.mark.parametrize(
-    "minutes", ["0", "5", "90", "1e9", "2.5", " 7 ", "1_0", "inf", "nan", "+3"]
+    "minutes", ["0", "5", "90", "1e9", "2.5", " 7 ", "1_0", "inf", "nan", "+3", "-1", "-.5"]
 )
 def test_due_counts_the_new_memories_as_python_does(name, minutes, lone, machine, tmp_path):
     code, out, err = run_one(
@@ -457,7 +457,6 @@ DEFERRED = {
     ),
     "help": (["settle", "log", "--help"], seeded(state())),
     "settle-help": (["settle", "--help"], seeded(state())),
-    "minutes-negative": (["settle", "due", "--minutes", "-1"], seeded(state())),
     "minutes-text": (["settle", "due", "--minutes", "soon"], seeded(state())),
     "minutes-missing": (["settle", "due"], seeded(state())),
     "unknown-option": (["settle", "log", "--since", "1"], seeded(state())),

@@ -112,6 +112,8 @@ def test_a_synthesis_is_written_with_its_summary_slot_and_a_usage_line(lone, mac
         {"title": "yes"},
         {"title": "2026-12-06"},
         {"title": "  padded title  "},
+        {"title": "- a dash start"},
+        {"title": "-5"},
         {"title": ""},
         {"title": "{summary} slot"},
         {"title": "{frontmatter} slot"},
@@ -394,7 +396,6 @@ DEFERRED = {
         None,
     ),
     "missing-option": (new()[:-2], {}, None, None),
-    "dash-value": (new(title="- a dash start"), {}, None, None),
     "equals-form": (["synthesis", "new", "--title=a"], {}, None, None),
     "help": (["synthesis", "new", "--help"], {}, None, None),
 }

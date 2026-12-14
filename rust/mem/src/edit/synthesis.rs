@@ -102,7 +102,8 @@ struct Options<'a> {
 impl<'a> Options<'a> {
     /// `None` for a repeated, unknown, abbreviated or `=` option, a value that starts with a dash or is missing.
     /// `valued` take a value; `flags` take none.
-    fn read(words: &'a [OsString], valued: &[&str], flags: &[&str]) -> Option<Self> {
+    fn read(words: &'a [OsString], path: &[&str], valued: &[&str], flags: &[&str]) -> Option<Self> {
+        let dashed = |text: &str| cli::is_dash_value(path, text);
         let mut options = Options {
             given: Vec::new(),
             plain: Vec::new(),
@@ -113,7 +114,7 @@ impl<'a> Options<'a> {
         while let Some(word) = words.next() {
             let word = word.to_str()?;
             let Some(name) = word.strip_prefix("--") else {
-                (!word.starts_with('-')).then_some(())?;
+                (!word.starts_with('-') || dashed(word)).then_some(())?;
                 options.plain.push(word);
                 continue;
             };
@@ -130,7 +131,8 @@ impl<'a> Options<'a> {
             }
             let value = words.next()?.to_str().filter(|text| {
                 !text.starts_with('-')
-                    || (matches!(name, "body-file" | "summary-file") && *text == "-")
+                    || (*text == "-" && matches!(name, "body-file" | "summary-file"))
+                    || dashed(text)
             })?;
             let fresh = valued.contains(&name) && options.find(name).is_none();
             fresh.then_some(())?;
@@ -149,9 +151,11 @@ impl<'a> Options<'a> {
 
 fn parse(rest: &[OsString]) -> Option<Call<'_>> {
     let (verb, options) = rest.split_first()?;
-    match verb.to_str()? {
+    let verb_name = verb.to_str()?;
+    let path = ["synthesis", verb_name];
+    match verb_name {
         "new" => {
-            let read = Options::read(options, &NEW_OPTIONS, &[])?;
+            let read = Options::read(options, &path, &NEW_OPTIONS, &[])?;
             read.plain.is_empty().then_some(())?;
             Some(Call::New(NewWords {
                 title: read.find("title")?,
@@ -162,13 +166,16 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             }))
         }
         "add" => {
-            let read = Options::read(options, &["section", "body-file", "origin"], &[])?;
+            let read = Options::read(options, &path, &["section", "body-file", "origin"], &[])?;
             read.find("origin")
                 .is_none_or(|origin| ORIGINS.contains(&origin))
                 .then_some(())?;
             part(Verb::Add, &read)
         }
-        "append" => part(Verb::Append, &Options::read(options, &["body-file"], &[])?),
+        "append" => part(
+            Verb::Append,
+            &Options::read(options, &path, &["body-file"], &[])?,
+        ),
         "attach" => {
             let words: Vec<&str> = options.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
             let &[note, target] = words.as_slice() else {
@@ -178,7 +185,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             (plain(note) && plain(target)).then_some(Call::Attach(note, target))
         }
         "list" => {
-            let read = Options::read(options, &["topic"], &[])?;
+            let read = Options::read(options, &path, &["topic"], &[])?;
             (read.plain.is_empty() && !read.approved).then_some(())?;
             Some(Call::List(read.find("topic")))
         }
@@ -191,7 +198,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             (plain(target) && plain(topics)).then_some(Call::Topics(target, topics))
         }
         "rename" => {
-            let read = Options::read(options, &[], &[])?;
+            let read = Options::read(options, &path, &[], &[])?;
             let &[target, heading] = read.plain.as_slice() else {
                 return None;
             };
@@ -202,7 +209,7 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
             })
         }
         "remove" | "detach" => {
-            let read = Options::read(options, &[], &[])?;
+            let read = Options::read(options, &path, &[], &[])?;
             let &[word] = read.plain.as_slice() else {
                 return None;
             };
@@ -219,10 +226,15 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
         }
         "edit" => part(
             Verb::Edit,
-            &Options::read(options, &["body-file"], &["shrink", "drop-references"])?,
+            &Options::read(
+                options,
+                &path,
+                &["body-file"],
+                &["shrink", "drop-references"],
+            )?,
         ),
         "refs" => {
-            let read = Options::read(options, &["file"], &[])?;
+            let read = Options::read(options, &path, &["file"], &[])?;
             let &[target] = read.plain.as_slice() else {
                 return None;
             };

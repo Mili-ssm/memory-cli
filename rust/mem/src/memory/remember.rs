@@ -4,15 +4,17 @@
 //! `--topic`, `--reach`, `--weight`, `--origin`, `--outcome`, `--short`, `--seen-on`, `--until` (or `--valid-until`),
 //! `--body-file PATH`, `--source` (repeated), `--global`, `--force`, `--owner-approved`, `--user-read`, each other
 //! option at most once, its value in the next word or after `=` (`mem_core::memories::remember`). Everything else goes to
-//! `mem-py` unchanged, decided before the first write and before standard input is read: `--for` (the lifetimes of
-//! `--for`), `--until` together with `--valid-until`, `--body-file -` (standard input), `--help`, a parse error,
+//! `mem-py` unchanged, decided before the first write: `--for` (the lifetimes of
+//! `--for`), `--until` together with `--valid-until`, `--help`, a parse error,
 //! an abbreviated option, an empty `=` value, a value that starts with `-` unless argparse certainly reads it as a
 //! value (a whole negative number such as `-5`, or a word with a space, judged by `cli::is_dash_value`; `-` alone
-//! and any other dash-led word still go to `mem-py`), and a call the engine cannot answer like Python
+//! is a value too; any other dash-led word goes to `mem-py`), a body on standard input (`--body-file -`) Python
+//! would decode differently (read last, after every other decision; a hand-over then forwards the bytes), and a call the engine cannot answer like Python
 //! before it writes (a transcript origin with an end date or a claim a record from a transcript holds, a scan hit, the settle flag on a global write ...).
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
+use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::memories::{self, Outcome, RememberCall, Remembered, Scope};
 use mem_core::platform::sandbox::{self, Verdict};
@@ -74,10 +76,9 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
         // the value is in the word after `=`, else the next word; a flag takes none
         let mut value = || match inline {
             Some(text) => Some(text).filter(|text| !text.is_empty()),
-            None => words
-                .next()?
-                .to_str()
-                .filter(|text| !text.starts_with('-') || cli::is_dash_value(&[COMMAND], text)),
+            None => words.next()?.to_str().filter(|text| {
+                *text == "-" || !text.starts_with('-') || cli::is_dash_value(&[COMMAND], text)
+            }),
         };
         match name {
             "--kind" => set(&mut options.kind, value())?,
@@ -100,7 +101,7 @@ fn parse(rest: &[OsString]) -> Option<Options<'_>> {
             _ => return None,
         }
     }
-    (options.body_file != Some("-")).then_some(options)
+    Some(options)
 }
 
 /// Runs `mem remember` and returns its exit code; `None` when the call is not one this binary answers by itself.
@@ -139,6 +140,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         reach: options.reach,
         weight: options.weight,
         body_file: options.body_file,
+        stdin: &|| stdin::python_text(stdin::read_all()?, &env),
         force: options.force,
         owner_approved: options.owner_approved,
         scope: if options.global {
@@ -229,6 +231,7 @@ mod tests {
             vec!["--topic=x", "--source=a", "--weight=light"],
             vec!["--topic=-x", "--source=-a"],
             vec!["--topic", "-5", "--context", "-a b"],
+            vec!["--body-file", "-"],
         ] {
             assert!(parse(&with(&good)).is_some(), "{good:?}");
         }
@@ -242,7 +245,6 @@ mod tests {
             vec!["--source", "-x"],
             vec!["--topic", "-5x"],
             vec!["--topic", "-h x"],
-            vec!["--body-file", "-"],
             vec!["--force", "--force"],
             vec!["--topic"],
             vec!["--topic", "-x"],

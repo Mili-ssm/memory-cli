@@ -77,10 +77,9 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
             }
             continue;
         }
-        let value = given
-            .next()?
-            .to_str()
-            .filter(|text| !text.starts_with('-') || (name == "body-file" && *text == "-"))?;
+        let value = given.next()?.to_str().filter(|text| {
+            !text.starts_with('-') || *text == "-" || cli::is_dash_value(&["new", kind], text)
+        })?;
         if name == "body-file" {
             words.body_file.is_none().then_some(())?;
             words.body_file = Some(value);

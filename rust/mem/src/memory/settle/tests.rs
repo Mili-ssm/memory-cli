@@ -25,6 +25,10 @@ fn only_the_spellings_of_python_in_full_are_native() {
         parse(&argv(&["apply", "--verdicts", "v.json"])),
         Some(Subcommand::Apply { verdicts: "v.json" })
     );
+    assert_eq!(
+        parse(&argv(&["due", "--minutes", "-1"])),
+        Some(Subcommand::Due { minutes: -1.0 })
+    );
     for odd in [
         &["log", "--al"][..],
         &["apply"],
@@ -39,7 +43,6 @@ fn only_the_spellings_of_python_in_full_are_native() {
         &["due"],
         &["due", "--minutes"],
         &["due", "--minutes=5"],
-        &["due", "--minutes", "-1"],
         &["due", "--minutes", "x"],
         &["due", "--min", "5"],
         &["pending", "--js"],
