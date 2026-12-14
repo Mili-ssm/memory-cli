@@ -5,7 +5,7 @@ case resets a copy, runs the command through `mem-py`, resets it again and runs 
 stdout, stderr and every file under the machine (the logs byte for byte, the undo marker of `restore` stamped by
 Python with the real clock, so its `t` is masked; the usage log with its `scope`). The native cases run a binary with
 no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing, takes no lock and
-hands the call over (the undo of a group action, a log only Python reads).
+hands the call over (a log only Python reads; the undo of a group action is in test_restore_group_cli.py).
 """
 
 from __future__ import annotations
@@ -275,22 +275,31 @@ def test_a_note_log_with_an_unreadable_line_still_restores(lone, machine, tmp_pa
     assert code == 0 and out.startswith("alpha-note\trestored")
 
 
+def test_a_note_in_a_group_whose_file_changed_since_is_refused(lone, machine, tmp_path):
+    setup = logs(store=[entry(NOTE_REL, "rename", OLD_NOTE, **GROUP)])
+    code, out, err = run_one(lone, machine, tmp_path, ["restore", "alpha-note"], setup)
+    assert (code, out) == (2, "")
+    assert err == (
+        f"mem: {NOTE_REL} changed since rename, so nothing was restored: "
+        "restore or edit those files by hand\n"
+    )
+
+
+def test_a_synthesis_edited_after_a_group_gets_its_own_entry_back(lone, machine, tmp_path):
+    # the file is not as the group left it (its digest is not the file's), so its own entry is the newest change
+    setup = logs(
+        syntheses=[entry("topic-one", "edit", OLD_SYNTHESIS)],
+        store=[entry("syntheses/topic-one.md", "rename", OLD_SYNTHESIS, **GROUP)],
+    )
+    code, out, err = run_one(lone, machine, tmp_path, ["restore", "s:topic-one"], setup)
+    assert (code, out, err) == (0, "s:topic-one\trestored to before edit of 2026-12-01\n", "")
+
+
 # --- what goes to Python ------------------------------------------------------------------------------------------
 
 
 GROUP = {"group": "g1", "after": "0" * 64}
 DEFERRED = {
-    "note-in-a-group": (
-        ["restore", "alpha-note"],
-        logs(store=[entry(NOTE_REL, "rename", OLD_NOTE, **GROUP)]),
-    ),
-    "synthesis-in-a-group": (
-        ["restore", "s:topic-one"],
-        logs(
-            syntheses=[entry("topic-one", "edit", OLD_SYNTHESIS)],
-            store=[entry("syntheses/topic-one.md", "rename", OLD_SYNTHESIS, **GROUP)],
-        ),
-    ),
     "log-line-only-python-reads": (
         ["restore", "s:topic-one"],
         logs(syntheses=['{"before": NaN}', entry("topic-one", "edit", OLD_SYNTHESIS)]),

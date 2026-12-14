@@ -175,7 +175,7 @@ fn rel_text(root: &Path, path: &Path) -> Result<String, Stop> {
 }
 
 /// `_is_index_readme`: `<folder>/README.md` of a typed folder, and `<literature|knowledge>/<domain>/README.md`.
-fn is_index_readme(rel: &str) -> bool {
+pub(super) fn is_index_readme(rel: &str) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
     parts.last() == Some(&"README.md")
         && match parts.as_slice() {
