@@ -111,6 +111,9 @@ ADDS = [
     ["soft: x"],
     ["soft[note]: x"],
     ["Soft: x"],
+    ["--", "x"],
+    ["--soft", "--", "new term"],
+    ["--sof", "--", "beta"],
 ]
 
 
@@ -176,7 +179,6 @@ DEFERRED = {
     "list-extra": (["terms", "list", "x"], {}),
     "add-without-term": (["terms", "add"], {}),
     "add-two-terms": (["terms", "add", "a", "b"], {}),
-    "dashes": (["terms", "add", "--", "x"], {}),
     "dash-term": (["terms", "add", "-x"], {}),
     "no-subcommand": (["terms"], {}),
     "root-option": (["--root", "STORE", "terms", "list"], {}),

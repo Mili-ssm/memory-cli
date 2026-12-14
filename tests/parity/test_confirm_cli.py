@@ -524,6 +524,15 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+@pytest.mark.parametrize(
+    "args",
+    [["--", "live-lesson"], ["--glob", "--", "g-lesson"], ["--for", "7d", "--", "live-lesson"]],
+    ids=["dashes", "dashes-after-abbreviated-flag", "dashes-after-option"],
+)
+def test_the_dashes_before_the_handle_are_read_as_python_reads_them(args, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["confirm", *args])
+
+
 NOT_IN_THE_SCOPE = {
     "unknown": ["confirm", "no-such-memory"],
     "by-owner-unknown": ["confirm", "no-such-memory", "--by-owner"],
@@ -971,7 +980,6 @@ DEFERRED = {
     "missing-value": (["confirm", "live-lesson", "--for"], {}),
     "no-handle": (["confirm"], {}),
     "two-handles": (["confirm", "live-lesson", "pitfall"], {}),
-    "dashes": (["confirm", "--", "live-lesson"], {}),
     "help": (["confirm", "--help"], {}),
     "unknown-option": (["confirm", "live-lesson", "--bogus"], {}),
     "broken-record": (["confirm", "broken"], {}),

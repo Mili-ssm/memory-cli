@@ -126,6 +126,15 @@ def run_one(lone, machine, tmp_path, args, **options):
     return code, out, err
 
 
+@pytest.mark.parametrize(
+    "args",
+    [["--", "old", "new"], ["old", "--", "new"], ["--glob", "--", "g-old", "g-new"]],
+    ids=["dashes", "dashes-between", "dashes-after-abbreviated-flag"],
+)
+def test_the_dashes_before_the_handles_are_read_as_python_reads_them(args, lone, machine, tmp_path):
+    run_one(lone, machine, tmp_path, ["supersede", *args])
+
+
 SUPERSEDE_SCOPES = {
     "unknown-first": (["supersede", "no-such", "new"], "project"),
     "unknown-second": (["supersede", "old", "no-such"], "project"),
@@ -291,7 +300,6 @@ DEFERRED = {
     "same-handle-prefixed": (["supersede", "old", "m:old"], {}),
     "equals-form": (["supersede", "old", "new", "--global=1"], {}),
     "unknown-option": (["supersede", "old", "new", "--force"], {}),
-    "dashes": (["supersede", "--", "old", "new"], {}),
     "help": (["supersede", "--help"], {}),
     "abbreviated-command": (["supersed", "old", "new"], {}),
     "broken-record": (["supersede", "old", "broken"], {}),
