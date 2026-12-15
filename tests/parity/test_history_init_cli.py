@@ -112,7 +112,10 @@ def test_init_makes_the_store_a_repository_as_python_does(name, lone, machine, t
 
 
 def test_the_store_given_as_a_word_or_as_the_root_is_the_same_call(lone, machine, tmp_path):
-    for args in (["history", "init", "../store"], ["--root", "../store", *INIT]):
+    store = os.path.join(
+        "..", "store"
+    )  # the system's separator: on Windows a `/` is a form the binary leaves to Python
+    for args in (["history", "init", store], ["--root", store, *INIT]):
         compare(lone, machine, tmp_path, [Call(args)])
 
 
@@ -148,7 +151,9 @@ def test_a_read_only_store_is_refused(lone, machine, tmp_path):
     assert 'it has no mem-store.yaml (create a store with "mem init").' in err
 
 
-@pytest.mark.parametrize("word", ["../nowhere", "../store/mem-store.yaml"])
+@pytest.mark.parametrize(
+    "word", [os.path.join("..", "nowhere"), os.path.join("..", "store", "mem-store.yaml")]
+)
 def test_a_folder_that_is_none_is_refused(word, lone, machine, tmp_path):
     [(code, out, err)] = compare(lone, machine, tmp_path, [Call(["history", "init", word])])
     assert (code, out) == (2, "")
@@ -248,8 +253,9 @@ DEFERRED = {
     "help": (["history", "init", "-h"], None, {}),
     "path-in-another-form": (["history", "init", "../store/"], None, {}),
     "gitignore-invalid-utf8": (INIT, ignore_file(b"\xff\n"), {}),
-    "tree-name-not-text": (INIT, odd_name, {}),
 }
+if sys.platform.startswith("linux"):  # other file systems refuse a name that is not UTF-8
+    DEFERRED["tree-name-not-text"] = (INIT, odd_name, {})
 if sys.platform != "win32":
     DEFERRED |= {
         "gitignore-link": (INIT, link_ignore, {}),
