@@ -207,7 +207,7 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "min-spaces": (with_both, ["--min", " 0.5 "], {}),
     "min-two-points": (with_both, ["--min", "0.5.1"], {}),
     "min-only-a-point": (with_both, ["--min", "."], {}),
-    "min-non-ascii-digits": (with_both, ["--min", "٠.5"], {}),
+    "min-non-ascii-digits": (with_both, ["--min", "\u0660.5"], {}),
 }
 
 
