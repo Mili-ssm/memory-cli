@@ -257,3 +257,39 @@ pub(super) fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
         )],
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::moved_project;
+
+    #[test]
+    fn the_project_part_of_a_reference_is_what_precedes_its_last_slash() {
+        assert_eq!(moved_project("../m:h"), "..");
+        assert_eq!(moved_project("a/b/m:h"), "a/b");
+        assert_eq!(moved_project("m:h"), "");
+    }
+}
+
+// POSIX paths: on Windows they are not absolute
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::{common_path, lexical_root};
+    use std::path::Path;
+
+    #[test]
+    fn a_reference_names_its_project_without_following_symlinks() {
+        assert_eq!(
+            lexical_root(Path::new("/h/ws/app"), "../../link/m:x"),
+            Path::new("/h/link")
+        );
+        assert_eq!(lexical_root(Path::new("/h/ws"), "m:x"), Path::new("/h/ws"));
+    }
+
+    #[test]
+    fn the_common_path_stops_at_the_last_shared_folder() {
+        assert_eq!(
+            common_path(Path::new("/h/ws/app"), Path::new("/h/link")),
+            Path::new("/h")
+        );
+    }
+}

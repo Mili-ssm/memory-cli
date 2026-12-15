@@ -1,6 +1,7 @@
 //! The project a memory moves to (`memories/move.py::resolve_target`, `_target_root`, `side_folder`): the parent
 //! or a registered child of the project, its local memory folder and the paths between the two as the files carry
-//! them. A target Python refuses, or words differently, is the [`Outcome::Defer`] of the call.
+//! them. A target Python refuses is the refusal of the call, worded as Python words it; one this port cannot word
+//! is the [`Outcome::Defer`].
 
 use crate::config::{Env, expand_user};
 use crate::files::{is_dir, is_link, resolve};

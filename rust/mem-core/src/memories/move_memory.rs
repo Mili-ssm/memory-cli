@@ -3,9 +3,11 @@
 //! order of the writes (the copy, the log line, the mark), the registry refresh and the usage line are the shared
 //! handle-based command (`command::act`); here is the target and what changes in the record.
 //!
-//! Native for a project with a local `.memory/` moving to a target that has one too, the handle free there.
-//! Everything else (a linked project, a target that is no registered parent or child, a copy an interrupted move
-//! left, a refusal of the target) goes to Python before any write.
+//! Native for a project whose memories sit in its local `.memory/` or in a folder of the store, moving to the
+//! parent or a registered child. Python's refusals are worded here: a target that is no parent or child, a memory
+//! folder it refuses, a linked project moving to a local folder, a record already at the target. A copy an
+//! interrupted move left, a linked child whose folder is missing and a message that names a folder Python shows
+//! from the project go to Python before any write.
 
 pub(in crate::memories) mod target;
 
