@@ -4,7 +4,7 @@
 //!
 //! The walk uses the rules of [`super::unparsed`] (one reading of argparse's `_parse_optional`) over the generated
 //! table. From the first word it cannot model, the line stays as written: a negative number, a short option, an `=`
-//! value of an option of several values, a value that starts with a dash, a `--` separator that is not the plain
+//! value of an option of several values or an optional one, a value that starts with a dash, a `--` separator that is not the plain
 //! shape of [`separator`], a help word (`-h`, `--help` and its abbreviations), an unknown or ambiguous option, a
 //! command the table lacks, a word that is not text. It never guesses: an unchanged word reaches the command parsers
 //! as it does today. A path that forwards argv to Python (`main`'s fallback, the hooks through it) uses the original
@@ -130,6 +130,10 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
             {
                 vec![long.into(), value.into()]
             }
+            // `--for=` is `--for ''`: an empty word is a plain word for argparse (an option that takes one value reads it);
+            // an optional value keeps its `=` form: argparse reads both alike (3.12 and 3.15), but no command's own
+            // parser is known to read an empty optional value, so it stays handed over
+            (Takes::One, Some("")) => vec![long.into(), "".into()],
             (Takes::One, None) => {
                 let value = words.next().map(|(_, value)| value);
                 match value.and_then(|value| value.to_str()) {
@@ -307,6 +311,10 @@ mod tests {
         // `--read=a b` leaves `b` a stray word for argparse: it stays as written
         same(&["rules", "--read=a", "b"]);
         same(&["rules", "--more="]);
+        // an option that takes one value reads `=` and an empty word alike
+        assert_eq!(canon(&["remember", "--for="]), ["remember", "--for", ""]);
+        assert_eq!(canon(&["remember", "--cla="]), ["remember", "--claim", ""]);
+        same(&["remember", "--for=-1d"]);
     }
 
     #[test]
@@ -346,7 +354,7 @@ mod tests {
         same(&["confirm", "--global=x"]);
         // a value that starts with a dash, or is empty
         same(&["remember", "--claim=-x"]);
-        same(&["remember", "--claim="]);
+        // (an empty value of an option that takes one is `--claim ""`, in the test above)
         same(&["remember", "--claim", "-5"]);
         // an unknown option, a short option
         same(&["remember", "--bogus=x", "--clai", "y"]);

@@ -546,7 +546,6 @@ DEFERRED = {
     "unicode-table": ([*LESSON, "Armenian աբգ letters"], {}, "project"),
     "bad-kind": (["remember", "--kind", "nope", "--claim", "x"], {}, "project"),
     "missing-claim": (["remember", "--kind", "lesson"], {}, "project"),
-    "equals-empty-value": (["remember", "--kind", "lesson", "--claim="], {}, "project"),
     "equals-on-a-flag": ([*LESSON, "x y", "--global=1"], {}, "project"),
     "bad-weight": ([*LESSON, "x y", "--weight", "heavy"], {}, "project"),
     "help": (["remember", "--help"], {}, "project"),
