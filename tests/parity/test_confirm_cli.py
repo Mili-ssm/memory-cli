@@ -45,9 +45,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from parity.write_cli_world import (
-        Run,
-    )
 
 pytestmark = pytest.mark.slow
 

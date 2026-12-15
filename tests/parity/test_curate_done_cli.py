@@ -180,8 +180,9 @@ def test_a_global_folder_in_a_read_only_store_is_refused_as_python_refuses_it(
     lone, tmp_path_factory, tmp_path
 ):
     machine = build(tmp_path_factory.mktemp("curate-done-ro"), PROJECT_QUEUE, GLOBAL_QUEUE)
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(DONE)], read_only_store)
-    assert (code, out) == (2, "") and "read-only" in err
+    inside = {"MEM_MEMORIES": str(machine.root / "home" / "store" / "memories")}
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(DONE, env=inside)], read_only_store)
+    assert (code, out) == (2, "") and "the memories folder is inside the store" in err
 
 
 def test_a_project_outside_a_read_only_store_is_recorded_as_python_records_it(

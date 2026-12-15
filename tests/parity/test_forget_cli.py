@@ -544,33 +544,30 @@ def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_
 
 
 @pytest.mark.parametrize("command", ["forget", "refute"])
-def test_a_record_in_a_read_only_store_is_refused_as_python_refuses_it(command, lone, machine, tmp_path):
+def test_a_record_in_a_read_only_store_is_refused_as_python_refuses_it(
+    command, lone, machine, tmp_path
+):
     def setup(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
     memories = str(machine.root / "home" / "store" / "memories")
-    calls = [Call([command, "--global", "g-lesson", "--because", "x"], env={"MEM_MEMORIES": memories})]
+    calls = [
+        Call([command, "--global", "g-lesson", "--because", "x"], env={"MEM_MEMORIES": memories})
+    ]
     [(code, out, err)] = compare(lone, machine, tmp_path, calls, setup)
     assert code == 2 and not out and "the memories folder is inside the store" in err
 
 
-def test_restore_in_a_read_only_store_goes_to_python(lone, machine, tmp_path):
+def test_restore_in_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
         log = work / "home" / "store" / "memories" / ".curation-log"
         log.write_text(log_line("g-lesson", "forget", BEFORE) + "\n", encoding="utf-8")
 
-    work = reset(machine, tmp_path / "lone")
-    setup(work)
-    before = snapshot(work)
-    memories = str(work / "home" / "store" / "memories")
-    [(_, _, err)] = execute(
-        lone,
-        machine,
-        work,
-        [Call(["restore", "--global", "g-lesson"], env={"MEM_MEMORIES": memories})],
-    )
-    assert "mem-py" in err and snapshot(work) == before
+    memories = str(machine.root / "home" / "store" / "memories")
+    calls = [Call(["restore", "--global", "g-lesson"], env={"MEM_MEMORIES": memories})]
+    [(code, out, err)] = compare(lone, machine, tmp_path, calls, setup)
+    assert code == 2 and not out and "the memories folder is inside the store" in err
 
 
 @pytest.mark.parametrize("command", ["refute", "restore"])
