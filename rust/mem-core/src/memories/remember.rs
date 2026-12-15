@@ -261,7 +261,7 @@ struct Target {
     /// The project root, for a project memory.
     project: Option<PathBuf>,
     folder: PathBuf,
-    /// The registry write Python makes while it finds the linked folder by remote, made once the call writes.
+    /// The registry write Python makes while it finds the linked folder by remote, made before the call asks for the write lock.
     resolved: Option<Resolved>,
 }
 
@@ -656,7 +656,6 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
         let same = same_claims(&candidates_of(call, &existing, &live), &plan.claim);
         if !same.is_empty() {
             plan.screened.make_list()?;
-            plan.target.record(call);
             return Ok(shown_again(call, plan, &same));
         }
     }
@@ -665,7 +664,6 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
     };
     // the last reason to hand the call over is behind us: Python makes the list before it reads it
     plan.screened.make_list()?;
-    plan.target.record(call);
     let exclude = match project {
         Some(project) if folder.parent() == Some(project) => exclude::plan(project)?,
         _ => Exclude::Nothing,
@@ -775,6 +773,9 @@ pub fn run(call: &Call) -> Remembered {
             .make_list()
             .map_or_else(|deferral| deferral, |()| plan.lifetimes.announced(refusal)),
         None => deferral_before_lock(call, &plan).unwrap_or_else(|| {
+            // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
+            // leaves the registry written
+            plan.target.record(call);
             plan.lifetimes
                 .announced(run_locked(call.env, || apply(call, &plan)))
         }),
