@@ -417,7 +417,7 @@
  "help signal": {
   "code": 0,
   "stderr": "",
-  "stdout": "usage: mem signal [-h] [--hook]\n\noptions:\n  -h, --help  show this help message and exit\n  --hook      read a PreToolUse hook's JSON from standard input and print the\n              brief with the signal appended\n"
+  "stdout": "print the records related to a brief read from standard input\n\nUsage: mem signal [OPTIONS]\n\nOptions:\n      --hook  read a PreToolUse hook's JSON from standard input and print the brief with the signal appended\n  -h, --help  Print help\n"
  },
  "help stats": {
   "code": 0,

@@ -88,14 +88,16 @@ UNCHANGED = {
 # it in the command's source tree (`test_sandbox_scope_cli.py` compares what these print and write over a store with
 # links, parents and children): `hook` has one handler reading the sandbox itself (`session_start_sync`: a sandboxed
 # session starts no sync), the other events differ only through the scope resolution of `mem-core`'s session start;
-# `session-index` calls that session start directly.
+# `session-index` calls that session start directly; `signal` reads its folders in `mem_core::session::signal`.
 ENGINE = {
     "hook::run": ("hook", "offload-policy"),
     "session_index::run": ("session-index",),
+    "signal::run": ("signal",),
 }
 ENGINE_REACH = {
     "hook::run": r"sandbox::active\(",
     "session_index::run": r"mem_core::session::\{[^}]*session_start",
+    "signal::run": r"mem_core::session::signal::",
 }
 # class (b), read-only: the sandbox narrows the read scope (no links, parents or children), which the resolution takes
 # as `sandboxed`

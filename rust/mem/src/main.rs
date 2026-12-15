@@ -15,7 +15,7 @@ use admin::{
 };
 use cli::Handled;
 use diagnostics::{protocol, report};
-use hooks::{compact_log, hook, session_index};
+use hooks::{compact_log, hook, session_index, signal};
 use mem::fallback;
 use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
@@ -71,6 +71,7 @@ const COMMANDS: &[Command] = &[
     search::run,
     session_index::run,
     compact_log::run,
+    signal::run,
     protocol::run,
     report::run,
     passages::run,

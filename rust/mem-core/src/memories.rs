@@ -62,8 +62,9 @@ pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
 pub(crate) use matching::flagged_words;
 pub use matching::{
-    Budget, MIN_TERMS, Pair, PairSearch, STRONG, Tokens, containment, differing_words, is_stopword,
-    pairs, pairs_by, refuted_pairs, terms, token_set, tokenize, without_stopwords,
+    Budget, MIN_TERMS, POSSIBLE, Pair, PairSearch, Related, STRONG, Tokens, containment,
+    differing_words, is_stopword, pairs, pairs_by, refuted_pairs, related_records, terms,
+    token_set, tokenize, without_stopwords,
 };
 pub use merge::{global_lifetimes_native, merge, merge_pair, pair_deferral};
 pub use merge3::{Merge, merge_texts};

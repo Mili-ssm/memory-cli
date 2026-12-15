@@ -66,9 +66,8 @@ fn names_utf8(value: &str) -> bool {
     matches!(name.as_str(), "utf-8" | "utf8" | "utf_8")
 }
 
-/// `sys.stdin.read().removeprefix("﻿").replace("\r\n", "\n")`; `None` when the bytes are not UTF-8, when
-/// Python would decode them another way, or when it would read a lone CR differently (text mode on Windows).
-pub(crate) fn python_text(bytes: &[u8], env: &Env) -> Option<String> {
+/// The bytes as `sys.stdin.read()` decodes them: `None` when they are not UTF-8 or Python would decode them another way.
+fn vouched_text<'a>(bytes: &'a [u8], env: &Env) -> Option<&'a str> {
     let text = std::str::from_utf8(bytes).ok()?;
     if env
         .get("PYTHONIOENCODING")
@@ -76,11 +75,22 @@ pub(crate) fn python_text(bytes: &[u8], env: &Env) -> Option<String> {
     {
         return None;
     }
-    if !text.is_ascii() && !decodes_utf8(env) {
-        return None;
-    }
+    (text.is_ascii() || decodes_utf8(env)).then_some(text)
+}
+
+/// `sys.stdin.read().removeprefix("﻿").replace("\r\n", "\n")`; `None` when the bytes are not UTF-8, when
+/// Python would decode them another way, or when it would read a lone CR differently (text mode on Windows).
+pub(crate) fn python_text(bytes: &[u8], env: &Env) -> Option<String> {
+    let text = vouched_text(bytes, env)?;
     let text = text.strip_prefix(BOM).unwrap_or(text).replace("\r\n", "\n");
     (!(WINDOWS && text.contains('\r'))).then_some(text)
+}
+
+/// `sys.stdin.read()` as it is: a byte order mark stays a character and a CR LF stays two; `None` as `python_text`
+/// (and on Windows, whose text mode turns every CR into a line end).
+pub(crate) fn stream_text(bytes: &[u8], env: &Env) -> Option<String> {
+    let text = vouched_text(bytes, env)?;
+    (!(WINDOWS && text.contains('\r'))).then(|| text.to_owned())
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ pub mod handoff;
 mod index;
 mod project;
 pub mod settle;
+pub mod signal;
 mod status;
 mod store;
 
