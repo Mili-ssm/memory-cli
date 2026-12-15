@@ -180,6 +180,28 @@ def test_a_store_git_cannot_write_in_fails_in_the_words_of_python(lone, machine,
     assert err.startswith("mem: history: ")
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a file the user cannot append to"
+)
+def test_a_gitignore_that_cannot_be_appended_to_is_left_to_python_before_any_write(rig):
+    def read_only_ignore(work: Path) -> None:
+        ignore = store_of(work) / ".gitignore"
+        ignore.write_bytes(b"*.pyc\n")
+        ignore.chmod(0o444)
+
+    defers(rig, INIT, read_only_ignore)
+    _, beside, machine, tmp_path = rig
+    answers = []
+    for name, command in (("py", [str(LAUNCHER)]), ("beside", beside)):
+        work = reset(machine, tmp_path / name)
+        read_only_ignore(work)
+        answers.append([
+            (c, o, e.splitlines()[-1]) for c, o, e in execute(command, machine, work, [Call(INIT)])
+        ])
+    assert answers[0] == answers[1]
+    assert answers[0][0][0] == 1
+
+
 @pytest.fixture
 def rig(lone, beside, machine, tmp_path):
     return lone, beside, machine, tmp_path
@@ -204,7 +226,7 @@ def defers(rig, args, setup=None, **options):
 
 
 def link_ignore(work: Path) -> None:
-    (store_of(work) / "elsewhere").write_text("x\n", encoding="utf-8")
+    (store_of(work) / "elsewhere").write_text("x\n", encoding="utf-8", newline="\n")
     (store_of(work) / ".gitignore").symlink_to("elsewhere")
 
 
