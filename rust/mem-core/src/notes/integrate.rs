@@ -8,9 +8,11 @@
 mod apply;
 mod plan;
 mod rows;
+mod stamps;
 
 pub use self::apply::{Request as IntegrateRowsRequest, integrate_rows};
 pub(in crate::notes) use self::plan::{member_edits, plain_notes};
+pub use self::stamps::{Stamps, integrate_stamps};
 use super::meta::get;
 use super::synthesis::{Loaded, fingerprint, is_summary, load, short_digest, unit_texts};
 use super::topics::{Topics, TopicsError};

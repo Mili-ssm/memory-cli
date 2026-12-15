@@ -39,7 +39,7 @@ pub use find::{
 };
 pub use index::{Rendered, apply_index, check_index, check_index_after, render_pending};
 pub use integrate::candidates as integrate_candidates;
-pub use integrate::{IntegrateRowsRequest, integrate_rows};
+pub use integrate::{IntegrateRowsRequest, Stamps, integrate_rows, integrate_stamps};
 pub use new::{Request as NewRequest, new_note};
 pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages, source_text};
 pub use project_synthesis::{

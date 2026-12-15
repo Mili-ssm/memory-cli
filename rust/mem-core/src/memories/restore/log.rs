@@ -52,7 +52,7 @@ fn truthy(value: Option<&Value>) -> bool {
 }
 
 /// `entry_keys`: a short hash of each line, with `#n` added to the n-th repeat of an identical one.
-fn entry_keys(lines: &[&str]) -> Vec<String> {
+pub(crate) fn entry_keys(lines: &[&str]) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     lines
         .iter()
@@ -77,7 +77,7 @@ fn shown(value: Option<&Value>) -> Result<&str, &'static str> {
 
 /// The restore markers' references: entry keys and line numbers.
 #[derive(Default)]
-struct Undone {
+pub(crate) struct Undone {
     keys: HashSet<String>,
     numbers: HashSet<u64>,
 }
@@ -85,7 +85,7 @@ struct Undone {
 impl Undone {
     /// `undone_refs`, for one entry. A reference that is `true`/`false` equals a line number in Python, and `-0`
     /// reads as `0` there: both go to Python.
-    fn add(&mut self, entry: &Map<String, Value>) -> Result<(), &'static str> {
+    pub(crate) fn add(&mut self, entry: &Map<String, Value>) -> Result<(), &'static str> {
         if entry.get("action") != Some(&Value::String("restore".to_owned())) {
             return Ok(());
         }
@@ -107,7 +107,7 @@ impl Undone {
         Ok(())
     }
 
-    fn has(&self, number: usize, key: &str) -> bool {
+    pub(crate) fn has(&self, number: usize, key: &str) -> bool {
         self.keys.contains(key) || self.numbers.contains(&(number as u64))
     }
 }

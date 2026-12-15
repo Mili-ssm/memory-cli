@@ -87,6 +87,7 @@ pub use restore::{
     GroupMember, Logged, group_members, last_logged, log_undone, put_back, put_back_in,
     replace_text, restore,
 };
+pub(crate) use restore::{Undone, entry_keys};
 pub use show::{
     Call as ShowCall, Shown as MemoryShown, found as memories_found, show as show_memories,
 };

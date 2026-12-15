@@ -8,6 +8,8 @@
 
 mod log;
 
+pub(crate) use log::{Undone, entry_keys};
+
 use super::command::Outcome;
 use super::command::act::{Call, Command, Effect, Plan, refusal, run as act};
 use super::command::scope::Naming;
