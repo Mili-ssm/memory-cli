@@ -11,6 +11,7 @@ argparse usage error is Python's on every system (3.12 and 3.15 word it differen
 from __future__ import annotations
 
 import datetime
+import os
 import re
 import shutil
 import sys
@@ -261,8 +262,13 @@ def test_a_file_with_a_secret_or_a_forbidden_term_is_flagged_and_still_copied(
 @pytest.mark.parametrize(
     "args",
     [
-        ["import", "../missing"],
-        ["import", "../old-notes/knowledge/computing/attention-replaces-recurrence.md"],
+        ["import", os.path.join("..", "missing")],
+        [
+            "import",
+            os.path.join(
+                "..", "old-notes", "knowledge", "computing", "attention-replaces-recurrence.md"
+            ),
+        ],
         ["import", "../store"],
         ["import", "../store/knowledge"],
         ["import", "../.."],
