@@ -1,6 +1,6 @@
 //! Mirrors `memory_cli/commands/memory/settle.py` (`cmd_settle`).
 //!
-//! `mem settle log [--all]`, `due --minutes M`, `pending [--json]` and `undo N` (`N` as `int` reads it: `+1`, `1_0`, padded or
+//! `mem settle log [--all]`, `due --minutes M`, `pending [--json]`, `ack` and `undo N` (`N` as `int` reads it: `+1`, `1_0`, padded or
 //! non-ASCII digits, any size; a word `int` or `float` rejects is argparse's refusal, byte-exact) are native, the first use of the settle state included (`mem_core::session::settle`). So is `mem settle apply --verdicts F` for a file whose rows
 //! are only `merge` or `nothing`: one with another row, or that Python reads differently, defers. Every other `settle`
 //! subcommand, an `=` form, an abbreviation, `--help`, a value that starts with a dash and a parse error go to
@@ -21,6 +21,7 @@ fn parse(rest: &[OsString]) -> Option<Subcommand<'_>> {
     match words.as_slice() {
         ["log"] => Some(Subcommand::Log { all: false }),
         ["log", "--all"] => Some(Subcommand::Log { all: true }),
+        ["ack"] => Some(Subcommand::Ack),
         ["pending"] => Some(Subcommand::Pending { json: false }),
         ["pending", "--json"] => Some(Subcommand::Pending { json: true }),
         ["due", "--minutes", minutes]
@@ -88,7 +89,7 @@ fn wall_clock() -> f64 {
         )
 }
 
-/// Runs `mem settle log`, `due`, `pending` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
+/// Runs `mem settle log`, `due`, `pending`, `ack` or `undo` and returns its exit code; `None` when the call is not one this binary answers.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["settle"]).or_not_mine()?;
     refused_value(rest)?;
