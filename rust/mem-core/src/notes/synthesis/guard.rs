@@ -237,17 +237,35 @@ fn unique<T: PartialEq + Clone>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     out
 }
 
-/// `_guard_shrink` for a part: refuse a text that drops over 20% of the words, a link or a sentence of the old one.
-fn guard_shrink(old: &str, new: &str, drop_references: bool) -> Result<(), Refused> {
-    let (old_words, new_words) = (py::word_count(old), py::word_count(new));
-    let dropped = old_words.saturating_sub(new_words);
+/// The links of `old` that `new` no longer has, each once, in `old`'s order.
+fn lost_links<'a>(old: &'a str, new: &str) -> Vec<&'a str> {
     let kept_links: Vec<&str> = links(new).into_iter().map(|(_, t)| t).collect();
-    let mut lost = unique(
+    unique(
         links(old)
             .into_iter()
             .map(|(_, t)| t)
             .filter(|t| !kept_links.contains(t)),
-    );
+    )
+}
+
+/// The verdict both guards share: `Ok` unless a link or a sentence is gone or the text lost over 20% of its words.
+fn shrink_verdict(old: &str, new: &str, gone: usize, lost: &[&str]) -> Result<(), String> {
+    let (old_words, new_words) = (py::word_count(old), py::word_count(new));
+    #[allow(clippy::cast_precision_loss, reason = "word counts are far below 2^52")]
+    let shrunk = (new_words as f64) < SHRINK_RATIO * (old_words as f64);
+    if lost.is_empty() && gone == 0 && !shrunk {
+        return Ok(());
+    }
+    Err(shrink_message(
+        old_words.saturating_sub(new_words),
+        gone,
+        lost,
+    ))
+}
+
+/// `_guard_shrink` for a part: refuse a text that drops over 20% of the words, a link or a sentence of the old one.
+fn guard_shrink(old: &str, new: &str, drop_references: bool) -> Result<(), Refused> {
+    let mut lost = lost_links(old, new);
     if drop_references {
         if lost.iter().any(|t| t.contains('%')) {
             return Err(Refused::Unjudged("a link with a % escape"));
@@ -261,12 +279,12 @@ fn guard_shrink(old: &str, new: &str, drop_references: bool) -> Result<(), Refus
             .into_iter()
             .filter(|s| !kept.contains(s)),
     );
-    #[allow(clippy::cast_precision_loss, reason = "word counts are far below 2^52")]
-    let shrunk = (new_words as f64) < SHRINK_RATIO * (old_words as f64);
-    if lost.is_empty() && gone.is_empty() && !shrunk {
-        return Ok(());
-    }
-    let mut parts: Vec<String> = [(dropped, "words"), (gone.len(), "sentences")]
+    shrink_verdict(old, new, gone.len(), &lost).map_err(Refused::Message)
+}
+
+/// The refusal of a shrinking text: what it drops, as `_guard_shrink` words it.
+fn shrink_message(dropped: usize, gone: usize, lost: &[&str]) -> String {
+    let mut parts: Vec<String> = [(dropped, "words"), (gone, "sentences")]
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, name)| format!("{n} {name}"))
@@ -279,9 +297,23 @@ fn guard_shrink(old: &str, new: &str, drop_references: bool) -> Result<(), Refus
         Some((end, head)) => format!("{} and {end}", head.join(", ")),
         None => String::new(),
     };
-    Err(Refused::Message(format!(
-        "the new text drops {what}; use --shrink if that is meant."
-    )))
+    format!("the new text drops {what}; use --shrink if that is meant.")
+}
+
+/// `_guard_shrink` for a text that is no part (a note's section or claim): the texts are compared as they are,
+/// references and all; `with_sentences` is false for a one-sentence field. `Err` is Python's message.
+pub(in crate::notes) fn plain_shrink(
+    old: &str,
+    new: &str,
+    with_sentences: bool,
+) -> Result<(), String> {
+    let gone = if with_sentences {
+        let kept = sentences(new);
+        unique(sentences(old).into_iter().filter(|s| !kept.contains(s))).len()
+    } else {
+        0
+    };
+    shrink_verdict(old, new, gone, &lost_links(old, new))
 }
 
 /// The guards of `edit_section`, in Python's order: `shown`, then the references (unless `drop_references`), then
