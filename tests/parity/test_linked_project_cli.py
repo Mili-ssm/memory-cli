@@ -97,10 +97,10 @@ def flagged(work: Path) -> None:
     )
 
 
-def seeded(base: Callable[[Path], None], records: dict[str, str]) -> Callable[[Path], None]:
+def seeded(base: Callable[[Path], None], files: dict[str, str]) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         base(work)
-        for name, text in records.items():
+        for name, text in files.items():
             (folder_of(work) / f"{name}.md").write_text(text, encoding="utf-8", newline="\n")
 
     return setup
