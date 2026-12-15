@@ -486,6 +486,142 @@ def test_the_registry_the_port_cannot_write_back_goes_to_python(lone, beside, ma
     )
 
 
+# --- the undo of a move (`mem restore` of a record that carries `moved_to` or `moved_from`) -------------------------
+
+LIVE_SOURCE = {
+    "status": "superseded",
+    "superseded_by": "'m:decision'",
+    "moved_to": "'../m:decision'",
+}
+LIVE_COPY = {"moved_from": "'proj/m:decision'"}
+UNDONE_COPY = {
+    "status": "forgotten",
+    "superseded_by": "'m:decision'",
+    "moved_to": "'proj/m:decision'",
+    "moved_from": "'proj/m:decision'",
+}
+
+
+WITH_PROJECT = (
+    '{"child": {"path": "CHILD", "seen": "2026-12-01"}, '
+    '"proj": {"path": "PROJECT", "seen": "2026-12-01"}}'
+)
+
+
+def moved_pair(source: dict[str, str], copy: dict[str, str] | None, *, at: str = "ws"):
+    """A setup that leaves `decision` as a move left it: the source in the project, the copy under `at`; the
+    project is registered, so a copy in the parent can name it as its other side."""
+
+    def setup(work: Path) -> None:
+        registry(WITH_PROJECT)(work)
+        home = work / "home"
+        text = {"moved_on": day(-1), **source}
+        (home / HERE / ".memory" / "decision.md").write_text(
+            record("A decision", kind="decision", **text), encoding="utf-8", newline="\n"
+        )
+        if copy is not None:
+            (home / at / ".memory" / "decision.md").write_text(
+                record("A decision", kind="decision", **{"moved_on": day(-1), **copy}),
+                encoding="utf-8",
+                newline="\n",
+            )
+
+    return setup
+
+
+def link_to_ws(setup: Callable[[Path], None]) -> Callable[[Path], None]:
+    """`setup`, then a link `home/link` to the parent project."""
+
+    def linked_setup(work: Path) -> None:
+        setup(work)
+        (work / "home" / "link").symlink_to(work / "home" / "ws", target_is_directory=True)
+
+    return linked_setup
+
+
+def copy_forgotten_in_child(work: Path) -> None:
+    moved_pair(
+        {**LIVE_SOURCE, "moved_to": "'child/m:decision'"},
+        {"moved_from": "'../m:decision'"},
+        at="ws/proj/child",
+    )(work)
+
+
+UNDOS = {
+    "from-the-source": (moved_pair(LIVE_SOURCE, LIVE_COPY), "source", 0, "move undone"),
+    "from-the-copy": (moved_pair(LIVE_SOURCE, LIVE_COPY), "copy", 0, "move undone"),
+    "into-a-child": (copy_forgotten_in_child, "source", 0, "move undone"),
+    "an-interrupted-undo": (moved_pair(LIVE_SOURCE, UNDONE_COPY), "source", 0, "move undone"),
+    "already-undone-from-the-copy": (
+        moved_pair({"status": "active"}, UNDONE_COPY),
+        "copy",
+        2,
+        "was already restored",
+    ),
+    "an-unreachable-other-side": (moved_pair(LIVE_SOURCE, None), "source", 2, "is unreachable"),
+    "not-a-parent": (
+        moved_pair({**LIVE_SOURCE, "moved_to": "'../elsewhere/m:decision'"}, LIVE_COPY),
+        "source",
+        2,
+        "is not the parent or a registered child project: nothing changed",
+    ),
+    "does-not-belong": (
+        moved_pair(LIVE_SOURCE, {"moved_from": "'other/m:decision'"}),
+        "source",
+        2,
+        "does not belong to this move",
+    ),
+    "the-copy-was-reworded": (
+        moved_pair(
+            LIVE_SOURCE, {**LIVE_COPY, "status": "superseded", "superseded_by": "'m:other'"}
+        ),
+        "source",
+        2,
+        "now lives at ../m:other",
+    ),
+    "the-copy-moved-on": (
+        moved_pair(LIVE_SOURCE, {**LIVE_COPY, "moved_to": "'../elsewhere/m:decision'"}),
+        "source",
+        2,
+        "undo that later change first",
+    ),
+    "a-symlinked-segment": (
+        link_to_ws(moved_pair({**LIVE_SOURCE, "moved_to": "'../../link/m:decision'"}, LIVE_COPY)),
+        "source",
+        2,
+        "goes through a symlink: nothing changed",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(UNDOS))
+def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, machine, tmp_path):
+    setup, side, wanted, words = UNDOS[case]
+    project = {"MEM_PROJECT": str(machine.root / "home" / "ws")}
+    call = (
+        Call(["restore", "decision"], where=HERE)
+        if side == "source"
+        else Call(["restore", "decision"], where="ws", env=project)
+    )
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
+    assert code == wanted and words in out + err
+
+
+def test_an_undo_and_a_second_restore_leave_the_files_python_leaves(lone, machine, tmp_path):
+    calls = [
+        Call(["move", "decision", "--to", "parent"], where=HERE),
+        Call(["restore", "decision"], where=HERE),
+        Call(["restore", "decision"], where=HERE),
+        Call(
+            ["restore", "decision"],
+            where="ws",
+            env={"MEM_PROJECT": str(machine.root / "home" / "ws")},
+        ),
+    ]
+    codes = [code for code, _, _ in compare(lone, machine, tmp_path, calls, registry(WITH_PROJECT))]
+    assert codes == [0, 0, 2, 2]
+
+
 def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, machine, tmp_path):
     calls = [Call(["move", "decision", "--to", "parent"], where="elsewhere")]
     compare(lone, machine, tmp_path / "lone", calls, registry())

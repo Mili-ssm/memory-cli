@@ -307,6 +307,15 @@ def test_a_moved_memory_is_refused_in_the_words_of_python(command, lone, machine
     assert err.startswith("mem: m:moved moved to ")
 
 
+@pytest.mark.parametrize("handle", ["moved", "moved-from"])
+def test_the_undo_of_a_move_to_a_project_that_is_no_relative_is_refused_natively(
+    handle, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, ["restore", handle])
+    assert (code, out) == (2, "")
+    assert err.endswith("is not the parent or a registered child project: nothing changed\n")
+
+
 @pytest.mark.parametrize(
     "text", ["unrelated\n", "soft[state]: zebra\n", "# header\n\n"], ids=["hard", "kind", "blank"]
 )
@@ -386,8 +395,6 @@ DEFERRED = {
     "abbreviated-command": (["refut", "live-lesson"], {}),
     "restore-because": (["restore", "live-lesson", "--because", "x"], {}),
     "restore-owner-approved": (["restore", "live-lesson", "--owner-approved"], {}),
-    "restore-moved": (["restore", "moved"], {}),
-    "restore-moved-from": (["restore", "moved-from"], {}),
 }
 
 

@@ -114,7 +114,7 @@ fn linked(store: Option<&Path>, folder: &Path) -> bool {
 
 /// `safe_io.refuse_symlink_chain` as a question: `root` or a component of `path` below it is a symlink (or `path`
 /// is not below `root`).
-fn through_symlink(root: &Path, path: &Path) -> bool {
+pub(in crate::memories) fn through_symlink(root: &Path, path: &Path) -> bool {
     if is_link(root) {
         return true;
     }
