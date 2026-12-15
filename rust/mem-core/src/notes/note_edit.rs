@@ -11,10 +11,13 @@ use super::discover::{note_files, read_note};
 use super::index::render_pending;
 use super::rename::{Held, listings_of, log_entries};
 use super::resolve::{Resolved, ambiguous_text, resolve_note};
+use super::synthesis::headings;
 use super::synthesis::log_is_usable;
+use crate::frontmatter::{self, SetFieldError};
 use crate::memories::{Outcome, defer_unported, done, group_line};
 use crate::platform::file_journal::sha256_hex;
 use crate::platform::{files as platform_files, safe_io};
+use crate::py;
 use crate::usage;
 use crate::yaml::Value;
 use std::path::{Path, PathBuf};
@@ -49,6 +52,40 @@ pub(super) fn locate(root: &Path, name: &str) -> Result<(PathBuf, String), Outco
         }
         _ => Err(refusal(&format!("no note {name}"))),
     }
+}
+
+/// `common._set_field`: `text` with the frontmatter field `key` set (or removed for `None`); a field this port does
+/// not write as Python does goes to Python.
+pub(super) fn set_field(text: &str, key: &str, value: Option<&Value>) -> Result<String, Outcome> {
+    frontmatter::set_field(text, key, value)
+        .or_else(|_: SetFieldError| defer_unported("a field Python writes in its own way"))
+}
+
+/// `_section_span`: the lines of `text`, the index of the `## heading` line and of the line that ends its text; the
+/// refusal when the note has no such section or more than one.
+pub(super) fn section_span<'a>(
+    text: &'a str,
+    heading: &str,
+) -> Result<(Vec<&'a str>, usize, usize), Outcome> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let first =
+        frontmatter::split(text).map_or(0, |parts| text[..parts.end()].matches('\n').count());
+    let heads = headings(&lines, first);
+    let want = py::squash(heading.strip_prefix("## ").unwrap_or(heading));
+    let hits: Vec<usize> = (0..heads.len())
+        .filter(|&k| py::squash(heads[k].1) == want)
+        .collect();
+    let k = match hits.as_slice() {
+        [] => return Err(refusal(&format!("no section '## {want}' in the note"))),
+        [k] => *k,
+        _ => {
+            return Err(refusal(&format!(
+                "the heading '## {want}' is repeated in the note: edit it by hand"
+            )));
+        }
+    };
+    let end = heads.get(k + 1).map_or(lines.len(), |(next, _)| *next);
+    Ok((lines, heads[k].0, end))
 }
 
 /// `_note_snapshot`: the note read; `Defer` for what this port reads differently from Python.

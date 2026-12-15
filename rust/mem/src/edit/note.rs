@@ -1,4 +1,9 @@
-//! Mirrors `memory_cli/commands/edit.py` (`cmd_note_mark`).
+//! Mirrors `memory_cli/commands/edit.py` (`cmd_note_mark`, `cmd_note`).
+//!
+//! `mem [--root ROOT] note edit NOTE [--section HEADING --body-file PATH] [--claim TEXT] [--topics A,B] [--shrink]
+//! [--owner-approved]`, read as the two below read theirs (a body file `-`, which reads standard input, goes to
+//! `mem-py`, and so does a call with neither `--section` nor `--claim` nor `--topics`, or with only one of
+//! `--section` and `--body-file`: Python words those with argparse).
 //!
 //! `mem [--root ROOT] note confirm NOTE --fact TEXT --source URL --quote TEXT [--owner-approved]` and
 //! `mem [--root ROOT] note dispute NOTE (--fact TEXT --source URL --quote TEXT | --clear) [--owner-approved]`: one
@@ -11,7 +16,7 @@
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
-use mem_core::notes::{MarkRequest, MarkVerb, mark_note};
+use mem_core::notes::{EditRequest, MarkRequest, MarkVerb, edit_note, mark_note};
 use std::ffi::OsString;
 
 /// The words and options of a call.
@@ -24,12 +29,66 @@ struct Words<'a> {
     approved: bool,
 }
 
+/// The call: a verdict on a note, or an edit of it.
+enum Call<'a> {
+    Mark(Words<'a>),
+    Edit(EditWords<'a>),
+}
+
+/// The words and options of a `note edit` call.
+#[derive(Debug, PartialEq, Eq)]
+struct EditWords<'a> {
+    note: &'a str,
+    section: Option<(&'a str, &'a str)>,
+    claim: Option<&'a str>,
+    topics: Option<&'a str>,
+    shrink: bool,
+    approved: bool,
+}
+
 /// The value of an option: the next word, a text that does not start with a dash, for an option not given yet.
 fn value<'a>(given: &mut std::slice::Iter<'a, OsString>, slot: &mut Option<&'a str>) -> Option<()> {
     let next = given.next()?.to_str()?;
     (slot.is_none() && !next.starts_with('-')).then_some(())?;
     *slot = Some(next);
     Some(())
+}
+
+/// The call as `note edit` reads it; `None` for any other shape.
+fn parse_edit(rest: &[OsString]) -> Option<EditWords<'_>> {
+    let (mut section, mut body_file, mut claim, mut topics) = (None, None, None, None);
+    let (mut note, mut approved, mut shrink) = (None, false, false);
+    let mut given = rest.iter();
+    while let Some(word) = given.next() {
+        let text = word.to_str()?;
+        match text {
+            "--section" => value(&mut given, &mut section)?,
+            "--body-file" => value(&mut given, &mut body_file)?,
+            "--claim" => value(&mut given, &mut claim)?,
+            "--topics" => value(&mut given, &mut topics)?,
+            "--shrink" => (!std::mem::replace(&mut shrink, true)).then_some(())?,
+            "--owner-approved" => (!std::mem::replace(&mut approved, true)).then_some(())?,
+            _ if text.starts_with('-') => return None,
+            _ => (note.replace(text).is_none()).then_some(())?,
+        }
+    }
+    if section.is_none() && claim.is_none() && topics.is_none() {
+        return None;
+    }
+    // a body file `-` is standard input, and an empty one is no body
+    let section = match (section, body_file) {
+        (Some(heading), Some(file)) if file != "-" && !file.is_empty() => Some((heading, file)),
+        (None, None) => None,
+        _ => return None,
+    };
+    Some(EditWords {
+        note: note?,
+        section,
+        claim,
+        topics,
+        shrink,
+        approved,
+    })
 }
 
 /// The call as `note confirm | dispute` reads it; `None` for any other shape.
@@ -74,7 +133,11 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
 /// answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["note"]).or_not_mine()?;
-    let words = parse(rest).or_unparsed(&["note"], rest)?;
+    let call = if rest.first().and_then(|word| word.to_str()) == Some("edit") {
+        Call::Edit(parse_edit(&rest[1..]).or_unparsed(&["note"], rest)?)
+    } else {
+        Call::Mark(parse(rest).or_unparsed(&["note"], rest)?)
+    };
     let env = Env::from_process();
     let root = match cli::writable_store_folder(root_arg, &env, "note") {
         Ok(root) => root,
@@ -82,6 +145,24 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     };
     let cwd = std::env::current_dir().ok();
     let today = config::today(&env);
+    let words = match call {
+        Call::Mark(words) => words,
+        Call::Edit(edit) => {
+            return cli::answer(edit_note(&EditRequest {
+                env: &env,
+                store: Some(&root),
+                cwd: cwd.as_deref(),
+                note: edit.note,
+                section: edit.section,
+                claim: edit.claim,
+                topics: edit.topics,
+                shrink: edit.shrink,
+                approved: edit.approved,
+                today: &today,
+                new_group: &cli::new_group,
+            }));
+        }
+    };
     let request = MarkRequest {
         env: &env,
         store: Some(&root),

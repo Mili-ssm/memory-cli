@@ -9,12 +9,10 @@
 //! `urlsplit` does (non-ASCII, a bracket, a space) goes to Python.
 
 use super::meta::get;
-use super::note_edit::{self, Prepared, Snapshot, refusal};
+use super::note_edit::{self, Prepared, Snapshot, refusal, set_field as set};
 use super::resolve::handle;
-use super::synthesis::headings;
 use crate::config::Env;
 use crate::files;
-use crate::frontmatter::{self, set_field};
 use crate::memories::{
     Outcome, defer_byte_exact, defer_unported, done, screen_refusing, writable_store,
 };
@@ -102,27 +100,7 @@ fn with_evidence(text: &str, line: &str) -> Result<String, Outcome> {
             text.trim_end_matches('\n')
         ));
     }
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    let first =
-        frontmatter::split(text).map_or(0, |parts| text[..parts.end()].matches('\n').count());
-    let heads = headings(&lines, first);
-    let hits: Vec<usize> = heads
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, heading))| py::squash(heading) == "Evidence")
-        .map(|(k, _)| k)
-        .collect();
-    let k = match hits.as_slice() {
-        [] => return Err(refusal("no section '## Evidence' in the note")),
-        [k] => *k,
-        _ => {
-            return Err(refusal(
-                "the heading '## Evidence' is repeated in the note: edit it by hand",
-            ));
-        }
-    };
-    let head = heads[k].0;
-    let end = heads.get(k + 1).map_or(lines.len(), |(next, _)| *next);
+    let (mut lines, head, end) = note_edit::section_span(text, "Evidence")?;
     let last = (head + 1..end)
         .rfind(|&at| !py::strip(lines[at]).is_empty())
         .unwrap_or(head);
@@ -171,10 +149,6 @@ fn disputes_of(meta: &Value) -> Result<Vec<Value>, Outcome> {
         // `disputed if isinstance(disputed, list) else []`
         _ => Ok(Vec::new()),
     }
-}
-
-fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, Outcome> {
-    set_field(text, key, value).or_else(|_| defer_unported("a field Python writes in its own way"))
 }
 
 /// `_note_mark_text`: the note's text with the evidence line of a confirm, the dispute of a dispute, or no
