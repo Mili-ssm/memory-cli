@@ -10,6 +10,8 @@ with the same handle twice, a batch naming one memory in two merges, a record fr
 from __future__ import annotations
 
 import datetime
+import os
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -333,3 +335,45 @@ def test_a_file_python_reports_on_goes_to_python(case, lone, beside, machine, tm
 )
 def test_any_other_option_form_goes_to_python(args, lone, beside, machine, tmp_path):
     defers((lone, beside, machine, tmp_path), args, stdin="merge m:a1 m:a2\n")
+
+
+BUSY = "another mem command is writing memories (waited 2 s): run it again"
+
+
+def test_a_busy_write_lock_leaves_each_merge_with_its_wording_and_writes_nothing(
+    lone, machine, tmp_path
+):
+    """`cmd_merge` takes the lock per line; Python's `exits_busy` turns a busy one into the line's reason."""
+    work = reset(machine, tmp_path / "busy")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
+    env |= {k: v.replace(str(machine.root), str(work)) for k, v in machine.env.items()}
+    hold = subprocess.Popen(
+        [*lone, "__hold-write-lock"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    assert hold.stdout is not None and hold.stdin is not None
+    assert hold.stdout.readline().strip() == "held"
+    before = snapshot(work)
+    try:
+        done = subprocess.run(
+            [*lone, *SAFE, "--from", "-"],
+            input="merge m:a1 m:a2\nmerge m:c1 m:c2\n",
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=work / "home" / "proj",
+            check=False,
+            timeout=60,
+        )
+    finally:
+        hold.stdin.write("\n")
+        hold.stdin.flush()
+        hold.wait(timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == (
+        f"left\tmerge m:a1 m:a2\t{BUSY}\nleft\tmerge m:c1 m:c2\t{BUSY}\napplied 0, left 2\n"
+    )
+    assert snapshot(work) == before

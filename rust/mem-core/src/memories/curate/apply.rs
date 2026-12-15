@@ -5,15 +5,23 @@
 //! never `--force`), and every other verb, which is `left` as "not a safe action". An `attach` is still Python's:
 //! the whole call is handed over, as is a merge Python words with the same handle twice, a record this port does
 //! not write back, and a batch that names one memory in two merges (the second would be decided on the state the
-//! first leaves). Every line is decided against the store as it is before the first write, so a deferral writes
-//! nothing; each merge then runs through `merge`, which decides again under the write lock.
+//! first leaves). Every line is decided against the store as it is before the first write, and the write lock is
+//! probed once before it (a lock that cannot be taken is a deferral; a busy one is not, see below), so a deferral
+//! writes nothing. Each merge then runs through `merge`, which takes the lock and decides again under it, as
+//! Python does per line (`cmd_merge` is `@write_lock.locked`; a busy lock leaves that line with Python's wording).
+//!
+//! Residual race: another writer may change the store or the lock between the probe or the decisions and a later
+//! line. After the first write the call can no longer be handed over (Python would run line 1 again), so a later
+//! line that defers is printed as `left` with the deferral's reason instead of Python's exact answer.
 
 use super::Call;
 use crate::memories::command::act::Call as HandleCall;
 use crate::memories::merge::{curate_pair, merge, merge_decided};
 use crate::memories::{Memory, Outcome, done};
+use crate::platform::write_lock::{self, LockError};
 use crate::py;
 use std::collections::HashSet;
+use std::time::Duration;
 
 /// One action line: the words joined by single spaces (what is printed) and the words.
 #[derive(Debug, PartialEq, Eq)]
@@ -126,15 +134,34 @@ fn name(handle: &str) -> &str {
     handle.strip_prefix("m:").unwrap_or(handle)
 }
 
+/// Whether no memory is named by two of the merge lines (a line's own two handles included).
+fn merges_name_distinct_memories(actions: &[Action]) -> bool {
+    let mut named = HashSet::new();
+    actions.iter().filter(|a| a.words[0] == "merge").all(|a| {
+        [&a.words[1], &a.words[2]]
+            .iter()
+            .all(|h| named.insert(name(h)))
+    })
+}
+
+/// The deferral when the write lock cannot be taken at all, before anything is written. A busy lock is no
+/// deferral: Python leaves each merge line with the busy wording, and `merge` does the same.
+fn lock_probe(call: &Call) -> Result<(), Outcome> {
+    match write_lock::held_in_state(call.env, Some(Duration::ZERO), || ()) {
+        Ok(()) | Err(LockError::Busy(_)) => Ok(()),
+        Err(LockError::Io(_) | LockError::NoStateFolder) => {
+            Err(Outcome::unported("the write lock cannot be taken"))
+        }
+    }
+}
+
 /// `_curate_apply` for the parsed lines: what it prints on stdout. A deferral writes nothing.
 #[must_use]
 pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
-    let mut named = HashSet::new();
-    let merges = || actions.iter().filter(|a| a.words[0] == "merge");
     if actions.iter().any(|a| a.words[0] == "attach") {
         return Outcome::unported("an attach action");
     }
-    if merges().any(|a| !(1..=2).all(|at| named.insert(name(&a.words[at])))) {
+    if !merges_name_distinct_memories(actions) {
         return Outcome::unported("two merge actions naming one memory");
     }
     let mut verdicts = Vec::new();
@@ -148,7 +175,13 @@ pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
             Verdict::Left(format!("not a safe action ({})", action.words[0]))
         });
     }
+    if verdicts.iter().any(|v| matches!(v, Verdict::Merge))
+        && let Err(deferral) = lock_probe(call)
+    {
+        return deferral;
+    }
     let (mut printed, mut applied, mut left) = (Vec::new(), 0, 0);
+    let mut wrote = false;
     for (action, verdict) in actions.iter().zip(verdicts) {
         let why = match verdict {
             Verdict::Left(why) => Some(why),
@@ -157,8 +190,12 @@ pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
                 &action.words[2],
                 false,
             ) {
-                Outcome::Done { code: 0, .. } => None,
+                Outcome::Done { code: 0, .. } => {
+                    wrote = true;
+                    None
+                }
                 Outcome::Done { stderr, .. } => Some(last_error(&stderr, "the merge was refused")),
+                Outcome::Defer(why) if wrote => Some(format!("not run: {}", why.why)),
                 deferral @ Outcome::Defer(_) => return deferral,
             },
         };
