@@ -60,11 +60,9 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
     while let Some(word) = rest.next() {
         let verdict = if word == "--" {
             if node.subcommands.is_empty() && node.max_positionals == Some(0) {
-                // every word after it is a positional this command does not take
-                accepted = accepted.or(Some(SEPARATOR));
-                if rest.next().is_some() {
-                    deferred = deferred.or(Some(STRAY));
-                }
+                // argparse (3.12 and 3.15 alike) keeps the `--` and every word after it as arguments it does not
+                // recognize: a refusal, not a separator it accepts
+                deferred = deferred.or(Some(STRAY));
                 break;
             }
             // after it every word is a positional, whose choices the walk would have to check
@@ -581,8 +579,10 @@ mod tests {
         assert_eq!(demo(&["--cla", "x"]), unported(ABBREVIATED));
         assert_eq!(demo(&["--claim=x"]), unported(EQUALS));
         assert_eq!(word(&["--claim", "x", "--", "y"]), unported(SEPARATOR));
-        assert_eq!(demo(&["--cla=x", "--"]), unported(ABBREVIATED));
-        assert_eq!(demo(&["--claim", "x", "--"]), unported(SEPARATOR));
+        // a command with no positionals gets no separator: argparse refuses the `--` itself
+        let refused = Some((Kind::ByteExact, STRAY));
+        assert_eq!(demo(&["--cla=x", "--"]), refused);
+        assert_eq!(demo(&["--claim", "x", "--"]), refused);
     }
 
     fn word(words: &[&str]) -> Option<(Kind, &'static str)> {

@@ -4,7 +4,9 @@ remember --clai x --kin fact	remember --claim x --kind fact
 remember --claim=x --kind=fact	remember --claim x --kind fact
 remember --cla=x	remember --claim x
 remember --claim=-x	remember --claim=-x
-remember --claim=	remember --claim=
+remember --claim=	remember --claim ''
+remember --cla= --kind=fact	remember --claim '' --kind fact
+show --sec= name	show --section '' name
 remember --claim --clai	remember --claim --clai
 remember --claim x --clai y	remember --claim y
 confirm --glo a	confirm --global a
