@@ -24,6 +24,7 @@ use crate::yaml::Value;
 use std::path::{Path, PathBuf};
 
 /// What a handle-based command is asked.
+#[derive(Clone, Copy)]
 pub struct Call<'a> {
     pub env: &'a Env,
     pub cwd: &'a Path,
@@ -414,6 +415,118 @@ pub(in crate::memories) fn run_with(
         )
     };
     decided_then_locked(call.env, decide, |decision| apply(call, command, decision))
+}
+
+/// What a command that names several handles decided: the memories it writes in order, and the refusal that
+/// stops the rest (Python handles the handles one by one, so a refusal comes after the writes before it).
+type Decided = (Vec<Decision>, Option<Outcome>);
+
+/// `prepare` for each handle in order, nothing written. A deferral anywhere defers the call; a refusal ends the list.
+fn decide_each<C, P>(
+    call: &Call,
+    command: &Command,
+    handles: &[&str],
+    (first, steps): (&dyn Fn() -> Result<(), Outcome>, &Steps<C, P>),
+) -> Result<Decided, Outcome>
+where
+    C: Fn(&Memory) -> Result<(), Outcome>,
+    P: Fn(&Memory) -> Result<Plan, Outcome>,
+{
+    first()?;
+    let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
+    let mut decisions = Vec::new();
+    for handle in handles {
+        let one = Call { handle, ..*call };
+        match prepare(&one, command, &scopes, steps) {
+            Ok(decision) => decisions.push(decision),
+            Err(outcome @ Outcome::Defer(_)) => return Err(outcome),
+            Err(refusal) => return Ok((decisions, Some(refusal))),
+        }
+    }
+    Ok((decisions, None))
+}
+
+/// The writes of a call that named several handles, one handle after the other as `_act` does; the first that
+/// fails stops the rest.
+fn apply_each(call: &Call, command: &Command, (decisions, stopped): Decided) -> Outcome {
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    for decision in decisions {
+        match apply(call, command, decision) {
+            Outcome::Done {
+                stdout: out,
+                stderr: err,
+                code,
+            } => {
+                stdout += &out;
+                stderr += &err;
+                if code != 0 {
+                    return done(stdout, stderr, code);
+                }
+            }
+            deferred @ Outcome::Defer(_) => return deferred,
+        }
+    }
+    match stopped {
+        Some(Outcome::Done {
+            stdout: out,
+            stderr: err,
+            code,
+        }) => done(stdout + &out, stderr + &err, code),
+        Some(other) => other,
+        None => done(stdout, stderr, 0),
+    }
+}
+
+/// [`run`] for a command that names several handles (`call.handle` is not read): `first` checks what Python checks
+/// before it looks at a handle, then each memory is decided before the lock, and again under it, then written in
+/// order.
+pub(in crate::memories) fn run_each(
+    call: &Call,
+    command: &Command,
+    handles: &[&str],
+    first: &dyn Fn() -> Result<(), Outcome>,
+    plan: impl Fn(&Memory) -> Result<Plan, Outcome>,
+) -> Outcome {
+    let steps = Steps {
+        texts: &[],
+        checks: |_: &Memory| Ok(()),
+        plan,
+    };
+    decided_then_locked(
+        call.env,
+        || decide_each(call, command, handles, (first, &steps)),
+        |decided| apply_each(call, command, decided),
+    )
+}
+
+/// [`run_each`] for a command that writes nothing (and logs no usage): `finish` answers from the memories named,
+/// all found, once the lock is held; `first` and a refusal are answered as `run_each` does.
+pub(in crate::memories) fn read_each(
+    call: &Call,
+    command: &Command,
+    handles: &[&str],
+    first: &dyn Fn() -> Result<(), Outcome>,
+    finish: impl FnOnce(Vec<Memory>) -> Outcome,
+) -> Outcome {
+    let steps = Steps {
+        texts: &[],
+        checks: |_: &Memory| Ok(()),
+        plan: |_: &Memory| {
+            Ok(Plan {
+                effects: Vec::new(),
+                stderr: String::new(),
+                notice: String::new(),
+                lines: Vec::new(),
+            })
+        },
+    };
+    decided_then_locked(
+        call.env,
+        || decide_each(call, command, handles, (first, &steps)),
+        |(decisions, stopped)| {
+            stopped.unwrap_or_else(|| finish(decisions.into_iter().map(|d| d.memory).collect()))
+        },
+    )
 }
 
 #[cfg(test)]

@@ -20,7 +20,9 @@ use mem::fallback;
 use mem::protocol::{Preflight, preflight};
 use mem_core::config::Env;
 use mem_core::memories::{Deferral, Kind};
-use memory::{confirm, curate, mark, memories, moves, pairs, remember, rules, settle, triage};
+use memory::{
+    confirm, curate, mark, memories, moves, pairs, promote, remember, rules, settle, triage,
+};
 use read::{check, find, index, passages, related, review, search, show, stats, topics};
 use std::ffi::OsString;
 
@@ -46,6 +48,7 @@ const COMMANDS: &[Command] = &[
     remember::run,
     mark::run,
     moves::run,
+    promote::run,
     settle::run,
     pairs::run,
     triage::run,
