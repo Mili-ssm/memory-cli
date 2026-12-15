@@ -24,7 +24,9 @@ use mem_core::memories::{Deferral, Kind};
 use memory::{
     confirm, curate, mark, memories, moves, pairs, promote, remember, rules, settle, triage,
 };
-use read::{check, find, index, passages, related, review, search, show, stats, topics};
+use read::{
+    check, find, index, passages, related, review, search, search_eval, show, stats, topics,
+};
 use std::ffi::OsString;
 
 mod admin;
@@ -84,6 +86,7 @@ const COMMANDS: &[Command] = &[
     passages::run,
     related::run,
     review::run,
+    search_eval::run,
     stats::run,
     topics::run,
 ];

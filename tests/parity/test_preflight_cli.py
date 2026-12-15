@@ -106,6 +106,7 @@ ARGV = {
     "passages::run": ("passages", "x", "y"),
     "related::run": ("related", "x"),
     "review::run": ("review",),
+    "search_eval::run": ("search-eval",),
     "stats::run": ("stats",),
     "topics::run": ("topics",),
 }
