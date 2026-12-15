@@ -130,15 +130,15 @@ def test_an_unreadable_record_in_a_read_only_store_is_refused_before_the_store(
     assert "read-only" not in err
 
 
-def test_an_unreadable_second_record_after_one_in_a_read_only_store_goes_to_python(
-    beside, machine, tmp_path
+def test_an_unreadable_second_record_after_one_in_a_read_only_store_is_refused_for_the_first(
+    lone, machine, tmp_path
 ):
-    """Python refuses the read-only store of the first record before it reads the second: the port hands that over."""
+    """Python refuses the read-only store of the first record before it reads the second."""
 
     def setup(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
     memories = {"MEM_MEMORIES": str(machine.store / "memories")}
     args = argv(GLOBAL_CASES["merge-bad-second"], "g-yaml-error")
-    err = refused(beside, machine, tmp_path, args, env=memories, setup=setup)
+    err = refused(lone, machine, tmp_path, args, env=memories, setup=setup)
     assert "read-only" in err

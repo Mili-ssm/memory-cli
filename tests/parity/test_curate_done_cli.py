@@ -3,7 +3,7 @@
 Same method as `test_curate_cli.py`, whose machines it reuses: each case runs the command through `mem-py` and the
 lone Rust binary on a fresh copy, and exit code, stdout, stderr and every file (the marks and the passes of the data
 folder included) are compared. The deferral cases show that the binary writes nothing and hands the call over: a
-store without `mem-store.yaml`, a state file that cannot be read, a linked state file, a lesson record Python names
+state file that cannot be read, a linked state file, a lesson record Python names
 on stderr. A store that is a git repository is committed after the pass: `test_curate_commit_cli.py`.
 """
 
@@ -169,11 +169,32 @@ def test_a_project_not_under_git_is_recorded_as_python_records_it(
     assert (code, err) == (0, "")
 
 
-# --- what stays with Python -------------------------------------------------------------------------------------
+# --- a store without its marker ---------------------------------------------------------------------------------
 
 
 def read_only_store(work: Path) -> None:
     (work / "home" / "store" / "mem-store.yaml").unlink()
+
+
+def test_a_global_folder_in_a_read_only_store_is_refused_as_python_refuses_it(
+    lone, tmp_path_factory, tmp_path
+):
+    machine = build(tmp_path_factory.mktemp("curate-done-ro"), PROJECT_QUEUE, GLOBAL_QUEUE)
+    inside = {"MEM_MEMORIES": str(machine.root / "home" / "store" / "memories")}
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(DONE, env=inside)], read_only_store)
+    assert (code, out) == (2, "") and "the memories folder is inside the store" in err
+
+
+def test_a_project_outside_a_read_only_store_is_recorded_as_python_records_it(
+    lone, tmp_path_factory, tmp_path
+):
+    machine = build(tmp_path_factory.mktemp("curate-done-ro-project"), PROJECT_QUEUE, GLOBAL_QUEUE)
+    calls = [Call([*DONE, "--project"])]
+    [(code, out, _)] = compare(lone, machine, tmp_path, calls, read_only_store)
+    assert code == 0 and "recorded" in out
+
+
+# --- what stays with Python -------------------------------------------------------------------------------------
 
 
 def data_dir_is_a_file(work: Path) -> None:
@@ -200,7 +221,6 @@ def linked_marks(work: Path) -> None:
 BROKEN = {"broken": "---\nkind: lesson\nclaim: [unclosed\n---\nBody.\n"}
 
 DEFERRED: dict[str, tuple[list[str], dict[str, Any]]] = {
-    "read-only-store": (DONE, {"setup": read_only_store}),
     "data-dir-is-a-file": (DONE, {"setup": data_dir_is_a_file}),
     "unwritable-data-dir": (DONE, {"setup": unwritable_data_dir}),
     "marks-is-a-folder": (DONE, {"setup": marks_is_a_folder}),

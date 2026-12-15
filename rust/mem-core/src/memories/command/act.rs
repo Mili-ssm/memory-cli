@@ -10,7 +10,7 @@ use super::scope::{self, Naming, Scopes};
 use super::screen::{Screened, screen_refusing};
 use super::{
     Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
-    refresh_registry,
+    read_only_refusal, refresh_registry,
 };
 use crate::config::Env;
 use crate::files::{io_error, oserror_text};
@@ -164,7 +164,7 @@ where
     scopes.refuse_unreadable(call.env, memory)?;
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     if in_read_only_store(call.store, &[path]) {
-        return defer_unported("a record in a read-only store");
+        return Err(read_only_refusal(memory.scope));
     }
     if command.refuses_moved
         && let Some(refused) = scope::moved(memory)

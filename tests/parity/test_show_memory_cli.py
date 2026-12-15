@@ -550,6 +550,7 @@ NO_STORE = {
     "no-usage-log": ([SHOW, "m:plain"], {"env": {"MEM_USAGE_LOG": "0"}}),
     "root-that-is-no-folder": (["--root", "NOWHERE", SHOW, "m:plain"], {}),
     "root-that-is-no-folder-refuses-a-note": (["--root", "NOWHERE", SHOW, "a/b.md"], {}),
+    "sandboxed-note-path": ([SHOW, "a/b.md"], {"env": {"MEM_SANDBOX": "1"}}),
     "root-that-is-no-folder-bare-name": (["--root", "NOWHERE", SHOW, "plain"], {}),
 }
 
@@ -566,6 +567,7 @@ NO_STORE_EXPECTED = {
     "project-handle": (0, "p:plans#first-plan\tunknown", ""),
     "root-that-is-no-folder": (0, "== m:plain (project)", ""),
     "root-that-is-no-folder-refuses-a-note": (2, "", "the store folder does not exist"),
+    "sandboxed-note-path": (2, "", "mem: no store is set"),
 }
 
 
@@ -593,8 +595,6 @@ def test_memories_are_shown_as_python_shows_them_in_a_world_without_a_store(
 NO_STORE_DEFERRED = {
     # `--project NAME` looks the handle up in another project's records
     "named-project": ([SHOW, "m:plain", "--project", "child"], {}),
-    # a sandboxed refusal of the missing store is worded by Python
-    "sandboxed-note-path": ([SHOW, "a/b.md"], {"MEM_SANDBOX": "1"}),
     # a memory name ending `.md` passes Python's gate, then is read as a note path with no store (a traceback)
     "memory-name-ending-md": ([SHOW, "dotted.md"], {}),
 }

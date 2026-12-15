@@ -10,8 +10,8 @@ pub(super) mod lifetimes;
 pub(super) mod scope;
 pub(super) mod screen;
 
-use super::Unsupported;
 use super::lifetimes::STORE_MARKER;
+use super::{Scope, Unsupported};
 use crate::config::Env;
 use crate::files::resolve;
 use crate::memories::locations::register;
@@ -234,6 +234,16 @@ pub const READ_ONLY_MEMORIES: &str =
 
 /// Python's `_READ_ONLY_PROJECT`: the refusal when the project's memories lie inside a read-only store.
 pub(super) const READ_ONLY_PROJECT: &str = "mem: this project is the store, which is read-only: it has no mem-store.yaml; a memory cannot be written here.";
+
+/// The answer of a command that finds a memory of `scope` in a read-only store (`common._READ_ONLY_PROJECT` or
+/// `_READ_ONLY_MEMORIES`): the refusal on stderr, exit 2, nothing written.
+pub(super) fn read_only_refusal(scope: Scope) -> Outcome {
+    let text = match scope {
+        Scope::Project => READ_ONLY_PROJECT,
+        Scope::Global => READ_ONLY_MEMORIES,
+    };
+    done(String::new(), format!("{text}\n"), 2)
+}
 
 /// The store is not writable (it has no marker file) and one of `paths` is in it.
 #[must_use]

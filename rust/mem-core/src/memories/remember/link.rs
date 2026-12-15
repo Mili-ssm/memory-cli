@@ -9,7 +9,7 @@
 
 use super::{Call, Target};
 use crate::config::{is_store, resolve_store};
-use crate::memories::command::{Outcome, defer_unported, in_read_only_store};
+use crate::memories::command::{Outcome, defer_unported};
 use crate::memories::locations::link_candidate;
 use crate::memories::{ProjectLinkRequest, link_project};
 use std::path::Path;
@@ -55,10 +55,8 @@ pub(super) fn decide(call: &Call, target: &Target) -> Result<Decision, Outcome> 
     if resolve_store(None, call.env).ok().flatten().as_deref() != Some(store) {
         return defer_unported("a store named by --root that the link would not use");
     }
-    // Python recomputes the target after the link and refuses a folder of a read-only store
-    if in_read_only_store(call.store, &[project, &store.join("projects").join(&slug)]) {
-        return defer_unported("a read-only store");
-    }
+    // Python recomputes the target after the link and refuses a folder of a read-only store: not this one, which
+    // has its marker (`is_store` above)
     Ok(Decision::Link(slug))
 }
 
