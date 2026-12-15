@@ -607,6 +607,29 @@ def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, machine
     assert code == wanted and words in out + err
 
 
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs a log file that refuses writes",
+)
+def test_a_write_that_fails_mid_undo_is_worded_with_paths_shown_from_the_project(
+    lone, machine, tmp_path
+):
+    """The log of the copy is read-only: the OS message names its path, shown from the project."""
+    pair = moved_pair(LIVE_SOURCE, LIVE_COPY)
+
+    def read_only_log(work: Path) -> None:
+        pair(work)
+        log = work / "home" / "ws" / ".memory" / ".curation-log"
+        log.write_bytes(b"")
+        log.chmod(0o444)
+
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(["restore", "decision"], where=HERE)], read_only_log
+    )
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and "../.memory/.curation-log" in err and "/home/" not in err
+
+
 def test_an_undo_and_a_second_restore_leave_the_files_python_leaves(lone, machine, tmp_path):
     calls = [
         Call(["move", "decision", "--to", "parent"], where=HERE),

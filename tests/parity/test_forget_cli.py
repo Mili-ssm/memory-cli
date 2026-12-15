@@ -308,7 +308,7 @@ def test_a_moved_memory_is_refused_in_the_words_of_python(command, lone, machine
 
 
 @pytest.mark.parametrize("handle", ["moved", "moved-from"])
-def test_the_undo_of_a_move_to_a_project_that_is_no_relative_is_refused_natively(
+def test_the_undo_of_a_move_with_a_project_that_is_no_relative_names_it_in_the_refusal(
     handle, lone, machine, tmp_path
 ):
     code, out, err = run_one(lone, machine, tmp_path, ["restore", handle])
