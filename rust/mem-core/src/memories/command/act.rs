@@ -94,11 +94,16 @@ fn rewrite(
     (now, today): (&str, &str),
 ) -> Result<Memory, String> {
     log_before(record, action, now).map_err(|error| error.message)?;
-    update(record, today, changes).map_err(|error| match error {
+    update(record, today, changes).map_err(update_error_text)
+}
+
+/// The text of an error of `update`, as Python words an `OSError` or a refusal of the record.
+fn update_error_text(error: UpdateError) -> String {
+    match error {
         UpdateError::Python(error) => error.message,
         UpdateError::Io(error) => oserror_text(&error),
         UpdateError::OnlyPython(why) => why,
-    })
+    }
 }
 
 /// What the command does to the memory and prints.
@@ -151,6 +156,8 @@ fn scanned(call: &Call, memory: &Memory, texts: &[&str]) -> Result<Screened, Out
 /// What a command checks before the scan of its texts, and plans after it.
 struct Steps<'a, C, P> {
     texts: &'a [&'a str],
+    /// The command refreshes the registry of the project (`_act` does; a read through `_memory_of` does not).
+    registers: bool,
     checks: C,
     plan: P,
 }
@@ -184,7 +191,7 @@ where
     };
     let root = scopes.root.clone();
     let mut registry = None;
-    if let Ok(plan) = &plan {
+    if let (Ok(plan), true) = (&plan, steps.registers) {
         let rewrites_yaml = plan
             .effects
             .iter()
@@ -253,8 +260,7 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
                         after = updated;
                         Ok(())
                     }
-                    Err(UpdateError::Python(error)) => Err(error.message),
-                    Err(error) => Err(error.to_string()),
+                    Err(error) => Err(update_error_text(error)),
                 }
             }
             Effect::Restore { before, key } => {
@@ -402,6 +408,7 @@ pub(in crate::memories) fn run_with(
 ) -> Outcome {
     let steps = Steps {
         texts,
+        registers: true,
         checks,
         plan,
     };
@@ -414,6 +421,122 @@ pub(in crate::memories) fn run_with(
         )
     };
     decided_then_locked(call.env, decide, |decision| apply(call, command, decision))
+}
+
+/// What a command that names several handles decided: the memories it writes in order, and the refusal that
+/// stops the rest (Python handles the handles one by one, so a refusal comes after the writes before it).
+type Decided = (Vec<Decision>, Option<Outcome>);
+
+/// `prepare` for each handle in order, nothing written. A deferral anywhere defers the call; a refusal ends the list.
+fn decide_each<C, P>(
+    call: &Call,
+    command: &Command,
+    handles: &[&str],
+    (first, steps): (&dyn Fn() -> Result<(), Outcome>, &Steps<C, P>),
+) -> Result<Decided, Outcome>
+where
+    C: Fn(&Memory) -> Result<(), Outcome>,
+    P: Fn(&Memory) -> Result<Plan, Outcome>,
+{
+    first()?;
+    let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
+    let mut decisions = Vec::new();
+    for handle in handles {
+        let one = Call { handle, ..*call };
+        match prepare(&one, command, &scopes, steps) {
+            Ok(decision) => decisions.push(decision),
+            Err(outcome @ Outcome::Defer(_)) => return Err(outcome),
+            Err(refusal) => return Ok((decisions, Some(refusal))),
+        }
+    }
+    Ok((decisions, None))
+}
+
+/// The writes of a call that named several handles, one handle after the other as `_act` does; the first that
+/// fails stops the rest.
+fn apply_each(call: &Call, command: &Command, (decisions, stopped): Decided) -> Outcome {
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    for decision in decisions {
+        match apply(call, command, decision) {
+            Outcome::Done {
+                stdout: out,
+                stderr: err,
+                code,
+            } => {
+                stdout += &out;
+                stderr += &err;
+                if code != 0 {
+                    return done(stdout, stderr, code);
+                }
+            }
+            // unreachable: every deferral is decided before the first write (`apply` defers only for a terms list
+            // to make, which a command with no text to scan never has)
+            deferred @ Outcome::Defer(_) => return deferred,
+        }
+    }
+    match stopped {
+        Some(Outcome::Done {
+            stdout: out,
+            stderr: err,
+            code,
+        }) => done(stdout + &out, stderr + &err, code),
+        // a refusal is an answer: `decide_each` returns a deferral as an error
+        _ => done(stdout, stderr, 0),
+    }
+}
+
+/// [`run`] for a command that names several handles (`call.handle` is not read): `first` checks what Python checks
+/// before it looks at a handle, then each memory is decided before the lock, and again under it, then written in
+/// order.
+pub(in crate::memories) fn run_each(
+    call: &Call,
+    command: &Command,
+    handles: &[&str],
+    first: &dyn Fn() -> Result<(), Outcome>,
+    plan: impl Fn(&Memory) -> Result<Plan, Outcome>,
+) -> Outcome {
+    let steps = Steps {
+        texts: &[],
+        registers: true,
+        checks: |_: &Memory| Ok(()),
+        plan,
+    };
+    decided_then_locked(
+        call.env,
+        || decide_each(call, command, handles, (first, &steps)),
+        |decided| apply_each(call, command, decided),
+    )
+}
+
+/// [`run_each`] for a command that writes nothing (and logs no usage): `finish` answers from the memories named,
+/// all found, once the lock is held; `first` and a refusal are answered as `run_each` does.
+pub(in crate::memories) fn read_each(
+    call: &Call,
+    command: &Command,
+    handles: &[&str],
+    first: &dyn Fn() -> Result<(), Outcome>,
+    finish: impl FnOnce(Vec<Memory>) -> Outcome,
+) -> Outcome {
+    let steps = Steps {
+        texts: &[],
+        registers: false,
+        checks: |_: &Memory| Ok(()),
+        plan: |_: &Memory| {
+            Ok(Plan {
+                effects: Vec::new(),
+                stderr: String::new(),
+                notice: String::new(),
+                lines: Vec::new(),
+            })
+        },
+    };
+    decided_then_locked(
+        call.env,
+        || decide_each(call, command, handles, (first, &steps)),
+        |(decisions, stopped)| {
+            stopped.unwrap_or_else(|| finish(decisions.into_iter().map(|d| d.memory).collect()))
+        },
+    )
 }
 
 #[cfg(test)]

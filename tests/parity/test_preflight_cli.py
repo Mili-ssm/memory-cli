@@ -42,6 +42,7 @@ ARGV = {
     "remember::run": ("remember", "--kind", "lesson", "--claim", "a note"),
     "mark::run": ("forget", "x"),
     "moves::run": ("move", "m:x", "--to", "parent"),
+    "promote::run": ("promote", "--no", "m:x"),
     "pairs::run": ("merge", "a", "b"),
     "settle::run": ("settle", "log"),
     "triage::run": ("triage", "hold", "x"),

@@ -116,6 +116,7 @@ SCOPED |= {
     "confirm::run": ("confirm", "x"),
     "mark::run": ("forget", "x"),
     "moves::run": ("move", "x"),
+    "promote::run": ("promote", "--no", "x"),
     "pairs::run": ("merge", "a", "b"),
     "triage::run": ("triage", "hold", "x"),
     "memory::edit::run": ("memory", "edit", "x"),
