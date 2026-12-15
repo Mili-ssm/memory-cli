@@ -120,7 +120,10 @@ pub fn other_projects(
         let Some(entry) = registered(name) else {
             continue;
         };
-        if current.as_deref() == Some(entry.path.as_path()) {
+        if current
+            .as_deref()
+            .is_some_and(|here| same_path(here, &entry.path))
+        {
             continue;
         }
         others.push(Other {
@@ -327,5 +330,15 @@ impl Loaded {
                 )
             })
             .collect()
+    }
+}
+
+/// `Path ==` as `pathlib` compares on the platform: on Windows `os.path.normcase` lowercases and turns `/` into `\`.
+fn same_path(left: &Path, right: &Path) -> bool {
+    if cfg!(windows) {
+        let fold = |path: &Path| path.to_string_lossy().to_lowercase().replace('/', "\\");
+        fold(left) == fold(right)
+    } else {
+        left == right
     }
 }
