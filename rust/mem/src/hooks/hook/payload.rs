@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 ///
 /// # Errors
 /// [`OnlyPython`] for JSON that only Python reads (`NaN`, a lone surrogate escape, a number out of range).
-pub(super) fn object(text: &str) -> Result<Option<Map<String, Value>>, OnlyPython> {
+pub(in crate::hooks) fn object(text: &str) -> Result<Option<Map<String, Value>>, OnlyPython> {
     Ok(match parse(text)? {
         Some(Value::Object(map)) => Some(map),
         _ => None,
@@ -18,7 +18,7 @@ pub(super) fn object(text: &str) -> Result<Option<Map<String, Value>>, OnlyPytho
 }
 
 /// The payload's `source` when it is text.
-pub(super) fn source(payload: Option<&Map<String, Value>>) -> Option<&str> {
+pub(in crate::hooks) fn source(payload: Option<&Map<String, Value>>) -> Option<&str> {
     payload?.get("source")?.as_str()
 }
 

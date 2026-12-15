@@ -6,7 +6,7 @@ use mem_core::config::Env;
 use mem_core::usage::{Json, hook_log};
 
 /// What `session_start` records for a `session-index` hook run.
-pub(super) struct Entry<'a> {
+pub(in crate::hooks) struct Entry<'a> {
     pub host: &'a str,
     pub source: Option<&'a str>,
     pub millis: i64,
@@ -34,7 +34,7 @@ fn fields<'a>(entry: &'a Entry) -> Vec<(&'a str, Json)> {
 }
 
 /// Appends the entry to the log in the data folder `env` locates; every failure is ignored.
-pub(super) fn append(env: &Env, entry: &Entry) {
+pub(in crate::hooks) fn append(env: &Env, entry: &Entry) {
     hook_log::append(env, &fields(entry));
 }
 
