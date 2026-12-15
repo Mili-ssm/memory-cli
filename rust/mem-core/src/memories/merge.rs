@@ -11,10 +11,13 @@
 
 use super::command::act::{Call, refusal};
 use super::command::lifetimes::{Lifetimes, load_for};
+use super::command::scope::Naming;
 use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::mark::with_note;
 use super::matching::flagged_words;
-use super::pair::{Located, Pair, PairFailure, finish, locate, of_py, of_update, writable_records};
+use super::pair::{
+    Located, Pair, PairFailure, finish, locate, locate_named, of_py, of_update, writable_records,
+};
 use super::search::Folders;
 use super::sightings::{
     Place, edge_entries, merged_log, merged_versions, normalized_sources, sessions, standing,
@@ -278,4 +281,17 @@ pub fn merge(call: &Call, drop: &str, force: bool) -> Outcome {
         || decide(call, drop, force),
         |decision| apply(call, &decision),
     )
+}
+
+/// The two records of `_memory_of(args, [keep, drop])` as `mem curate apply` calls it (a command outside
+/// `_GLOBAL_FLAG_COMMANDS`): `call.handle` and `drop`, or the refusal Python prints, or the deferral.
+pub(super) fn curate_pair(call: &Call, drop: &str) -> Result<(Memory, Memory), Outcome> {
+    let located = locate_named(call, drop, Naming::Plain)?;
+    Ok((located.first, located.second))
+}
+
+/// Everything `mem merge` decides before its first write, for a call with no `--force`: `Ok` when the merge would
+/// run, else the refusal Python gives or the deferral. Nothing is written and no lock is taken.
+pub(super) fn merge_decided(call: &Call, drop: &str) -> Result<(), Outcome> {
+    decide(call, drop, false).map(|_| ())
 }

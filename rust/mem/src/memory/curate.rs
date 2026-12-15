@@ -1,5 +1,9 @@
 //! Mirrors `memory_cli/commands/curate.py` (`cmd_curate`).
 //!
+//! `mem curate apply --safe [--from FILE]` (`-` or none: standard input) reads the action lines and runs the merges
+//! of equal claims (`mem_core::memories::apply_safe`); an `attach` line, a file Python reads differently and a
+//! batch naming one memory twice go to `mem-py` before anything is written.
+//!
 //! `mem curate`, native for `[--root ROOT] curate` with any of `--project`, `--global`, `--notes` and `--done`, each at
 //! most once: the read-only curation queue (`mem_core::memories::curate`), the pass record (`--done`) and the notes
 //! queue (`mem_core::notes::curate_notes`; Python looks at `--notes` before the scope and `--done`, so they do not
@@ -17,9 +21,12 @@
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
+use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::files;
-use mem_core::memories::{CurateCall, CurateOnly, curate, curate_done, memory_files};
+use mem_core::memories::{
+    CurateCall, CurateOnly, Deferral, apply_safe, curate, curate_done, memory_files, parse_actions,
+};
 use mem_core::notes::{Stamps, check, curate_notes, discover_notes, integrate_stamps};
 use mem_core::platform::file_journal::sha256_hex;
 use mem_core::platform::sandbox;
@@ -87,9 +94,82 @@ fn parse(rest: &[OsString]) -> Option<Form> {
     })
 }
 
+/// `apply`, with `--safe` and `--from FILE` (`-` or none: standard input), each at most once; `None` for any other
+/// shape. Python looks at `apply` before every other flag.
+#[derive(Debug, PartialEq)]
+struct Apply<'a> {
+    safe: bool,
+    from: Option<&'a str>,
+}
+
+fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
+    let (mut apply, mut safe, mut from) = (false, false, None);
+    let mut words = rest.iter().map(|word| word.to_str());
+    while let Some(word) = words.next() {
+        match word? {
+            "apply" if !apply => apply = true,
+            "--safe" if !safe => safe = true,
+            "--from" if from.is_none() => {
+                let value = words.next()??;
+                if value.starts_with('-') && value != "-" {
+                    return None;
+                }
+                from = Some(value);
+            }
+            _ => return None,
+        }
+    }
+    apply.then_some(Apply { safe, from })
+}
+
+/// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input.
+fn action_text(env: &Env, from: Option<&str>) -> Result<String, Deferral> {
+    if let Some(path) = from.filter(|path| *path != "-") {
+        return std::fs::read(path)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .or_unported("an action file this port does not read as Python does");
+    }
+    if !cli::environment_is_text() {
+        return cli::unported("an environment this port does not read");
+    }
+    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
+    stdin::stream_text(bytes, env)
+        .or_unported("standard input this port does not decode as Python does")
+}
+
+/// `_curate_apply`: the action lines from the file or standard input, then each run when it is provably safe.
+fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
+    if !asked.safe {
+        let message = "mem: curate apply runs only with --safe: there is no unsafe mode.\n";
+        return Ok(cli::finish(b"", message.as_bytes(), 2));
+    }
+    let text = action_text(env, asked.from)?;
+    let actions = match parse_actions(&text) {
+        Ok(actions) => actions,
+        Err(why) => return Ok(cli::finish(b"", format!("mem: {why}\n").as_bytes(), 2)),
+    };
+    let cwd = cli::current_dir()?;
+    let today = config::today(env);
+    let call = CurateCall {
+        env,
+        cwd: &cwd,
+        store: root.filter(|folder| folder.is_dir()),
+        only: CurateOnly::Both,
+        today: &today,
+        sandboxed: sandbox::active(env),
+    };
+    cli::answer(apply_safe(&call, &actions))
+}
+
 /// Runs `mem curate` and returns its exit code; `None` when the call is not one this binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
     let (root_arg, rest) = cli::split_args(args, &["curate"]).or_not_mine()?;
+    if let Some(asked) = parse_apply(rest) {
+        let env = Env::from_process();
+        let root = cli::resolve_store(root_arg, &env)?;
+        return apply(&env, root.as_deref(), &asked);
+    }
     let form = parse(rest).or_unparsed(&["curate"], rest)?;
     let env = Env::from_process();
     let root = cli::resolve_store(root_arg, &env)?;
@@ -280,6 +360,41 @@ mod tests {
             vec!["--all"],
         ] {
             assert_eq!(parse(&argv(&other)), None, "{other:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod apply_tests {
+    use super::{Apply, parse_apply};
+    use crate::cli::argv;
+
+    #[test]
+    fn apply_takes_safe_and_from_once_each_in_any_order() {
+        let plain = Apply {
+            safe: false,
+            from: None,
+        };
+        assert_eq!(parse_apply(&argv(&["apply"])), Some(plain));
+        assert_eq!(
+            parse_apply(&argv(&["--from", "-", "apply", "--safe"])),
+            Some(Apply {
+                safe: true,
+                from: Some("-")
+            })
+        );
+        for other in [
+            vec![],
+            vec!["--safe"],
+            vec!["apply", "apply"],
+            vec!["apply", "--safe", "--safe"],
+            vec!["apply", "--from"],
+            vec!["apply", "--from", "-x"],
+            vec!["apply", "--from", "a", "--from", "b"],
+            vec!["apply", "--from=a"],
+            vec!["apply", "--global"],
+        ] {
+            assert_eq!(parse_apply(&argv(&other)), None, "{other:?}");
         }
     }
 }
