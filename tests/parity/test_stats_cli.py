@@ -167,6 +167,8 @@ COUNTS = {
     "topics-missing": both(notes, lambda work: (store(work) / "topics.yaml").unlink()),
     "topics-not-a-mapping": both(notes, put("topics.yaml", "- a\n- b\n")),
     "topics-not-utf8": both(notes, put("topics.yaml", b"a: \xff\n")),
+    "topics-with-a-yaml-error": both(notes, put("topics.yaml", "a: [\n")),
+    "topics-with-a-duplicate-topic": both(notes, put("topics.yaml", "a: {}\na: {}\n")),
     "usage-log": both(notes, usage_log(b'{"a": 1}\n{"b": 2}\n{"c": 3}')),
     "usage-log-empty": usage_log(b""),
     "usage-log-unreadable": usage_log(None),
@@ -261,7 +263,6 @@ DEFERRALS = {
     "unknown-option": (["stats", "--bogus"], {}, notes),
     "store-with-a-trailing-slash": (["stats"], {"MEM_STORE": "WORK/home/store/"}, notes),
     "broken-synthesis": (["stats"], {}, both(notes, put("syntheses/bad.md", "no frontmatter\n"))),
-    "topics-with-a-yaml-error": (["stats"], {}, both(notes, put("topics.yaml", "a: [\n"))),
 }
 if os.name == "nt":
     DEFERRALS |= {

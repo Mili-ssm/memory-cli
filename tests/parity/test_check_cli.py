@@ -222,6 +222,13 @@ NATIVE: dict[str, Callable[[Path], object]] = {
     "topics-list": lambda r: write(r, "topics.yaml", "- a\n- b\n"),
     "topics-empty-file": lambda r: write(r, "topics.yaml", ""),
     "topics-not-utf8": lambda r: write(r, "topics.yaml", b"a: \xff\n"),
+    "yaml-error-in-note": lambda r: write(r, KNOW, "---\nclaim: [\n---\nbody\n"),
+    "yaml-error-in-note-later-line": lambda r: write(
+        r, KNOW, "---\nclaim: x\ntopics: [a\nlevel: basic\n---\nbody\n"
+    ),
+    "yaml-error-in-topics": lambda r: write(r, "topics.yaml", "a: [\n"),
+    "yaml-error-in-topics-later-line": lambda r: write(r, "topics.yaml", "a: {}\nb: [x\nc: {}\n"),
+    "duplicate-topic": lambda r: write(r, "topics.yaml", "a: {}\na: {}\n"),
     "broken-link": lambda r: edit(
         r, KNOW, "../../literature/computing/2017-vaswani-attention.md", "../x.md"
     ),
@@ -294,9 +301,8 @@ NATIVE: dict[str, Callable[[Path], object]] = {
 
 # name -> mutation; each one holds something the binary leaves to Python.
 DEFERRED: dict[str, Callable[[Path], object]] = {
-    "yaml-error-in-note": lambda r: write(r, KNOW, "---\nclaim: [\n---\nbody\n"),
-    "yaml-error-in-topics": lambda r: write(r, "topics.yaml", "a: [\n"),
-    "duplicate-topic": lambda r: write(r, "topics.yaml", "a: {}\na: {}\n"),
+    # the line of a duplicate key's error is not proven, so the binary leaves it to Python
+    "duplicate-key-in-note": lambda r: write(r, KNOW, "---\nclaim: a\nclaim: b\n---\nbody\n"),
     "non-text-topic-id": lambda r: write(r, "topics.yaml", "computing: {}\n3: {}\n"),
     "synthesis-part-without-sources": lambda r: synthesis(r, parts="## Part A\n\nA sentence.\n"),
     "synthesis-reference-in-summary": lambda r: synthesis(r, summary=f"It does. {SOURCE_LINK}"),

@@ -40,7 +40,7 @@ use std::rc::Rc;
 
 pub use canonical::to_json;
 pub use emit::{Layout, dump};
-pub use libyaml_error::pyyaml_error;
+pub use libyaml_error::{pyyaml_error, pyyaml_problem};
 
 /// Which PyYAML loader to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

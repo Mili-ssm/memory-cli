@@ -26,6 +26,26 @@ pub(super) fn read_text(path: &Path) -> Result<String, String> {
     Ok(normalized(&text))
 }
 
+/// The start of the error text of a YAML failure whose wording is this port's own, not PyYAML's: Python prints other
+/// words, so the commands that print it leave the call to Python.
+const UNWORDED: &str = "invalid YAML in frontmatter (wording not PyYAML's)";
+
+/// Whether `error` (the error text of a [`Note`]) is a YAML failure this port cannot word as Python does.
+pub(super) fn is_unworded(error: &str) -> bool {
+    error.starts_with(UNWORDED)
+}
+
+/// `_yaml_problem`: the `problem` PyYAML reports for the `text` that [`yaml::load`] refused with `error`, and the
+/// 0-based line of the problem when it has one. A duplicate key is the one failure that is not libyaml's (the Hub
+/// loader's own `ConstructorError`: the whole text composed first); `None` where the words are not certain.
+pub(super) fn worded(text: &str, error: &yaml::Error) -> Option<(String, Option<usize>)> {
+    if error.to_string().starts_with("found duplicate key ") {
+        return Some((error.to_string(), error.line()));
+    }
+    let (problem, line) = yaml::pyyaml_problem(text)?;
+    Some((problem.to_owned(), Some(line)))
+}
+
 /// `split_frontmatter` on normalized text: the data, the body and its first line, or the error and its line.
 pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
     if !text.starts_with("---\n") {
@@ -37,11 +57,16 @@ pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize
     let parts = frontmatter::split(text)
         .ok_or_else(|| ("frontmatter block is not closed with '---'".to_owned(), 1))?;
     // The block's first line is line 2 of the file; an error without a position reads as that line.
-    let data = yaml::load(&parts.head(), Profile::Hub).map_err(|e| {
-        (
-            format!("invalid YAML in frontmatter: {e}"),
+    let head = parts.head();
+    let data = yaml::load(&head, Profile::Hub).map_err(|e| match worded(&head, &e) {
+        Some((problem, line)) => (
+            format!("invalid YAML in frontmatter: {problem}"),
+            line.map_or(2, |line| line + 2),
+        ),
+        None => (
+            format!("{UNWORDED}: {e}"),
             e.line().map_or(2, |line| line + 2),
-        )
+        ),
     })?;
     Ok((data, parts.body.to_owned(), parts.body_line()))
 }

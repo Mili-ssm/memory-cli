@@ -1,6 +1,6 @@
 use super::{Detail, Filters, Stop, format_hit, matching_notes, short_handles, snippet, types};
 use crate::notes::test_support::write;
-use crate::notes::topics::{Topics, TopicsError, unknown_topic_message};
+use crate::notes::topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};
 use std::path::Path;
 
 fn store() -> tempfile::TempDir {
@@ -101,7 +101,7 @@ fn an_unreadable_note_is_skipped_with_a_warning() {
 }
 
 #[test]
-fn a_duplicate_key_is_skipped_natively_but_other_yaml_errors_go_to_python() {
+fn yaml_errors_are_skipped_in_pyyaml_words_and_unsure_ones_go_to_python() {
     let dir = store();
     write(
         dir.path(),
@@ -113,6 +113,17 @@ fn a_duplicate_key_is_skipped_natively_but_other_yaml_errors_go_to_python() {
         &"mem: skipping knowledge/a/dup.md: invalid YAML in frontmatter: found duplicate key 'claim'".to_owned()
     ));
     write(dir.path(), "knowledge/a/odd.md", "---\nclaim: [\n---\nx\n");
+    let matched = matching_notes(dir.path(), &Filters::default()).unwrap();
+    assert!(matched.warnings.contains(
+        &"mem: skipping knowledge/a/odd.md: invalid YAML in frontmatter: did not find expected node content"
+            .to_owned()
+    ));
+    // an anchor before the error: PyYAML composes while it parses, so its words are not certain
+    write(
+        dir.path(),
+        "knowledge/a/anchored.md",
+        "---\nclaim: &x [\n---\nx\n",
+    );
     assert_eq!(
         matching_notes(dir.path(), &Filters::default()).unwrap_err(),
         Stop::Unsupported
@@ -139,7 +150,13 @@ fn topic_problems_are_a_message_or_left_to_python() {
                 .into()
         )
     );
-    assert_eq!(ask("é"), Stop::Unsupported);
+    assert_eq!(
+        ask("É-x"),
+        Stop::Message(
+            "unknown topic É-x: for free text use: mem search \"É x\" (ids: topics.yaml)".into()
+        )
+    );
+    assert_eq!(ask("Σ"), Stop::Unsupported);
     std::fs::remove_file(dir.path().join("topics.yaml")).unwrap();
     assert_eq!(
         matching_notes(dir.path(), &Filters::default()).unwrap_err(),
@@ -147,6 +164,30 @@ fn topic_problems_are_a_message_or_left_to_python() {
     );
     assert_eq!(
         Topics::from_text("[").unwrap_err(),
+        TopicsError::Unsupported
+    );
+    std::fs::write(dir.path().join("topics.yaml"), "a: [\n").unwrap();
+    assert_eq!(
+        Topics::load_worded(dir.path()).unwrap_err(),
+        TopicsFailure {
+            error: TopicsError::Message(
+                "invalid YAML in topics.yaml: did not find expected node content".into()
+            ),
+            line: 2
+        }
+    );
+    std::fs::write(dir.path().join("topics.yaml"), "a: {}\na: {}\n").unwrap();
+    assert_eq!(
+        Topics::load_worded(dir.path()).unwrap_err(),
+        TopicsFailure {
+            error: TopicsError::Message(
+                "invalid YAML in topics.yaml: found duplicate key 'a'".into()
+            ),
+            line: 2
+        }
+    );
+    assert_eq!(
+        Topics::load(dir.path()).unwrap_err(),
         TopicsError::Unsupported
     );
     assert_eq!(

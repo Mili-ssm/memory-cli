@@ -4,7 +4,8 @@
 //! Two things are left to Python by a precondition tested first: the requirements rule when
 //! `docs/requirements.md` exists, and the synthesis rule when a synthesis does not load cleanly or a section of it
 //! holds a problem (only a store whose syntheses are clean is judged here); and (inside the others) any text
-//! Python words itself (a YAML error of a note, a name that is not UTF-8, a first author that is not ASCII).
+//! Python words itself (a duplicate key or an error libyaml words differently in a note, a name that is not UTF-8,
+//! a first author that is not ASCII). Other YAML errors of a note are worded as PyYAML's `problem` and line.
 
 pub(super) mod fields;
 mod layout;
@@ -23,7 +24,7 @@ pub(in crate::notes) use self::links::markdown_files;
 pub(in crate::notes) use self::schema::{slug, starts_with_author};
 use super::discover::discover_notes;
 use super::index::stale_indexes;
-use super::topics::{Topics, TopicsError};
+use super::topics::{Topics, TopicsError, TopicsFailure};
 use super::{Note, Stop};
 use crate::files;
 use std::fmt;
@@ -89,11 +90,11 @@ fn has_stand_in(text: &str) -> bool {
     files::code_points(text).any(|c| (0xdc80..=0xdcff).contains(&c))
 }
 
-fn topics_problem(error: TopicsError) -> Result<Problem, Stop> {
-    match error {
+fn topics_problem(failure: TopicsFailure) -> Result<Problem, Stop> {
+    match failure.error {
         TopicsError::Message(message) => Ok(Problem::new(
             "topics.yaml",
-            1,
+            failure.line,
             format!(
                 "topics file unusable ({message}): restore topics.yaml as a mapping of topic ids"
             ),
@@ -108,7 +109,7 @@ fn topics_problem(error: TopicsError) -> Result<Problem, Stop> {
 /// [`Stop::Unsupported`] for a store with a case left to Python (see the module doc).
 pub fn check(root: &Path) -> Result<Vec<Problem>, Stop> {
     let mut problems = Vec::new();
-    let topics = match Topics::load(root) {
+    let topics = match Topics::load_worded(root) {
         Ok(topics) => Some(topics),
         Err(error) => {
             problems.push(topics_problem(error)?);

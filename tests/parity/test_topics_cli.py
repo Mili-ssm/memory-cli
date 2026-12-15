@@ -117,6 +117,34 @@ NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
         lambda r: (store(r), write(r, "knowledge/alpha/binary.md", b"---\nclaim: \xff\n---\n")),
         [],
     ),
+    "yaml-error-in-topics": (lambda r: store(r, "a: [\n"), []),
+    "yaml-error-in-topics-mid-file": (lambda r: store(r, "a: {}\nb: [x\nc: {}\n"), []),
+    "yaml-error-in-topics-with-id": (lambda r: store(r, "a: [\n"), ["a"]),
+    "duplicate-topic": (lambda r: store(r, "a: {}\na: {}\n"), []),
+    "yaml-error-in-note": (
+        lambda r: (store(r), write(r, "knowledge/alpha/torn.md", "---\nclaim: [\n---\nbody\n")),
+        [],
+    ),
+    "yaml-error-in-note-second-line": (
+        lambda r: (
+            store(r),
+            write(r, "knowledge/alpha/torn.md", "---\nclaim: x\nkind: {a: [b\n---\nbody\n"),
+        ),
+        ["alpha"],
+    ),
+    "duplicate-key-in-note": (
+        lambda r: (
+            store(r),
+            write(r, "knowledge/alpha/twice.md", "---\nclaim: a\nclaim: b\n---\n"),
+        ),
+        [],
+    ),
+    "non-ascii-unknown-id": (store, ["é"]),
+    "non-ascii-unknown-id-with-close-ids": (
+        lambda r: store(r, TOPICS + "bêta-x: {}\nÿ-gamma: {}\n"),
+        ["BÊTA"],
+    ),
+    "non-ascii-unknown-id-contained": (lambda r: store(r, TOPICS + "xéy: {}\n"), ["É"]),
     "topic-ids-by-code-point": (
         lambda r: store(r, "b: {}\nB: {}\n_x: {}\na1: {parent: b}\nA1: {parent: b}\n"),
         [],
@@ -125,15 +153,7 @@ NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
 
 # name -> (builds the store, arguments, environment); each one holds something the binary leaves to Python.
 DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] = {
-    "yaml-error-in-topics": (lambda r: store(r, "a: [\n"), [], {}),
-    "duplicate-topic": (lambda r: store(r, "a: {}\na: {}\n"), [], {}),
     "non-text-topic-id": (lambda r: store(r, "computing: {}\n3: {}\n"), [], {}),
-    "yaml-error-in-note": (
-        lambda r: (store(r), write(r, "knowledge/alpha/torn.md", "---\nclaim: [\n---\nbody\n")),
-        [],
-        {},
-    ),
-    "non-ascii-unknown-id": (store, ["é"], {}),
     "unknown-option": (store, ["--bogus"], {}),
     "two-ids": (store, ["alpha", "beta"], {}),
     "end-of-options": (store, ["--", "alpha"], {}),

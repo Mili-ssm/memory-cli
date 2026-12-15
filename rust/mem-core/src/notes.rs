@@ -66,7 +66,7 @@ pub use synthesis::{
     restructure_section, write_part,
 };
 pub use topic_tree::{Row as TopicRow, Tree as TopicTree, topic_tree};
-pub use topics::{Topics, TopicsError, unknown_topic_message};
+pub use topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};
 pub use unify::{Request as UnifyRequest, unify_notes};
 
 use crate::yaml::Value;
