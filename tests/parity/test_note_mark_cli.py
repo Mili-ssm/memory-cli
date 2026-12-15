@@ -151,7 +151,7 @@ def forbidden(text: str) -> Callable[[Path], None]:
     def setup(work: Path) -> None:
         path = work / "home" / "config" / "agent-memory" / "forbidden-terms"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     return setup
 
@@ -257,6 +257,11 @@ def test_white_space_in_the_texts_is_collapsed(lone, machine, tmp_path):
     assert 'confirmed: a b c "x y" ' in text_of(tmp_path, "knowledge/cache/alpha-note.md")
 
 
+def test_the_note_may_follow_the_options(lone, machine, tmp_path):
+    args = ["note", "confirm", "--fact", FACT, "--source", URL, "--quote", QUOTE, "alpha-note"]
+    assert marked((lone, machine, tmp_path), args)[0] == 0
+
+
 # --- the refusals --------------------------------------------------------------------------------------------------
 
 REFUSED = {
@@ -279,6 +284,16 @@ REFUSED = {
     ),
     "secret": (marks("confirm", quote="token ghp_" + "a" * 36), None, 4),
     "hard-term": (marks("confirm", fact="a zebra"), forbidden("zebra\n"), 4),
+    "hard-term-approved": (
+        [*marks("confirm", fact="a zebra"), "--owner-approved"],
+        forbidden("zebra\n"),
+        4,
+    ),
+    "secret-in-the-source": (
+        marks("dispute", source="https://example.org/ghp_" + "a" * 36),
+        None,
+        4,
+    ),
     "soft-term": (marks("dispute", fact="a zebra"), forbidden("soft: zebra\n"), 5),
 }
 
