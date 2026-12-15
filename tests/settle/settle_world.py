@@ -112,8 +112,23 @@ def status(w):
 
 
 def wait_status(w, seconds=30):
+    refusals = 0
+
     def done():
-        return (w.state / "status.json").exists() and status(w).get("state") in {"ok", "failed"}
+        nonlocal refusals
+        try:
+            if not (w.state / "status.json").exists():
+                return False
+            state = status(w).get("state")
+        except PermissionError:
+            # Windows refuses a read while the run replaces the file: read it again on the next tick;
+            # a refusal lasting 50 ticks in a row is a real fault and surfaces with its cause
+            refusals += 1
+            if refusals >= 50:
+                raise
+            return False
+        refusals = 0
+        return state in {"ok", "failed"}
 
     return wait_until(done, timeout=seconds, interval=0.1, message="the settle run never finished")
 
