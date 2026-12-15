@@ -179,7 +179,18 @@ def build(root: Path) -> Machine:
             "w", encoding="utf-8", newline="\n"
         ) as out:
             out.write(text)
+    note = machine.store / "knowledge" / "d" / "n.md"
+    note.parent.mkdir(parents=True)
+    note.write_text(
+        "---\nclaim: A note\ntopics: [computing]\nconfidence: low\norigin: experience\n"
+        "updated: 2026-11-07\n---\n\n## Claim\n\nA claim.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     project_records(machine.project / ".memory")
+    record(
+        machine.project / ".memory", "n"
+    )  # a memory named like the note: the note wins a bare `n`
     project_syntheses(machine.project / ".memory" / "syntheses")
     global_records(machine.store / "memories")
     workspace = machine.root / "home" / "ws"
@@ -374,6 +385,26 @@ MIXED_NATIVE = {
         [SHOW, "p:plans", "s:tiny", "--project", "child"],
         {"setup": "child"},
     ),
+    # a bare word is a memory only when no note is named so and a memory is (`_is_memory_arg`)
+    "bare-memory-name": ([SHOW, "plain"], {}),
+    "bare-memory-names": ([SHOW, "plain", "full"], {}),
+    "bare-memory-and-note-path": ([SHOW, "plain", "knowledge/d/n.md"], {}),
+    "bare-memory-and-synthesis": ([SHOW, "plain", "s:tiny"], {}),
+    "bare-memory-with-section": ([SHOW, "full", "--section", "Conclusion"], {}),
+    "bare-memory-with-outline": ([SHOW, "full", "--outline"], {}),
+    "bare-memory-of-a-parent": ([SHOW, "tracked"], {"where": NESTED}),
+    "bare-name-of-a-note-and-a-memory": ([SHOW, "n"], {}),
+    "bare-name-of-nothing": ([SHOW, "nothing-like-it"], {}),
+    # edge words: an empty word, the dot folders, a space and a non-ASCII word resolve to nothing in Python too
+    "bare-empty-word": ([SHOW, ""], {}),
+    "bare-dot": ([SHOW, "."], {}),
+    "bare-dot-dot": ([SHOW, ".."], {}),
+    "bare-words-with-a-space": ([SHOW, "two words"], {}),
+    "bare-non-ascii-word": ([SHOW, "caché"], {}),
+    "bare-name-of-nothing-and-a-memory": ([SHOW, "nothing-like-it", "m:plain"], {}),
+    "bare-name-of-nothing-and-a-note": ([SHOW, "nothing-like-it", "knowledge/d/n.md"], {}),
+    "bare-name-of-a-memory-prefix": ([SHOW, "caching"], {}),
+    "bare-name-twice": ([SHOW, "plain", "plain"], {}),
     "registered-project-note-path": (
         [SHOW, "knowledge/d/n.md", "--project", "child"],
         {"setup": "child"},
@@ -433,7 +464,12 @@ def with_broken_files(work: Path) -> None:
 
 
 DEFERRED = {
-    "bare-handle": ([SHOW, "plain"], {}),
+    "bare-memory-name-with-project": ([SHOW, "plain", "--project", "child"], {"setup": CHILD}),
+    # only the named project holds it: looking in this project's memories would call it a missing note
+    "bare-name-of-a-registered-project-memory": (
+        [SHOW, "kept", "--project", "child"],
+        {"setup": CHILD},
+    ),
     "ranges-alone": ([SHOW, "m:plain", "--ranges"], {}),
     "ranges-alone-synthesis": ([SHOW, "s:tiny", "--ranges"], {}),
     "registered-project-memory": ([SHOW, "m:plain", "--project", "child"], {"setup": CHILD}),

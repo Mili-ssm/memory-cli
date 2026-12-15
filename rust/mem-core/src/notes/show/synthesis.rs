@@ -27,8 +27,8 @@ pub enum Answer {
     Block(String),
     /// Nothing to show: the message for stderr (without `mem: `) and the block of `(not found)`.
     Missing { message: String, block: String },
-    /// Python must answer.
-    Defer,
+    /// Python must answer, for this reason.
+    Defer(&'static str),
 }
 
 /// `document.split_ref`: the synthesis handle and the section handle, if any.
@@ -75,13 +75,17 @@ pub fn synthesis_block(root: &Path, reference: &str, mode: &Mode, flags: Flags) 
         return not_found();
     }
     let Ok(found) = load_one(root, handle) else {
-        return Answer::Defer;
+        return Answer::Defer(
+            "a synthesis file that does not load cleanly: Python words the problem",
+        );
     };
     let Some((loaded, text)) = found else {
         return not_found();
     };
     if !flags.stored && text.contains("](") {
-        return Answer::Defer;
+        return Answer::Defer(
+            "a synthesis with links shown in the reader's form (`[n]` references)",
+        );
     }
     let lines: Vec<&str> = text.split('\n').collect();
     if let Some(section) = section {
@@ -99,7 +103,7 @@ pub fn synthesis_block(root: &Path, reference: &str, mode: &Mode, flags: Flags) 
         return Answer::Block(out.join("\n").trim_end_matches('\n').to_owned());
     }
     let Some(parts) = frontmatter::split(&text) else {
-        return Answer::Defer;
+        return Answer::Defer("a synthesis file without frontmatter");
     };
     let first = text[..parts.end()].matches('\n').count();
     let mut out = vec![format!("== s:{handle}")];
