@@ -255,6 +255,9 @@ def test_an_equals_form_an_abbreviation_and_a_repeated_option_are_read_as_python
     args, lone, machine, tmp_path
 ):
     assert edited((lone, machine, tmp_path), [*args, "--shrink"])[0] == 0
+    # the same share of words in another sentence: a section would refuse it, a claim takes it
+    reworded = ["alpha-note", "--claim", "Alpha keeps the cache warm for each reader"]
+    assert edited((lone, machine, tmp_path), reworded)[0] == 0
 
 
 def test_the_options_combine_in_one_call_and_the_note_may_follow_them(lone, machine, tmp_path):
