@@ -1,10 +1,10 @@
 //! Mirrors `memory_cli/commands/memory/moves.py` (`cmd_promote`).
 //!
 //! `mem promote`, native for `[--root ROOT] promote [--no] [--done] [--to HANDLE] HANDLE...`, each option given once
-//! and spelled in full with its value in the next word (`mem_core::memories::promote`). Any other option
-//! (`--help`), a value that starts with a dash, an `=` form, a parse error, an abbreviated option, a handle named
-//! twice or a call the engine cannot answer like Python before it writes goes to `mem-py` unchanged: the decision
-//! is made before the lock and the first write.
+//! with its value in the next word (`mem_core::memories::promote`); `cli::canonical` spells `=` forms and
+//! abbreviations in full before this parser sees them. Any other option (`--help`), a value that starts with a dash,
+//! a parse error, a handle named twice or a call the engine cannot answer like Python before it writes goes to
+//! `mem-py` unchanged: the decision is made before the lock and the first write.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};

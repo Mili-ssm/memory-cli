@@ -80,6 +80,7 @@ MARKABLE = [
     "extra-keys",
     "decision",
     "forgotten",
+    "crlf",
     "both-scopes",
     "g-lesson",
 ]
@@ -138,6 +139,16 @@ def test_the_draft_is_printed_as_python_prints_it(handles, lone, machine, tmp_pa
 def test_a_draft_names_the_memories_of_a_global_scope_only(lone, machine, tmp_path):
     code, out, _ = run_one(lone, machine, tmp_path, ["promote", "g-lesson", "g-other"])
     assert code == 0 and "m:g-other" in out
+
+
+def test_a_draft_ignores_a_registry_the_port_cannot_write_back(lone, machine, tmp_path):
+    """A draft never touches `projects.json` in Python, so a registry only Python could rewrite does not defer it."""
+    big = "1" * 50  # an integer past 128 bits: the port cannot write it back
+    content = f'{{"proj": {{"path": "PROJECT", "seen": "2026-12-01", "big": {big}}}}}'
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["promote", "live-lesson"], setup=seed_registry(content)
+    )
+    assert code == 0 and out.startswith("Draft for: mem remember --global")
 
 
 def test_a_draft_writes_nothing_but_the_lock(lone, machine, tmp_path):

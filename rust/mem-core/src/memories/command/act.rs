@@ -24,7 +24,6 @@ use crate::yaml::Value;
 use std::path::{Path, PathBuf};
 
 /// What a handle-based command is asked.
-#[derive(Clone, Copy)]
 pub struct Call<'a> {
     pub env: &'a Env,
     pub cwd: &'a Path,
@@ -95,11 +94,16 @@ fn rewrite(
     (now, today): (&str, &str),
 ) -> Result<Memory, String> {
     log_before(record, action, now).map_err(|error| error.message)?;
-    update(record, today, changes).map_err(|error| match error {
+    update(record, today, changes).map_err(update_error_text)
+}
+
+/// The text of an error of `update`, as Python words an `OSError` or a refusal of the record.
+fn update_error_text(error: UpdateError) -> String {
+    match error {
         UpdateError::Python(error) => error.message,
         UpdateError::Io(error) => oserror_text(&error),
         UpdateError::OnlyPython(why) => why,
-    })
+    }
 }
 
 /// What the command does to the memory and prints.
@@ -152,6 +156,8 @@ fn scanned(call: &Call, memory: &Memory, texts: &[&str]) -> Result<Screened, Out
 /// What a command checks before the scan of its texts, and plans after it.
 struct Steps<'a, C, P> {
     texts: &'a [&'a str],
+    /// The command refreshes the registry of the project (`_act` does; a read through `_memory_of` does not).
+    registers: bool,
     checks: C,
     plan: P,
 }
@@ -185,7 +191,7 @@ where
     };
     let root = scopes.root.clone();
     let mut registry = None;
-    if let Ok(plan) = &plan {
+    if let (Ok(plan), true) = (&plan, steps.registers) {
         let rewrites_yaml = plan
             .effects
             .iter()
@@ -254,8 +260,7 @@ fn apply(call: &Call, command: &Command, decision: Decision) -> Outcome {
                         after = updated;
                         Ok(())
                     }
-                    Err(UpdateError::Python(error)) => Err(error.message),
-                    Err(error) => Err(error.to_string()),
+                    Err(error) => Err(update_error_text(error)),
                 }
             }
             Effect::Restore { before, key } => {
@@ -403,6 +408,7 @@ pub(in crate::memories) fn run_with(
 ) -> Outcome {
     let steps = Steps {
         texts,
+        registers: true,
         checks,
         plan,
     };
@@ -463,6 +469,8 @@ fn apply_each(call: &Call, command: &Command, (decisions, stopped): Decided) -> 
                     return done(stdout, stderr, code);
                 }
             }
+            // unreachable: every deferral is decided before the first write (`apply` defers only for a terms list
+            // to make, which a command with no text to scan never has)
             deferred @ Outcome::Defer(_) => return deferred,
         }
     }
@@ -472,8 +480,8 @@ fn apply_each(call: &Call, command: &Command, (decisions, stopped): Decided) -> 
             stderr: err,
             code,
         }) => done(stdout + &out, stderr + &err, code),
-        Some(other) => other,
-        None => done(stdout, stderr, 0),
+        // a refusal is an answer: `decide_each` returns a deferral as an error
+        _ => done(stdout, stderr, 0),
     }
 }
 
@@ -489,6 +497,7 @@ pub(in crate::memories) fn run_each(
 ) -> Outcome {
     let steps = Steps {
         texts: &[],
+        registers: true,
         checks: |_: &Memory| Ok(()),
         plan,
     };
@@ -510,6 +519,7 @@ pub(in crate::memories) fn read_each(
 ) -> Outcome {
     let steps = Steps {
         texts: &[],
+        registers: false,
         checks: |_: &Memory| Ok(()),
         plan: |_: &Memory| {
             Ok(Plan {
