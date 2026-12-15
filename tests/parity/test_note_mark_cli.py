@@ -57,12 +57,16 @@ STORE_FILES = {
     "knowledge/cache/alpha-note.md": knowledge(
         "Alpha holds", sections=f"## Evidence\n\n{EVIDENCE}\n## Applies when\n\nAlways.\n"
     ),
-    "knowledge/cache/beta-note.md": knowledge("Beta holds", sections="## Applies when\n\nAlways.\n"),
+    "knowledge/cache/beta-note.md": knowledge(
+        "Beta holds", sections="## Applies when\n\nAlways.\n"
+    ),
     "knowledge/cache/empty-note.md": knowledge(
         "Empty holds", sections="## Evidence\n\n## Applies when\n\nAlways.\n"
     ),
     "knowledge/cache/bare-note.md": knowledge(
-        "Bare holds", sections="## Evidence \t\nSolo line.\n\n\n\n## Applies when\n\nAlways.\n", updated=False
+        "Bare holds",
+        sections="## Evidence \t\nSolo line.\n\n\n\n## Applies when\n\nAlways.\n",
+        updated=False,
     ),
     "knowledge/cache/twice-note.md": knowledge(
         "Twice holds", sections="## Evidence\n\nOne.\n\n##  Evidence\n\nTwo.\n"
@@ -188,7 +192,14 @@ def test_confirm_appends_the_evidence_line_with_the_undo_entry_and_the_usage_lin
 
 @pytest.mark.parametrize(
     "note",
-    ["beta-note", "empty-note", "bare-note", "knowledge/cache/alpha-note.md", "alph", "alpha-note.md"],
+    [
+        "beta-note",
+        "empty-note",
+        "bare-note",
+        "knowledge/cache/alpha-note.md",
+        "alph",
+        "alpha-note.md",
+    ],
 )
 def test_confirm_adds_to_an_evidence_section_or_makes_one(note, lone, machine, tmp_path):
     code, out, err = marked((lone, machine, tmp_path), marks("confirm", note))
@@ -197,7 +208,10 @@ def test_confirm_adds_to_an_evidence_section_or_makes_one(note, lone, machine, t
 
 
 def test_dispute_sets_the_field_and_a_second_one_adds_an_entry(lone, machine, tmp_path):
-    calls = [Call(marks("dispute")), Call(marks("dispute", source="https://example.org:8080/two?x=1#y"))]
+    calls = [
+        Call(marks("dispute")),
+        Call(marks("dispute", source="https://example.org:8080/two?x=1#y")),
+    ]
     results = compare(lone, machine, tmp_path, calls)
     assert [(code, out, err) for code, out, err in results] == [
         (0, "alpha-note\tdisputed\n", ""),
@@ -238,7 +252,7 @@ def test_an_equals_form_and_an_abbreviation_are_read_as_python_reads_them(lone, 
 
 
 def test_white_space_in_the_texts_is_collapsed(lone, machine, tmp_path):
-    args = marks("confirm", fact="  a \t b  c  ", quote="x   y", source=URL)
+    args = marks("confirm", fact="  a \t b\u00a0 c  ", quote="x   y", source=URL)
     assert marked((lone, machine, tmp_path), args)[0] == 0
     assert 'confirmed: a b c "x y" ' in text_of(tmp_path, "knowledge/cache/alpha-note.md")
 

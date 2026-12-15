@@ -51,7 +51,7 @@ fn parse(rest: &[OsString]) -> Option<Words<'_>> {
             "--quote" => value(&mut given, &mut quote)?,
             "--owner-approved" => (!std::mem::replace(&mut approved, true)).then_some(())?,
             "--clear" => {
-                (verb == MarkVerb::Dispute && !std::mem::replace(&mut clear, true)).then_some(())?
+                (verb == MarkVerb::Dispute && !std::mem::replace(&mut clear, true)).then_some(())?;
             }
             _ if text.starts_with('-') => return None,
             _ => (note.replace(text).is_none()).then_some(())?,
