@@ -455,14 +455,19 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
-# pathlib reads an empty path as `.`, a folder
+# pathlib reads an empty path as `.`, a folder; Windows opens a folder with EACCES and a path through a file with
+# ENOENT, where POSIX says EISDIR and ENOTDIR
+IS_A_DIRECTORY = "Permission denied" if os.name == "nt" else "Is a directory"
+NOT_A_DIRECTORY = "No such file or directory" if os.name == "nt" else "Not a directory"
+
+
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
         ("missing.md", None),
-        ("", "Is a directory"),
-        (".", "Is a directory"),
-        ("body.md/x", "Not a directory"),
+        ("", IS_A_DIRECTORY),
+        (".", IS_A_DIRECTORY),
+        ("body.md/x", NOT_A_DIRECTORY),
     ],
     ids=str,
 )

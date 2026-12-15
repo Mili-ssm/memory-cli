@@ -556,14 +556,17 @@ def test_a_sandboxed_session_writes_what_python_writes(lone, machine, tmp_path):
     assert code == 0
 
 
+# Windows opens a folder with EACCES and a path through a file with ENOENT, where POSIX says EISDIR and ENOTDIR
+IS_A_DIRECTORY = "Permission denied" if sys.platform == "win32" else "Is a directory"
+NOT_A_DIRECTORY = "No such file or directory" if sys.platform == "win32" else "Not a directory"
 BODY_REFUSED = {
     "missing": ("nowhere.txt", None, "cannot read the body: "),
-    "dot-path": (".", None, "cannot read the body: file cannot be read (Is a directory)"),
+    "dot-path": (".", None, f"cannot read the body: file cannot be read ({IS_A_DIRECTORY})"),
     "doubled-separator": ("./nowhere//x.txt", None, "cannot read the body: "),
     "file-as-folder": (
         "body.txt/x",
         body_of("A body.\n"),
-        "cannot read the body: file cannot be read (Not a directory)",
+        f"cannot read the body: file cannot be read ({NOT_A_DIRECTORY})",
     ),
     "blank": ("body.txt", body_of("  \n\n"), "the body is empty\n"),
     "fence": (
