@@ -192,6 +192,26 @@ pub(in crate::memories) fn side_folder(
     Ok(Ok((folder, keeping)))
 }
 
+/// On Windows `Path` equality ignores case and `ntpath.relpath` raises across drives, so Python may accept a
+/// `wanted` this port compares exactly: a path that is a child's only when case is ignored, or on another drive.
+fn windows_may_match<'a>(
+    wanted: &Path,
+    here: &Path,
+    children: impl IntoIterator<Item = &'a Path>,
+) -> bool {
+    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
+    let prefix = |path: &Path| {
+        path.components()
+            .next()
+            .map(|part| folded(Path::new(part.as_os_str())))
+    };
+    cfg!(windows)
+        && (prefix(wanted) != prefix(here)
+            || children
+                .into_iter()
+                .any(|child| child != wanted && folded(child) == folded(wanted)))
+}
+
 /// `_target_root`: the nearest parent for `parent`, else the registered child named by its path from the project
 /// or by its name.
 fn target_root(call: &Call, folders: &Folders, here: &Path, to: &str) -> Result<PathBuf, Outcome> {
@@ -208,6 +228,13 @@ fn target_root(call: &Call, folders: &Folders, here: &Path, to: &str) -> Result<
     }
     let wanted = resolve(&here.join(to));
     let (children, skipped) = unsupported(folders.children_and_skipped(here))?;
+    if windows_may_match(
+        &wanted,
+        here,
+        children.iter().map(|child| child.path.as_path()),
+    ) {
+        return defer_unported("a project path Windows compares without case or by drive");
+    }
     if let Some(child) = children
         .into_iter()
         .find(|child| child.path == wanted || child.name == to)
