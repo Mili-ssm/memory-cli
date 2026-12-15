@@ -193,16 +193,35 @@ fn log_import(call: &Request, plan: &Plan) {
     );
 }
 
-/// A real run under the lock: the journal, the files, the index, the journal cleared, then the report.
+/// The answer of a call whose effects are done: the usage line, then the report.
+fn answered(call: &Request, plan: &Plan, text: String) -> Outcome {
+    log_import(call, plan);
+    done(text, String::new(), 0)
+}
+
+fn finish(call: &Request, plan: &Plan, problems: &[Problem], flagged: &[String]) -> Outcome {
+    match report(plan, problems, flagged) {
+        Ok(text) => answered(call, plan, text),
+        Err(outcome) => outcome,
+    }
+}
+
+/// A real run under the lock: the journal, the files, the index, the check and the report text, and only then
+/// the journal cleared. Every hand-over after the first write rolls the files back first, so Python never runs
+/// the import again over notes already imported. The index files are not journaled (as in Python: they are
+/// derived from the notes); whether the store can be indexed and checked is decided on the scratch copy before the
+/// first write, and a rollback rebuilds them from the restored notes, as `import-recover` does.
 fn apply(call: &Request, ready: &Ready, journal: &FileJournal) -> Outcome {
     let group = call.new_group;
     let planned = match write::payloads(&ready.plan, call.store, Some(group)) {
         Ok(planned) => planned,
         Err(outcome) => return outcome,
     };
-    let rolled_back = |why: &'static str| {
-        let _ = journal.rollback().is_ok() && journal.clear().is_ok();
-        Outcome::unported(why)
+    let rolled_back = |outcome: Outcome| {
+        if journal.rollback().is_ok() && journal.clear().is_ok() {
+            let _ = apply_index(call.store);
+        }
+        outcome
     };
     if !planned.is_empty() {
         let published = write::changes(journal, &planned).and_then(|changes| {
@@ -215,28 +234,24 @@ fn apply(call: &Request, ready: &Ready, journal: &FileJournal) -> Outcome {
         }
     }
     if write::write_all(call.store, &planned).is_err() {
-        return rolled_back("a write that failed");
+        return rolled_back(Outcome::unported("a write that failed"));
     }
     if apply_index(call.store).is_err() {
-        return rolled_back("an index this port cannot rebuild");
+        return rolled_back(Outcome::unported("an index this port cannot rebuild"));
     }
+    let Ok(problems) = check(call.store) else {
+        return rolled_back(Outcome::unported(
+            "a store this port does not judge once the notes are imported",
+        ));
+    };
+    let text = match report(&ready.plan, &problems, &ready.flagged) {
+        Ok(text) => text,
+        Err(outcome) => return rolled_back(outcome),
+    };
     if !planned.is_empty() && journal.clear().is_err() {
         return Outcome::unported("a journal this port cannot clear");
     }
-    let Ok(problems) = check(call.store) else {
-        return Outcome::unported("a store this port does not judge once the notes are imported");
-    };
-    finish(call, &ready.plan, &problems, &ready.flagged)
-}
-
-fn finish(call: &Request, plan: &Plan, problems: &[Problem], flagged: &[String]) -> Outcome {
-    match report(plan, problems, flagged) {
-        Ok(text) => {
-            log_import(call, plan);
-            done(text, String::new(), 0)
-        }
-        Err(outcome) => outcome,
-    }
+    answered(call, &ready.plan, text)
 }
 
 /// Runs `mem import`: the answer, or `Defer` before anything was written.
@@ -269,3 +284,6 @@ pub fn import_notes(call: &Request) -> Outcome {
         Err(_) => Outcome::unported("a lock Python words itself"),
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;
