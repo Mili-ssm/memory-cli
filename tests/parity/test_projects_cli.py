@@ -26,7 +26,7 @@ from parity.write_cli_world import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 pytestmark = pytest.mark.slow
@@ -53,7 +53,9 @@ def put(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def registered(entries: dict[str, dict[str, object]], raw: str | None = None) -> Callable[[Path], None]:
+def registered(
+    entries: Mapping[str, Mapping[str, object]], raw: str | None = None
+) -> Callable[[Path], None]:
     """Setup: `projects.json` holds `entries` (`@` in a path stands for the work folder), or `raw` as it is."""
 
     def setup(work: Path) -> None:
@@ -276,7 +278,10 @@ DEFERRED = {
     **{
         f"{verb}-{why}": (args, setup)
         for why, setup in BAD_REGISTRIES.items()
-        for verb, args in (("add", ["projects", "add", "../g"]), ("remove", ["projects", "remove", "a"]))
+        for verb, args in (
+            ("add", ["projects", "add", "../g"]),
+            ("remove", ["projects", "remove", "a"]),
+        )
     },
     **{
         f"list-{why}": (["projects", "list"], setup)
@@ -291,4 +296,3 @@ def test_what_the_binary_leaves_to_python(case, lone, beside, machine, tmp_path)
     args, setup = DEFERRED[case]
     setup = together(folders("g"), setup) if setup else folders("g")
     defers((lone, beside, machine, tmp_path), args, setup)
-

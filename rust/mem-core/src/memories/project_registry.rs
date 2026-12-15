@@ -10,6 +10,7 @@ use super::locations::{Locations, Refusal};
 use super::{Outcome, Scope, Unsupported, load_memories};
 use crate::config::{Env, data_dir, expand_user};
 use crate::files::{self, io_error, resolve};
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 const NO_DATA: &str =
@@ -177,7 +178,7 @@ fn list(call: &ProjectsListCall<'_>) -> Result<Outcome, Outcome> {
         } else {
             "missing".to_owned()
         };
-        out.push_str(&format!("{}\t{cells}\t{raw}\n", entry.name));
+        let _ = writeln!(out, "{}\t{cells}\t{raw}", entry.name);
     }
     Ok(done(out))
 }
