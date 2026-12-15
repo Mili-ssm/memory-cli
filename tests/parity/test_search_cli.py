@@ -47,6 +47,19 @@ NATIVE_FLAGS = [
     ["--all-memories"],
     ["--all-memories", "--scope", "memories", "--handles"],
     ["--children"],
+    ["--project", "kid-a"],
+    ["--project", "kid-a", "--project", "kid-b", "--project", "kid-a"],
+    ["--project", "kid-a", "--children"],
+    ["--project", "kid-a", "--scope", "memories", "--limit", "1", "--all-memories"],
+    ["--project", "kid-a", "--scope", "notes"],
+    ["--project", "kid-a", "--offset", "1"],
+    ["--project", "kid-a", "--topic", "cache"],
+    ["--project", "itself"],
+    ["--project", "no-folder", "--project", "outside"],
+    ["--all-projects"],
+    ["--all-projects", "--detail", "paths"],
+    ["--all-projects", "--scope", "memories", "--limit", "1", "--handles"],
+    ["--all-projects", "--also", "retry"],
     ["--links"],
     ["--links", "--detail", "paths", "--all-notes"],
     ["--also", "vault shard"],
@@ -58,8 +71,7 @@ NATIVE_FLAGS = [
     ["--superseded"],
 ]
 DEFERRED = {
-    "project": ["--project", "kid-a"],
-    "all-projects": ["--all-projects"],
+    "unregistered-project": ["--project", "nope"],
     "deep": ["--deep"],
     "abbreviation": ["--lim", "2"],
     "dashes-alone": ["--"],
@@ -127,6 +139,11 @@ def commands(mem_binary, tmp_path_factory):
 
 
 def run(command: list[str], data: Path, args: list[str], cwd: Path, environment: dict[str, str]):
+    if {"--project", "--all-projects"} & set(args):
+        # `MEM_DATA` holds the registry too: the projects asked for must be in the data folder of the run
+        registry = Path(environment["XDG_STATE_HOME"]) / "agent-memory" / "projects.json"
+        data.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(registry, data / "projects.json")
     done = subprocess.run(
         [*command, "search", *args],
         capture_output=True,
@@ -240,6 +257,49 @@ def test_working_folder_does_not_change_agreement(where, commands, machine, tmp_
 )
 def test_double_dash_calls_print_pythons_output(args, commands, machine, tmp_path):
     same_output(commands, machine, tmp_path, args)
+
+
+def test_a_memory_only_another_project_holds_counts_as_a_match(
+    lone_commands, clean_machine, tmp_path
+):
+    kid = clean_machine.children / "kid-a" / ".memory"
+    matching_store.write_memory(kid, "zebra-only", {"claim": "Zebrafish quorum only here"})
+    try:
+        for args in (["--project", "kid-a"], ["--all-projects", "--detail", "paths"]):
+            _, out, err, entries = same_output(
+                lone_commands, clean_machine, tmp_path / args[0], ["zebrafish quorum", *args]
+            )
+            assert "zebra-only" in out or "m:zebra-only" in out
+            assert "no matches" not in err
+            assert entries[0]["projects"] >= 1
+    finally:
+        (kid / "zebra-only.md").unlink()
+
+
+def test_a_project_asked_for_that_is_a_parent_is_left_to_python(
+    commands, lone_commands, machine, tmp_path
+):
+    """Python keeps the marks of a parent's tracked records when it is asked for by name; the binary hands it over."""
+    # `top` is a parent of the project the call runs in
+    assert machine.project.is_relative_to(machine.home / "ws")
+    registry = machine.home / "state" / "agent-memory" / "projects.json"
+    original = registry.read_text("utf-8")
+    entries = json.loads(original)
+    entries["top"] = {"path": str(machine.home / "ws"), "seen": "2026-12-01"}
+    registry.write_text(json.dumps(entries), encoding="utf-8")
+    try:
+        for args in (["--project", "top"], ["--all-projects"]):
+            same_output(commands, machine, tmp_path / args[0], ["cache queue", *args])
+            lone = run(
+                lone_commands["rust"],
+                tmp_path / args[0] / "lone",
+                ["cache queue", *args],
+                machine.project,
+                lone_environment(machine),
+            )
+            assert (lone[0] != 0, "mem-py" in lone[2], lone[1]) == (True, True, "")
+    finally:
+        registry.write_text(original, encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", list(DEFERRED))

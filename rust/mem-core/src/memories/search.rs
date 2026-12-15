@@ -61,9 +61,77 @@ pub struct Request<'a> {
     pub children: bool,
     /// Resolved paths whose records parents and children leave out (a project asked for by name prints once).
     pub exclude: &'a HashSet<PathBuf>,
+    /// The other projects asked for with `--project` and `--all-projects`, from [`other_projects`].
+    pub others: &'a [Other],
     /// The clock of the parents' time budget, read once the project and global memories are loaded and the
     /// parents found, where Python's `parents.py` starts it.
     pub clock: fn() -> Instant,
+}
+
+/// A registered project a search was asked to read besides this one.
+#[derive(Debug, Clone)]
+pub struct Other {
+    pub name: String,
+    pub folder: PathBuf,
+}
+
+/// `common._other_projects` for registered projects: the folders of `names` (and of every registered project when
+/// `every`) without the current one, registry order first, each once.
+///
+/// # Errors
+/// [`Unsupported`] for a name the registry does not hold (Python looks for a store link or words a refusal), an
+/// unreadable registry, a registry naming a project twice, or a project Python resolves with side effects.
+pub fn other_projects(
+    (env, sandboxed): (&Env, bool),
+    cwd: Option<&Path>,
+    (names, every): (&[String], bool),
+) -> Result<Vec<Other>, Unsupported> {
+    let folders = Folders::new(env, sandboxed)?;
+    let registry = folders.registry()?;
+    let registered = |name: &str| registry.iter().find(|entry| entry.name == name);
+    if registry
+        .iter()
+        .enumerate()
+        .any(|(i, a)| registry[..i].iter().any(|b| b.name == a.name))
+    {
+        return Err(Unsupported::new("a registry that names a project twice"));
+    }
+    if names.iter().any(|name| registered(name).is_none()) {
+        return Err(Unsupported::new(
+            "a project name the registry does not hold",
+        ));
+    }
+    let current = match cwd {
+        Some(cwd) => folders.project_root(cwd, None)?.map(|root| resolve(&root)),
+        None => None,
+    };
+    let mut chosen: Vec<&str> = Vec::new();
+    let all = registry.iter().map(|entry| entry.name.as_str());
+    for name in all
+        .filter(|_| every)
+        .chain(names.iter().map(String::as_str))
+    {
+        if !chosen.contains(&name) {
+            chosen.push(name);
+        }
+    }
+    let mut others = Vec::new();
+    for name in chosen {
+        let Some(entry) = registered(name) else {
+            continue;
+        };
+        if current
+            .as_deref()
+            .is_some_and(|here| same_path(here, &entry.path))
+        {
+            continue;
+        }
+        others.push(Other {
+            name: name.to_owned(),
+            folder: folders.memory_folder(&entry.path)?,
+        });
+    }
+    Ok(others)
 }
 
 /// The memories of one scope, under the label that names it in output.
@@ -113,6 +181,13 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
         Some(cwd) => folders.project_root(cwd, None)?,
         None => None,
     };
+    // a project asked for by name is read first, and prints once, as that project
+    let asked = load_asked(&folders, request)?;
+    let asked_paths: HashSet<PathBuf> = asked
+        .iter()
+        .flat_map(|(_, found)| found.iter())
+        .filter_map(|m| m.path.as_deref().map(resolve))
+        .collect();
     let project = match &root {
         Some(root) => load_memories(&folders.memory_folder(root)?, Scope::Project),
         None => Vec::new(),
@@ -125,11 +200,10 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
         found
             .into_iter()
             .filter(|m| {
-                request.exclude.is_empty()
-                    || !m
-                        .path
-                        .as_deref()
-                        .is_some_and(|p| request.exclude.contains(&resolve(p)))
+                !m.path.as_deref().is_some_and(|p| {
+                    let p = resolve(p);
+                    request.exclude.contains(&p) || asked_paths.contains(&p)
+                })
             })
             .collect()
     };
@@ -162,11 +236,43 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
         }
     }
     lists.push(("global".to_owned(), global));
+    lists.extend(asked);
     Ok(Lists {
         lists,
         dropped,
         project: root,
     })
+}
+
+/// The records of the projects asked for, labelled `project: NAME`. A project that is a parent of this one keeps
+/// the parent's marks in Python (`mark_if_parent`), which this port does not read.
+fn load_asked(
+    folders: &Folders,
+    request: &Request,
+) -> Result<Vec<(String, Vec<Memory>)>, Unsupported> {
+    let mut asked = Vec::new();
+    let mut parents = None;
+    for other in request.others {
+        let found = load_memories(&other.folder, Scope::Project);
+        if !found.is_empty() {
+            let cwd = request
+                .cwd
+                .ok_or_else(|| Unsupported::new("a working folder that cannot be read"))?;
+            let parent = other.folder.parent().map(resolve);
+            if parent.is_some_and(|p| {
+                parents
+                    .get_or_insert_with(|| folders.parents(cwd))
+                    .as_ref()
+                    .map_or(true, |all| all.contains(&p))
+            }) {
+                return Err(Unsupported::new(
+                    "a project asked for by name that is a parent of this one",
+                ));
+            }
+        }
+        asked.push((format!("project: {}", other.name), found));
+    }
+    Ok(asked)
 }
 
 /// `search_lists` followed by the skip and quarantine filters of `_search_load_memories`.
@@ -224,5 +330,15 @@ impl Loaded {
                 )
             })
             .collect()
+    }
+}
+
+/// `Path ==` as `pathlib` compares on the platform: on Windows `os.path.normcase` lowercases and turns `/` into `\`.
+fn same_path(left: &Path, right: &Path) -> bool {
+    if cfg!(windows) {
+        let fold = |path: &Path| path.to_string_lossy().to_lowercase().replace('/', "\\");
+        fold(left) == fold(right)
+    } else {
+        left == right
     }
 }

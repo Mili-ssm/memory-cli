@@ -38,9 +38,7 @@ fn a_query_help_and_the_environment_are_planned_without_a_store() {
 #[test]
 fn each_deferred_flag_or_condition_returns_none() {
     for words in [
-        &["q", "--all-projects"][..],
-        &["q", "--project", "p"],
-        &["q", "--limit", "0"],
+        &["q", "--limit", "0"][..],
         &["q", "--limit", "x"],
         &["q", "--links", "--offset", "2"],
         &["!!!"],
@@ -74,6 +72,17 @@ fn native_flags_are_read() {
     assert_eq!(o.scope, Where::Memories);
     assert_eq!(o.filter("type"), Some("knowledge"));
     assert_eq!(o.filter("topic"), None);
+}
+
+#[test]
+fn the_projects_asked_for_are_read_in_order() {
+    let o = options(&["q", "--project", "b", "--all-projects", "--project", "a"]).expect("native");
+    assert_eq!(
+        (o.projects, o.all_projects),
+        (["b", "a"].map(String::from).to_vec(), true)
+    );
+    let plain = options(&["q"]).expect("native");
+    assert_eq!((plain.projects.len(), plain.all_projects), (0, false));
 }
 
 #[test]

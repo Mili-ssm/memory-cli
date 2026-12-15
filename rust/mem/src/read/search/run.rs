@@ -6,8 +6,8 @@ use crate::cli::OrDefer;
 use mem_core::config::{self, Env};
 use mem_core::memories::Deferral;
 use mem_core::memories::search::{
-    Bases, Loaded, Marks, Request, Shown, handle_line, load, marks_of, memory_line, shown_error,
-    shown_path,
+    Bases, Loaded, Marks, Other, Request, Shown, handle_line, load, marks_of, memory_line,
+    other_projects, shown_error, shown_path,
 };
 use mem_core::memories::{Memory, is_stopword, tokenize};
 use mem_core::notes::{
@@ -19,6 +19,9 @@ use mem_core::usage::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+/// The label prefix of a memory scope that is another project asked for by name.
+const OTHER_PROJECT: &str = "project: ";
 
 /// Memories shown per scope unless `--scope memories --limit N` raises it.
 pub(super) const MEMORY_CAP: usize = 3;
@@ -164,6 +167,13 @@ impl Search<'_> {
         if options.children {
             flags.push("--children".to_owned());
         }
+        if options.all_projects {
+            flags.push("--all-projects".to_owned());
+        }
+        for name in &options.projects {
+            flags.push("--project".to_owned());
+            flags.push(name.clone());
+        }
         let words: Vec<String> = ["mem", "search"]
             .iter()
             .map(|w| (*w).to_owned())
@@ -203,9 +213,9 @@ impl Search<'_> {
         &mut self,
         query: &str,
         after_notes: &mut Vec<String>,
-    ) -> Result<Vec<Printed>, ()> {
+    ) -> Result<(Vec<Printed>, bool), ()> {
         let (Some(loaded), options) = (self.loaded, self.options) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         };
         let tokens = tokenize(query);
         let shown = Shown {
@@ -217,6 +227,7 @@ impl Search<'_> {
         };
         let scopes = loaded.hits(&tokens, &self.today, shown, (self.env, self.root));
         let mut printed = Vec::new();
+        let mut from_others = false;
         let mut forgotten = 0;
         for scope in scopes {
             forgotten += scope.forgotten;
@@ -251,7 +262,11 @@ impl Search<'_> {
                 self.sink.out(&lines.join("\n"));
             }
             self.more_memories(query, scope.label, (scope.hits.len(), scope.more));
-            printed.extend(scope.hits.iter().map(|m| (format!("m:{}", m.handle), kind)));
+            if scope.label.starts_with(OTHER_PROJECT) {
+                from_others = true;
+            } else {
+                printed.extend(scope.hits.iter().map(|m| (format!("m:{}", m.handle), kind)));
+            }
         }
         if forgotten > 0 && options.detail != Detail::Paths {
             let noun = if forgotten == 1 {
@@ -262,7 +277,7 @@ impl Search<'_> {
             self.sink
                 .out(&format!("{forgotten} forgotten {noun}: add --all-memories"));
         }
-        Ok(printed)
+        Ok((printed, from_others))
     }
 
     fn print_notes(
@@ -439,6 +454,12 @@ impl Search<'_> {
                 strings(printed.iter().map(|(_, k)| (*k).to_owned()).collect()),
             ));
         }
+        if !options.projects.is_empty() || options.all_projects {
+            entry.push((
+                "projects",
+                Json::Int(i64::try_from(self.other_scopes()).unwrap_or(i64::MAX)),
+            ));
+        }
         if !sections.is_empty() {
             entry.push((
                 "syntheses",
@@ -462,6 +483,17 @@ impl Search<'_> {
         entry
     }
 
+    /// `len(ctx.other_memories)`: the projects asked for whose memories were read.
+    fn other_scopes(&self) -> usize {
+        self.loaded.map_or(0, |loaded| {
+            loaded
+                .scopes
+                .iter()
+                .filter(|held| held.label.starts_with(OTHER_PROJECT))
+                .count()
+        })
+    }
+
     /// `_search_one`: one query. `Ok(true)` when a `--deep` search would show more (`more` carries earlier ones).
     fn one(&mut self, query: &str, ranked: &Ranked<'_>, more: bool) -> Result<bool, ()> {
         let options = self.options;
@@ -471,16 +503,13 @@ impl Search<'_> {
             self.sink.out(&format!("== {query} =="));
         }
         let mut after_notes = Vec::new();
-        let printed = self.memory_hits(query, &mut after_notes)?;
+        let (printed, from_others) = self.memory_hits(query, &mut after_notes)?;
+        let found = !printed.is_empty() || from_others;
         let with_notes = options.scope != Where::Memories;
-        if with_notes
-            && !printed.is_empty()
-            && !result.is_empty()
-            && options.detail != Detail::Paths
-        {
+        if with_notes && found && !result.is_empty() && options.detail != Detail::Paths {
             self.sink.out("-- notes --");
         }
-        if result.is_empty() && printed.is_empty() && offset == 0 {
+        if result.is_empty() && !found && offset == 0 {
             self.sink.err("no matches");
         }
         let sections = self
@@ -559,7 +588,12 @@ fn rank_query<'a>(
 
 /// The memory lists a search sees, or `None` when Python must answer: a case `load` leaves to it, a parent or child
 /// dropped for size or time (Python words those lines).
-fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loaded> {
+fn load_lists(
+    options: &Options,
+    others: &[Other],
+    root: Option<&Path>,
+    env: &Env,
+) -> Option<Loaded> {
     let cwd = std::env::current_dir().ok();
     let request = Request {
         cwd: cwd.as_deref(),
@@ -568,6 +602,7 @@ fn load_lists(options: &Options, root: Option<&Path>, env: &Env) -> Option<Loade
         store: root,
         children: options.children,
         exclude: &HashSet::new(),
+        others,
         clock: Instant::now,
     };
     let loaded = load(&request).ok()?;
@@ -626,10 +661,33 @@ fn skipped_lines(loaded: &Loaded, env: &Env) -> Result<Vec<String>, Deferral> {
 /// The reason of a hand-over the search names no narrower one for.
 const UNANSWERED: &str = "a search this port does not answer";
 
+/// The other projects asked for. Python resolves them before it reads anything: a refusal there is its to word.
+fn asked_projects(options: &Options, env: &Env) -> Result<Vec<Other>, Deferral> {
+    if options.projects.is_empty() && !options.all_projects {
+        return Ok(Vec::new());
+    }
+    if sandbox::active(env) {
+        return crate::cli::byte_exact(
+            "a project scope in a sandboxed session, which Python refuses",
+        );
+    }
+    let cwd = std::env::current_dir().ok();
+    other_projects(
+        (env, sandbox::active(env)),
+        cwd.as_deref(),
+        (&options.projects, options.all_projects),
+    )
+    .ok()
+    .or_unported(
+        "a project asked for by name that Python resolves or words (unregistered, a parent, a doubled registry entry)",
+    )
+}
+
 /// Runs the search; `Err` when Python must answer it.
 pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Result<Done, Deferral> {
     let with_notes = options.scope != Where::Memories;
     let mut sink = Sink::default();
+    let others = asked_projects(options, env)?;
     // `--type` set, or `--deep`: every type counts (`--type` names one); else knowledge notes only
     let default_type = (options.filter("type").is_none() && !options.deep).then_some("knowledge");
     let corpus = if with_notes {
@@ -658,7 +716,7 @@ pub(super) fn execute(options: &Options, root: Option<&Path>, env: &Env) -> Resu
     let narrowed = options.filters.iter().any(|(_, value)| value.is_some());
     // memories stay out of any narrowed or paged note listing
     let loaded = if options.scope != Where::Notes && options.offset == 0 && !narrowed {
-        Some(load_lists(options, root, env).or_unported(UNANSWERED)?)
+        Some(load_lists(options, &others, root, env).or_unported(UNANSWERED)?)
     } else {
         None
     };

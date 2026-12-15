@@ -83,6 +83,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         store,
         children: args.children,
         exclude: &args.exclude,
+        others: &[],
         clock: Instant::now,
     };
     let output = match load(&request) {

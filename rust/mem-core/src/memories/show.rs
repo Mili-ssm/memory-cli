@@ -228,6 +228,7 @@ fn loaded_lists(call: &Call) -> Result<super::search::Lists, String> {
         store: call.store,
         children: false,
         exclude: &HashSet::new(),
+        others: &[],
         clock: Instant::now,
     };
     let loaded = load_lists(&request).map_err(|e| e.0.into_owned())?;
