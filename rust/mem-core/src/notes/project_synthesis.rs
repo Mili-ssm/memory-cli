@@ -20,12 +20,15 @@ pub use show::{NamedProject, PartShown, named_project, show_part};
 
 use crate::config::Env;
 use crate::files;
-use crate::memories::locations::Locations;
-use crate::memories::{Outcome, defer_byte_exact, defer_unported, done, screen_refusing};
+use crate::memories::locations::{Locations, Refusal, Resolved};
+use crate::memories::{
+    Outcome, Unsupported, defer_byte_exact, defer_shape, defer_unported, done, screen_refusing,
+};
 use crate::platform::files::exists_reads_false;
 use crate::platform::safe_io::{self, SafeIoError};
 use crate::platform::sandbox;
 use crate::py;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 const NAMES: [&str; 4] = ["organization", "plans", "pending", "conventions"];
@@ -56,19 +59,55 @@ fn read_body(source: &str, stdin: &dyn Fn() -> Option<String>) -> Option<String>
 }
 
 /// The project's memory folder and the working tree its paths are in.
-fn locate(env: &Env, cwd: Option<&Path>) -> Result<(PathBuf, PathBuf, Option<String>), Outcome> {
+struct Located {
+    memory: PathBuf,
+    top: PathBuf,
+    head: Option<String>,
+    /// The registry write Python makes while it finds the linked folder by remote.
+    resolved: Resolved,
+    recorded: Cell<bool>,
+}
+
+impl Located {
+    /// Makes the registry write of the resolution, once the call writes (or has printed all it will).
+    fn record(&self, env: &Env, today: &str) {
+        self.resolved.record(env, today);
+        self.recorded.set(true);
+    }
+
+    /// The call's answer: a refusal Python gives after it recorded a link found by remote is handed over, so the
+    /// registry is written by one side only.
+    fn settle(&self, answer: Outcome) -> Outcome {
+        if self.resolved.records() && !self.recorded.get() && !matches!(answer, Outcome::Defer(_)) {
+            return Outcome::unported(
+                "a refusal after a link found by remote, which Python records",
+            );
+        }
+        answer
+    }
+}
+
+fn locate(env: &Env, cwd: Option<&Path>) -> Result<Located, Outcome> {
     let (Some(cwd), Ok(folders)) = (cwd, Locations::new(env, sandbox::active(env))) else {
         return defer_unported("a place Python resolves differently");
     };
     let Ok(Some(root)) = folders.project_root(cwd, None) else {
         return defer_unported("no project Python resolves without side effects");
     };
-    let Ok(folder) = folders.memory_folder(&root) else {
-        return defer_unported("a linked project folder");
+    let resolved = match folders.resolve_folder(&root) {
+        Ok(resolved) => resolved,
+        Err(Refusal::Python(why)) => return defer_shape(Unsupported::new(why)),
+        Err(_) => return defer_unported("a linked project whose folder Python cannot reach"),
     };
     let top = tree::worktree(cwd, &root, env);
     let head = tree::head_commit(&top);
-    Ok((folder, top, head))
+    Ok(Located {
+        memory: resolved.folder.clone(),
+        top,
+        head,
+        resolved,
+        recorded: Cell::new(false),
+    })
 }
 
 /// `_project_synthesis_context`: the memory folder and working tree of the project `cwd` is in; `Ok(None)` when it
@@ -81,8 +120,10 @@ fn locate_project(env: &Env, cwd: &Path) -> Result<Option<(PathBuf, PathBuf)>, &
         return Err("a project Python resolves with side effects");
     };
     let Some(root) = root else { return Ok(None) };
-    let Ok(folder) = folders.memory_folder(&root) else {
-        return Err("a linked project folder");
+    let folder = match folders.memory_folder(&root) {
+        Ok(folder) => folder,
+        Err(Refusal::Records(_)) => return Err("a link found by remote, which Python records"),
+        Err(_) => return Err("a link Python resolves with a write, a line or an error"),
     };
     Ok(Some((folder, tree::worktree(cwd, &root, env))))
 }
@@ -180,11 +221,18 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     if !NAMES.contains(&call.name) {
         return defer_byte_exact("a name Python refuses");
     }
-    let (memory, top, head) = locate(call.env, call.cwd)?;
+    let located = locate(call.env, call.cwd)?;
+    Ok(located.settle(add_located(call, &located).unwrap_or_else(|answer| answer)))
+}
+
+fn add_located(call: &Request, located: &Located) -> Result<Outcome, Outcome> {
+    let Located {
+        memory, top, head, ..
+    } = located;
     let Some(body) = read_body(call.body_file, call.stdin) else {
         return defer_unported("a text Python reads differently or refuses");
     };
-    let paths = covered_paths(&top, call.paths)?;
+    let paths = covered_paths(top, call.paths)?;
     screen_refusing(
         call.env,
         (&[call.heading, &body], &[]),
@@ -194,13 +242,14 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     )?;
     let folder = memory.join(FOLDER);
     let path = folder.join(format!("{}.md", call.name));
-    refuse_links(&memory, &path)?;
-    if !target_is_usable(&memory, &folder, &path) {
+    refuse_links(memory, &path)?;
+    if !target_is_usable(memory, &folder, &path) {
         return defer_unported("a path Python refuses or cannot make");
     }
     let part = plan::clean_part(call.heading, &body).map_err(answered)?;
     let block = plan::block(&part, &paths, call.today, head.as_deref());
     let text = new_text(&path, call.name, &part, &block, call.today)?;
+    located.record(call.env, call.today);
     if let Err(error) = write(&folder, &path, &text) {
         return Ok(done(
             String::new(),
@@ -211,7 +260,7 @@ fn add(call: &Request) -> Result<Outcome, Outcome> {
     // after the write, as `covers_uncommitted` in Python: the written file may lie under a covered path
     let uncommitted = head
         .as_deref()
-        .is_some_and(|h| tree::changed(&top, h, &paths));
+        .is_some_and(|h| tree::changed(top, h, &paths));
     let reference = format!("p:{}#{}", call.name, part.handle);
     let warning = if uncommitted {
         stale_warning(&reference)

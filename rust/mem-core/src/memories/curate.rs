@@ -18,8 +18,9 @@ mod done;
 mod new_since;
 mod queue;
 
-use super::command::refuse_unreachable;
+use super::command::{defer_shape, refuse_unreachable};
 use super::curation::{Marks, Options, Passes, decisions, project_key};
+use super::locations::Resolved;
 use super::search::{Folders, forget_after_of, marks_at_start};
 use super::{
     Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer_byte_exact, defer_unported, done,
@@ -67,6 +68,16 @@ struct Places {
     /// The project root and its memory folder, when the working folder is in a project.
     project: Option<(PathBuf, PathBuf)>,
     global: Option<PathBuf>,
+    /// The registry write Python makes while it finds a linked folder by remote, made once the call goes on.
+    resolved: Option<Resolved>,
+}
+
+impl Places {
+    fn record(&self, call: &Call<'_>) {
+        if let Some(resolved) = &self.resolved {
+            resolved.record(call.env, call.today);
+        }
+    }
 }
 
 fn places(call: &Call<'_>) -> Result<Places, Outcome> {
@@ -76,18 +87,22 @@ fn places(call: &Call<'_>) -> Result<Places, Outcome> {
     let Ok(root) = folders.project_root(call.cwd, None) else {
         return defer_unported("a project root Python resolves with side effects");
     };
-    let project = match root {
-        Some(root) => match folders.memory_folder_or_stop(&root) {
-            Ok(Ok(folder)) if folder == root.join(PROJECT_DIR) => Some((root, folder)),
+    let (project, resolved) = match root {
+        Some(root) => match folders.resolved_or_stop(&root) {
+            Ok(Ok(resolved)) => (Some((root, resolved.folder.clone())), Some(resolved)),
             Ok(Err(message)) => return Err(refuse_unreachable(&message)),
-            Ok(Ok(_)) | Err(_) => return defer_unported("a linked project folder"),
+            Err(shape) => return defer_shape(shape),
         },
-        None => None,
+        None => (None, None),
     };
     let Ok(global) = folders.memories_root(call.store) else {
         return defer_unported("a global folder Python resolves differently");
     };
-    Ok(Places { project, global })
+    Ok(Places {
+        project,
+        global,
+        resolved,
+    })
 }
 
 /// Whether the project's synthesis folder holds nothing Python would read or name; `Defer` for anything else (a
@@ -109,20 +124,27 @@ fn holds_no_synthesis(memory_folder: &Path) -> Result<bool, Outcome> {
 struct Loaded {
     scope: Scope,
     memories: Vec<Memory>,
+    /// The project root and the folder its memories were read from.
     root: Option<PathBuf>,
+    folder: Option<PathBuf>,
 }
 
 fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
     let mut loaded = Vec::new();
     if call.only != Only::Global {
-        let (root, memories) = match &places.project {
-            Some((root, folder)) => (Some(root.clone()), load_memories(folder, Scope::Project)),
-            None => (None, Vec::new()),
+        let (root, folder, memories) = match &places.project {
+            Some((root, folder)) => (
+                Some(root.clone()),
+                Some(folder.clone()),
+                load_memories(folder, Scope::Project),
+            ),
+            None => (None, None, Vec::new()),
         };
         loaded.push(Loaded {
             scope: Scope::Project,
             memories,
             root,
+            folder,
         });
     }
     if call.only != Only::Project {
@@ -134,6 +156,7 @@ fn load(call: &Call<'_>, places: &Places) -> Result<Vec<Loaded>, Outcome> {
             scope: Scope::Global,
             memories,
             root: None,
+            folder: None,
         });
     }
     if loaded
@@ -187,7 +210,11 @@ fn found<'a>(
             },
             None => None,
         };
-        let marks = each.root.as_deref().map(|root| marks_at_start(root, true));
+        // a linked project marks nothing (`tracked_memories`: its memories are not in the repository)
+        let marks = each.root.as_deref().map(|root| {
+            let own = each.folder.as_deref() == Some(root.join(PROJECT_DIR).as_path());
+            marks_at_start(root, own)
+        });
         let items = decisions(
             &each.memories,
             today,
@@ -260,6 +287,7 @@ fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
     } else {
         format!("{}\n", out.join("\n"))
     };
+    places.record(call);
     Ok(done(stdout, String::new(), 0))
 }
 
@@ -367,6 +395,7 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
     }
     if covered.is_empty() {
         let sync = start_sync(git.as_ref(), call, commit)?;
+        places.record(call);
         return Ok(done(
             String::new(),
             commit_pass(git.as_ref(), call, commit, sync),
@@ -388,6 +417,7 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
         .collect();
     let paths: Vec<&str> = covered.iter().map(|c| c.path.as_str()).collect();
     let sync = start_sync(git.as_ref(), call, commit)?;
+    places.record(call);
     let marks_text = done::marks_text(&marks.after_pass(&keys));
     let passes_text = done::passes_text(&passes.after_pass(&paths, call.today));
     write_state(&marks_path, &marks_text)?; // first: a failed write leaves the pass date where it was

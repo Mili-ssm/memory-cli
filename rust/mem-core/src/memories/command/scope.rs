@@ -5,7 +5,7 @@
 //! What Python words differently (a handle in no scope, so parents and children must be read; a global one a
 //! parent project holds; a location it resolves with side effects) is the [`Outcome::Defer`] of the call.
 
-use super::{Outcome, defer_unported, plan_registry, refuse, refuse_unreachable};
+use super::{Outcome, defer_shape, defer_unported, plan_registry, refuse, refuse_unreachable};
 use crate::config::{self, Env};
 use crate::memories::locations::register;
 use crate::memories::move_memory::target::relative_path;
@@ -27,7 +27,7 @@ pub(in crate::memories) struct Scopes<'a> {
 }
 
 /// Loads both scopes; `sandboxed` (a `MEM_SANDBOX=1` session) narrows the project scope to its own `.memory/`, with no
-/// link, parents or children. `Defer` for a project root, a linked project folder or a global folder Python resolves
+/// link, parents or children. `Defer` for a project root, a link Python resolves with a write (the shape is the reason) or a global folder Python resolves
 /// with side effects or differently.
 pub(in crate::memories) fn load<'a>(
     env: &'a Env,
@@ -48,7 +48,7 @@ pub(in crate::memories) fn load<'a>(
                 (Some(folder), memories)
             }
             Ok(Err(message)) => return Err(refuse_unreachable(&message)),
-            Err(_) => return defer_unported("a linked project folder"),
+            Err(shape) => return defer_shape(shape),
         },
         None => (None, Vec::new()),
     };

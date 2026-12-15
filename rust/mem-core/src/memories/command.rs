@@ -10,6 +10,7 @@ pub(super) mod lifetimes;
 pub(super) mod scope;
 pub(super) mod screen;
 
+use super::Unsupported;
 use super::lifetimes::STORE_MARKER;
 use crate::config::Env;
 use crate::files::resolve;
@@ -117,6 +118,12 @@ pub fn defer<T>(why: &str) -> Result<T, Outcome> {
 /// Always: a hand-over because the behavior is not ported.
 pub fn defer_unported<T>(why: &'static str) -> Result<T, Outcome> {
     Err(Outcome::Defer(Deferral::new(Kind::Unported, why)))
+}
+
+/// # Errors
+/// Always: a hand-over for a location or link shape the resolver names (`shape` is its reason).
+pub fn defer_shape<T>(shape: Unsupported) -> Result<T, Outcome> {
+    Err(Outcome::Defer(Deferral::new(Kind::Unported, shape.0)))
 }
 
 /// # Errors
