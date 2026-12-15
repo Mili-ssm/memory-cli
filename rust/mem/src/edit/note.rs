@@ -139,6 +139,17 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Call::Mark(parse(rest).or_unparsed(&["note"], rest)?)
     };
     let env = Env::from_process();
+    // the sandbox's file rule comes first, as in Python's `_dispatch`: a body file outside the session's folders
+    let body_file = match &call {
+        Call::Edit(EditWords {
+            section: Some((_, file)),
+            ..
+        }) => vec![("body_file", *file)],
+        _ => Vec::new(),
+    };
+    if let Err(done) = cli::sandbox_gate(&env, "note", &body_file) {
+        return done;
+    }
     let root = match cli::writable_store_folder(root_arg, &env, "note") {
         Ok(root) => root,
         Err(done) => return done,
