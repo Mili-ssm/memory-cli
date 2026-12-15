@@ -109,6 +109,16 @@ pub(in crate::notes) enum Unread {
     Unjudged,
 }
 
+/// `Path(source)` as pathlib reads it: no empty name (it is `.`), no doubled or trailing separator, no `.` part.
+fn as_pathlib(source: &str) -> PathBuf {
+    let path: PathBuf = Path::new(source).components().collect();
+    if path.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        path
+    }
+}
+
 /// `common._read_body`: the text of a file or of standard input with LF ends and one at the end, or why not.
 pub(in crate::notes) fn body_text(
     source: &str,
@@ -117,7 +127,7 @@ pub(in crate::notes) fn body_text(
     let text = if source == "-" {
         stdin().ok_or(Unread::Unjudged)?
     } else {
-        read_text(Path::new(source))
+        read_text(&as_pathlib(source))
             .map_err(|why| Unread::Refused(format!("cannot read the body: {why}")))?
     };
     let first = text.split('\n').next().unwrap_or("");
@@ -135,14 +145,6 @@ pub(in crate::notes) fn body_text(
     } else {
         text + "\n"
     })
-}
-
-/// `common._read_body` of a file or of standard input: its text with LF ends and one at the end; `None` for what Python refuses.
-pub(in crate::notes) fn read_body(
-    source: &str,
-    stdin: &dyn Fn() -> Option<String>,
-) -> Option<String> {
-    body_text(source, stdin).ok()
 }
 
 /// The file a link of a part names, as `_target_problem` sees it: where it resolves and whether that is a note of

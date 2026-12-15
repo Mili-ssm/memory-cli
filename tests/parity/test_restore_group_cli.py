@@ -297,6 +297,27 @@ def test_a_member_marked_undone_is_not_undone_again(lone, machine, tmp_path):
     assert code == 0 and out.endswith("(1 files)\n")
 
 
+def stray_marker_listing(work: Path) -> None:
+    (store_of(work) / "knowledge" / "README.md").write_text(
+        "<!-- hub:index:start -->\n", encoding="utf-8", newline="\n"
+    )
+
+
+def test_an_index_python_refuses_after_the_undo_is_worded_as_python_words_it(
+    lone, machine, tmp_path
+):
+    """The members are put back, then the rebuild is refused: Python's message, the files already restored."""
+    log = stored_log(line(TOKEN, "old\n", sha(STORE_FILES[TOKEN])))
+
+    def setup(work: Path) -> None:
+        log(work)
+        stray_marker_listing(work)
+
+    [(code, out, err)] = outcomes((lone, machine, tmp_path), [restore("retry-with-a-token")], setup)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: knowledge/README.md: index markers must be exactly one")
+
+
 def renamed_paper_group(work: Path) -> None:
     """A renamed paper whose new file has a year the index cannot judge; the undo removes it and puts back a fine text."""
     (store_of(work) / PAPER).parent.mkdir(parents=True, exist_ok=True)

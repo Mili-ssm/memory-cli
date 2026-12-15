@@ -5,7 +5,8 @@
 //!
 //! The newest change may be a group action (a rename, unify or distinct of several files: entries sharing a
 //! `group`): then every file of the group is put back, or none (`_restore_group`). A log this port does not read as
-//! Python does goes to Python.
+//! Python does goes to Python. An index Python refuses after the undo is answered with its message; one only
+//! Python can word (a year beyond 128 bits, a name that is not UTF-8, topics it words itself) goes to Python.
 //! Every decision, the refusals included, is made before the first write; the write lock is taken as in Python,
 //! around the decision and the writes.
 
@@ -205,7 +206,13 @@ fn plan_group(store: &Path, label: String, logged: Logged) -> Result<Plan, Outco
         ));
     }
     let rebuild = !any_listing || dropped;
-    if rebuild && check_index_after(store, &after_undo(&kept)).is_err() {
+    // A refusal Python words (`Stop::Message`) is answered by the write path, after the undo, as Python raises it.
+    if rebuild
+        && matches!(
+            check_index_after(store, &after_undo(&kept)),
+            Err(Stop::Unsupported)
+        )
+    {
         return Err(Outcome::unported("an index this port does not judge"));
     }
     group_writable(store, &kept)?;
@@ -583,6 +590,7 @@ mod tests {
     fn the_index_is_judged_on_the_texts_the_undo_puts_back() {
         let dir = store();
         let paper = "literature/a/p.md";
+        write(dir.path(), "topics.yaml", "a: {}\n");
         let text = |year: &str| format!("---\ntitle: P\nyear: {year}\n---\nB\n");
         write(dir.path(), paper, &text("2020"));
         let big = text(&"9".repeat(40)).replace('\n', "\\n");

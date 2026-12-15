@@ -455,12 +455,29 @@ def test_a_refusal_is_worded_as_python_words_it_and_writes_nothing(case, lone, m
     assert snapshot(tmp_path / "m") == before, "a refusal wrote something"
 
 
-def test_a_body_that_cannot_be_read_is_refused_in_the_words_of_the_system(lone, machine, tmp_path):
-    code, out, err = unified(
-        (lone, machine, tmp_path), unify("alpha-note", "beta-note", body="missing.md")
-    )
+# pathlib reads an empty path as `.`, a folder; Windows opens a folder with EACCES and a path through a file with
+# ENOENT, where POSIX says EISDIR and ENOTDIR
+IS_A_DIRECTORY = "Permission denied" if os.name == "nt" else "Is a directory"
+NOT_A_DIRECTORY = "No such file or directory" if os.name == "nt" else "Not a directory"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("missing.md", None),
+        ("", IS_A_DIRECTORY),
+        (".", IS_A_DIRECTORY),
+        ("body.md/x", NOT_A_DIRECTORY),
+    ],
+    ids=str,
+)
+def test_a_body_that_cannot_be_read_is_refused_in_the_words_of_the_system(
+    body, reason, lone, machine, tmp_path
+):
+    code, out, err = unified((lone, machine, tmp_path), unify("alpha-note", "beta-note", body=body))
     assert (code, out) == (1, "")
     assert err.startswith("mem: cannot read the body: ")
+    assert reason is None or f"({reason})" in err
 
 
 def soft_nothing(work: Path) -> None:
@@ -622,6 +639,29 @@ DEFERRED = {
     "abbreviated-command": (["unif", "alpha-note", "beta-note", "--body-file", "body.md"], {}),
     "an-unreadable-note": (unify("alpha-note", "beta-note"), {"setup": unreadable_note}),
 }
+
+
+INDEX_REFUSED = {
+    "stray-start-marker": stored("knowledge/README.md", "<!-- hub:index:start -->\n"),
+    "doubled-start-marker": stored(
+        "knowledge/README.md",
+        "<!-- hub:index:start -->\n<!-- hub:index:start -->\n<!-- hub:index:end -->\n",
+    ),
+    "end-before-start": stored(
+        "knowledge/cache/README.md", "<!-- hub:index:end -->\n<!-- hub:index:start -->\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(INDEX_REFUSED))
+def test_a_store_whose_index_is_refused_is_unified_as_python_unifies_it(
+    case, lone, machine, tmp_path
+):
+    code, out, err = unified(
+        (lone, machine, tmp_path), unify("alpha-note", "beta-note"), INDEX_REFUSED[case]
+    )
+    assert (code, out) == (1, "")
+    assert err.startswith("mem: the unified notes have 1 problems, so nothing was written:\n")
 
 
 def test_a_store_without_its_marker_is_refused_as_python_refuses_it(lone, machine, tmp_path):
