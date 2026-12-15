@@ -267,6 +267,20 @@ def test_a_cold_start_writes_the_due_count_and_the_log(commands, shared, tmp_pat
 
 
 @ON_POSIX
+def test_a_sandboxed_hook_start_is_native_and_writes_what_python_writes(commands, shared, tmp_path):
+    """`MEM_SANDBOX=1` narrows the scope and skips the registry write: the files compared include the registry."""
+    sandboxed = native(
+        commands,
+        shared,
+        tmp_path / "sandboxed",
+        payload(shared),
+        "--hook",
+        env={"MEM_SANDBOX": "1"},
+    )
+    assert log_lines(sandboxed)[0]["hook"] == "session-index"
+
+
+@ON_POSIX
 def test_the_codex_host_is_logged_as_codex(commands, shared, tmp_path):
     path = os.pathsep.join([str(Path(commands["lone"][0]).parent), os.environ["PATH"]])
     out = native(
