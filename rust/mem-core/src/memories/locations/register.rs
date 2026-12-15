@@ -272,5 +272,8 @@ pub(crate) fn refresh(env: &Env, project: &Path, today: &str) -> Result<(), Unsu
     }
 }
 
+mod edit;
+pub use edit::{Edit, add, registry_file, remove};
+
 #[cfg(test)]
 mod tests;

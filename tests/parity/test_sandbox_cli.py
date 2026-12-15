@@ -110,6 +110,7 @@ SCOPED = {
     "lifetimes::run": ("lifetimes",),
     "search::run": ("search", "x"),
     "stats::run": ("stats",),
+    "projects::run": ("projects", "list"),
 }
 # class (b), writing handle commands: the same, and no registry write in a sandbox
 SCOPED |= {
