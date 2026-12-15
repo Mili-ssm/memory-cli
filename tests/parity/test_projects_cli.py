@@ -11,6 +11,7 @@ empty name or path, and any word that starts with a dash (the `=` forms and abbr
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,7 +28,6 @@ from parity.write_cli_world import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
@@ -61,7 +61,15 @@ def registered(
     def setup(work: Path) -> None:
         text = raw
         if text is None:
-            text = json.dumps(entries, indent=2).replace("@", json.dumps(str(work))[1:-1]) + "\n"
+            # Paths as Python writes them: `str(Path)` (Windows `\\` throughout, never `/` mixed in)
+            held = {
+                name: {
+                    key: str(Path(str(value).replace("@", str(work)))) if key == "path" else value
+                    for key, value in entry.items()
+                }
+                for name, entry in entries.items()
+            }
+            text = json.dumps(held, indent=2) + "\n"
         put(work / "home" / "data" / "projects.json", text)
 
     return setup
