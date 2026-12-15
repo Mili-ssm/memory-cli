@@ -18,9 +18,12 @@ from typing import TYPE_CHECKING
 import pytest
 from parity.curate_world import PROJECT_QUEUE, record
 from parity.write_cli_world import (
+    LAUNCHER,
+    TODAY,
     Call,
     Machine,
     compare,
+    environment,
     execute,
     init_project,
     pinned_env,
@@ -37,6 +40,10 @@ pytestmark = pytest.mark.slow
 REMOTE = "github.com/acme/linked"
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false"]
 LESSON = ["remember", "--kind", "lesson", "--claim", "Retries need idempotency keys."]
+ADD = [
+    *("project-synthesis", "add", "plans", "The plan"),
+    *("--paths", "src/a.py", "--body-file", "body.txt"),
+]
 SHOWN = "m:retries-need-idempotency-keys\tprojects/linked/retries-need-idempotency-keys.md\n"
 CURATE_QUEUE = {
     name: PROJECT_QUEUE[name] for name in ("cache-a", "cache-b", "cache-c", "gone-1", "gone-2")
@@ -124,6 +131,9 @@ def test_remember_finding_the_link_by_remote_records_it_in_the_registry(lone, ma
     run_one(lone, machine, tmp_path, LESSON, found)
     registry = json.loads((tmp_path / "m" / "home" / "data" / "projects.json").read_text("utf-8"))
     assert registry["proj"]["link"] == "linked"
+    assert (
+        registry["proj"]["seen"] == TODAY.isoformat()
+    )  # Python's `date.today()` is the pinned day too
 
 
 def test_a_second_remember_names_the_duplicate_in_the_linked_folder(lone, machine, tmp_path):
@@ -155,6 +165,54 @@ def test_remember_into_a_linked_folder_that_holds_a_memory_of_the_claim_refuses(
         seeded(found, {"retries-need-idempotency-keys": held}),
     )
     assert code == 3 and "retries-need-idempotency-keys" in err
+
+
+def test_a_busy_write_lock_leaves_the_link_found_by_remote_recorded(lone, machine, tmp_path):
+    """Python records the link while it resolves the folder, before it asks for the lock."""
+    outcomes = []
+    for command in ([str(LAUNCHER)], lone):
+        work = reset(machine, tmp_path / "m")
+        env = environment(machine, work, {})
+        hold = subprocess.Popen(
+            [*lone, "__hold-write-lock"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        assert hold.stdout is not None and hold.stdin is not None
+        assert hold.stdout.readline().strip() == "held"
+        try:
+            [(code, out, err)] = execute(command, machine, work, [Call(LESSON)])
+        finally:
+            hold.stdin.write("\n")
+            hold.stdin.flush()
+            hold.wait(timeout=30)
+        outcomes.append(((code, out, err), snapshot(work), work))
+    (py_run, py_files, _), (rs_run, rs_files, work) = outcomes
+    assert py_run[0] == 6
+    assert rs_run == py_run
+    assert rs_files == py_files
+    registry = json.loads((work / "home" / "data" / "projects.json").read_text("utf-8"))
+    assert registry["proj"]["link"] == "linked"
+
+
+RELATIVE_STORE = {"MEM_STORE": "../store"}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [LESSON, ["curate", "--project"], ADD],
+    ids=["remember", "curate", "synthesis-add"],
+)
+@LINKS
+def test_a_store_named_by_a_relative_path_is_resolved_as_python_does(
+    link, args, lone, machine, tmp_path
+):
+    """The link names a folder of the store, never a path: the only relative part is the store itself."""
+    setup = seeded(link, CURATE_QUEUE) if args[0] == "curate" else link
+    code, _, _ = run_one(lone, machine, tmp_path, args, setup, env=RELATIVE_STORE)
+    assert code == 0
 
 
 # --- curate ---------------------------------------------------------------------------------------------------------
@@ -191,11 +249,6 @@ def test_curate_over_a_linked_folder_without_records_says_nothing(lone, machine,
 
 
 # --- project synthesis ----------------------------------------------------------------------------------------------
-
-ADD = [
-    *("project-synthesis", "add", "plans", "The plan"),
-    *("--paths", "src/a.py", "--body-file", "body.txt"),
-]
 
 
 @LINKS
