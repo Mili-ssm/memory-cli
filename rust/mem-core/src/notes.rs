@@ -9,8 +9,10 @@ mod due;
 mod find;
 mod index;
 mod integrate;
+mod mark;
 mod meta;
 mod new;
+mod note_edit;
 mod passages;
 mod project_synthesis;
 mod recover;
@@ -40,6 +42,7 @@ pub use find::{
 pub use index::{Rendered, apply_index, check_index, check_index_after, render_pending};
 pub use integrate::candidates as integrate_candidates;
 pub use integrate::{IntegrateRowsRequest, Stamps, integrate_rows, integrate_stamps};
+pub use mark::{Request as MarkRequest, Verb as MarkVerb, mark_note};
 pub use new::{Request as NewRequest, new_note};
 pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages, source_text};
 pub use project_synthesis::{
