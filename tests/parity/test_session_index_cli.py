@@ -8,7 +8,7 @@ refreshes the project's `seen` date), so a case that wants no write starts from 
 due-note count cache is written by both sides: the cases of it compare the file's bytes and mode too.
 
 A binary with no `mem-py` beside it (`lone_commands`) runs every case that must be native: a deferral there fails. The
-cases the binary hands over (`--hook`, the Codex host with no `mem` on PATH, a due-count cache Python rewrites with
+cases the binary hands over (the Codex host with no `mem` on PATH, a due-count cache Python rewrites with
 floats, a parse error)
 run against the binary with `mem-py` beside it, which prints Python's text, and against the lone one, which must refuse.
 Skipped when the Rust binary or the `mem-py` launcher is missing.
@@ -695,7 +695,6 @@ def test_a_non_ascii_project_whose_name_has_a_suffix(lone_commands, tmp_path):
 # --- what is left to Python ---------------------------------------------------------------------------------------
 
 DEFERRED = {
-    "hook": ["--hook"],
     "text-limit": ["--list", "many"],
     "underscore-limit": ["--list", "1_0"],
     "spaced-limit": ["--list", " 3"],
@@ -725,7 +724,6 @@ def test_a_call_the_binary_does_not_answer_goes_to_python(
         shared,
         tmp_path,
         DEFERRED[name],
-        **({"warm": False} if name == "hook" else {}),
     )
     if code == 0:
         assert out
