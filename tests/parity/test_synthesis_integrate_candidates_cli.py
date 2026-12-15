@@ -6,7 +6,7 @@ through `mem-py`, resets again and runs the Rust binary; exit code, stdout bytes
 under the machine are compared. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
 deferral cases show that the binary writes nothing and hands the call over. A part the
 units parser does not read as Python does (a character whose class the port does not know, an escape that
-Python decodes into a replacement character or a `#`), a note or synthesis that does not load and every refusal of
+Python decodes into a `#`), a note or synthesis that does not load and every refusal of
 Python's are Python's. A rows file is a different call: native for `append` and `unit N` rows
 (`test_synthesis_integrate_cli.py`).
 """
@@ -233,6 +233,7 @@ CODE_AND_ACCENT_PARTS = {
     "escaped-space-and-accent": "One.[a](../knowledge/queue/caf%C3%A9%20x.md) Two.",
     "escaped-outside-a-note-folder": "One.[a](../other/x%20y.md) [b](http://x.org/%7Euser). Two.",
     "escaped-percent": "One.[a](../knowledge/queue/100%25.md) Two [b](../knowledge/queue/n1.md%20) three.",
+    "escaped-invalid-utf8": "Fact.[a](../knowledge/queue/n%ff.md) Two.[b](../knowledge/queue/n%C3.md)",
     "escaped-twice": "One.[a](../knowledge/queue/n%2531.md) Two.",
     "escaped-in-a-table": "| a | b |\n| --- | --- |\n| x. | y [n](../knowledge/queue/n%31.md) |",
     "escaped-hash-in-the-fragment": "One.[a](../knowledge/queue/n1.md#a%23b) Two.",
@@ -391,11 +392,10 @@ def defers(rig, args, *, oracle=True, **options):
 
 
 DEFERRED = {
-    # a class the port does not know (U+0301, Han), an escape Python decodes into U+FFFD or a `#`
+    # a class the port does not know (U+0301, Han), an escape Python decodes into a `#`
     "a-combining-accent": (CANDIDATES, with_part("A\u0301 bird.")),
     "a-han-part": (CANDIDATES, with_part("\u65e5\u672c fact.")),
     "a-dotless-i": (CANDIDATES, with_part("\u0131 bird.")),
-    "an-undecodable-escape": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%ff.md)")),
     "an-escape-that-makes-a-hash": (CANDIDATES, with_part("Fact.[a](../knowledge/queue/n%23x.md)")),
     "a-carriage-return": (CANDIDATES, with_part("Fact one.\r\nFact two.")),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD

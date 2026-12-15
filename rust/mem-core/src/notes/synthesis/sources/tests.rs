@@ -138,7 +138,6 @@ fn a_part_this_port_does_not_judge_has_no_problems_to_word() {
         "A \u{301} [3].\n",
         "A.\n\nSources: experience 2026-12-01 \u{301}\n",
         "A.[n](../knowledge/a/b%23.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
-        "A.[n](../knowledge/a/b%ff.md)\n\nSources: [n](../knowledge/a/ba.md)\n",
         "  \n",
     ] {
         assert!(problems(text, &stored).is_err(), "{text:?}");
@@ -160,6 +159,28 @@ fn a_part_with_code_carriage_returns_or_known_accents_is_judged() {
     }
     let found = problems("A `x` [3] \u{e9}.\n\nSources: nothing\n", &stored).expect("judged");
     assert_eq!(found.len(), 2, "{found:?}");
+}
+
+#[test]
+fn an_escape_decoded_into_a_replacement_character_is_judged() {
+    let text = "A.[n](../knowledge/a/b%ff.md)\n\nSources: [n](../knowledge/a/ba.md)\n";
+    let found = problems(text, &stored).expect("judged");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("reference ../knowledge/a/b\u{fffd}.md names a note"));
+}
+
+#[test]
+fn a_reference_that_a_second_unquoting_changes_is_not_judged() {
+    // Python resolves `references()` targets, already unquoted, and unquotes them again: `a%2541` names `aA`.
+    for text in [
+        "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/aA.md)\n",
+        "A.[x](../knowledge/a/a%2541.md)\n\nSources: [x](../knowledge/a/a%2541.md)\n",
+    ] {
+        assert!(problems(text, &stored).is_err(), "{text:?}");
+    }
+    // `%25u` decodes into `%u`, which stays as it is.
+    let text = "A.[x](../knowledge/a/a%25u.md)\n\nSources: [x](../knowledge/a/a%25u.md)\n";
+    assert!(problems(text, &stored).is_ok());
 }
 
 #[test]

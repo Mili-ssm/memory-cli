@@ -1,7 +1,7 @@
 //! `change_references` of `syntheses/edit.py` (`_RefEditor`), for `mem synthesis refs` and the one proposal
 //! `mem synthesis integrate` makes, an `add`: the reference to a note listed on the part's `Sources:` line goes at the end of one unit, after the
 //! references already there. The part is one this port reads as Python does (characters it knows, no escape Python
-//! decodes into a replacement character or a `#`): any other part gives `None`.
+//! decodes into a `#`, a NUL or a `\`): any other part gives `None`.
 
 use super::chars::all_known;
 use super::references;
@@ -31,7 +31,7 @@ pub(super) fn resolved(base: &Path, target: &str) -> Option<PathBuf> {
 }
 
 /// `_resolved(base, target)` for the links of the part and of its `Sources:` line: the target unquoted as
-/// `urllib.parse.unquote` does. `None` for an escape that Python decodes into a replacement character or a `#`, a
+/// `urllib.parse.unquote` does. `None` for an escape that Python decodes into a `#`, a
 /// NUL or a `\` (a separator on Windows only).
 fn resolved_unquoted(base: &Path, target: &str) -> Option<PathBuf> {
     let file = references::file_part(target)?;

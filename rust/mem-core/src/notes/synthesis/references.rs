@@ -21,10 +21,9 @@ const MIN_NOTE_PARTS: usize = 2;
 pub(super) struct Found {
     pub targets: Vec<String>,
     pub orphan: bool,
-    /// A link target with a `%` escape: Python reads it unquoted, which this port does not.
+    /// A link target with a `%`: the guards of an edit (`guard.rs`) leave such a part to Python.
     pub unjudged: bool,
-    /// A link target with a `%` escape that Python decodes with a replacement character, or into a `#`: this port
-    /// does not read it as Python does.
+    /// A link target with a `%` escape that Python decodes into a `#`: this port does not read it as Python does.
     pub undecodable: bool,
     /// The units in order: `[start, end)` offsets in the text (`Unit.span`).
     pub units: Vec<(usize, usize)>,
@@ -87,9 +86,9 @@ fn inline(raw: &str) -> Vec<(usize, usize, Option<&str>)> {
 }
 
 /// `units._file_part`: the file of a target, unquoted; `None` where this port does not read the escapes as Python
-/// does (a replacement character, or a `#` the escape makes: Python cut at the first `#` before it unquoted).
+/// does (a `#` the escape makes: Python cut at the first `#` before it unquoted).
 pub(super) fn file_part(target: &str) -> Option<String> {
-    let file = unquote(target.split('#').next().unwrap_or(""))?;
+    let file = unquote(target.split('#').next().unwrap_or(""));
     (!file.contains('#')).then_some(file)
 }
 
@@ -118,7 +117,7 @@ pub(super) fn is_ref(target: &str) -> bool {
         return false;
     }
     let file = target.split('#').next().unwrap_or("");
-    let decoded = unquote(file).unwrap_or_else(|| file.to_owned());
+    let decoded = unquote(file);
     let parts = normal_parts(&decoded);
     let parts: Vec<&str> = parts.into_iter().skip_while(|p| *p == "..").collect();
     parts.len() >= MIN_NOTE_PARTS

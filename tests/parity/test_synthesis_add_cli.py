@@ -847,6 +847,11 @@ JUDGED_ADD = {
     "code-in-the-sources-line": (part(f"One.[LRU]({LRU})", CITED + " `x`"), False),
     "two-tildes-are-no-fence": (part("A ~~ b [14] ~~ c."), True),
     "escaped-bracket-is-a-shown-number": (part("Write \\[15] here."), True),
+    "escaped-invalid-utf8-is-a-replacement-character": (
+        part("One.[x](../knowledge/cache/l%ffu.md)", CITED),
+        True,
+    ),
+    "escaped-percent-is-a-percent": (part("One.[x](../knowledge/cache/l%25u.md)", CITED), True),
     "escaped-link-is-a-link": (part(f"Write \\[x\\]({LRU}) here.", CITED), False),
     "accent-with-a-reference": (part(f"Líneas.[LRU]({LRU})", CITED), False),
     "accent-after-a-reference": (part(f"One.[LRU]({LRU}) Línea dos.", CITED), False),
@@ -907,9 +912,14 @@ def test_a_part_with_code_accents_or_carriage_returns_is_judged_as_python_judges
 
 UNJUDGED_ADD = {
     "escaped-into-a-hash": part("One.[x](../knowledge/cache/lru.md%23x)", CITED),
-    "escaped-invalid-utf8": part("One.[x](../knowledge/cache/l%ffu.md)", CITED),
-    "escaped-percent": part("One.[x](../knowledge/cache/l%25u.md)", CITED),
     "escaped-nul": part("One.[x](../knowledge/cache/l%00u.md)", CITED),
+    # Python unquotes a reference twice (`references()` then `_resolved`): `l%2572u` names `lru.md`
+    "reference-escaped-twice-names-a-listed-note": part(
+        "One.[x](../knowledge/cache/l%2572u.md)", CITED
+    ),
+    "reference-escaped-twice-names-an-unlisted-note": part(
+        "One.[x](../knowledge/cache/l%2572u.md)", UNLISTED
+    ),
     "escaped-source-into-a-hash": part("One.", "Sources: [x](../knowledge/cache/lru.md%23x)"),
 }
 
