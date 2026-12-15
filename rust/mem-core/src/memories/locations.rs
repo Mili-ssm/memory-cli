@@ -156,6 +156,26 @@ impl<'a> Locations<'a> {
         })
     }
 
+    /// `memory_folder` for a caller that makes the registry write Python makes on the way: a link found by remote
+    /// is the folder it names, with the recording left to [`Resolved::record`] (the caller makes it once its last
+    /// reason to hand the command over is behind it).
+    ///
+    /// # Errors
+    /// [`Refusal`] as [`Locations::linked`], except [`Refusal::Records`].
+    pub fn resolve_folder(&self, project: &Path) -> Result<Resolved, Refusal> {
+        match self.memory_folder(project) {
+            Ok(folder) => Ok(Resolved {
+                folder,
+                recording: None,
+            }),
+            Err(Refusal::Records(link)) => Ok(Resolved {
+                recording: Some((project.to_owned(), link.slug.clone())),
+                folder: link.folder,
+            }),
+            Err(other) => Err(other),
+        }
+    }
+
     /// `linked`: the link `project` resolves to, `None` for the local `.memory/`.
     ///
     /// # Errors
@@ -291,6 +311,30 @@ impl Locations<'_> {
                 Refusal::Unreachable(None)
             }
         })
+    }
+}
+
+/// A project's memory folder and the registry write Python makes while it resolves it (`_by_remote`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub folder: PathBuf,
+    /// The project and the slug Python records in the registry when it finds the link by remote.
+    recording: Option<(PathBuf, String)>,
+}
+
+impl Resolved {
+    /// Whether Python writes the registry while it resolves this folder.
+    #[must_use]
+    pub fn records(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// `set_registry_link`: the registry write of the resolution, as Python's two writes (the project, then its
+    /// link). Best effort, as Python. Nothing for a folder that needs none.
+    pub fn record(&self, env: &Env, today: &str) {
+        if let Some((project, slug)) = &self.recording {
+            register::set_link(env, project, today, slug);
+        }
     }
 }
 

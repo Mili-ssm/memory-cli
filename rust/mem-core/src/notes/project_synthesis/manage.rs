@@ -7,7 +7,9 @@
 //! line and refreshes no registry for these commands.
 
 use super::load::{self, Loaded, Part};
-use super::{FOLDER, NAMES, Outcome, check_paths, locate, plan, stale_warning, tree, write};
+use super::{
+    FOLDER, Located, NAMES, Outcome, check_paths, locate, plan, stale_warning, tree, write,
+};
 use crate::config::Env;
 use crate::files;
 use crate::memories::{defer_unported, done};
@@ -22,19 +24,20 @@ const NO_COMMIT: &str = "no-commit";
 
 /// Runs `mem project-synthesis list`: the answer, or `Defer` before anything was printed.
 #[must_use]
-pub fn list_parts(env: &Env, cwd: Option<&Path>) -> Outcome {
-    match list(env, cwd) {
-        Ok(outcome) | Err(outcome) => outcome,
+pub fn list_parts(env: &Env, cwd: Option<&Path>, today: &str) -> Outcome {
+    match locate(env, cwd) {
+        Ok(located) => located.settle(list(env, &located, today).unwrap_or_else(|answer| answer)),
+        Err(answer) => answer,
     }
 }
 
-fn list(env: &Env, cwd: Option<&Path>) -> Result<Outcome, Outcome> {
-    let (memory, top, _) = locate(env, cwd)?;
-    let loaded = load::load_each(&memory).or_else(defer_unported)?;
+fn list(env: &Env, located: &Located, today: &str) -> Result<Outcome, Outcome> {
+    let Located { memory, top, .. } = located;
+    let loaded = load::load_each(memory).or_else(defer_unported)?;
     let (mut out, mut err) = (String::new(), String::new());
     for (name, parts) in &loaded.found {
         for part in parts {
-            let state = tree::freshness(&top, part.commit.as_deref(), &part.paths);
+            let state = tree::freshness(top, part.commit.as_deref(), &part.paths);
             let _ = writeln!(
                 out,
                 "p:{name}#{}\t{}\t{}",
@@ -47,6 +50,7 @@ fn list(env: &Env, cwd: Option<&Path>) -> Result<Outcome, Outcome> {
     for (path, error) in &loaded.broken {
         let _ = writeln!(err, "mem: skipped {path}: {error}");
     }
+    located.record(env, today);
     Ok(done(out, err, i32::from(!loaded.broken.is_empty())))
 }
 
@@ -88,23 +92,23 @@ pub(super) fn existing(loaded: &Loaded) -> String {
 /// Runs `mem project-synthesis confirm`: the answer, or `Defer` before anything was written.
 #[must_use]
 pub fn confirm_part(env: &Env, cwd: Option<&Path>, reference: &str, today: &str) -> Outcome {
-    match confirm(env, cwd, reference, today) {
-        Ok(outcome) | Err(outcome) => outcome,
+    match locate(env, cwd) {
+        Ok(located) => {
+            located.settle(confirm(env, &located, reference, today).unwrap_or_else(|answer| answer))
+        }
+        Err(answer) => answer,
     }
 }
 
-fn confirm(
-    env: &Env,
-    cwd: Option<&Path>,
-    reference: &str,
-    today: &str,
-) -> Result<Outcome, Outcome> {
-    let (memory, top, head) = locate(env, cwd)?;
+fn confirm(env: &Env, located: &Located, reference: &str, today: &str) -> Result<Outcome, Outcome> {
+    let Located {
+        memory, top, head, ..
+    } = located;
     let (name, handle) = match split_ref(reference) {
         Ok(split) => split,
         Err(refusal) => return Ok(refusal),
     };
-    let loaded = load::load_each(&memory).or_else(defer_unported)?;
+    let loaded = load::load_each(memory).or_else(defer_unported)?;
     let broken = format!("{FOLDER}/{name}.md");
     if let Some((path, error)) = loaded.broken.iter().find(|(path, _)| *path == broken) {
         return Ok(refused(&format!("{path} cannot be read: {error}"), 1));
@@ -129,10 +133,10 @@ fn confirm(
         return defer_unported("a name Python refuses");
     };
     let path = memory.join(FOLDER).join(format!("{name}.md"));
-    if safe_io::refuse_symlink_chain(&memory, &path).is_err() {
+    if safe_io::refuse_symlink_chain(memory, &path).is_err() {
         return defer_unported("a path Python refuses");
     }
-    match check_paths(&top, &part.paths) {
+    match check_paths(top, &part.paths) {
         Ok(_) => {}
         Err(plan::Refusal::Python(why)) => {
             return Ok(refused(
@@ -145,6 +149,7 @@ fn confirm(
         Err(plan::Refusal::Unjudged(why)) => return defer_unported(why),
     }
     let text = restamped(&path, part, head.as_deref(), today)?;
+    located.record(env, today);
     if let Err(error) = write(&memory.join(FOLDER), &path, &text) {
         return Ok(done(
             String::new(),
@@ -154,7 +159,7 @@ fn confirm(
     }
     let uncommitted = head
         .as_deref()
-        .is_some_and(|h| tree::changed(&top, h, &part.paths));
+        .is_some_and(|h| tree::changed(top, h, &part.paths));
     let reference = format!("p:{name}#{handle}");
     let warning = if uncommitted {
         stale_warning(&reference)

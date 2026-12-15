@@ -276,3 +276,28 @@ fn a_store_that_is_not_a_folder_holds_no_link() {
         )))
     );
 }
+
+#[test]
+fn recording_a_resolution_writes_the_project_and_its_link_to_the_registry() {
+    let m = machine();
+    let resolved = super::Resolved {
+        folder: slug_folder(&m, "demo"),
+        recording: Some((m.project.clone(), "demo".to_owned())),
+    };
+    assert!(resolved.records());
+    resolved.record(&env(&m, &[]), "2026-12-06");
+    let text = fs::read_to_string(m.data.join("projects.json")).unwrap();
+    assert!(text.contains(r#""link": "demo""#) && text.contains(r#""seen": "2026-12-06""#));
+}
+
+#[test]
+fn a_resolution_that_records_nothing_writes_nothing() {
+    let m = machine();
+    let resolved = super::Resolved {
+        folder: m.project.join(".memory"),
+        recording: None,
+    };
+    assert!(!resolved.records());
+    resolved.record(&env(&m, &[]), "2026-12-06");
+    assert!(!m.data.join("projects.json").exists());
+}

@@ -6,10 +6,14 @@
 //! check, the `.git/info/exclude` line (project), the forbidden-terms list when it is missing (global), the one new
 //! file, the registry refresh (project), the usage line. A call this port cannot answer the way Python does (a
 //! claim a record from a transcript already holds, a text a scan refuses or cannot vouch for, a global write while the settle flag may start a
-//! run, a project the store links by its remote, a settings file whose problem only Python can word) is decided before the
+//! run, a settings file whose problem only Python can word) is decided before the
 //! first write and returns [`Outcome::Defer`] with the lock released. Every choice is made before the body file is
 //! read, and a body file that is not a regular file (standard input, a FIFO) defers up front, because Python
 //! could not read it again.
+//!
+//! A project the store links by its remote is written in its linked folder; the registry write Python makes while it
+//! finds the link (`Resolved::record`) is made once the call is past its last reason to hand over, and a refusal that
+//! follows the resolution is handed over, so the registry is written by one side only.
 //!
 //! A typed project call (no origin) that the owner's `link-remotes` file consents to link runs the native `mem
 //! projects link` first (`link.rs`), decided before any write. The link is the one write a deferral may follow:
@@ -29,9 +33,11 @@ use super::command::exclude::{self, Exclude};
 use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
-    Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_unported, done, in_read_only_store,
-    log_usage_line, plan_registry, refresh_registry, refuse_unreachable, run_locked, strict_date,
+    Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_shape, defer_unported, done,
+    in_read_only_store, log_usage_line, plan_registry, refresh_registry, refuse_unreachable,
+    run_locked, strict_date,
 };
+use super::locations::Resolved;
 use super::model::{short_problems, short_refusal};
 use super::{Memory, ORIGINS, REACHES, Scope, WEIGHTS, load_memories, valid_short, valid_topic};
 use crate::config::Env;
@@ -255,6 +261,20 @@ struct Target {
     /// The project root, for a project memory.
     project: Option<PathBuf>,
     folder: PathBuf,
+    /// The registry write Python makes while it finds the linked folder by remote, made before the call asks for the write lock.
+    resolved: Option<Resolved>,
+}
+
+impl Target {
+    fn records(&self) -> bool {
+        self.resolved.as_ref().is_some_and(Resolved::records)
+    }
+
+    fn record(&self, call: &Call) {
+        if let Some(resolved) = &self.resolved {
+            resolved.record(call.env, call.today);
+        }
+    }
 }
 
 struct Plan {
@@ -361,11 +381,12 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
     let Ok(Some(project)) = folders.project_root(call.cwd, None) else {
         return defer_unported("no project Python resolves without side effects");
     };
-    let folder = match folders.memory_folder_or_stop(&project) {
-        Ok(Ok(folder)) => folder,
+    let resolved = match folders.resolved_or_stop(&project) {
+        Ok(Ok(resolved)) => resolved,
         Ok(Err(message)) => return Err(refuse_unreachable(&message)),
-        Err(_) => return defer_unported("a linked project folder"),
+        Err(shape) => return defer_shape(shape),
     };
+    let folder = resolved.folder.clone();
     if in_read_only_store(call.store, &[&project, &folder]) {
         return defer_unported("a read-only store");
     }
@@ -373,6 +394,7 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
         scope: Scope::Project,
         project: Some(project),
         folder,
+        resolved: Some(resolved),
     })
 }
 
@@ -394,6 +416,7 @@ fn locate_global(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
         scope: Scope::Global,
         project: None,
         folder,
+        resolved: None,
     })
 }
 
@@ -481,15 +504,34 @@ fn join(head: &str, body: String) -> String {
 /// Everything up to the first write: the refusals Python prints, and every reason to hand the call over, in
 /// Python's order. The body is read last: every other reason to hand the call over is settled first.
 fn prepare(call: &Call, folders: &Folders) -> Result<Plan, Outcome> {
-    let Stored {
-        claim,
-        context,
-        short,
-    } = refusals(call)?;
+    let stored = refusals(call)?;
     let target = match call.scope {
         Scope::Global => locate_global(call, folders)?,
         Scope::Project => locate_project(call, folders)?,
     };
+    let recording = target.records();
+    // Python records a link it found by remote before it goes on, and its refusals after that point stand beside the
+    // write: this port hands them over, so the registry is written by one side only
+    plan_after_locating(call, folders, stored, target).map_err(|answer| {
+        if recording && !matches!(answer, Outcome::Defer(_)) {
+            Outcome::unported("a refusal after a link found by remote, which Python records")
+        } else {
+            answer
+        }
+    })
+}
+
+fn plan_after_locating(
+    call: &Call,
+    folders: &Folders,
+    stored: Stored,
+    target: Target,
+) -> Result<Plan, Outcome> {
+    let Stored {
+        claim,
+        context,
+        short,
+    } = stored;
     check_options(call)?;
     let checked = check_files(call, &target)?;
     let on = call.seen_on.unwrap_or(call.today);
@@ -603,6 +645,7 @@ fn apply(call: &Call, plan: &Plan) -> Result<Outcome, Outcome> {
         scope,
         project,
         folder,
+        ..
     } = &plan.target;
     let existing = load_memories(folder, *scope);
     if let Some(outcome) = deferral_by_records(call, plan, &existing) {
@@ -722,11 +765,17 @@ pub fn run(call: &Call) -> Remembered {
     // Python refuses two end flags after the link and before the lock, once its term check made the global list
     // what Python prints about the settings (`lifetimes_for`) comes right after that term check
     let outcome = match plan.end_refusal.take() {
+        Some(_) if plan.target.records() => {
+            Outcome::unported("a refusal after a link found by remote, which Python records")
+        }
         Some(refusal) => plan
             .screened
             .make_list()
             .map_or_else(|deferral| deferral, |()| plan.lifetimes.announced(refusal)),
         None => deferral_before_lock(call, &plan).unwrap_or_else(|| {
+            // Python records the link while it resolves the folder, before it asks for the lock: a busy lock
+            // leaves the registry written
+            plan.target.record(call);
             plan.lifetimes
                 .announced(run_locked(call.env, || apply(call, &plan)))
         }),

@@ -10,7 +10,7 @@ use crate::config::{Env, config_dir};
 use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
 use crate::memories::Unsupported;
-use crate::memories::locations::{Locations, Refusal, main_worktree};
+use crate::memories::locations::{Locations, Refusal, Resolved, main_worktree};
 use crate::platform::modes::owned_by_me;
 use crate::platform::safe_io::{SafeIoError, read_bounded};
 use crate::py::strip;
@@ -93,6 +93,22 @@ impl<'a> Folders<'a> {
     ) -> Result<Result<PathBuf, String>, Unsupported> {
         match self.locations.memory_folder(project) {
             Ok(folder) => Ok(Ok(folder)),
+            Err(Refusal::Unreachable(Some(message))) => Ok(Err(message)),
+            Err(refusal) => Err(refused(refusal)),
+        }
+    }
+
+    /// [`Folders::memory_folder_or_stop`] for a command that makes the registry write of a link found by remote
+    /// itself: the folder with that write left to the caller ([`Resolved::record`]).
+    ///
+    /// # Errors
+    /// [`Unsupported`] for what this port leaves to Python, named as the resolver names it.
+    pub(crate) fn resolved_or_stop(
+        &self,
+        project: &Path,
+    ) -> Result<Result<Resolved, String>, Unsupported> {
+        match self.locations.resolve_folder(project) {
+            Ok(resolved) => Ok(Ok(resolved)),
             Err(Refusal::Unreachable(Some(message))) => Ok(Err(message)),
             Err(refusal) => Err(refused(refusal)),
         }
