@@ -131,7 +131,8 @@ fn walk(nodes: &[Node], args: &[OsString], out: &mut Vec<OsString>) {
                 vec![long.into(), value.into()]
             }
             // `--for=` is `--for ''`: an empty word is a plain word for argparse (an option that takes one value reads it);
-            // an optional value keeps its form, which `--more=` and `--more ''` do not share across the versions
+            // an optional value keeps its `=` form: argparse reads both alike (3.12 and 3.15), but no command's own
+            // parser is known to read an empty optional value, so it stays handed over
             (Takes::One, Some("")) => vec![long.into(), "".into()],
             (Takes::One, None) => {
                 let value = words.next().map(|(_, value)| value);
