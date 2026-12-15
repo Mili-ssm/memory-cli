@@ -100,6 +100,7 @@ ARGV = {
     "edit::rename::run": ("rename", "note", "new-note"),
     "edit::unify::run": ("unify", "keep", "other", "--body-file", "body.md"),
     "edit::note::run": ("note", "dispute", "n", "--clear"),
+    "edit::import::run": ("import", "src"),
     "passages::run": ("passages", "x", "y"),
     "related::run": ("related", "x"),
     "review::run": ("review",),
