@@ -68,6 +68,7 @@ REFUSING = {
 }
 UNCHANGED = {
     "edit::rename::run": ("rename", "note", "new-note"),
+    "edit::note::run": ("note", "dispute", "note", "--clear"),
     "edit::split::run": ("synthesis", "split", "--status"),
     "find::run": ("find", "x"),
     "index::run": ("index",),
