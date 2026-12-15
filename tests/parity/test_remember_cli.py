@@ -665,11 +665,60 @@ def test_a_memory_with_characters_the_tables_may_disagree_on_hands_the_call_to_p
     deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
 
 
-def test_a_settings_problem_hands_the_call_to_python(lone, beside, machine, tmp_path):
+SETTINGS_PROBLEMS: dict[str, tuple[str, bytes, list[str]]] = {
+    "a-bad-entry": ("home/proj/.memory/mem-project.yaml", b"lifetimes:\n  lesson: 0\n", []),
+    "forget-after-below-lapsed": (
+        "home/store/mem-store.yaml",
+        b"lifetimes:\n  forget_after: 10\n",
+        [],
+    ),
+    "invalid-yaml": ("home/proj/.memory/mem-project.yaml", b"lifetimes: [\n", []),
+    "a-key-that-is-not-text": (
+        "home/config/agent-memory/settings.yaml",
+        b"lifetimes:\n  1: 3\n  null: 2\n",
+        [],
+    ),
+    "crlf-with-a-problem": (
+        "home/proj/.memory/mem-project.yaml",
+        b"lifetimes:\r\n  lesson: 0\r\n",
+        [],
+    ),
+    "two-end-flags": (
+        "home/proj/.memory/mem-project.yaml",
+        b"lifetimes:\n  lesson: 0\n",
+        ["--for", "3d", "--until", "2026-12-20"],
+    ),
+    "a-duplicate-claim": (
+        "home/proj/.memory/mem-project.yaml",
+        b"lifetimes:\n  lesson: 0\n",
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(SETTINGS_PROBLEMS))
+def test_the_problems_in_the_settings_are_printed_before_the_answer(case, lone, machine, tmp_path):
+    relative, text, extra = SETTINGS_PROBLEMS[case]
+
+    claim = "resume x" if case == "a-duplicate-claim" else "x y"
+
+    def setup(work: Path) -> None:
+        seeded("resume-x")(work)
+        path = work / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text)
+
+    [(_, _, err)] = compare(lone, machine, tmp_path, [Call([*LESSON, claim, *extra])], setup)
+    assert err.startswith("mem: ")
+
+
+def test_a_lone_carriage_return_in_the_settings_hands_the_call_to_python(
+    lone, beside, machine, tmp_path
+):
     def setup(work: Path) -> None:
         folder = work / "home" / "proj" / ".memory"
         folder.mkdir()
-        (folder / "mem-project.yaml").write_text("lifetimes:\n  lesson: 0\n", encoding="utf-8")
+        (folder / "mem-project.yaml").write_bytes(b"lifetimes:\r  lesson: 0\r")
 
     deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
 

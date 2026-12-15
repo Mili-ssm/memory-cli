@@ -10,7 +10,8 @@
 use crate::config::{Env, config_dir};
 use crate::memories::{KINDS, Scope};
 use crate::platform::safe_io::{SafeIoError, read_bounded};
-use crate::yaml::{Profile, Value, load};
+use crate::yaml::python::str_of;
+use crate::yaml::{Profile, Value, load, pyyaml_error};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -59,7 +60,7 @@ pub(in crate::memories) struct Layer {
     /// A problem whose text names a Python exception this port cannot name (a YAML error, an I/O error), or a
     /// name that is not text: the layer has a problem, but only Python can word it.
     pub unworded: bool,
-    /// The text holds a carriage return: the callers that word what they print leave it to Python.
+    /// The text holds a carriage return that is not part of a CRLF: the callers that word what they print leave it to Python.
     pub carriage_return: bool,
 }
 
@@ -83,6 +84,7 @@ impl Layer {
     }
 
     /// Whether Python would print any problem about this layer.
+    #[cfg(test)]
     pub(in crate::memories) fn problem(&self) -> bool {
         self.unworded || self.read_problem.is_some() || !self.problems.is_empty()
     }
@@ -144,7 +146,13 @@ fn entry(key: &str, value: &Value) -> Result<(&'static str, Option<i64>), String
 /// `parse`: the entries of the `lifetimes:` mapping of one settings text, and a problem for each thing skipped.
 fn parse(text: &str, name: String) -> Layer {
     let Ok(doc) = load(text, Profile::Safe) else {
-        return Layer::unworded(name);
+        return match pyyaml_error(text) {
+            Some((class, _)) => Layer {
+                problems: vec![format!("{name}: not valid YAML ({class})")],
+                ..Layer::empty(name)
+            },
+            None => Layer::unworded(name),
+        };
     };
     let mut layer = Layer::empty(name);
     let table = match &doc {
@@ -164,11 +172,18 @@ fn parse(text: &str, name: String) -> Layer {
         }
     };
     for (key, value) in pairs {
-        let Value::Str(key) = key else {
-            layer.unworded = true;
-            continue;
+        let key = match key {
+            Value::Str(key) => key.clone(),
+            // a key that is not text is no known key (the text of `str(key)` is never a key's name)
+            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Date(_) => {
+                str_of(key)
+            }
+            _ => {
+                layer.unworded = true;
+                continue;
+            }
         };
-        match entry(key, value) {
+        match entry(&key, value) {
             Ok(found) => layer.entries.push(found),
             Err(why) => layer
                 .problems
@@ -194,10 +209,14 @@ fn read_layer(path: &Path) -> Layer {
         return Layer::unworded(path.to_string_lossy().into_owned());
     };
     match read_small(path) {
-        Read::Text(text) => Layer {
-            carriage_return: text.contains('\r'),
-            ..parse(&text, name)
-        },
+        Read::Text(text) => {
+            // libyaml reads CRLF as LF; a lone CR is a break it words differently, left to Python
+            let lone = text.replace("\r\n", "").contains('\r');
+            Layer {
+                carriage_return: lone,
+                ..parse(&text.replace("\r\n", "\n"), name)
+            }
+        }
         Read::Missing => Layer::empty(name),
         Read::Problem(Some(why)) => Layer {
             read_problem: Some(format!("{name}: {why}")),
@@ -264,6 +283,26 @@ pub(in crate::memories) fn forget_below_lapsed(rows: &[Row]) -> Option<(&Row, i6
         .days
         .filter(|days| *days < lapsed)
         .map(|_| (forget, lapsed))
+}
+
+/// `lifetimes.load`'s `problems`, in Python's order: the files that could not be read (highest layer first), what
+/// each layer holds from the lowest, then the forget-after check. `rows` is `merged(layers)`.
+pub(in crate::memories) fn problems(layers: &[Layer], rows: &[Row]) -> Vec<String> {
+    let mut problems: Vec<String> = layers
+        .iter()
+        .filter_map(|layer| layer.read_problem.clone())
+        .collect();
+    for layer in layers.iter().rev() {
+        problems.extend(layer.problems.iter().cloned());
+    }
+    if let Some((forget, lapsed)) = forget_below_lapsed(rows) {
+        let (days, source) = (forget.days.unwrap_or_default(), &forget.source);
+        problems.push(format!(
+            "{source}: forget_after ({days}) is below lapsed ({lapsed}): capture and corroboration still read \
+             memories that search treats as forgotten"
+        ));
+    }
+    problems
 }
 
 #[cfg(test)]
@@ -344,9 +383,29 @@ mod tests {
 
     #[test]
     fn what_only_python_can_word_is_marked() {
-        for text in ["lifetimes: {state: 3\n", "lifetimes:\n  1: 3\n"] {
+        // a key that is a list or a map, and a YAML error libyaml does not vouch for (a second document)
+        for text in ["lifetimes:\n  [a]: 3\n", "a: 1\n---\nb: [\n"] {
             assert!(parsed(text).unworded, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_yaml_error_and_a_key_that_is_not_text_are_worded_as_python_words_them() {
+        assert_eq!(
+            parsed("lifetimes: {state: 3\n").problems,
+            vec!["f: not valid YAML (ParserError)".to_owned()]
+        );
+        assert_eq!(
+            parsed("lifetimes:\n  1: 3\n  null: 2\n  false: 1\n  2.5: 1\n  2026-12-01: 1\n")
+                .problems,
+            [
+                "f: lifetimes.1: unknown key",
+                "f: lifetimes.None: unknown key",
+                "f: lifetimes.False: unknown key",
+                "f: lifetimes.2.5: unknown key",
+                "f: lifetimes.2026-12-01: unknown key",
+            ]
+        );
     }
 
     #[test]

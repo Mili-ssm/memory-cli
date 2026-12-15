@@ -115,6 +115,18 @@ NATIVE: dict[str, tuple[Callable[[Path], None], str, list[str], dict[str, str]]]
     ),
     "problems-repeat-across-scopes": (together(put(STORE, BAD), put(USER, BAD)), "project", [], {}),
     "problems-in-the-project-file": (put(PROJECT, BAD), "project", [], {}),
+    "invalid-yaml": (put(STORE, "lifetimes: {state: 3\n"), "project", [], {}),
+    "invalid-yaml-in-the-project": (put(PROJECT, "lifetimes: [\n"), "project", [], {}),
+    "scanner-error": (put(USER, "lifetimes:\n  a: b: c\n"), "project", [], {}),
+    "keys-that-are-not-text": (
+        put(USER, "lifetimes:\n  1: 3\n  null: 2\n  false: 1\n  2.5: 1\n  2026-12-01: 1\n"),
+        "project",
+        [],
+        {},
+    ),
+    "crlf-file": (put(USER, b"lifetimes:\r\n  state: 3\r\n"), "project", [], {}),
+    "crlf-file-with-problems": (put(STORE, BAD.replace("\n", "\r\n").encode()), "project", [], {}),
+    "crlf-invalid-yaml": (put(STORE, b"lifetimes: {state: 3\r\n"), "project", [], {}),
     "document-not-a-mapping": (put(STORE, "- a\n- b\n"), "project", [], {}),
     "lifetimes-not-a-mapping": (put(USER, "lifetimes: 4\n"), "project", [], {}),
     "forget-below-lapsed": (put(STORE, "lifetimes:\n  forget_after: 10\n"), "project", [], {}),
@@ -195,10 +207,13 @@ def test_the_tables_show_the_layers_and_each_problem_once(lone, machine, tmp_pat
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 DEFERRED: dict[str, tuple[Callable[[Path], None], list[str], dict[str, str]]] = {
-    "invalid-yaml": (put(STORE, "lifetimes: {state: 3\n"), ["lifetimes"], {}),
-    "invalid-yaml-in-the-project": (put(PROJECT, "lifetimes: [\n"), ["lifetimes"], {}),
-    "a-key-that-is-not-text": (put(USER, "lifetimes:\n  1: 3\n  null: 2\n"), ["lifetimes"], {}),
-    "crlf-file": (put(USER, b"lifetimes:\r\n  state: 3\r\n"), ["lifetimes"], {}),
+    "yaml-error-libyaml-does-not-word-alone": (
+        put(STORE, "a: 1\n---\nb: [\n"),
+        ["lifetimes"],
+        {},
+    ),
+    "a-key-that-is-a-list": (put(USER, "lifetimes:\n  ? [a]\n  : 3\n"), ["lifetimes"], {}),
+    "a-lone-carriage-return": (put(USER, b"lifetimes:\r  state: 3\r"), ["lifetimes"], {}),
     "abbreviated-command-option": (put(STORE, GOOD), ["lifetimes", "--he"], {}),
     "stray-word": (put(STORE, GOOD), ["lifetimes", "now"], {}),
     "double-dash": (put(STORE, GOOD), ["lifetimes", "--"], {}),

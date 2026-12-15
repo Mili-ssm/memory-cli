@@ -10,7 +10,7 @@
 //! decided as `command::act` decides one memory, but the writes touch two records, so the driver is here.
 
 use super::command::act::{Call, refusal};
-use super::command::lifetimes::load_for;
+use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::{Outcome, decided_then_locked, defer_unported};
 use super::mark::with_note;
 use super::matching::flagged_words;
@@ -32,6 +32,8 @@ struct Decision {
     pair: Pair,
     observed: u64,
     session: Vec<Change>,
+    /// `lifetimes_for(args, keep.scope)`, loaded for every merge: what Python prints about it comes first.
+    lifetimes: Lifetimes,
 }
 
 /// One frontmatter change: the key, `None` removing it.
@@ -56,7 +58,11 @@ fn no_session(both: [&Memory; 2]) -> Result<(), Outcome> {
 
 /// `_merge_session_changes`, when either record comes from a session: the merged `sources`, and when the kept
 /// record is one, its standing once the merge gives it enough evidence or a new session.
-fn session_changes(call: &Call, located: &Located) -> Result<Vec<Change>, Outcome> {
+fn session_changes(
+    call: &Call,
+    located: &Located,
+    lifetimes: &Lifetimes,
+) -> Result<Vec<Change>, Outcome> {
     let (keep, drop) = (&located.first, &located.second);
     if ![keep, drop]
         .iter()
@@ -88,12 +94,6 @@ fn session_changes(call: &Call, located: &Located) -> Result<Vec<Change>, Outcom
         cwd: call.cwd,
     };
     sources.extend(edge_entries(&place, &folders, &sources)?);
-    let folder = located
-        .root()
-        .and_then(|root| folders.memory_folder(root).ok());
-    let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), keep.scope) else {
-        return defer_unported("settings Python reports problems about");
-    };
     let after = Memory {
         sources: sources.clone(),
         ..keep.clone()
@@ -135,7 +135,26 @@ pub fn pair_deferral(store: Option<&Path>, keep: &Memory, drop: &Memory) -> Resu
 /// Whether the global lifetimes (`lifetimes_for(args, "global")`) load without a problem Python would print.
 #[must_use]
 pub fn global_lifetimes_native(env: &Env, store: Option<&Path>) -> bool {
-    load_for(env, store, None, Scope::Global).is_some()
+    load_for(env, store, None, Scope::Global).is_some_and(|lifetimes| lifetimes.is_clean())
+}
+
+/// `lifetimes_for(args, keep.scope)`: the settings of the kept record's scope (a project's folder for a project
+/// record).
+fn lifetimes_of(call: &Call, located: &Located) -> Result<Lifetimes, Outcome> {
+    let keep = &located.first;
+    let folder = match (keep.scope, located.root()) {
+        (Scope::Project, Some(root)) => {
+            let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
+                return defer_unported("a location Python resolves with side effects");
+            };
+            folders.memory_folder(root).ok()
+        }
+        _ => None,
+    };
+    load_for(call.env, call.store, folder.as_deref(), keep.scope).map_or_else(
+        || defer_unported("a settings problem only Python can word"),
+        Ok,
+    )
 }
 
 /// Everything `cmd_merge` decides before its first write; `Err` is a deferral, or the refusal Python gives.
@@ -152,12 +171,14 @@ fn decide(call: &Call, drop: &str, force: bool) -> Result<Decision, Outcome> {
             ),
         ));
     }
+    let lifetimes = lifetimes_of(call, &pair)?;
     let observed = rewritable(keep, drop)?;
-    let session = session_changes(call, &pair)?;
+    let session = session_changes(call, &pair, &lifetimes)?;
     Ok(Decision {
         pair: pair.planned(call)?,
         observed,
         session,
+        lifetimes,
     })
 }
 
@@ -243,7 +264,9 @@ fn apply(call: &Call, decision: &Decision) -> Outcome {
         &decision.session,
         (call.today, now.as_str()),
     );
-    finish(call, "merge", pair, written)
+    decision
+        .lifetimes
+        .announced(finish(call, "merge", pair, written))
 }
 
 /// `mem merge KEEP DROP [--force]`. Nothing is written, and no lock is taken, when the answer is

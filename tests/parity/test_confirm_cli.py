@@ -1087,13 +1087,60 @@ def test_an_end_past_the_year_9999_goes_to_python_before_the_lock(args, lone, ma
     assert snapshot(work) == before and sorted(work.rglob("memory-write.lock")) == locks
 
 
-def test_the_bad_settings_of_a_layer_go_to_python_which_words_the_problem(
-    lone, beside, machine, tmp_path
-):
+PROJECT_SETTINGS = "home/proj/.memory/mem-project.yaml"
+USER_SETTINGS = "home/config/agent-memory/settings.yaml"
+STORE_SETTINGS = "home/store/mem-store.yaml"
+SETTINGS_PROBLEMS: dict[str, tuple[str, bytes, list[str]]] = {
+    "a-bad-entry": (PROJECT_SETTINGS, b"lifetimes:\n  finding: 0\n", ["confirm", "live-lesson"]),
+    "the-record-kind-is-the-bad-one": (
+        PROJECT_SETTINGS,
+        b"lifetimes:\n  finding: 0\n  bogus: 1\n",
+        ["confirm", "live-finding"],
+    ),
+    "forget-after-below-lapsed": (
+        STORE_SETTINGS,
+        b"lifetimes:\n  forget_after: 10\n",
+        ["confirm", "live-lesson"],
+    ),
+    "invalid-yaml": (PROJECT_SETTINGS, b"lifetimes: {state: 3\n", ["confirm", "live-lesson"]),
+    "a-key-that-is-not-text": (
+        USER_SETTINGS,
+        b"lifetimes:\n  1: 3\n  null: 2\n",
+        ["confirm", "live-lesson"],
+    ),
+    "crlf-with-a-problem": (
+        PROJECT_SETTINGS,
+        b"lifetimes:\r\n  finding: 0\r\n",
+        ["confirm", "live-lesson"],
+    ),
+    "a-refusal-after-the-problems": (
+        PROJECT_SETTINGS,
+        b"lifetimes:\n  finding: 0\n",
+        ["confirm", "live-lesson", "--note", "x"],
+    ),
+    "observe": (PROJECT_SETTINGS, b"lifetimes:\n  finding: 0\n", ["observe", "live-lesson"]),
+    "a-global-memory": (
+        STORE_SETTINGS,
+        b"lifetimes:\n  lesson: 0\n",
+        ["confirm", "--global", "g-lesson"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(SETTINGS_PROBLEMS))
+def test_the_problems_in_the_settings_are_printed_before_the_answer(case, lone, machine, tmp_path):
+    relative, text, args = SETTINGS_PROBLEMS[case]
+
     def setup(work: Path) -> None:
-        (work / "home" / "proj" / ".memory" / "mem-project.yaml").write_text(
-            "lifetimes:\n  finding: 0\n", encoding="utf-8"
-        )
+        (work / relative).write_bytes(text)
+
+    [(_, _, err)] = compare(lone, machine, tmp_path, [Call(args)], setup)
+    assert err.startswith("mem: ")
+
+
+def test_a_lone_carriage_return_in_the_settings_goes_to_python(lone, beside, machine, tmp_path):
+    def setup(work: Path) -> None:
+        (work / PROJECT_SETTINGS).write_bytes(b"lifetimes:\r  finding: 0\r")
 
     compare(beside, machine, tmp_path / "beside", [Call(["confirm", "live-lesson"])], setup)
     work = reset(machine, tmp_path / "lone")

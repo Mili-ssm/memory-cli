@@ -6,15 +6,14 @@
 //! The command runs in Python's order: the write lock, the memories of the project and of the global scope, the
 //! refusals, the scan of the note, the option checks, the log line, the writes, the registry refresh of the
 //! project, the usage line. Everything the port cannot answer the way Python does (a handle that is not in the
-//! chosen scope, so parents and children must be read, an unreadable record, settings Python would complain
-//! about, a registry it cannot write back, a note a scan refuses or cannot vouch for) is decided before the lock is taken and returns [`Outcome::Defer`], so the caller hands the whole
+//! chosen scope, so parents and children must be read, an unreadable record, settings with a problem only Python can word, a registry it cannot write back, a note a scan refuses or cannot vouch for) is decided before the lock is taken and returns [`Outcome::Defer`], so the caller hands the whole
 //! command to Python and no lock file or state folder exists. The decision is made again under the lock: what
 //! another writer changed meanwhile is read, and a refusal is answered there, as Python does.
 
 mod options;
 mod plan;
 
-use super::command::lifetimes::load_for;
+use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::scope::{self, Naming, Scopes};
 use super::command::screen::{Screened, screen_refusing};
 use super::command::{
@@ -78,6 +77,8 @@ struct Decision {
     verdict: Result<Plan, Outcome>,
     registry: Option<register::Planned>,
     root: Option<PathBuf>,
+    /// The settings Python loads after the scan: what it prints about them comes before the rest of its stderr.
+    lifetimes: Lifetimes,
 }
 
 fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
@@ -101,7 +102,7 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
         None => None,
     };
     let Some(lifetimes) = load_for(call.env, call.store, folder.as_deref(), kind_scope) else {
-        return defer_unported("settings Python reports problems about");
+        return defer_unported("a settings problem only Python can word");
     };
     let edges = |sources: &[String]| {
         let Ok(folders) = Folders::new(call.env, call.sandboxed) else {
@@ -135,6 +136,7 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
         verdict,
         registry,
         root,
+        lifetimes,
     })
 }
 
@@ -161,10 +163,14 @@ fn apply(call: &Call, decision: Decision) -> Outcome {
     if let Err(outcome) = decision.screened.make_list() {
         return outcome;
     }
-    let plan = match decision.verdict {
-        Ok(plan) => plan,
-        Err(refusal) => return refusal,
-    };
+    let lifetimes = &decision.lifetimes;
+    match decision.verdict {
+        Ok(ref plan) => lifetimes.announced(write(call, &decision, plan)),
+        Err(refusal) => lifetimes.announced(refusal),
+    }
+}
+
+fn write(call: &Call, decision: &Decision, plan: &Plan) -> Outcome {
     let memory = &decision.memory;
     let failed = |message: &str| refuse(message);
     if plan.log
@@ -188,8 +194,8 @@ fn apply(call: &Call, decision: Decision) -> Outcome {
         ("scope", Json::Str(memory.scope.name().to_owned())),
     ];
     log_usage_line(call.store, &entry, call.env, call.cwd);
-    let stdout = match plan.report {
-        Report::Observed { end_chosen } => observed_lines(memory, &after, call.today, end_chosen),
+    let stdout = match &plan.report {
+        Report::Observed { end_chosen } => observed_lines(memory, &after, call.today, *end_chosen),
         Report::Lines(lines) => format!("{}\n", lines.join("\n")),
     };
     done(stdout, String::new(), if plan.repeated { 3 } else { 0 })
