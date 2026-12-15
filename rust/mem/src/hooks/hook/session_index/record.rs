@@ -10,7 +10,7 @@ const RECORD_NAME: &str = "plugin-root";
 
 /// Whether `record_root` has nothing to write: there is no plugin folder (a standalone CLI), or the record holds its
 /// path already. `false` also when this port cannot tell (a path Python would spell another way).
-pub(super) fn is_current(env: &Env) -> bool {
+pub(in crate::hooks) fn is_current(env: &Env) -> bool {
     let state = config::state_dir(env);
     let Some(root) = config::plugin_root(env) else {
         return true;

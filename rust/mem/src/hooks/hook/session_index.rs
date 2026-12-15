@@ -15,9 +15,9 @@
 
 mod check_cache;
 mod child;
-mod log;
+pub(in crate::hooks) mod log;
 mod options;
-mod record;
+pub(in crate::hooks) mod record;
 mod sweep;
 
 use super::{input, status};
