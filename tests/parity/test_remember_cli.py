@@ -722,16 +722,16 @@ def test_a_lone_carriage_return_in_the_settings_hands_the_call_to_python(
     deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"])], setup)
 
 
-def test_a_project_inside_a_read_only_store_hands_the_call_to_python(
-    lone, beside, machine, tmp_path
-):
+def test_a_project_inside_a_read_only_store_is_refused(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
         (work / "home" / "store" / "proj").mkdir()
 
     project = {"MEM_PROJECT": str(machine.root / "home" / "store" / "proj")}
-    err = deferred((lone, beside), machine, tmp_path, [Call([*LESSON, "x y"], env=project)], setup)
-    assert "mem-py" in err
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call([*LESSON, "x y"], env=project)], setup
+    )
+    assert code == 2 and not out and "this project is the store" in err
 
 
 def test_the_write_lock_held_by_another_process_gives_the_busy_answer(lone, machine, tmp_path):

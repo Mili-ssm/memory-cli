@@ -1168,31 +1168,14 @@ def test_a_registry_the_port_cannot_write_back_goes_to_python_before_the_record_
     assert "mem-py" in err and snapshot(work) == before
 
 
-def test_a_read_only_store_goes_to_python(lone, beside, machine, tmp_path):
+def test_a_record_in_a_read_only_store_is_refused_as_python_refuses_it(lone, machine, tmp_path):
     def setup(work: Path) -> None:
         (work / "home" / "store" / "mem-store.yaml").unlink()
 
-    calls = [Call(["confirm", "--global", "g-lesson"], env={"MEM_MEMORIES": "STORE/memories"})]
-
-    # MEM_MEMORIES is resolved against the copy: spell it out
-    def spelled(command: list[str], work: Path) -> list[Run]:
-        return execute(
-            command,
-            machine,
-            work,
-            [Call(calls[0].args, env={"MEM_MEMORIES": str(work / "home" / "store" / "memories")})],
-        )
-
-    outcomes = []
-    for command in ([str(LAUNCHER)], lone):
-        work = reset(machine, tmp_path / "m")
-        setup(work)
-        before = snapshot(work)
-        outcomes.append((spelled(command, work), snapshot(work) == before))
-    (py_run, py_unchanged), (rs_run, rs_unchanged) = outcomes
-    assert py_unchanged and rs_unchanged
-    assert "read-only" in py_run[0][2] and "mem-py" in rs_run[0][2]
-    del beside
+    env = {"MEM_MEMORIES": str(machine.root / "home" / "store" / "memories")}
+    calls = [Call(["confirm", "--global", "g-lesson"], env=env)]
+    [(code, out, err)] = compare(lone, machine, tmp_path, calls, setup)
+    assert code == 2 and not out and "the memories folder is inside the store" in err
 
 
 def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(
