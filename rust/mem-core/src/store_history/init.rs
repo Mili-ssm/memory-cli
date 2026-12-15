@@ -31,8 +31,9 @@ const IGNORED_FILES: [&str; 7] = [
 /// the file is there and holds every line.
 #[must_use]
 pub fn ignore_append(existing: Option<&str>) -> Option<String> {
-    let mut wanted: Vec<String> = LOCAL_DIRS.iter().map(|name| format!("{name}/")).collect();
-    wanted.sort();
+    let mut names = LOCAL_DIRS.to_vec();
+    names.sort_unstable();
+    let mut wanted: Vec<String> = names.iter().map(|name| format!("{name}/")).collect();
     wanted.extend(IGNORED_FILES.iter().map(|line| (*line).to_owned()));
     let text = existing.unwrap_or("");
     let have = splitlines(text);

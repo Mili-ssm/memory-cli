@@ -4,8 +4,8 @@
 //! The refusals are Python's words, all decided from reads before the first write. What this port does not match
 //! goes to `mem-py` before anything is written: a folder given with `~`, an empty or option-like word, no git on
 //! `PATH`, a store path Python prints in another form, a name in the tree that is not text, and a `.gitignore` that
-//! is not a plain UTF-8 file (a link, a folder, bytes Python cannot decode). A failure of a git step is answered
-//! with Python's words (`mem: history: <text>`, exit 1) after the steps before it, as in Python.
+//! is not a plain UTF-8 file (a link, a folder, bytes Python cannot decode) or cannot be appended to. A failure of a
+//! git step is answered with Python's words (`mem: history: <text>`, exit 1) after the steps before it, as in Python.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
@@ -76,6 +76,21 @@ fn gitignore(store: &Path) -> Result<Option<String>, Deferral> {
     }
 }
 
+/// Python's append to `.gitignore` raises (a `PermissionError` traceback after `git init`) when the file is there and
+/// cannot be opened for appending; the open writes nothing, so it is asked before the first git step.
+fn appendable(store: &Path) -> Result<(), Deferral> {
+    let path = store.join(".gitignore");
+    if path.exists()
+        && std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .is_err()
+    {
+        return cli::unported("a .gitignore that cannot be appended to");
+    }
+    Ok(())
+}
+
 /// `time.time()`: the real clock, for the age of a left-over `index.lock`.
 fn unix_now() -> f64 {
     SystemTime::now()
@@ -101,6 +116,9 @@ pub(super) fn run(word: Option<&str>, root_arg: Option<&str>) -> Handled {
         return cli::unported("a name in the tree that is not text");
     }
     let ignore = ignore_append(gitignore(&store)?.as_deref());
+    if ignore.is_some() {
+        appendable(&store)?;
+    }
     let state = config::state_dir(&env);
     let request = Init {
         store: &store,
