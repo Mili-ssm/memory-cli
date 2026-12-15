@@ -58,6 +58,7 @@ const COMMANDS: &[Command] = &[
     edit::integrate::run,
     edit::unify::run,
     edit::note::run,
+    edit::import::run,
     show::run,
     find::run,
     index::run,
