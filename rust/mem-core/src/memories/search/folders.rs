@@ -10,7 +10,7 @@ use crate::config::{Env, config_dir};
 use crate::files::resolve;
 use crate::files::{is_dir, is_file, is_link};
 use crate::memories::Unsupported;
-use crate::memories::locations::{Locations, Refusal, Resolved, main_worktree};
+use crate::memories::locations::{Entry, Locations, Refusal, Resolved, main_worktree};
 use crate::platform::modes::owned_by_me;
 use crate::platform::safe_io::{SafeIoError, read_bounded};
 use crate::py::strip;
@@ -125,6 +125,13 @@ impl<'a> Folders<'a> {
             Err(Refusal::Unreachable(_)) => Ok(None),
             Err(refusal) => Err(refused(refusal)),
         }
+    }
+
+    /// The registered projects, in registry order.
+    pub(crate) fn registry(&self) -> Result<&[Entry], Unsupported> {
+        self.locations
+            .registry()
+            .map_err(|_| Unsupported::new("a registry of projects Python words itself"))
     }
 
     /// The memory folder of the project registered as `name`; `None` when no such project is registered.
