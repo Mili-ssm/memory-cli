@@ -152,8 +152,9 @@ pub(crate) fn resolve_store(
 /// Whether a sandboxed session makes Python answer first. Only `projects link`/`unlink` ask it now, and then refuse
 /// natively ([`projects_refusal`]).
 /// The commands that resolve memory locations (`memories`, `search`, `show`, `curate`, `remember`, `settle`, `project-synthesis`, the handle-based writes, `hook`, `session-index`) do not ask:
-/// they pass `sandbox::active` to the location resolution, which drops the link, parents and children. `memories`,
-/// `new`, `synthesis` and `project-synthesis` also ask [`sandbox_gate`] for Python's refusal table.
+/// they pass `sandbox::active` to the location resolution, which drops the link, parents and children. The commands
+/// with a file option or a refused option (`memories`, `search`, `show`, `new`, `unify`, `import`, `synthesis`,
+/// `synthesis integrate`, `project-synthesis`) ask [`sandbox_gate`] for Python's refusal table first.
 pub(crate) fn defers_for_sandbox(env: &Env) -> bool {
     sandbox::active(env)
 }
