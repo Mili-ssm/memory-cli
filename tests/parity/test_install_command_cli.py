@@ -67,12 +67,17 @@ def run(
     (world / "home").mkdir(parents=True)
     (world / "bin").mkdir()
     setup(world)
-    env = {"HOME": str(world / "home"), "PYTHONUTF8": "1", "PATH": str(world / "home")}  # no `mem-py` on it
+    env = {
+        "HOME": str(world / "home"),
+        "PYTHONUTF8": "1",
+        "PATH": str(world / "home"),
+    }  # no `mem-py` on it
     if os.name == "nt":  # Python and the binary cannot start without them
         env |= {"USERPROFILE": str(world / "home"), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
         env["PATH"] = os.environ.get("PATH", "")
+    done = None
     for _ in range(times):
-        done = subprocess.run(  # noqa: S603 - the binary under test
+        done = subprocess.run(
             [*command, "install-command", *argv],
             cwd=world,
             env=env,
@@ -80,6 +85,7 @@ def run(
             check=False,
             timeout=60,
         )
+    assert done is not None
     mask = str(world).encode()
 
     def masked(data: bytes) -> str:
@@ -111,9 +117,7 @@ def test_a_bin_dir_alone_still_refuses_and_touches_nothing(tmp_path, lone):
 
 
 def test_it_removes_every_launcher_of_an_older_plugin(tmp_path, lone):
-    code, out, err, files = both(
-        lone, tmp_path, ["--remove", "--bin-dir", "bin"], ours(*LAUNCHERS)
-    )
+    code, out, err, files = both(lone, tmp_path, ["--remove", "--bin-dir", "bin"], ours(*LAUNCHERS))
     assert (code, err) == (0, "")
     assert out.count("removed ") == 3
     assert not any(key.startswith("bin/") for key in files)
@@ -187,7 +191,7 @@ def test_a_launcher_with_other_line_ends_is_still_ours(tmp_path, lone, newline):
         MARKER + "\n",
         "#!/bin/sh\n\n" + MARKER + "\n",
         "#!/bin/sh\n" + MARKER + " \n",
-        "#!/bin/sh " + MARKER + "\n",
+        "#!/bin/sh" + chr(0x2028) + MARKER + "\n",
         "",
     ],
     ids=["first-line", "third-line", "trailing-space", "unicode-separator", "empty"],
@@ -276,7 +280,7 @@ def test_an_unremovable_launcher_is_reported_and_the_others_still_go(tmp_path, l
         ["--remove", "--bin-dir", "a", "--bin-dir", "bin"],
         ["--remove", "--bin-d", "bin"],
     ],
-    ids=lambda a: " ".join(a),
+    ids=" ".join,
 )
 def test_the_spellings_argparse_accepts_are_answered_natively(tmp_path, lone, argv):
     _, out, _, files = both(lone, tmp_path, argv, ours(*LAUNCHERS))
@@ -300,7 +304,7 @@ HANDED_OVER = [
 ]
 
 
-@pytest.mark.parametrize("argv", HANDED_OVER, ids=lambda a: " ".join(a))
+@pytest.mark.parametrize("argv", HANDED_OVER, ids=" ".join)
 def test_what_the_binary_leaves_to_python_writes_nothing_alone(tmp_path, lone, argv):
     _, out, _, files = run(lone, tmp_path / "alone", argv, ours(*LAUNCHERS))
     assert "removed" not in out
@@ -310,7 +314,7 @@ def test_what_the_binary_leaves_to_python_writes_nothing_alone(tmp_path, lone, a
     assert set(files) == {"bin", "home", *(f"bin/{name}" for name in LAUNCHERS)}
 
 
-@pytest.mark.parametrize("argv", HANDED_OVER, ids=lambda a: " ".join(a))
+@pytest.mark.parametrize("argv", HANDED_OVER, ids=" ".join)
 def test_what_the_binary_leaves_to_python_is_python_beside_mem_py(tmp_path, beside, argv):
     python = run([str(LAUNCHER)], tmp_path / "python", argv, ours(*LAUNCHERS))
     handed = run(beside, tmp_path / "beside", argv, ours(*LAUNCHERS))

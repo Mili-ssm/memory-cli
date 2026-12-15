@@ -13,6 +13,7 @@ use mem_core::files;
 use mem_core::platform::text_mode;
 use mem_core::py;
 use std::ffi::OsString;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 const MARKER: &str = "# agent-memory launcher (mem install-command)";
@@ -86,20 +87,27 @@ fn strerror(error: &std::io::Error) -> String {
 fn remove_one(target: &Path, shown: &str, report: &mut Report) {
     let exists = target.exists() || files::is_link(target);
     if exists && !is_ours(target) {
-        report.err +=
-            &format!("mem: {shown} exists and is not an agent-memory launcher; left untouched\n");
+        let _ = writeln!(
+            report.err,
+            "mem: {shown} exists and is not an agent-memory launcher; left untouched"
+        );
         return;
     }
     if exists && let Err(error) = std::fs::remove_file(target) {
-        report.err += &format!("mem: could not remove {shown}: {}\n", strerror(&error));
+        let _ = writeln!(
+            report.err,
+            "mem: could not remove {shown}: {}",
+            strerror(&error)
+        );
         report.failed = true;
         return;
     }
-    report.out += &if exists {
-        format!("removed {shown}\n")
+    let verb = if exists {
+        "removed"
     } else {
-        format!("nothing to remove at {shown}\n")
+        "nothing to remove at"
     };
+    let _ = writeln!(report.out, "{verb} {shown}");
 }
 
 /// Each launcher's path and the text Python prints for it; `None` when Python must answer: a text it cannot print
