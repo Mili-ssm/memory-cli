@@ -1,4 +1,6 @@
 //! A hand-over after the first write rolls the store back first, so Python can import from scratch.
+//! Unix only: the forced failure is a store path with two leading slashes, which Windows reads otherwise.
+#![cfg(unix)]
 
 use super::{Outcome, Request, import_notes};
 use crate::config::Env;

@@ -285,5 +285,5 @@ pub fn import_notes(call: &Request) -> Outcome {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
