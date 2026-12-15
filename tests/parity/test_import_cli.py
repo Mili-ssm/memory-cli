@@ -270,7 +270,7 @@ def test_a_file_with_a_secret_or_a_forbidden_term_is_flagged_and_still_copied(
             ),
         ],
         ["import", "../store"],
-        ["import", "../store/knowledge"],
+        ["import", os.path.join("..", "store", "knowledge")],
         ["import", "../.."],
     ],
     ids=" ".join,
