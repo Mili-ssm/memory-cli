@@ -173,6 +173,10 @@ def test_add_registers_a_folder_under_its_own_name(lone, machine, tmp_path):
     assert code == 0 and out.replace("\\", "/") == "gamma\tWORK/home/gamma\n"
 
 
+def test_add_expands_a_home_folder_as_python_does(lone, machine, tmp_path):
+    native(lone, machine, tmp_path, ["projects", "add", "~/gamma"], setup=folders("gamma"))
+
+
 def test_add_with_the_name_spelled_as_argparse_reads_it(lone, machine, tmp_path):
     native(
         lone,

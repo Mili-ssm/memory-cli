@@ -1,9 +1,9 @@
 //! Mirrors `memory_cli/commands/projects.py` (`_projects_list`, `_projects_add`, `_projects_remove`).
 //!
-//! `mem projects list`, `mem projects add PATH [--name NAME]` and `mem projects remove NAME`, native with the option
-//! spelled in full, its value in the next word and not starting with a dash. `=` forms, abbreviations, `--help`, an
-//! unknown option, a word that starts with a dash and every case `mem_core::memories::project_registry` leaves to
-//! Python go to `mem-py` unchanged: the decision is made before the first write. `children`, `link` and `unlink`
+//! `mem projects list`, `mem projects add PATH [--name NAME]` and `mem projects remove NAME`. `main.rs` hands this
+//! parser the canonical argv (`cli::canonical`), so `--name=NAME` and an abbreviated `--na` arrive spelled in full;
+//! a value that starts with a dash, `--help`, an unknown option and every case `mem_core::memories::project_registry`
+//! leaves to Python go to `mem-py` unchanged: the decision is made before the first write. `children`, `link` and `unlink`
 //! are other modules' (`children` is Python's).
 
 use crate::cli;
