@@ -228,11 +228,9 @@ fn target_root(call: &Call, folders: &Folders, here: &Path, to: &str) -> Result<
     }
     let wanted = resolve(&here.join(to));
     let (children, skipped) = unsupported(folders.children_and_skipped(here))?;
-    if windows_may_match(
-        &wanted,
-        here,
-        children.iter().map(|child| child.path.as_path()),
-    ) {
+    // the registry, not only the children: a child spelled in another case is no child to an exact `starts_with`
+    let registered = folders.registered_paths();
+    if windows_may_match(&wanted, here, registered.iter().map(PathBuf::as_path)) {
         return defer_unported("a project path Windows compares without case or by drive");
     }
     if let Some(child) = children
