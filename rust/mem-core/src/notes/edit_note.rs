@@ -348,6 +348,6 @@ mod tests {
     #[test]
     fn the_topics_are_stripped_without_empty_or_repeated_ones() {
         assert_eq!(listed(" a , b,,a ,"), ["a", "b"]);
-        assert!(listed(" , ").is_empty());
+        assert_eq!(listed(" , ").len(), 0);
     }
 }
