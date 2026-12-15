@@ -60,14 +60,9 @@ enum Verdict {
     Merge,
 }
 
-/// `_curate_merge_refusal`: why two memories must not be merged automatically.
+/// `_curate_merge_refusal`: why two memories must not be merged automatically. Its "the same memory twice" and
+/// "different scopes" never reach here: `curate_pair` defers the first and refuses the second in `_memory_of`'s words.
 fn merge_refusal(a: &Memory, b: &Memory) -> Option<String> {
-    if a.handle == b.handle {
-        return Some("the same memory twice".to_owned());
-    }
-    if a.scope != b.scope {
-        return Some("different scopes".to_owned());
-    }
     for m in [a, b] {
         if m.status != "active" || m.superseded_by.is_some() {
             return Some(format!("m:{} is {}", m.handle, m.status));
@@ -86,8 +81,7 @@ fn last_error(stderr: &str, default: &str) -> String {
     stderr
         .lines()
         .map(|line| py::strip(line.strip_prefix("mem: ").unwrap_or(line)).to_owned())
-        .filter(|line| !line.is_empty())
-        .next_back()
+        .rfind(|line| !line.is_empty())
         .unwrap_or_else(|| default.to_owned())
 }
 
@@ -154,7 +148,7 @@ pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
             Verdict::Left(format!("not a safe action ({})", action.words[0]))
         });
     }
-    let (mut out, mut applied, mut left) = (String::new(), 0, 0);
+    let (mut printed, mut applied, mut left) = (Vec::new(), 0, 0);
     for (action, verdict) in actions.iter().zip(verdicts) {
         let why = match verdict {
             Verdict::Left(why) => Some(why),
@@ -165,22 +159,22 @@ pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
             ) {
                 Outcome::Done { code: 0, .. } => None,
                 Outcome::Done { stderr, .. } => Some(last_error(&stderr, "the merge was refused")),
-                deferral => return deferral,
+                deferral @ Outcome::Defer(_) => return deferral,
             },
         };
         match why {
             None => {
                 applied += 1;
-                out.push_str(&format!("applied\t{}\n", action.line));
+                printed.push(format!("applied\t{}", action.line));
             }
             Some(why) => {
                 left += 1;
-                out.push_str(&format!("left\t{}\t{why}\n", action.line));
+                printed.push(format!("left\t{}\t{why}", action.line));
             }
         }
     }
-    out.push_str(&format!("applied {applied}, left {left}\n"));
-    done(out, String::new(), 0)
+    printed.push(format!("applied {applied}, left {left}"));
+    done(printed.join("\n") + "\n", String::new(), 0)
 }
 
 #[cfg(test)]

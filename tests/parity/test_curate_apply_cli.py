@@ -55,15 +55,11 @@ PROJECT = {
     "d1": record("Prefer small commits"),
     "d2": record("Prefer short commits"),
     "gone": record("Prefer small commits", status="forgotten", forgotten=TODAY.isoformat()),
-    "old": record(
-        "Prefer small commits", status="superseded", superseded_by="d1"
-    ),
+    "old": record("Prefer small commits", status="superseded", superseded_by="d1"),
     "moved": record("Prefer small commits", moved_to="'../x/m:moved'"),
     "e1": record("Café ñandú ✓"),
     "e2": record("café ñandú ✓"),
-    "session": record(
-        "Prefer small commits", origin="transcript", sources="\n- session s1"
-    ),
+    "session": record("Prefer small commits", origin="transcript", sources="\n- session s1"),
     "g-twin": record("Global twin rule"),
 }
 GLOBAL = {
@@ -141,8 +137,8 @@ APPLIED = {
     "lone-carriage-return": "merge m:a1 m:a2\rmerge m:c1 m:c2\r",
     "a-record-from-a-session": "merge m:d1 m:session\n",
     "an-ascii-input-under-any-encoding": "merge m:a1 m:a2\n",
-    "unicode-spaces": "merge m:a1 m:a2\n",
-    "other-line-breaks": "merge m:a1 m:a2\x0cmerge m:c1 m:c2 ",
+    "unicode-spaces": "merge\u00a0m:a1\u2003m:a2\n",
+    "other-line-breaks": "merge m:a1 m:a2\x0cmerge m:c1 m:c2\u2028",
 }
 
 
@@ -212,7 +208,15 @@ def test_a_malformed_line_applies_nothing_and_is_refused(case, lone, machine, tm
         ["curate", "--from", "-", "apply", "--safe"],
         ["curate", "apply", "--from", "-", "--safe"],
     ],
-    ids=["no-from", "dash", "repeated", "abbreviated", "safe-first", "from-first", "from-then-safe"],
+    ids=[
+        "no-from",
+        "dash",
+        "repeated",
+        "abbreviated",
+        "safe-first",
+        "from-first",
+        "from-then-safe",
+    ],
 )
 def test_the_options_are_read_in_any_order(args, lone, machine, tmp_path):
     code, out, _ = run_one(lone, machine, tmp_path, args, stdin="merge m:a1 m:a2\n")
@@ -297,9 +301,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
 ):
     text, options = DEFERRED[case]
-    defers(
-        (lone, beside, machine, tmp_path), [*SAFE, "--from", "-"], stdin=text, **options
-    )
+    defers((lone, beside, machine, tmp_path), [*SAFE, "--from", "-"], stdin=text, **options)
 
 
 FILES = {

@@ -25,7 +25,7 @@ use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{
-    CurateCall, CurateOnly, apply_safe, curate, curate_done, memory_files, parse_actions,
+    CurateCall, CurateOnly, Deferral, apply_safe, curate, curate_done, memory_files, parse_actions,
 };
 use mem_core::notes::{Stamps, check, curate_notes, discover_notes, integrate_stamps};
 use mem_core::platform::file_journal::sha256_hex;
@@ -122,26 +122,29 @@ fn parse_apply(rest: &[OsString]) -> Option<Apply<'_>> {
     apply.then_some(Apply { safe, from })
 }
 
+/// The action lines as Python reads them: the file (UTF-8 whatever the locale) or standard input.
+fn action_text(env: &Env, from: Option<&str>) -> Result<String, Deferral> {
+    if let Some(path) = from.filter(|path| *path != "-") {
+        return std::fs::read(path)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .or_unported("an action file this port does not read as Python does");
+    }
+    if !cli::environment_is_text() {
+        return cli::unported("an environment this port does not read");
+    }
+    let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
+    stdin::stream_text(bytes, env)
+        .or_unported("standard input this port does not decode as Python does")
+}
+
 /// `_curate_apply`: the action lines from the file or standard input, then each run when it is provably safe.
 fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
     if !asked.safe {
         let message = "mem: curate apply runs only with --safe: there is no unsafe mode.\n";
         return Ok(cli::finish(b"", message.as_bytes(), 2));
     }
-    let text = match asked.from.filter(|path| *path != "-") {
-        Some(path) => std::fs::read(path)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .or_unported("an action file this port does not read as Python does")?,
-        None => {
-            if !cli::environment_is_text() {
-                return cli::unported("an environment this port does not read");
-            }
-            let bytes = stdin::read_all().or_unported("a standard input this port cannot read")?;
-            stdin::stream_text(bytes, env)
-                .or_unported("standard input this port does not decode as Python does")?
-        }
-    };
+    let text = action_text(env, asked.from)?;
     let actions = match parse_actions(&text) {
         Ok(actions) => actions,
         Err(why) => return Ok(cli::finish(b"", format!("mem: {why}\n").as_bytes(), 2)),
