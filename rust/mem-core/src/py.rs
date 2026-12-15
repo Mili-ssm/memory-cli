@@ -173,7 +173,7 @@ pub fn shlex_quote(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{float, line_count, splitlines, squash, strip, universal_newlines};
+    use super::{float, is_line_break, line_count, splitlines, squash, strip, universal_newlines};
 
     #[test]
     fn float_reads_what_python_float_reads() {
@@ -190,6 +190,20 @@ mod tests {
         }
         for text in ["", "_1", "1_", "1__0", "1_.5", "1._5", "1 0", "0x10", "1,5"] {
             assert_eq!(float(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn every_line_break_of_str_splitlines_splits() {
+        for c in [
+            '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
+            '\u{2029}',
+        ] {
+            assert!(is_line_break(c), "{c:?}");
+            assert_eq!(splitlines(&format!("a{c}b")), ["a", "b"], "{c:?}");
+        }
+        for c in ['\t', ' ', '\u{1f}', '\u{a0}', '\u{200b}', 'x'] {
+            assert!(!is_line_break(c), "{c:?}");
         }
     }
 

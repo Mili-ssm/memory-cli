@@ -1,6 +1,6 @@
 //! Mirrors `memory_cli/commands/install.py` (`cmd_install_command`, `_remove_one`, `_is_ours`).
 //!
-//! `mem install-command [--remove] [--bin-dir DIR]`, native with each option spelled in full, once, its value in the
+//! `mem install-command [--remove] [--bin-dir DIR]`, native with each option spelled in full, its value in the
 //! next word and not starting with a dash. Without `--remove` it refuses (exit 2); with it, every launcher an older
 //! plugin wrote is tried in order and deleted when its second line is the marker. `--help`, `=` forms, abbreviations,
 //! stray words, a `~user` directory and a path Python would print differently go to `mem-py` unchanged, before the
@@ -33,14 +33,12 @@ fn parse(rest: &[OsString]) -> Option<Request<'_>> {
         remove: false,
         bin_dir: None,
     };
-    let mut seen_dir = false;
     let mut words = rest.iter();
     while let Some(word) = words.next() {
         match word.to_str()? {
-            "--remove" if !request.remove => request.remove = true,
-            "--bin-dir" if !seen_dir => {
+            "--remove" => request.remove = true,
+            "--bin-dir" => {
                 let value = words.next()?.to_str().filter(|v| !v.starts_with('-'))?;
-                seen_dir = true;
                 request.bin_dir = Some(value);
             }
             _ => return None,
@@ -183,15 +181,26 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_option_keeps_the_last_as_argparse_does() {
+        let words = argv(&["--remove", "--remove", "--bin-dir", "a", "--bin-dir", "b"]);
+        let request = parse(&words);
+        assert_eq!(
+            request,
+            Some(Request {
+                remove: true,
+                bin_dir: Some("b")
+            })
+        );
+    }
+
+    #[test]
     fn any_other_shape_goes_to_python() {
         for other in [
             &["--help"][..],
-            &["--remove", "--remove"],
             &["--bin-dir"],
             &["--bin-dir", "-x"],
             &["--bin-dir=a"],
             &["--rem"],
-            &["--bin-dir", "a", "--bin-dir", "b"],
             &["stray"],
         ] {
             assert!(parse(&argv(other)).is_none(), "{other:?}");

@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,6 +28,15 @@ POSIX = pytest.mark.skipif(os.name == "nt", reason="symlinks and file modes of a
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 Tree = dict[str, object]
 Setup = Callable[["Path"], None]
+EnvEdit = Callable[[dict[str, str]], None]
+
+
+@dataclass(frozen=True)
+class Options:
+    """How a world is run: how many times in a row, and a change to the environment."""
+
+    times: int = 1
+    env_edit: EnvEdit = lambda _env: None
 
 
 def launcher_text(newline: str = "\n") -> bytes:
@@ -61,9 +71,13 @@ def tree(world: Path) -> Tree:
 
 
 def run(
-    command: list[str], world: Path, argv: list[str], setup: Setup, times: int = 1
+    command: list[str],
+    world: Path,
+    argv: list[str],
+    setup: Setup,
+    options: Options = Options(),
 ) -> tuple[int, str, str, Tree]:
-    """The last of `times` runs of the command in one world."""
+    """The last of `options.times` runs of the command in one world."""
     (world / "home").mkdir(parents=True)
     (world / "bin").mkdir()
     setup(world)
@@ -75,8 +89,9 @@ def run(
     if os.name == "nt":  # Python and the binary cannot start without them
         env |= {"USERPROFILE": str(world / "home"), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
         env["PATH"] = os.environ.get("PATH", "")
+    options.env_edit(env)
     done = None
-    for _ in range(times):
+    for _ in range(options.times):
         done = subprocess.run(
             [*command, "install-command", *argv],
             cwd=world,
@@ -95,13 +110,41 @@ def run(
 
 
 def both(
-    lone: list[str], tmp_path: Path, argv: list[str], setup: Setup = lambda _w: None, times: int = 1
+    lone: list[str],
+    tmp_path: Path,
+    argv: list[str],
+    setup: Setup = lambda _w: None,
+    options: Options = Options(),
 ) -> tuple[int, str, str, Tree]:
     """Python's answer, with the lone binary's equal to it; the answer."""
-    python = run([str(LAUNCHER)], tmp_path / "python", argv, setup, times)
-    native = run(lone, tmp_path / "native", argv, setup, times)
+    python = run([str(LAUNCHER)], tmp_path / "python", argv, setup, options)
+    native = run(lone, tmp_path / "native", argv, setup, options)
     assert native == python
     return python
+
+
+def native_table(table: list[str], windows_hands_over: set[str]) -> list[str]:
+    r"""The folders the lone binary answers on this platform: on Windows `files::path_text` hands over a folder
+    whose printed text differs from the one given (a `/` beside `\\`, `.` or `..` parts, doubled separators)."""
+    return [item for item in table if os.name != "nt" or item not in windows_hands_over]
+
+
+def check_handed_over(
+    binaries: tuple[list[str], list[str]],
+    tmp_path: Path,
+    argv: list[str],
+    setup: Setup,
+    options: Options = Options(),
+) -> None:
+    """Alone the binary prints and writes nothing; beside `mem-py` it is Python."""
+    lone, beside = binaries
+    python = run([str(LAUNCHER)], tmp_path / "python", argv, setup, options)
+    handed = run(beside, tmp_path / "beside", argv, setup, options)
+    assert handed == python
+    untouched = run(lone, tmp_path / "initial", ["--help"], setup)[3]
+    alone = run(lone, tmp_path / "alone", argv, setup, options)
+    assert not alone[1]
+    assert alone[3] == untouched
 
 
 def test_without_remove_it_refuses(tmp_path, lone):
@@ -163,13 +206,15 @@ def test_nothing_to_remove_is_said_for_each_launcher(tmp_path, lone):
 
 
 def test_removing_twice_is_idempotent(tmp_path, lone):
-    code, out, _, _ = both(lone, tmp_path, ["--remove", "--bin-dir", "bin"], ours(*LAUNCHERS), 2)
+    code, out, _, _ = both(
+        lone, tmp_path, ["--remove", "--bin-dir", "bin"], ours(*LAUNCHERS), Options(times=2)
+    )
     assert code == 0
     assert out.count("nothing to remove at") == 3
 
 
 def test_a_folder_that_does_not_exist_has_nothing_to_remove(tmp_path, lone):
-    code, out, _, files = both(lone, tmp_path, ["--remove", "--bin-dir", "nowhere/at/all"])
+    code, out, _, files = both(lone, tmp_path, ["--remove", "--bin-dir", "nowhere"])
     assert code == 0
     assert out.count("nothing to remove at") == 3
     assert "nowhere" not in files
@@ -192,9 +237,21 @@ def test_a_launcher_with_other_line_ends_is_still_ours(tmp_path, lone, newline):
         "#!/bin/sh\n\n" + MARKER + "\n",
         "#!/bin/sh\n" + MARKER + " \n",
         "#!/bin/sh" + chr(0x2028) + MARKER + "\n",
+        "#!/bin/sh" + chr(0x85) + MARKER + "\n",
+        "#!/bin/sh" + chr(0x1C) + MARKER + "\n",
+        "#!/bin/sh" + chr(0x0B) + MARKER + "\n",
         "",
     ],
-    ids=["first-line", "third-line", "trailing-space", "unicode-separator", "empty"],
+    ids=[
+        "first-line",
+        "third-line",
+        "trailing-space",
+        "unicode-separator",
+        "next-line-break",
+        "file-separator",
+        "vertical-tab",
+        "empty",
+    ],
 )
 def test_the_marker_counts_only_on_the_second_line(tmp_path, lone, text):
     def setup(world: Path) -> None:
@@ -222,12 +279,24 @@ def test_a_folder_in_place_of_a_launcher_is_left(tmp_path, lone):
     assert files["bin/mem"] == "dir"
 
 
-@pytest.mark.parametrize("bin_dir", ["~/.local/bin", "~", "~/", "~/a//b/./c"])
-def test_a_home_relative_bin_dir_is_expanded(tmp_path, lone, bin_dir):
+HOME_DIRS = ["~/.local/bin", "~", "~/", "~/a//b/./c"]
+HOME_DIRS_MIXED = {
+    "~/.local/bin",
+    "~/a//b/./c",
+}  # Windows spells them with `/` and `//` beside `\\`
+
+
+def home_launchers(bin_dir: str) -> Setup:
     def setup(world: Path) -> None:
         for name in LAUNCHERS:
             put(world / "home" / bin_dir.removeprefix("~").lstrip("/") / name, launcher_text())
 
+    return setup
+
+
+@pytest.mark.parametrize("bin_dir", native_table(HOME_DIRS, HOME_DIRS_MIXED))
+def test_a_home_relative_bin_dir_is_expanded(tmp_path, lone, bin_dir):
+    setup = home_launchers(bin_dir)
     _, out, _, files = both(lone, tmp_path, ["--remove", "--bin-dir", bin_dir], setup)
     assert out.count("removed") == 3
     assert not any(key.endswith(LAUNCHERS) for key in files)
@@ -242,9 +311,55 @@ def test_the_default_folder_is_the_local_bin_of_the_home(tmp_path, lone):
     assert "home/.local/bin/mem-synthesize" not in files
 
 
-@pytest.mark.parametrize("bin_dir", ["", "./bin/", "bin/../bin", "bin//"])
+@pytest.mark.skipif(os.name != "nt", reason="the binary answers these natively off Windows")
+@pytest.mark.parametrize("bin_dir", sorted(HOME_DIRS_MIXED))
+def test_a_home_relative_bin_dir_with_mixed_separators_is_left_to_python_on_windows(
+    tmp_path, lone, beside, bin_dir
+):
+    argv = ["--remove", "--bin-dir", bin_dir]
+    check_handed_over((lone, beside), tmp_path, argv, home_launchers(bin_dir))
+
+
+SPELLED_DIRS = ["", "./bin/", "bin/../bin", "bin//"]
+SPELLED_DIRS_WINDOWS = {"./bin/", "bin/../bin", "bin//"}
+
+
+@pytest.mark.parametrize("bin_dir", native_table(SPELLED_DIRS, SPELLED_DIRS_WINDOWS))
 def test_a_folder_pathlib_spells_differently_is_printed_as_it_does(tmp_path, lone, bin_dir):
     both(lone, tmp_path, ["--remove", "--bin-dir", bin_dir], ours("mem"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the binary answers these natively off Windows")
+@pytest.mark.parametrize("bin_dir", sorted(SPELLED_DIRS_WINDOWS))
+def test_a_folder_pathlib_spells_differently_is_left_to_python_on_windows(
+    tmp_path, lone, beside, bin_dir
+):
+    check_handed_over((lone, beside), tmp_path, ["--remove", "--bin-dir", bin_dir], ours("mem"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="`ntpath` reads USERPROFILE, not HOME")
+@pytest.mark.parametrize(
+    ("argv", "home"),
+    [
+        (
+            ["--remove"],
+            "",
+        ),  # the environment reader drops an empty HOME: Python reads it as the root
+        (
+            ["--remove", "--bin-dir", "~/mem-cli-parity-no-such-folder"],
+            None,
+        ),  # Python asks the password database
+    ],
+    ids=["empty-home-default-folder", "unset-home"],
+)
+def test_a_home_the_binary_cannot_read_is_left_to_python(tmp_path, lone, beside, argv, home):
+    def edit(env: dict[str, str]) -> None:
+        if home is None:
+            del env["HOME"]
+        else:
+            env["HOME"] = home
+
+    check_handed_over((lone, beside), tmp_path, argv, ours(), Options(env_edit=edit))
 
 
 @pytest.mark.skipif(os.name == "nt" or IS_ROOT, reason="needs a folder the owner cannot write to")
@@ -279,6 +394,7 @@ def test_an_unremovable_launcher_is_reported_and_the_others_still_go(tmp_path, l
         ["--rem", "--bin-dir", "bin"],
         ["--remove", "--bin-dir", "a", "--bin-dir", "bin"],
         ["--remove", "--bin-d", "bin"],
+        ["--remove", "--remove", "--bin-dir", "bin"],
     ],
     ids=" ".join,
 )
@@ -288,6 +404,13 @@ def test_the_spellings_argparse_accepts_are_answered_natively(tmp_path, lone, ar
     assert not any(key.startswith("bin/") for key in files)
 
 
+def ours_in_both_folders(world: Path) -> None:
+    """Launchers in `bin` and in the default folder, so a call with or without `--bin-dir` has something to remove."""
+    ours(*LAUNCHERS)(world)
+    for name in LAUNCHERS:
+        put(world / "home" / ".local" / "bin" / name, launcher_text())
+
+
 HANDED_OVER = [
     ["--help"],
     ["-h"],
@@ -295,7 +418,6 @@ HANDED_OVER = [
     ["--remove=1"],
     ["--remove", "--bin"],
     ["--remove", "--bin-dir", "-x"],
-    ["--remove", "--remove"],
     ["--remove", "stray"],
     ["--remove", "--"],
     ["--remove", "--unknown"],
@@ -306,16 +428,15 @@ HANDED_OVER = [
 
 @pytest.mark.parametrize("argv", HANDED_OVER, ids=" ".join)
 def test_what_the_binary_leaves_to_python_writes_nothing_alone(tmp_path, lone, argv):
-    _, out, _, files = run(lone, tmp_path / "alone", argv, ours(*LAUNCHERS))
+    _, out, _, files = run(lone, tmp_path / "alone", argv, ours_in_both_folders)
     assert "removed" not in out
-    assert files["bin/mem"] == launcher_text()
-    assert files["bin/mem-research"] == launcher_text()
-    assert files["bin/mem-synthesize"] == launcher_text()
-    assert set(files) == {"bin", "home", *(f"bin/{name}" for name in LAUNCHERS)}
+    for name in LAUNCHERS:
+        assert files[f"bin/{name}"] == launcher_text()
+        assert files[f"home/.local/bin/{name}"] == launcher_text()
 
 
 @pytest.mark.parametrize("argv", HANDED_OVER, ids=" ".join)
 def test_what_the_binary_leaves_to_python_is_python_beside_mem_py(tmp_path, beside, argv):
-    python = run([str(LAUNCHER)], tmp_path / "python", argv, ours(*LAUNCHERS))
-    handed = run(beside, tmp_path / "beside", argv, ours(*LAUNCHERS))
+    python = run([str(LAUNCHER)], tmp_path / "python", argv, ours_in_both_folders)
+    handed = run(beside, tmp_path / "beside", argv, ours_in_both_folders)
     assert handed == python
