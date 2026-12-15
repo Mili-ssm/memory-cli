@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 import os
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -135,13 +136,18 @@ APPLIED = {
     "no-final-newline": "merge m:a1 m:a2",
     "blank-lines-and-comments": "\n# note\n   \nmerge m:a1 m:a2\n  # indented\n\n",
     "extra-spaces-and-tabs": "  merge \t m:a1    m:a2  \n",
-    "carriage-returns": "merge m:a1 m:a2\r\nmerge m:c1 m:c2\r\n",
-    "lone-carriage-return": "merge m:a1 m:a2\rmerge m:c1 m:c2\r",
     "a-record-from-a-session": "merge m:d1 m:session\n",
     "an-ascii-input-under-any-encoding": "merge m:a1 m:a2\n",
     "unicode-spaces": "merge\u00a0m:a1\u2003m:a2\n",
     "other-line-breaks": "merge m:a1 m:a2\x0cmerge m:c1 m:c2\u2028",
 }
+CARRIAGE_RETURNS = {
+    "carriage-returns": "merge m:a1 m:a2\r\nmerge m:c1 m:c2\r\n",
+    "lone-carriage-return": "merge m:a1 m:a2\rmerge m:c1 m:c2\r",
+}
+# Windows reads standard input with its own newline handling: the binary leaves it to Python there
+if sys.platform != "win32":
+    APPLIED |= CARRIAGE_RETURNS
 
 
 @pytest.mark.parametrize("case", list(APPLIED))
@@ -296,6 +302,8 @@ DEFERRED = {
         {"env": {"PYTHONUTF8": "0", "LC_ALL": "C"}},
     ),
 }
+if sys.platform == "win32":
+    DEFERRED |= {case: (text, {}) for case, text in CARRIAGE_RETURNS.items()}
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))
@@ -360,9 +368,8 @@ def test_a_busy_write_lock_leaves_each_merge_with_its_wording_and_writes_nothing
     try:
         done = subprocess.run(
             [*lone, *SAFE, "--from", "-"],
-            input="merge m:a1 m:a2\nmerge m:c1 m:c2\n",
+            input=b"merge m:a1 m:a2\nmerge m:c1 m:c2\n",  # bytes: text mode on Windows would send \r\n
             capture_output=True,
-            text=True,
             env=env,
             cwd=work / "home" / "proj",
             check=False,
@@ -372,8 +379,8 @@ def test_a_busy_write_lock_leaves_each_merge_with_its_wording_and_writes_nothing
         hold.stdin.write("\n")
         hold.stdin.flush()
         hold.wait(timeout=30)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == (
+    assert done.returncode == 0, done.stderr.decode()
+    assert done.stdout.decode().replace("\r\n", "\n") == (
         f"left\tmerge m:a1 m:a2\t{BUSY}\nleft\tmerge m:c1 m:c2\t{BUSY}\napplied 0, left 2\n"
     )
     assert snapshot(work) == before
