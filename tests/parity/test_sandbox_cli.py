@@ -60,6 +60,7 @@ WINDOWS_ONLY = pytest.mark.skipif(
 REFUSING = {
     "edit::new::run": "sandbox_gate",
     "edit::unify::run": "sandbox_gate",
+    "edit::note::run": "sandbox_gate",
     "edit::synthesis::run": "sandbox_gate",
     "edit::integrate::run": "sandbox_gate",
     "edit::project_synthesis::run": "sandbox_gate",
@@ -69,7 +70,6 @@ REFUSING = {
 }
 UNCHANGED = {
     "edit::rename::run": ("rename", "note", "new-note"),
-    "edit::note::run": ("note", "dispute", "note", "--clear"),
     "edit::split::run": ("synthesis", "split", "--status"),
     "find::run": ("find", "x"),
     "index::run": ("index",),
@@ -757,3 +757,14 @@ def test_each_class_names_what_its_source_does_about_the_sandbox():
         else:  # unchanged
             assert "defers_for_sandbox(" not in text and "sandbox::active(" not in text, command
             assert "sandbox_gate(" not in text, command
+
+
+def test_a_note_edit_body_file_outside_the_session_is_refused_before_the_note_is_looked_up(
+    tmp_path, native, machine
+):
+    """`note edit` is not in the file-option table: its refusal of a missing note writes the forbidden-terms list (as
+    Python does), which that table's "a refusal writes nothing" check would read as a write."""
+    args = ["note", "edit", "queues", "--section", "Body", "--body-file", outside(machine)]
+    code, out, err = same(native, machine, tmp_path, args, SANDBOX)
+    assert (code, out) == (2, b"")
+    assert b"--body-file is outside the folders this session may read" in err
