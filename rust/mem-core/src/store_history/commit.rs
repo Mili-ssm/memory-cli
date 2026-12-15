@@ -29,7 +29,7 @@ pub const IN_PROGRESS_TEXT: &str =
 const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const STALE_LOCK_SECONDS: f64 = 600.0;
 /// `store_limits.LOCAL_DIRS`: the folders `.gitignore` keeps out of git.
-const LOCAL_DIRS: [&str; 7] = [
+pub const LOCAL_DIRS: [&str; 7] = [
     "__pycache__",
     ".venv",
     "target",
@@ -79,7 +79,8 @@ pub struct Request<'a> {
     pub message: &'a dyn Fn(usize) -> String,
     /// The validator: the paths `mem check` on the working tree finds a problem in, `None` when it cannot judge the
     /// store. Called after the staging, as Python's validator is, so a note written before `git add` is checked.
-    pub validate: &'a dyn Fn() -> Option<Vec<String>>,
+    /// `None`: no gate, nothing held back and no list of held files written (`mem history init`).
+    pub validate: Option<&'a dyn Fn() -> Option<Vec<String>>>,
     /// How long the commit lock may stay busy (`LOCK_WAIT`, read at call time).
     pub lock_wait: Duration,
     /// `time.time()` as seconds since the epoch, for the age of a left-over `index.lock`.
@@ -271,7 +272,10 @@ fn stage(
     let pathspecs = exclude_args(&big);
     add.extend(pathspecs.iter().map(String::as_str));
     git_run::git(runner, &add)?;
-    let held = hold_back(runner, request.validate)?;
+    let Some(validate) = request.validate else {
+        return Ok(());
+    };
+    let held = hold_back(runner, validate)?;
     report.held.clone_from(&held);
     // only after the gate ran, so a reader never sees a list this run has not decided yet
     let path = store.join(".git").join(HELD_NAME);

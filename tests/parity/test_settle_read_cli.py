@@ -683,8 +683,3 @@ def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(
     args, env, lone, machine, tmp_path
 ):
     run_one(lone, machine, tmp_path, args, seeded(state()), env=ENVIRONMENTS[env])
-
-
-@pytest.mark.parametrize("command", ["ack"])
-def test_the_other_subcommands_stay_python(command, rig):
-    defers(rig, ["settle", *command.split()], seeded(state()))

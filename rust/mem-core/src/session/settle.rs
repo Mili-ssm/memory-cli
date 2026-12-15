@@ -1,4 +1,4 @@
-//! `mem settle log`, `due`, `pending` and `undo` (`commands/memory/settle.py`, `settle/verdicts.py`): the folder, the
+//! `mem settle log`, `due`, `pending`, `undo` and `ack` (`commands/memory/settle.py`, `settle/verdicts.py`): the folder, the
 //! read-only refusal and the dispatch they share.
 //!
 //! `log` and `due` read the settle state, and write it on first use as Python does (after the settle lines of the
@@ -10,8 +10,9 @@
 //! 128 bits, a lone surrogate, nesting past the bound of `syntax`: unported). In the log, the verdicts and the state
 //! the read commands load and the write commands (`pending`, `apply`) change and write back, `NaN`, the infinities, any
 //! float, the booleans and integers to 128 bits are read and printed as Python does ([`state`]).
-//! `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`].
+//! `pending` is in [`pending`], `undo` in [`undo`], `apply` in [`apply`], `ack` in [`ack`].
 
+mod ack;
 mod apply;
 mod first_use;
 mod found;
@@ -51,6 +52,8 @@ pub enum Subcommand<'a> {
     Undo { number: String },
     /// `settle apply --verdicts F`.
     Apply { verdicts: &'a str },
+    /// `settle ack`.
+    Ack,
 }
 
 /// What a settle subcommand is asked from.
@@ -84,7 +87,7 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
         // `_settle_missing_folder`: `log` and `pending` are silent, `due` has nothing due
         return Ok(match &request.subcommand {
             Subcommand::Due { .. } => done(String::new(), String::new(), 1),
-            Subcommand::Undo { .. } | Subcommand::Apply { .. } => done(
+            Subcommand::Undo { .. } | Subcommand::Apply { .. } | Subcommand::Ack => done(
                 String::new(),
                 "mem: there is no global memories folder.\n".to_owned(),
                 2,
@@ -99,6 +102,7 @@ fn answer(request: &Request) -> Result<Outcome, Outcome> {
         Subcommand::Pending { json } => pending::run(&folder, request, *json),
         Subcommand::Undo { number } => undo::run(&folder, request, number),
         Subcommand::Apply { verdicts } => apply::run(&folder, request, verdicts),
+        Subcommand::Ack => ack::run(&folder),
         Subcommand::Log { .. } | Subcommand::Due { .. } => read(&folder, request),
     }
 }
@@ -229,9 +233,27 @@ impl Number {
     }
 }
 
+/// `settlings`' `undone`: the date of each `undo` entry, by the number it undoes.
+fn undone_dates(log: &[PyValue]) -> HashMap<i128, &PyValue> {
+    let mut undone = HashMap::new();
+    for entry in log {
+        if let Some(target) = integer(entry.get("undo")) {
+            undone.insert(target, entry.get("date").unwrap_or(&PyValue::Null));
+        }
+    }
+    undone
+}
+
+impl Number {
+    /// `self < seq`: false for `NaN`, as in Python.
+    fn below(&self, seq: i128) -> bool {
+        !matches!(self, Number::Float(f) if f.is_nan()) && !self.at_least(seq)
+    }
+}
+
 /// `listing`'s `state.get("acked", 0)`: a number, else Python's `TypeError`.
-fn acked(state: &PyValue) -> Result<Number, Unsupported> {
-    match state.get("acked") {
+fn acked(value: Option<&PyValue>) -> Result<Number, Unsupported> {
+    match value {
         None => Ok(Number::Int(0)),
         Some(PyValue::Float(f)) => Ok(Number::Float(*f)),
         Some(value) => integer(Some(value)).map(Number::Int).ok_or_else(traceback),
@@ -246,14 +268,9 @@ fn listing(state: &PyValue, log: &[PyValue], everything: bool) -> Result<Vec<Str
     let acked = if everything {
         Number::Int(0)
     } else {
-        acked(state)?
+        acked(state.get("acked"))?
     };
-    let mut undone: HashMap<i128, &PyValue> = HashMap::new();
-    for entry in log {
-        if let Some(target) = integer(entry.get("undo")) {
-            undone.insert(target, entry.get("date").unwrap_or(&PyValue::Null));
-        }
-    }
+    let undone = undone_dates(log);
     let mut out = Vec::new();
     for entry in log {
         let Some(seq) = integer(entry.get("seq")) else {

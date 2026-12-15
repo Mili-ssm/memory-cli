@@ -100,7 +100,7 @@ pub fn commit_with(
         &Request {
             store: root,
             message,
-            validate: &|| judge(root),
+            validate: Some(&|| judge(root)),
             lock_wait: LOCK_WAIT,
             now,
             state: state.as_deref(),

@@ -29,7 +29,7 @@ fn run_with(
         &Request {
             store,
             message: &message,
-            validate,
+            validate: Some(validate),
             lock_wait: wait,
             now: 0.0,
             state: None,
