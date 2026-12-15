@@ -51,11 +51,17 @@ fn name(handle: &str) -> &str {
 /// `_two`: both handles held in the scope the call names, distinct, readable, outside a read-only store and not
 /// moved. `Err` is a deferral, or the refusal Python gives.
 pub(super) fn locate(call: &Call, other: &str) -> Result<Located, Outcome> {
+    locate_named(call, other, Naming::GlobalFlag)
+}
+
+/// [`locate`] for a caller whose command is outside `_GLOBAL_FLAG_COMMANDS` (`mem curate apply`), whose refusals do
+/// not mention `--global`.
+pub(super) fn locate_named(call: &Call, other: &str, naming: Naming) -> Result<Located, Outcome> {
     if name(call.handle) == name(other) {
         return defer_byte_exact("the same memory twice: Python words the refusal");
     }
     let scopes = scope::load(call.env, call.cwd, call.store, call.sandboxed)?;
-    let picked = scopes.pick(&[call.handle, other], call.is_global, Naming::GlobalFlag)?;
+    let picked = scopes.pick(&[call.handle, other], call.is_global, naming)?;
     let [first, second] = picked[..] else {
         return defer_unported("a pair that is not two records");
     };

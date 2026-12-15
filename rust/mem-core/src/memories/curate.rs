@@ -14,6 +14,7 @@
 //! (`mem check` sits above this module). What the commit point or the trim leave to Python (`point::decide`,
 //! `sync::start`, `trim::unread`) is a deferral settled before the first write.
 
+mod apply;
 mod done;
 mod new_since;
 mod queue;
@@ -34,6 +35,7 @@ use crate::store_history::git_run::Process;
 use crate::store_history::point::{self, Commit};
 use crate::store_history::sync::Sync;
 use crate::store_history::trim;
+pub use apply::{Action, apply_safe, parse_actions};
 pub use new_since::{MemoryFiles, memory_files};
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;

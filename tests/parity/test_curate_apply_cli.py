@@ -1,0 +1,333 @@
+"""Differential test of the native `mem curate apply --safe` against the Python launcher (Task 12 of the Rust port).
+
+One machine (a project in a git repository, a store with global memories) is built once; each case resets a copy of
+it, runs the command through `mem-py`, resets it again and runs the Rust binary. Compared: exit code, stdout, stderr
+and every file under the machine. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
+deferral cases show that the binary writes nothing and hands the call over (an `attach` line, a merge Python words
+with the same handle twice, a batch naming one memory in two merges, a record from a session, an unreadable file).
+"""
+
+from __future__ import annotations
+
+import datetime
+from typing import TYPE_CHECKING
+
+import pytest
+from parity.write_cli_world import (
+    TODAY,
+    Call,
+    Machine,
+    compare,
+    execute,
+    init_project,
+    pinned_env,
+    reset,
+    snapshot,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+
+def record(claim: str, *, observed: int = 2, body: str = "Body.\n", **extra: str) -> str:
+    lines = [
+        "---",
+        "kind: lesson",
+        f"claim: {claim}",
+        f"created: {(TODAY - datetime.timedelta(days=20)).isoformat()}",
+        f"observed: {observed}",
+        f"status: {extra.pop('status', 'active')}",
+    ]
+    lines += [f"{key}: {value}" for key, value in extra.items()]
+    return "\n".join([*lines, "---", body])
+
+
+PROJECT = {
+    "a1": record("Use the cache for builds", observed=3),
+    "a2": record("use  the CACHE for builds.", observed=4, body="Second body.\n"),
+    "b1": record("Pin the compiler"),
+    "b2": record("Pin the compiler!?"),
+    "c1": record("Retry flaky tests once"),
+    "c2": record("Retry flaky tests once"),
+    "d1": record("Prefer small commits"),
+    "d2": record("Prefer short commits"),
+    "gone": record("Prefer small commits", status="forgotten", forgotten=TODAY.isoformat()),
+    "old": record(
+        "Prefer small commits", status="superseded", superseded_by="d1"
+    ),
+    "moved": record("Prefer small commits", moved_to="'../x/m:moved'"),
+    "e1": record("Café ñandú ✓"),
+    "e2": record("café ñandú ✓"),
+    "session": record(
+        "Prefer small commits", origin="transcript", sources="\n- session s1"
+    ),
+    "g-twin": record("Global twin rule"),
+}
+GLOBAL = {
+    "g-twin": record("Global twin rule"),
+    "g-only": record("Global only rule"),
+}
+ACTIONS_FILE = "actions.txt"
+
+
+def build(root: Path) -> Machine:
+    machine = Machine(root)
+    machine.env = pinned_env(machine)
+    init_project(machine)
+    project_folder = machine.project / ".memory"
+    global_folder = machine.store / "memories"
+    project_folder.mkdir()
+    global_folder.mkdir(parents=True)
+    (machine.store / "mem-store.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
+    for name, text in PROJECT.items():
+        (project_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    for name, text in GLOBAL.items():
+        (global_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    return machine
+
+
+@pytest.fixture(scope="module")
+def machine(tmp_path_factory) -> Machine:
+    return build(tmp_path_factory.mktemp("curate-apply-cli"))
+
+
+def actions_file(content: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (work / "home" / "proj" / ACTIONS_FILE).write_bytes(content)
+
+    return setup
+
+
+SAFE = ["curate", "apply", "--safe"]
+
+
+def run_one(lone, machine, tmp_path, args, **options):
+    setup = options.pop("setup", None)
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    return code, out, err
+
+
+def defers(rig, args, **options):
+    """Python answers: the binary leaves the machine as it was and names the missing launcher."""
+    lone, beside, machine, tmp_path = rig
+    setup = options.pop("setup", None)
+    calls = [Call(args, **options)]
+    compare(beside, machine, tmp_path / "beside", calls, setup)
+    work = reset(machine, tmp_path / "lone")
+    if setup is not None:
+        setup(work)
+    before = snapshot(work)
+    locks = sorted(work.rglob("memory-write.lock"))
+    [(code, _, err)] = execute(lone, machine, work, calls)
+    assert snapshot(work) == before, "the binary wrote before it deferred"
+    assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock to defer"
+    assert "mem-py" in err and code != 0
+
+
+APPLIED = {
+    "one-merge": "merge m:a1 m:a2\n",
+    "handles-without-prefix": "merge a1 m:a2\n",
+    "punctuation-and-case": "merge m:b1 m:b2\n",
+    "identical-claims": "merge m:c1 m:c2\n",
+    "unicode-claims": "merge m:e1 m:e2\n",
+    "disjoint-merges": "merge m:a1 m:a2\nmerge m:c1 m:c2\nmerge m:b2 m:b1\n",
+    "no-final-newline": "merge m:a1 m:a2",
+    "blank-lines-and-comments": "\n# note\n   \nmerge m:a1 m:a2\n  # indented\n\n",
+    "extra-spaces-and-tabs": "  merge \t m:a1    m:a2  \n",
+    "carriage-returns": "merge m:a1 m:a2\r\nmerge m:c1 m:c2\r\n",
+    "lone-carriage-return": "merge m:a1 m:a2\rmerge m:c1 m:c2\r",
+    "a-record-from-a-session": "merge m:d1 m:session\n",
+    "an-ascii-input-under-any-encoding": "merge m:a1 m:a2\n",
+    "unicode-spaces": "merge m:a1 m:a2\n",
+    "other-line-breaks": "merge m:a1 m:a2\x0cmerge m:c1 m:c2 ",
+}
+
+
+@pytest.mark.parametrize("case", list(APPLIED))
+def test_a_safe_merge_is_applied_as_python_applies_it(case, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [*SAFE, "--from", "-"], stdin=APPLIED[case])
+    assert code == 0 and "applied\t" in out
+
+
+LEFT = {
+    "claims-differ": ("merge m:d1 m:d2\n", "the claims are not equal"),
+    "forgotten": ("merge m:d1 m:gone\n", "is forgotten"),
+    "forgotten-kept": ("merge m:gone m:d1\n", "is forgotten"),
+    "superseded": ("merge m:d1 m:old\n", "is superseded"),
+    "other-scopes": ("merge m:g-only m:d1\n", "different scopes"),
+    "global-twin": ("merge m:g-twin m:a1\n", ""),
+    "unknown-keep": ("merge m:nobody m:a1\n", "nobody"),
+    "unknown-drop": ("merge m:a1 m:nobody\n", "nobody"),
+    "moved": ("merge m:moved m:d1\n", "moved to"),
+    "another-verb": ("forget m:a1\n", "not a safe action (forget)"),
+    "verbs-only": ("supersede m:a1 m:a2\nconfirm m:a1\nmerge-all\n", "not a safe action"),
+    "mixed-batch": (
+        "merge m:a1 m:a2\nforget m:c1\nmerge m:d1 m:d2\n# c\nmerge m:c1 m:old\nmerge m:b1 m:b2\n",
+        "applied 2, left 3",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(LEFT))
+def test_what_the_code_cannot_prove_safe_is_left_with_its_reason(case, lone, machine, tmp_path):
+    text, expected = LEFT[case]
+    code, out, _ = run_one(lone, machine, tmp_path, [*SAFE, "--from", "-"], stdin=text)
+    assert code == 0 and expected in out
+
+
+@pytest.mark.parametrize("text", ["", "\n\n", "# only a comment\n", "   \n\t\n"])
+def test_an_input_with_no_action_applies_nothing(text, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, [*SAFE, "--from", "-"], stdin=text)
+    assert (code, out) == (0, "applied 0, left 0\n")
+
+
+MALFORMED = {
+    "merge-without-words": "merge\n",
+    "merge-with-one-word": "merge m:a1\n",
+    "merge-with-three-words": "merge m:a1 m:a2 m:c1\n",
+    "after-a-valid-line": "merge m:a1 m:a2\nmerge m:c1\n",
+    "attach-with-one-word": "attach note\n",
+    "attach-with-four-words": "attach a s:b#c d\n",
+    "stripped-in-the-message": "   merge   m:a1   \n",
+}
+
+
+@pytest.mark.parametrize("case", list(MALFORMED))
+def test_a_malformed_line_applies_nothing_and_is_refused(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [*SAFE, "--from", "-"], stdin=MALFORMED[case])
+    assert (code, out) == (2, "") and err.startswith("mem: malformed line (")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [*SAFE],
+        [*SAFE, "--from", "-"],
+        [*SAFE, "--safe"],
+        ["curate", "apply", "--saf"],
+        ["curate", "--safe", "apply", "--from", "-"],
+        ["curate", "--from", "-", "apply", "--safe"],
+        ["curate", "apply", "--from", "-", "--safe"],
+    ],
+    ids=["no-from", "dash", "repeated", "abbreviated", "safe-first", "from-first", "from-then-safe"],
+)
+def test_the_options_are_read_in_any_order(args, lone, machine, tmp_path):
+    code, out, _ = run_one(lone, machine, tmp_path, args, stdin="merge m:a1 m:a2\n")
+    assert code == 0 and out.startswith("applied\tmerge m:a1 m:a2\n")
+
+
+@pytest.mark.parametrize("args", [["curate", "apply"], ["curate", "apply", "--from", "-"]])
+@pytest.mark.parametrize("stdin", [None, "merge m:a1 m:a2\n"], ids=["no-input", "input"])
+def test_without_safe_it_is_refused_before_anything_is_read(args, stdin, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, args, stdin=stdin)
+    assert (code, out) == (2, "") and "only with --safe" in err
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"merge m:a1 m:a2\n",
+        b"",
+        b"# nothing\n",
+        b"merge m:a1 m:a2\r\nforget m:c1\r\n",
+        "merge m:e1 m:e2\n# café\n".encode(),
+        b"\xef\xbb\xbfmerge m:a1 m:a2\n",
+        b"merge m:a1 m:a2\nmerge m:c1\n",
+    ],
+    ids=["merge", "empty", "comment", "crlf", "unicode", "bom", "malformed"],
+)
+def test_a_file_is_read_as_python_reads_it(content, lone, machine, tmp_path):
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        [*SAFE, "--from", f"../{ACTIONS_FILE}"],
+        setup=_in_home(content),
+    )
+
+
+def _in_home(content: bytes) -> Callable[[Path], None]:
+    def setup(work: Path) -> None:
+        (work / "home" / ACTIONS_FILE).write_bytes(content)
+
+    return setup
+
+
+def test_the_store_outside_a_project_applies_as_python_does(lone, machine, tmp_path):
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        [*SAFE, "--from", "-"],
+        stdin="merge m:g-twin m:g-only\n",
+        where="elsewhere",
+    )
+
+
+def test_each_merge_writes_its_logs_and_the_usage_line(lone, machine, tmp_path):
+    run_one(
+        lone,
+        machine,
+        tmp_path,
+        [*SAFE, "--from", "-"],
+        stdin="merge m:a1 m:a2\nmerge m:c1 m:c2\n",
+        env={"MEM_USAGE_LOG": ""},
+    )
+    log = (tmp_path / "m" / "home" / "proj" / ".memory" / ".curation-log").read_text("utf-8")
+    assert log.count('"action": "merge"') == 4
+
+
+DEFERRED = {
+    "attach": ("attach note s:syn#part\n", {}),
+    "attach-after-a-merge": ("merge m:a1 m:a2\nattach note s:syn#part\n", {}),
+    "same-handle": ("merge m:a1 m:a1\n", {}),
+    "one-memory-in-two-merges": ("merge m:a1 m:a2\nmerge m:a1 m:c1\n", {}),
+    "non-ascii-input-under-a-c-locale": (
+        "# café\nmerge m:e1 m:e2\n",
+        {"env": {"PYTHONUTF8": "0", "LC_ALL": "C"}},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(DEFERRED))
+def test_what_the_binary_leaves_to_python_is_left_before_any_write(
+    case, lone, beside, machine, tmp_path
+):
+    text, options = DEFERRED[case]
+    defers(
+        (lone, beside, machine, tmp_path), [*SAFE, "--from", "-"], stdin=text, **options
+    )
+
+
+FILES = {
+    "missing": (None, ["--from", "nowhere.txt"]),
+    "a-folder": (None, ["--from", ".."]),
+    "not-utf8": (b"merge m:a1 m:a2\n\xff\n", ["--from", f"../{ACTIONS_FILE}"]),
+}
+
+
+@pytest.mark.parametrize("case", list(FILES))
+def test_a_file_python_reports_on_goes_to_python(case, lone, beside, machine, tmp_path):
+    content, args = FILES[case]
+    defers(
+        (lone, beside, machine, tmp_path),
+        [*SAFE, *args],
+        setup=None if content is None else _in_home(content),
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["curate", "apply", "apply", "--safe"],
+        ["curate", "apply", "--safe", "--from=-"],
+        ["curate", "apply", "--safe", "--from", "-x"],
+        ["curate", "apply", "--safe", "--global"],
+        ["curate", "apply", "--safe", "--help"],
+    ],
+)
+def test_any_other_option_form_goes_to_python(args, lone, beside, machine, tmp_path):
+    defers((lone, beside, machine, tmp_path), args, stdin="merge m:a1 m:a2\n")
