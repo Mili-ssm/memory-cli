@@ -319,3 +319,35 @@ pub fn edit_note(call: &Request) -> Outcome {
         Err(outcome) => outcome,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{listed, replace_section};
+
+    const NOTE: &str =
+        "---\nclaim: x\n---\n\n## Claim\n\nx.\n\n## Applies when\n\nAlways.\n\n## Next\n\ny\n";
+
+    #[test]
+    fn a_section_text_is_replaced_between_blank_lines() {
+        let text = replace_section(NOTE, " applies   when", "x", true);
+        assert!(text.is_err(), "the heading is matched in full");
+        let text =
+            replace_section(NOTE, "## Applies  when", "\nNew\ntext\n\n", true).expect("edited");
+        assert!(
+            text.contains("## Applies when\n\nNew\ntext\n\n## Next"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_heading_in_the_text_is_refused() {
+        assert!(replace_section(NOTE, "Applies when", "a\n## Other\n", true).is_err());
+        assert!(replace_section(NOTE, "Applies when", "```\n## Other\n```\n", true).is_ok());
+    }
+
+    #[test]
+    fn the_topics_are_stripped_without_empty_or_repeated_ones() {
+        assert_eq!(listed(" a , b,,a ,"), ["a", "b"]);
+        assert!(listed(" , ").is_empty());
+    }
+}

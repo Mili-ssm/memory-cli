@@ -179,7 +179,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{parse, parse_edit};
     use crate::cli::argv;
 
     #[test]
@@ -241,6 +241,34 @@ mod tests {
         ] {
             let call = argv(call);
             assert!(parse(&call).is_none(), "{call:?}");
+        }
+    }
+
+    #[test]
+    fn note_edit_reads_its_options_in_any_order_and_leaves_the_rest_to_python() {
+        for call in [
+            &["n", "--claim", "c"][..],
+            &["--topics", "a,b", "n", "--shrink", "--owner-approved"],
+            &["n", "--section", "H", "--body-file", "f"],
+        ] {
+            let call = argv(call);
+            assert!(parse_edit(&call).is_some(), "{call:?}");
+        }
+        for call in [
+            &[][..],
+            &["n"],
+            &["n", "--section", "H"],
+            &["n", "--body-file", "f", "--claim", "c"],
+            &["n", "--section", "H", "--body-file", "-"],
+            &["n", "--section", "H", "--body-file", ""],
+            &["n", "--claim", "-c"],
+            &["n", "--claim", "a", "--claim", "b"],
+            &["n", "m", "--claim", "a"],
+            &["n", "--claim=a"],
+            &["n", "--shrink", "--shrink", "--claim", "a"],
+        ] {
+            let call = argv(call);
+            assert!(parse_edit(&call).is_none(), "{call:?}");
         }
     }
 }
