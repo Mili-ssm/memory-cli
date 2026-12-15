@@ -15,6 +15,7 @@ use super::{
 use crate::config::Env;
 use crate::files::{io_error, oserror_text};
 use crate::memories::locations::register;
+use crate::memories::move_memory::target::Scrub;
 use crate::memories::write::{CURATION_LOG, publish_copy};
 use crate::memories::{Memory, Scope, UpdateError, log_before, update, writable};
 use crate::platform::safe_io;
@@ -69,15 +70,19 @@ pub(in crate::memories) enum Effect {
     },
 }
 
-/// How a command words an error of the writes it wraps: `<head> (<error>); <tail>`.
-pub(in crate::memories) struct Failure {
-    pub(in crate::memories) head: String,
-    pub(in crate::memories) tail: String,
+/// How a command words an error of the writes it wraps: `<head> (<error>); <tail>`, or the error alone shown from
+/// the project (`move.scrub`) for the undo of a move.
+pub(in crate::memories) enum Failure {
+    Wrapped { head: String, tail: String },
+    Scrubbed(Scrub),
 }
 
 impl Failure {
     fn word(&self, error: &str) -> String {
-        format!("{} ({error}); {}", self.head, self.tail)
+        match self {
+            Self::Wrapped { head, tail } => format!("{head} ({error}); {tail}"),
+            Self::Scrubbed(scrub) => scrub.apply(error),
+        }
     }
 }
 

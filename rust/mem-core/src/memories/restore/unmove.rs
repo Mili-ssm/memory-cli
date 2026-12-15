@@ -6,11 +6,12 @@
 //! the parents or registered children. A message that names a folder (Python shows it from the project), a global
 //! memory and a folder of another shape go to Python before any write.
 
+use crate::config::expand_user;
 use crate::memories::command::act::{Call, Effect, Failure, Plan};
 use crate::memories::command::{Outcome, defer_unported, refuse};
 use crate::memories::load;
 use crate::memories::move_memory::target::{
-    reference, refusal, relative_path, side_folder, through_symlink,
+    Scrub, reference, refusal, relative_path, side_folder, through_symlink,
 };
 use crate::memories::search::Folders;
 use crate::memories::{Memory, Scope, writable};
@@ -173,12 +174,13 @@ fn text(value: &str) -> Value {
 }
 
 /// `log_before` and `update` of one side, on the memory the command names or on the other one. A failed write
-/// ends the command with this wording, not Python's bare OS message (see the module's limits).
-fn write(on_memory: bool, other: &Memory, changes: Vec<(String, Option<Value>)>) -> Effect {
-    let failure = Failure {
-        head: format!("m:{} move not undone", other.handle),
-        tail: "the move is not fully undone".to_owned(),
-    };
+/// ends the command with the OS message shown from the project, as `unmove` words it.
+fn write(
+    on_memory: bool,
+    other: &Memory,
+    changes: Vec<(String, Option<Value>)>,
+    failure: Failure,
+) -> Effect {
     if on_memory {
         Effect::Worded {
             action: "unmove",
@@ -229,6 +231,16 @@ pub(super) fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
     let Some(back) = reference(source_root, copy_root, handle) else {
         return defer_unported("a project path that is not plain");
     };
+    let Ok(home) = expand_user("~", call.env) else {
+        return defer_unported("a home folder Python resolves differently");
+    };
+    let failure = || {
+        Failure::Scrubbed(Scrub {
+            roots: vec![here.clone(), other.root.clone()],
+            home: home.clone(),
+            start: here.clone(),
+        })
+    };
     let mut effects = Vec::new();
     if copy.status != FORGOTTEN {
         let changes = vec![
@@ -239,7 +251,7 @@ pub(super) fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
             ),
             ("moved_to".to_owned(), Some(text(&back))),
         ];
-        effects.push(write(!here_is_source, &other.memory, changes));
+        effects.push(write(!here_is_source, &other.memory, changes, failure()));
     }
     let changes = ["superseded_by", "moved_to", "moved_on"]
         .map(|key| (key.to_owned(), None))
@@ -247,7 +259,7 @@ pub(super) fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
         .collect::<Vec<_>>();
     let mut changes = changes;
     changes.insert(0, ("status".to_owned(), Some(text("active"))));
-    effects.push(write(here_is_source, &other.memory, changes));
+    effects.push(write(here_is_source, &other.memory, changes, failure()));
     Ok(Plan {
         effects,
         stderr: String::new(),

@@ -93,6 +93,37 @@ pub(in crate::memories) fn scrubbed(
     Ok(message)
 }
 
+/// What `move.scrub` needs to word a message from the project `start`: the roots it names and the home folder.
+pub(in crate::memories) struct Scrub {
+    pub(in crate::memories) roots: Vec<PathBuf>,
+    pub(in crate::memories) home: PathBuf,
+    pub(in crate::memories) start: PathBuf,
+}
+
+impl Scrub {
+    /// `move.scrub`: each root and the home folder, longest first, replaced by its path from `start` (`~` for the
+    /// home folder). A root that is no plain absolute path has no such form and stays as it is.
+    pub(in crate::memories) fn apply(&self, message: &str) -> String {
+        let mut paths: Vec<&Path> = Vec::new();
+        for path in self.roots.iter().chain([&self.home]) {
+            if !paths.contains(&path.as_path()) {
+                paths.push(path);
+            }
+        }
+        paths.sort_by_key(|path| std::cmp::Reverse(path.to_string_lossy().chars().count()));
+        paths.into_iter().fold(message.to_owned(), |text, path| {
+            let shown = if path == self.home {
+                Some("~".to_owned())
+            } else {
+                relative_path(path, &self.start)
+            };
+            shown.map_or(text.clone(), |shown| {
+                text.replace(path.to_string_lossy().as_ref(), &shown)
+            })
+        })
+    }
+}
+
 /// The answer `cmd_move` and `cmd_restore` give to a `ValueError`: the scrubbed message and exit 2, or the
 /// hand-over when the message names a folder.
 pub(in crate::memories) fn refusal(env: &Env, message: String, roots: &[&Path]) -> Outcome {
@@ -234,8 +265,8 @@ pub(super) fn resolve_target(call: &Call, memory: &Memory, to: &str) -> Result<T
 // POSIX paths: on Windows they are not absolute
 #[cfg(all(test, unix))]
 mod tests {
-    use super::relative_path;
-    use std::path::Path;
+    use super::{Scrub, relative_path};
+    use std::path::{Path, PathBuf};
 
     fn rel(of: &str, start: &str) -> Option<String> {
         relative_path(Path::new(of), Path::new(start))
@@ -253,5 +284,29 @@ mod tests {
     fn a_path_that_is_not_plain_has_no_relative_form() {
         assert_eq!(rel("h/ws", "/h/ws/proj"), None);
         assert_eq!(rel("/h/ws/../x", "/h/ws/proj"), None);
+    }
+
+    fn scrub(roots: &[&str]) -> Scrub {
+        Scrub {
+            roots: roots.iter().map(PathBuf::from).collect(),
+            home: PathBuf::from("/h"),
+            start: PathBuf::from("/h/ws/proj"),
+        }
+    }
+
+    #[test]
+    fn a_message_shows_each_root_from_the_project_longest_first() {
+        let scrub = scrub(&["/h/ws", "/h/ws/proj"]);
+        assert_eq!(
+            scrub.apply(
+                "[Errno 13] Permission denied: '/h/ws/proj/a.md' and '/h/ws/b.md' and '/h/c'"
+            ),
+            "[Errno 13] Permission denied: './a.md' and '../b.md' and '~/c'"
+        );
+    }
+
+    #[test]
+    fn a_root_that_is_the_home_folder_is_shown_as_a_tilde() {
+        assert_eq!(scrub(&["/h", "/h/ws"]).apply("/h/x /h/ws/y"), "~/x ../y");
     }
 }
