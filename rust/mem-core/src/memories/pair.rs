@@ -7,7 +7,7 @@ use super::command::act::{Call, refusal};
 use super::command::scope::{self, Naming};
 use super::command::{
     Outcome, defer_byte_exact, defer_unported, done, in_read_only_store, log_usage_line,
-    refresh_registry,
+    read_only_refusal, refresh_registry,
 };
 use super::{Memory, UpdateError};
 use crate::files::oserror_text;
@@ -125,7 +125,7 @@ pub(super) fn writable_records_with(
         unreadable(memory)?;
         let path = memory.path.as_deref().unwrap_or(Path::new(""));
         if in_read_only_store(store, &[path]) {
-            return defer_unported("a record in a read-only store");
+            return Err(read_only_refusal(memory.scope));
         }
     }
     Ok(())

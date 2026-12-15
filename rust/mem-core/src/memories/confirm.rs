@@ -18,7 +18,7 @@ use super::command::scope::{self, Naming, Scopes};
 use super::command::screen::{Screened, screen_refusing};
 use super::command::{
     Outcome, decided_then_locked, defer_unported, done, in_read_only_store, log_usage_line,
-    refresh_registry, refuse,
+    read_only_refusal, refresh_registry, refuse,
 };
 use super::search::Folders;
 use super::sightings::{Place, edge_entries};
@@ -87,7 +87,7 @@ fn prepare(call: &Call, scopes: &Scopes) -> Result<Decision, Outcome> {
     scopes.refuse_unreadable(call.env, memory)?;
     let path = memory.path.as_deref().unwrap_or(Path::new(""));
     if in_read_only_store(call.store, &[path]) {
-        return defer_unported("a record in a read-only store");
+        return Err(read_only_refusal(memory.scope));
     }
     if let Some(refused) = scope::moved(memory) {
         return Err(refused);

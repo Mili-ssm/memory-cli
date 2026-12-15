@@ -34,8 +34,8 @@ use super::command::lifetimes::{Lifetimes, load_for};
 use super::command::screen::Screened;
 use super::command::{
     Outcome, READ_ONLY_MEMORIES, defer_byte_exact, defer_shape, defer_unported, done,
-    in_read_only_store, log_usage_line, plan_registry, refresh_registry, refuse_unreachable,
-    run_locked, strict_date,
+    in_read_only_store, log_usage_line, plan_registry, read_only_refusal, refresh_registry,
+    refuse_unreachable, run_locked, strict_date,
 };
 use super::locations::Resolved;
 use super::model::{short_problems, short_refusal};
@@ -388,7 +388,7 @@ fn locate_project(call: &Call, folders: &Folders) -> Result<Target, Outcome> {
     };
     let folder = resolved.folder.clone();
     if in_read_only_store(call.store, &[&project, &folder]) {
-        return defer_unported("a read-only store");
+        return Err(read_only_refusal(Scope::Project));
     }
     Ok(Target {
         scope: Scope::Project,

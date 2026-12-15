@@ -6,10 +6,8 @@
 //! deferral leaves no lock file, and again under it.
 
 use super::super::command::scope::{self, Scopes};
-use super::super::command::{READ_ONLY_PROJECT, decided_then_locked, in_read_only_store, refuse};
-use super::super::{
-    Memory, Outcome, READ_ONLY_MEMORIES, Scope, defer_unported, done, log_before, update, writable,
-};
+use super::super::command::{decided_then_locked, in_read_only_store, read_only_refusal, refuse};
+use super::super::{Memory, Outcome, Scope, defer_unported, done, log_before, update, writable};
 use super::no_read_errors;
 use crate::config::Env;
 use crate::py;
@@ -76,14 +74,7 @@ fn targets(
 fn read_only(call: &Call<'_>, targets: &[Memory]) -> Option<Outcome> {
     targets.iter().find_map(|m| {
         let path = m.path.as_deref().unwrap_or(Path::new(""));
-        in_read_only_store(call.store, &[path]).then(|| {
-            let text = if m.scope == Scope::Project {
-                READ_ONLY_PROJECT
-            } else {
-                READ_ONLY_MEMORIES
-            };
-            done(String::new(), format!("{text}\n"), 2)
-        })
+        in_read_only_store(call.store, &[path]).then(|| read_only_refusal(m.scope))
     })
 }
 

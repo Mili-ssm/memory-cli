@@ -19,15 +19,15 @@ mod done;
 mod new_since;
 mod queue;
 
-use super::command::{defer_shape, refuse_unreachable};
+use super::command::{defer_shape, read_only_refusal, refuse_unreachable};
 use super::curation::{Marks, Options, Passes, decisions, project_key};
 use super::locations::Resolved;
 use super::search::{Folders, forget_after_of, marks_at_start};
 use super::{
     Attempts, Fill, Memory, Outcome, PROJECT_DIR, Scope, defer_byte_exact, defer_unported, done,
-    load_memories,
+    in_read_only_store, load_memories,
 };
-use crate::config::{Env, STORE_MARKER, data_dir};
+use crate::config::{Env, data_dir};
 use crate::files::{self, is_dir, is_link, resolve};
 use crate::platform::safe_io::replace_file;
 use crate::store_history::auto_state::run_lock_held;
@@ -389,12 +389,14 @@ fn record(call: &Call<'_>, commit: &Commit<'_>) -> Result<Outcome, Outcome> {
     };
     let scopes = found(&loaded, &attempts, call.today)?;
     let covered = covered(&places, &loaded, &scopes)?;
-    let git = Repository::of(call, commit)?;
-    let read_only =
-        |store: &Path| !covered.is_empty() && !files::is_file(&store.join(STORE_MARKER));
-    if call.store.is_some_and(read_only) {
-        return defer_unported("a read-only store");
+    // `_curate_pass_of`: the first covered folder inside a read-only store is refused, before anything is recorded
+    if let Some(folder) = covered
+        .iter()
+        .find(|c| in_read_only_store(call.store, &[Path::new(&c.path)]))
+    {
+        return Err(read_only_refusal(folder.scope));
     }
+    let git = Repository::of(call, commit)?;
     if covered.is_empty() {
         let sync = start_sync(git.as_ref(), call, commit)?;
         places.record(call);

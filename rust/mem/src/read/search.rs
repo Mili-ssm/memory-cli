@@ -310,6 +310,17 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Step::Help(error) => return Ok(cli::print_help(&error)),
         Step::Run(options) => options,
     };
+    // `--all-projects` and `--project` are off in a sandboxed session, before any store is looked up (`sandbox_refusal`)
+    let asked = [
+        ("all_projects", if options.all_projects { "1" } else { "" }),
+        (
+            "project",
+            if options.projects.is_empty() { "" } else { "1" },
+        ),
+    ];
+    if let Err(done) = cli::sandbox_gate(&env, "search", &asked) {
+        return done;
+    }
     let root = cli::resolve_store(root_arg, &env)?;
     // `_memories_need_no_store`: a memories-only search runs without a store folder; any other call needs one
     let store = match root.as_deref() {

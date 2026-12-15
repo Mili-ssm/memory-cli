@@ -9,7 +9,7 @@
 //! | `MEM_TEST_CLOCK=1` with a `MEM_TODAY` that is not a day | exit 2 with Python's line, before any command | `mem::protocol::preflight`, from `main.rs` |
 //! | `MEM_REQUIRE_PROTOCOL` that `int()` does not read as a served revision | exit 78 with Python's line, before any command | the same |
 //! | a spelling of either that only Python judges exactly | the call is deferred | the same |
-//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2; a sandboxed session or a default folder without its marker is left to Python; `history commit --hook` exits 0 silently | each command, `no_store_exit` |
+//! | no store named at all | the commands that need one print Python's refusal (`store_folder`, `refuse_no_store`), exit 2, with the line about an unmarked default folder when there is one (a folder Python raises on is left to it); a command whose options the sandbox refuses calls `sandbox_gate` first; `history commit --hook` exits 0 silently (not in a sandboxed session, which Python words) | each command, `no_store_exit` |
 //!
 //! Reading the command line: `show`, `find` and `index` use clap (`parse`), whose inferred long options, `=` forms
 //! and help match argparse's for their options; `search` uses clap too, after a hand pre-scan that hands abbreviated
@@ -252,31 +252,45 @@ pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
     Ok(refuse(&format!("{what}: {text}")))
 }
 
-/// The refusal of a call that names no store: Python's line on stderr and the exit status 2; `None` when Python must
-/// answer (a sandboxed session, a default folder it words further).
+/// The refusal of a call that names no store (`common.no_store_message`): Python's line on stderr, then the one about
+/// an unmarked default folder, and the exit status 2. A sandboxed session is refused by `sandbox_gate` before the
+/// store is looked up, so a command whose options the sandbox refuses calls the gate first. `None` when Python must
+/// answer (a default folder it raises on, a path that is not text).
 pub(crate) fn refuse_no_store(env: &Env) -> Handled {
-    if sandbox::active(env) || default_folder_is_unmarked(env) {
-        return unported("a sandboxed or unmarked default store Python words");
-    }
-    text_mode::write_stderr(&format!("{NO_STORE}\n"));
+    let Some(unmarked) = unmarked_default_folder(env) else {
+        text_mode::write_stderr(&format!("{NO_STORE}\n"));
+        return Ok(2);
+    };
+    let Some(text) = unmarked.as_deref().and_then(files::path_text) else {
+        return unported("an unmarked default store folder Python raises on or cannot print");
+    };
+    text_mode::write_stderr(&format!(
+        "{NO_STORE}\nmem: {text} has no {}, so it is not used; add the file by hand only if you own that folder and mean to write to it.\n",
+        config::STORE_MARKER
+    ));
     Ok(2)
 }
 
 /// [`refuse_no_store`], or for a `silent` caller (the session hook of `history`) exit 0 without a word.
 pub(crate) fn no_store_exit(env: &Env, silent: bool) -> Handled {
-    if silent && !sandbox::active(env) {
-        return Ok(0);
+    if !silent {
+        return refuse_no_store(env);
     }
-    refuse_no_store(env)
+    if sandbox::active(env) {
+        return unported("a sandboxed session's silent hook");
+    }
+    Ok(0)
 }
 
-/// Whether the default store folder exists without its marker: Python adds a line about it (`no_store_message`), and
-/// an unreadable one it raises on.
-fn default_folder_is_unmarked(env: &Env) -> bool {
-    config::default_store_path_for(cfg!(windows), env).is_some_and(|folder| {
-        files::stat_raises(&folder)
-            || (files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)))
-    })
+/// The default store folder when it exists without its marker (`no_store_message` names it): `None` when there is
+/// nothing to name, `Some(None)` for a folder Python raises on, which it words.
+fn unmarked_default_folder(env: &Env) -> Option<Option<PathBuf>> {
+    let folder = config::default_store_path_for(cfg!(windows), env)?;
+    if files::stat_raises(&folder) {
+        return Some(None);
+    }
+    (files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)))
+        .then_some(Some(folder))
 }
 
 /// Prints `mem: <reason>` on stderr as `print(..., file=sys.stderr)` does and returns the exit status 2.
