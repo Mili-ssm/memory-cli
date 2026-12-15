@@ -257,9 +257,13 @@ pub(crate) fn refuse_store_path(root: &std::path::Path) -> Handled {
 /// store is looked up, so a command whose options the sandbox refuses calls the gate first. `None` when Python must
 /// answer (a default folder it raises on, a path that is not text).
 pub(crate) fn refuse_no_store(env: &Env) -> Handled {
-    let Some(unmarked) = unmarked_default_folder(env) else {
-        text_mode::write_stderr(&format!("{NO_STORE}\n"));
-        return Ok(2);
+    let unmarked = match unmarked_default_folder(env) {
+        Unmarked::No => {
+            text_mode::write_stderr(&format!("{NO_STORE}\n"));
+            return Ok(2);
+        }
+        Unmarked::Raises => None,
+        Unmarked::Folder(folder) => Some(folder),
     };
     let Some(text) = unmarked.as_deref().and_then(files::path_text) else {
         return unported("an unmarked default store folder Python raises on or cannot print");
@@ -282,15 +286,28 @@ pub(crate) fn no_store_exit(env: &Env, silent: bool) -> Handled {
     Ok(0)
 }
 
-/// The default store folder when it exists without its marker (`no_store_message` names it): `None` when there is
-/// nothing to name, `Some(None)` for a folder Python raises on, which it words.
-fn unmarked_default_folder(env: &Env) -> Option<Option<PathBuf>> {
-    let folder = config::default_store_path_for(cfg!(windows), env)?;
+/// What `no_store_message` finds at the default store folder.
+enum Unmarked {
+    /// Nothing to name: no folder, or one with its marker.
+    No,
+    /// A folder Python raises on, which it words.
+    Raises,
+    /// An existing folder without its marker.
+    Folder(PathBuf),
+}
+
+fn unmarked_default_folder(env: &Env) -> Unmarked {
+    let Some(folder) = config::default_store_path_for(cfg!(windows), env) else {
+        return Unmarked::No;
+    };
     if files::stat_raises(&folder) {
-        return Some(None);
+        return Unmarked::Raises;
     }
-    (files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)))
-        .then_some(Some(folder))
+    if files::is_dir(&folder) && !files::is_file(&folder.join(config::STORE_MARKER)) {
+        Unmarked::Folder(folder)
+    } else {
+        Unmarked::No
+    }
 }
 
 /// Prints `mem: <reason>` on stderr as `print(..., file=sys.stderr)` does and returns the exit status 2.
