@@ -11,8 +11,8 @@
 )]
 
 use admin::{
-    history_commit, history_merge_file, init, lifetimes, projects, projects_link, projects_unlink,
-    terms,
+    history_commit, history_merge_file, init, install_command, lifetimes, projects, projects_link,
+    projects_unlink, terms,
 };
 use cli::Handled;
 use diagnostics::{protocol, report};
@@ -70,6 +70,7 @@ const COMMANDS: &[Command] = &[
     history_commit::run,
     history_merge_file::run,
     init::run,
+    install_command::run,
     lifetimes::run,
     projects::run,
     projects_link::run,
