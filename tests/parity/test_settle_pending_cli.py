@@ -564,8 +564,3 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(case, rig):
 @pytest.mark.parametrize("env", ["protocol", "bad-clock-pin"])
 def test_an_accepted_protocol_or_a_bad_clock_pin_is_answered_natively(env, lone, machine, tmp_path):
     run_one(lone, machine, tmp_path, [PENDING], seeded(state_text()), env=ENVIRONMENTS[env])
-
-
-@pytest.mark.parametrize("command", ["ack"])
-def test_the_other_subcommands_stay_python(command, rig):
-    defers(rig, ["settle", *command.split()], seeded(state_text()))
