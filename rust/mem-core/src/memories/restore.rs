@@ -2,11 +2,12 @@
 //! `memories/journal.py::restore`): put back the text a memory had before its newest logged change that no restore
 //! has used yet, and log that it was used.
 //!
-//! Native for a project or global memory with a logged text. The undo of a move (a record with `moved_to` or
-//! `moved_from`) and anything the log reading cannot answer exactly (`log`) go to Python; a synthesis (`s:`) or a
+//! Native for a project or global memory with a logged text, and for the undo of a move (a record with `moved_to`
+//! or `moved_from`: `unmove`). Anything the log reading cannot answer exactly (`log`) goes to Python; a synthesis (`s:`) or a
 //! note is told apart by the caller, which knows the notes (`mem_core::notes`), before it asks for a memory.
 
 mod log;
+mod unmove;
 
 pub(crate) use log::{Undone, entry_keys};
 
@@ -154,9 +155,9 @@ pub fn put_back_in(
 }
 
 /// `_restore_memory_text`: the plan, or the refusal Python gives.
-fn plan(memory: &Memory) -> Result<Plan, Outcome> {
+fn plan(call: &Call, memory: &Memory) -> Result<Plan, Outcome> {
     if memory.moved_to.is_some() || memory.moved_from.is_some() {
-        return Err(Outcome::unported("the undo of a move"));
+        return unmove::plan(call, memory);
     }
     let handle = &memory.handle;
     let Some(folder) = memory.path.as_deref().and_then(Path::parent) else {
@@ -202,5 +203,5 @@ fn plan(memory: &Memory) -> Result<Plan, Outcome> {
 /// `mem restore`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`].
 #[must_use]
 pub fn restore(call: &Call) -> Outcome {
-    act(call, &COMMAND, plan)
+    act(call, &COMMAND, |memory| plan(call, memory))
 }

@@ -105,7 +105,7 @@ fn reject(memory: &Memory, call: &Call) -> Result<Plan, Outcome> {
     let mut done: Vec<String> = Vec::new();
     let mut effects = Vec::new();
     for record in records {
-        let failure = Failure {
+        let failure = Failure::Wrapped {
             head: "reject failed while unlinking the project records".to_owned(),
             tail: format!(
                 "unlinked so far: {}; the global record is still active",
@@ -137,7 +137,7 @@ fn reject(memory: &Memory, call: &Call) -> Result<Plan, Outcome> {
             ("triage".to_owned(), None),
             ("triage_reason".to_owned(), None),
         ],
-        failure: Failure {
+        failure: Failure::Wrapped {
             head: format!("reject failed while retiring m:{}", memory.handle),
             tail: format!(
                 "the project records were already unlinked: {}; the global record is still active",

@@ -335,10 +335,6 @@ DEFERRED = {
     "help": (["move", "--help"], {}),
     "unknown-option": (["move", "decision", "--to", "parent", "--global"], {}),
     "abbreviated-command": (["mov", "decision", "--to", "parent"], {}),
-    "unregistered-target": (["move", "decision", "--to", "nowhere"], {}),
-    "the-project-itself": (["move", "decision", "--to", "."], {}),
-    "target-handle-taken": (["move", "taken", "--to", "parent"], {}),
-    "child-handle-taken": (["move", "taken", "--to", "child"], {}),
 }
 
 
@@ -350,20 +346,314 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     defers((lone, beside, machine, tmp_path), args, env=env)
 
 
-REFUSED_TARGETS = {
-    "no-parent-memory-folder": ("parent", drop(".memory")),
-    "no-child-memory-folder": ("child", drop("proj/child/.memory")),
-    "symlinked-parent-folder": ("parent", symlinked),
-    "registry-the-port-cannot-write-back": ("parent", registry_the_port_cannot_write_back),
+def symlinked_name(work: Path) -> None:
+    registry()(work)
+    target = work / "home" / "ws" / ".memory" / "live-lesson.md"
+    target.symlink_to(work / "home" / "elsewhere", target_is_directory=True)
+
+
+def real_child_memory_replaced_by_link(work: Path) -> None:
+    registry()(work)
+    child = work / "home" / "ws" / "proj" / "child"
+    shutil.rmtree(child / ".memory")
+    (child / "real").mkdir()
+    (child / ".memory").symlink_to(child / "real", target_is_directory=True)
+
+
+def copy_at_parent(text: str) -> Callable[[Path], None]:
+    """A setup that puts the record `text` as `decision` in the parent's memory folder."""
+
+    def setup(work: Path) -> None:
+        registry()(work)
+        copy = work / "home" / "ws" / ".memory" / "decision.md"
+        copy.write_text(text, encoding="utf-8", newline="\n")
+
+    return setup
+
+
+def linked_project(work: Path) -> None:
+    registry()(work)
+    slug = work / "home" / "store" / "projects" / "proj"
+    slug.mkdir(parents=True)
+    (slug / "decision.md").write_text(RECORDS["decision"], encoding="utf-8", newline="\n")
+    (slug / "mem-project.yaml").write_text(
+        "link:\n  remotes: [x.org/proj]\n", encoding="utf-8", newline="\n"
+    )
+    data = work / "home" / "data" / "projects.json"
+    data.write_text(
+        json.dumps({"proj": {"path": str(work / "home" / "ws" / "proj"), "link": "proj"}}),
+        encoding="utf-8",
+        newline="\n",
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(work / "home" / "ws" / "proj"),
+            "remote",
+            "add",
+            "origin",
+            "https://x.org/proj",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+REFUSALS = {
+    "unregistered-target": (["decision", "--to", "nowhere"], registry()),
+    "path-outside": (["decision", "--to", "../elsewhere"], registry()),
+    "path-back-to-the-child": (["decision", "--to", "child/.."], registry()),
+    "the-project-itself": (["decision", "--to", "."], registry()),
+    "no-parent-memory-folder": (["decision", "--to", "parent"], drop(".memory")),
+    "no-child-memory-folder": (["decision", "--to", "child"], drop("proj/child/.memory")),
+    "symlinked-parent-folder": (["decision", "--to", "parent"], symlinked),
+    "symlinked-child-folder": (["decision", "--to", "child"], real_child_memory_replaced_by_link),
+    "target-handle-taken": (["taken", "--to", "parent"], registry()),
+    "child-handle-taken": (["taken", "--to", "child"], registry()),
+    "symlink-as-the-target-name": (["live-lesson", "--to", "parent"], symlinked_name),
+    "the-original-of-this-move": (
+        ["decision", "--to", "parent"],
+        copy_at_parent(record("Original", moved_to="'proj/m:decision'")),
+    ),
+    "another-copy": (
+        ["decision", "--to", "parent"],
+        copy_at_parent(record("Elsewhere", moved_from="'other/m:decision'")),
+    ),
+    "linked-project-to-a-local-folder": (["decision", "--to", "parent"], linked_project),
 }
 
 
-@pytest.mark.parametrize("case", list(REFUSED_TARGETS))
-def test_a_target_python_refuses_or_words_differently_goes_to_python(
-    case, lone, beside, machine, tmp_path
+def linked_child(work: Path) -> None:
+    """The registered child is a linked project: its memories sit in the store, and it is a repository with that remote."""
+    child = work / "home" / "ws" / "proj" / "child"
+    slug = work / "home" / "store" / "projects" / "child"
+    slug.mkdir(parents=True)
+    (slug / "mem-project.yaml").write_text(
+        "link:\n  remotes: [x.org/child]\n", encoding="utf-8", newline="\n"
+    )
+    shutil.rmtree(child / ".memory")
+    git = ["git", "-C", str(child)]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(
+        [*git, "remote", "add", "origin", "https://x.org/child"], check=True, capture_output=True
+    )
+    registry(
+        '{"child": {"path": "CHILD", "seen": "2026-12-01", "link": "child"}}',
+    )(work)
+
+
+def test_a_local_project_moves_into_a_linked_child(lone, machine, tmp_path):
+    code, out, _ = run_one(
+        lone, machine, tmp_path, ["move", "decision", "--to", "child"], setup=linked_child
+    )
+    assert (code, out) == (0, "m:decision\tmoved to child\n")
+
+
+NOT_A_TARGET = "is not the parent or a registered child project of this project"
+WORDS = {
+    "unregistered-target": NOT_A_TARGET,
+    "path-outside": NOT_A_TARGET,
+    "path-back-to-the-child": NOT_A_TARGET,
+    "the-project-itself": NOT_A_TARGET,
+    "no-parent-memory-folder": "no parent project with a memory folder",
+    "no-child-memory-folder": NOT_A_TARGET,
+    "symlinked-parent-folder": "no parent project with a memory folder",
+    "symlinked-child-folder": "cannot move to child: its memory folder or a folder above it is a symlink",
+    "target-handle-taken": "already exists in ..: not overwritten",
+    "child-handle-taken": "already exists in child: not overwritten",
+    "symlink-as-the-target-name": "already exists in ..: not overwritten",
+    "the-original-of-this-move": "is the original of this move: bring it back with mem restore",
+    "another-copy": "already exists in ..: not overwritten",
+    "linked-project-to-a-local-folder": "linked in the store and the target's are local",
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSALS))
+def test_a_refusal_of_a_target_is_worded_as_python_words_it(case, lone, machine, tmp_path):
+    args, setup = REFUSALS[case]
+    code, out, err = run_one(lone, machine, tmp_path, ["move", *args], setup=setup)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and str(tmp_path) not in err
+    assert WORDS[case] in err
+
+
+def test_the_registry_the_port_cannot_write_back_goes_to_python(lone, beside, machine, tmp_path):
+    defers(
+        (lone, beside, machine, tmp_path),
+        ["move", "decision", "--to", "parent"],
+        setup=registry_the_port_cannot_write_back,
+    )
+
+
+# --- the undo of a move (`mem restore` of a record that carries `moved_to` or `moved_from`) -------------------------
+
+LIVE_SOURCE = {
+    "status": "superseded",
+    "superseded_by": "'m:decision'",
+    "moved_to": "'../m:decision'",
+}
+LIVE_COPY = {"moved_from": "'proj/m:decision'"}
+UNDONE_COPY = {
+    "status": "forgotten",
+    "superseded_by": "'m:decision'",
+    "moved_to": "'proj/m:decision'",
+    "moved_from": "'proj/m:decision'",
+}
+
+
+WITH_PROJECT = (
+    '{"child": {"path": "CHILD", "seen": "2026-12-01"}, '
+    '"proj": {"path": "PROJECT", "seen": "2026-12-01"}}'
+)
+
+
+def moved_pair(source: dict[str, str], copy: dict[str, str] | None, *, at: str = "ws"):
+    """A setup that leaves `decision` as a move left it: the source in the project, the copy under `at`; the
+    project is registered, so a copy in the parent can name it as its other side."""
+
+    def setup(work: Path) -> None:
+        registry(WITH_PROJECT)(work)
+        home = work / "home"
+        text = {"moved_on": day(-1), **source}
+        (home / HERE / ".memory" / "decision.md").write_text(
+            record("A decision", kind="decision", **text), encoding="utf-8", newline="\n"
+        )
+        if copy is not None:
+            (home / at / ".memory" / "decision.md").write_text(
+                record("A decision", kind="decision", **{"moved_on": day(-1), **copy}),
+                encoding="utf-8",
+                newline="\n",
+            )
+
+    return setup
+
+
+def link_to_ws(setup: Callable[[Path], None]) -> Callable[[Path], None]:
+    """`setup`, then a link `home/link` to the parent project."""
+
+    def linked_setup(work: Path) -> None:
+        setup(work)
+        (work / "home" / "link").symlink_to(work / "home" / "ws", target_is_directory=True)
+
+    return linked_setup
+
+
+def copy_forgotten_in_child(work: Path) -> None:
+    moved_pair(
+        {**LIVE_SOURCE, "moved_to": "'child/m:decision'"},
+        {"moved_from": "'../m:decision'"},
+        at="ws/proj/child",
+    )(work)
+
+
+UNDOS = {
+    "from-the-source": (moved_pair(LIVE_SOURCE, LIVE_COPY), "source", 0, "move undone"),
+    "from-the-copy": (moved_pair(LIVE_SOURCE, LIVE_COPY), "copy", 0, "move undone"),
+    "into-a-child": (copy_forgotten_in_child, "source", 0, "move undone"),
+    "an-interrupted-undo": (moved_pair(LIVE_SOURCE, UNDONE_COPY), "source", 0, "move undone"),
+    "already-undone-from-the-copy": (
+        moved_pair({"status": "active"}, UNDONE_COPY),
+        "copy",
+        2,
+        "was already restored",
+    ),
+    "an-unreachable-other-side": (moved_pair(LIVE_SOURCE, None), "source", 2, "is unreachable"),
+    "not-a-parent": (
+        moved_pair({**LIVE_SOURCE, "moved_to": "'../elsewhere/m:decision'"}, LIVE_COPY),
+        "source",
+        2,
+        "is not the parent or a registered child project: nothing changed",
+    ),
+    "does-not-belong": (
+        moved_pair(LIVE_SOURCE, {"moved_from": "'other/m:decision'"}),
+        "source",
+        2,
+        "does not belong to this move",
+    ),
+    "the-copy-was-reworded": (
+        moved_pair(
+            LIVE_SOURCE, {**LIVE_COPY, "status": "superseded", "superseded_by": "'m:other'"}
+        ),
+        "source",
+        2,
+        "now lives at ../m:other",
+    ),
+    "the-copy-moved-on": (
+        moved_pair(LIVE_SOURCE, {**LIVE_COPY, "moved_to": "'../elsewhere/m:decision'"}),
+        "source",
+        2,
+        "undo that later change first",
+    ),
+    "a-symlinked-segment": (
+        link_to_ws(moved_pair({**LIVE_SOURCE, "moved_to": "'../../link/m:decision'"}, LIVE_COPY)),
+        "source",
+        2,
+        "goes through a symlink: nothing changed",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(UNDOS))
+def test_the_undo_of_a_move_is_answered_as_python_answers_it(case, lone, beside, machine, tmp_path):
+    setup, side, wanted, words = UNDOS[case]
+    project = {"MEM_PROJECT": str(machine.root / "home" / "ws")}
+    call = (
+        Call(["restore", "decision"], where=HERE)
+        if side == "source"
+        else Call(["restore", "decision"], where="ws", env=project)
+    )
+    if os.name == "nt":
+        # a stored reference carries `m:`, which the binary cannot tell from a drive: the undo is Python's
+        defers(
+            (lone, beside, machine, tmp_path),
+            call.args,
+            setup=setup,
+            where=call.where,
+            env=call.env,
+        )
+        return
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call], setup)
+    assert code == wanted and words in out + err
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs a log file that refuses writes",
+)
+def test_a_write_that_fails_mid_undo_is_worded_with_paths_shown_from_the_project(
+    lone, machine, tmp_path
 ):
-    to, setup = REFUSED_TARGETS[case]
-    defers((lone, beside, machine, tmp_path), ["move", "decision", "--to", to], setup=setup)
+    """The log of the copy is read-only: the OS message names its path, shown from the project."""
+    pair = moved_pair(LIVE_SOURCE, LIVE_COPY)
+
+    def read_only_log(work: Path) -> None:
+        pair(work)
+        log = work / "home" / "ws" / ".memory" / ".curation-log"
+        log.write_bytes(b"")
+        log.chmod(0o444)
+
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(["restore", "decision"], where=HERE)], read_only_log
+    )
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ") and "../.memory/.curation-log" in err and "/home/" not in err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the undo of a move is Python's on Windows")
+def test_an_undo_and_a_second_restore_leave_the_files_python_leaves(lone, machine, tmp_path):
+    calls = [
+        Call(["move", "decision", "--to", "parent"], where=HERE),
+        Call(["restore", "decision"], where=HERE),
+        Call(["restore", "decision"], where=HERE),
+        Call(
+            ["restore", "decision"],
+            where="ws",
+            env={"MEM_PROJECT": str(machine.root / "home" / "ws")},
+        ),
+    ]
+    codes = [code for code, _, _ in compare(lone, machine, tmp_path, calls, registry(WITH_PROJECT))]
+    assert codes == [0, 0, 2, 2]
 
 
 def test_a_handle_held_nowhere_outside_any_repository_is_refused_natively(lone, machine, tmp_path):
@@ -384,24 +674,6 @@ def test_a_copy_an_interrupted_move_left_goes_to_python(lone, beside, machine, t
     defers(
         (lone, beside, machine, tmp_path), ["move", "interrupted", "--to", "parent"], setup=setup
     )
-
-
-def test_a_linked_project_goes_to_python(lone, beside, machine, tmp_path):
-    def setup(work: Path) -> None:
-        registry()(work)
-        slug = work / "home" / "store" / "projects" / "proj"
-        slug.mkdir(parents=True)
-        (slug / "mem-project.yaml").write_text(
-            "link:\n  remotes: [x.org/proj]\n", encoding="utf-8", newline="\n"
-        )
-        data = work / "home" / "data" / "projects.json"
-        data.write_text(
-            json.dumps({"proj": {"path": str(work / "home" / "ws" / "proj"), "link": "proj"}}),
-            encoding="utf-8",
-            newline="\n",
-        )
-
-    defers((lone, beside, machine, tmp_path), ["move", "decision", "--to", "parent"], setup=setup)
 
 
 def test_the_write_lock_held_by_python_makes_the_binary_wait_and_answer_busy(

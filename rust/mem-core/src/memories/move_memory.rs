@@ -3,19 +3,22 @@
 //! order of the writes (the copy, the log line, the mark), the registry refresh and the usage line are the shared
 //! handle-based command (`command::act`); here is the target and what changes in the record.
 //!
-//! Native for a project with a local `.memory/` moving to a target that has one too, the handle free there.
-//! Everything else (a linked project, a target that is no registered parent or child, a copy an interrupted move
-//! left, a refusal of the target) goes to Python before any write.
+//! Native for a project whose memories sit in its local `.memory/` or in a folder of the store, moving to the
+//! parent or a registered child. Python's refusals are worded here: a target that is no parent or child, a memory
+//! folder it refuses, a linked project moving to a local folder, a record already at the target. A copy an
+//! interrupted move left, a linked child whose folder is missing and a message that names a folder Python shows
+//! from the project go to Python before any write.
 
 pub(in crate::memories) mod target;
 
 use super::command::act::{Call, Command, Effect, Plan, run as act};
 use super::command::scope::Naming;
-use super::command::{Outcome, defer_byte_exact, defer_unported, refuse, scope};
+use super::command::{Outcome, defer_unported, refuse, scope};
 use super::{Memory, Scope};
+use crate::memories::load;
 use crate::yaml::Value;
 use std::path::Path;
-use target::{Target, relative_path, resolve_target};
+use target::{Target, reference, refusal, relative_path, resolve_target};
 
 const COMMAND: Command = Command {
     name: "move",
@@ -27,9 +30,26 @@ const COMMAND: Command = Command {
     naming: Naming::ProjectOnly,
 };
 
-/// `<project path>/m:<handle>`: where the memory lives, seen from the project `from`.
-fn reference(of: &Path, from: &Path, handle: &str) -> Option<String> {
-    Some(format!("{}/m:{handle}", relative_path(of, from)?))
+/// `move_memory`'s look at the record already at the target: the refusal Python words for it, or the hand-over for a
+/// copy an interrupted move left (which Python only marks the source for).
+fn taken(call: &Call, (here, root): (&Path, &Path), copy: &Path, handle: &str) -> Outcome {
+    let (Some(came_from), Some(there)) = (reference(here, root, handle), relative_path(root, here))
+    else {
+        return Outcome::unported("a project path that is not plain");
+    };
+    let held = load::read(copy, Scope::Project, handle);
+    let message = if held.moved_from.is_none()
+        && held.moved_to.as_deref() == Some(came_from.as_str())
+    {
+        format!(
+            "m:{handle} in {there} is the original of this move: bring it back with mem restore m:{handle} (from either side)"
+        )
+    } else if held.moved_from.as_deref() != Some(came_from.as_str()) {
+        format!("m:{handle} already exists in {there}: not overwritten")
+    } else {
+        return Outcome::unported("a copy an interrupted move left");
+    };
+    refusal(call.env, message, &[here, root])
 }
 
 fn plan(call: &Call, memory: &Memory, to: &str) -> Result<Plan, Outcome> {
@@ -45,11 +65,10 @@ fn plan(call: &Call, memory: &Memory, to: &str) -> Result<Plan, Outcome> {
             "m:{handle} is superseded: only a live memory moves"
         )));
     }
-    let Target { here, root, folder } =
-        resolve_target(call.env, call.cwd, memory, to, call.sandboxed)?;
+    let Target { here, root, folder } = resolve_target(call, memory, to)?;
     let copy = folder.join(format!("{handle}.md"));
     if std::fs::symlink_metadata(&copy).is_ok() {
-        return defer_byte_exact("a record already at the target: Python tells which one");
+        return Err(taken(call, (&here, &root), &copy, handle));
     }
     let (Some(came_from), Some(moved_to), Some(shown)) = (
         reference(&here, &root, handle),
