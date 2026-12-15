@@ -215,3 +215,21 @@ fn a_push_is_said_after_the_failure_and_before_the_held_files() {
         )
     );
 }
+
+#[test]
+fn init_takes_no_folder_or_one_plain_word() {
+    assert_eq!(parse(&argv(&["init"])), Some(Call::Init(None)));
+    assert_eq!(
+        parse(&argv(&["init", "../store"])),
+        Some(Call::Init(Some("../store")))
+    );
+    for other in [
+        &["init", ""][..],
+        &["init", "-x"],
+        &["init", "~/store"],
+        &["init", "a", "b"],
+        &["ini"],
+    ] {
+        assert_eq!(parse(&argv(other)), None, "{other:?}");
+    }
+}

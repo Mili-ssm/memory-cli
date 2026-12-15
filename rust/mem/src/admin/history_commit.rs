@@ -1,5 +1,6 @@
 //! Mirrors `memory_cli/commands/admin.py` (`cmd_history`, `_history_commit`, `common._commit_points`).
 //!
+//! `mem [--root ROOT] history init [STORE]` is in [`init`].
 //! `mem [--root ROOT] history commit [-m TEXT] [--hook [--detached] [--point start|end]]`, native for a store that
 //! is a git repository whose commit this port can finish as Python does (`hook.rs`: the session hook's form).
 //! A store that is not a folder or not a repository is refused in Python's words (the hook form is silent, exit 0);
@@ -21,6 +22,7 @@
 //! engine calls it), where Python's does, so a note written in between is checked too.
 
 mod hook;
+mod init;
 
 use self::hook::Hook;
 use crate::cli;
@@ -51,6 +53,8 @@ struct Asked<'a> {
 #[derive(Debug, PartialEq, Eq)]
 enum Call<'a> {
     Commit(Asked<'a>),
+    /// `init [STORE]`.
+    Init(Option<&'a str>),
     Log(i64),
 }
 
@@ -84,9 +88,23 @@ fn parse(rest: &[OsString]) -> Option<Call<'_>> {
         _ => (None, rest),
     };
     match words.split_first() {
+        Some((init, folder)) if init == "init" && count.is_none() => parse_init(folder),
         None => Some(Call::Log(count.unwrap_or(LISTED))),
         Some((commit, options)) if commit == "commit" => parse_commit(options).map(Call::Commit),
         Some(_) => None,
+    }
+}
+
+/// The words after `init`: none, or one folder that is a plain word (not empty, not an option, no `~` to expand).
+fn parse_init(words: &[OsString]) -> Option<Call<'_>> {
+    match words {
+        [] => Some(Call::Init(None)),
+        [folder] => {
+            let folder = folder.to_str()?;
+            (!folder.is_empty() && !folder.starts_with(['-', '~']))
+                .then_some(Call::Init(Some(folder)))
+        }
+        _ => None,
     }
 }
 
@@ -280,6 +298,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let asked = match parse(rest).or_unparsed(&["history"], rest)? {
         Call::Commit(asked) => asked,
         Call::Log(count) => return list(root_arg, count),
+        Call::Init(folder) => return init::run(folder, root_arg),
     };
     let env = Env::from_process();
     let root = match repository(root_arg, &env, asked.hook.is_some()) {

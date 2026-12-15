@@ -3,11 +3,12 @@
 //! and commits the store under the commit lock; `point` is the commit point of a command (the decisions before any
 //! effect, the commit, the sync and the words for stderr) and `trim` blanks the old `.curation-log` entries after it.
 //!
-//! Not ported: `init` and `log`; a call that needs one is the caller's to hand to Python before it starts.
+//! Not ported: `log`; a call that needs it is the caller's to hand to Python before it starts.
 
 pub mod auto_state;
 pub mod commit;
 pub mod git_run;
+pub mod init;
 pub mod merge_apply;
 pub mod point;
 pub mod sync;
