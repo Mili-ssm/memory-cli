@@ -487,6 +487,18 @@ def test_a_body_refusal_is_answered_in_pythons_words(case, lone, machine, tmp_pa
     assert err.startswith("mem: ")
 
 
+def test_a_body_outside_the_sandbox_is_refused_in_pythons_words(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["p-plain", "--body-file", f"{BODIES}/plain.md"],
+        env={"MEM_SANDBOX": "1"},
+    )
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ")
+
+
 @pytest.mark.parametrize(
     ("args", "setup"),
     [
@@ -805,10 +817,6 @@ DEFERRED = {
     "body-settle-flag-global": (
         ["g-plain", "--body-file", f"{BODIES}/plain.md"],
         {"MEM_SETTLE_AUTO": "1"},
-    ),
-    "body-outside-the-sandbox": (
-        ["p-plain", "--body-file", f"{BODIES}/plain.md"],
-        {"MEM_SANDBOX": "1"},
     ),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
