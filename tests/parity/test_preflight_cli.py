@@ -97,6 +97,7 @@ ARGV = {
     "session_index::run": ("session-index",),
     "compact_log::run": ("compact-log",),
     "signal::run": ("signal",),
+    "install_command::run": ("install-command",),
     "protocol::run": ("protocol",),
     "report::run": ("diagnostics",),
     "edit::rename::run": ("rename", "note", "new-note"),

@@ -79,6 +79,7 @@ UNCHANGED = {
     "init::run": ("init",),
     "terms::run": ("terms", "list"),
     "compact_log::run": ("compact-log",),
+    "install_command::run": ("install-command",),
     "protocol::run": ("protocol",),
     "report::run": ("diagnostics",),
     "passages::run": ("passages", "x", "y"),
