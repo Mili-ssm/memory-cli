@@ -70,7 +70,7 @@ jobs:
     name: test-artifact (${{ matrix.os }}, py${{ matrix.python }})
     needs: build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75  # the full suite; Windows 3.12 was cancelled at 50 on 2026-12-16 (#344) after the fetch-sources parity files
+    timeout-minutes: 75  # the full suite; Windows 3.12 outgrew 50 on 2026-12-16 once #344 added the fetch-sources parity files
     strategy:
       fail-fast: false
       matrix:
