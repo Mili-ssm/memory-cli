@@ -65,6 +65,7 @@ REFUSING = {
     "edit::integrate::run": "sandbox_gate",
     "edit::project_synthesis::run": "sandbox_gate",
     "edit::import::run": "sandbox_gate",
+    "edit::fetch_sources::run": "sandbox_gate",
     "projects_link::run": "projects_refusal",
     "projects_unlink::run": "projects_refusal",
 }

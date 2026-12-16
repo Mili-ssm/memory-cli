@@ -7,6 +7,7 @@ mod curate;
 mod discover;
 mod due;
 mod edit_note;
+mod fetch_sources;
 mod find;
 mod import;
 mod index;
@@ -39,6 +40,7 @@ pub use curate::curate_notes;
 pub use discover::{discover_notes, to_json};
 pub use due::{due_counts, review_lines};
 pub use edit_note::{Request as EditRequest, edit_note};
+pub use fetch_sources::{Request as FetchSourcesRequest, fetch_sources};
 pub use find::{
     Detail, Filters, HitOptions, Matched, Stop, format_hit, format_hit_with, matching_notes,
     short_handles,
