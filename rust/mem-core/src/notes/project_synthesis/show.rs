@@ -26,7 +26,7 @@ pub enum PartShown {
 }
 
 /// `describe`.
-fn describe(state: Freshness) -> &'static str {
+pub(super) fn describe(state: Freshness) -> &'static str {
     match state {
         Freshness::Fresh => "fresh: its files are as they were when it was written",
         Freshness::Changed => {

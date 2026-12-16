@@ -5,7 +5,7 @@
 //! batch naming one memory twice go to `mem-py` before anything is written.
 //!
 //! `mem curate`, native for `[--root ROOT] curate` with any of `--project`, `--global`, `--notes` and `--done`, each at
-//! most once: the read-only curation queue (`mem_core::memories::curate`), the pass record (`--done`) and the notes
+//! most once: the read-only curation queue (`mem_core::memories::curate`, its project synthesis blocks `mem_core::notes::project_curation_block`), the pass record (`--done`) and the notes
 //! queue (`mem_core::notes::curate_notes`; Python looks at `--notes` before the scope and `--done`, so they do not
 //! change it). `--new-since EPOCH` counts the files written since a time: the global memories and the notes of the
 //! store whose file time is after the epoch and after the local midnight that follows the last pass over the global
@@ -27,7 +27,9 @@ use mem_core::files;
 use mem_core::memories::{
     CurateCall, CurateOnly, Deferral, apply_safe, curate, curate_done, memory_files, parse_actions,
 };
-use mem_core::notes::{Stamps, check, curate_notes, discover_notes, integrate_stamps};
+use mem_core::notes::{
+    Stamps, check, curate_notes, discover_notes, integrate_stamps, project_curation_block,
+};
 use mem_core::platform::file_journal::sha256_hex;
 use mem_core::platform::sandbox;
 use mem_core::py;
@@ -205,7 +207,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     cli::answer(if writes {
         curate_done(&call, &commit)
     } else {
-        curate(&call)
+        curate(&call, &|root, memory| {
+            project_curation_block(&env, &cwd, root, memory)
+        })
     })
 }
 

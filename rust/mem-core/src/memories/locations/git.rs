@@ -82,7 +82,7 @@ fn stdout_of(cwd: &Path, args: &[&str], timeout: Option<Duration>) -> Option<Str
 }
 
 /// `Path(text)` of a path git printed: on Windows git writes `/` where a `WindowsPath` holds and prints `\`.
-fn git_path(text: &str) -> PathBuf {
+pub(crate) fn git_path(text: &str) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(text.replace('/', "\\"))
     } else {

@@ -4,6 +4,7 @@
 //! that is not UTF-8 is `None`, as `_git` answers it.
 
 use crate::config::Env;
+use crate::memories::locations::git_path;
 use crate::py;
 use crate::store_history::git_run::{Process, Runner};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ pub(super) fn worktree(cwd: &Path, project_root: &Path, env: &Env) -> PathBuf {
     git(cwd, &["rev-parse", "--show-toplevel"])
         .map(|out| py::strip(&out).to_owned())
         .filter(|top| !top.is_empty())
-        .map_or_else(|| project_root.to_path_buf(), PathBuf::from)
+        .map_or_else(|| project_root.to_path_buf(), |top| git_path(&top))
 }
 
 /// `head_commit`: the first 12 digits of `HEAD`, when git gives them.

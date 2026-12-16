@@ -53,7 +53,8 @@ pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages,
 pub use project_synthesis::{
     NamedProject, PartShown as ProjectPartShown, Request as ProjectPartRequest,
     add_part as add_project_part, confirm_part as confirm_project_part,
-    list_parts as list_project_parts, named_project, show_part as show_project_part,
+    curation_block as project_curation_block, list_parts as list_project_parts, named_project,
+    show_part as show_project_part,
 };
 pub use recover::{INTEGRATE_FOLDER, SPLIT_FOLDER, recover as recover_journal};
 pub use related::{MentionUnsupported, Related, related, title_of, unlinked_mentions};
