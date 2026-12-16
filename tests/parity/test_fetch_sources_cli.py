@@ -422,6 +422,19 @@ def same(commands, tmp_path, case: Case):
     return seen["python"]
 
 
+# These convert a PDF, which Windows hands over (see the module doc): there they are hand-over checks.
+CONVERTS_A_PDF = ("text-only-no-source",)
+WINDOWS_HANDS_OVER = (
+    {name: NATIVE.pop(name) for name in CONVERTS_A_PDF} if sys.platform == "win32" else {}
+)
+
+
+@pytest.mark.parametrize("name", list(WINDOWS_HANDS_OVER))
+def test_a_pdf_conversion_is_handed_over_on_windows(name, commands, tmp_path):
+    mutate, args = WINDOWS_HANDS_OVER[name]
+    handed_over(commands, tmp_path, Case(mutate, args), python=False)
+
+
 @pytest.mark.parametrize("name", list(NATIVE))
 def test_native_fetch_sources_prints_what_python_prints(name, commands, tmp_path):
     mutate, args = NATIVE[name]
