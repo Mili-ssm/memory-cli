@@ -307,7 +307,7 @@ def test_the_default_folder_is_the_local_bin_of_the_home(tmp_path, lone):
         put(world / "home" / ".local" / "bin" / "mem-synthesize", launcher_text())
 
     _, out, _, files = both(lone, tmp_path, ["--remove"], setup)
-    assert "removed <world>/home/.local/bin/mem-synthesize" in out
+    assert "removed <world>/home/.local/bin/mem-synthesize" in out.replace(os.sep, "/")
     assert "home/.local/bin/mem-synthesize" not in files
 
 
@@ -439,4 +439,7 @@ def test_what_the_binary_leaves_to_python_writes_nothing_alone(tmp_path, lone, a
 def test_what_the_binary_leaves_to_python_is_python_beside_mem_py(tmp_path, beside, argv):
     python = run([str(LAUNCHER)], tmp_path / "python", argv, ours_in_both_folders)
     handed = run(beside, tmp_path / "beside", argv, ours_in_both_folders)
+    if python[2].startswith("Traceback"):  # each traceback names its own launcher's path (Windows)
+        python = (*python[:2], python[2].splitlines()[-1], *python[3:])
+        handed = (*handed[:2], handed[2].splitlines()[-1], *handed[3:])
     assert handed == python
