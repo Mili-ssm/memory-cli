@@ -9,6 +9,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Test seam of the `fetch-sources` transport (owner ruling 2026-12-16): with the environment variable named in
+# `net/guard/seam.rs` set, the address guard accepts loopback addresses on every hop, so a test can talk to a local server.
+# OFF by default and never built into a release: the variable's name exists only in that file, which is compiled only
+# with this feature (`tests/architecture/test_net_loopback_seam.py` checks both).
+loopback-seam = []
+
 [dependencies]
 # The scans (`memories/scan`) take the `regex` crate with spelled-out classes and one hand-written look-behind (the API
 # key pattern) rather than `fancy-regex`: Python's `\s` and `(?i)` are matched exactly by explicit classes (the
@@ -52,3 +59,10 @@ libc = "0.2"
 [[test]]
 name = "headless_run"
 harness = false
+
+# Local-server tests of `net::fetch` (the real resolver, connector and client against a thread that speaks HTTP); it
+# re-runs itself with the seam's variable set, so it needs no `unsafe` environment edit, and it exists only with the feature.
+[[test]]
+name = "fetch_loopback"
+harness = false
+required-features = ["loopback-seam"]
