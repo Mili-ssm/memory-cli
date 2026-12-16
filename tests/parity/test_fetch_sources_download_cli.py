@@ -96,10 +96,12 @@ class Server:
     def __init__(self, pages: dict[str, Page]) -> None:
         self.pages = pages
         self.hits: list[str] = []
-        pages_, hits = pages, self.hits
+        self.hit_times: list[float] = []  # time.monotonic() of each hit, beside `hits`
+        pages_, hits, hit_times = pages, self.hits, self.hit_times
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                hit_times.append(time.monotonic())
                 hits.append(self.path)
                 page = pages_.get(self.path.split("?")[0], Page(status=404))
                 self.send_response(page.status)
@@ -530,11 +532,14 @@ def test_a_cached_skip_between_two_downloads_still_gives_one_pause(seam_mem, tmp
         put(root, f"{B_FOLDER}/old.md", "kept")
         literature(root, "literature/computing/2021-kim-c.md", server.url("/c"))
 
-    result, slept, seconds = both_timed(seam_mem, tmp_path, middle_cached)
+    result, slept, _ = both_timed(seam_mem, tmp_path, middle_cached)
     assert lines_of(result)[1] == f"skipped {B} (already cached)"
     assert slept == [1.0]
     assert server.hits == ["/a", "/c", "/a", "/c"]
-    assert PAUSE_SECONDS <= seconds < 2 * PAUSE_SECONDS  # one pause, not two
+    # The gap between the binary's two requests, not its wall time: process start on a loaded Windows runner
+    # took over a second (2026-12-16), which hid the difference between one pause and two.
+    gap = server.hit_times[3] - server.hit_times[2]
+    assert PAUSE_SECONDS <= gap < 2 * PAUSE_SECONDS  # one pause, not two
 
 
 def test_a_page_in_a_charset_the_port_does_not_decode_keeps_its_html_and_says_so(
