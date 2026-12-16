@@ -3,13 +3,14 @@
 //! `mem [--root ROOT] fetch-sources [PATH...] [--force] [--text-only]`: the paths first, then each flag spelled in
 //! full (argparse reads a path that follows a flag differently by version, so that order and every other shape,
 //! `-h`, abbreviations and `=` forms go to `mem-py` unchanged). The answer is native only where no note would be
-//! downloaded and no folder would need an HTML conversion (`mem_core::notes::fetch_sources`); every other run is
-//! handed over before anything is written.
+//! downloaded the way Python does not (`mem_core::notes::fetch_sources`); every other run is handed over before
+//! anything is written, and a download that has started is never handed over.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::Env;
-use mem_core::notes::{FetchSourcesRequest, fetch_sources};
+use mem_core::notes::{FetchNetwork, FetchSourcesRequest, fetch_page, fetch_sources};
+use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
 /// The words of a call: the paths, then the flags.
@@ -52,6 +53,11 @@ fn fetch(root_arg: Option<&str>, rest: &[OsString]) -> Handled {
         return cli::unported("an environment that is not text");
     }
     let cwd = cli::current_dir()?;
+    let sandboxed = sandbox::active(&env);
+    let network = FetchNetwork {
+        fetch: &|url| fetch_page(url, sandboxed),
+        pause: &std::thread::sleep,
+    };
     let request = FetchSourcesRequest {
         env: &env,
         store: &store,
@@ -59,6 +65,7 @@ fn fetch(root_arg: Option<&str>, rest: &[OsString]) -> Handled {
         paths: &words.paths,
         force: words.force,
         text_only: words.text_only,
+        network: &network,
     };
     cli::answer(fetch_sources(&request))
 }

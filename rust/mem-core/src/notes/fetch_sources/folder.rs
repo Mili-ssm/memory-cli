@@ -18,7 +18,7 @@ pub(super) struct Source<'a> {
 
 /// `Path.suffix` in lower case: the text from the last dot, empty for a name that starts with its only dot or
 /// ends with one.
-fn suffix_lower(name: &str) -> String {
+pub(super) fn suffix_lower(name: &str) -> String {
     match name.rfind('.') {
         Some(at) if at > 0 && at + 1 < name.len() => name[at..].to_lowercase(),
         _ => String::new(),
@@ -76,19 +76,21 @@ impl<'a> Folder<'a> {
         Ok(found)
     }
 
-    /// The folder holds an HTML copy, which `fetch-sources` converts to text.
-    pub(super) fn html_copy(&self) -> Result<bool, Outcome> {
-        for suffix in [".html", ".htm"] {
-            if !self.copies(suffix)?.is_empty() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    /// Some entry other than `source.txt` ends in `.txt`.
+    pub(super) fn has_text_besides_source(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|(name, _)| name != "source.txt" && suffix_lower(name) == ".txt")
     }
 
-    /// `_largest_copy(folder, "*.pdf")`: the biggest PDF, ties by name.
-    pub(super) fn largest_pdf(&self) -> Result<Option<String>, Outcome> {
-        let best = self.copies(".pdf")?.into_iter().max_by(|a, b| {
+    /// `_largest_copy(folder, *patterns)`: the biggest regular file whose name ends in one of the suffixes, ties by
+    /// name. `Err` is the hand-over for a name Python prints with its raw bytes.
+    pub(super) fn largest(&self, suffixes: &[&str]) -> Result<Option<String>, Outcome> {
+        let mut found = Vec::new();
+        for suffix in suffixes {
+            found.extend(self.copies(suffix)?);
+        }
+        let best = found.into_iter().max_by(|a, b| {
             a.1.cmp(&b.1)
                 .then_with(|| files::code_points(&a.0).cmp(files::code_points(&b.0)))
         });
@@ -98,6 +100,16 @@ impl<'a> Folder<'a> {
             }
             other => Ok(other.map(|(name, _)| name)),
         }
+    }
+
+    /// The HTML copy `source.txt` is built from.
+    pub(super) fn largest_page(&self) -> Result<Option<String>, Outcome> {
+        self.largest(&[".html", ".htm"])
+    }
+
+    /// The PDF copy a conversion reads.
+    pub(super) fn largest_pdf(&self) -> Result<Option<String>, Outcome> {
+        self.largest(&[".pdf"])
     }
 }
 

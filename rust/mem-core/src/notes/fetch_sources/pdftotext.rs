@@ -55,12 +55,34 @@ pub(super) fn job(env: &Env, source: &Source) -> Result<Option<Job>, Outcome> {
     Ok(Some(Job { program, pdf, text }))
 }
 
+/// What a run that may download must settle before its first request: it cannot hand over once a page has been
+/// fetched, so a conversion that would have to be handed over (Windows, a PATH that is not text, a store path Python
+/// words differently) is judged now. `Ok` means [`job`] gives an answer for every PDF the run may fetch.
+pub(super) fn ready(env: &Env, store: &Path) -> Result<(), Outcome> {
+    if env.is_unreadable("PATH") {
+        return defer_unported("a PATH that is not text");
+    }
+    let installed = executables::resolve(
+        "pdftotext",
+        Some(env.get("PATH").unwrap_or_default()),
+        false,
+    )
+    .is_some();
+    if cfg!(windows) && installed {
+        return defer_unported("a PDF conversion on Windows");
+    }
+    if installed && files::path_text(store).is_none() {
+        return defer_unported("a path Python words differently");
+    }
+    Ok(())
+}
+
 /// Whether two conversions write the same `source.txt`: the second would find the first's text, which only
 /// Python's order shows. Paths equal ignoring case count as the same: `A` and `a` share a folder on a
 /// case-insensitive filesystem.
-pub(super) fn shares_a_text<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
+pub(super) fn shares_a_text<'a>(mut texts: impl Iterator<Item = &'a str>) -> bool {
     let mut seen = std::collections::HashSet::new();
-    jobs.any(|job| !seen.insert(job.text.to_lowercase()))
+    texts.any(|text| !seen.insert(text.to_lowercase()))
 }
 
 /// The `TimeoutExpired` text: `Command '[...]' timed out after 60 seconds`, the command as Python's list repr.
@@ -80,28 +102,50 @@ fn timeout_text(argv: &[String]) -> String {
     )
 }
 
-/// Runs the child and reads what it wrote, as `_text_from_pdf` and `_folder_text_status` do.
-pub(super) fn convert(job: &Job, env: &Env, cwd: &Path) -> Converted {
+/// Runs the child: its exit code, or the reason after `pdftotext failed:` when it could not run or timed out
+/// (`web.run_pdftotext`).
+pub(super) fn run_child(job: &Job, env: &Env, cwd: &Path) -> Result<i32, String> {
     let mut argv = vec![job.program.clone()];
     argv.extend(ARGS.iter().map(|word| (*word).to_owned()));
     argv.extend([job.pdf.clone(), job.text.clone()]);
-    let failed = |why: String| Converted::Reason(format!("pdftotext failed: {why}"));
+    let failed = |why: String| format!("pdftotext failed: {why}");
     let ran = capture::run_captured(&argv, cwd, env.vars(), None, TIMEOUT, &Instant::now);
     let ran = match ran {
         Ok(ran) => ran,
-        Err(error) => return failed(files::io_error(Path::new(&job.program), &error).message),
+        Err(error) => {
+            return Err(failed(
+                files::io_error(Path::new(&job.program), &error).message,
+            ));
+        }
     };
     if ran.timed_out {
-        return failed(timeout_text(&argv));
+        return Err(failed(timeout_text(&argv)));
     }
-    let code = ran.code.or_else(|| ran.signal.map(|signal| -signal));
-    if code != Some(0) {
+    Ok(ran
+        .code
+        .or_else(|| ran.signal.map(|signal| -signal))
+        .unwrap_or(-1))
+}
+
+/// Runs the child as `_text_from_pdf` does: `Err` is the reason after `no text <note>:` (the child failed, timed
+/// out or exited non-zero, which also removes the text it left).
+pub(super) fn run(job: &Job, env: &Env, cwd: &Path) -> Result<(), String> {
+    let code = run_child(job, env, cwd)?;
+    if code != 0 {
         if let Err(error) = std::fs::remove_file(&job.text)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            return Converted::Reason(files::io_error(Path::new(&job.text), &error).message);
+            return Err(files::io_error(Path::new(&job.text), &error).message);
         }
-        return Converted::Reason(format!("pdftotext failed with exit {}", code.unwrap_or(-1)));
+        return Err(format!("pdftotext failed with exit {code}"));
+    }
+    Ok(())
+}
+
+/// Runs the child and reads what it wrote, as `_folder_text_status` does.
+pub(super) fn convert(job: &Job, env: &Env, cwd: &Path) -> Converted {
+    if let Err(reason) = run(job, env, cwd) {
+        return Converted::Reason(reason);
     }
     match std::fs::read(&job.text) {
         Err(error) => Converted::Reason(files::io_error(Path::new(&job.text), &error).message),
@@ -131,8 +175,11 @@ mod tests {
             job("/s/.sources/a/source.txt"),
             job("/s/.sources/b/source.txt"),
         );
-        assert!(shares_a_text([&a, &lower].into_iter()));
-        assert!(!shares_a_text([&a, &b].into_iter()));
+        let texts = |jobs: [&Job; 2]| jobs.map(|job| job.text.clone());
+        assert!(shares_a_text(
+            texts([&a, &lower]).iter().map(String::as_str)
+        ));
+        assert!(!shares_a_text(texts([&a, &b]).iter().map(String::as_str)));
     }
 
     #[test]

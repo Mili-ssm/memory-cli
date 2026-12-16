@@ -1,7 +1,7 @@
 """Differential test of the native `mem fetch-sources` against the Python launcher (Task FS1 of the Rust port plan).
 
-The binary answers the runs that need neither a download nor an HTML conversion; every other run is handed to
-`mem-py` before anything is written. Native cases run the lone binary (no `mem-py` beside it, so a deferral fails)
+The binary answers the runs that download nothing (a download is covered by `test_fetch_sources_download_cli.py`);
+every other run is handed to `mem-py` before anything is written. Native cases run the lone binary (no `mem-py` beside it, so a deferral fails)
 and Python on separate copies of the same hub, then compare exit code, stdout, stderr, every file and folder
 below the hub and what a fake `pdftotext` was called with. Deferral cases show the lone binary writes nothing and
 names the missing launcher; a run that Python would download is never given to Python (no network in a test).
@@ -12,55 +12,46 @@ from __future__ import annotations
 
 import os
 import shutil
-import stat
 import subprocess
 import sys
-import sysconfig
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.fetch_sources_world import (
+    A_FOLDER,
+    B_FOLDER,
+    LAUNCHER,
+    LONG_PAGE,
+    NO_TOOL,
+    PDF,
+    POSIX_ONLY,
+    SHIFT_JIS_PAGE,
+    SHORT_PAGE,
+    SOURCES,
+    A,
+    B,
+    fake_log,
+    fake_tool,
+    hub,
+    literature,
+    put,
+    tree,
+)
 from parity.write_cli_world import place_launcher
-from support.paths import FIXTURE, PACKAGE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
-LAUNCHER = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
-A = "literature/computing/2017-vaswani-attention.md"
-B = "literature/computing/2020-lee-b.md"
 C = "literature/computing/2021-kim-c.md"
 KNOWLEDGE = "knowledge/computing/attention-replaces-recurrence.md"
-SOURCES = ".sources"
-A_FOLDER = f"{SOURCES}/2017-vaswani-attention"
-B_FOLDER = f"{SOURCES}/2020-lee-b"
 C_FOLDER = f"{SOURCES}/2021-kim-c"
-PDF = b"%PDF-1.4 fake"
-NO_TOOL = "no-tool"
-POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell script and symlinks")
 NO_LINKS = pytest.mark.skipif(
     sys.platform == "win32", reason="symlinks need a privilege on Windows"
 )
-
-
-def put(root: Path, rel: str, data: bytes | str = b"") -> Path:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
-    return path
-
-
-def literature(root: Path, rel: str, url: str | None) -> None:
-    """A literature note whose `url` line is the given YAML scalar text (`None`: no such field)."""
-    line = "" if url is None else f"url: {url}\n"
-    put(
-        root,
-        rel,
-        f"---\ntitle: T\nauthors: [Lee]\nyear: 2020\nkind: web\n{line}topics: [llm]\nadded: 2026-11-07\n---\n",
-    )
 
 
 def offline(root: Path) -> None:
@@ -187,6 +178,26 @@ NATIVE: dict[str, tuple[Callable[[Path], object], list[str]]] = {
     "text-only-an-absent-folder-is-silent": (offline, [B, "--text-only"]),
     "text-only-the-file-where-the-folder-is": (a_file_as_folder, ["--text-only"]),
     "a-store-without-its-marker": (without_marker, []),
+    "text-only-a-short-page": (
+        with_files({f"{A_FOLDER}/source.html": SHORT_PAGE}),
+        ["--text-only"],
+    ),
+    "text-only-a-short-htm-and-a-hand-made-text": (
+        with_files({f"{B_FOLDER}/x.htm": SHORT_PAGE, f"{A_FOLDER}/n.TXT": "t"}),
+        ["--text-only"],
+    ),
+    "text-only-a-long-page": (
+        with_files({f"{A_FOLDER}/source.html": LONG_PAGE}),
+        ["--text-only"],
+    ),
+    "text-only-the-largest-page-wins": (
+        with_files({f"{A_FOLDER}/a.html": SHORT_PAGE, f"{A_FOLDER}/b.htm": LONG_PAGE}),
+        ["--text-only"],
+    ),
+    "text-only-two-folders-with-pages": (
+        with_files({f"{A_FOLDER}/source.html": LONG_PAGE, f"{B_FOLDER}/source.html": SHORT_PAGE}),
+        ["--text-only"],
+    ),
 }
 NATIVE_LINKS: dict[str, tuple[Callable[[Path], object], list[str]]] = {
     "symlinked-folder-fetch": (symlinked_folder, []),
@@ -194,21 +205,6 @@ NATIVE_LINKS: dict[str, tuple[Callable[[Path], object], list[str]]] = {
     "symlinked-copy-is-not-cached": (symlinked_copy_only, []),
     "symlinked-folder-text-only": (symlinked_folder, ["--text-only"]),
     "symlinked-copy-text-only": (symlinked_copy_only, ["--text-only"]),
-}
-
-FAKE_HEADER = '#!/bin/sh\nprintf "%s\\n" "$@" >> "$FAKE_LOG"\n'
-# `pdftotext -q -enc UTF-8 PDF TEXT`: $4 is the PDF, $5 the text file.
-FAKES = {
-    "ok": FAKE_HEADER + 'printf "%s\\n" "alpha beta gamma delta" > "$5"\n',
-    "names-its-pdf": FAKE_HEADER + 'printf "%s here\\n" "$(basename "$4")" > "$5"\n',
-    "empty-text": FAKE_HEADER + ': > "$5"\n',
-    "exit-3": FAKE_HEADER + 'echo partial > "$5"\nexit 3\n',
-    "exit-1-without-a-file": FAKE_HEADER + "exit 1\n",
-    "killed": FAKE_HEADER + 'echo partial > "$5"\nkill -9 $$\n',
-    "writes-nothing": FAKE_HEADER + "exit 0\n",
-    "bad-shebang": "#!/nonexistent/interpreter\n",
-    "text-is-a-folder": FAKE_HEADER + 'mkdir "$5"\n',
-    "folder-where-it-fails": FAKE_HEADER + 'mkdir "$5"\nexit 2\n',
 }
 
 
@@ -257,6 +253,26 @@ CONVERT: dict[str, tuple[str, Callable[[Path], object], list[str]]] = {
         pdfs(f"{A_FOLDER}/a.pdf"),
         ["--text-only"],
     ),
+    "a-short-page-then-its-pdf": (
+        "ok",
+        with_files({f"{A_FOLDER}/source.html": SHORT_PAGE, f"{A_FOLDER}/source.pdf": PDF}),
+        ["--text-only"],
+    ),
+    "a-long-page-beats-its-pdf": (
+        "ok",
+        with_files({f"{A_FOLDER}/source.html": LONG_PAGE, f"{A_FOLDER}/source.pdf": PDF}),
+        ["--text-only"],
+    ),
+    "a-pdf-folder-then-a-page-folder": (
+        "ok",
+        with_files({f"{A_FOLDER}/source.pdf": PDF, f"{B_FOLDER}/source.html": LONG_PAGE}),
+        ["--text-only"],
+    ),
+    "a-short-page-and-a-pdf-without-the-tool": (
+        NO_TOOL,
+        with_files({f"{A_FOLDER}/source.html": SHORT_PAGE, f"{A_FOLDER}/source.pdf": PDF}),
+        ["--text-only"],
+    ),
     "a-text-already-there": (
         "ok",
         lambda r: (pdfs(f"{A_FOLDER}/a.pdf")(r), put(r, f"{A_FOLDER}/b.TXT", "t")),
@@ -276,46 +292,15 @@ DEFERRED: dict[str, tuple[Callable[[Path], object], list[str], dict[str, str]]] 
     "equals-form": (offline, [A, "--text-only=1"], {}),
     "double-dash": (offline, ["--text-only", "--", A], {}),
     "dash-led-path": (offline, ["-x", "--text-only"], {}),
-    "a-folder-with-a-page": (
-        with_files({f"{A_FOLDER}/source.html": "<p>tiny</p>"}),
+    "text-only-a-page-in-a-charset-the-port-does-not-decode": (
+        with_files({f"{A_FOLDER}/source.html": SHIFT_JIS_PAGE}),
         ["--text-only"],
         {},
     ),
-    "a-folder-with-a-short-htm": (
-        with_files({f"{B_FOLDER}/x.htm": "<p>tiny</p>", f"{A_FOLDER}/n.TXT": "t"}),
+    "text-only-the-second-folder-has-such-a-page": (
+        with_files({f"{A_FOLDER}/n.txt": "t", f"{B_FOLDER}/source.html": SHIFT_JIS_PAGE}),
         ["--text-only"],
         {},
-    ),
-    "a-page-and-a-pdf": (
-        with_files({f"{A_FOLDER}/source.html": "<p>tiny</p>", f"{A_FOLDER}/source.pdf": PDF}),
-        ["--text-only"],
-        {},
-    ),
-    "a-page-in-the-second-folder": (
-        with_files({f"{A_FOLDER}/source.pdf": PDF, f"{B_FOLDER}/source.html": "<p>tiny</p>"}),
-        ["--text-only"],
-        {},
-    ),
-}
-
-# Python would download from each of these: only the binary runs, and it must hand the call over untouched.
-DOWNLOADS: dict[str, tuple[Callable[[Path], object], list[str]]] = {
-    "a-note-with-a-url": (lambda r: None, []),
-    "a-note-with-a-url-by-path": (lambda r: None, [A]),
-    "forced-over-a-cached-folder": (
-        lambda r: put(r, f"{A_FOLDER}/source.html", "old"),
-        [A, "--force"],
-    ),
-    "one-download-after-a-refusal": (
-        lambda r: literature(r, B, "ftp://b.example/doc"),
-        [KNOWLEDGE, B, A],
-    ),
-    "uppercase-scheme": (lambda r: literature(r, A, "HTTPS://a.example/doc"), []),
-    "scheme-after-spaces": (lambda r: literature(r, A, '" \\thttp://a.example/doc"'), []),
-    "scheme-with-a-tab-inside": (lambda r: literature(r, A, '"ht\\ttp://a.example/doc"'), []),
-    "text-only-needs-no-download-but-fetch-follows": (
-        lambda r: literature(r, B, "https://b.example/doc"),
-        [B],
     ),
 }
 
@@ -336,32 +321,6 @@ def commands(mem_binary, tmp_path_factory):
     }
 
 
-def hub(base: Path, mutate: Callable[[Path], object]) -> Path:
-    root = base / "hub"
-    shutil.copytree(FIXTURE, root)
-    shutil.copytree(PACKAGE / "templates", root / "templates")
-    (root / "mem-store.yaml").write_text("format: 1\n", encoding="utf-8", newline="\n")
-    mutate(root)
-    return root
-
-
-def tree(base: Path) -> list[tuple[str, str, bytes | str | None]]:
-    """Every file, folder and link below the hub `base`, links not followed; the folder above it is made `<base>`."""
-    outer = str(base.parent)
-    found: list[tuple[str, str, bytes | str | None]] = []
-    for folder, names, filenames in os.walk(base):
-        for name in sorted(names + filenames):
-            path = Path(folder) / name
-            rel = path.relative_to(base).as_posix()
-            if path.is_symlink():
-                found.append((rel, "link", os.readlink(path).replace(outer, "<base>")))
-            elif path.is_dir():
-                found.append((rel, "folder", None))
-            else:
-                found.append((rel, "file", path.read_bytes().replace(outer.encode(), b"<base>")))
-    return sorted(found)
-
-
 @dataclass(frozen=True)
 class Case:
     """One call: how the hub is built, the arguments, extra environment, the fake tool and a relative `--root`."""
@@ -371,18 +330,6 @@ class Case:
     env: dict[str, str] = field(default_factory=dict)
     tool: str | None = None  # a key of FAKES, `NO_TOOL`, or None to leave PATH alone
     root_arg: str | None = None
-
-
-def fake_tool(base: Path, kind: str) -> dict[str, str]:
-    """PATH with a fake `pdftotext` first (`NO_TOOL`: a PATH with no `pdftotext` at all), and where it logs."""
-    folder = base / "tools"
-    folder.mkdir(parents=True)
-    if kind == NO_TOOL:
-        return {"PATH": str(folder)}
-    tool = folder / "pdftotext"
-    tool.write_text(FAKES[kind], encoding="utf-8", newline="\n")
-    tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
-    return {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(base / "fake.log")}
 
 
 def run(command, base: Path, args, env, *, root_arg: str | None = None):
@@ -402,11 +349,6 @@ def run(command, base: Path, args, env, *, root_arg: str | None = None):
         done.stdout.decode("utf-8", "surrogateescape").replace(str(base), "<base>"),
         done.stderr.decode("utf-8", "surrogateescape").replace(str(base), "<base>"),
     )
-
-
-def fake_log(base: Path) -> str:
-    log = base / "fake.log"
-    return log.read_text("utf-8").replace(str(base), "<base>") if log.is_file() else ""
 
 
 def same(commands, tmp_path, case: Case):
@@ -559,14 +501,6 @@ def test_a_url_urlparse_refuses_is_handed_over_and_python_raises_as_before(
 def test_two_conversions_of_one_text_are_handed_over_and_write_nothing(commands, tmp_path):
     case = Case(two_with_one_stem, ["--text-only"], tool="ok")
     handed_over(commands, tmp_path, case, python=True)
-
-
-@pytest.mark.parametrize("name", list(DOWNLOADS))
-def test_a_run_that_would_download_is_handed_over_whole_and_writes_nothing(
-    name, commands, tmp_path
-):
-    mutate, args = DOWNLOADS[name]
-    handed_over(commands, tmp_path, Case(mutate, args), python=False)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows hands a conversion over")
