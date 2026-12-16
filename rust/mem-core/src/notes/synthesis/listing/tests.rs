@@ -97,7 +97,11 @@ fn a_broken_file_is_skipped_with_its_error_and_one_this_port_cannot_judge_is_han
         stderr.ends_with("x.md: ValueError: no YAML frontmatter\n"),
         "{stderr}"
     );
-    std::fs::write(dir.path().join("syntheses/x.md"), "\u{feff}text").expect("write");
+    std::fs::write(
+        dir.path().join("syntheses/x.md"),
+        "---\ntitle: T\rx: 1\n---\n",
+    )
+    .expect("write");
     assert!(matches!(
         list_syntheses(dir.path(), None),
         Outcome::Defer(_)

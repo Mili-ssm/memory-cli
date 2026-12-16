@@ -270,7 +270,7 @@ fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
             .iter()
             .map(|line| line.trim_end_matches('\r'))
             .rfind(|line| !py::strip(line).is_empty());
-        if !last.is_some_and(|line| is_stamp(line)) {
+        if !last.is_some_and(is_stamp) {
             return refuse(&format!(
                 "{file}: the part `{heading}` (line {}) does not end with a stamp",
                 at + 1

@@ -19,7 +19,7 @@ pub(super) fn normalized(text: &str) -> String {
 /// `split_frontmatter` on a text as stored (read by `read_bytes().decode`, not through `_read_text`): the BOM and
 /// each CRLF go and a lone CR stays, so a file whose first line ends in a lone CR has no frontmatter. `None` when a
 /// lone CR sits inside the block: libyaml reads it as a line break and this port's YAML reader is not proven to.
-pub(super) fn split_stored(text: &str) -> Option<Result<(Value, String, usize), (String, usize)>> {
+pub(super) fn split_stored(text: &str) -> Option<Split> {
     let plain = text.strip_prefix(BOM).unwrap_or(text).replace("\r\n", "\n");
     match split(&plain) {
         Ok(_) if frontmatter::split(&plain).is_some_and(|parts| parts.head().contains('\r')) => {
@@ -59,8 +59,11 @@ pub(super) fn worded(text: &str, error: &yaml::Error) -> Option<(String, Option<
     Some((problem.to_owned(), Some(line)))
 }
 
-/// `split_frontmatter` on normalized text: the data, the body and its first line, or the error and its line.
-pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
+/// What `split_frontmatter` gives: the data, the body and its first line, or the error and its line.
+pub(super) type Split = Result<(Value, String, usize), (String, usize)>;
+
+/// `split_frontmatter` on normalized text.
+pub(super) fn split(text: &str) -> Split {
     if !text.starts_with("---\n") {
         return Err((
             "missing frontmatter block (file must start with '---')".into(),

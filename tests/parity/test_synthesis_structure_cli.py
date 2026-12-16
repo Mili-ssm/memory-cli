@@ -635,7 +635,7 @@ def test_a_note_with_carriage_returns_or_a_bom_is_read_and_edited_as_python_does
 def test_a_bom_note_keeps_its_bom_and_a_crlf_note_is_refused_with_its_words(rig):
     run_one(rig, detach(), setup=stored("knowledge/cache/lru.md", BOM))
     assert read(rig, "knowledge/cache/lru.md").startswith("\ufeff---\n")
-    code, err = refused(rig, detach(), setup=stored("knowledge/cache/lru.md", CRLF))
+    _, err = refused(rig, detach(), setup=stored("knowledge/cache/lru.md", CRLF))
     assert err == "mem: knowledge/cache/lru.md has CRLF line ends: convert it to LF first\n"
 
 
