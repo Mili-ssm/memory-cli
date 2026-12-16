@@ -70,7 +70,7 @@ jobs:
     name: test-artifact (${{ matrix.os }}, py${{ matrix.python }})
     needs: build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75  # the full suite; Windows 3.12 outgrew 50 on 2026-12-16 once #344 added the fetch-sources parity files
+    timeout-minutes: 120  # the full suite in one job; Windows 3.12 reached 86 % at 75 min on 2026-12-16 (#345), after #344 added the fetch-sources parity files
     strategy:
       fail-fast: false
       matrix:
