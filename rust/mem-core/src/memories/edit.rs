@@ -4,16 +4,19 @@
 //! the pure plan of what changes in the record.
 //!
 //! Native: `--claim`, `--context`, `--short`, `--user-read`, `--reworded`, `--topic`, `--no-load`,
-//! `--index-only`, `--load`, `--shrink`. The body (`--body-file` reads a file or standard input), `--reword-failed`
-//! and a global write while the settle flag may start a run go to Python, decided before anything is written.
+//! `--index-only`, `--load`, `--shrink`, `--body-file` (a file, or standard input read by the caller) and
+//! `--reword-failed`. A global write while the settle flag may start a run goes to Python, decided before anything
+//! is written.
 
-use super::command::act::{Call, Command, Effect, Plan, run_with};
+use super::command::act::{Call, Command, Effect, Plan, run_with, run_without_registry};
 use super::command::scope::Naming;
 use super::command::{Outcome, defer_unported, done, refuse, run_locked};
 use super::model::{short_problems, short_refusal};
 use super::scan::secret_in;
+use super::sightings::version_list;
 use super::write::CURATION_LOG;
 use super::{Memory, Scope, valid_short, valid_topic};
+use crate::files::body::{Unread, body_text};
 use crate::py::{is_space, line_count, squash, word_count};
 use crate::yaml::Value;
 
@@ -21,6 +24,7 @@ const SETTLE_FLAG: &str = "MEM_SETTLE_AUTO";
 const SHORT_LIMIT: usize = 120;
 /// `syntheses.edit.SHRINK_RATIO`: a text with fewer words than this share of the old one is a shrink.
 const SHRINK_RATIO: f64 = 0.8;
+const MIN_SENTENCE_WORDS: usize = 6;
 
 const COMMAND: Command = Command {
     name: "memory",
@@ -41,6 +45,10 @@ pub enum Load {
 
 /// What `mem memory edit` is asked to write; the texts as typed.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one switch per option of the command line"
+)]
 pub struct Options<'a> {
     pub claim: Option<&'a str>,
     pub context: Option<&'a str>,
@@ -50,6 +58,9 @@ pub struct Options<'a> {
     pub user_read: bool,
     pub reworded: bool,
     pub shrink: bool,
+    /// `--body-file`: a path, or `-` for standard input.
+    pub body_file: Option<&'a str>,
+    pub reword_failed: bool,
 }
 
 /// The texts of the call after `_memory_edit_inputs` cleaned them: whitespace folded.
@@ -57,6 +68,8 @@ struct Cleaned {
     claim: Option<String>,
     context: Option<String>,
     short: Option<String>,
+    /// The body file read by `_read_body`, when there is one.
+    body: Option<String>,
 }
 
 /// `document._links`: the targets of the `[label](target)` links of a text, as `_LINK` finds them.
@@ -84,8 +97,29 @@ fn links(text: &str) -> Vec<&str> {
     found
 }
 
-/// `_guard_shrink(old, new, sentences=False)`: the refusal of a claim that drops over 20 % of the words or a link.
-fn shrink_refusal(old: &str, new: &str) -> Option<String> {
+/// `_sentences`: the sentences of at least six words, white space collapsed and lower-cased.
+fn sentences(text: &str) -> Vec<String> {
+    text.split(['.', '!', '?', '\n'])
+        .map(|piece| squash(piece).to_lowercase())
+        .filter(|s| s.split(' ').filter(|w| !w.is_empty()).count() >= MIN_SENTENCE_WORDS)
+        .collect()
+}
+
+/// The sentences of `old` that `new` does not keep, each once.
+fn lost_sentences(old: &str, new: &str) -> usize {
+    let kept = sentences(new);
+    let mut gone: Vec<String> = Vec::new();
+    for sentence in sentences(old) {
+        if !kept.contains(&sentence) && !gone.contains(&sentence) {
+            gone.push(sentence);
+        }
+    }
+    gone.len()
+}
+
+/// `_guard_shrink(old, new, sentences=...)`: the refusal of a text that drops over 20 % of the words, a link or,
+/// when `by_sentence`, a sentence (a claim is checked without that rule).
+fn shrink_refusal(old: &str, new: &str, by_sentence: bool) -> Option<String> {
     let dropped = word_count(old).saturating_sub(word_count(new));
     let kept = links(new);
     let mut lost: Vec<&str> = Vec::new();
@@ -94,15 +128,23 @@ fn shrink_refusal(old: &str, new: &str) -> Option<String> {
             lost.push(link);
         }
     }
+    let gone = if by_sentence {
+        lost_sentences(old, new)
+    } else {
+        0
+    };
     // word counts are far below 2^52: the products are exact
     #[expect(clippy::cast_precision_loss, reason = "a word count is far below 2^52")]
     let shrunk = (word_count(new) as f64) < SHRINK_RATIO * word_count(old) as f64;
-    if lost.is_empty() && !shrunk {
+    if lost.is_empty() && gone == 0 && !shrunk {
         return None;
     }
     let mut parts = Vec::new();
     if dropped > 0 {
         parts.push(format!("{dropped} words"));
+    }
+    if gone > 0 {
+        parts.push(format!("{gone} sentences"));
     }
     if !lost.is_empty() {
         parts.push(format!("the links {}", lost.join(", ")));
@@ -155,17 +197,22 @@ fn refused_texts(options: &Options, cleaned: &Cleaned) -> Option<String> {
     None
 }
 
-/// What `_memory_edit_target` refuses before the scan of the texts: a memory that is not active, a `--user-read`
-/// without `--short`, a short form stronger than its claim (the words of that refusal are Python's).
-fn checks(options: &Options, cleaned: &Cleaned, memory: &Memory) -> Result<(), Outcome> {
-    let log = memory.path.as_deref().and_then(std::path::Path::parent);
-    if log.is_some_and(|folder| {
+/// Python reads the curation log before its `try`: a log it cannot read ends in a traceback, not in a refusal.
+fn log_readable(memory: &Memory) -> Result<(), Outcome> {
+    let folder = memory.path.as_deref().and_then(std::path::Path::parent);
+    if folder.is_some_and(|folder| {
         let log = folder.join(CURATION_LOG);
         log.exists() && (!log.is_file() || std::fs::File::open(&log).is_err())
     }) {
-        // Python reads the log before its `try`: a log it cannot read ends in a traceback, not in a refusal
         return defer_unported("a curation log that is not a readable file");
     }
+    Ok(())
+}
+
+/// What `_memory_edit_target` refuses before the scan of the texts: a memory that is not active, a `--user-read`
+/// without `--short`, a short form stronger than its claim (the words of that refusal are Python's).
+fn checks(options: &Options, cleaned: &Cleaned, memory: &Memory) -> Result<(), Outcome> {
+    log_readable(memory)?;
     if memory.status != "active" {
         return Err(refuse(&format!(
             "m:{h} is {status}: run mem restore m:{h} to bring it back before editing it.",
@@ -208,7 +255,7 @@ fn plan(
     let mut set = |key: &str, value: Option<Value>| changes.push((key.to_owned(), value));
     if let Some(claim) = &cleaned.claim {
         if !options.shrink
-            && let Some(message) = shrink_refusal(&memory.claim, claim)
+            && let Some(message) = shrink_refusal(&memory.claim, claim, false)
         {
             return Err(refuse(&message));
         }
@@ -218,6 +265,19 @@ fn plan(
     if let Some(context) = &cleaned.context {
         set("context", (!context.is_empty()).then(|| text(context)));
         what.push("context");
+    }
+    if let Some(body) = &cleaned.body {
+        if !options.shrink
+            && let Some(message) = shrink_refusal(
+                memory.body.trim_matches('\n'),
+                body.trim_matches('\n'),
+                true,
+            )
+        {
+            return Err(refuse(&message));
+        }
+        set("body", Some(text(body)));
+        what.push("body");
     }
     let mut short_removed = false;
     if let Some(short) = &cleaned.short {
@@ -278,34 +338,123 @@ fn plan(
     })
 }
 
+/// `_reword_failed_conflicts`: `--reword-failed` comes with another change.
+fn reword_failed_conflicts(options: &Options) -> bool {
+    [
+        options.claim,
+        options.context,
+        options.body_file,
+        options.short,
+        options.topic,
+    ]
+    .iter()
+    .any(Option::is_some)
+        || options.load.is_some()
+        || options.reworded
+        || options.user_read
+}
+
+/// `_reword_failed`: note the version the automatic rewording gave up on; nothing else changes.
+fn reword_failed(call: &Call, options: &Options) -> Outcome {
+    if reword_failed_conflicts(options) {
+        return run_locked(call.env, || {
+            Ok(done(
+                String::new(),
+                "mem: --reword-failed stands alone: it changes no other part of the lesson.\n"
+                    .to_owned(),
+                2,
+            ))
+        });
+    }
+    run_without_registry(
+        call,
+        &COMMAND,
+        |_| Ok(()),
+        |memory| {
+            let versions = version_list(memory);
+            let Some((last, _)) = versions.last() else {
+                return Err(refuse(&format!(
+                    "m:{} has no short form version to give up on.",
+                    memory.handle
+                )));
+            };
+            log_readable(memory)?;
+            Ok(Plan {
+                effects: vec![
+                    Effect::LogBefore("edit"),
+                    Effect::Update(vec![(
+                        "reword_failed".to_owned(),
+                        Some(Value::Date(last.clone())),
+                    )]),
+                ],
+                stderr: String::new(),
+                notice: String::new(),
+                lines: vec![format!("m:{}\tedited reword failed", memory.handle)],
+            })
+        },
+    )
+}
+
+/// The body `--body-file` names: `None` when it names none, the refusal Python words when it cannot be a body, and a
+/// deferral when only Python can say (a standard input this port cannot read as Python does).
+fn read_body(
+    call: &Call,
+    options: &Options,
+    stdin: &dyn Fn() -> Option<String>,
+) -> Result<Option<String>, Outcome> {
+    let Some(source) = options.body_file.filter(|source| !source.is_empty()) else {
+        return Ok(None);
+    };
+    match body_text(source, stdin) {
+        Ok(body) => Ok(Some(body)),
+        Err(Unread::Refused(message)) => Err(run_locked(call.env, || Ok(refuse(&message)))),
+        Err(Unread::Unjudged) => defer_unported("a standard input Python reads differently"),
+    }
+}
+
 /// `mem memory edit`. Nothing is written, and no lock is taken, when the answer is [`Outcome::Defer`]; a refusal
-/// that needs no memory is answered under the write lock, as Python's is.
+/// that needs no memory is answered under the write lock, as Python's is. `stdin` is standard input as Python
+/// reads it, for `--body-file -`; `None` when the caller cannot vouch for the text.
 #[must_use]
-pub fn edit(call: &Call, options: &Options) -> Outcome {
+pub fn edit(call: &Call, options: &Options, stdin: &dyn Fn() -> Option<String>) -> Outcome {
+    if options.reword_failed {
+        return reword_failed(call, options);
+    }
     let answer = |message: &str| run_locked(call.env, || Ok(refuse(message)));
     if let Some(message) = refused_early(options) {
         return answer(&message);
     }
     if options.claim.is_none()
         && options.context.is_none()
+        && options.body_file.is_none()
         && options.short.is_none()
         && options.topic.is_none()
         && options.load.is_none()
     {
         return Outcome::byte_exact("a call that asks for nothing: Python words the usage error");
     }
+    let body = match read_body(call, options, stdin) {
+        Ok(body) => body,
+        Err(outcome) => return outcome,
+    };
     let cleaned = Cleaned {
         claim: options.claim.map(squash),
         context: options.context.map(squash),
         short: options.short.map(squash),
+        body,
     };
     if let Some(message) = refused_texts(options, &cleaned) {
         return answer(&message);
     }
-    let texts: Vec<&str> = [&cleaned.claim, &cleaned.context, &cleaned.short]
-        .into_iter()
-        .filter_map(|text| text.as_deref().filter(|text| !text.is_empty()))
-        .collect();
+    let texts: Vec<&str> = [
+        &cleaned.claim,
+        &cleaned.context,
+        &cleaned.body,
+        &cleaned.short,
+    ]
+    .into_iter()
+    .filter_map(|text| text.as_deref().filter(|text| !text.is_empty()))
+    .collect();
     if let Some(name) = secret_in(&texts) {
         return run_locked(call.env, || {
             Ok(done(
