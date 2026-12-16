@@ -381,7 +381,8 @@ mod modified_day_tests {
     #[test]
     fn a_time_before_1970_is_left_to_python() {
         assert_eq!(modified_day(UNIX_EPOCH - Duration::from_secs(1)), None);
-        assert_eq!(modified_day(UNIX_EPOCH - Duration::new(0, 1)), None);
+        // 100 ns: the finest step `SystemTime` has on Windows (1 ns would round back to the epoch there)
+        assert_eq!(modified_day(UNIX_EPOCH - Duration::new(0, 100)), None);
         assert_eq!(modified_day(UNIX_EPOCH).as_deref(), Some("1970-01-01"));
     }
 
