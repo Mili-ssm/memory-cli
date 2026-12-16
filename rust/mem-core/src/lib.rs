@@ -5,6 +5,7 @@ pub mod files;
 pub mod frontmatter;
 pub mod headless;
 pub mod memories;
+pub mod net;
 pub mod notes;
 pub mod platform;
 pub mod py;
