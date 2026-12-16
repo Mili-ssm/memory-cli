@@ -199,9 +199,9 @@ fn a_file_python_refuses_is_refused_in_its_words() {
 fn a_file_this_port_reads_differently_is_unjudged() {
     let good = fresh("plans", &built(None), "2026-12-01").expect("fresh");
     let block = built(None);
-    for text in [format!(
-        "{good}\n## \u{209d}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n"
-    )] {
+    let text =
+        format!("{good}\n## \u{209d}\n\ntext\n\nCovers: a | updated 2026-12-08 at no-commit\n");
+    {
         assert!(
             matches!(
                 merged("plans.md", &text, "part", &block, "2026-12-08"),

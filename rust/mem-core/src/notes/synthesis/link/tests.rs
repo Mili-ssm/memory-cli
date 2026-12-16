@@ -123,7 +123,8 @@ fn the_note_gets_the_link_and_the_log_the_old_text() {
 
 #[test]
 fn a_note_this_port_does_not_read_as_python_does_is_left_unwritten() {
-    for note in [b"---\nclaim: \xff\n---\n".to_vec()] {
+    let note = b"---\nclaim: \xff\n---\n".to_vec();
+    {
         let dir = store(&note);
         assert!(matches!(
             attach(dir.path(), "n", "s:t#basics"),
