@@ -4,7 +4,7 @@
 Same method as `test_triage_cli.py`: a machine (a project, a store with global memories, a data folder) is built per
 record set; each case runs the command through `mem-py` and the lone Rust binary on a fresh copy, and exit code,
 stdout, stderr and every file are compared. The deferral cases show that the binary writes nothing and hands the
-call over: `apply`, odd argv forms, a project synthesis.
+call over: `apply`, odd argv forms (a project synthesis is `test_curate_project_synthesis_cli.py`).
 """
 
 from __future__ import annotations
@@ -22,8 +22,6 @@ from parity.write_cli_world import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from parity.write_cli_world import Machine
 
 pytestmark = pytest.mark.slow
@@ -111,12 +109,6 @@ def test_a_lesson_that_got_worse_is_printed_with_its_tallies(lone, world, tmp_pa
 # --- what stays with Python -------------------------------------------------------------------------------------
 
 
-def with_synthesis(work: Path) -> None:
-    folder = work / "home" / "proj" / ".memory" / "syntheses"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "plans.md").write_text("not a synthesis\n", encoding="utf-8")
-
-
 def defers(rig, args, set_name="queue", **options):
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machines, tmp_path = rig
@@ -138,7 +130,6 @@ DEFERRED = {
     "both-scopes": (["curate", "--project", "--global"], {}),
     "all": (["curate", "--all"], {}),
     "help": (["curate", "--help"], {}),
-    "synthesis": (["curate"], {"setup": with_synthesis}),
 }
 
 

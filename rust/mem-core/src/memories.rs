@@ -47,8 +47,8 @@ pub use command::{
 };
 pub use confirm::{Call, Options as ConfirmOptions, run as confirm};
 pub use curate::{
-    Action as CurateAction, Call as CurateCall, MemoryFiles, Only as CurateOnly, apply_safe,
-    curate, curate_done, memory_files, parse_actions,
+    Action as CurateAction, Call as CurateCall, MemoryFiles, Only as CurateOnly, SynthesisBlock,
+    SynthesisReader, apply_safe, curate, curate_done, memory_files, parse_actions,
 };
 pub use curation::{
     Attempts, Decisions, Due, Fill, Folder, LABELS, Marks, Options, PAIR_WORK, Passes, Scan, Since,

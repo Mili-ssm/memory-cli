@@ -9,12 +9,14 @@
 //! and refreshes no registry for this command. The warning about uncommitted files comes after the write, from what
 //! git said before it (the write touches only the memory folder, which the freshness check leaves out).
 
+mod curation;
 mod load;
 mod manage;
 mod plan;
 mod show;
 mod tree;
 
+pub use curation::curation_block;
 pub use manage::{confirm_part, list_parts};
 pub use show::{NamedProject, PartShown, named_project, show_part};
 

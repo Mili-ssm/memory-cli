@@ -4,7 +4,7 @@
 //! Read, decide, print: the memories of the asked scopes, their decision items and the lines of the queue
 //! (`queue`). Everything Python words in another way, or reads further than this port does, is the
 //! [`Outcome::Defer`] of the call, settled before anything is printed: a memory file that cannot be read (Python
-//! names it on stderr), a location Python resolves with side effects, a project synthesis. A lesson whose balance
+//! names it on stderr), a location Python resolves with side effects, a project synthesis this port does not read. A lesson whose balance
 //! got worse is printed with its tallies, after the rules block's cap has been counted over both scopes. Nothing is
 //! written.
 //!
@@ -42,8 +42,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const SYNTHESES_DIR: &str = "syntheses";
-/// `project_syntheses.NAMES`.
-const SYNTHESIS_NAMES: [&str; 4] = ["organization", "plans", "pending", "conventions"];
 
 /// Which scopes `mem curate` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,19 +105,37 @@ fn places(call: &Call<'_>) -> Result<Places, Outcome> {
     })
 }
 
-/// Whether the project's synthesis folder holds nothing Python would read or name; `Defer` for anything else (a
-/// file of a synthesis, a link where the folder or a file should be).
-fn holds_no_synthesis(memory_folder: &Path) -> Result<bool, Outcome> {
-    let folder = memory_folder.join(SYNTHESES_DIR);
-    if is_link(&folder) {
+/// The project synthesis blocks of the queue: the lines printed after the others, and whether the project holds no
+/// synthesis at all (the "none yet" block may then print).
+pub struct SynthesisBlock {
+    pub lines: Vec<String>,
+    pub none: bool,
+}
+
+/// Reads the project syntheses of (project root, memory folder), as `_curate_project_syntheses` does; the reason
+/// Python must answer for what it cannot read exactly. Passed in by the caller: the syntheses sit above this module.
+pub type SynthesisReader<'a> = &'a dyn Fn(&Path, &Path) -> Result<SynthesisBlock, &'static str>;
+
+/// The synthesis block of the project when the scopes asked include it; a linked folder of syntheses is Python's.
+fn synthesis_block(
+    places: &Places,
+    only: Only,
+    read: SynthesisReader<'_>,
+) -> Result<SynthesisBlock, Outcome> {
+    let empty = SynthesisBlock {
+        lines: Vec::new(),
+        none: false,
+    };
+    let (Some((root, folder)), Only::Project | Only::Both) = (&places.project, only) else {
+        return Ok(empty);
+    };
+    if is_link(&folder.join(SYNTHESES_DIR)) {
         return defer_unported("a linked folder of project syntheses");
     }
-    for name in SYNTHESIS_NAMES {
-        if std::fs::symlink_metadata(folder.join(format!("{name}.md"))).is_ok() {
-            return defer_unported("a project synthesis");
-        }
+    match read(root, folder) {
+        Ok(block) => Ok(block),
+        Err(why) => defer_unported(why),
     }
-    Ok(true)
 }
 
 /// A scope as loaded: its memories, the memory folder and the project root (for a project scope).
@@ -247,22 +263,19 @@ fn found<'a>(
 
 /// Runs `mem curate` for the scopes asked and answers with the queue; nothing is written.
 #[must_use]
-pub fn curate(call: &Call<'_>) -> Outcome {
-    match report(call) {
+pub fn curate(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Outcome {
+    match report(call, synthesis) {
         Ok(outcome) | Err(outcome) => outcome,
     }
 }
 
-fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
+fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Outcome> {
     let places = places(call)?;
     let loaded = load(call, &places)?;
     let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
         return defer_unported("a fill attempts file only Python's json reads");
     };
-    let no_project_synthesis = match (&places.project, call.only) {
-        (Some((_, folder)), Only::Project | Only::Both) => holds_no_synthesis(folder)?,
-        _ => false,
-    };
+    let block = synthesis_block(&places, call.only, synthesis)?;
     let scopes = found(&loaded, &attempts, call.today)?;
     let unasked = unasked_memories(call, &places);
     let raw_of = |scope: Scope| -> &[Memory] {
@@ -276,7 +289,8 @@ fn report(call: &Call<'_>) -> Result<Outcome, Outcome> {
         today: call.today,
         scope_words: scope_words(call.only),
         forget_after: &forget_after,
-        no_project_synthesis,
+        no_project_synthesis: block.none,
+        synthesis_lines: &block.lines,
         raw_project: raw_of(Scope::Project),
         raw_global: raw_of(Scope::Global),
         rules_off: call.env.get_exact("MEM_LOADED_RULES") == Some("off"),

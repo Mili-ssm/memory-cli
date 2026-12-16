@@ -40,6 +40,8 @@ pub(super) struct Settings<'a> {
     /// The project has a folder for syntheses with none in it, and `--global` was not asked: the "none yet" block
     /// may print.
     pub(super) no_project_synthesis: bool,
+    /// The unreadable and possibly stale project synthesis blocks, printed before the "none yet" one.
+    pub(super) synthesis_lines: &'a [String],
     /// Both scopes as loaded, superseded memories included: the cap of the rules block counts what the scope not
     /// asked for holds too.
     pub(super) raw_project: &'a [Memory],
@@ -590,6 +592,7 @@ pub(super) fn lines(
     out.extend(unread_lines(&live));
     out.extend(nofill_lines(scopes));
     out.extend(moved_lines(scopes));
+    out.extend(settings.synthesis_lines.iter().cloned());
     if settings.no_project_synthesis {
         out.extend(no_synthesis_lines(scopes, settings.today));
     }
