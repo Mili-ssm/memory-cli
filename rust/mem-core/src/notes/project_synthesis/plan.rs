@@ -1,9 +1,9 @@
 //! The pure half of `mem project-synthesis add` (`syntheses/project.py`: `_bad_path`, `_check_paths`, `_clean_part`,
 //! `_check_body`, `_merged`, `_frontmatter`, `_render_stamp`, `_parse_stamp`): from the texts to the file's new text.
 //!
-//! Every shape Python refuses, and every one this port does not judge exactly (a carriage return or a byte order
-//! mark in the file, a heading with an accent), is `Err` with the reason, and the command hands the call over before
-//! it writes.
+//! Every shape Python refuses, and every one this port does not judge exactly (a lone carriage return in the
+//! frontmatter, a heading with an accent), is `Err` with the reason, and the command hands the call over before it
+//! writes.
 
 use super::super::synthesis::{bumped, handle_of, headings, vouched};
 use crate::frontmatter;
@@ -242,12 +242,12 @@ pub(super) fn fresh(name: &str, block: &[String], today: &str) -> Result<String,
 type Parsed<'a> = (Vec<&'a str>, Vec<(usize, String)>);
 
 fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
-    if text.contains(['\r', '\u{feff}']) {
-        return Err("a file with a carriage return or a byte order mark".into());
-    }
     // `_check_frontmatter`, then `_parse_part` for each part in order: the first refusal is the one Python words
     let titled = match frontmatter::split(text) {
         None => false,
+        Some(parts) if parts.head().contains('\r') => {
+            return Err("a lone carriage return in the frontmatter".into());
+        }
         Some(parts) => match yaml::load(&parts.head(), Profile::Safe) {
             Ok(Value::Map(pairs)) => pairs
                 .iter()
@@ -268,6 +268,7 @@ fn parts_of<'a>(file: &str, text: &'a str) -> Result<Parsed<'a>, Refusal> {
         let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
         let last = lines[at + 1..end]
             .iter()
+            .map(|line| line.trim_end_matches('\r'))
             .rfind(|line| !py::strip(line).is_empty());
         if !last.is_some_and(|line| is_stamp(line)) {
             return refuse(&format!(

@@ -19,8 +19,8 @@ use super::plan::is_handle;
 use super::section::{self, SUMMARY, bumped};
 use super::sources;
 use super::structure::{
-    CURATION_LOG, FOLDER, Planned, Stop, finish, group_entries, members_of_each, ready, refused,
-    synthesis_text,
+    CURATION_LOG, FOLDER, Planned, Stop, finish, group_entries, lf, members_of_each, ready,
+    refused, synthesis_text,
 };
 use super::units::{is_current, note_fingerprint, without_all_references};
 use crate::config::Env;
@@ -320,6 +320,7 @@ fn note_edits(
             let current = is_current(member.stamp.as_ref(), old, &target).ok_or_else(unread)?;
             let same = matches!(&member.stamp, Some(Value::Str(stored)) if *stored == new_stamp);
             if current && !same {
+                lf(&member.text, &member.rel)?;
                 let text = crate::frontmatter::set_field(
                     &member.text,
                     "part_of_hash",

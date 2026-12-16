@@ -23,11 +23,10 @@ use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
 use crate::memories::{Outcome, Screened, done, group_line, screen_refusing, writable_store};
-use crate::notes::discover::{note_files, split};
+use crate::notes::discover::{note_files, split_stored};
 use crate::notes::meta;
 use crate::notes::resolve::handle as note_handle;
 use crate::platform::{file_journal::sha256_hex, safe_io};
-use crate::py;
 use crate::usage::{self, Json};
 use crate::yaml::Value;
 use std::cmp::Ordering;
@@ -109,8 +108,12 @@ pub(super) fn members_of_each(
         else {
             continue; // Python skips a file it cannot read or decode
         };
-        let plain = py::universal_newlines(text.strip_prefix('\u{feff}').unwrap_or(&text));
-        let Ok((data, _, _)) = split(&plain) else {
+        let Some(read) = split_stored(&text) else {
+            return Err(Outcome::unported(
+                "a note with a lone carriage return in its frontmatter",
+            ));
+        };
+        let Ok((data, _, _)) = read else {
             continue;
         };
         let Some(Value::Str(part)) = meta::get(&data, "part_of") else {
@@ -119,11 +122,6 @@ pub(super) fn members_of_each(
         let Some(slot) = references.iter().position(|reference| reference == part) else {
             continue;
         };
-        if text.contains('\r') || text.starts_with('\u{feff}') {
-            return Err(Outcome::unported(
-                "a note with a carriage return or a byte order mark",
-            ));
-        }
         let stamp = meta::get(&data, "part_of_hash").cloned();
         found[slot].push(Member {
             path,
@@ -213,21 +211,34 @@ pub(super) fn synthesis_text(path: &Path, handle: &str) -> Result<String, Stop> 
     }
 }
 
+/// `edit._lf`: Python refuses to edit a note that holds a carriage return.
+pub(super) fn lf(text: &str, rel: &str) -> Result<(), Stop> {
+    if text.contains('\r') {
+        return Err(Stop::Refused(format!(
+            "{rel} has CRLF line ends: convert it to LF first"
+        )));
+    }
+    Ok(())
+}
+
 /// The new text of each member: `part_of` set to `new` (a rename) or `part_of` and `part_of_hash` removed.
-fn members_after(members: &[Member], new_part_of: Option<&str>) -> Result<Vec<String>, Outcome> {
-    let unwritten = |_| Outcome::unported("a note Python words differently");
+fn members_after(members: &[Member], new_part_of: Option<&str>) -> Result<Vec<String>, Stop> {
+    let unwritten = |_| Stop::from(Outcome::unported("a note Python words differently"));
     members
         .iter()
-        .map(|member| match new_part_of {
-            Some(part_of) => set_field(
-                &member.text,
-                "part_of",
-                Some(&Value::Str(part_of.to_owned())),
-            )
-            .map_err(unwritten),
-            None => set_field(&member.text, "part_of", None)
-                .and_then(|text| set_field(&text, "part_of_hash", None))
+        .map(|member| {
+            lf(&member.text, &member.rel)?;
+            match new_part_of {
+                Some(part_of) => set_field(
+                    &member.text,
+                    "part_of",
+                    Some(&Value::Str(part_of.to_owned())),
+                )
                 .map_err(unwritten),
+                None => set_field(&member.text, "part_of", None)
+                    .and_then(|text| set_field(&text, "part_of_hash", None))
+                    .map_err(unwritten),
+            }
         })
         .collect()
 }

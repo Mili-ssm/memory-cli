@@ -466,6 +466,25 @@ GOOD_FILE = (
 )
 
 
+CR_FILES = {
+    "crlf": GOOD_FILE.replace(b"\n", b"\r\n"),
+    "bom": b"\xef\xbb\xbf" + GOOD_FILE,
+    "bom-and-crlf": b"\xef\xbb\xbf" + GOOD_FILE.replace(b"\n", b"\r\n"),
+    "lone-cr-in-the-text": GOOD_FILE.replace(b"Old text", b"Old\rtext"),
+    "crlf-without-a-final-newline": GOOD_FILE.replace(b"\n", b"\r\n").rstrip(b"\r\n"),
+}
+
+
+@pytest.mark.parametrize("case", list(CR_FILES))
+@pytest.mark.parametrize("heading", ["The plan", "Old"], ids=["new-part", "replaced-part"])
+def test_a_file_with_carriage_returns_or_a_bom_takes_a_part_as_python_takes_it(
+    case, heading, lone, machine, tmp_path
+):
+    setup = with_body(BODY, memory_file("syntheses/plans.md", CR_FILES[case]))
+    code, out, err = run_one(lone, machine, tmp_path, add(heading=heading), setup=setup)
+    assert (code, err) == (0, "") and out.startswith("p:plans#")
+
+
 def with_body(text: str, *steps: Callable[[Path], None]) -> Callable[[Path], None]:
     return both(body_of(text), *steps)
 
@@ -481,11 +500,6 @@ DEFERRED = {
     "syntheses-is-a-file": (add(), {}, with_body(BODY, memory_file("syntheses", b"x"))),
     "file-is-a-folder": (add(), {}, with_body(BODY, memory("syntheses", "plans.md"))),
     "memory-is-a-file": (add(), {}, with_body(BODY, memory_is_a_file)),
-    "file-with-crlf": (
-        add(),
-        {},
-        with_body(BODY, memory_file("syntheses/plans.md", GOOD_FILE.replace(b"\n", b"\r\n"))),
-    ),
     "file-with-an-unvouched-heading": (
         add(),
         {},

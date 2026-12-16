@@ -16,6 +16,19 @@ pub(super) fn normalized(text: &str) -> String {
     universal_newlines(text)
 }
 
+/// `split_frontmatter` on a text as stored (read by `read_bytes().decode`, not through `_read_text`): the BOM and
+/// each CRLF go and a lone CR stays, so a file whose first line ends in a lone CR has no frontmatter. `None` when a
+/// lone CR sits inside the block: libyaml reads it as a line break and this port's YAML reader is not proven to.
+pub(super) fn split_stored(text: &str) -> Option<Result<(Value, String, usize), (String, usize)>> {
+    let plain = text.strip_prefix(BOM).unwrap_or(text).replace("\r\n", "\n");
+    match split(&plain) {
+        Ok(_) if frontmatter::split(&plain).is_some_and(|parts| parts.head().contains('\r')) => {
+            None
+        }
+        found => Some(found),
+    }
+}
+
 /// The error text of a file that is not UTF-8; `Topics` tells it from the other read failures by it.
 pub(super) const NOT_UTF8: &str = "file is not valid UTF-8";
 

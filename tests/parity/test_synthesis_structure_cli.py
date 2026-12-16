@@ -579,12 +579,16 @@ def test_a_log_that_is_a_folder_goes_to_python(rig):
 
 CRLF = note("queues#basics").replace("\n", "\r\n")
 BOM = "﻿" + note("queues#basics")
+LONE_CR = note("queues#basics").replace("\n", "\r")
+LONE_CR_HEAD = note("queues#basics").replace("confidence: high\n", "confidence: high\r")
+LONE_CR_BODY = note("queues#basics").replace("Body.", "Bo\rdy.")
 
 LEFT = {
-    "member-with-crlf": (rename(), stored("knowledge/cache/lru.md", CRLF)),
-    "member-with-a-bom": (remove(), stored("knowledge/cache/lru.md", BOM)),
-    "detach-crlf": (detach(), stored("knowledge/cache/lru.md", CRLF)),
-    "detach-bom": (detach(), stored("knowledge/cache/lru.md", BOM)),
+    "detach-a-lone-cr-file": (detach(), stored("knowledge/cache/lru.md", LONE_CR)),
+    "member-with-a-lone-cr-in-its-frontmatter": (
+        rename(),
+        stored("knowledge/cache/lru.md", LONE_CR_HEAD),
+    ),
     "detach-broken-yaml": (detach("broken-note"), None),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD, so it stays Python's
     "heading-with-a-character-the-pythons-disagree-on": (
@@ -610,6 +614,34 @@ LEFT = {
         None,
     ),
 }
+
+
+# Python reads a note's bytes as they are: the BOM and a CRLF in the frontmatter do not hide `part_of`, a BOM is kept
+# by the edit and a carriage return anywhere in a note it has to edit is refused (`edit._lf`)
+READ_AS_STORED = {
+    "crlf": CRLF,
+    "lone-cr-in-the-body": LONE_CR_BODY,
+    "crlf-in-the-body-only": note("queues#basics").replace("Body.\n", "Body.\r\n"),
+    "bom": BOM,
+    "bom-and-crlf": "\ufeff" + CRLF,
+}
+
+
+@pytest.mark.parametrize("case", list(READ_AS_STORED))
+@pytest.mark.parametrize("args", [rename(), remove(), detach()], ids=["rename", "remove", "detach"])
+def test_a_note_with_carriage_returns_or_a_bom_is_read_and_edited_as_python_does(args, case, rig):
+    run_one(rig, args, setup=stored("knowledge/cache/lru.md", READ_AS_STORED[case]))
+
+
+def test_a_bom_note_keeps_its_bom_and_a_crlf_note_is_refused_with_its_words(rig):
+    run_one(rig, detach(), setup=stored("knowledge/cache/lru.md", BOM))
+    assert read(rig, "knowledge/cache/lru.md").startswith("\ufeff---\n")
+    code, err = refused(rig, detach(), setup=stored("knowledge/cache/lru.md", CRLF))
+    assert err == "mem: knowledge/cache/lru.md has CRLF line ends: convert it to LF first\n"
+
+
+def test_a_crlf_note_that_is_not_a_member_does_not_stop_the_section(rig):
+    run_one(rig, rename(), setup=stored("knowledge/cache/other.md", CRLF.replace("queues#basics", "x#y")))
 
 
 @pytest.mark.parametrize("case", list(LEFT))
