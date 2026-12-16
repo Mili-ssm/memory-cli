@@ -72,9 +72,11 @@ pub fn judge_attach(
         Some(Value::Str(part)) => return Ok(Some(format!("the note is already part of s:{part}"))),
         Some(_) => return Err(unjudged()),
     }
+    // both sides resolved, as Python compares `Path.resolve()`s: a store under a link (macOS `/var`) or a Windows
+    // short name must not make a cited note look uncited
     if !cited(root, &linked.text)
         .ok_or_else(unjudged)?
-        .contains(&path)
+        .contains(&files::resolve(&path))
     {
         return Ok(Some(
             "the part's Sources line does not link the note".to_owned(),

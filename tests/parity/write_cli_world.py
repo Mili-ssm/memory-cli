@@ -304,7 +304,11 @@ def compare(  # ruff: ignore[too-many-arguments]
         outcomes.append((results, _masked(snapshot(work), mask_files), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
     assert rs_results == py_results, (rs_results, py_results)
-    assert rs_files == py_files
+    assert rs_files == py_files, {  # the files that differ, so a CI log on another OS says which
+        name: (rs_files.get(name), py_files.get(name))
+        for name in sorted(set(rs_files) | set(py_files))
+        if rs_files.get(name) != py_files.get(name)
+    }
     for name, text in py_raw.items():
         if text != before.get(name):
             BYTE_RATE["bytes" if rs_raw[name] == text else "types"] += 1
