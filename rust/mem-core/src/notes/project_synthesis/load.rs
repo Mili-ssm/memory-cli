@@ -1,6 +1,6 @@
 //! `syntheses/project.py` `load_each`: the parts of the project syntheses that load, and the message of each file
 //! that does not. Reads files only, never git. Every shape this port does not read exactly as Python does (a file
-//! that cannot be read, a carriage return or a byte order mark, a heading with an accent, a frontmatter YAML refuses)
+//! that cannot be read, a lone carriage return in the frontmatter, a heading with an accent, a frontmatter YAML refuses)
 //! is `Err` with the reason, so the command hands the call over before it prints or writes anything.
 
 use super::plan::{self, Refused};
@@ -72,12 +72,12 @@ pub(super) fn load_each(memory: &Path) -> Result<Loaded, Refused> {
 
 /// `_check_frontmatter` and `_parse`: the parts, or the message Python's error carries (`Ok(Err(..))`).
 fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
-    if text.contains(['\r', '\u{feff}']) {
-        return Err("a file with a carriage return or a byte order mark");
-    }
     let Some(split) = frontmatter::split(text) else {
         return Ok(Err(format!("{file}: no valid frontmatter with a title")));
     };
+    if split.head().contains('\r') {
+        return Err("a lone carriage return in the frontmatter");
+    }
     let meta =
         yaml::load(&split.head(), Profile::Safe).map_err(|_| "a frontmatter Python refuses")?;
     let titled = matches!(&meta, Value::Map(pairs)
@@ -94,7 +94,11 @@ fn parse(file: &str, text: &str) -> Result<Result<Vec<Part>, String>, Refused> {
             return Err("a heading with a character Python's Unicode may read differently");
         }
         let end = found.get(n + 1).map_or(lines.len(), |(next, _)| *next);
-        let span = &lines[at + 1..end];
+        // `_parse_part`: each line without its trailing carriage returns
+        let span: Vec<&str> = lines[at + 1..end]
+            .iter()
+            .map(|line| line.trim_end_matches('\r'))
+            .collect();
         let at_last = span.iter().rposition(|line| !py::strip(line).is_empty());
         let last = at_last.map(|i| span[i]);
         let Some(stamp) = last.and_then(plan::parse_stamp) else {

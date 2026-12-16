@@ -58,7 +58,12 @@ fn a_note_that_is_not_part_of_a_synthesis_or_is_not_there_is_refused() {
 }
 
 #[test]
-fn a_note_with_a_carriage_return_goes_to_python() {
+fn a_note_with_a_carriage_return_is_refused_as_python_refuses_it() {
     let dir = store(&LINKED.replace('\n', "\r\n"));
-    assert_eq!(run(dir.path(), "lru").2, -1);
+    let (_, err, code) = run(dir.path(), "lru");
+    assert_eq!(code, 2);
+    assert!(
+        err.ends_with("has CRLF line ends: convert it to LF first\n"),
+        "{err}"
+    );
 }

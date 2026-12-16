@@ -7,8 +7,7 @@ tagged form, the curation log and the usage log as bytes) are compared. The nati
 beside it, so a deferral fails; the deferral cases show that the binary writes nothing and hands the call over.
 Python takes no write lock for this command, so none is tested. Every refusal of Python's is the binary's own, worded as
 Python words it (a note with no frontmatter after the log line Python writes first; a synthesis that does not load,
-with the error Python gives it). A note Python reads other than the binary does (a carriage return, a byte order
-mark, bytes that are not UTF-8), a synthesis whose error only Python can word (broken YAML, an accent in a heading), a
+with the error Python gives it). A note Python reads other than the binary does (bytes that are not UTF-8), a synthesis whose error only Python can word (broken YAML, an accent in a heading), a
 log Python cannot append to and every option are Python's.
 """
 
@@ -198,6 +197,25 @@ def test_a_synthesis_with_carriage_returns_takes_a_note_as_python_takes_it(
     assert code == 0, err
 
 
+CR_NOTES = {
+    "carriage-returns": NOTE.replace("\n", "\r\n").encode(),
+    "byte-order-mark": b"\xef\xbb\xbf" + NOTE.encode(),
+    "bom-and-carriage-returns": b"\xef\xbb\xbf" + NOTE.replace("\n", "\r\n").encode(),
+    "a-lone-carriage-return": NOTE.replace("\n", "\r").encode(),
+    "a-lone-carriage-return-in-the-body": NOTE.replace("Body", "Bo\rdy").encode(),
+    "no-frontmatter": b"Body only.\r\n",
+}
+
+
+@pytest.mark.parametrize("case", list(CR_NOTES))
+def test_a_note_with_carriage_returns_or_a_bom_is_attached_as_python_attaches_it(
+    case, lone, machine, tmp_path
+):
+    """Python reads the note as `_read_text` does (LF, no mark), logs its bytes and writes it back as read."""
+    setup = stored("knowledge/cache/lru.md", CR_NOTES[case])
+    attached((lone, machine, tmp_path), attach(), setup)
+
+
 def test_the_stamp_of_a_cited_note_is_a_note_stamp(lone, machine, tmp_path):
     attached((lone, machine, tmp_path), attach("lru", "s:queues#cited"))
     text = (store_of(tmp_path / "m") / "knowledge" / "cache" / "lru.md").read_text("utf-8")
@@ -362,14 +380,6 @@ DEFERRED = {
     "one-word": (["synthesis", "attach", "lru"], {}),
     "three-words": (attach("lru", "s:queues#basics", "extra"), {}),
     "dash-note": (attach("-lru"), {}),
-    "carriage-returns": (
-        attach(),
-        {"setup": stored("knowledge/cache/lru.md", NOTE.replace("\n", "\r\n").encode())},
-    ),
-    "byte-order-mark": (
-        attach(),
-        {"setup": stored("knowledge/cache/lru.md", b"\xef\xbb\xbf" + NOTE.encode())},
-    ),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "unvouched-character-in-the-synthesis": (
         attach(),

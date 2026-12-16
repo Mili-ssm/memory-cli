@@ -66,12 +66,9 @@ fn covering(text: &str) -> Result<Option<Vec<String>>, Unjudged> {
 /// it for certain: no frontmatter, YAML that libyaml refuses (its class and words), a frontmatter that is not a
 /// mapping, a title, topics or dates that are not valid, or no `## Summary` as first section. `Ok(None)` for a file
 /// that loads, `Err` for one this reader cannot judge (a YAML error it cannot word, a lone carriage return in the
-/// frontmatter, a byte order mark). A carriage return elsewhere changes nothing: Python splits the lines at `\n` and
+/// frontmatter). A byte order mark opens the file as `frontmatter.split` takes it. A carriage return elsewhere changes nothing: Python splits the lines at `\n` and
 /// takes the frontmatter's `\r\n` as `\n`.
 pub(super) fn broken_reason(text: &str) -> Result<Option<String>, Unjudged> {
-    if text.contains('\u{feff}') {
-        return Err(Unjudged);
-    }
     let Some(parts) = frontmatter::split(text) else {
         return Ok(Some("ValueError: no YAML frontmatter".to_owned()));
     };

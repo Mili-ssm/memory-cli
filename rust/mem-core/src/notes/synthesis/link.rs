@@ -1,12 +1,12 @@
 //! `mem synthesis attach NOTE s:HANDLE#SECTION` (`commands/edit.py` `_attach`) and the section a note is linked to
 //! (`commands/common.py` `_section_ref`, shared with `mem new --part-of`).
 //!
-//! Native for a knowledge note this port reads as Python does (UTF-8, LF, no byte order mark) and a synthesis it
+//! Native for a knowledge note this port reads as Python does (UTF-8) and a synthesis it
 //! loads or knows for certain that Python does not (`covered::broken_reason`). The decisions (the note, the
 //! section, the new text, the log) come first and any of them can hand the call to Python; every refusal of
 //! Python's is answered with exit code 2 and its words (no note, ambiguous, not a knowledge note, a synthesis that
 //! does not load, no such section) and, for a note with no frontmatter, after the log line Python writes first.
-//! A synthesis with carriage returns is read as Python reads it (its section's text keeps them). Left to Python: a note with a carriage return or a byte order mark, a synthesis whose error is not one this
+//! A synthesis with carriage returns is read as Python reads it (its section's text keeps them). A note with carriage returns or a byte order mark is linked as `_read_text` gives it (LF, no mark) with the log line holding its bytes. Left to Python: a synthesis whose error is not one this
 //! port can tell, a log Python cannot append to (its message carries the system's error text), and the argparse
 //! answers (clap's own text comes later, owner ruling). The writes follow in Python's order: the log
 //! line holding the note as it was, then the note, then the usage line. Python takes no write lock and touches no
@@ -18,12 +18,11 @@ use super::{load_one_with_carriage_returns, note_fingerprint, plan::is_handle, s
 use crate::config::Env;
 use crate::files;
 use crate::memories::{Outcome, done, log_text_before, writable_store};
+use crate::notes::discover::normalized;
 use crate::notes::resolve::{Resolved, ambiguous_text, handle, resolve_note};
 use crate::platform::safe_io;
 use crate::usage::{self, Json};
 use std::path::Path;
-
-const BOM: &str = "\u{feff}";
 
 /// A section a note links to: `part_of` and the text its stamp comes from.
 pub(in crate::notes) struct Linked {
@@ -107,7 +106,7 @@ pub(super) fn ambiguous(arg: &str, found: &[String]) -> Outcome {
     done(String::new(), ambiguous_text(arg, found), 2)
 }
 
-/// The note as Python reads it (`_read_text` changes nothing in it) and what the call makes of it.
+/// The note as Python reads it (`_read_text`: LF endings, no BOM) and what the call makes of it.
 enum Read {
     /// The new text of the note.
     Linked { before: String, after: String },
@@ -124,13 +123,11 @@ fn read_note(path: &Path, rel: &str, linked: &Linked) -> Read {
     else {
         return Read::Unjudged;
     };
-    if text.contains('\r') || text.starts_with(BOM) {
-        return Read::Unjudged;
-    }
     let Some(stamp) = note_fingerprint(&linked.text, &format!("../{rel}")) else {
         return Read::Unjudged;
     };
-    match set_part_of(&text, &linked.part_of, &stamp) {
+    // `_read_text`: the link is put into the text with its BOM and carriage returns gone; the log holds the bytes
+    match set_part_of(&normalized(&text), &linked.part_of, &stamp) {
         Some(after) => Read::Linked {
             before: text,
             after,

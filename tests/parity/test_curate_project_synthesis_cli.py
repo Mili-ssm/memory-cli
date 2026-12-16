@@ -131,6 +131,24 @@ def test_a_possibly_stale_part_is_listed(args, lone, machine, head, tmp_path):
     assert "p:organization#where-it-lives" in out
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda data: data.replace(b"\n", b"\r\n"),
+        lambda data: b"\xef\xbb\xbf" + data,
+        lambda data: b"\xef\xbb\xbf" + data.replace(b"\n", b"\r\n"),
+        lambda data: data.replace(b"Text of", b"Text\rof"),
+    ],
+    ids=["crlf", "bom", "bom-and-crlf", "lone-cr-in-the-text"],
+)
+def test_a_part_of_a_file_with_carriage_returns_or_a_bom_is_listed_as_python_lists_it(
+    edit, lone, machine, head, tmp_path
+):
+    setup = both(put("organization", edit(synthesis_text(("Where it lives", stamp(head))))), change)
+    code, out, err = native(lone, machine, tmp_path, ["--project"], setup)
+    assert (code, err) == (0, "") and STALE in out
+
+
 def test_the_global_queue_has_no_synthesis_block(lone, machine, head, tmp_path):
     setup = both(put("organization", synthesis_text(("Where it lives", stamp(head)))), change)
     _, out, _ = native(lone, machine, tmp_path, ["--global"], setup)
@@ -271,18 +289,14 @@ def defers(rig, setup, env: dict[str, str] | None = None) -> None:
     assert code != 0
 
 
-def cr_text(work: Path) -> None:
-    data = synthesis_text(("Where it lives", stamp("0123456789ab"))).replace(b"\n", b"\r\n")
-    put("organization", data)(work)
-
-
 def part_bytes(edit: Callable[[bytes], bytes]) -> Callable[[Path], None]:
     return put("organization", edit(synthesis_text(("Where it lives", stamp("0123456789ab")))))
 
 
 HANDED_OVER = {
-    "carriage-return": cr_text,
-    "byte-order-mark": part_bytes(lambda data: b"\xef\xbb\xbf" + data),
+    "lone-carriage-return-in-the-frontmatter": part_bytes(
+        lambda data: data.replace(b"title: ", b"x: 1\rtitle: ")
+    ),
     "invalid-utf8": part_bytes(lambda data: data.replace(b"Text of", b"Text \xff of")),
     # U+A7F1: a letter whose handle differs between the Pythons this port answers for
     "unvouched-heading": put(

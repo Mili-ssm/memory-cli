@@ -303,6 +303,21 @@ def test_a_crlf_synthesis_is_listed_as_python_lists_it(lone, machine, tmp_path):
     assert (code, err) == (0, "") and "s:crlf\t2 parts, updated 2026-12-02\tExisting\n" in out
 
 
+def test_a_synthesis_with_a_byte_order_mark_is_listed_as_python_lists_it(lone, machine, tmp_path):
+    setup = write_in("syntheses/bom.md", "\ufeff" + synthesis_text("[net]", PARTS))
+    code, out, err = run_one(lone, machine, tmp_path, LIST, setup=setup)
+    assert (code, err) == (0, "") and "s:bom\t2 parts, updated 2026-12-02\tExisting\n" in out
+
+
+@pytest.mark.parametrize("crlf", [False, True], ids=["bom", "bom-and-crlf"])
+def test_the_topics_of_a_synthesis_with_a_byte_order_mark_are_replaced_as_python_replaces_them(
+    crlf, lone, machine, tmp_path
+):
+    text = "\ufeff" + synthesis_text("[queue]")
+    setup = write_in("syntheses/queues.md", text.replace("\n", "\r\n") if crlf else text)
+    run_one(lone, machine, tmp_path, topics("s:queues", "cache"), setup=setup)
+
+
 @pytest.mark.parametrize(
     ("name", "setup"),
     [

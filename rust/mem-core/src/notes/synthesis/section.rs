@@ -60,7 +60,7 @@ pub(super) struct Doc<'a> {
 }
 
 /// `load_one` and `_sections_of`: the sections of a file that loads. `Unjudged` for a file Python reads
-/// differently or refuses: one with a carriage return, a byte order mark or a heading with an accent.
+/// differently or refuses: one with a carriage return or a heading with an accent.
 pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
     if text.contains('\r') {
         return Err(Unjudged);
@@ -72,9 +72,6 @@ pub(super) fn parse(text: &str) -> Result<Doc<'_>, Unjudged> {
 /// splits at `\n` only and drops a line's trailing `\r` for the heading and fence tests): for a caller that reads
 /// the handles and headings, not what stands in a section's text.
 pub(super) fn parse_with_carriage_returns(text: &str) -> Result<Doc<'_>, Unjudged> {
-    if text.contains('\u{feff}') {
-        return Err(Unjudged);
-    }
     topics_of(text)?;
     let parts = frontmatter::split(text).ok_or(Unjudged)?;
     let first = text[..parts.end()].matches('\n').count();
@@ -436,7 +433,7 @@ pub(super) fn renamed(
     heading: &str,
     today: &str,
 ) -> Result<Edited, Refused> {
-    let doc = parse(file).map_err(|_| UNREAD)?;
+    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
     let at = lone_section(&doc, name, handle)?;
     let heading = py::squash(heading);
     if !vouched(&heading) {
@@ -450,9 +447,16 @@ pub(super) fn renamed(
     if new == SUMMARY || (new != handle && taken) {
         return refuse(format!("a section with the handle '{new}' already exists"));
     }
-    let line = format!("## {heading}");
+    // a heading line that ends in a carriage return keeps it
+    let at_heading = doc.sections[at].heading;
+    let ending = if doc.lines[at_heading].ends_with('\r') {
+        "\r"
+    } else {
+        ""
+    };
+    let line = format!("## {heading}{ending}");
     let mut lines = doc.lines.clone();
-    lines[doc.sections[at].heading] = &line;
+    lines[at_heading] = &line;
     Ok(Edited {
         text: bumped(&lines.join("\n"), today),
         handle: new,
@@ -465,7 +469,7 @@ pub(super) fn without(
     (name, handle): (&str, &str),
     today: &str,
 ) -> Result<String, Refused> {
-    let doc = parse(file).map_err(|_| UNREAD)?;
+    let doc = parse_with_carriage_returns(file).map_err(|_| UNREAD)?;
     let at = lone_section(&doc, name, handle)?;
     let target = &doc.sections[at];
     let mut lines = doc.lines.clone();
