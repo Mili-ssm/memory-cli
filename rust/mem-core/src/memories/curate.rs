@@ -1,12 +1,11 @@
 //! `mem curate` without options or with `--project` or `--global`: the read-only curation queue
 //! (`commands/curate.py`: `cmd_curate`, `_curate_report`, `_curate_project_syntheses`).
 //!
-//! Read, decide, print: the memories of the asked scopes, their decision items and the lines of the queue
-//! (`queue`). Everything Python words in another way, or reads further than this port does, is the
-//! [`Outcome::Defer`] of the call, settled before anything is printed: a memory file that cannot be read (Python
-//! names it on stderr), a location Python resolves with side effects, a project synthesis this port does not read. A lesson whose balance
-//! got worse is printed with its tallies, after the rules block's cap has been counted over both scopes. Nothing is
-//! written.
+//! Read, decide, print: the memories of the asked scopes, their decision items and the lines of the queue (`queue`).
+//! Everything Python words in another way, or reads further than this port does, is the [`Outcome::Defer`] of the call,
+//! settled before anything is printed: a memory file that cannot be read (Python names it on stderr), a location Python
+//! resolves with side effects, a project synthesis this port does not read. A lesson whose balance got worse is printed
+//! with its tallies, after the rules block's cap has been counted over both scopes. Nothing is written.
 //!
 //! `--done` (`curate_done`) records the pass over the same folders: the decision keys and the day, in the two state
 //! files of the data folder, one after the other as Python writes them. A store that is a git repository is then
@@ -275,8 +274,9 @@ fn report(call: &Call<'_>, synthesis: SynthesisReader<'_>) -> Result<Outcome, Ou
     let Ok(attempts) = Attempts::read(data_dir(call.env).as_deref()) else {
         return defer_unported("a fill attempts file only Python's json reads");
     };
-    let block = synthesis_block(&places, call.only, synthesis)?;
+    // every hand-over is settled before the synthesis reader runs git (`git status` may refresh `.git/index`)
     let scopes = found(&loaded, &attempts, call.today)?;
+    let block = synthesis_block(&places, call.only, synthesis)?;
     let unasked = unasked_memories(call, &places);
     let raw_of = |scope: Scope| -> &[Memory] {
         loaded

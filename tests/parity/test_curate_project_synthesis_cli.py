@@ -68,6 +68,12 @@ def machine(tmp_path_factory) -> Machine:
 
 
 @pytest.fixture(scope="module")
+def four(tmp_path_factory) -> Machine:
+    """One memory fewer than the ones that make a project worth a synthesis."""
+    return build(tmp_path_factory.mktemp("curate-synthesis-four"), dict(list(FIVE.items())[:4]), {})
+
+
+@pytest.fixture(scope="module")
 def head(machine) -> str:
     return git(machine.project, "rev-parse", "HEAD")[:12]
 
@@ -165,7 +171,14 @@ def test_two_reasons_are_each_printed_once(lone, machine, head, tmp_path):
         change,
     )
     _, out, _ = native(lone, machine, tmp_path, [], setup)
-    assert len(out.splitlines()) == 1 + 1 + 2 + 1
+    lines = out.splitlines()
+    assert len(lines) == 1 + 1 + 2 + 1
+    reasons = [line for line in lines[1:] if not line.startswith("  p:")]
+    assert len(reasons) == 2
+    assert "changed" in reasons[0]
+    assert "unknown" in reasons[1]
+    assert lines.count("  p:organization#changed-one") == 1
+    assert lines.count("  p:plans#changed-two") == 1
 
 
 def test_a_broken_file_is_listed_and_the_others_still_show(lone, machine, head, tmp_path):
@@ -197,6 +210,11 @@ def test_a_project_with_only_a_broken_file_is_not_asked_for_one(lone, machine, t
 def test_a_project_with_none_is_asked_for_one(lone, machine, tmp_path):
     _, out, _ = native(lone, machine, tmp_path, ["--project"], None)
     assert NONE_YET in out
+
+
+def test_a_project_with_four_memories_is_not_asked_for_one(lone, four, tmp_path):
+    _, out, _ = native(lone, four, tmp_path, ["--project"], None)
+    assert NONE_YET not in out
 
 
 def linked_worktree(work: Path) -> None:
@@ -235,16 +253,20 @@ def links(work: Path) -> None:
     (folder / "syntheses").symlink_to(target, target_is_directory=True)
 
 
-def defers(rig, setup) -> None:
+def defers(rig, setup, env: dict[str, str] | None = None) -> None:
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machine, tmp_path = rig
-    calls = [Call(["curate"])]
+    trace = tmp_path / "git-trace"
+    calls = [Call(["curate"], env={**(env or {}), "GIT_TRACE": str(trace)})]
     compare(beside, machine, tmp_path / "beside", calls, setup)
+    trace.unlink(missing_ok=True)
     work = reset(machine, tmp_path / "lone")
     setup(work)
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
+    ran = trace.read_text(encoding="utf-8") if trace.exists() else ""
+    assert "status" not in ran, "the binary read the freshness of a part before it deferred"
     assert "mem-py" in err
     assert code != 0
 
@@ -254,8 +276,14 @@ def cr_text(work: Path) -> None:
     put("organization", data)(work)
 
 
+def part_bytes(edit: Callable[[bytes], bytes]) -> Callable[[Path], None]:
+    return put("organization", edit(synthesis_text(("Where it lives", stamp("0123456789ab")))))
+
+
 HANDED_OVER = {
     "carriage-return": cr_text,
+    "byte-order-mark": part_bytes(lambda data: b"\xef\xbb\xbf" + data),
+    "invalid-utf8": part_bytes(lambda data: data.replace(b"Text of", b"Text \xff of")),
     # U+A7F1: a letter whose handle differs between the Pythons this port answers for
     "unvouched-heading": put(
         "organization", synthesis_text(("Where \ua7f1 lives", stamp("0123456789ab")))
@@ -271,3 +299,11 @@ def test_what_the_binary_does_not_read_as_python_does_is_left_before_any_write(
     if case == "linked-folder" and sys.platform == "win32":
         pytest.skip("a symbolic link needs a privilege on Windows")
     defers((lone, beside, machine, tmp_path), HANDED_OVER[case])
+
+
+def test_a_day_the_decisions_cannot_judge_is_left_before_git_runs(
+    lone, beside, machine, head, tmp_path
+):
+    """A stale part makes the reader run git; the day Python's arithmetic overflows on is settled before it."""
+    setup = both(put("organization", synthesis_text(("Where it lives", stamp(head)))), change)
+    defers((lone, beside, machine, tmp_path), setup, {"MEM_TODAY": "9999-12-31"})
