@@ -84,6 +84,7 @@ UNCHANGED = {
     "passages::run": ("passages", "x", "y"),
     "related::run": ("related", "x"),
     "review::run": ("review",),
+    "search_eval::run": ("search-eval",),
     "topics::run": ("topics",),
 }
 # class (b): the sandbox reaches the command below its own refusal gate. `ENGINE_REACH` names where, and a guard checks

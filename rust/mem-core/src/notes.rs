@@ -23,6 +23,7 @@ mod rename;
 mod resolve;
 mod restore;
 mod search;
+mod search_eval;
 mod show;
 mod split;
 mod stats;
@@ -60,6 +61,7 @@ pub use rename::{Request as RenameRequest, rename_note};
 pub use resolve::{Resolved, ambiguous_text, resolve_note};
 pub use restore::{Named, Request as RestoreRequest, named_record, restore_record};
 pub use search::{CUTOFF, Corpus, Hit, link_targets, split_by_cutoff};
+pub use search_eval::{EVAL_FILE, Eval, Report as EvalReport, Tally, search_eval};
 pub use show::{Answer, Flags, Mode, note_block, synthesis_block};
 pub use split::{
     SplitApplyRequest, candidate as split_candidate, split_apply, split_preview,
