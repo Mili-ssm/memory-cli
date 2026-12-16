@@ -22,6 +22,7 @@ mod model;
 mod move_memory;
 mod pair;
 mod parse;
+mod project_children;
 mod project_link;
 mod project_registry;
 mod promote;
@@ -61,6 +62,7 @@ pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, StatsCall, UnreadCall, Which, memories,
     memory_line, rules as rules_listing, rules_unread,
 };
+pub(crate) use load::live_file_count;
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
 pub(crate) use matching::flagged_words;
@@ -80,6 +82,7 @@ pub use model::{
 };
 pub use move_memory::move_memory;
 pub use parse::parse_text;
+pub use project_children::{ProjectsChildrenCall, projects_children};
 pub use project_link::{
     ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
 };

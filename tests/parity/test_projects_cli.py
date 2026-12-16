@@ -3,8 +3,7 @@
 One machine (a git project, a store, a data folder) is built once; each case resets a copy, runs the calls through
 `mem-py`, resets again and runs the Rust binary: exit code, both streams and every file and folder of the machine
 (`projects.json` as bytes) must be equal. The native cases run a binary with no `mem-py` beside it, so a deferral
-fails them; the deferral cases show the binary changes nothing and hands the call over. Not native: `children`
-(Python's), `list` over a store that holds a link, a registry Python cannot read, `~user` paths, `--help`, an
+fails them; the deferral cases show the binary changes nothing and hands the call over. Not native: `list` over a store that holds a link, a registry Python cannot read, `~user` paths, `--help`, an
 empty name or path, and any word that starts with a dash (the `=` forms and abbreviations are read before dispatch).
 """
 
@@ -280,7 +279,6 @@ DEFERRED = {
             ),
         ),
     ),
-    "children": (["projects", "children"], None),
     "no-subcommand": (["projects"], None),
     "add-empty-name": (["projects", "add", "../g", "--name", ""], folders("g")),
     "add-empty-path": (["projects", "add", ""], None),

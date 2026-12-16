@@ -13,10 +13,10 @@ use crate::files::{self, io_error, resolve};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const NO_DATA: &str =
+pub(super) const NO_DATA: &str =
     "mem: no data folder is set (MEM_DATA, XDG_STATE_HOME or HOME), so there is no registry.\n";
 
-fn failed(stderr: String) -> Outcome {
+pub(super) fn failed(stderr: String) -> Outcome {
     Outcome::Done {
         stdout: String::new(),
         stderr,
@@ -24,7 +24,7 @@ fn failed(stderr: String) -> Outcome {
     }
 }
 
-fn done(stdout: String) -> Outcome {
+pub(super) fn done(stdout: String) -> Outcome {
     Outcome::Done {
         stdout,
         stderr: String::new(),
@@ -114,7 +114,7 @@ pub struct ProjectsListCall<'a> {
 
 /// `str(Path(raw))` when it is `raw` itself: a path `pathlib` would print differently (a `.` part, a doubled or
 /// trailing separator) is not worded here.
-fn printed(raw: &str) -> Option<&str> {
+pub(super) fn printed(raw: &str) -> Option<&str> {
     let rebuilt: PathBuf = Path::new(raw).components().collect();
     (rebuilt.to_str() == Some(raw) && !raw.is_empty()).then_some(raw)
 }

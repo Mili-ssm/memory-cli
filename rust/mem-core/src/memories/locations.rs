@@ -184,6 +184,18 @@ impl<'a> Locations<'a> {
         }
     }
 
+    /// `flagged_slug`: the slug the registry records for `project`; `None` when it records none or cannot be read.
+    #[must_use]
+    pub fn flagged_slug(&self, project: &Path) -> Option<String> {
+        let here = resolve(project).to_string_lossy().into_owned();
+        let registry = self.registry().ok()?;
+        registry
+            .iter()
+            .find(|e| e.raw_path == here)
+            .and_then(Entry::slug)
+            .map(str::to_owned)
+    }
+
     /// `linked`: the link `project` resolves to, `None` for the local `.memory/`.
     ///
     /// # Errors

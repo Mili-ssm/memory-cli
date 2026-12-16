@@ -276,6 +276,22 @@ impl<'a> Folders<'a> {
         &self,
         project: &Path,
     ) -> Result<(Vec<Child>, bool), Unsupported> {
+        self.gather_children(project, false)
+    }
+
+    /// `reachable_counts` over `find_children`: the children whose memory folder can be reached. Python lists a
+    /// child whose link cannot be resolved (`LinkUnreachableError`) apart; the session start leaves it out.
+    pub(crate) fn reachable_children(&self, project: &Path) -> Result<Vec<Child>, Unsupported> {
+        Ok(self.gather_children(project, true)?.0)
+    }
+
+    /// The children by path and whether one was left out for want of a folder; `leave_unreachable` drops a child
+    /// whose link cannot be resolved instead of handing the command over.
+    fn gather_children(
+        &self,
+        project: &Path,
+        leave_unreachable: bool,
+    ) -> Result<(Vec<Child>, bool), Unsupported> {
         if self.sandboxed {
             return Ok((Vec::new(), false));
         }
@@ -286,7 +302,15 @@ impl<'a> Folders<'a> {
             if !entry.path.starts_with(&root) || entry.path == root || !is_dir(&entry.path) {
                 continue;
             }
-            let folder = self.memory_folder(&entry.path)?;
+            let folder = if leave_unreachable {
+                let Some(folder) = self.reachable_memory_folder(&entry.path)? else {
+                    skipped = true;
+                    continue;
+                };
+                folder
+            } else {
+                self.memory_folder(&entry.path)?
+            };
             if is_dir(&folder) {
                 found.push(Child {
                     name: entry.name.clone(),
