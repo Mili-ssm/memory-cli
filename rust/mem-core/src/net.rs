@@ -1,6 +1,7 @@
-//! Building blocks of the `fetch-sources` transport, without any network code: URL splitting and joining with
-//! Python's `urllib.parse` semantics, the address guard of `memory_cli/research/web.py`, and the `Resolver` the guard
-//! asks for addresses.
+//! Building blocks of the `fetch-sources` transport: URL splitting and joining with
+//! Python's `urllib.parse` semantics, the address guard of `memory_cli/research/web.py`, the `Resolver` the guard
+//! asks for addresses (the real one is `platform::resolver`), a `Connector` (TCP and rustls) and a one-request HTTP/1.1
+//! client over it (`http`). The redirect loop and the deadline across hops are the next step's.
 //!
 //! Security rule (kill criterion): the guard never accepts a URL or an address that Python refuses. Where exact
 //! emulation costs more than it is worth, the port refuses more (a non-ASCII host, a `\` in the authority, a host
@@ -18,7 +19,9 @@
 //! by its IPv6 class alone; a single-label host (`intranet`) may resolve through the machine's search domains to a
 //! private address, which the guard then refuses only if that address is non-public.
 
+pub mod connect;
 pub mod guard;
+pub mod http;
 pub mod ip;
 pub mod resolver;
 pub mod url;
