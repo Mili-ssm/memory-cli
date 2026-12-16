@@ -27,7 +27,15 @@ DEPENDENCY = re.compile(r"(?:\\ |\S)+")
 def cargo_check_messages() -> list[str]:
     """The JSON lines of `cargo check --all-targets` for the workspace; a failed build stops the check."""
     built = subprocess.run(
-        ["cargo", "check", "--all-targets", "--locked", "--message-format=json-render-diagnostics"],
+        [
+            "cargo",
+            "check",
+            "--all-targets",
+            "--locked",
+            "--features",
+            "mem-core/loopback-seam",  # the seam's file compiles only with it
+            "--message-format=json-render-diagnostics",
+        ],
         cwd=RUST,
         capture_output=True,
         text=True,

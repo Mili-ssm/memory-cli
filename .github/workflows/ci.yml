@@ -244,7 +244,12 @@ jobs:
       - if: needs.select.outputs.rust == 'true'
         run: cargo clippy --all-targets --locked -- -D warnings
       - if: needs.select.outputs.rust == 'true'
+        run: cargo clippy --all-targets --locked --features mem-core/loopback-seam -- -D warnings
+      - if: needs.select.outputs.rust == 'true'
         run: cargo test --locked
+      # The seam build (guard accepts loopback under MEM_TEST_FETCH_LOOPBACK) runs the local-server tests of the fetch transport; a release never has it.
+      - if: needs.select.outputs.rust == 'true'
+        run: cargo test --locked --features mem-core/loopback-seam
       # A tracked `.rs` file under rust/*/src that no cargo unit compiles (its tests never run).
       - if: needs.select.outputs.rust == 'true'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} ../scripts/check_rust_orphans.py

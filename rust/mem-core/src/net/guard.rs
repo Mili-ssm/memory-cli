@@ -1,7 +1,7 @@
 //! `web._checked_address` and `web._resolve`: the URL a fetch may connect to, and the address it is pinned to.
 
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use super::ip;
 use super::resolver::Resolver;
@@ -186,13 +186,28 @@ fn resolve(
     let first = addresses
         .first()
         .ok_or_else(|| GuardError::Failed(format!("no address for {host}")))?;
-    if !allow && !addresses.iter().all(|a| ip::is_public(a.ip())) {
+    if !allow && !addresses.iter().all(|a| public(a.ip())) {
         return Err(GuardError::Refused(format!(
             "{host} resolves to a non-public address"
         )));
     }
     Ok(*first)
 }
+
+/// The verdict on one address: public, as `ip::is_public` says.
+#[cfg(not(feature = "loopback-seam"))]
+fn public(address: IpAddr) -> bool {
+    ip::is_public(address)
+}
+
+/// The test build: the seam may also admit a loopback address.
+#[cfg(feature = "loopback-seam")]
+fn public(address: IpAddr) -> bool {
+    ip::is_public(address) || seam::admits(address)
+}
+
+#[cfg(feature = "loopback-seam")]
+mod seam;
 
 #[cfg(test)]
 mod tests;

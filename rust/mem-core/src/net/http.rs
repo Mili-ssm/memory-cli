@@ -3,7 +3,8 @@
 //! limits of `_body` / `_read`.
 //!
 //! - The request is built from the `Checked` accessors alone (target, `Host`), never from the URL text; a byte that
-//!   would split the request is refused. `Accept-Encoding: identity` and `Connection: close`; no decompression
+//!   would split the request is refused. `Accept-Encoding: identity` and `Connection: close` (ours: Python sends no `Connection` header; the connection is
+//!   single-use and a body with no length ends at the close); no decompression
 //!   anywhere, so a server that compresses anyway gets its bytes returned as sent.
 //! - The response is parsed strictly (see `head` and `body`); anything malformed is an error, never a guess.
 //! - The body is read only for a `200` (Python reads nothing else); `limit_for(content type)` gives its byte limit.
