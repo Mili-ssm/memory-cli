@@ -3,18 +3,13 @@
 use super::Note;
 use crate::files;
 use crate::frontmatter;
-use crate::py::universal_newlines;
 use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-const BOM: char = '\u{feff}';
+pub(super) use crate::files::body::{NOT_UTF8, normalized, read_text};
 
-/// `_read_text` after the read: LF endings (Python's text mode turns a lone CR into LF too) and no BOM.
-pub(super) fn normalized(text: &str) -> String {
-    let text = text.strip_prefix(BOM).unwrap_or(text);
-    universal_newlines(text)
-}
+const BOM: char = '\u{feff}';
 
 /// `split_frontmatter` on a text as stored (read by `read_bytes().decode`, not through `_read_text`): the BOM and
 /// each CRLF go and a lone CR stays, so a file whose first line ends in a lone CR has no frontmatter. `None` when a
@@ -27,16 +22,6 @@ pub(super) fn split_stored(text: &str) -> Option<Split> {
         }
         found => Some(found),
     }
-}
-
-/// The error text of a file that is not UTF-8; `Topics` tells it from the other read failures by it.
-pub(super) const NOT_UTF8: &str = "file is not valid UTF-8";
-
-pub(super) fn read_text(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("file cannot be read ({})", files::open_message(&e)))?;
-    let text = String::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
-    Ok(normalized(&text))
 }
 
 /// The start of the error text of a YAML failure whose wording is this port's own, not PyYAML's: Python prints other

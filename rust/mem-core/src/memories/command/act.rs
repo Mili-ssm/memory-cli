@@ -406,18 +406,49 @@ pub(in crate::memories) fn run_with(
     checks: impl Fn(&Memory) -> Result<(), Outcome>,
     plan: impl Fn(&Memory) -> Result<Plan, Outcome>,
 ) -> Outcome {
-    let steps = Steps {
-        texts,
-        registers: true,
-        checks,
-        plan,
-    };
+    run_steps(
+        call,
+        command,
+        &Steps {
+            texts,
+            registers: true,
+            checks,
+            plan,
+        },
+    )
+}
+
+/// [`run_with`] for a command that finds its memory as `_memory_of` does but never refreshes the registry of the
+/// project (`memory edit --reword-failed`).
+pub(in crate::memories) fn run_without_registry(
+    call: &Call,
+    command: &Command,
+    checks: impl Fn(&Memory) -> Result<(), Outcome>,
+    plan: impl Fn(&Memory) -> Result<Plan, Outcome>,
+) -> Outcome {
+    run_steps(
+        call,
+        command,
+        &Steps {
+            texts: &[],
+            registers: false,
+            checks,
+            plan,
+        },
+    )
+}
+
+fn run_steps<C, P>(call: &Call, command: &Command, steps: &Steps<C, P>) -> Outcome
+where
+    C: Fn(&Memory) -> Result<(), Outcome>,
+    P: Fn(&Memory) -> Result<Plan, Outcome>,
+{
     let decide = || -> Result<Decision, Outcome> {
         prepare(
             call,
             command,
             &scope::load(call.env, call.cwd, call.store, call.sandboxed)?,
-            &steps,
+            steps,
         )
     };
     decided_then_locked(call.env, decide, |decision| apply(call, command, decision))
