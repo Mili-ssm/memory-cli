@@ -1,0 +1,3 @@
+the charset=latin1 option
+
+Ã©

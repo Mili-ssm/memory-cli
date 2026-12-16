@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# HTML fixtures are bytes (charsets, stray CR): git must not touch their line ends
+tests/fixtures/html_text/* -text
