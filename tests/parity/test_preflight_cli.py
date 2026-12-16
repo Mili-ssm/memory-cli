@@ -112,7 +112,7 @@ ARGV = {
     "stats::run": ("stats",),
     "topics::run": ("topics",),
 }
-# argv forms that name no command: the preflight still runs before the command line is read
+# argv forms that name no command: the preflight still runs before the command line is parsed
 EXTRA_ARGV = {"help": ("--help",), "version": ("--version",), "empty": ()}
 # commands that share one entry of COMMANDS with the one ARGV names (`pairs::run`)
 SHARED_ARGV = {"distinct": ("distinct", "a", "b"), "supersede": ("supersede", "a", "b")}
@@ -242,7 +242,8 @@ def python() -> list[str]:
 
 NATIVE = {**ARGV, **{f"pairs::{key}": value for key, value in SHARED_ARGV.items()}}
 ROWS = {**NATIVE, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
-# `preflight(&env)` takes only the environment and runs before the command line is read (`main.rs`), so the values
+# `preflight(&env)` takes only the environment and runs before the command line is parsed (`main.rs` collects argv
+# first), so the values
 # are one class per route: a read command, a write command, the stdin path and the two argv forms with no command.
 # `protocol::tests` in rust/mem/src/protocol.rs holds the full value tables.
 REFUSED_NAMES = ["memories::run", "remember::run", "hook::run", "argv::help", "argv::empty"]
