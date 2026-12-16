@@ -89,6 +89,7 @@ ARGV = {
     "history_merge_file::run": ("history", "merge-file", "base", "ours", "theirs"),
     "init::run": ("init",),
     "lifetimes::run": ("lifetimes",),
+    "projects::run": ("projects", "list"),
     "projects_link::run": ("projects", "link"),
     "projects_unlink::run": ("projects", "unlink"),
     "terms::run": ("terms", "list"),

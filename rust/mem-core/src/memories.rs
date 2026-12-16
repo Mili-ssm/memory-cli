@@ -23,6 +23,7 @@ mod move_memory;
 mod pair;
 mod parse;
 mod project_link;
+mod project_registry;
 mod promote;
 mod remember;
 mod restore;
@@ -82,6 +83,7 @@ pub use parse::parse_text;
 pub use project_link::{
     ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
 };
+pub use project_registry::{ProjectsListCall, projects_add, projects_list, projects_remove};
 pub use promote::{Options as PromoteOptions, promote};
 pub use remember::{
     Call as RememberCall, Remembered, may_hold_secret, run as remember, same_claim, slug_of,

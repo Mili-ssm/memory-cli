@@ -127,6 +127,14 @@ impl<'a> Locations<'a> {
             .is_some_and(|links| links.iter().any(|l| !l.unlinked)))
     }
 
+    /// Whether the store holds a link of any kind, a tombstone included (`read_links` finds one).
+    ///
+    /// # Errors
+    /// [`Refusal`] where the links cannot be read.
+    pub fn has_links(&self) -> Result<bool, Refusal> {
+        Ok(self.links()?.is_some_and(|links| !links.is_empty()))
+    }
+
     /// `project_root`: `MEM_PROJECT`, else the main worktree of `cwd`.
     ///
     /// # Errors
