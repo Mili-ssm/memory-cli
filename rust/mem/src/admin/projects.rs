@@ -1,15 +1,18 @@
-//! Mirrors `memory_cli/commands/projects.py` (`_projects_list`, `_projects_add`, `_projects_remove`).
+//! Mirrors `memory_cli/commands/projects.py` (`_projects_list`, `_projects_children`, `_projects_add`, `_projects_remove`).
 //!
-//! `mem projects list`, `mem projects add PATH [--name NAME]` and `mem projects remove NAME`. `main.rs` hands this
+//! `mem projects list`, `mem projects children`, `mem projects add PATH [--name NAME]` and `mem projects remove NAME`. `main.rs` hands this
 //! parser the canonical argv (`cli::canonical`), so `--name=NAME` and an abbreviated `--na` arrive spelled in full;
 //! a value that starts with a dash, `--help`, an unknown option and every case `mem_core::memories::project_registry`
-//! leaves to Python go to `mem-py` unchanged: the decision is made before the first write. `children`, `link` and `unlink`
-//! are other modules' (`children` is Python's).
+//! leaves to Python go to `mem-py` unchanged: the decision is made before the first write. `link` and `unlink` are
+//! other modules'.
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
 use mem_core::config::{self, Env};
-use mem_core::memories::{ProjectsListCall, projects_add, projects_list, projects_remove};
+use mem_core::memories::{
+    ProjectsChildrenCall, ProjectsListCall, projects_add, projects_children, projects_list,
+    projects_remove,
+};
 use mem_core::platform::sandbox;
 use std::ffi::OsString;
 
@@ -17,6 +20,7 @@ use std::ffi::OsString;
 #[derive(Debug, PartialEq, Eq)]
 enum Words<'a> {
     List,
+    Children,
     Add {
         path: &'a str,
         name: Option<&'a str>,
@@ -34,6 +38,7 @@ fn value(word: &OsString) -> Option<&str> {
 fn parse<'a>(verb: &str, rest: &'a [OsString]) -> Option<Words<'a>> {
     match (verb, rest) {
         ("list", []) => Some(Words::List),
+        ("children", []) => Some(Words::Children),
         ("remove", [name]) => Some(Words::Remove(value(name)?)),
         ("add", [path]) => Some(Words::Add {
             path: value(path)?,
@@ -59,7 +64,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         .or_byte_exact("a projects call with no subcommand")?;
     let Some(verb) = verb
         .to_str()
-        .filter(|v| ["list", "add", "remove"].contains(v))
+        .filter(|v| ["list", "children", "add", "remove"].contains(v))
     else {
         return cli::not_mine();
     };
@@ -72,6 +77,17 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     let outcome = match words {
         Words::Add { path, name } => projects_add(&env, path, name, &today),
         Words::Remove(name) => projects_remove(&env, name),
+        Words::Children => {
+            let store = cli::resolve_store(root, &env)?;
+            let cwd = cli::current_dir()?;
+            projects_children(&ProjectsChildrenCall {
+                env: &env,
+                sandboxed: sandbox::active(&env),
+                cwd: &cwd,
+                store: store.as_deref().filter(|folder| folder.is_dir()),
+                today: &today,
+            })
+        }
         Words::List => {
             let store = cli::resolve_store(root, &env)?;
             projects_list(&ProjectsListCall {
@@ -93,6 +109,7 @@ mod tests {
     #[test]
     fn each_verb_in_its_plain_shapes_is_native() {
         assert_eq!(parse("list", &[]), Some(Words::List));
+        assert_eq!(parse("children", &[]), Some(Words::Children));
         assert_eq!(parse("remove", &argv(&["app"])), Some(Words::Remove("app")));
         let named = Some(Words::Add {
             path: "p",
@@ -113,6 +130,7 @@ mod tests {
     fn any_other_shape_goes_to_python() {
         for (verb, other) in [
             ("list", &["x"][..]),
+            ("children", &["x"]),
             ("remove", &[]),
             ("remove", &["-x"]),
             ("remove", &["a", "b"]),

@@ -111,7 +111,7 @@ pub(super) fn children_line(
     project: &Path,
 ) -> Result<Option<String>, Unsupported> {
     let reachable: Vec<(String, usize)> = folders
-        .children(project)?
+        .reachable_children(project)?
         .into_iter()
         .map(|c| (c.name, live_file_count(&c.folder)))
         .collect();

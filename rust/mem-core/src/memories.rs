@@ -22,6 +22,7 @@ mod model;
 mod move_memory;
 mod pair;
 mod parse;
+mod project_children;
 mod project_link;
 mod project_registry;
 mod promote;
@@ -80,6 +81,7 @@ pub use model::{
 };
 pub use move_memory::move_memory;
 pub use parse::parse_text;
+pub use project_children::{ProjectsChildrenCall, projects_children};
 pub use project_link::{
     ProjectUnlinkRequest, Request as ProjectLinkRequest, link_project, unlink_project,
 };
