@@ -7,6 +7,8 @@
 //! character U+10FF00+b (`escaped`); `escape_json` turns the stand-ins into `\udcXX` escapes in the canonical JSON,
 //! and `code_points` gives the ordering Python sorts by.
 
+pub mod body;
+
 use crate::py::PyError;
 use crate::py::json::surrogate_of;
 use crate::py::repr::repr_str;

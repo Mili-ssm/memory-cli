@@ -27,8 +27,8 @@ use super::section::{self, Refused};
 use super::sources::{self, State, Target};
 use crate::config::Env;
 use crate::files;
+use crate::files::body::{Unread, body_text};
 use crate::memories::{Outcome, Screened, done, log_text_before, screen_refusing, writable_store};
-use crate::notes::discover::read_text;
 use crate::platform::safe_io;
 use crate::py;
 use crate::usage::{self, Json};
@@ -99,52 +99,6 @@ pub(super) fn split_ref(reference: &str) -> (&str, Option<&str>) {
         Some((handle, section)) => (handle, Some(section).filter(|s| !s.is_empty())),
         None => (name, None),
     }
-}
-
-/// Why a body gives no text.
-pub(in crate::notes) enum Unread {
-    /// Python refuses it, with this message.
-    Refused(String),
-    /// Only Python can say: the caller cannot vouch for the text.
-    Unjudged,
-}
-
-/// `Path(source)` as pathlib reads it: no empty name (it is `.`), no doubled or trailing separator, no `.` part.
-fn as_pathlib(source: &str) -> PathBuf {
-    let path: PathBuf = Path::new(source).components().collect();
-    if path.as_os_str().is_empty() {
-        PathBuf::from(".")
-    } else {
-        path
-    }
-}
-
-/// `common._read_body`: the text of a file or of standard input with LF ends and one at the end, or why not.
-pub(in crate::notes) fn body_text(
-    source: &str,
-    stdin: &dyn Fn() -> Option<String>,
-) -> Result<String, Unread> {
-    let text = if source == "-" {
-        stdin().ok_or(Unread::Unjudged)?
-    } else {
-        read_text(&as_pathlib(source))
-            .map_err(|why| Unread::Refused(format!("cannot read the body: {why}")))?
-    };
-    let first = text.split('\n').next().unwrap_or("");
-    if py::strip(&text).is_empty() {
-        return Err(Unread::Refused("the body is empty".to_owned()));
-    }
-    if py::strip(first) == "---" {
-        return Err(Unread::Refused(
-            "the body starts with a frontmatter fence: pass the text after the frontmatter"
-                .to_owned(),
-        ));
-    }
-    Ok(if text.ends_with('\n') {
-        text
-    } else {
-        text + "\n"
-    })
 }
 
 /// The file a link of a part names, as `_target_problem` sees it (`target` is the file part, already unquoted):

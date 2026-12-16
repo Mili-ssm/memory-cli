@@ -70,12 +70,12 @@ pub(in crate::notes) use self::verdict::{
 };
 
 use self::covered::covered_by;
-pub(in crate::notes) use self::part::{Unread, body_text};
 use self::plan::{Options, Plan, Stop, checked_topics, plan};
 pub(in crate::notes) use self::plan::{is_handle, render};
 use super::topics::{Topics, TopicsError};
 use crate::config::Env;
 use crate::files;
+pub(in crate::notes) use crate::files::body::{Unread, body_text};
 use crate::memories::{Outcome, Screened, defer_unported, done, screen_refusing, writable_store};
 use crate::usage::{self, Json};
 use std::io::Write;
