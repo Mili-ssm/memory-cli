@@ -350,6 +350,16 @@ def test_text_is_appended_to_a_file_with_carriage_returns_as_python_appends_it(
     assert code == 0, err
 
 
+@pytest.mark.parametrize("crlf", [False, True], ids=["bom", "bom-and-crlf"])
+def test_text_is_appended_to_a_file_with_a_byte_order_mark_as_python_appends_it(
+    crlf, lone, machine, tmp_path
+):
+    text = "\ufeff" + (QUEUES.replace("\n", "\r\n") if crlf else QUEUES)
+    setup = store_file("syntheses/queues.md", text.encode())
+    code, _, err = run_one(lone, machine, tmp_path, append(), "More.\n", setup=setup)
+    assert code == 0, err
+
+
 def test_a_long_section_of_a_file_with_carriage_returns_is_warned_about(lone, machine, tmp_path):
     long = QUEUES.replace("Queues order work.", ("word " * 790).strip())
     setup = store_file("syntheses/queues.md", long.replace("\n", "\r\n").encode())
