@@ -30,9 +30,9 @@ DEAD_MEMORIES = 5  # dead memories the curation log must not add to
 RESTORES_LOGGED = 2  # one restore entry per restored file
 PAIR_WORK_CAP = 20  # the pair-work budget the session test sets
 CHANGED_AFTER_PASS = 70  # memories written after the last curation pass
-SESSION_SECONDS_LIMIT = (
-    4 if sys.platform == "win32" else 2
-)  # half the session hook's 4 s allowance; Windows runners are ~2x slower
+# Half the session hook's 4 s allowance on Linux; the hosted Windows and macOS runners are ~2x slower (macOS took
+# 2.05 to 2.82 s four times on 2026-12-16), so they get the whole allowance.
+SESSION_SECONDS_LIMIT = 2 if sys.platform == "linux" else 4
 
 
 class StuckFields(TypedDict, total=False):
