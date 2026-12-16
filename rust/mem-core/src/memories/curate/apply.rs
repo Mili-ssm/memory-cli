@@ -2,12 +2,14 @@
 //! `_safe_merge`): action lines, each run only when the code can prove it safe.
 //!
 //! Native: a `merge m:KEEP m:DROP` of two active memories of one scope with equal claims (`mem_core::memories::merge`,
-//! never `--force`), and every other verb, which is `left` as "not a safe action". An `attach` is still Python's:
-//! the whole call is handed over, as is a merge Python words with the same handle twice, a record this port does
-//! not write back, and a batch that names one memory in two merges (the second would be decided on the state the
-//! first leaves). Every line is decided against the store as it is before the first write, and the write lock is
-//! probed once before it (a lock that cannot be taken is a deferral; a busy one is not, see below), so a deferral
-//! writes nothing. Each merge then runs through `merge`, which takes the lock and decides again under it, as
+//! never `--force`), an `attach NOTE s:H#SECTION` the part's `Sources:` line links (judged and run by the caller's
+//! [`Attach`], which knows the notes), and every other verb, which is `left` as "not a safe action". The whole call
+//! is handed over for a merge Python words with the same handle twice, a record this port does not write back, and a
+//! note or part this port does not read as Python does. Every line is decided against the store as it is before the
+//! first write, and the write lock is probed once before it (a lock that cannot be taken is a deferral; a busy one
+//! is not, see below), so a deferral writes nothing. A line that comes after an applied line of its own verb is
+//! decided again when its turn comes, because Python decides it on the store the earlier line left (two merges
+//! naming one memory, two attaches of one note). Each merge then runs through `merge`, which takes the lock and decides again under it, as
 //! Python does per line (`cmd_merge` is `@write_lock.locked`; a busy lock leaves that line with Python's wording).
 //!
 //! Residual race: another writer may change the store or the lock between the probe or the decisions and a later
@@ -20,7 +22,6 @@ use crate::memories::merge::{curate_pair, merge, merge_decided};
 use crate::memories::{Memory, Outcome, done};
 use crate::platform::write_lock::{self, LockError};
 use crate::py;
-use std::collections::HashSet;
 use std::time::Duration;
 
 /// One action line: the words joined by single spaces (what is printed) and the words.
@@ -62,10 +63,24 @@ pub fn parse_actions(text: &str) -> Result<Vec<Action>, String> {
     Ok(actions)
 }
 
-/// What one line comes to once decided: left for a reason, or a merge that will run.
+/// What one line comes to once decided: left for a reason, or an action that will run.
 enum Verdict {
     Left(String),
     Merge,
+    Attach,
+}
+
+/// The notes side of `_safe_attach`, supplied by the caller (the notes sit above the memories).
+pub trait Attach {
+    /// `_safe_attach` before it attaches: why the note is left, `None` when it will be attached; a deferral, before
+    /// anything is written, for what this port does not judge as Python does.
+    ///
+    /// # Errors
+    /// The [`Outcome::Defer`].
+    fn judge(&self, note: &str, target: &str) -> Result<Option<String>, Outcome>;
+
+    /// `edit._attach`: the answer of the command (`Done` with a non-zero code is a refusal).
+    fn run(&self, note: &str, target: &str) -> Outcome;
 }
 
 /// `_curate_merge_refusal`: why two memories must not be merged automatically. Its "the same memory twice" and
@@ -129,21 +144,6 @@ fn decide_merge(call: &Call, keep: &str, drop: &str) -> Result<Verdict, Outcome>
     }
 }
 
-/// The name of a handle as typed, without `m:`.
-fn name(handle: &str) -> &str {
-    handle.strip_prefix("m:").unwrap_or(handle)
-}
-
-/// Whether no memory is named by two of the merge lines (a line's own two handles included).
-fn merges_name_distinct_memories(actions: &[Action]) -> bool {
-    let mut named = HashSet::new();
-    actions.iter().filter(|a| a.words[0] == "merge").all(|a| {
-        [&a.words[1], &a.words[2]]
-            .iter()
-            .all(|h| named.insert(name(h)))
-    })
-}
-
 /// The deferral when the write lock cannot be taken at all, before anything is written. A busy lock is no
 /// deferral: Python leaves each merge line with the busy wording, and `merge` does the same.
 fn lock_probe(call: &Call) -> Result<(), Outcome> {
@@ -155,25 +155,56 @@ fn lock_probe(call: &Call) -> Result<(), Outcome> {
     }
 }
 
+/// The verdict of a line against the store as it is now: `Err` is a deferral.
+fn decide(call: &Call, attach: &dyn Attach, action: &Action) -> Result<Verdict, Outcome> {
+    let words = &action.words;
+    match words[0].as_str() {
+        "merge" => decide_merge(call, &words[1], &words[2]),
+        "attach" => Ok(match attach.judge(&words[1], &words[2])? {
+            Some(why) => Verdict::Left(why),
+            None => Verdict::Attach,
+        }),
+        verb => Ok(Verdict::Left(format!("not a safe action ({verb})"))),
+    }
+}
+
+/// What a line that runs comes to: `None` when it ran, else why it was left.
+///
+/// # Errors
+/// The deferral of a line that comes before any write.
+fn run_line(
+    call: &Call,
+    attach: &dyn Attach,
+    action: &Action,
+    verdict: &Verdict,
+    wrote: bool,
+) -> Result<Option<String>, Outcome> {
+    let words = &action.words;
+    let (outcome, default) = match verdict {
+        Verdict::Left(why) => return Ok(Some(why.clone())),
+        Verdict::Merge => (
+            merge(&handle_call(call, &words[1]), &words[2], false),
+            "the merge was refused",
+        ),
+        Verdict::Attach => (attach.run(&words[1], &words[2]), "the attach was refused"),
+    };
+    match outcome {
+        Outcome::Done { code: 0, .. } => Ok(None),
+        Outcome::Done { stderr, .. } => Ok(Some(last_error(&stderr, default))),
+        Outcome::Defer(why) if wrote => Ok(Some(format!("not run: {}", why.why))),
+        deferral @ Outcome::Defer(_) => Err(deferral),
+    }
+}
+
 /// `_curate_apply` for the parsed lines: what it prints on stdout. A deferral writes nothing.
 #[must_use]
-pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
-    if actions.iter().any(|a| a.words[0] == "attach") {
-        return Outcome::unported("an attach action");
-    }
-    if !merges_name_distinct_memories(actions) {
-        return Outcome::unported("two merge actions naming one memory");
-    }
+pub fn apply_safe(call: &Call, attach: &dyn Attach, actions: &[Action]) -> Outcome {
     let mut verdicts = Vec::new();
     for action in actions {
-        verdicts.push(if action.words[0] == "merge" {
-            match decide_merge(call, &action.words[1], &action.words[2]) {
-                Ok(verdict) => verdict,
-                Err(deferral) => return deferral,
-            }
-        } else {
-            Verdict::Left(format!("not a safe action ({})", action.words[0]))
-        });
+        match decide(call, attach, action) {
+            Ok(verdict) => verdicts.push(verdict),
+            Err(deferral) => return deferral,
+        }
     }
     if verdicts.iter().any(|v| matches!(v, Verdict::Merge))
         && let Err(deferral) = lock_probe(call)
@@ -181,26 +212,24 @@ pub fn apply_safe(call: &Call, actions: &[Action]) -> Outcome {
         return deferral;
     }
     let (mut printed, mut applied, mut left) = (Vec::new(), 0, 0);
-    let mut wrote = false;
-    for (action, verdict) in actions.iter().zip(verdicts) {
-        let why = match verdict {
-            Verdict::Left(why) => Some(why),
-            Verdict::Merge => match merge(
-                &handle_call(call, &action.words[1]),
-                &action.words[2],
-                false,
-            ) {
-                Outcome::Done { code: 0, .. } => {
-                    wrote = true;
-                    None
-                }
-                Outcome::Done { stderr, .. } => Some(last_error(&stderr, "the merge was refused")),
-                Outcome::Defer(why) if wrote => Some(format!("not run: {}", why.why)),
-                deferral @ Outcome::Defer(_) => return deferral,
-            },
+    let mut ran: Vec<&str> = Vec::new();
+    for (action, mut verdict) in actions.iter().zip(verdicts) {
+        let verb = action.words[0].as_str();
+        if ran.contains(&verb) {
+            // the store is no longer the one the line was decided on
+            verdict = match decide(call, attach, action) {
+                Ok(verdict) => verdict,
+                Err(Outcome::Defer(why)) => Verdict::Left(format!("not run: {}", why.why)),
+                Err(done) => return done,
+            };
+        }
+        let line = match run_line(call, attach, action, &verdict, !ran.is_empty()) {
+            Ok(line) => line,
+            Err(deferral) => return deferral,
         };
-        match why {
+        match line {
             None => {
+                ran.push(verb);
                 applied += 1;
                 printed.push(format!("applied\t{}", action.line));
             }

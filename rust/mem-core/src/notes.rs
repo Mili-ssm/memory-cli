@@ -77,8 +77,8 @@ pub use stats::{Domain, KINDS, Summary, orphans_in, summarize};
 pub use synthesis::{
     AttachRequest, DetachRequest, Library, Lifted, PartRequest, RefsRequest,
     Request as NewSynthesisRequest, SectionAction, SectionHit, SectionRequest, TopicsRequest, Verb,
-    attach_note, change_refs, detach_note, list_syntheses, new_synthesis, replace_topics,
-    restructure_section, write_part,
+    attach_note, change_refs, detach_note, judge_attach, list_syntheses, new_synthesis,
+    replace_topics, restructure_section, write_part,
 };
 pub use topic_tree::{Row as TopicRow, Tree as TopicTree, topic_tree};
 pub use topics::{Topics, TopicsError, TopicsFailure, unknown_topic_message};

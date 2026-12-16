@@ -34,7 +34,7 @@ use crate::store_history::git_run::Process;
 use crate::store_history::point::{self, Commit};
 use crate::store_history::sync::Sync;
 use crate::store_history::trim;
-pub use apply::{Action, apply_safe, parse_actions};
+pub use apply::{Action, Attach, apply_safe, parse_actions};
 pub use new_since::{MemoryFiles, memory_files};
 use queue::{Scoped, Settings, lines};
 use std::fmt::Write as _;
