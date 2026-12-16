@@ -4,8 +4,8 @@ Same method as `test_triage_cli.py`: one machine (a project in a git repository,
 data folder) is built once; each case resets a copy, runs the command through `mem-py`, resets again and runs the
 Rust binary; exit code, stdout, stderr and every file under the machine are compared. The native cases run a
 binary with no `mem-py` beside it, so a deferral fails; the deferral cases show that the binary writes nothing,
-creates no lock or folder and hands the call over. The body (`--body-file`), `--reword-failed` and a global write
-while the settle flag is on are Python's.
+creates no lock or folder and hands the call over. A global write while the settle flag is on is Python's (it may
+start a settle run).
 """
 
 from __future__ import annotations
@@ -37,17 +37,19 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 
+BODIES = "../bodies"  # from the project folder, where every call runs
+
 
 def day(offset: int) -> str:
     return (TODAY + datetime.timedelta(days=offset)).isoformat()
 
 
-def record(claim: str, *, kind: str = "lesson", **extra: Any) -> str:
+def record(claim: str, *, kind: str = "lesson", body: str = "Body line.", **extra: Any) -> str:
     """A memory file as the engine writes it (frontmatter keys in the writer's order), plus `extra` raw lines."""
     lines = ["---", f"kind: {kind}", f"claim: {claim}", f"created: {day(-20)}", "observed: 2"]
     lines.append(f"status: {extra.pop('status', 'active')}")
     lines += [f"{key}: {value}" for key, value in extra.items()]
-    return "\n".join([*lines, "---", "Body line.", ""])
+    return "\n".join([*lines, "---", body, ""])
 
 
 SHORT = {
@@ -56,6 +58,11 @@ SHORT = {
     "versions": f"\n- {day(-5)} Plain short rule",
 }
 LONG = "One two three four five six seven eight nine ten"
+LONG_BODY = (
+    "The first long sentence has seven words. The second long sentence has seven words too.\n"
+    "See [the doc](notes/a.md) for more about this part of the lesson here.\n"
+    "Final closing sentence of this body ends right here, friends."
+)
 GLOBAL_RECORDS: dict[str, str] = {
     "g-plain": record("A plain global lesson"),
     "g-long": record(f"{LONG} [doc](notes/a.md) and [more](b.md)"),
@@ -77,11 +84,45 @@ GLOBAL_RECORDS: dict[str, str] = {
     "g-datetime": record("A datetime value", reviewed="2026-12-01T10:00:00"),
     "g-unicode": record("Línea con ñ ✓ y 日本語 en la nota"),
     "both": record("In both scopes"),
+    "g-body": record("A lesson with a longer body", body=LONG_BODY),
+    "g-forgotten-short": record(
+        "A forgotten lesson with a short form", status="forgotten", forgotten=day(-9), **SHORT
+    ),
 }
 PROJECT_RECORDS: dict[str, str] = {
     "p-plain": record("A plain project lesson"),
     "p-short": record("A project lesson with a short form", **SHORT),
+    "p-body": record("A project lesson with a longer body", body=LONG_BODY),
     "both": record("In both scopes, the project one"),
+}
+
+
+BODY_FILES: dict[str, bytes] = {
+    "plain.md": b"A new body line one.\nA new body line two.\n",
+    "crlf.md": b"Crlf body one.\r\nCrlf body two.\r\n",
+    "no-newline.md": b"Body with no end of line",
+    "bom.md": b"\xef\xbb\xbfBody after a byte order mark.\n",
+    "padded.md": b"\n\nPadded body.\n\n\n",
+    "unicode.md": "Cuerpo con ñ ✓ y 日本語.\n".encode(),
+    "empty.md": b"",
+    "blank.md": b" \n\t\n",
+    "fence.md": b"---\nkind: lesson\n---\nAfter the fence.\n",
+    "spaced-fence.md": b"  ---  \nAfter the fence.\n",
+    "not-utf8.md": b"Caf\xe9 body\n",
+    "secret.md": b"The note says password: hunter2hunter2 here.\n",
+    "zebra.md": b"The Zebra body line here.\n",
+    "short.md": b"Short.\n",
+    "keeps-all.md": (LONG_BODY + "\nAn extra line is added at the end.\n").encode(),
+    "drops-a-sentence.md": (
+        b"The first long sentence has seven words. A brand new closing sentence arrives here today.\n"
+        b"See [the doc](notes/a.md) for more about this part of the lesson here.\n"
+        b"Final closing sentence of this body ends right here, friends.\n"
+    ),
+    "drops-a-link.md": (
+        b"The first long sentence has seven words. The second long sentence has seven words too.\n"
+        b"See the doc for more about this part of the lesson here, and more words.\n"
+        b"Final closing sentence of this body ends right here, friends.\n"
+    ),
 }
 
 
@@ -98,6 +139,11 @@ def build(root: Path) -> Machine:
         (project_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
     for name, text in GLOBAL_RECORDS.items():
         (global_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    bodies = machine.root / "home" / "bodies"
+    bodies.mkdir()
+    for name, content in BODY_FILES.items():
+        (bodies / name).write_bytes(content)
+    (bodies / "a-folder").mkdir()
     return machine
 
 
@@ -335,6 +381,279 @@ def test_two_edits_in_a_row_append_to_the_log_as_python_does(lone, machine, tmp_
     assert {code for code, _, _ in compare(lone, machine, tmp_path, calls)} == {0}
 
 
+# --- the body: `--body-file PATH` and `--body-file -` -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["plain", "crlf", "no-newline", "bom", "padded", "unicode", "keeps-all"]
+)
+@pytest.mark.parametrize("handle", ["g-plain", "p-plain", "g-body", "g-short"])
+def test_a_body_file_replaces_the_body_as_python_writes_it(name, handle, lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone, machine, tmp_path, [handle, "--body-file", f"{BODIES}/{name}.md", "--shrink"]
+    )
+    assert (code, out) == (0, f"m:{handle}\tedited body\n"), err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--claim", "A changed claim for this lesson"],
+        ["--context", "A context"],
+        ["--short", "A fresh short rule", "--reworded"],
+        ["--topic", "api", "--no-load"],
+        ["--claim", "A changed claim for this lesson", "--context", "c", "--index-only"],
+        ["--owner-approved"],
+    ],
+    ids=" ".join,
+)
+def test_a_body_file_goes_with_the_other_native_options(extra, lone, machine, tmp_path):
+    args = ["g-short", "--body-file", f"{BODIES}/plain.md", *extra]
+    code, out, err = run_one(lone, machine, tmp_path, args)
+    assert code == 0, err
+    assert out.startswith("m:g-short\tedited ") and "body" in out
+
+
+def test_an_empty_name_of_a_body_file_changes_nothing_but_the_log_and_the_stamps(
+    lone, machine, tmp_path
+):
+    code, out, _ = run_one(lone, machine, tmp_path, ["g-plain", "--body-file", ""])
+    assert (code, out) == (0, "m:g-plain\tedited \n")
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["short", "drops-a-sentence", "drops-a-link", "plain"],
+)
+@pytest.mark.parametrize("handle", ["g-body", "p-body"])
+def test_a_body_that_drops_words_a_sentence_or_a_link_is_refused_unless_shrink_is_given(
+    body, handle, lone, machine, tmp_path
+):
+    args = [handle, "--body-file", f"{BODIES}/{body}.md"]
+    code, out, err = run_one(lone, machine, tmp_path, args)
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: the new text drops ")
+    code, _, _ = run_one(lone, machine, tmp_path, [*args, "--shrink"])
+    assert code == 0
+
+
+def test_the_guard_checks_the_claim_before_the_body(lone, machine, tmp_path):
+    args = ["g-long", "--claim", "One two three", "--body-file", f"{BODIES}/plain.md"]
+    code, out, err = run_one(lone, machine, tmp_path, args)
+    assert (code, out) == (2, "") and "the new text drops" in err and "links" in err
+
+
+BODY_REFUSALS = {
+    "missing-file": ["g-plain", "--body-file", f"{BODIES}/nowhere.md"],
+    "a-folder": ["g-plain", "--body-file", f"{BODIES}/a-folder"],
+    "empty": ["g-plain", "--body-file", f"{BODIES}/empty.md"],
+    "blank": ["g-plain", "--body-file", f"{BODIES}/blank.md"],
+    "frontmatter-fence": ["g-plain", "--body-file", f"{BODIES}/fence.md"],
+    "spaced-fence": ["g-plain", "--body-file", f"{BODIES}/spaced-fence.md"],
+    "not-utf8": ["g-plain", "--body-file", f"{BODIES}/not-utf8.md"],
+    "unknown-memory-after-the-body-error": ["no-such", "--body-file", f"{BODIES}/empty.md"],
+    "body-error-before-empty-claim": [
+        "g-plain",
+        "--claim",
+        " ",
+        "--body-file",
+        f"{BODIES}/empty.md",
+    ],
+    "body-error-before-a-bad-topic": [
+        "g-plain",
+        "--topic",
+        "Not Valid",
+        "--body-file",
+        f"{BODIES}/empty.md",
+    ],
+    "empty-claim-after-a-good-body": [
+        "g-plain",
+        "--claim",
+        " ",
+        "--body-file",
+        f"{BODIES}/plain.md",
+    ],
+    "not-active": ["g-forgotten", "--body-file", f"{BODIES}/plain.md"],
+    "moved": ["g-moved", "--body-file", f"{BODIES}/plain.md"],
+    "unknown-memory": ["no-such", "--body-file", f"{BODIES}/plain.md"],
+    "reworded-before-the-body": ["g-plain", "--body-file", f"{BODIES}/empty.md", "--reworded"],
+}
+
+
+@pytest.mark.parametrize("case", list(BODY_REFUSALS))
+def test_a_body_refusal_is_answered_in_pythons_words(case, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, BODY_REFUSALS[case])
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ")
+
+
+def test_a_body_outside_the_sandbox_is_refused_in_pythons_words(lone, machine, tmp_path):
+    code, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        ["p-plain", "--body-file", f"{BODIES}/plain.md"],
+        env={"MEM_SANDBOX": "1"},
+    )
+    assert (code, out) == (2, "")
+    assert err.startswith("mem: ")
+
+
+@pytest.mark.parametrize(
+    ("args", "setup"),
+    [
+        (["g-plain", "--body-file", f"{BODIES}/secret.md"], None),
+        (["p-plain", "--body-file", f"{BODIES}/secret.md"], None),
+        (["g-plain", "--body-file", f"{BODIES}/zebra.md"], terms("zebra\n")),
+    ],
+    ids=["secret-global", "secret-project", "term-global"],
+)
+def test_a_secret_or_a_term_in_the_body_is_refused_as_python_refuses_it(
+    args, setup, lone, machine, tmp_path
+):
+    code, out, err = run_one(lone, machine, tmp_path, args, setup=setup)
+    assert code == 4 and not out and err.startswith("mem: ")
+
+
+def test_a_project_body_is_not_scanned_for_terms(lone, machine, tmp_path):
+    args = ["p-plain", "--body-file", f"{BODIES}/zebra.md"]
+    code, _, _ = run_one(lone, machine, tmp_path, args, setup=terms("zebra\n"))
+    assert code == 0
+
+
+STDIN_BODY = "Body from a pipe.\nSecond line here.\n"
+STDIN_TEXTS = {
+    "plain": STDIN_BODY,
+    "crlf": "Crlf one.\r\nCrlf two.\r\n",
+    "bom": "\ufeffAfter a bom.\n",
+    "no-newline": "No newline at the end",
+    "unicode": "Cuerpo ñ ✓ 日本語\n",
+    "lone-carriage-return": "One\rTwo\n",
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        name for name in STDIN_TEXTS if os.name != "nt" or name != "lone-carriage-return"
+    ],  # Windows hands it over
+)
+@pytest.mark.parametrize("env", [{}, {"MEM_SANDBOX": "1"}], ids=["project", "sandbox"])
+def test_a_body_on_standard_input_is_read_as_python_reads_it(name, env, lone, machine, tmp_path):
+    call = Call(["memory", "edit", "p-plain", "--body-file", "-", "--shrink"], env=env)
+    call.stdin = STDIN_TEXTS[name]
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call])
+    assert (code, out) == (0, "m:p-plain\tedited body\n"), err
+
+
+@pytest.mark.parametrize("text", ["", " \n\t\n", "---\nafter\n", "  ---\nafter\n"], ids=repr)
+def test_a_standard_input_that_cannot_be_a_body_is_refused_as_python_refuses_it(
+    text, lone, machine, tmp_path
+):
+    call = Call(["memory", "edit", "g-plain", "--body-file", "-"], stdin=text)
+    [(code, out, err)] = compare(lone, machine, tmp_path, [call])
+    assert (code, out) == (2, "") and err.startswith("mem: ")
+
+
+def test_a_standard_input_body_goes_with_the_other_options_and_the_shrink_guard(
+    lone, machine, tmp_path
+):
+    calls = [
+        Call(["memory", "edit", "g-body", "--body-file", "-"], stdin="Short.\n"),
+        Call(
+            ["memory", "edit", "g-body", "--body-file", "-", "--claim", "A new claim here"],
+            stdin="Short.\n",
+        ),
+        Call(
+            ["memory", "edit", "g-body", "--body-file", "-", "--claim", "A new claim", "--shrink"],
+            stdin="Short.\n",
+        ),
+    ]
+    assert [code for code, _, _ in compare(lone, machine, tmp_path, calls)] == [2, 2, 0]
+
+
+# --- `--reword-failed` ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "handle", ["g-short", "p-short", "g-today", "g-forgotten-short", "g-pipeline"]
+)
+@pytest.mark.parametrize("extra", [[], ["--shrink", "--owner-approved"]], ids=["alone", "allowed"])
+def test_a_failed_rewording_is_noted_as_python_notes_it(handle, extra, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [handle, "--reword-failed", *extra])
+    assert (code, out) == (0, f"m:{handle}\tedited reword failed\n"), err
+
+
+@pytest.mark.parametrize(
+    "registry", [None, '{\n  "proj": {\n    "path": "PROJECT",\n    "seen": "2026-12-01"\n  }\n}\n']
+)
+def test_a_failed_rewording_of_a_project_memory_leaves_the_registry_alone(
+    registry, lone, machine, tmp_path
+):
+    args = ["p-short", "--reword-failed"]
+    code, _, _ = run_one(lone, machine, tmp_path, args, setup=seed_registry(registry))
+    assert code == 0
+
+
+def test_a_failed_rewording_goes_through_the_global_flag_and_the_settle_flag(
+    lone, machine, tmp_path
+):
+    args = ["g-short", "--reword-failed", "--global"]
+    code, _, _ = run_one(lone, machine, tmp_path, args, env={"MEM_SETTLE_AUTO": "1"})
+    assert code == 0
+
+
+@pytest.mark.parametrize("handle", ["g-plain", "g-short-by", "p-plain"])
+def test_a_memory_without_a_version_has_none_to_give_up_on(handle, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, [handle, "--reword-failed"])
+    assert (code, out) == (2, "")
+    assert err == f"mem: m:{handle} has no short form version to give up on.\n"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        ["--claim", "x"],
+        ["--context", ""],
+        ["--short", ""],
+        ["--topic", "api"],
+        ["--body-file", f"{BODIES}/plain.md"],
+        ["--body-file", ""],
+        ["--no-load"],
+        ["--index-only"],
+        ["--load"],
+        ["--reworded"],
+        ["--user-read"],
+    ],
+    ids=" ".join,
+)
+def test_a_failed_rewording_stands_alone(other, lone, machine, tmp_path):
+    code, out, err = run_one(lone, machine, tmp_path, ["g-short", "--reword-failed", *other])
+    assert (code, out) == (2, "")
+    assert err == "mem: --reword-failed stands alone: it changes no other part of the lesson.\n"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["no-such", "--reword-failed"],
+        ["g-moved", "--reword-failed"],
+        ["p-short", "--reword-failed", "--global"],
+    ],
+    ids=["unknown", "moved", "project-handle-global"],
+)
+def test_a_failed_rewording_refuses_a_memory_it_cannot_find_as_python_does(
+    args, lone, machine, tmp_path
+):
+    code, out, _ = run_one(lone, machine, tmp_path, args)
+    assert (code, out) == (2, "")
+
+
+def test_a_failed_rewording_logs_its_use_and_appends_to_the_curation_log(lone, machine, tmp_path):
+    calls = [Call(["memory", "edit", "g-short", "--reword-failed"]) for _ in range(2)]
+    assert {code for code, _, _ in compare(lone, machine, tmp_path, calls)} == {0}
+
+
 # --- the shrink guard ----------------------------------------------------------------------------------------------
 
 
@@ -495,9 +814,10 @@ def not_a_file_log(work: Path) -> None:
 
 DEFERRED = {
     "nothing-asked": (["g-plain"], {}),
-    "body-file": (["g-plain", "--body-file", "body.txt"], {}),
-    "body-stdin": (["g-plain", "--body-file", "-", "--claim", "Fine new claim words here"], {}),
-    "reword-failed": (["g-short", "--reword-failed"], {}),
+    "body-settle-flag-global": (
+        ["g-plain", "--body-file", f"{BODIES}/plain.md"],
+        {"MEM_SETTLE_AUTO": "1"},
+    ),
     "unbacked-short-nonascii": (["g-unicode", "--short", "Línea con ñ"], {}),
     "two-load-flags": (["g-plain", "--no-load", "--load"], {}),
     "missing-value": (["g-plain", "--claim"], {}),
@@ -511,20 +831,6 @@ DEFERRED = {
 }
 
 
-@pytest.mark.parametrize(
-    ("args", "why"),
-    [
-        (["g-plain", "--body-file", "body.txt"], "a lesson body read from a file"),
-        (["g-short", "--reword-failed"], "noting the version a rewording gave up on"),
-    ],
-    ids=["body-file", "reword-failed"],
-)
-def test_a_form_left_to_python_names_what_is_not_ported(args, why, lone, machine, tmp_path):
-    work = reset(machine, tmp_path / "named")
-    [(code, _, err)] = execute(lone, machine, work, [Call(["memory", "edit", *args])])
-    assert code != 0 and f"hand-over (unported): {why}" in err
-
-
 @pytest.mark.parametrize("case", list(DEFERRED))
 def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     case, lone, beside, machine, tmp_path
@@ -534,6 +840,22 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
         (args[:2], args[2:]) if args[:1] == ["--root"] else ([], args)
     )  # `--root` goes before the command
     defers((lone, beside, machine, tmp_path), [*root, "memory", "edit", *rest], env=env)
+
+
+def test_a_standard_input_python_decodes_differently_reaches_python_whole(
+    lone, beside, machine, tmp_path
+):
+    """Bytes Python decodes with another codec cannot be judged here: the bytes already read go to `mem-py`."""
+    call = Call(
+        ["memory", "edit", "p-plain", "--body-file", "-", "--shrink"],
+        env={"PYTHONIOENCODING": "latin-1"},
+        stdin="Cuerpo con ñ\n",
+    )
+    compare(beside, machine, tmp_path / "beside", [call])
+    work = reset(machine, tmp_path / "lone")
+    before = snapshot(work)
+    [(code, _, err)] = execute(lone, machine, work, [call])
+    assert code != 0 and "mem-py" in err and snapshot(work) == before
 
 
 @pytest.mark.parametrize(("text", "code"), [("zebra\n", 4), ("soft: ZEBRA\n", 5)])

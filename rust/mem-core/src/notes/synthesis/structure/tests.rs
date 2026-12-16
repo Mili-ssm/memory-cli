@@ -159,13 +159,13 @@ fn a_refusal_writes_nothing() {
 }
 
 #[test]
-fn a_member_with_a_carriage_return_goes_to_python() {
+fn a_member_with_a_carriage_return_is_refused_as_python_refuses_it() {
     let dir = store();
     std::fs::write(
         dir.path().join("knowledge/cache/b.md"),
         note("s#one").replace('\n', "\r\n"),
     )
     .expect("crlf");
-    assert_eq!(run(dir.path(), Action::Remove, "s:s#one").2, -1);
+    assert_eq!(run(dir.path(), Action::Remove, "s:s#one").2, 2);
     assert_eq!(read(dir.path(), "syntheses/s.md"), SYNTHESIS);
 }

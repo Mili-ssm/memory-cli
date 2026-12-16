@@ -138,7 +138,6 @@ fn a_file_this_reader_cannot_judge_stops_the_folder() {
             "title: T\r\ntopics: [a]\rcreated: x\nupdated: x\n",
             "## Summary\n",
         ),
-        "\u{feff}no frontmatter\n".to_owned(),
     ] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("x.md"), &text).unwrap();

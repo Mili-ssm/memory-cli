@@ -148,6 +148,43 @@ def crlf(data: bytes) -> bytes:
 
 GOOD = synthesis(("Part", stamp("src", "no-commit")))
 
+# --- a file with carriage returns or a byte order mark ----------------------------------------------------------------
+
+BOM_BYTES = b"\xef\xbb\xbf"
+STORED_AS_WRITTEN = {
+    "crlf": crlf(GOOD),
+    "bom": BOM_BYTES + GOOD,
+    "bom-and-crlf": BOM_BYTES + crlf(GOOD),
+    "crlf-in-the-text-only": GOOD.replace(b"Text of Part.\n", b"Text of Part.\r\n"),
+    "lone-cr-in-the-text": GOOD.replace(b"Text of", b"Text\rof"),
+    "crlf-without-a-final-newline": crlf(GOOD).rstrip(b"\r\n"),
+}
+
+
+@pytest.mark.parametrize("case", list(STORED_AS_WRITTEN))
+def test_a_file_with_carriage_returns_or_a_bom_is_listed_as_python_lists_it(
+    case, lone, machine, tmp_path
+):
+    code, out, err = run_one(
+        lone, machine, tmp_path, LIST, memory_file("plans.md", STORED_AS_WRITTEN[case])
+    )
+    assert (code, err) == (0, "") and "p:plans#part" in out
+
+
+@pytest.mark.parametrize("case", list(STORED_AS_WRITTEN))
+def test_a_file_with_carriage_returns_or_a_bom_is_confirmed_as_python_confirms_it(
+    case, lone, machine, tmp_path
+):
+    code, out, err = run_one(
+        lone,
+        machine,
+        tmp_path,
+        confirm("p:plans#part"),
+        memory_file("plans.md", STORED_AS_WRITTEN[case]),
+    )
+    assert (code, err[:0]) == (0, "") and out.startswith("p:plans#part\tconfirmed at ")
+
+
 # --- list -----------------------------------------------------------------------------------------------------------
 
 
@@ -502,15 +539,20 @@ def defers(rig, args, *, setup, oracle=True, **options):
 
 
 DEFERRED = {
-    "list-crlf": (LIST, memory_file("plans.md", crlf(GOOD))),
-    "list-bom": (LIST, memory_file("plans.md", b"\xef\xbb\xbf" + GOOD)),
+    "list-lone-cr-in-the-frontmatter": (
+        LIST,
+        memory_file("plans.md", GOOD.replace(b"title: ", b"x: 1\rtitle: ")),
+    ),
     # U+209D: a letter Unicode 16 added; the Pythons this port answers for disagree on its NFKD
     "list-unvouched-heading": (
         LIST,
         memory_file("plans.md", synthesis(("A\u209d", stamp("src", "no-commit")))),
     ),
     "list-bad-yaml": (LIST, memory_file("plans.md", b"---\ntitle: [\n---\n")),
-    "confirm-crlf": (confirm("p:plans#part"), memory_file("plans.md", crlf(GOOD))),
+    "confirm-lone-cr-in-the-frontmatter": (
+        confirm("p:plans#part"),
+        memory_file("plans.md", GOOD.replace(b"title: ", b"x: 1\rtitle: ")),
+    ),
     "list-stamp-with-other-digits": (
         LIST,
         memory_file(

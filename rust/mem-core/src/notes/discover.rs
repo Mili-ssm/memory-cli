@@ -3,27 +3,25 @@
 use super::Note;
 use crate::files;
 use crate::frontmatter;
-use crate::py::universal_newlines;
 use crate::yaml::{self, Profile, Value};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+pub(super) use crate::files::body::{NOT_UTF8, normalized, read_text};
+
 const BOM: char = '\u{feff}';
 
-/// `_read_text` after the read: LF endings (Python's text mode turns a lone CR into LF too) and no BOM.
-pub(super) fn normalized(text: &str) -> String {
-    let text = text.strip_prefix(BOM).unwrap_or(text);
-    universal_newlines(text)
-}
-
-/// The error text of a file that is not UTF-8; `Topics` tells it from the other read failures by it.
-pub(super) const NOT_UTF8: &str = "file is not valid UTF-8";
-
-pub(super) fn read_text(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("file cannot be read ({})", files::open_message(&e)))?;
-    let text = String::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
-    Ok(normalized(&text))
+/// `split_frontmatter` on a text as stored (read by `read_bytes().decode`, not through `_read_text`): the BOM and
+/// each CRLF go and a lone CR stays, so a file whose first line ends in a lone CR has no frontmatter. `None` when a
+/// lone CR sits inside the block: libyaml reads it as a line break and this port's YAML reader is not proven to.
+pub(super) fn split_stored(text: &str) -> Option<Split> {
+    let plain = text.strip_prefix(BOM).unwrap_or(text).replace("\r\n", "\n");
+    match split(&plain) {
+        Ok(_) if frontmatter::split(&plain).is_some_and(|parts| parts.head().contains('\r')) => {
+            None
+        }
+        found => Some(found),
+    }
 }
 
 /// The start of the error text of a YAML failure whose wording is this port's own, not PyYAML's: Python prints other
@@ -46,8 +44,11 @@ pub(super) fn worded(text: &str, error: &yaml::Error) -> Option<(String, Option<
     Some((problem.to_owned(), Some(line)))
 }
 
-/// `split_frontmatter` on normalized text: the data, the body and its first line, or the error and its line.
-pub(super) fn split(text: &str) -> Result<(Value, String, usize), (String, usize)> {
+/// What `split_frontmatter` gives: the data, the body and its first line, or the error and its line.
+pub(super) type Split = Result<(Value, String, usize), (String, usize)>;
+
+/// `split_frontmatter` on normalized text.
+pub(super) fn split(text: &str) -> Split {
     if !text.starts_with("---\n") {
         return Err((
             "missing frontmatter block (file must start with '---')".into(),
