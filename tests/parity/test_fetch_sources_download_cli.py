@@ -182,11 +182,14 @@ def seam_mem(tmp_path_factory) -> Path:
 
 
 def environment(base: Path, extra: dict[str, str]) -> dict[str, str]:
+    """The runner's environment with a PATH that holds no `pdftotext` (the runner may have one: Windows hands a
+    download over when one is installed), unless `extra` sets its own."""
     return (
         {k: v for k, v in os.environ.items() if not k.startswith("MEM_")}
         | {
             "MEM_DATA": str(base / "data"),
             "PYTHONUTF8": "1",
+            "PATH": str(base / "no-tools"),
         }
         | extra
     )
@@ -304,6 +307,26 @@ def test_a_short_page_keeps_its_html_and_says_why(seam_mem, tmp_path, served):
     assert lines_of(result)[0] == f"fetched {A} (no text: page has under 200 words of text)"
     assert f"{A_FOLDER}/source.txt" not in files_of(result)
     assert f"{A_FOLDER}/source.html" in files_of(result)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows hands a download over")
+def test_windows_hands_a_download_over_when_pdftotext_is_installed(seam_mem, tmp_path, served):
+    """The download might be a PDF and Windows hands PDF conversions over: nothing is requested or written."""
+    server = served({"/page": Page(LONG_PAGE)})
+    base = tmp_path / "lone"
+    hub(base, notes(server, a="/page"))
+    tools = base / "tools"
+    tools.mkdir(parents=True)
+    (tools / "pdftotext.exe").write_bytes(b"")
+    before = tree(base / "hub")
+    code, out, err = run_rust(
+        seam_mem, base, [], {"MEM_TEST_FETCH_LOOPBACK": "1", "PATH": str(tools)}
+    )
+    assert code != 0
+    assert not out
+    assert "mem-py" in err
+    assert tree(base / "hub") == before
+    assert server.hits == []
 
 
 @POSIX_ONLY

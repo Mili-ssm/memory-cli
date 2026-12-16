@@ -44,8 +44,8 @@ EXIT_FAKE_MEM = 99
 OPTION = "CLAUDE_PLUGIN_OPTION_AUTO_CAPTURE"
 
 
-def _run(argv, **kw) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=300, **kw)
+def _run(argv, *, timeout=300, **kw) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=timeout, **kw)
 
 
 @pytest.fixture(scope="module")
@@ -60,7 +60,11 @@ def wheel(tmp_path_factory) -> Path:
     # a private cargo target folder: a concurrent build of this checkout (an editable install, another worker) would
     # otherwise race on `rust/target`
     env = {**os.environ, "CARGO_TARGET_DIR": str(out / "target")}
-    built = _run(["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)], env=env)
+    # 900 s: the release build compiles rustls/ring, and each xdist worker builds the wheel in parallel with the
+    # others (a cold CI runner took over 300 s)
+    built = _run(
+        ["uv", "build", "--wheel", str(ENGINE), "--out-dir", str(out)], timeout=900, env=env
+    )
     assert built.returncode == 0, built.stderr
     [path] = out.glob("memory_cli-*.whl")
     return path
