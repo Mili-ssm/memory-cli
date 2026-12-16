@@ -8,6 +8,7 @@ generated it; this test recomputes the column of the running interpreter. Regene
 from __future__ import annotations
 
 import importlib.util
+import ipaddress
 import json
 import sys
 from pathlib import Path
@@ -33,6 +34,14 @@ def _corpus() -> dict:
     return json.loads((HERE / "net_guard_corpus.json").read_text(encoding="utf-8"))
 
 
+def _address(text: str) -> object:
+    """The address a text names, or the text itself when it names none (e.g. an IPv4 address with a zone)."""
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return text
+
+
 def test_the_corpus_is_big_enough_and_made_from_the_generators_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -41,7 +50,12 @@ def test_the_corpus_is_big_enough_and_made_from_the_generators_inputs(
     assert len(corpus["urls"]) >= 500
     assert len(corpus["joins"]) >= 300
     inputs = _generator(monkeypatch).make_inputs()
-    assert {key: corpus[key] for key in inputs} == inputs
+    # `str(IPv6Address)` spells an IPv4-mapped address differently across patch releases (3.12.10 prints
+    # `::ffff:fef2:fd1f`, later ones `::ffff:254.242.253.31`), so addresses are compared as addresses
+    assert [_address(a) for a in corpus["addresses"]] == [_address(a) for a in inputs["addresses"]]
+    assert {key: corpus[key] for key in inputs if key != "addresses"} == {
+        key: value for key, value in inputs.items() if key != "addresses"
+    }
 
 
 def test_the_column_of_this_python_is_what_this_python_says(
