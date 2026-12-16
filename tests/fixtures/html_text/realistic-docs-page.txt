@@ -1,0 +1,18 @@
+Configuration reference
+
+ExampleTool reads tool.toml from the project root. Unknown keys are an error unless strict = false.
+
+Options
+
+jobs
+Number of parallel workers. Default: the CPU count.
+cache_dir
+Where results are cached. Relative paths resolve against the config file, e.g. .cache/tool.
+
+[tool]
+jobs = 4
+cache_dir = ".cache/tool" # <relative>
+
+Warning: a value of jobs = 0 disables the pool.
+
+See also: command line and environment variables.

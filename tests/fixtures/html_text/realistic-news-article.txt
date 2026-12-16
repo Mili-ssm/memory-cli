@@ -1,0 +1,36 @@
+Harbour towns race to cut ferry emissions
+
+By Mira Okafor · 12 March 2026
+
+The Aurelia leaves Port Halden. Photo: staff
+Three harbour towns on the northern coast have begun trials of battery-electric ferries, hoping to cut emissions from a fleet that has run on diesel for four decades.
+
+“We can’t wait for a perfect design,” said the harbourmaster, who asked not to be named. “Every crossing on diesel is a crossing we can’t take back.”
+
+What the trials measure
+
+Energy used per crossing, in kWh
+
+Charging time at the quay
+(target: under 12 minutes)
+
+Winter range, below 4°C
+
+Port
+Vessel
+Cost (€m)
+
+Halden
+Aurelia
+14.2
+
+Brae
+Kittiwake
+11.8
+
+The cables are the real bottleneck.
+
+crossing_kwh = distance_km * 38.5
+# tidy spacing is kept here
+
+Officials expect the first results in September.

@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Configuration reference - ExampleTool 4.2</title>
+<script async src="https://example.invalid/analytics.js"></script>
+</head>
+<body>
+<nav class="sidebar" aria-label="Docs"><ul><li><a href="#intro">Intro</a><li><a href="#opts">Options</a></ul></nav>
+<div class="content">
+<h1 id="intro">Configuration reference</h1>
+<p>ExampleTool reads <code>tool.toml</code> from the project root. Unknown keys are an error unless
+<code>strict = false</code>.</p>
+<h2 id="opts">Options</h2>
+<dl>
+<dt><code>jobs</code>
+<dd>Number of parallel workers. Default: the CPU count.
+<dt><code>cache_dir</code>
+<dd>Where results are cached. Relative paths resolve against the config file, e.g. <code>.cache/tool</code>.
+</dl>
+<pre><code>[tool]
+jobs = 4
+cache_dir = ".cache/tool"   # &lt;relative&gt;
+</code></pre>
+<div class="admonition warning" role="note"><p><strong>Warning:</strong> a value of <code>jobs = 0</code> disables the pool.</p></div>
+<div class="version-switcher" hidden><a href="/3.9/">3.9</a> <a href="/4.1/">4.1</a></div>
+<p aria-hidden="true">&#128279;</p>
+<form action="/search"><input name="q" value="search docs"><button type="submit">Search</button></form>
+<p>See also: <a href="/cli">command line</a> and <a href="/env">environment variables</a>.</p>
+</div>
+<footer><p>Built with ExampleDocs. <a href="/about">About</a></p></footer>
+</body>
+</html>

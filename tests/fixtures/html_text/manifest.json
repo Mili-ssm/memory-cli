@@ -1,0 +1,15 @@
+{
+  "differs_on_newer_python": {
+    "comments": "3.12.12 drops the text after `<!-->` and `<!--->` ('f'); 3.15 keeps it",
+    "plaintext-tag": "`<plaintext>` makes the rest raw text on 3.15 and is an ordinary tag on 3.12",
+    "charset-iso-8859-8-i": "the codec `iso-8859-8-i` exists only on 3.15 (3.12 falls back to latin-1)"
+  },
+  "unsupported_in_rust": {
+    "charset-shift-jis": "shift_jis",
+    "charset-euc-kr": "euc_kr",
+    "charset-gb2312": "gb2312",
+    "charset-big5": "big5",
+    "charset-utf7": "utf-7",
+    "charset-cp037": "cp037"
+  }
+}
