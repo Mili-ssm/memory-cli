@@ -23,7 +23,7 @@ use crate::config::Env;
 use crate::files;
 use crate::frontmatter::set_field;
 use crate::memories::{Outcome, Screened, done, group_line, screen_refusing, writable_store};
-use crate::notes::discover::{note_files, split_stored};
+use crate::notes::discover::{normalized, note_files, split, split_stored};
 use crate::notes::meta;
 use crate::notes::resolve::handle as note_handle;
 use crate::platform::{file_journal::sha256_hex, safe_io};
@@ -108,12 +108,11 @@ pub(super) fn members_of_each(
         else {
             continue; // Python skips a file it cannot read or decode
         };
-        let Some(read) = split_stored(&text) else {
-            return Err(Outcome::unported(
-                "a note with a lone carriage return in its frontmatter",
-            ));
-        };
-        let Ok((data, _, _)) = read else {
+        // A lone CR inside the frontmatter: libyaml reads it as a line break, as the LF text does; only a member of
+        // these syntheses is left to Python, any other note is skipped as before.
+        let stored = split_stored(&text);
+        let lone_cr = stored.is_none();
+        let Ok((data, _, _)) = stored.unwrap_or_else(|| split(&normalized(&text))) else {
             continue;
         };
         let Some(Value::Str(part)) = meta::get(&data, "part_of") else {
@@ -122,6 +121,11 @@ pub(super) fn members_of_each(
         let Some(slot) = references.iter().position(|reference| reference == part) else {
             continue;
         };
+        if lone_cr {
+            return Err(Outcome::unported(
+                "a note with a lone carriage return in its frontmatter",
+            ));
+        }
         let stamp = meta::get(&data, "part_of_hash").cloned();
         found[slot].push(Member {
             path,

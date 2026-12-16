@@ -632,6 +632,14 @@ def test_a_note_with_carriage_returns_or_a_bom_is_read_and_edited_as_python_does
     run_one(rig, args, setup=stored("knowledge/cache/lru.md", READ_AS_STORED[case]))
 
 
+@pytest.mark.parametrize("args", [rename(), remove()], ids=["rename", "remove"])
+def test_a_note_outside_the_synthesis_with_a_lone_cr_in_its_frontmatter_is_skipped_natively(
+    args, rig
+):
+    other = note(None, "Queues drain.").replace("confidence: high\n", "confidence: high\r")
+    run_one(rig, args, setup=stored("knowledge/queue/drain.md", other))
+
+
 def test_a_bom_note_keeps_its_bom_and_a_crlf_note_is_refused_with_its_words(rig):
     run_one(rig, detach(), setup=stored("knowledge/cache/lru.md", BOM))
     assert read(rig, "knowledge/cache/lru.md").startswith("\ufeff---\n")
