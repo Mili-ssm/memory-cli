@@ -227,9 +227,13 @@ pub fn apply_safe(call: &Call, attach: &dyn Attach, actions: &[Action]) -> Outco
             Ok(line) => line,
             Err(deferral) => return deferral,
         };
+        // a merge or attach that ran may have written even when it failed (the log, the dropped memory): from here
+        // on a deferral would make Python run the lines already applied again, so it becomes this line's `left`
+        if matches!(verdict, Verdict::Merge | Verdict::Attach) && !ran.contains(&verb) {
+            ran.push(verb);
+        }
         match line {
             None => {
-                ran.push(verb);
                 applied += 1;
                 printed.push(format!("applied\t{}", action.line));
             }
