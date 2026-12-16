@@ -14,6 +14,7 @@
 //! - `executables`: PATH rules, `resolve`, launchers (`platform/executables.py`) and `find_claude`
 //!   (`hooks/find_claude.py`).
 //! - `processes`: detached children, tree kill, the parent's executable (`platform/processes.py`).
+//! - `resolver`: the system name lookup of the `fetch-sources` transport (`getaddrinfo`; `research/web.py` `_resolve`).
 //! - `text_mode`: Python's text-mode newline translation of `sys.stdout` / `sys.stderr` on Windows.
 //! - `capture`: a detached child run to completion with its output captured, timeout and drain (`core/headless.py` `run_raw`).
 //!
@@ -30,6 +31,7 @@ pub mod modes;
 pub mod processes;
 #[cfg(unix)]
 pub mod relay;
+pub mod resolver;
 pub mod safe_io;
 pub mod sandbox;
 pub mod text_mode;

@@ -32,6 +32,16 @@ unicode-normalization = "=0.1.26"
 tempfile = "3"
 caseless = "0.2.2"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+# TLS of the `fetch-sources` transport (owner decision 2026-12-16): rustls with the `ring` provider and Mozilla's roots
+# bundled (`webpki-roots`), so a download does not depend on the machine's certificate store and Python's
+# `ssl.create_default_context()` has an equal in every OS. No `aws-lc-rs` (a C and assembly build); `tls12` stays on
+# because servers of the web still speak TLS 1.2.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+
+[target.'cfg(windows)'.dependencies]
+# `platform/resolver`: `GetAddrInfoW` (the system lookup, as libc's `getaddrinfo` on Unix).
+windows-sys = { version = "0.61", default-features = false, features = ["Win32_Networking_WinSock"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
