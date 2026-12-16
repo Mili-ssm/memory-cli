@@ -200,11 +200,16 @@ NOT_PRINTED = (
     if os.name == "nt"
     else set()
 )
+# Every call reaches the one resolver (`resolve_store`, then `store_folder_refusing` or `refuse_store_path` in
+# `rust/mem/src/cli.rs`), which reads the path and never the command: every shape on one call, and the two shapes
+# every call must tell apart (a path that is missing, a file) on all of them.
+SHAPES_OF_EVERY_CALL = {"missing", "file"}
 CASES = [
     (c, s, r)
     for c in STORE_CALLS
     for s in SHAPES
     if s != "non-utf8" and s not in NOT_REFUSALS and s not in NOT_PRINTED
+    if c == "index" or s in SHAPES_OF_EVERY_CALL
     for r in (False, True)
 ]
 HAND_OVERS = [
