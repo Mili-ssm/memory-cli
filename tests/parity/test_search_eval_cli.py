@@ -301,11 +301,8 @@ def test_an_mrr_breach_alone_exits_1(commands, tmp_path):
 
 
 def test_without_the_file_it_is_a_note_and_exit_0(commands, tmp_path):
-    assert same(commands, (tmp_path, lambda r: None), [], "lone")[:3] == (
-        0,
-        "",
-        f"mem: {EVAL} not found\n",
-    )
+    code, out, err = same(commands, (tmp_path, lambda r: None), [], "lone")[:3]
+    assert (code, out, err.replace("\r\n", "\n")) == (0, "", f"mem: {EVAL} not found\n")
 
 
 @pytest.mark.parametrize(
