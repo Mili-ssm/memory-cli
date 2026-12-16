@@ -132,6 +132,15 @@ def native(lone, machine, tmp_path, *calls, setup=None):
     )
 
 
+def several(rig, setup, *calls):
+    """Native with one child at most; with more the binary hands over on Windows (it cannot fold case in the order)."""
+    lone, _, machine, tmp_path = rig
+    if WINDOWS:
+        defers(rig, CHILDREN, setup)
+        pytest.skip("the binary hands more than one child to Python on Windows (checked)")
+    return native(lone, machine, tmp_path, *(calls or (CHILDREN,)), setup=setup)
+
+
 def defers(rig, args, setup=None):
     """Python answers: the binary leaves the machine as it was and names the missing launcher."""
     lone, beside, machine, tmp_path = rig
@@ -161,7 +170,7 @@ def test_a_registered_project_without_memories_is_no_child(lone, machine, tmp_pa
     assert out == "no child projects\n"
 
 
-def test_each_stage_is_counted_and_the_total_follows(lone, machine, tmp_path):
+def test_each_stage_is_counted_and_the_total_follows(lone, beside, machine, tmp_path):
     setup = together(
         child(
             "app",
@@ -175,7 +184,7 @@ def test_each_stage_is_counted_and_the_total_follows(lone, machine, tmp_path):
         child("core", ("x", "active", "", NOON), where="proj/app/libs"),
         child("zed", ("y", "active", ago(1), NOON)),
     )
-    [(code, out, err)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
+    [(code, out, err)] = several((lone, beside, machine, tmp_path), setup)
     assert (code, err) == (0, "")
     assert out.splitlines() == [
         "app\tapp\tlive 2, cold 1, forgotten 2\tlocal\tmodified 2026-12-01",
@@ -201,13 +210,13 @@ def test_an_unreadable_record_counts_as_a_file_and_in_no_stage(lone, machine, tm
     native(lone, machine, tmp_path, CHILDREN, setup=setup)
 
 
-def test_the_newest_file_gives_the_date_in_utc(lone, machine, tmp_path):
+def test_the_newest_file_gives_the_date_in_utc(lone, beside, machine, tmp_path):
     setup = together(
         child("early", ("a", "active", "", NOON), ("b", "active", "", MIDNIGHT)),
         child("late", ("a", "active", "", LATE), ("b", "active", "", NOON)),
         child("empty"),
     )
-    [(_, out, _)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
+    [(_, out, _)] = several((lone, beside, machine, tmp_path), setup)
     rows = out.splitlines()
     assert [row.split("\t")[-1] for row in rows[:3]] == [
         "modified 2026-12-02",
@@ -221,7 +230,7 @@ def test_a_child_with_no_memory_file_has_no_date(lone, machine, tmp_path):
     assert out.splitlines()[0] == "empty\tempty\tlive 0, cold 0, forgotten 0\tlocal\tmodified -"
 
 
-def test_the_settings_of_each_child_set_when_a_memory_is_forgotten(lone, machine, tmp_path):
+def test_the_settings_of_each_child_set_when_a_memory_is_forgotten(lone, beside, machine, tmp_path):
     ended = ("c", "active", ago(10), NOON)
     setup = together(
         child("short", ended, settings="lifetimes:\n  forget_after: 5\n"),
@@ -229,7 +238,7 @@ def test_the_settings_of_each_child_set_when_a_memory_is_forgotten(lone, machine
         child("default", ended),
         child("bad", ended, settings="lifetimes:\n  forget_after: 0\n  bogus: 1\n"),
     )
-    [(_, out, _)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
+    [(_, out, _)] = several((lone, beside, machine, tmp_path), setup)
     rows = {row.split("\t")[0]: row.split("\t")[2] for row in out.splitlines()[:-1]}
     assert rows == {
         "bad": "live 0, cold 1, forgotten 0",
@@ -239,7 +248,7 @@ def test_the_settings_of_each_child_set_when_a_memory_is_forgotten(lone, machine
     }
 
 
-def test_the_user_and_store_settings_apply_below_the_child_file(lone, machine, tmp_path):
+def test_the_user_settings_apply_below_the_child_file(lone, beside, machine, tmp_path):
     ended = ("c", "active", ago(10), NOON)
 
     def settings(work: Path) -> None:
@@ -253,7 +262,7 @@ def test_the_user_and_store_settings_apply_below_the_child_file(lone, machine, t
         child("own", ended, settings="lifetimes:\n  forget_after: 30\n"),
         settings,
     )
-    [(_, out, _)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
+    [(_, out, _)] = several((lone, beside, machine, tmp_path), setup)
     assert "user\tuser\tlive 0, cold 0, forgotten 1" in out
     assert "own\town\tlive 0, cold 1, forgotten 0" in out
 
@@ -266,11 +275,13 @@ def test_a_linked_child_names_its_slug_and_counts_the_stored_files(lone, machine
     )
 
 
-def test_a_child_whose_link_cannot_be_reached_is_listed_as_unreachable(lone, machine, tmp_path):
+def test_a_child_whose_link_cannot_be_reached_is_listed_as_unreachable(
+    lone, beside, machine, tmp_path
+):
     setup = together(
         child("ghost", link="ghost"), linked_child("svc"), child("app", ("a", "active", "", NOON))
     )
-    [(_, out, _)] = native(lone, machine, tmp_path, CHILDREN, setup=setup)
+    [(_, out, _)] = several((lone, beside, machine, tmp_path), setup)
     assert "ghost\tghost\tunreachable: " in out
     assert out.splitlines()[-1].startswith("total\t3 children\t2 memories")
 
@@ -303,13 +314,19 @@ def test_a_sandboxed_session_has_no_children(lone, machine, tmp_path):
 
 
 def test_another_store_by_root_is_native(lone, machine, tmp_path):
-    native(
-        lone,
-        machine,
-        tmp_path,
-        ["--root", "../store", *CHILDREN],
-        setup=child("a", ("m", "active", "", NOON)),
+    """The store named by `--root` has its own `forget_after`; the machine's own store sets none."""
+
+    def store_settings(work: Path) -> None:
+        put(
+            work / "home" / "other" / "mem-store.yaml", "format: 1\nlifetimes:\n  forget_after: 5\n"
+        )
+
+    setup = together(child("a", ("m", "active", ago(10), NOON)), store_settings)
+    [(_, rooted, _), (_, plain, _)] = native(
+        lone, machine, tmp_path, ["--root", "../other", *CHILDREN], CHILDREN, setup=setup
     )
+    assert "live 0, cold 0, forgotten 1" in rooted
+    assert "live 0, cold 1, forgotten 0" in plain
 
 
 def test_outside_a_project_is_refused_in_python_words(lone, machine, tmp_path):
@@ -343,6 +360,8 @@ DEFERRED = {
     "abbreviated-verb": (["projects", "child"], None),
 }
 if not WINDOWS:
+    # Python prints a date before 1970 where the binary will not guess its rounding
+    DEFERRED["file-time-before-1970"] = (CHILDREN, child("old", ("a", "active", "", -86400)))
     DEFERRED["path-with-a-doubled-separator"] = (
         CHILDREN,
         lambda work: put(

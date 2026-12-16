@@ -15,6 +15,26 @@ pub(super) fn stem(name: &str) -> &str {
     }
 }
 
+/// `children.live_file_count`: the top-level `*.md` entries that are not dot files, by name.
+pub(crate) fn live_file_count(folder: &Path) -> usize {
+    // An error anywhere in the scan counts nothing, as `except OSError: return 0` does around the whole sum
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    let mut count = 0;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return 0;
+        };
+        let name = entry.file_name();
+        let bytes = name.as_encoded_bytes();
+        if bytes.ends_with(b".md") && !bytes.starts_with(b".") {
+            count += 1;
+        }
+    }
+    count
+}
+
 pub(super) fn read(path: &Path, scope: Scope, handle: &str) -> Memory {
     let mut memory = match read_text_bounded(path, MAX_FILE_BYTES, scope == Scope::Global) {
         Ok(text) => parse_text(scope, handle, &text),

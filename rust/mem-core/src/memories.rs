@@ -62,6 +62,7 @@ pub use listing::{
     MemoriesCall, MemoriesOptions, More, RulesCall, Shape, StatsCall, UnreadCall, Which, memories,
     memory_line, rules as rules_listing, rules_unread,
 };
+pub(crate) use load::live_file_count;
 pub use load::{load_memories, load_memories_within, to_json};
 pub use mark::{forget, refute};
 pub(crate) use matching::flagged_words;

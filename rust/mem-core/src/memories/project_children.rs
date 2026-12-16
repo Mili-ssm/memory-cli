@@ -10,7 +10,7 @@ use super::lifetimes::{layers, merged, path_text};
 use super::locations::{Locations, Refusal};
 use super::project_registry::{NO_DATA, done, failed, printed};
 use super::search::{Stage, stage};
-use super::{Memory, Outcome, Scope, load_memories};
+use super::{Memory, Outcome, Scope, live_file_count, load_memories};
 use crate::config::{Env, data_dir};
 use crate::files::{is_dir, resolve};
 use std::fmt::Write;
@@ -126,7 +126,7 @@ fn forget_after(call: &ProjectsChildrenCall<'_>, folder: &Path) -> Result<Option
 /// where Python's rounding to microseconds or a date it prints with fewer digits could differ.
 fn modified_day(newest: SystemTime) -> Option<String> {
     let stamp = jiff::Timestamp::try_from(newest).ok()?;
-    if stamp.as_second() < 0 || stamp.subsec_nanosecond() >= 999_999_000 {
+    if stamp < jiff::Timestamp::UNIX_EPOCH || stamp.subsec_nanosecond() >= 999_999_000 {
         return None;
     }
     let day = stamp.to_zoned(jiff::tz::TimeZone::UTC).date();
@@ -146,21 +146,6 @@ fn newest(memories: &[Memory]) -> Result<Option<SystemTime>, Outcome> {
         newest = newest.max(Some(time));
     }
     Ok(newest)
-}
-
-/// `live_file_count`: the top-level `*.md` files that are not dot files, counted by name.
-fn file_count(folder: &Path) -> usize {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return 0;
-    };
-    let mut count = 0;
-    for entry in entries {
-        let Ok(entry) = entry else { return 0 };
-        let name = entry.file_name();
-        let bytes = name.as_encoded_bytes();
-        count += usize::from(bytes.ends_with(b".md") && !bytes.starts_with(b"."));
-    }
-    count
 }
 
 fn stage_cell(counts: &[usize; 3]) -> String {
@@ -265,7 +250,7 @@ fn children(call: &ProjectsChildrenCall<'_>) -> Result<Outcome, Outcome> {
     let memories: usize = found
         .iter()
         .filter_map(|child| child.memories.as_ref().ok())
-        .map(|folder| file_count(folder))
+        .map(|folder| live_file_count(folder))
         .sum();
     let n = found.len();
     let noun = if n == 1 { "child" } else { "children" };
@@ -344,5 +329,70 @@ mod tests {
             ..call
         };
         assert_eq!(said(projects_children(&sandboxed)), "no child projects\n");
+    }
+}
+
+#[cfg(test)]
+mod modified_day_tests {
+    use super::modified_day;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn at(seconds: u64, nanos: u32) -> SystemTime {
+        UNIX_EPOCH + Duration::new(seconds, nanos)
+    }
+
+    #[test]
+    fn a_time_gives_its_utc_date() {
+        // 2026-12-01 12:00:00 UTC and 2026-12-02 00:00:00 UTC
+        assert_eq!(
+            modified_day(at(1_796_126_400, 0)).as_deref(),
+            Some("2026-12-01")
+        );
+        assert_eq!(
+            modified_day(at(1_796_169_600, 0)).as_deref(),
+            Some("2026-12-02")
+        );
+    }
+
+    #[test]
+    fn a_fraction_just_below_midnight_keeps_the_day() {
+        // 2026-12-01 23:59:59.5 UTC: a fraction never carries into the next day
+        assert_eq!(
+            modified_day(at(1_796_169_599, 500_000_000)).as_deref(),
+            Some("2026-12-01")
+        );
+        assert_eq!(
+            modified_day(at(1_796_169_599, 998_999_999)).as_deref(),
+            Some("2026-12-01")
+        );
+    }
+
+    #[test]
+    fn a_fraction_python_rounds_up_is_left_to_it() {
+        // `fromtimestamp` rounds to microseconds: from .999999500 the date would be the next day
+        assert_eq!(modified_day(at(1_796_169_599, 999_999_000)), None);
+        assert_eq!(modified_day(at(1_796_169_599, 999_999_999)), None);
+        assert_eq!(
+            modified_day(at(1_796_169_599, 999_998_999)).as_deref(),
+            Some("2026-12-01")
+        );
+    }
+
+    #[test]
+    fn a_time_before_1970_is_left_to_python() {
+        assert_eq!(modified_day(UNIX_EPOCH - Duration::from_secs(1)), None);
+        assert_eq!(modified_day(UNIX_EPOCH - Duration::new(0, 1)), None);
+        assert_eq!(modified_day(UNIX_EPOCH).as_deref(), Some("1970-01-01"));
+    }
+
+    #[test]
+    fn a_time_beyond_the_year_9999_is_left_to_python() {
+        // 9999-01-01 00:00:00 UTC is still printed; the last day of 9999 and later are past `jiff`'s range
+        assert_eq!(
+            modified_day(at(253_370_764_800, 0)).as_deref(),
+            Some("9999-01-01")
+        );
+        assert_eq!(modified_day(at(253_402_300_799, 0)), None);
+        assert_eq!(modified_day(at(253_402_300_800, 0)), None);
     }
 }
