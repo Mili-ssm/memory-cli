@@ -9,9 +9,11 @@ run a local server. A release must have neither the code nor the variable's name
   (`release.yml`, `hatch_build.py`, `pyproject.toml`) names it;
 - library: `cargo build --profile fast -p mem-core` (the profile the suite already builds, so its dependencies are
   cached; two lib-only builds) holds the name 0 times in its rlib without the feature, and more than 0 times with it,
-  so the check proves it can see the name. An rlib keeps every function, linked or not, so this bites today and
-  after a command calls `fetch_raw` (FS4). A linked binary would not: the linker drops the unused transport, and a
-  release build with fat LTO costs minutes per run.
+  so the check proves it can see the name;
+- binary (FS4, when `fetch-sources` calls `fetch_raw`): the `mem` binary of the same profile holds the name 0 times
+  without the feature, and the one built with `--features mem-core/loopback-seam` (the parity tests' build, in
+  `rust/target/seam`) more than 0 times. The release profile (fat LTO, minutes per build) is checked by hand when
+  the transport or the profile changes: `strings rust/target/release/mem | grep` the variable's name.
 """
 
 import json
@@ -57,32 +59,26 @@ def test_no_build_enables_the_feature_by_default_or_ships_it():
         assert FEATURE not in (ENGINE / shipped).read_text(encoding="utf-8"), shipped
 
 
-def _core_rlib(*features: str) -> bytes:
+def _artifact(command: list[str], *, name: str, suffix: str | None) -> bytes:
+    """The bytes of the artifact a cargo build named `name` produced (an rlib by `suffix`, a binary by none)."""
     built = subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--profile",
-            "fast",
-            "--locked",
-            "-p",
-            "mem-core",
-            "--lib",
-            *features,
-            JSON,
-        ],
-        cwd=ENGINE / "rust",
-        capture_output=True,
-        text=True,
-        check=True,
+        [*command, JSON], cwd=ENGINE / "rust", capture_output=True, text=True, check=True
     )
     for line in built.stdout.splitlines():
         message = json.loads(line) if line.startswith("{") else {}
-        if message.get("reason") == "compiler-artifact" and message["target"]["name"] == "mem_core":
-            rlibs = [f for f in message["filenames"] if f.endswith(".rlib")]
-            if rlibs:
-                return Path(rlibs[0]).read_bytes()
-    raise AssertionError("cargo built no mem-core rlib")
+        if message.get("reason") != "compiler-artifact" or message["target"]["name"] != name:
+            continue
+        if suffix is None and message.get("executable"):
+            return Path(message["executable"]).read_bytes()
+        found = [f for f in message["filenames"] if suffix and f.endswith(suffix)]
+        if found:
+            return Path(found[0]).read_bytes()
+    raise AssertionError(f"cargo built no {name}")
+
+
+def _core_rlib(*features: str) -> bytes:
+    command = ["cargo", "build", "--profile", "fast", "--locked", "-p", "mem-core", "--lib"]
+    return _artifact([*command, *features], name="mem_core", suffix=".rlib")
 
 
 @pytest.mark.slow
@@ -90,3 +86,16 @@ def test_the_library_has_the_variable_name_only_with_the_feature():
     name = _variable().encode()
     assert name not in _core_rlib()
     assert name in _core_rlib("--features", FEATURE)
+
+
+def _mem_binary(*cargo_args: str) -> bytes:
+    command = ["cargo", "build", "--profile", "fast", "--locked", "-p", "mem", "--bin", "mem"]
+    return _artifact([*command, *cargo_args], name="mem", suffix=None)
+
+
+@pytest.mark.slow
+def test_the_binary_has_the_variable_name_only_with_the_feature():
+    name = _variable().encode()
+    assert name not in _mem_binary()
+    seam = ["--features", f"mem-core/{FEATURE}", "--target-dir", str(ENGINE / "rust/target/seam")]
+    assert name in _mem_binary(*seam)
