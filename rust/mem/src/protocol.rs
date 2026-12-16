@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn a_served_revision_or_none_runs() {
         assert_eq!(check(&[]), Preflight::Go);
-        for value in ["", "1", "2", " 2", "+2", "02", "0_2"] {
+        for value in ["", "1", "2", " 2", "+2", "02", "0_2", "2 \t", "\u{a0}2"] {
             assert_eq!(protocol(value), Preflight::Go, "{value:?}");
         }
     }
@@ -236,6 +236,12 @@ mod tests {
             ("2_", newer),
             ("1.0", newer),
             ("22", newer),
+            ("00", older),
+            ("0x2", newer),
+            ("_2", newer),
+            ("+ 2", newer),
+            ("2 2", newer),
+            ("99999999999999999999", newer),
         ] {
             assert_eq!(protocol(value), refused(78, &line(value, fix)), "{value:?}");
         }
@@ -276,6 +282,54 @@ mod tests {
             ]),
             pin("tomorrow")
         );
+    }
+
+    #[test]
+    fn every_pin_that_is_not_a_day_is_refused_with_its_python_repr() {
+        for (day, shown) in [
+            ("tomorrow", "'tomorrow'"),
+            ("2026-13-01", "'2026-13-01'"),
+            ("2026-02-30", "'2026-02-30'"),
+            ("it's", "\"it's\""),
+            ("say \"hi\"", "'say \"hi\"'"),
+            ("it's \"both\"", "'it\\'s \"both\"'"),
+            ("caf\u{e9}-\u{fc}\u{f1}", "'caf\u{e9}-\u{fc}\u{f1}'"),
+            ("\u{200b}\x07tab\there", "'\\u200b\\x07tab\\there'"),
+            (" 2026-12-07", "' 2026-12-07'"),
+            ("2026-12-07 ", "'2026-12-07 '"),
+            ("0000-01-01", "'0000-01-01'"),
+            ("2026/12/07", "'2026/12/07'"),
+        ] {
+            let got = check(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", day)]);
+            let text = format!("memory: MEM_TODAY must be YYYY-MM-DD, got {shown}\n");
+            assert_eq!(got, refused(2, &text), "{day:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_pin_wins_over_every_refused_protocol() {
+        for day in ["tomorrow", "it's"] {
+            let alone = check(&[("MEM_TEST_CLOCK", "1"), ("MEM_TODAY", day)]);
+            assert!(matches!(alone, Preflight::Refused(Refusal { code: 2, .. })));
+            for value in ["0", "3", "x"] {
+                let both = check(&[
+                    ("MEM_TEST_CLOCK", "1"),
+                    ("MEM_TODAY", day),
+                    ("MEM_REQUIRE_PROTOCOL", value),
+                ]);
+                assert_eq!(both, alone, "{day:?} {value:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_valid_pin_and_an_empty_protocol_run() {
+        let env = [
+            ("MEM_TEST_CLOCK", "1"),
+            ("MEM_TODAY", "2026-12-07"),
+            ("MEM_REQUIRE_PROTOCOL", ""),
+        ];
+        assert_eq!(check(&env), Preflight::Go);
     }
 
     #[cfg(unix)]

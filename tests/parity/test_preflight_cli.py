@@ -241,9 +241,13 @@ def python() -> list[str]:
 
 
 NATIVE = {**ARGV, **{f"pairs::{key}": value for key, value in SHARED_ARGV.items()}}
-COMMANDS = pytest.mark.parametrize("name", NATIVE)
 ROWS = {**NATIVE, **{f"argv::{key}": value for key, value in EXTRA_ARGV.items()}}
-REFUSED_ROWS = pytest.mark.parametrize("name", ROWS)
+# `preflight(&env)` takes only the environment and runs before the command line is read (`main.rs`), so the values
+# are one class per route: a read command, a write command, the stdin path and the two argv forms with no command.
+# `protocol::tests` in rust/mem/src/protocol.rs holds the full value tables.
+REFUSED_NAMES = ["memories::run", "remember::run", "hook::run", "argv::help", "argv::empty"]
+REFUSED_ROWS = pytest.mark.parametrize("name", REFUSED_NAMES)
+RUNNING_ROWS = pytest.mark.parametrize("name", ["memories::run", "remember::run"])
 
 
 def test_every_native_command_has_an_argv_here():
@@ -291,7 +295,7 @@ def test_a_bad_pin_wins_over_a_refused_protocol(tmp_path, python, lone, name, pi
     assert done.code == 2
 
 
-@COMMANDS
+@RUNNING_ROWS
 @pytest.mark.parametrize("value", ACCEPTED)
 def test_an_accepted_protocol_runs_the_command_as_python_does(
     tmp_path, python, beside, name, value
@@ -299,7 +303,7 @@ def test_an_accepted_protocol_runs_the_command_as_python_does(
     compare((python, beside), tmp_path, NATIVE[name], protocol_of(value), wrote_nothing=False)
 
 
-@COMMANDS
+@RUNNING_ROWS
 def test_a_valid_pin_and_an_empty_protocol_change_nothing(tmp_path, python, beside, name):
     extra = {**bad_pin(GOOD_PIN), **protocol_of("")}
     compare((python, beside), tmp_path, NATIVE[name], extra, wrote_nothing=False)
