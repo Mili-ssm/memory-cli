@@ -63,7 +63,7 @@ fn an_option_that_needs_a_value_and_a_bad_value_are_refused() {
     );
     assert_eq!(
         error(&["related", "x", "--limit", "abc"]).1,
-        "argument --limit: invalid int value: 'abc'"
+        "argument --limit: invalid _limit value: 'abc'"
     );
     assert!(
         error(&["related", "x", "--detail", "bogus"])

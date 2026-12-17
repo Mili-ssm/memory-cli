@@ -601,14 +601,18 @@ fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Opti
         return Some(Read::Refused(BAD_CHOICE, message));
     }
     match (opt.value, whole_number(value)) {
-        (Value::Int | Value::IntFrom(_), Some(false)) => {
-            Some(bad_value(opt, value, "invalid int value"))
+        (Value::Int, Some(false)) => Some(bad_value(opt, value, "invalid int value")),
+        (Value::IntFrom(_, name, _), Some(false)) => {
+            Some(bad_value(opt, value, &format!("invalid {name} value")))
         }
-        (Value::Int | Value::IntFrom(_), None) => None,
-        (Value::IntFrom(least), Some(true)) => {
+        (Value::Int | Value::IntFrom(..), None) => None,
+        (Value::IntFrom(least, _, message), Some(true)) => {
             let number = value.replace('_', "").parse::<i128>().ok()?;
             Some(if number < i128::from(least) {
-                bad_value(opt, value, "invalid value")
+                Read::Refused(
+                    BAD_VALUE,
+                    format!("argument {}: {message}", opt.names.join("/")),
+                )
             } else {
                 Read::Taken(opt, form)
             })
@@ -1143,6 +1147,40 @@ mod tests {
         // a number inside the bound is accepted: the line is a gap
         assert_eq!(line(&["--limit", "3"]).kind, Kind::Unported);
         assert_eq!(line(&["--limit", "-5", "--bogus"]).why, BAD_VALUE);
+    }
+
+    #[test]
+    fn a_custom_type_function_keeps_its_own_refusal_message() {
+        let said = |words: &[&str]| match super::said(words) {
+            Some(Said::Error { message, .. }) => message,
+            _ => String::new(),
+        };
+        // `_limit` and `_offset` of `memory_cli.mem`
+        assert_eq!(
+            said(&["find", "--limit", "0"]),
+            "argument --limit: must be >= 1"
+        );
+        assert_eq!(
+            said(&["find", "--limit", "x"]),
+            "argument --limit: invalid _limit value: 'x'"
+        );
+        assert_eq!(
+            said(&["find", "--offset", "-1"]),
+            "argument --offset: must be >= 0"
+        );
+        // `_non_negative` of `memories`; a plain `int` keeps argparse's own wording
+        assert_eq!(
+            said(&["memories", "--limit", "-1"]),
+            "argument --limit: must be 0 or more"
+        );
+        assert_eq!(
+            said(&["memories", "--limit", "x"]),
+            "argument --limit: invalid _non_negative value: 'x'"
+        );
+        assert_eq!(
+            said(&["history", "-n", "x"]),
+            "argument -n: invalid int value: 'x'"
+        );
     }
 
     #[test]

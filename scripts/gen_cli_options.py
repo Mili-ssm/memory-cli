@@ -51,8 +51,9 @@ pub(super) enum Value {
     Text,
     /// A whole number (`int`).
     Int,
-    /// A whole number at least the bound (a function that starts from `int(text)` and refuses a smaller one).
-    IntFrom(i64),
+    /// A whole number at least the bound (a function that starts from `int(text)` and refuses a smaller one): the
+    /// bound, the function's name (argparse's `invalid <name> value`) and the message it refuses a smaller one with.
+    IntFrom(i64, &'static str, &'static str),
     /// Any other conversion: the classifier does not judge the text.
     Other,
 }
@@ -148,15 +149,28 @@ def accepts(convert: Callable[[str], object], number: int) -> bool:
     return True
 
 
+def refusal_of(convert: Callable[[str], object], number: int) -> str:
+    """The message `convert` refuses the whole number `number` with."""
+    try:
+        convert(str(number))
+    except argparse.ArgumentTypeError as refused:
+        return str(refused)
+    raise ValueError(f"{convert.__name__} takes {number}")
+
+
 def value_of(action: argparse.Action) -> str:
+    """The `Value` of an option; every `type` function in `INT_TYPES` is ported as a bound plus its two messages."""
     if action.type in {None, str}:
         return "Text"
-    if getattr(action.type, "__name__", "") not in INT_TYPES:
+    name = getattr(action.type, "__name__", "")
+    if name not in INT_TYPES:
         return "Other"
     low = lowest(action.type)  # pyright: ignore[reportArgumentType]
     if low is None:
         return "Other"
-    return "Int" if low == -1 else f"IntFrom({low})"
+    if name == "int":
+        return "Int"
+    return f"IntFrom({low}, {quoted(name)}, {quoted(refusal_of(action.type, low - 1))})"  # pyright: ignore[reportArgumentType]
 
 
 def repeat_of(action: argparse.Action) -> str:
