@@ -446,8 +446,8 @@ def test_a_missing_store_is_handed_over(commands, tmp_path):
     assert results["rust"].stderr == results["python"].stderr
 
 
-def test_a_store_without_a_marker_is_handed_over(commands, tmp_path):
+def test_a_store_without_a_marker_is_read_natively(commands, tmp_path):
     def unmark(root: Path) -> None:
         (root / "mem-store.yaml").unlink()
 
-    same(commands, (tmp_path, unmark), [], "rust")
+    same(commands, (tmp_path, unmark), [], "lone")

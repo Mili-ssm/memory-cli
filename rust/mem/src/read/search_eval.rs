@@ -8,7 +8,7 @@
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::notes::{self, EVAL_FILE, Eval, Stop};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
@@ -55,9 +55,6 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if !config::is_store(&root) {
-        return cli::unported("a folder without the store marker");
-    }
     match notes::search_eval(&root) {
         Ok(Eval::Missing) => Ok(cli::finish(
             b"",

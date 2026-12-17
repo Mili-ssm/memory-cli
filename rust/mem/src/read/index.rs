@@ -9,7 +9,7 @@
 use crate::cli::{self, Parsed, Step};
 use crate::cli::{Handled, OrDefer};
 use clap::Command;
-use mem_core::config::{self, Env};
+use mem_core::config::Env;
 use mem_core::notes::{self, Stop};
 use mem_core::platform::text_mode;
 use std::ffi::OsString;
@@ -37,13 +37,10 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     if let Step::Help(error) = plan(rest).or_unparsed(&["index"], rest)? {
         return Ok(cli::print_help(&error));
     }
-    let root = match cli::store_folder_refusing(root_arg, &env) {
+    let root = match cli::writable_store_folder(root_arg, &env, "index") {
         Ok(root) => root,
         Err(done) => return done,
     };
-    if !config::is_store(&root) {
-        return cli::unported("a folder without the store marker");
-    }
     match notes::apply_index(&root) {
         Ok(changed) => {
             let out = changed.iter().fold(String::new(), |mut out, rel| {

@@ -150,6 +150,29 @@ def unmarked(root: Path) -> None:
     (root / "mem-store.yaml").unlink()
 
 
+def test_native_index_refuses_an_unmarked_store_as_python_does(stores, mem_binary, tmp_path):
+    launcher = Path(sysconfig.get_path("scripts")) / ("mem-py.exe" if os.name == "nt" else "mem-py")
+    if not launcher.is_file():
+        pytest.skip("no mem-py launcher in this environment")
+    results = []
+    for name, command in (("python", str(launcher)), ("rust", str(mem_binary))):
+        root = tmp_path / name
+        copy_tree(stores["edges"], root)
+        unmarked(root)
+        done = subprocess.run(
+            [command, "--root", str(root), "index"],
+            capture_output=True,
+            text=True,
+            env={k: v for k, v in os.environ.items() if not k.startswith("MEM_")},
+            check=False,
+            timeout=120,
+        )
+        results.append(((done.returncode, done.stdout, done.stderr), snapshot(root)))
+    assert results[0][0][0] == 2
+    assert "read-only: it has no mem-store.yaml" in results[0][0][2]
+    assert results[0] == results[1]
+
+
 def no_topics(root: Path) -> None:
     (root / "topics.yaml").unlink()
 
@@ -165,7 +188,6 @@ def binary_topics(root: Path) -> None:
         (["--"], {}, None),
         (["extra"], {}, None),
         ([], {"MEM_SANDBOX": "1"}, None),
-        ([], {}, unmarked),
         ([], {}, no_topics),
         ([], {}, binary_topics),
     ],
@@ -174,7 +196,6 @@ def binary_topics(root: Path) -> None:
         "double-dash",
         "positional",
         "sandbox",
-        "no-store-marker",
         "no-topics",
         "non-utf8-topics",
     ],
