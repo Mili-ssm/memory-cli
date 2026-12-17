@@ -42,10 +42,34 @@ def _text(stream: str | bytes) -> str:
     return stream if isinstance(stream, str) else stream.decode("utf-8", errors="replace")
 
 
+def is_command_refusal(python: Result) -> bool:
+    """Python's command, not its parser, refused the line with a usage error (`mem.py` turns `common.UsageError` into
+    `parser.error`): exit 2, nothing on stdout, the usage line and `error: <message>` on stderr."""
+    err = _text(python[2])
+    return (
+        python[0] == EXIT_USAGE
+        and not python[1]
+        and err.startswith("usage: ")
+        and ": error: " in err
+    )
+
+
 def assert_same_outcome(args: Sequence[str], rust: Result, python: Result) -> None:
     """Python's parser refuses or helps `args`: the binary keeps the exit status and the empty stream, and a help
-    lists at least the options Python's lists. Any other line is compared byte for byte."""
+    lists at least the options Python's lists. A usage error of the command itself (`is_command_refusal`) keeps the
+    status, the empty stdout and the message. Any other line is compared byte for byte."""
     expected = parser_exit(args)
+    if expected is None and is_command_refusal(python):
+        assert rust[0] == EXIT_USAGE, rust
+        assert not rust[1], rust
+        assert _text(rust[2]).startswith("usage: ") and same_meaning(
+            _text(rust[2]), _text(python[2])
+        ), (
+            rust,
+            python,
+        )
+        assert tuple(rust[3:]) == tuple(python[3:]), (rust, python)  # what the call left behind
+        return
     if expected is None:
         assert rust == python, (rust, python)
         return

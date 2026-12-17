@@ -37,15 +37,31 @@ fn a_query_help_and_the_environment_are_planned_without_a_store() {
 
 #[test]
 fn each_deferred_flag_or_condition_returns_none() {
-    for words in [
-        &["q", "--limit", "0"][..],
-        &["q", "--limit", "x"],
-        &["q", "--links", "--offset", "2"],
-        &["!!!"],
-        &["q", "--also", "!!!"],
-    ] {
+    for words in [&["q", "--limit", "0"][..], &["q", "--limit", "x"]] {
         assert!(options(words).is_none(), "{words:?}");
     }
+}
+
+#[test]
+fn what_python_refuses_after_the_store_is_resolved_is_a_usage_error() {
+    for (words, message) in [
+        (
+            &["q", "--links", "--offset", "2"][..],
+            "--offset cannot be used with --links",
+        ),
+        (
+            &["!!!"],
+            "query has no searchable words: use letters or digits",
+        ),
+        (
+            &["q", "--also", "!!!"],
+            "query has no searchable words: use letters or digits",
+        ),
+    ] {
+        let o = options(words).expect("read");
+        assert_eq!(o.refusal(), Some(message), "{words:?}");
+    }
+    assert_eq!(options(&["q", "--links"]).expect("read").refusal(), None);
 }
 
 #[test]

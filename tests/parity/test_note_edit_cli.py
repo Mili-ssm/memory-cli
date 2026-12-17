@@ -479,15 +479,30 @@ def defers(rig, args, **options):
     assert handed_over(args, code, err)
 
 
-DEFERRED = {
-    # the usage errors and the help are argparse's, worded differently by Python 3.12 and 3.15
-    "help": {"args": ["--help"]},
+USAGE_ERRORS = {
+    # Python's own checks of the options (`_note_edit_options`): its usage error, the words kept, nothing written
     "no-options": {"args": ["beta-note"]},
     "section-without-a-body": {"args": ["beta-note", "--section", "Applies when"]},
     "body-without-a-section": {
         "args": ["beta-note", "--body-file", "BODY"],
         "setup": with_body("x\n"),
     },
+}
+
+
+@pytest.mark.parametrize("case", list(USAGE_ERRORS), ids=list(USAGE_ERRORS))
+def test_the_usage_error_of_note_edit_is_python_s_and_writes_nothing(case, lone, machine, tmp_path):
+    args = [body_path(tmp_path) if word == "BODY" else word for word in USAGE_ERRORS[case]["args"]]
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(["note", "edit", *args])], USAGE_ERRORS[case].get("setup")
+    )
+    assert (code, out) == (2, "")
+    assert "mem: error: " in err
+
+
+DEFERRED = {
+    # the usage errors and the help are argparse's, worded differently by Python 3.12 and 3.15
+    "help": {"args": ["--help"]},
     "dash-value": {"args": ["beta-note", "--claim", "-x"]},
     "missing-body-file": {
         "args": ["beta-note", "--section", "Applies when", "--body-file", "BODY"]
