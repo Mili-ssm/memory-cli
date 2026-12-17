@@ -287,10 +287,10 @@ def test_a_memory_only_another_project_holds_counts_as_a_match(
         (kid / "zebra-only.md").unlink()
 
 
-def test_a_project_asked_for_that_is_a_parent_is_left_to_python(
-    commands, lone_commands, machine, tmp_path
+def test_a_project_asked_for_that_is_a_parent_is_answered_natively(
+    lone_commands, machine, tmp_path
 ):
-    """Python keeps the marks of a parent's tracked records when it is asked for by name; the binary hands it over."""
+    """Python keeps the marks of a parent's tracked records when it is asked for by name; so does the binary."""
     # `top` is a parent of the project the call runs in
     assert machine.project.is_relative_to(machine.home / "ws")
     registry = machine.home / "state" / "agent-memory" / "projects.json"
@@ -300,15 +300,11 @@ def test_a_project_asked_for_that_is_a_parent_is_left_to_python(
     registry.write_text(json.dumps(entries), encoding="utf-8")
     try:
         for args in (["--project", "top"], ["--all-projects"]):
-            same_output(commands, machine, tmp_path / args[0], ["cache queue", *args])
-            lone = run(
-                lone_commands["rust"],
-                tmp_path / args[0] / "lone",
-                ["cache queue", *args],
-                machine.project,
-                lone_environment(machine),
+            code, out, _, _ = same_output(
+                lone_commands, machine, tmp_path / args[0], ["cache queue", *args]
             )
-            assert (lone[0] != 0, "mem-py" in lone[2], lone[1]) == (True, True, "")
+            assert code == 0
+            assert "-- memories (project: top) --" in out or args == ["--all-projects"]
     finally:
         registry.write_text(original, encoding="utf-8")
 
