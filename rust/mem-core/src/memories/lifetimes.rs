@@ -390,9 +390,7 @@ mod tests {
     #[test]
     fn what_only_python_can_word_is_marked() {
         // a key that is a list or a map, and a YAML error libyaml does not vouch for (an anchor before it)
-        for text in ["a: &x 1\nb: [\n"] {
-            assert!(parsed(text).unworded, "{text:?}");
-        }
+        assert!(parsed("a: &x 1\nb: [\n").unworded);
     }
 
     #[test]

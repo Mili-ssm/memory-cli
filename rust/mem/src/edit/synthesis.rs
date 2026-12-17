@@ -342,6 +342,13 @@ fn store_for(call: &Call, root_arg: Option<&str>, env: &Env) -> Result<PathBuf, 
     }
 }
 
+/// The call the words ask for, including the `add` that Python refuses for its note options.
+fn read_call(rest: &[OsString]) -> Result<Call<'_>, Deferral> {
+    parse(rest)
+        .or_unparsed(&["synthesis"], rest)
+        .or_else(|held| note_options_refusal(rest, &held).ok_or_else(|| left_to_python(rest, held)))
+}
+
 /// Runs `mem synthesis new`, `add` or `append` and returns its exit code; `None` when the call is not one this
 /// binary answers by itself.
 pub(crate) fn run(args: &[OsString]) -> Handled {
@@ -355,16 +362,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
     {
         return cli::not_mine();
     }
-    let call = match parse(rest).or_unparsed(&["synthesis"], rest) {
-        Ok(call) => call,
-        Err(held) => match note_options_refusal(rest, &held) {
-            Some(refused) => refused,
-            None => return Err(left_to_python(rest, held)),
-        },
-    };
+    let call = read_call(rest)?;
     let env = Env::from_process();
-    let files = sandbox_files(&call);
-    if let Err(done) = cli::sandbox_gate(&env, "synthesis", &files) {
+    if let Err(done) = cli::sandbox_gate(&env, "synthesis", &sandbox_files(&call)) {
         return done;
     }
     let root = match store_for(&call, root_arg, &env) {

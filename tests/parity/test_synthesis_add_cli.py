@@ -19,7 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from parity.usage_parity import handed_over
@@ -1060,7 +1060,7 @@ def test_a_text_on_standard_input_is_written_as_python_does(case, lone, machine,
     assert out.startswith("s:queues#")
 
 
-FORWARDED = {
+FORWARDED: dict[str, tuple[list[str], str, dict[str, Any]]] = {
     "accents-without-utf8-vouched": (
         DASH_ADD,
         part("Línea."),
