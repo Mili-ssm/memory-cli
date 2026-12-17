@@ -5,7 +5,8 @@
 //! lock, the `link:` of the folder's `mem-project.yaml`, then the registry (the project when it is new, then its
 //! `link`). A link Python resolves by remote is recorded in the registry first (the project when it is new, then its
 //! `link`), before any refusal that follows; a flag naming a store folder that is missing is Python's own refusal.
-//! Everything else is [`Outcome::Defer`] before the first write: a git store (the merge driver), tracked
+//! A git store whose clone does not route `projects/*/*.md` to the merge driver gets it registered first, as
+//! Python does. Everything else is [`Outcome::Defer`] before the first write: tracked
 //! files, a `mem-project.yaml` of the project whose settings are more than whole-number `lifetimes` (text this port
 //! cannot parse, any other value), a store file with more than the link, a name that is not printable ASCII, an
 //! unreadable store project, and every other refusal of Python's. The project's `mem-project.yaml` is merged as
@@ -24,13 +25,14 @@ pub use unlink::{Request as ProjectUnlinkRequest, unlink_project};
 use super::command::{Outcome, defer_unported, done, refuse_unreachable};
 use super::lifetimes::PROJECT_FILE;
 use super::locations::{Locations, Refusal, git_remotes, register};
-use crate::config::{Env, data_dir, resolve_store};
+use crate::config::{self, Env, data_dir, resolve_store};
 use crate::files::{os_message, resolve};
 use crate::platform::locks;
 use crate::platform::safe_io::replace_file;
 use crate::platform::sandbox;
 use crate::platform::write_lock::{self, LockError};
 use crate::store_history::auto_state::run_lock_held;
+use crate::store_history::sync::{self, Routing};
 use mover::{MAX_NAME_BYTES, Rel, Report, Unsafe};
 use settings::Local;
 use std::fmt::Write as _;
@@ -245,31 +247,50 @@ fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
     if register::plan(req.env, project, req.today).is_err() {
         return defer_unported("a registry or store this port cannot write");
     }
-    if write_lock::held_in_state(req.env, None, || ()).is_err() {
+    if !lock_can_be_taken(req.env) {
         return defer_unported("the write lock cannot be taken");
     }
     Ok(())
 }
 
+/// Whether the write lock can be taken, leaving no folder or file that was not there: a refusal that follows (the
+/// merge driver) happens in Python before it takes the lock. With no lock file nobody holds it, so it is not probed:
+/// a probe would create the file, and removing it afterwards could unlink a lock another process just took.
+fn lock_can_be_taken(env: &Env) -> bool {
+    let Some(folder) = config::state_dir(env) else {
+        return false;
+    };
+    if !folder.join(write_lock::LOCK_NAME).exists() {
+        return true;
+    }
+    write_lock::held_in_state(env, None, || ()).is_ok()
+}
+
 /// `locations.linked` as `mem projects link` answers it: the link, a recording to make, or the refusal Python raises.
 fn resolve_link(
+    req: &Request<'_>,
     locations: &Locations<'_>,
     project: &Path,
-    store: &Path,
-    records: &mut Option<(PathBuf, String)>,
+    local: &Path,
+    early: &mut Early,
 ) -> Result<Option<super::locations::Link>, Outcome> {
     match locations.linked(project) {
         Ok(current) => Ok(current),
         // Python records the link it found in the registry while its tracked-files guard asks where the memories
         // are (`memory_folder`), so the guard then finds them in the store.
         Err(Refusal::Records(link)) => {
-            *records = Some((project.to_path_buf(), link.slug.clone()));
+            // known now, so a registry this port cannot write is handed over before the merge driver is set
+            if register::plan(req.env, project, req.today).is_err() {
+                return defer_unported("a registry or store this port cannot write");
+            }
+            early.records = Some((project.to_path_buf(), link.slug.clone()));
             Ok(Some(link))
         }
-        // Python raises from the guard or from `_linked_record`, after the merge driver it sets in a git store.
+        // Python raises from the guard when `.memory/` exists, before the merge driver it sets in a git store;
+        // without it, from `_linked_record`, after the driver.
         Err(Refusal::Unreachable(Some(message))) => {
-            if store.join(".git").exists() {
-                return defer_unported("a git store, whose merge driver Python sets");
+            if std::fs::symlink_metadata(local).is_err() {
+                early.driver_for()?;
             }
             Err(refuse_unreachable(&message))
         }
@@ -277,9 +298,37 @@ fn resolve_link(
     }
 }
 
-/// `records` is set to the project and slug when Python records the link it resolved by remote in the registry: that
-/// write happens before the refusals that follow, so the caller makes it however `decide` ends, unless it defers.
-fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<Plan, Outcome> {
+/// The writes Python makes before some of its refusals; `decide` notes them and the caller makes them however it
+/// ends, unless it defers.
+struct Early {
+    /// The project and slug of a link Python resolved by remote and records in the registry.
+    records: Option<(PathBuf, String)>,
+    store: PathBuf,
+    /// The store's clone does not route `projects/*/*.md` to the merge driver: Python sets it up before it links.
+    driver: bool,
+    /// `.memory/` exists: the guard resolves the link (and records it) before the driver is set.
+    local_first: bool,
+}
+
+impl Early {
+    /// `_merge_driver_ready` is due, unless the clone cannot be told apart from Python's view of it.
+    fn driver_for(&mut self) -> Result<(), Outcome> {
+        let store = &self.store;
+        match sync::projects_routing(store) {
+            Routing::NotARepo | Routing::Covered => Ok(()),
+            Routing::Unreadable => defer_unported("an attributes file that is not UTF-8"),
+            Routing::Missing if !sync::can_route(store) => {
+                defer_unported("a git store this port cannot register its merge driver in")
+            }
+            Routing::Missing => {
+                self.driver = true;
+                Ok(())
+            }
+        }
+    }
+}
+
+fn decide(req: &Request<'_>, early: &mut Early) -> Result<Plan, Outcome> {
     let env = req.env;
     let Some(cwd) = req.cwd else {
         return defer_unported("no working folder");
@@ -288,6 +337,7 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
         return defer_unported("a sandboxed session");
     }
     let store = writable_store(req.root, env)?;
+    early.store.clone_from(&store);
     let Some(data) = data_dir(env) else {
         return defer_unported("no data folder");
     };
@@ -307,15 +357,14 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
     }
     let local = project.join(super::PROJECT_DIR);
     let (files, _) = local_files(&local)?;
-    let current = resolve_link(&locations, &project, &store, records)?;
+    early.local_first = std::fs::symlink_metadata(&local).is_ok();
+    let current = resolve_link(req, &locations, &project, &local, early)?;
     if current.is_none() {
         tracked_guard(&project, &local)?;
     } else if local.join(".git").exists() {
         return defer_unported("a project folder this port does not move");
     }
-    if store.join(".git").exists() {
-        return defer_unported("a git store, whose merge driver Python sets");
-    }
+    early.driver_for()?;
     let remotes = match git_remotes(&project, req.env) {
         Ok(Some(remotes)) => remotes,
         Ok(None) => {
@@ -518,18 +567,44 @@ fn carry_out(req: &Request<'_>, plan: &Plan) -> Outcome {
 /// Runs `mem projects link` for the current project. [`Outcome::Defer`] leaves everything as it was.
 #[must_use]
 pub fn link_project(req: &Request<'_>) -> Outcome {
-    let mut records = None;
-    let answer = decide(req, &mut records);
-    if let Some((project, slug)) = &records
-        && !matches!(answer, Err(Outcome::Defer(_)))
-        && let Err(deferred) = record_found_link(req, project, slug)
-    {
-        return deferred;
+    let mut early = Early {
+        records: None,
+        store: PathBuf::new(),
+        driver: false,
+        local_first: false,
+    };
+    let answer = decide(req, &mut early);
+    if matches!(answer, Err(Outcome::Defer(_))) {
+        return answer.map_or_else(|outcome| outcome, |plan| carry_out(req, &plan));
+    }
+    if let Err(stopped) = make_early_writes(req, &early) {
+        return stopped;
     }
     match answer {
         Ok(plan) => carry_out(req, &plan),
         Err(outcome) => outcome,
     }
+}
+
+/// The writes `decide` noted, in the order Python makes them: the driver follows the registry when the guard
+/// resolved the link (`.memory/` exists), precedes it otherwise (`_linked_record` resolves it).
+fn make_early_writes(req: &Request<'_>, early: &Early) -> Result<(), Outcome> {
+    let record = || match &early.records {
+        Some((project, slug)) => record_found_link(req, project, slug),
+        None => Ok(()),
+    };
+    if early.local_first {
+        record()?;
+    }
+    if early.driver && sync::route_projects(&early.store) != Some(true) {
+        return Err(refuse(
+            "the merge attributes of the store do not cover projects/; run mem history sync, then try again.",
+        ));
+    }
+    if !early.local_first {
+        record()?;
+    }
+    Ok(())
 }
 
 /// `set_registry_link(project, slug)` for the link `mem projects link` found by remote: the project is registered,

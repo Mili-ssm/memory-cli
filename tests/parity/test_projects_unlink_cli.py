@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -452,6 +453,7 @@ def unreadable_remotes(work: Path) -> None:
 
 
 MARKED = "2026-11-01"
+DEFERRED_ON_WINDOWS: dict = {}
 NATIVE_REFUSALS = {
     "root-before-projects": (["--root", "nothing-here", *UNLINK], linked(), {}),
     "symlink-in-memory": (UNLINK, together(linked(), symlinked_file), {}),
@@ -467,17 +469,23 @@ NATIVE_REFUSALS = {
     "outside-a-project": (UNLINK, linked(), {"where": "elsewhere"}),
     "no-store": (UNLINK, None, {"env": {"MEM_STORE": "/nonexistent/store"}}),
     "remotes-git-cannot-read": (UNLINK, together(linked(), unreadable_remotes), {}),
+    "registry-link-to-a-missing-folder": (UNLINK, flagged("old"), {}),
 }
+# Windows words the failed `mkdir` as a Win32 error: Python answers there
+(DEFERRED_ON_WINDOWS if sys.platform == "win32" else NATIVE_REFUSALS)["memory-is-a-file"] = (
+    UNLINK,
+    together(linked(), memory_is_a_file),
+    {},
+)
 
 
 DEFERRED = {
-    "registry-link-to-a-missing-folder": (UNLINK, flagged("old"), {}),
+    **DEFERRED_ON_WINDOWS,
     "flag-the-repository-no-longer-fits": (UNLINK, together(linked(), other_remote), {}),
     "help": ([*UNLINK, "--help"], None, {}),
     "drop-without-value": (DROP, None, {}),
     "dash-value": ([*DROP, "-a"], None, {}),
     "extra-word": ([*UNLINK, "extra"], None, {}),
-    "memory-is-a-file": (UNLINK, together(linked(), memory_is_a_file), {}),
     "dropped-folder-is-a-symlink": ([*DROP, "acme-app"], symlinked_folder(True), {}),
     "unreadable-store-project": (UNLINK, together(linked(), broken_link), {}),
     "unreadable-store-project-drop": (

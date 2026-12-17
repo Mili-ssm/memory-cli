@@ -16,7 +16,7 @@ use super::{
     NOT_IN_A_PROJECT, PROJECT_FILE, refuse, report_lines, run_is_busy, tree_of, writable_store,
 };
 use crate::config::{Env, data_dir};
-use crate::files::os_message;
+use crate::files::{self, os_message};
 use crate::memories::PROJECT_DIR;
 use crate::memories::command::exclude::{self, Exclude};
 use crate::memories::command::{Outcome, defer_unported, done};
@@ -111,7 +111,9 @@ fn link_to_leave(
 ) -> Result<Option<Link>, Outcome> {
     if let Some(slug) = register::flagged_slug(env, project) {
         let Some(found) = links.iter().find(|link| link.slug == slug) else {
-            return defer_unported("a registry flag the store holds no folder for");
+            return Err(refuse(&format!(
+                "this project is linked to {slug} but the store holds no folder for it."
+            )));
         };
         if !shares_remote(found, remotes) {
             return defer_unported("a flag the repository no longer fits: Python removes it");
@@ -167,7 +169,15 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
         return Err(refuse("this project is not linked."));
     };
     let local = project.join(PROJECT_DIR);
-    safe_files(&local)?;
+    let meta = std::fs::symlink_metadata(&local);
+    if meta.is_ok_and(|m| !m.file_type().is_symlink() && !m.is_dir()) {
+        // `refuse_unsafe` lets a file through; `back` then fails to make the folder, after the lock is taken
+        if cfg!(windows) {
+            return defer_unported("a project folder this port does not copy into");
+        }
+    } else {
+        safe_files(&local)?;
+    }
     let files = safe_files(&link.folder)?;
     if !link.others.iter().all(settings::plain_setting) {
         return defer_unported("a store settings file this port does not write back");
@@ -211,6 +221,13 @@ fn decide(req: &Request<'_>) -> Result<Plan, Outcome> {
 /// `back`: copy the files of the store folder into `local`, which is made first; the store keeps every file.
 fn copy_back(plan: &Plan) -> std::io::Result<Report> {
     let mut report = Report::default();
+    if plan.local.exists() && !plan.local.is_dir() {
+        // `Path.mkdir(exist_ok=True)` on a file: the error names the path
+        let error = std::io::Error::from_raw_os_error(17);
+        return Err(std::io::Error::other(
+            files::io_error(&plan.local, &error).message,
+        ));
+    }
     std::fs::create_dir_all(&plan.local)?;
     for rel in &plan.files {
         if rel.as_slice() != [PROJECT_FILE] {
