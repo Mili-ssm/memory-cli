@@ -16,6 +16,7 @@ import sysconfig
 from pathlib import Path
 
 import pytest
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 
 pytestmark = pytest.mark.slow
@@ -217,7 +218,7 @@ def same(commands, root: Path, tmp_path: Path, args: list[str], extra=None):
     before = listing(root)
     python = run([str(LAUNCHER)], root, args, tmp_path / "python", extra)
     rust = run(commands, root, args, tmp_path / "rust", extra)
-    assert rust == python
+    assert_same_outcome(["passages", *args], rust, python)
     assert listing(root) == before
     return python
 

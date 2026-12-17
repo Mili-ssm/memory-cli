@@ -10,6 +10,7 @@
 
 use super::UNPARSED;
 use super::options::{NODES, Node, Opt, Takes, Value};
+use super::usage_table::{self, WORDS};
 use mem_core::memories::{Deferral, Kind};
 use std::ffi::OsStr;
 use std::iter::Peekable;
@@ -44,18 +45,105 @@ pub(crate) fn unparsed<S: AsRef<OsStr>>(path: &[&str], rest: &[S]) -> Deferral {
         )
 }
 
+/// What argparse says to the command line `args` (the canonical spelling, as the commands read it), when it refuses
+/// it for certain: the node that answers (`""` for the root parser) and the message, or the help of that node. `None`
+/// for a line argparse accepts, or one whose reading is not certain.
+pub(super) fn said<S: AsRef<OsStr>>(args: &[S]) -> Option<Said> {
+    let words: Vec<&str> = args
+        .iter()
+        .map(|word| word.as_ref().to_str())
+        .collect::<Option<_>>()?;
+    let (command, rest) = match words.as_slice() {
+        ["--root", _, command, rest @ ..] => (command, rest),
+        [joined, command, rest @ ..] if joined.starts_with("--root=") => (command, rest),
+        [command, rest @ ..] => (command, rest),
+        [] => {
+            return Some(Said::error(
+                "",
+                "the following arguments are required: command",
+            ));
+        }
+    };
+    if find(NODES, command).is_none() {
+        return (!is_option_like(command) && !command.is_empty()).then(|| invalid_command(command));
+    }
+    walk(NODES, &[command], rest)?.said
+}
+
+fn invalid_command(command: &str) -> Said {
+    let choices: Vec<String> = usage_table::COMMANDS
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect();
+    Said::error(
+        "",
+        format!(
+            "argument command: invalid choice: '{command}' (choose from {})",
+            choices.join(", ")
+        ),
+    )
+}
+
+/// What argparse prints for a refused line: the help of a parser (exit 0), or an error naming the parser whose usage
+/// line comes first (`""` is the root parser, which reports the words no subparser could place).
+pub(super) enum Said {
+    Help { path: String },
+    Error { path: String, message: String },
+}
+
+impl Said {
+    fn error(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::Error {
+            path: path.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// Why argparse refuses (or, with no `said`, accepts in a form the commands do not read) a line.
+pub(super) struct Verdict {
+    kind: Kind,
+    why: &'static str,
+    said: Option<Said>,
+}
+
+impl Verdict {
+    fn refused(why: &'static str, said: Said) -> Option<Self> {
+        Some(Self {
+            kind: Kind::ByteExact,
+            why,
+            said: Some(said),
+        })
+    }
+
+    fn accepted(why: &'static str) -> Option<Self> {
+        Some(Self {
+            kind: Kind::Unported,
+            why,
+            said: None,
+        })
+    }
+}
+
+fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'static str)> {
+    let verdict = walk(nodes, path, words)?;
+    Some((verdict.kind, verdict.why))
+}
+
 /// What argparse does with `words`, or `None` when that is not certain.
 ///
 /// argparse refuses some words at once (a missing value, an invalid choice, an ambiguous abbreviation) and others
 /// only after the whole line is read: an unknown option or a stray word is collected and rejected at the end, so a
-/// `-h` or an immediate error later in the line still wins. Those deferred errors wait in `deferred`; a gap after
+/// `-h` or an immediate error later in the line still wins. Those deferred errors wait in `extras`; a gap after
 /// one stops the walk, because what argparse does with the unread word is not known.
-fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'static str)> {
+fn walk(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<Verdict> {
     let mut node = find(nodes, &path.join(" "))?;
     let mut seen: Vec<&Opt> = Vec::new();
     let mut positionals = 0_usize;
     let mut accepted: Option<&'static str> = None;
     let mut deferred: Option<&'static str> = None;
+    // the words argparse could not place: it names them once the whole line is read
+    let mut extras: Vec<String> = Vec::new();
     let mut rest = words.iter().copied().peekable();
     while let Some(word) = rest.next() {
         let verdict = if word == "--" {
@@ -63,6 +151,8 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
                 // argparse (3.12 and 3.15 alike) keeps the `--` and every word after it as arguments it does not
                 // recognize: a refusal, not a separator it accepts
                 deferred = deferred.or(Some(STRAY));
+                extras.push(word.to_owned());
+                extras.extend(rest.by_ref().map(str::to_owned));
                 break;
             }
             // after it every word is a positional, whose choices the walk would have to check
@@ -72,7 +162,7 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
                 .all(|choices| choices.is_empty());
             if deferred.is_some() || !judged || !node.subcommands.is_empty() {
                 return match deferred {
-                    None if judged => Some((Kind::Unported, accepted.unwrap_or(SEPARATOR))),
+                    None if judged => Verdict::accepted(accepted.unwrap_or(SEPARATOR)),
                     _ => None,
                 };
             }
@@ -82,9 +172,12 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
             if words_after.contains(&"--") {
                 return None;
             }
+            let before = positionals;
             positionals += words_after.len();
-            if node.max_positionals.is_some_and(|most| positionals > most) {
+            if let Some(most) = node.max_positionals.filter(|most| positionals > *most) {
                 deferred = Some(STRAY);
+                let kept = most.saturating_sub(before);
+                extras.extend(words_after.iter().skip(kept).map(|word| (*word).to_owned()));
             }
             accepted = accepted.or(Some(SEPARATOR));
             break;
@@ -93,17 +186,25 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
             if node.subcommands.is_empty() {
                 // argparse checks a positional's choices as it reads the word, before anything that comes later
                 let choices = node.positional_choices.get(positionals).copied();
-                if choices.is_some_and(|list| !list.is_empty() && !list.contains(&word)) {
-                    return Some((Kind::ByteExact, BAD_CHOICE));
+                if let Some(list) = choices.filter(|list| !list.is_empty() && !list.contains(&word))
+                {
+                    let argument =
+                        words_of(node).and_then(|words| words.positionals.get(positionals));
+                    let name = argument.map_or("argument", |(token, _)| token);
+                    let message = format!("argument {name}: {}", bad_choice(word, list));
+                    return Verdict::refused(BAD_CHOICE, Said::error(node.path, message));
                 }
                 positionals += 1;
                 if node.max_positionals.is_some_and(|most| positionals > most) {
                     deferred = deferred.or(Some(STRAY));
+                    extras.push(word.to_owned());
                 }
                 continue;
             }
             if !node.subcommands.contains(&word) {
-                return Some((Kind::ByteExact, BAD_CHOICE));
+                let dest = words_of(node).map_or("", |words| words.sub_dest);
+                let message = format!("argument {dest}: {}", bad_choice(word, node.subcommands));
+                return Verdict::refused(BAD_CHOICE, Said::error(node.path, message));
             }
             node = find(nodes, &format!("{} {word}", node.path))?;
             seen.clear();
@@ -111,17 +212,34 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
         } else if is_unreadable(word) {
             return match deferred {
                 Some(_) => None,
-                None => accepted.map(|why| (Kind::Unported, why)),
+                None => accepted.and_then(Verdict::accepted),
             };
         } else {
             read_option(node, word, &mut rest)?
         };
         match verdict {
-            Read::Refused(why) => return Some((Kind::ByteExact, why)),
-            Read::Deferred(why) => deferred = deferred.or(Some(why)),
+            Read::Refused(why, said) => {
+                let said = if why == HELP {
+                    Said::Help {
+                        path: node.path.to_owned(),
+                    }
+                } else {
+                    Said::error(node.path, said)
+                };
+                return Verdict::refused(why, said);
+            }
+            Read::Deferred(why) => {
+                deferred = deferred.or(Some(why));
+                extras.push(word.to_owned());
+            }
             Read::Taken(opt, form) => {
-                if conflicts(node, opt, &seen) {
-                    return Some((Kind::ByteExact, CONFLICT));
+                if let Some(other) = conflicts(node, opt, &seen) {
+                    let message = format!(
+                        "argument {}: not allowed with argument {}",
+                        opt.names.join("/"),
+                        other.names.join("/")
+                    );
+                    return Verdict::refused(CONFLICT, Said::error(node.path, message));
                 }
                 accepted = accepted.or(form);
                 seen.push(opt);
@@ -129,36 +247,77 @@ fn classify(nodes: &[Node], path: &[&str], words: &[&str]) -> Option<(Kind, &'st
         }
     }
     // after the whole line is read argparse reports what is missing, and only then what it could not place
-    if node.subcommands.is_empty() {
-        if node
-            .options
-            .iter()
-            .any(|opt| opt.required && !seen.iter().any(|taken| std::ptr::eq(*taken, opt)))
-        {
-            return Some((Kind::ByteExact, NO_REQUIRED));
-        }
-        if positionals < node.min_positionals {
-            return Some((Kind::ByteExact, FEW_WORDS));
-        }
+    let missing = missing_words(node, &seen, positionals);
+    if !missing.is_empty() {
+        let why = if missing.first().is_some_and(|name| name.starts_with('-')) {
+            NO_REQUIRED
+        } else {
+            FEW_WORDS
+        };
+        let message = format!(
+            "the following arguments are required: {}",
+            missing.join(", ")
+        );
+        return Verdict::refused(why, Said::error(node.path, message));
     }
     if let Some(why) = deferred {
-        return Some((Kind::ByteExact, why));
+        let message = format!("unrecognized arguments: {}", extras.join(" "));
+        return Verdict::refused(why, Said::error("", message));
     }
-    accepted.map(|why| (Kind::Unported, why))
+    accepted.and_then(Verdict::accepted)
+}
+
+/// The words argparse reports as required and missing at the end of the line: options first (a required option is
+/// named by its spellings), then the positionals not yet read, then the subcommand.
+fn missing_words(node: &Node, seen: &[&Opt], positionals: usize) -> Vec<String> {
+    let words = words_of(node);
+    let mut missing: Vec<String> = Vec::new();
+    if node.subcommands.is_empty() {
+        missing.extend(
+            node.options
+                .iter()
+                .filter(|opt| opt.required && !seen.iter().any(|taken| std::ptr::eq(*taken, *opt)))
+                .map(|opt| opt.names.join("/")),
+        );
+        if positionals < node.min_positionals {
+            let names = words.map_or(&[][..], |words| words.positionals);
+            missing.extend((positionals..node.min_positionals).map(|at| {
+                names
+                    .get(at)
+                    .map_or_else(|| "argument".to_owned(), |(token, _)| (*token).to_owned())
+            }));
+        }
+    } else if let Some(words) = words.filter(|words| words.sub_required) {
+        missing.push(words.sub_dest.to_owned());
+    }
+    missing
+}
+
+fn words_of(node: &Node) -> Option<&'static usage_table::Words> {
+    WORDS.iter().find(|words| words.path == node.path)
+}
+
+/// argparse's `invalid choice: 'x' (choose from 'a', 'b')`.
+fn bad_choice(value: &str, choices: &[&str]) -> String {
+    let list: Vec<String> = choices.iter().map(|choice| format!("'{choice}'")).collect();
+    format!(
+        "invalid choice: '{value}' (choose from {})",
+        list.join(", ")
+    )
 }
 
 /// Whether `opt` belongs to one of the node's mutually exclusive groups with an option already read (a repeat of
 /// the same option is no conflict).
-fn conflicts(node: &Node, opt: &Opt, seen: &[&Opt]) -> bool {
+fn conflicts<'o>(node: &Node, opt: &Opt, seen: &[&'o Opt]) -> Option<&'o Opt> {
     let group = |name: &str| {
         node.exclusive
             .iter()
             .position(|names| names.contains(&name))
     };
     let Some(mine) = opt.names.first().and_then(|name| group(name)) else {
-        return false;
+        return None;
     };
-    seen.iter().any(|other| {
+    seen.iter().copied().find(|other| {
         !std::ptr::eq(*other, opt) && other.names.first().and_then(|name| group(name)) == Some(mine)
     })
 }
@@ -197,8 +356,8 @@ pub(super) fn is_option_like(word: &str) -> bool {
 }
 
 enum Read<'a> {
-    /// argparse errors out here.
-    Refused(&'static str),
+    /// argparse errors out here, with this message (for a help request, none).
+    Refused(&'static str, String),
     /// argparse collects the word and errors only after the whole line is read.
     Deferred(&'static str),
     /// The option the word names, and what argparse accepts it as besides the exact spelling.
@@ -215,21 +374,27 @@ fn read_option<'n, 'w>(
     let (opt, abbreviated) = match resolve(node, name, word) {
         Resolved::One(opt, abbreviated) => (opt, abbreviated),
         Resolved::None => return Some(Read::Deferred(REFUSED)),
-        Resolved::Many => return Some(Read::Refused(AMBIGUOUS)),
+        Resolved::Many => return Some(Read::Refused(AMBIGUOUS, ambiguous(node, name))),
         Resolved::Unclear => return None,
     };
     let abbreviation = abbreviated.then_some(ABBREVIATED);
     let form = abbreviation.or(explicit.map(|_| EQUALS));
     match (opt.takes, explicit) {
         (Takes::Nothing | Takes::Help, Some(_)) => {
-            word.starts_with("--").then_some(Read::Refused(REFUSED))
+            let message = format!(
+                "argument {}: ignored explicit argument '{}'",
+                opt.names.join("/"),
+                explicit.unwrap_or_default()
+            );
+            word.starts_with("--")
+                .then_some(Read::Refused(REFUSED, message))
         }
-        (Takes::Help, None) => Some(Read::Refused(HELP)),
+        (Takes::Help, None) => Some(Read::Refused(HELP, String::new())),
         (Takes::Nothing, None) => Some(Read::Taken(opt, abbreviation)),
         (Takes::One, Some(value)) => taken_with(opt, value, form),
         // an `=` value is one word: fewer than a fixed count of two or more needs (a short option's is read another way)
         (Takes::Count(count), Some(_)) if count > 1 => {
-            word.starts_with("--").then_some(Read::Refused(NO_VALUE))
+            word.starts_with("--").then(|| no_value(opt))
         }
         (Takes::Count(_) | Takes::Optional | Takes::Several, Some(value)) => word
             .starts_with("--")
@@ -237,16 +402,16 @@ fn read_option<'n, 'w>(
         (Takes::Count(_) | Takes::Optional | Takes::Several, None) => {
             let values = take_values(node, opt.takes, rest)?;
             if values.len() < fewest_values(opt.takes) {
-                return Some(Read::Refused(NO_VALUE));
+                return Some(no_value(opt));
             }
             taken_all(opt, &values, form)
         }
         (Takes::One, None) => {
             let Some(value) = rest.next() else {
-                return Some(Read::Refused(NO_VALUE));
+                return Some(no_value(opt));
             };
             if !as_value(node, value)? {
-                return Some(Read::Refused(NO_VALUE));
+                return Some(no_value(opt));
             }
             let why = match value {
                 "-" => Some(STDIN_VALUE),
@@ -255,6 +420,38 @@ fn read_option<'n, 'w>(
             taken_with(opt, value, form.or(why))
         }
     }
+}
+
+fn no_value(opt: &Opt) -> Read<'_> {
+    let count = match opt.takes {
+        Takes::Count(1) => "expected one argument".to_owned(),
+        Takes::Count(count) => format!("expected {count} arguments"),
+        Takes::One => "expected one argument".to_owned(),
+        _ => "expected at least one argument".to_owned(),
+    };
+    Read::Refused(
+        NO_VALUE,
+        format!("argument {}: {count}", opt.names.join("/")),
+    )
+}
+
+fn bad_value<'a>(opt: &Opt, value: &str, what: &str) -> Read<'a> {
+    let message = format!("argument {}: {what}: '{value}'", opt.names.join("/"));
+    Read::Refused(BAD_VALUE, message)
+}
+
+/// argparse's `ambiguous option: --x could match --xa, --xb`.
+fn ambiguous(node: &Node, prefix: &str) -> String {
+    let matches: Vec<&str> = node
+        .options
+        .iter()
+        .flat_map(|opt| opt.names.iter().copied())
+        .filter(|name| name.starts_with("--") && name.starts_with(prefix))
+        .collect();
+    format!(
+        "ambiguous option: {prefix} could match {}",
+        matches.join(", ")
+    )
 }
 
 /// The fewest and most words an option takes: a fixed count that many, `?` up to one, `+` one or more.
@@ -360,15 +557,22 @@ fn is_negative_number(word: &str) -> bool {
 
 fn taken_with<'a>(opt: &'a Opt, value: &str, form: Option<&'static str>) -> Option<Read<'a>> {
     if !opt.choices.is_empty() && !opt.choices.contains(&value) {
-        return Some(Read::Refused(BAD_CHOICE));
+        let message = format!(
+            "argument {}: {}",
+            opt.names.join("/"),
+            super::unparsed::bad_choice(value, opt.choices)
+        );
+        return Some(Read::Refused(BAD_CHOICE, message));
     }
     match (opt.value, whole_number(value)) {
-        (Value::Int | Value::IntFrom(_), Some(false)) => Some(Read::Refused(BAD_VALUE)),
+        (Value::Int | Value::IntFrom(_), Some(false)) => {
+            Some(bad_value(opt, value, "invalid int value"))
+        }
         (Value::Int | Value::IntFrom(_), None) => None,
         (Value::IntFrom(least), Some(true)) => {
             let number = value.replace('_', "").parse::<i128>().ok()?;
             Some(if number < i128::from(least) {
-                Read::Refused(BAD_VALUE)
+                bad_value(opt, value, "invalid value")
             } else {
                 Read::Taken(opt, form)
             })

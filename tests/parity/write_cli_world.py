@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from memory_cli.core import frontmatter
 from parity import yaml_canon
+from parity.usage_parity import assert_same_outcomes
 from support import process_mode
 
 if TYPE_CHECKING:
@@ -303,7 +304,8 @@ def compare(  # ruff: ignore[too-many-arguments]
         assert_real_stamps(markers, restore_markers(work))
         outcomes.append((results, _masked(snapshot(work), mask_files), raw(work), before))
     (py_results, py_files, py_raw, before), (rs_results, rs_files, rs_raw, _) = outcomes
-    assert rs_results == py_results, (rs_results, py_results)
+    # a line argparse refuses or helps keeps its properties, not its bytes (`usage_parity`)
+    assert_same_outcomes([call.args for call in calls], rs_results, py_results)
     assert rs_files == py_files, {  # the files that differ, so a CI log on another OS says which
         name: (rs_files.get(name), py_files.get(name))
         for name in sorted(set(rs_files) | set(py_files))

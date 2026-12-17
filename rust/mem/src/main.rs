@@ -125,10 +125,16 @@ fn main() {
     } else {
         match preflight(&env) {
             // the native commands read the canonical spelling; Python gets the original line below
-            Preflight::Go => match ported(&cli::canonical(&args)) {
-                Ok(code) => std::process::exit(code),
-                Err(why) => why,
-            },
+            Preflight::Go => {
+                let canonical = cli::canonical(&args);
+                match ported(&canonical) {
+                    Ok(code) => std::process::exit(code),
+                    // a line argparse refuses, or a help request: answered with this binary's own text
+                    Err(why) => {
+                        cli::usage_answer(&canonical).map_or(why, |code| std::process::exit(code))
+                    }
+                }
+            }
             Preflight::Refused(refusal) => std::process::exit(refusal.print()),
             Preflight::Defer(why) => Deferral::new(Kind::Unported, why),
         }

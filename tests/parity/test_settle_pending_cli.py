@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from memory_cli.core.platform import locks
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -473,7 +474,7 @@ def defers(rig, args, setup=None, *, crashes=False, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0, (code, err)
+    assert handed_over(args, code, err), (code, err)
 
 
 def link_to(target: str, name: str) -> Callable[[Path], None]:
