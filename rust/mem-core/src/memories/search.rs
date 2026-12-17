@@ -249,6 +249,44 @@ pub fn load_lists(request: &Request) -> Result<Lists, Unsupported> {
     })
 }
 
+/// The one list `show` looks a handle up in under `--project NAME` (`common._memory_pools`): that registered
+/// project alone, labelled `project`; `parents_asked` is not empty when it is a parent of this one (its records keep
+/// the parent's marks).
+///
+/// # Errors
+/// [`Unsupported`] for a name the registry does not hold (Python looks for a store link), a registry Python
+/// words an error for, or a case the lists cannot read.
+pub fn load_named_list(request: &Request, name: &str) -> Result<Lists, Unsupported> {
+    let folders = Folders::new(request.env, request.sandboxed)?;
+    let registry = folders.registry()?;
+    let entry = registry
+        .iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| Unsupported::new("a project name the registry does not hold"))?;
+    let named = [Other {
+        name: name.to_owned(),
+        folder: folders.memory_folder(&entry.path)?,
+    }];
+    let asked = Request {
+        others: &named,
+        ..*request
+    };
+    let (mut lists, parents_asked) = load_asked(&folders, &asked)?;
+    for (label, _) in &mut lists {
+        "project".clone_into(label);
+    }
+    let project = match request.cwd {
+        Some(cwd) => folders.project_root(cwd, None)?,
+        None => None,
+    };
+    Ok(Lists {
+        lists,
+        dropped: Vec::new(),
+        project,
+        parents_asked,
+    })
+}
+
 /// The lists of the projects asked for and the labels of those that keep a parent's marks.
 type Asked = (Vec<(String, Vec<Memory>)>, Vec<String>);
 
