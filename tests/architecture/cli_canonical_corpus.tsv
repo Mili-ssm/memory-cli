@@ -109,3 +109,5 @@ forget -- '' ''	forget -- '' ''
 # a command with positional choices keeps the `--`: its words are checked against the list
 curate -- apply	curate -- apply
 curate -- bogus	curate -- bogus
+remember --claim=-5	remember --claim -5
+remember --claim=-	remember --claim -

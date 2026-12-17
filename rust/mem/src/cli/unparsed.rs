@@ -580,7 +580,7 @@ pub(super) fn is_dash_value(path: &[&str], word: &str) -> bool {
 }
 
 /// `-5`, `-.5`, `-1.5`: the negative numbers argparse reads as values in every version.
-fn is_negative_number(word: &str) -> bool {
+pub(super) fn is_negative_number(word: &str) -> bool {
     let Some(number) = word.strip_prefix('-') else {
         return false;
     };

@@ -1,9 +1,9 @@
 //! Mirrors `memory_cli/commands/edit.py` (`cmd_note_mark`, `cmd_note`).
 //!
 //! `mem [--root ROOT] note edit NOTE [--section HEADING --body-file PATH] [--claim TEXT] [--topics A,B] [--shrink]
-//! [--owner-approved]`, read as the two below read theirs (a body file `-`, which reads standard input, goes to
-//! `mem-py`, and so does a call with neither `--section` nor `--claim` nor `--topics`, or with only one of
-//! `--section` and `--body-file`: Python words those with argparse).
+//! [--owner-approved]`, read as the two below read theirs (a body file `-` reads standard input; a call with neither
+//! `--section` nor `--claim` nor `--topics`, or with only one of `--section` and `--body-file`: Python words those
+//! with argparse).
 //!
 //! `mem [--root ROOT] note confirm NOTE --fact TEXT --source URL --quote TEXT [--owner-approved]` and
 //! `mem [--root ROOT] note dispute NOTE (--fact TEXT --source URL --quote TEXT | --clear) [--owner-approved]`: one
@@ -15,6 +15,7 @@
 
 use crate::cli;
 use crate::cli::{Handled, OrDefer};
+use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::notes::{EditRequest, MarkRequest, MarkVerb, edit_note, mark_note};
 use std::ffi::OsString;
@@ -63,7 +64,16 @@ fn parse_edit(rest: &[OsString]) -> Option<EditWords<'_>> {
         let text = word.to_str()?;
         match text {
             "--section" => value(&mut given, &mut section)?,
-            "--body-file" => value(&mut given, &mut body_file)?,
+            "--body-file" => {
+                // `-` alone is no option: it names standard input
+                let named = given.as_slice().first().and_then(|word| word.to_str());
+                if named == Some("-") && body_file.is_none() {
+                    given.next();
+                    body_file = Some("-");
+                } else {
+                    value(&mut given, &mut body_file)?;
+                }
+            }
             "--claim" => value(&mut given, &mut claim)?,
             "--topics" => value(&mut given, &mut topics)?,
             "--shrink" => (!std::mem::replace(&mut shrink, true)).then_some(())?,
@@ -75,9 +85,9 @@ fn parse_edit(rest: &[OsString]) -> Option<EditWords<'_>> {
     if section.is_none() && claim.is_none() && topics.is_none() {
         return None;
     }
-    // a body file `-` is standard input, and an empty one is no body
+    // an empty body file is no body
     let section = match (section, body_file) {
-        (Some(heading), Some(file)) if file != "-" && !file.is_empty() => Some((heading, file)),
+        (Some(heading), Some(file)) if !file.is_empty() => Some((heading, file)),
         (None, None) => None,
         _ => return None,
     };
@@ -171,6 +181,7 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
                 approved: edit.approved,
                 today: &today,
                 new_group: &cli::new_group,
+                stdin: &|| stdin::python_text(stdin::read_all()?, &env),
             }));
         }
     };
@@ -261,6 +272,7 @@ mod tests {
             &["n", "--claim", "c"][..],
             &["--topics", "a,b", "n", "--shrink", "--owner-approved"],
             &["n", "--section", "H", "--body-file", "f"],
+            &["n", "--section", "H", "--body-file", "-"],
         ] {
             let call = argv(call);
             assert!(parse_edit(&call).is_some(), "{call:?}");
@@ -270,8 +282,16 @@ mod tests {
             &["n"],
             &["n", "--section", "H"],
             &["n", "--body-file", "f", "--claim", "c"],
-            &["n", "--section", "H", "--body-file", "-"],
             &["n", "--section", "H", "--body-file", ""],
+            &[
+                "n",
+                "--section",
+                "H",
+                "--body-file",
+                "-",
+                "--body-file",
+                "-",
+            ],
             &["n", "--claim", "-c"],
             &["n", "--claim", "a", "--claim", "b"],
             &["n", "m", "--claim", "a"],

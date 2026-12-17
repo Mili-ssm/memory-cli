@@ -2,7 +2,7 @@
 //!
 //! `mem search-eval [--min RECALL]`, native and read only: the recall and the mean reciprocal rank of the queries of
 //! `docs/search-eval.md`. As `review.rs`: the binary prints only what the Python engine prints, and any other call
-//! (`--help`, a parse error, an abbreviation, `--min=X`, a `--min` that is not a plain decimal, a store that does not
+//! (`--help`, a parse error, a `--min` that is not a plain decimal, a store that does not
 //! exist or has no marker, a protocol-pinned session, a table or a store `mem_core::notes::search_eval` leaves to
 //! Python) returns `None` and goes to `mem-py` unchanged. Everything is gathered before anything is written.
 
@@ -20,15 +20,20 @@ struct Request {
 }
 
 /// The request of `mem search-eval WORDS...`; `None` for every shape argparse words
-/// itself. The value is a plain decimal (`0.5`, `1`, `.5`): `float()` also reads signs, exponents, `nan`, `inf`,
+/// itself. The value is a plain decimal (`0.5`, `1`, `.5`, `-1`): `float()` also reads a `+`, exponents, `nan`, `inf`,
 /// underscores and spaces, all left to Python.
 fn plan(rest: &[OsString]) -> Option<Request> {
     match cli::plain_words(rest)?.as_slice() {
         [] => Some(Request { min: None }),
         ["--min", value] => {
-            let plain = value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                && value.bytes().filter(u8::is_ascii_digit).count() > 0
-                && value.bytes().filter(|b| *b == b'.').count() <= 1;
+            // a whole negative number is a value to argparse in every version, and `float()` reads it
+            if value.starts_with('-') && !cli::is_dash_value(&["search-eval"], value) {
+                return None;
+            }
+            let digits = value.strip_prefix('-').unwrap_or(value);
+            let plain = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && digits.bytes().filter(u8::is_ascii_digit).count() > 0
+                && digits.bytes().filter(|b| *b == b'.').count() <= 1;
             plain
                 .then(|| value.parse().ok())
                 .flatten()

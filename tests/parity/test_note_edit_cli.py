@@ -218,6 +218,24 @@ def test_section_edits_write_the_text_python_writes(case, lone, machine, tmp_pat
     assert (code, err) == (0, "")
 
 
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [
+        ("From standard input.\n", 0),
+        ("Windows\r\nline ends\r\n", 0),
+        ("\ufeffA byte order mark.\n", 0),
+        ("", 2),
+        ("---\nx\n", 2),
+    ],
+    ids=["text", "crlf", "bom", "empty", "fence"],
+)
+def test_a_section_body_can_come_from_standard_input(text, status, lone, machine, tmp_path):
+    args = ["beta-note", "--section", "Applies when", "--body-file", "-", "--shrink"]
+    call = Call(["note", "edit", *args], stdin=text)
+    [(code, _, _)] = compare(lone, machine, tmp_path, [call])
+    assert code == status
+
+
 def test_the_claim_is_replaced_with_white_space_collapsed(lone, machine, tmp_path):
     args = ["alpha-note", "--claim", "  Alpha   holds the cache warm for every reader today "]
     code, out, err = edited((lone, machine, tmp_path), args)
@@ -441,7 +459,6 @@ DEFERRED = {
         "setup": with_body("x\n"),
     },
     "dash-value": {"args": ["beta-note", "--claim", "-x"]},
-    "stdin-body": {"args": ["beta-note", "--section", "Applies when", "--body-file", "-"]},
     "missing-body-file": {
         "args": ["beta-note", "--section", "Applies when", "--body-file", "BODY"]
     },

@@ -66,6 +66,7 @@ NATIVE = {
     ),
     "write-remember-empty-claim-refused": (["remember", "--kind", "lesson", "--claim="], 2),
     "write-abbreviated": (["confirm", "live-lesson", "--no="], 0),
+    "write-dash-led-value": (["confirm", "live-lesson", "--note=-x"], 2),
     "read-show-section": (["show", "knowledge/cache/retry-with-a-token.md", "--section="], 0),
     "read-show-abbreviated": (["show", "knowledge/cache/retry-with-a-token.md", "--sec="], 0),
 }
@@ -82,10 +83,9 @@ def test_an_empty_equals_value_is_read_natively_as_python_reads_it(
 @pytest.mark.parametrize(
     "args",
     [
-        ["confirm", "live-lesson", "--note=-x"],
         ["confirm", "live-lesson", "--for="],
     ],
-    ids=["dash-led-value", "value-python-refuses"],
+    ids=["value-python-refuses"],
 )
 def test_what_the_rewrite_leaves_to_python_writes_nothing_first(
     args, lone, beside, machine, tmp_path

@@ -13,6 +13,10 @@ fn the_minimum_is_a_plain_decimal() {
         Some(Request { min: Some(0.5) })
     );
     assert_eq!(
+        plan(&argv(&["--min", "-1"])),
+        Some(Request { min: Some(-1.0) })
+    );
+    assert_eq!(
         plan(&argv(&["--min", "1"])),
         Some(Request { min: Some(1.0) })
     );
@@ -28,7 +32,8 @@ fn what_argparse_words_is_left_to_it() {
         &["--min"],
         &["--min=0.5"],
         &["--mi", "0.5"],
-        &["--min", "-1"],
+        &["--min", "-1e0"],
+        &["--min", "-5."],
         &["--min", "nan"],
         &["--min", "inf"],
         &["--min", "1e-1"],

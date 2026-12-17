@@ -3,8 +3,8 @@
 //! `mem confirm` and `mem observe`, native for `[--root ROOT] confirm|observe HANDLE [--global] [--by-owner]
 //! [--until DATE] [--for SPAN] [--source TEXT] [--note TEXT] [--outcome WORD] [--seen-on DATE]`, each option given
 //! once and spelled in full with its value in the next word: count one more observation of a memory
-//! (`mem_core::memories::confirm`). Any other option (`--help`), a value that starts with a dash, an `=` form, a
-//! parse error, an abbreviated option or a call the engine cannot answer like Python before it writes goes to
+//! (`mem_core::memories::confirm`; `--option=value` is read too). Any other option (`--help`), a value that starts with a
+//! dash in the next word, a parse error, an abbreviated option or a call the engine cannot answer like Python before it writes goes to
 //! `mem-py` unchanged: the decision is made before the lock and the first write, so the Python engine runs the
 //! command from the start.
 
@@ -25,13 +25,21 @@ fn parse(rest: &[OsString]) -> Option<(&str, bool, ConfirmOptions<'_>)> {
     let mut words = rest.iter();
     while let Some(word) = words.next() {
         let word = word.to_str()?;
-        let slot = match word {
-            "--global" => {
-                is_global = true;
-                continue;
-            }
-            "--by-owner" => {
-                options.by_owner = true;
+        // `--name=value` is the option with its value in the word, whatever the value starts with
+        let (name, inline) = match word.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+            _ => (word, None),
+        };
+        let slot = match name {
+            "--global" | "--by-owner" => {
+                if inline.is_some() {
+                    return None;
+                }
+                if name == "--global" {
+                    is_global = true;
+                } else {
+                    options.by_owner = true;
+                }
                 continue;
             }
             "--until" => &mut options.until,
@@ -46,8 +54,14 @@ fn parse(rest: &[OsString]) -> Option<(&str, bool, ConfirmOptions<'_>)> {
                 continue;
             }
         };
-        let value = words.next()?.to_str()?;
-        if value.starts_with('-') || slot.replace(value).is_some() {
+        let value = match inline {
+            Some(value) => value,
+            None => words
+                .next()?
+                .to_str()
+                .filter(|text| !text.starts_with('-'))?,
+        };
+        if slot.replace(value).is_some() {
             return None;
         }
     }
@@ -119,6 +133,9 @@ mod tests {
             (Some("worked"), Some("2026-12-01"))
         );
         assert!(parse(&argv(&["--source", "x", "a"])).is_some());
+        let inline = argv(&["a", "--for=-1d", "--note=-x"]);
+        let (_, _, options) = parse(&inline).expect("native");
+        assert_eq!((options.span, options.note), (Some("-1d"), Some("-x")));
     }
 
     #[test]
@@ -127,7 +144,8 @@ mod tests {
             vec![],
             vec!["a", "b"],
             vec!["a", "--for"],
-            vec!["a", "--for=3d"],
+            vec!["a", "--for=3d", "--for", "4d"],
+            vec!["a", "--global=x"],
             vec!["a", "--for", "3d", "--for", "4d"],
             vec!["a", "--note", "-x"],
             vec!["a", "--source", "--global"],
