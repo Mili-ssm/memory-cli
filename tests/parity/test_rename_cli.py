@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import parity.write_cli_world as world
 import pytest
+from parity.odd_input_refusal import refused_naming
 from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
@@ -638,7 +639,6 @@ DEFERRED = {
         {"setup": skip_on_windows(linked_new_sources)},
     ),
     "log-is-a-folder": (rename(), {"setup": log_is_a_folder, "oracle": False}),
-    "log-is-a-link": (rename(), {"setup": skip_on_windows(linked_log)}),
 }
 
 
@@ -670,6 +670,13 @@ def test_a_store_folder_that_does_not_exist_is_refused_as_python_refuses_it(
     )
     missing = tmp_path / "nonexistent-store"
     assert (code, out, err) == (2, "", f"mem: the store folder does not exist: {missing}\n")
+
+
+def test_a_curation_log_that_is_a_link_is_refused_before_any_write(lone, beside, machine, tmp_path):
+    """Python renames the files and then fails on the log; a store file is a plain file on every system."""
+    refused_naming(
+        (lone, beside, machine, tmp_path), rename(), skip_on_windows(linked_log), ".curation-log"
+    )
 
 
 @pytest.mark.parametrize("case", list(DEFERRED))

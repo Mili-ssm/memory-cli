@@ -5,7 +5,7 @@ a failure or a push word goes to stderr (the exit stays 0), and the `.curation-l
 blanked once the commit went well and no automatic run holds the store. Machines, repository comparison and push
 fixtures are those of `test_history_commit_cli.py`, whose commit this one shares. Native cases run the lone binary
 (no `mem-py` beside it), so a deferral fails them; the deferral cases show that nothing was written before the hand
-over: a log line only Python's `json` or `strptime` reads, no git, a name that is
+over: no git, a name that is
 not text.
 """
 
@@ -149,6 +149,8 @@ def test_a_stopped_merge_is_worded_and_the_logs_are_not_trimmed(lone, machine, t
         + entry("2020-01-01T24:00:00Z"),
         entry("0000-01-01T00:00:00Z") + entry("2020-01-01T00:00:60Z") + entry("yesterday"),
         entry(OLD).rstrip("\n"),
+        '{"t": NaN}\n' + entry(OLD),
+        entry("2020-1-1T0:0:0Z") + entry(NEW),
     ],
     ids=[
         "old-and-new",
@@ -158,6 +160,8 @@ def test_a_stopped_merge_is_worded_and_the_logs_are_not_trimmed(lone, machine, t
         "impossible-times",
         "refused-times",
         "no-eol",
+        "line-with-nan",
+        "time-read-leniently",
     ],
 )
 def test_the_entries_older_than_thirty_days_are_blanked_in_every_log(text, lone, machine, tmp_path):
@@ -236,8 +240,6 @@ def test_a_commit_ahead_of_its_upstream_is_pushed(lone, machine, tmp_path):
 # --- what Python answers --------------------------------------------------------------------------------------------------
 
 DEFERRED = {
-    "log-line-with-nan": ({}, logs('{"t": NaN}\n')),
-    "log-time-read-leniently": ({}, logs(entry("2020-1-1T0:0:0Z"))),
     # `Path` too: on Windows `os.environ` names the variable so and both reach the child
     "no-git-on-path": ({"PATH": "/nonexistent", "Path": "/nonexistent"}, touch_note),
 }

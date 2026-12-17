@@ -151,6 +151,22 @@ pub(in crate::notes) fn log_is_usable(log: &Path) -> bool {
     }
 }
 
+/// A log that is a link is refused before any write, where Python writes the note and then fails on the log: a
+/// store file is a plain file on every system (a link needs privileges on Windows and may point outside the store).
+pub(in crate::notes) fn linked_log_refusal(log: &Path, code: i32) -> Option<Outcome> {
+    let linked = std::fs::symlink_metadata(log).is_ok_and(|meta| meta.file_type().is_symlink());
+    linked.then(|| {
+        done(
+            String::new(),
+            format!(
+                "mem: {}: the curation log is a link, not a plain file; replace it with a regular file first, nothing was written\n",
+                log.display()
+            ),
+            code,
+        )
+    })
+}
+
 fn failed(message: &str) -> Outcome {
     done(String::new(), format!("mem: {message}\n"), 1)
 }
@@ -298,6 +314,9 @@ pub fn write_part(call: &PartRequest) -> Outcome {
         Err(Refused::Message(message)) => return refusal(&screened, &message),
         Err(Refused::Unjudged(why)) => return Outcome::unported(why),
     };
+    if let Some(refusal) = linked_log_refusal(&path.with_file_name(CURATION_LOG), 1) {
+        return refusal;
+    }
     if !log_is_usable(&path.with_file_name(CURATION_LOG)) {
         return Outcome::unported("a curation log Python cannot append to");
     }

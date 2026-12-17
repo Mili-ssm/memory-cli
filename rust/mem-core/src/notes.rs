@@ -51,7 +51,7 @@ pub use find::{
 pub use import::{Request as ImportRequest, import_notes, recover_import};
 pub use index::{Rendered, apply_index, check_index, check_index_after, render_pending};
 pub use integrate::candidates as integrate_candidates;
-pub use integrate::{IntegrateRowsRequest, Stamps, integrate_rows, integrate_stamps};
+pub use integrate::{BadLog, IntegrateRowsRequest, Stamps, integrate_rows, integrate_stamps};
 pub use mark::{Request as MarkRequest, Verb as MarkVerb, mark_note};
 pub use new::{Request as NewRequest, new_note};
 pub use passages::{Found, Source, Unreadable, Window, literature_rels, passages, source_text};

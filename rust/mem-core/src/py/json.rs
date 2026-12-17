@@ -32,6 +32,119 @@ pub fn parse(text: &str) -> Result<Option<Value>, OnlyPython> {
     }
 }
 
+/// Stand-in floats for what `json.loads` reads as `nan`, `inf` and `-inf`: a number no log field names, which equals
+/// nothing (as `nan` does) and is no integer, a text or a list.
+const NAN_STAND_IN: &str = "1.5e-300";
+const INF_STAND_IN: &str = "1.7e300";
+
+/// [`parse`], reading too what only Python's `json` reads and a sane reader tolerates: `NaN`, `Infinity` and
+/// `-Infinity` become stand-in floats and a lone surrogate escape becomes U+FFFD. A number out of the float range
+/// and nesting past 128 stay [`OnlyPython`] (Python reads them, a log never holds them).
+///
+/// # Errors
+/// [`OnlyPython`] for those two.
+pub fn parse_wide(text: &str) -> Result<Option<Value>, OnlyPython> {
+    match parse(text) {
+        Err(OnlyPython) => match serde_json::from_str(&widen(text).0) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                let said = error.to_string();
+                if said.contains("out of range") || said.contains("recursion limit") {
+                    Err(OnlyPython)
+                } else {
+                    Ok(None)
+                }
+            }
+        },
+        done => done,
+    }
+}
+
+/// Whether `text` holds a lone surrogate escape: [`parse_wide`] reads it as U+FFFD where Python keeps the surrogate,
+/// so a caller that writes the value back must not trust it.
+#[must_use]
+pub fn has_lone_surrogate(text: &str) -> bool {
+    widen(text).1
+}
+
+/// `text` with its non-standard constants and lone surrogate escapes replaced (only outside or inside strings as each
+/// belongs), and whether a lone surrogate was.
+fn widen(text: &str) -> (String, bool) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut in_string, mut lone) = (0, false, false);
+    while at < chars.len() {
+        let c = chars[at];
+        let rest: String = chars[at..].iter().take(9).collect();
+        if in_string {
+            if c == '\\' && chars.get(at + 1) == Some(&'u') {
+                let unit = hex_unit(&chars, at + 2);
+                let low_follows = chars.get(at + 6) == Some(&'\\')
+                    && chars.get(at + 7) == Some(&'u')
+                    && hex_unit(&chars, at + 8).is_some_and(|u| (0xdc00..0xe000).contains(&u));
+                match unit {
+                    Some(u) if (0xd800..0xdc00).contains(&u) && low_follows => {
+                        out.extend(&chars[at..at + 12]);
+                        at += 12;
+                    }
+                    Some(u) if (0xd800..0xe000).contains(&u) => {
+                        out.push_str("\\ufffd");
+                        lone = true;
+                        at += 6;
+                    }
+                    _ => {
+                        out.extend(&chars[at..(at + 2).min(chars.len())]);
+                        at += 2;
+                    }
+                }
+                continue;
+            }
+            if c == '\\' {
+                out.extend(&chars[at..(at + 2).min(chars.len())]);
+                at += 2;
+                continue;
+            }
+            in_string = c != '"';
+        } else if c == '"' {
+            in_string = true;
+        } else if let Some((word, stand_in)) = constant_at(&chars, at, &rest) {
+            out.push_str(stand_in);
+            at += word;
+            continue;
+        }
+        out.push(c);
+        at += 1;
+    }
+    (out, lone)
+}
+
+/// The constant `NaN`, `Infinity` or `-Infinity` that starts at `at` as a whole token (its length and stand-in), as
+/// Python reads it. `-NaN`, `1NaN` and `NaN1` are no tokens: Python raises, so they stay as written for `serde_json`
+/// to refuse too.
+fn constant_at(chars: &[char], at: usize, rest: &str) -> Option<(usize, &'static str)> {
+    let (word, stand_in) = if rest.starts_with("NaN") {
+        (3, NAN_STAND_IN)
+    } else if rest.starts_with("-Infinity") {
+        (9, "-1.7e300")
+    } else if rest.starts_with("Infinity") {
+        (8, INF_STAND_IN)
+    } else {
+        return None;
+    };
+    let glued = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '+' | '.');
+    let before = at.checked_sub(1).and_then(|i| chars.get(i));
+    (!before.is_some_and(glued) && !chars.get(at + word).is_some_and(glued))
+        .then_some((word, stand_in))
+}
+
+/// The UTF-16 unit of the four hex digits at `at`, if they are four.
+fn hex_unit(chars: &[char], at: usize) -> Option<u32> {
+    let digits: String = chars.get(at..at + 4)?.iter().collect();
+    u32::from_str_radix(&digits, 16)
+        .ok()
+        .filter(|_| digits.chars().all(|d| d.is_ascii_hexdigit()))
+}
+
 /// `jobs.read_json`-style reading of one file: its text when it is UTF-8, else nothing (Python's `read_text` fails).
 #[must_use]
 pub fn read_text(path: &std::path::Path) -> Option<String> {
@@ -102,7 +215,9 @@ fn push_units(out: &mut String, c: char) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, OnlyPython, parse, surrogate_of, write_string};
+    use super::{
+        Mode, OnlyPython, has_lone_surrogate, parse, parse_wide, surrogate_of, write_string,
+    };
 
     #[test]
     fn what_only_python_reads_is_told_apart_from_what_nobody_reads() {
@@ -112,6 +227,38 @@ mod tests {
         for text in ["NaN", "[Infinity]", "\"\\ud800\"", "1e999", "-1e999", &deep] {
             assert_eq!(parse(text), Err(OnlyPython), "{text}");
         }
+    }
+
+    /// Python reads `NaN`, `Infinity` and `-Infinity` as whole tokens and raises on `-NaN` and on a constant glued to
+    /// other characters.
+    #[test]
+    fn a_constant_is_read_only_as_python_reads_it() {
+        for text in [
+            "{\"t\": NaN}",
+            "{\"t\": Infinity}",
+            "{\"t\": -Infinity}",
+            "[NaN,Infinity]",
+        ] {
+            assert!(parse_wide(text).is_ok_and(|v| v.is_some()), "{text}");
+        }
+        for text in [
+            "{\"t\": -NaN}",
+            "[1NaN]",
+            "[NaN1]",
+            "[--Infinity]",
+            "[1-Infinity]",
+            "[InfinityInfinity]",
+        ] {
+            assert_eq!(parse_wide(text), Ok(None), "{text}");
+        }
+        assert!(parse_wide("[\"-NaN\"]").is_ok_and(|v| v.is_some()));
+    }
+
+    #[test]
+    fn a_lone_surrogate_escape_is_told_apart_from_a_pair() {
+        assert!(has_lone_surrogate("{\"a\": \"\\ud800\"}"));
+        assert!(!has_lone_surrogate("{\"a\": \"\\ud83d\\ude00\"}"));
+        assert!(!has_lone_surrogate("{\"a\": \"x\"}"));
     }
 
     /// `serde_json::Error::classify` calls both a number out of range and a syntax error `Syntax`, so `parse` reads
