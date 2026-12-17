@@ -251,6 +251,7 @@ def same(  # ruff: ignore[too-many-arguments] - the call under test
     machine's folder became the copy's: a spelling applied before that would no longer name the copy.
     """
     results = []
+    argv: list[str] = []
     for command in pair:
         work = reset(machine, tmp_path / "m")
         if setup is not None:
