@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -123,9 +124,16 @@ def actions_file(content: bytes) -> Callable[[Path], None]:
 SAFE = ["curate", "apply", "--safe"]
 
 
+# Python's `_attach` stamps its curation-log entry with the real clock, which `MEM_TEST_CLOCK` does not pin: two runs
+# can fall on either side of a second
+ATTACH_STAMP = re.compile(rb'(?<="t": ")[^"]*(?=", "action": "attach")')
+
+
 def run_one(lone, machine, tmp_path, args, **options):
     setup = options.pop("setup", None)
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args, **options)], setup, mask_files=ATTACH_STAMP
+    )
     return code, out, err
 
 
@@ -134,7 +142,7 @@ def defers(rig, args, **options):
     lone, beside, machine, tmp_path = rig
     setup = options.pop("setup", None)
     calls = [Call(args, **options)]
-    compare(beside, machine, tmp_path / "beside", calls, setup)
+    compare(beside, machine, tmp_path / "beside", calls, setup, mask_files=ATTACH_STAMP)
     work = reset(machine, tmp_path / "lone")
     if setup is not None:
         setup(work)
