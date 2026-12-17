@@ -18,7 +18,23 @@ const IMPERATIVES: [&str; 33] = [
 ];
 const MAX_KNOWLEDGE_NAME: usize = 80;
 
-pub(super) type Refused = &'static str;
+/// Why no note is planned: Python refuses the call (the message says what to change), or this port cannot vouch for
+/// what Python would do and the command hands the call over.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refused {
+    Refuses(String),
+    Unjudged(&'static str),
+}
+
+impl From<&'static str> for Refused {
+    fn from(reason: &'static str) -> Self {
+        Self::Unjudged(reason)
+    }
+}
+
+fn refuses(message: impl Into<String>) -> Refused {
+    Refused::Refuses(message.into())
+}
 
 /// What the command writes: the note's path below the store and its whole text.
 #[derive(Debug, PartialEq, Eq)]
@@ -36,7 +52,7 @@ impl<'a> Args<'a> {
             .iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| *value)
-            .ok_or("an option the call did not give")
+            .ok_or(Refused::Unjudged("an option the call did not give"))
     }
 
     pub(super) fn find(&self, name: &str) -> Option<&'a str> {
@@ -49,9 +65,9 @@ fn text(value: &str) -> Value {
 }
 
 /// A text that is not blank: Python's `strip()` and Rust's `trim()` agree once control characters are out.
-fn non_blank(value: &str) -> Result<&str, Refused> {
+fn non_blank<'a>(name: &str, value: &'a str) -> Result<&'a str, Refused> {
     if value.trim().is_empty() {
-        return Err("a blank text");
+        return Err(refuses(format!("invalid value for '{name}': it is blank")));
     }
     Ok(value)
 }
@@ -92,7 +108,7 @@ fn is_research_name(name: &str) -> bool {
 }
 
 /// `instruction_word`: the imperative at the start of a stem or right after a `so` or `then` token.
-fn reads_as_instruction(stem: &str) -> bool {
+fn instruction_word(stem: &str) -> Option<&'static str> {
     let tokens: Vec<&str> = stem.split('-').collect();
     let after = tokens
         .iter()
@@ -102,7 +118,7 @@ fn reads_as_instruction(stem: &str) -> bool {
         .map(|(at, _)| at + 1);
     std::iter::once(0)
         .chain(after)
-        .any(|at| IMPERATIVES.contains(&tokens[at]))
+        .find_map(|at| IMPERATIVES.iter().copied().find(|word| *word == tokens[at]))
 }
 
 /// `note_files.slugify` of an ASCII text: its lowercase letters and digits.
@@ -136,12 +152,16 @@ fn topics_and_domain<'a>(
 ) -> Result<(&'a str, Vec<&'a str>), Refused> {
     let listed = listed_topics(option);
     let first = *listed.first().ok_or("no topic")?;
-    if listed.iter().any(|topic| !known.contains(topic)) {
-        return Err("an unknown topic");
+    if let Some(unknown) = listed.iter().find(|topic| !known.contains(topic)) {
+        return Err(refuses(format!(
+            "unknown topic '{unknown}': use an id from topics.yaml or add it there"
+        )));
     }
     let domain = known.root_of(first);
     if !known.domains().any(|d| d == domain) {
-        return Err("a topic without a root topic");
+        return Err(refuses(format!(
+            "topic '{first}' has no root topic (its parent chain ends at '{domain}'): fix its parent in topics.yaml"
+        )));
     }
     let mut all = listed.clone();
     for topic in &listed {
@@ -173,7 +193,7 @@ fn year(value: &str) -> Result<&str, Refused> {
     if digits && !value.starts_with('0') {
         Ok(value)
     } else {
-        Err("a year this port does not read like Python")
+        Err("a year this port does not read like Python".into())
     }
 }
 
@@ -184,7 +204,7 @@ struct Target {
 
 fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<Target, Refused> {
     let (title, author, url) = (
-        non_blank(args.get("title")?)?,
+        non_blank("title", args.get("title")?)?,
         args.get("author")?,
         args.get("url")?,
     );
@@ -196,15 +216,22 @@ fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result
         .collect();
     let first = names.first().ok_or("no author")?;
     if !first.is_ascii() {
-        return Err("an author that needs Unicode folding");
+        return Err("an author that needs Unicode folding".into());
     }
     let first = slugify(first);
     if first.is_empty() || repeats_author(slug, &first) || slug.split('-').next() == Some(year) {
-        return Err("a slug that repeats the author or the year");
+        return Err("a slug that repeats the author or the year".into());
     }
     let name = format!("{year}-{first}-{slug}");
-    if !is_literature_stem(&name) || !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err("a name or url that breaks the rules");
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(refuses(format!(
+            "invalid value for 'url': '{url}' must start with http:// or https://"
+        )));
+    }
+    if !is_literature_stem(&name) {
+        return Err(refuses(format!(
+            "invalid name '{name}.md': rename to year-firstauthor-slug.md"
+        )));
     }
     let meta = pairs(vec![
         ("title", text(title)),
@@ -223,9 +250,22 @@ fn literature(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result
 }
 
 fn knowledge(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<Target, Refused> {
-    let (claim, slug) = (non_blank(args.get("claim")?)?, args.get("slug")?);
-    if !is_knowledge_stem(slug) || reads_as_instruction(slug) || slug.len() > MAX_KNOWLEDGE_NAME {
-        return Err("a name that breaks the rules");
+    let (claim, slug) = (non_blank("claim", args.get("claim")?)?, args.get("slug")?);
+    if let Some(word) = instruction_word(slug) {
+        return Err(refuses(format!(
+            "knowledge name reads as an instruction (\"{word}-...\"): name the claim as a statement, not an order"
+        )));
+    }
+    if slug.len() > MAX_KNOWLEDGE_NAME {
+        return Err(refuses(format!(
+            "knowledge name too long ({} characters): shorten the filename to at most {MAX_KNOWLEDGE_NAME} characters (keep the full sentence in `claim`)",
+            slug.len()
+        )));
+    }
+    if !is_knowledge_stem(slug) {
+        return Err(refuses(format!(
+            "invalid name '{slug}.md': rename to lowercase-words-with-hyphens.md, starting with a letter"
+        )));
     }
     let mut fields = vec![
         ("claim", text(claim)),
@@ -249,13 +289,15 @@ fn knowledge(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<
 
 fn research(args: &Args, today: &str, topics: &[&str]) -> Result<Target, Refused> {
     let (title, question) = (
-        non_blank(args.get("title")?)?,
-        non_blank(args.get("question")?)?,
+        non_blank("title", args.get("title")?)?,
+        non_blank("question", args.get("question")?)?,
     );
     let month = today.get(..7).ok_or("a day that is not a date")?;
     let name = format!("{month}-{}", args.get("slug")?);
     if !is_research_name(&name) {
-        return Err("a name that breaks the rules");
+        return Err(refuses(format!(
+            "invalid name '{name}': rename the folder to YYYY-MM-slug"
+        )));
     }
     let meta = pairs(vec![
         ("title", text(title)),
@@ -283,14 +325,14 @@ pub(super) fn plan(
         .iter()
         .any(|(_, value)| value.chars().any(char::is_control))
     {
-        return Err("a control character in a text");
+        return Err("a control character in a text".into());
     }
     let (domain, topics) = topics_and_domain(args.get("topics")?, known)?;
     let target = match kind {
         "literature" => literature(args, today, domain, &topics)?,
         "knowledge" => knowledge(args, today, domain, &topics)?,
         "research" => research(args, today, &topics)?,
-        _ => return Err("a note type this port does not know"),
+        _ => return Err("a note type this port does not know".into()),
     };
     let head = dump(&target.meta, Layout::LeafFlow).map_err(|_| "a value the emitter refuses")?;
     Ok(Plan {
