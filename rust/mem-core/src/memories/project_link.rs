@@ -130,7 +130,7 @@ fn fresh_link(
         aliases: Vec::new(),
         name: None,
         others: Vec::new(),
-        link_at: usize::MAX,
+        place: usize::MAX,
         unlinked: false,
     })
 }
@@ -363,17 +363,7 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
     let Some(project_file) = settings::read_local(&local, present) else {
         return defer_unported("a project settings file this port does not read");
     };
-    let added = match &project_file {
-        Local::Readable { added, .. } => added.as_slice(),
-        _ => &[],
-    };
-    let Some((entries, _)) = settings::merged(&link.others, added) else {
-        return defer_unported("settings values this port does not compare");
-    };
-    let settings = Settings {
-        entries,
-        link_at: link.link_at,
-    };
+    let settings = merged_settings(&link, &project_file)?;
     let text = preflight(&link, &files, &settings)?;
     writable(req, &project)?;
     Ok(Plan {
@@ -385,6 +375,21 @@ fn decide(req: &Request<'_>, records: &mut Option<(PathBuf, String)>) -> Result<
         text,
         project_file,
     })
+}
+
+/// The settings the store's file holds once the project's are merged in.
+fn merged_settings(link: &Link, project_file: &Local) -> Result<Settings, Outcome> {
+    let added = match project_file {
+        Local::Readable { added, .. } => added.as_slice(),
+        _ => &[],
+    };
+    match settings::merged(&link.others, added) {
+        Some((entries, _)) => Ok(Settings {
+            entries,
+            place: link.place,
+        }),
+        None => defer_unported("settings values this port does not compare"),
+    }
 }
 
 const NOT_IN_A_PROJECT: &str =

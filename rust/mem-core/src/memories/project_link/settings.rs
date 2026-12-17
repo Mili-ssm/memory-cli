@@ -126,9 +126,9 @@ fn same(a: &Value, b: &Value) -> Option<bool> {
     Some(match (a, b) {
         (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
-        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) | (Value::Str(x), Value::Str(y)) => x == y,
+        #[allow(clippy::float_cmp, reason = "Python's `==`: NaN differs from itself")]
         (Value::Float(x), Value::Float(y)) => x == y,
-        (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Map(x), Value::Map(y)) => {
             if x.len() != y.len() {
                 return Some(false);

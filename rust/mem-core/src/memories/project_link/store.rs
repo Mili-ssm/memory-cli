@@ -21,7 +21,7 @@ pub(super) struct Link {
     pub name: Option<String>,
     /// The other keys of the file, in order, and the place `link` takes among them (past the end for a file to come).
     pub others: Vec<(Value, Value)>,
-    pub link_at: usize,
+    pub place: usize,
     /// The link carries an `unlinked` date: the project left it and the folder is kept.
     pub unlinked: bool,
 }
@@ -76,7 +76,7 @@ fn read_folder(slug: &str, folder: &Path) -> Result<Option<Link>, Unreadable> {
     };
     let unlinked = !matches!(get(mapping, "unlinked"), None | Some(Value::Null));
     let is_link = |key: &Value| matches!(key, Value::Str(s) if s == "link");
-    let link_at = doc
+    let place = doc
         .iter()
         .position(|(k, _)| is_link(k))
         .unwrap_or(doc.len());
@@ -86,7 +86,7 @@ fn read_folder(slug: &str, folder: &Path) -> Result<Option<Link>, Unreadable> {
         remotes,
         aliases,
         name,
-        link_at,
+        place,
         others: doc.into_iter().filter(|(k, _)| !is_link(k)).collect(),
         unlinked,
     }))
@@ -233,7 +233,7 @@ pub(super) fn normalized(urls: &[&str]) -> Option<Vec<String>> {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Settings {
     pub entries: Vec<(Value, Value)>,
-    pub link_at: usize,
+    pub place: usize,
 }
 
 impl Settings {
@@ -241,7 +241,7 @@ impl Settings {
     pub(super) fn of(link: &Link) -> Self {
         Settings {
             entries: link.others.clone(),
-            link_at: link.link_at,
+            place: link.place,
         }
     }
 }
@@ -269,7 +269,7 @@ pub(super) fn link_text(
     }
     let link_pair = (Value::Str("link".to_owned()), Value::Map(mapping));
     let mut pairs = settings.entries.clone();
-    pairs.insert(settings.link_at.min(pairs.len()), link_pair);
+    pairs.insert(settings.place.min(pairs.len()), link_pair);
     let doc = Value::Map(pairs);
     dump(&doc, Layout::Block).ok()
 }
@@ -287,7 +287,7 @@ mod tests {
             aliases: aliases.iter().map(|s| (*s).to_owned()).collect(),
             name: name.map(str::to_owned),
             others: Vec::new(),
-            link_at: 0,
+            place: 0,
             unlinked: false,
         }
     }
