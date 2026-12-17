@@ -162,10 +162,31 @@ struct Builder {
     flow_starts: Vec<Option<usize>>,
     stack: Vec<Frame>,
     anchors: HashMap<usize, Rc<Node>>,
+    /// Anchor names seen so far: the parser reuses a name silently, PyYAML refuses it.
+    anchor_names: HashSet<String>,
     documents: Vec<Rc<Node>>,
 }
 
 impl Builder {
+    /// PyYAML's composer refuses a second node with the same anchor name. The parser hands out numbered anchors
+    /// only, so the name is read from the text at the node's start (an anchor after a tag on its own line is missed).
+    fn register_anchor(&mut self, anchor: usize, span: Span, lines: &[&str]) -> Result<(), Error> {
+        if anchor == 0 {
+            return Ok(());
+        }
+        let name = lines
+            .get(span.start.line().saturating_sub(1))
+            .map(|line| line.chars().skip(span.start.col()).collect::<String>())
+            .and_then(|rest| anchor_name(&rest));
+        match name {
+            Some(name) if !self.anchor_names.insert(name.clone()) => Err(Error::at(
+                span.start.line().saturating_sub(1),
+                format!("found duplicate anchor {name:?}"),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn finish(&mut self, anchor: usize, node: Node) {
         let node = Rc::new(node);
         if anchor != 0 {
@@ -188,6 +209,7 @@ impl Builder {
     fn event(&mut self, event: Event<'_>, span: Span, lines: &[&str]) -> Result<(), Error> {
         match event {
             Event::Scalar(text, style, anchor, tag) => {
+                self.register_anchor(anchor, span, lines)?;
                 let continuation = span.start.line() + 1..=span.end.line();
                 match style {
                     ScalarStyle::SingleQuoted | ScalarStyle::DoubleQuoted => {
@@ -214,6 +236,7 @@ impl Builder {
                 self.add(node);
             }
             Event::SequenceStart(anchor, tag) => {
+                self.register_anchor(anchor, span, lines)?;
                 self.flow_starts
                     .push(starts_flow(lines, span).then(|| span.start.line()));
                 self.stack.push(Frame::Seq {
@@ -223,6 +246,7 @@ impl Builder {
                 });
             }
             Event::MappingStart(anchor, tag) => {
+                self.register_anchor(anchor, span, lines)?;
                 self.flow_starts
                     .push(starts_flow(lines, span).then(|| span.start.line()));
                 self.stack.push(Frame::Map {
@@ -254,6 +278,17 @@ impl Builder {
         }
         Ok(())
     }
+}
+
+/// The anchor name in `rest`, the text from a node's start: `&name`, perhaps after a tag.
+fn anchor_name(rest: &str) -> Option<String> {
+    let token = rest.split_whitespace().find(|t| !t.starts_with('!'))?;
+    let name = token.strip_prefix('&')?;
+    Some(
+        name.chars()
+            .take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            .collect(),
+    )
 }
 
 /// Whether the collection event at `span` opens with `[` or `{` (a flow collection).
@@ -329,6 +364,7 @@ fn compose(text: &str) -> Result<Option<Rc<Node>>, Error> {
         flow_starts: Vec::new(),
         stack: Vec::new(),
         anchors: HashMap::new(),
+        anchor_names: HashSet::new(),
         documents: Vec::new(),
     };
     for item in Parser::new_from_str(text) {
@@ -634,6 +670,22 @@ mod tests {
             load("a: 1\na: 2\n", Profile::Safe).expect("loads"),
             map(vec![("a", Value::Int("2".into()))])
         );
+    }
+
+    #[test]
+    fn a_repeated_anchor_name_is_an_error_in_both_profiles() {
+        for profile in [Profile::Safe, Profile::Hub] {
+            assert!(load("a: &x 1\nb: &x 2\n", profile).is_err());
+            assert!(load("a: &x [1]\nb: &x {c: 2}\n", profile).is_err());
+            assert!(load("a: &x 1\nb: *x\nc: &y 2\n", profile).is_ok());
+        }
+    }
+
+    #[test]
+    fn an_impossible_date_is_an_error_in_safe_only() {
+        assert!(load("d: 2026-02-30\n", Profile::Safe).is_err());
+        assert!(load("d: 2026-02-03 25:00:00\n", Profile::Safe).is_err());
+        assert!(load("d: 2026-02-30\n", Profile::Hub).is_ok());
     }
 
     #[test]

@@ -367,7 +367,7 @@ LOOSE_REASON: dict[str, Callable[[Path], object]] = {
         r, "memories/torn.md", "---\nkind: *nothing\nclaim: [\n---\n"
     ),
     "yaml-duplicate-anchor-in-memory": lambda r: write(
-        r, "memories/torn.md", "---\nkind: &a x\nclaim: &a y\n---\nbody\n"
+        r, "memories/torn.md", "---\nkind: lesson\nclaim: &a one\ncontext: &a two\n---\nbody\n"
     ),
 }
 
