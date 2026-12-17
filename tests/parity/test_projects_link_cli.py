@@ -610,7 +610,10 @@ PROJECTS = "projects/*/*.md merge=mem-memory"
 GIT_STORES = {
     "plain": (git_store, None),
     "attributes-of-the-memories-only": (together(git_store, attributes_of([MEMORIES])), None),
-    "attributes-with-other-lines": (together(git_store, attributes_of(["*.md text", PROJECTS])), None),
+    "attributes-with-other-lines": (
+        together(git_store, attributes_of(["*.md text", PROJECTS])),
+        None,
+    ),
     "projects-already-routed": (together(git_store, attributes_of([MEMORIES, PROJECTS])), None),
     "files-move": (together(git_store, local(**{"a.md": MEMORY.format("A")})), None),
     "link-exists": (together(git_store, FLAGGED), None),
