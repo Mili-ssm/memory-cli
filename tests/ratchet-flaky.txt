@@ -1,1 +1,2 @@
 # Known-flaky node ids the ratchet excuses (scripts/ratchet.py): one id per line, relative to tests/, `# reason` allowed.
+commands/test_curation.py::test_session_index_near_the_budget_is_fast  # skipped on CI since 2026-12-17 (wall clock on shared runners); drop this line once the base skips it
