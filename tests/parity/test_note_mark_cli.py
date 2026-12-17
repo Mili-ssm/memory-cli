@@ -345,11 +345,27 @@ def defers(rig, args, **options):
     assert handed_over(args, code, err)
 
 
+USAGE_ERRORS = {
+    # Python's own checks of the options (`_note_mark_require_options`): its usage error, the words kept, nothing written
+    "no-options": ["note", "confirm", "alpha-note"],
+    "dispute-without-options": ["note", "dispute", "alpha-note"],
+    "confirm-without-a-quote": ["note", "confirm", "alpha-note", "--fact", "f", "--source", "s"],
+    "clear-with-texts": [*marks("dispute"), "--clear"],
+}
+
+
+@pytest.mark.parametrize("case", list(USAGE_ERRORS), ids=list(USAGE_ERRORS))
+def test_the_usage_error_of_note_marks_is_python_s_and_writes_nothing(
+    case, lone, machine, tmp_path
+):
+    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(USAGE_ERRORS[case])])
+    assert (code, out) == (2, "")
+    assert "mem: error: " in err
+
+
 DEFERRED = {
     # the usage errors and the help are argparse's, worded differently by Python 3.12 and 3.15
     "help": {"args": ["note", "confirm", "--help"]},
-    "no-options": {"args": ["note", "confirm", "alpha-note"]},
-    "clear-with-texts": {"args": [*marks("dispute"), "--clear"]},
     "confirm-clear": {"args": ["note", "confirm", "alpha-note", "--clear"]},
     "dash-value": {"args": marks("confirm", quote="-q")},
     "source-with-a-space": {"args": marks("confirm", source="https://example.org/a b")},

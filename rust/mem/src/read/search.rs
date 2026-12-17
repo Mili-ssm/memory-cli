@@ -223,11 +223,6 @@ impl Options {
         let detail_name = text("detail")?;
         let filters = ["type", "topic", "kind", "status", "confidence", "level"]
             .map(|name| (name, text(name)));
-        // argparse's own checks (`_search_check_args`): it words the refusal
-        let searchable = queries.iter().all(|q| !tokenize(q).is_empty());
-        if !searchable || (flag("links") && offset != 0) {
-            return None;
-        }
         Some(Self {
             also: queries.len() > 1,
             queries,
@@ -253,6 +248,14 @@ impl Options {
             filters,
             superseded: flag("superseded"),
         })
+    }
+
+    /// What Python's `_search_check_args` refuses (a usage error, once the store is resolved), else `None`.
+    fn refusal(&self) -> Option<&'static str> {
+        if !self.queries.iter().all(|q| !tokenize(q).is_empty()) {
+            return Some("query has no searchable words: use letters or digits");
+        }
+        (self.links && self.offset != 0).then_some("--offset cannot be used with --links")
     }
 
     /// The value of a filter by its flag name.
@@ -329,6 +332,9 @@ pub(crate) fn run(args: &[OsString]) -> Handled {
         None => return cli::refuse_no_store(&env),
         Some(folder) => return cli::refuse_store_path(folder),
     };
+    if let Some(message) = options.refusal() {
+        return Ok(cli::usage_refusal(message));
+    }
     let done = run::execute(&options, store, &env)?;
     // Unlike `cli::emit`, stdout and stderr keep the order the lines were produced in, and only a closed stdout fails.
     let mut stdout = std::io::stdout().lock();
