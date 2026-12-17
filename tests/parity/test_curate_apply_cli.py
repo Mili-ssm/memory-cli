@@ -3,14 +3,15 @@
 One machine (a project in a git repository, a store with global memories) is built once; each case resets a copy of
 it, runs the command through `mem-py`, resets it again and runs the Rust binary. Compared: exit code, stdout, stderr
 and every file under the machine. The native cases run a binary with no `mem-py` beside it, so a deferral fails; the
-deferral cases show that the binary writes nothing and hands the call over (an `attach` line, a merge Python words
-with the same handle twice, a batch naming one memory in two merges, a record from a session, an unreadable file).
+deferral cases show that the binary writes nothing and hands the call over (a merge Python words with the same
+handle twice, an attach of a note with carriage returns, a record from a session, an unreadable file).
 """
 
 from __future__ import annotations
 
 import datetime
 import os
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -70,6 +71,23 @@ GLOBAL = {
     "g-only": record("Global only rule"),
 }
 ACTIONS_FILE = "actions.txt"
+KNOWLEDGE = "---\nclaim: {}.\ntopics: [cache]\nconfidence: high\nlevel: basic\norigin: research\n{}---\n\n## Claim\n\nBody.\n"
+SYNTHESIS = (
+    "---\ntitle: Queues\ntopics: [queue]\ncreated: '2026-12-01'\nupdated: '2026-12-02'\n---\n\n"
+    "## Summary\n\nWhat it says.\n\n"
+    "## Cited\n\nCaches evict.\n\nSources: "
+    + ", ".join(f"[{n}](../knowledge/cache/{n}.md)" for n in ("lru", "done", "crlf"))
+    + ", [paper](../literature/cache/paper.md)\n\n"
+    "## Other\n\nOther words.\n\nSources: [lfu](../knowledge/cache/lfu.md)\n"
+)
+NOTES = {
+    "knowledge/cache/lru.md": KNOWLEDGE.format("LRU evicts", ""),
+    "knowledge/cache/lfu.md": KNOWLEDGE.format("LFU counts", ""),
+    "knowledge/cache/done.md": KNOWLEDGE.format("Done is linked", 'part_of: "queues#other"\n'),
+    "knowledge/cache/crlf.md": KNOWLEDGE.format("CRLF note", "").replace("\n", "\r\n"),
+    "literature/cache/paper.md": "---\nclaim: x\n---\n\nBody.\n",
+    "syntheses/queues.md": SYNTHESIS,
+}
 
 
 def build(root: Path) -> Machine:
@@ -85,6 +103,9 @@ def build(root: Path) -> Machine:
         (project_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
     for name, text in GLOBAL.items():
         (global_folder / f"{name}.md").write_bytes(text.encode("utf-8"))
+    for rel, text in NOTES.items():
+        (machine.store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (machine.store / rel).write_bytes(text.encode("utf-8"))
     return machine
 
 
@@ -103,9 +124,16 @@ def actions_file(content: bytes) -> Callable[[Path], None]:
 SAFE = ["curate", "apply", "--safe"]
 
 
+# Python's `_attach` stamps its curation-log entry with the real clock, which `MEM_TEST_CLOCK` does not pin: two runs
+# can fall on either side of a second
+ATTACH_STAMP = re.compile(rb'(?<="t": ")[^"]*(?=", "action": "attach")')
+
+
 def run_one(lone, machine, tmp_path, args, **options):
     setup = options.pop("setup", None)
-    [(code, out, err)] = compare(lone, machine, tmp_path, [Call(args, **options)], setup)
+    [(code, out, err)] = compare(
+        lone, machine, tmp_path, [Call(args, **options)], setup, mask_files=ATTACH_STAMP
+    )
     return code, out, err
 
 
@@ -114,7 +142,7 @@ def defers(rig, args, **options):
     lone, beside, machine, tmp_path = rig
     setup = options.pop("setup", None)
     calls = [Call(args, **options)]
-    compare(beside, machine, tmp_path / "beside", calls, setup)
+    compare(beside, machine, tmp_path / "beside", calls, setup, mask_files=ATTACH_STAMP)
     work = reset(machine, tmp_path / "lone")
     if setup is not None:
         setup(work)
@@ -132,6 +160,20 @@ APPLIED = {
     "punctuation-and-case": "merge m:b1 m:b2\n",
     "identical-claims": "merge m:c1 m:c2\n",
     "unicode-claims": "merge m:e1 m:e2\n",
+    "attach": "attach lru s:queues#cited\n",
+    "attach-by-path": "attach knowledge/cache/lru.md s:queues#cited\n",
+    "attach-by-prefix": "attach lr s:queues#cited\n",
+    "attach-then-merge": "attach lru s:queues#cited\nmerge m:a1 m:a2\n",
+    "merge-then-attach": "merge m:a1 m:a2\nattach lru s:queues#cited\n",
+    "attach-between-merges": "merge m:a1 m:a2\nattach lru s:queues#cited\nmerge m:c1 m:c2\n",
+    "attach-of-one-note-twice": "attach lru s:queues#cited\nattach lru s:queues#cited\n",
+    "attach-of-one-note-by-two-names": "attach lru s:queues#cited\nattach lru.md s:queues#cited\n",
+    "merges-sharing-the-kept-memory": "merge m:a1 m:a2\nmerge m:a1 m:c1\n",
+    "merges-sharing-the-dropped-memory": "merge m:a1 m:a2\nmerge m:c1 m:a2\n",
+    "a-dropped-memory-kept-next": "merge m:a1 m:a2\nmerge m:a2 m:c1\n",
+    "a-kept-memory-dropped-next": "merge m:a1 m:a2\nmerge m:c1 m:a1\n",
+    "three-merges-sharing-memories": "merge m:c1 m:c2\nmerge m:c1 m:a1\nmerge m:c2 m:b1\n",
+    "equal-merges-sharing-a-memory": "merge m:a1 m:a2\nmerge m:a1 m:a2\n",
     "disjoint-merges": "merge m:a1 m:a2\nmerge m:c1 m:c2\nmerge m:b2 m:b1\n",
     "no-final-newline": "merge m:a1 m:a2",
     "blank-lines-and-comments": "\n# note\n   \nmerge m:a1 m:a2\n  # indented\n\n",
@@ -166,6 +208,18 @@ LEFT = {
     "unknown-keep": ("merge m:nobody m:a1\n", "nobody"),
     "unknown-drop": ("merge m:a1 m:nobody\n", "nobody"),
     "moved": ("merge m:moved m:d1\n", "moved to"),
+    "attach-note-not-linked": ("attach lfu s:queues#cited\n", "does not link the note"),
+    "attach-already-part": ("attach done s:queues#cited\n", "already part of s:queues#other"),
+    "attach-no-note": ("attach nothing s:queues#cited\n", "no such note"),
+    "attach-ambiguous-note": ("attach l s:queues#cited\n", "the note name is ambiguous"),
+    "attach-no-section": ("attach lru s:queues#nope\n", "no section nope in s:queues"),
+    "attach-no-synthesis": ("attach lru s:nothing#cited\n", "must name an existing"),
+    "attach-no-section-handle": ("attach lru s:queues\n", "must name an existing"),
+    "attach-literature-note": ("attach paper s:queues#cited\n", "not a knowledge note"),
+    "attach-after-merge-left": (
+        "merge m:d1 m:d2\nattach lfu s:queues#cited\nmerge m:a1 m:a2\n",
+        "applied 1, left 2",
+    ),
     "another-verb": ("forget m:a1\n", "not a safe action (forget)"),
     "verbs-only": ("supersede m:a1 m:a2\nconfirm m:a1\nmerge-all\n", "not a safe action"),
     "mixed-batch": (
@@ -293,10 +347,12 @@ def test_each_merge_writes_its_logs_and_the_usage_line(lone, machine, tmp_path):
 
 
 DEFERRED = {
-    "attach": ("attach note s:syn#part\n", {}),
-    "attach-after-a-merge": ("merge m:a1 m:a2\nattach note s:syn#part\n", {}),
+    "attach-of-a-note-with-carriage-returns": ("attach crlf s:queues#cited\n", {}),
+    "attach-of-a-note-with-carriage-returns-after-a-merge": (
+        "merge m:a1 m:a2\nattach crlf s:queues#cited\n",
+        {},
+    ),
     "same-handle": ("merge m:a1 m:a1\n", {}),
-    "one-memory-in-two-merges": ("merge m:a1 m:a2\nmerge m:a1 m:c1\n", {}),
     "non-ascii-input-under-a-c-locale": (
         "# café\nmerge m:e1 m:e2\n",
         {"env": {"PYTHONUTF8": "0", "LC_ALL": "C"}},

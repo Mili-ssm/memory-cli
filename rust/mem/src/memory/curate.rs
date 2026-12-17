@@ -1,8 +1,9 @@
 //! Mirrors `memory_cli/commands/curate.py` (`cmd_curate`).
 //!
 //! `mem curate apply --safe [--from FILE]` (`-` or none: standard input) reads the action lines and runs the merges
-//! of equal claims (`mem_core::memories::apply_safe`); an `attach` line, a file Python reads differently and a
-//! batch naming one memory twice go to `mem-py` before anything is written.
+//! of equal claims and the attaches the part's `Sources:` line justifies (`mem_core::memories::apply_safe`,
+//! `mem_core::notes::judge_attach`); a file Python reads differently and a note or part this port does not judge
+//! go to `mem-py` before anything is written.
 //!
 //! `mem curate`, native for `[--root ROOT] curate` with any of `--project`, `--global`, `--notes` and `--done`, each at
 //! most once: the read-only curation queue (`mem_core::memories::curate`, its project synthesis blocks `mem_core::notes::project_curation_block`), the pass record (`--done`) and the notes
@@ -25,10 +26,12 @@ use crate::stdin;
 use mem_core::config::{self, Env};
 use mem_core::files;
 use mem_core::memories::{
-    CurateCall, CurateOnly, Deferral, apply_safe, curate, curate_done, memory_files, parse_actions,
+    CurateAttach, CurateCall, CurateOnly, Deferral, Outcome, apply_safe, curate, curate_done,
+    memory_files, parse_actions,
 };
 use mem_core::notes::{
-    Stamps, check, curate_notes, discover_notes, integrate_stamps, project_curation_block,
+    AttachRequest, Stamps, attach_note, check, curate_notes, discover_notes, integrate_stamps,
+    judge_attach, project_curation_block,
 };
 use mem_core::platform::file_journal::sha256_hex;
 use mem_core::platform::sandbox;
@@ -140,6 +143,29 @@ fn action_text(env: &Env, from: Option<&str>) -> Result<String, Deferral> {
         .or_unported("standard input this port does not decode as Python does")
 }
 
+/// The notes side of `attach` lines.
+struct Notes<'a> {
+    env: &'a Env,
+    store: Option<&'a Path>,
+    cwd: Option<&'a Path>,
+}
+
+impl CurateAttach for Notes<'_> {
+    fn judge(&self, note: &str, target: &str) -> Result<Option<String>, Outcome> {
+        judge_attach(self.store, note, target)
+    }
+
+    fn run(&self, note: &str, target: &str) -> Outcome {
+        attach_note(&AttachRequest {
+            env: self.env,
+            store: self.store,
+            cwd: self.cwd,
+            note,
+            target,
+        })
+    }
+}
+
 /// `_curate_apply`: the action lines from the file or standard input, then each run when it is provably safe.
 fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
     if !asked.safe {
@@ -161,7 +187,12 @@ fn apply(env: &Env, root: Option<&Path>, asked: &Apply) -> Handled {
         today: &today,
         sandboxed: sandbox::active(env),
     };
-    cli::answer(apply_safe(&call, &actions))
+    let notes = Notes {
+        env,
+        store: call.store,
+        cwd: Some(&cwd),
+    };
+    cli::answer(apply_safe(&call, &notes, &actions))
 }
 
 /// Runs `mem curate` and returns its exit code; `None` when the call is not one this binary answers by itself.

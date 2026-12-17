@@ -36,6 +36,7 @@ mod plan;
 mod references;
 mod refs;
 mod retopic;
+mod safe_attach;
 mod section;
 mod sources;
 mod structure;
@@ -59,6 +60,7 @@ pub(in crate::notes) use self::part::log_is_usable;
 pub use self::part::{Lifted, PartRequest, Verb, write_part};
 pub use self::refs::{RefsRequest, change_refs};
 pub use self::retopic::{TopicsRequest, replace_topics};
+pub use self::safe_attach::judge_attach;
 pub(in crate::notes) use self::section::bumped;
 pub use self::structure::{Action as SectionAction, SectionRequest, restructure_section};
 pub(in crate::notes) use self::units::{
