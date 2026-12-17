@@ -253,23 +253,17 @@ fn writable(req: &Request<'_>, project: &Path) -> Result<(), Outcome> {
     Ok(())
 }
 
-/// Takes the write lock once to see whether it can be, leaving no folder or file that was not there: a refusal
-/// that follows (the merge driver) happens in Python before it takes the lock.
+/// Whether the write lock can be taken, leaving no folder or file that was not there: a refusal that follows (the
+/// merge driver) happens in Python before it takes the lock. With no lock file nobody holds it, so it is not probed:
+/// a probe would create the file, and removing it afterwards could unlink a lock another process just took.
 fn lock_can_be_taken(env: &Env) -> bool {
-    let lock = config::state_dir(env).map(|folder| (folder.join(write_lock::LOCK_NAME), folder));
-    let existed = lock
-        .as_ref()
-        .map(|(file, folder)| (file.exists(), folder.exists()));
-    let taken = write_lock::held_in_state(env, None, || ()).is_ok();
-    if let (Some((file, folder)), Some((had_file, had_folder))) = (lock, existed) {
-        if !had_file {
-            let _ = std::fs::remove_file(file);
-        }
-        if !had_folder {
-            let _ = std::fs::remove_dir(folder);
-        }
+    let Some(folder) = config::state_dir(env) else {
+        return false;
+    };
+    if !folder.join(write_lock::LOCK_NAME).exists() {
+        return true;
     }
-    taken
+    write_lock::held_in_state(env, None, || ()).is_ok()
 }
 
 /// `locations.linked` as `mem projects link` answers it: the link, a recording to make, or the refusal Python raises.
