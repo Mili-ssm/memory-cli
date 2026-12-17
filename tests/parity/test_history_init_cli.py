@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from parity.history_commit_world import ID, repository, store_of, write
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -222,7 +223,7 @@ def defers(rig, args, setup=None, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0, (code, err)
+    assert handed_over(args, code, err), (code, err)
     assert not (store_of(work) / ".git").exists()
     work_py = reset(machine, tmp_path / "beside")
     if setup is not None:

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import parity.write_cli_world as world
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -355,7 +356,7 @@ def defers(rig, args, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 def log_is_a_folder(work: Path) -> None:

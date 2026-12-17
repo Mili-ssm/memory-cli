@@ -38,6 +38,8 @@ from parity.fetch_sources_world import (
     put,
     tree,
 )
+from parity.usage_parity import assert_same_outcome
+from parity.usage_parity import handed_over as lone_handed_over
 from parity.write_cli_world import place_launcher
 
 if TYPE_CHECKING:
@@ -360,7 +362,8 @@ def same(commands, tmp_path, case: Case):
         extra = case.env | (fake_tool(base, case.tool) if case.tool else {})
         outcome = run(commands[name], base, case.args, extra, root_arg=case.root_arg)
         seen[name] = (outcome, tree(base / "hub"), fake_log(base))
-    assert seen["lone"] == seen["python"]
+    assert_same_outcome(["fetch-sources", *case.args], seen["lone"][0], seen["python"][0])
+    assert seen["lone"][1:] == seen["python"][1:]
     return seen["python"]
 
 
@@ -450,15 +453,15 @@ def handed_over(commands, tmp_path, case: Case, *, python: bool):
     before = tree(lone / "hub")
     code, out, err = run(commands["lone"], lone, case.args, environment(lone, case))
     assert tree(lone / "hub") == before, "the binary wrote before it deferred"
-    assert code != 0
-    assert not out
-    assert "mem-py" in err
+    assert lone_handed_over(["fetch-sources", *case.args], code, err)
+    assert code == 0 or not out
     if python:
         beside, reference = tmp_path / "beside", tmp_path / "python"
         for base in (beside, reference):
             hub(base, case.mutate)
         seen = run(commands["rust"], beside, case.args, environment(beside, case))
-        assert seen == run(commands["python"], reference, case.args, environment(reference, case))
+        said = run(commands["python"], reference, case.args, environment(reference, case))
+        assert_same_outcome(["fetch-sources", *case.args], seen, said)
         assert tree(beside / "hub") == tree(reference / "hub")
         assert fake_log(beside) == fake_log(reference)
 

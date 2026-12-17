@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import memory_cli
 import pytest
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import (
     LAUNCHER,
     Machine,
@@ -250,6 +251,7 @@ def same(  # ruff: ignore[too-many-arguments] - the call under test
     machine's folder became the copy's: a spelling applied before that would no longer name the copy.
     """
     results = []
+    argv: list[str] = []
     for command in pair:
         work = reset(machine, tmp_path / "m")
         if setup is not None:
@@ -283,7 +285,7 @@ def same(  # ruff: ignore[too-many-arguments] - the call under test
             before,
         ))
     (expected, py_files, py_raw, before), (actual, rs_files, rs_raw, _) = results
-    assert actual == expected
+    assert_same_outcome(argv, actual, expected)
     assert rs_files == py_files
     assert rs_raw == py_raw
     if expected[0] == 2:

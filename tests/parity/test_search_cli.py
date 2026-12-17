@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from parity import matching_store, memory_search_store, search_store
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 from support import process_mode
 
@@ -178,7 +179,7 @@ def same_output(commands, machine, tmp_path, args, **where: Any):
         name: run(command, tmp_path / name, args, where.get("cwd") or machine.project, environment)
         for name, command in commands.items()
     }
-    assert results["rust"] == results["python"]
+    assert_same_outcome(["search", *args], results["rust"], results["python"])
     return results["python"]
 
 

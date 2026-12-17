@@ -17,6 +17,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -458,7 +459,7 @@ def defers(rig, args, setup, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, [Call(args, **options)])
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 def a_note_with_a_byte_order_mark(work: Path) -> None:

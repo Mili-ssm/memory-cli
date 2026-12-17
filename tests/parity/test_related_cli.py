@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from parity import search_store
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import place_launcher
 
 pytestmark = pytest.mark.slow
@@ -302,7 +303,7 @@ def same(commands, name, stores, tmp_path, args):
     before = listing(root)
     python = run([str(LAUNCHER)], root, args, tmp_path / "python")
     rust = run(commands, root, args, tmp_path / "rust")
-    assert rust == python
+    assert_same_outcome(["related", *args], rust, python)
     assert listing(root) == before
     return python
 

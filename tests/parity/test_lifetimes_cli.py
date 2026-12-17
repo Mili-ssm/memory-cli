@@ -12,6 +12,7 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -237,9 +238,8 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_output(
     before = snapshot(here)
     [(code, out, err)] = execute(lone, machine, here, spelled(args, env, here))
     assert snapshot(here) == before, "the binary wrote before it deferred"
-    assert not out
-    assert "mem-py" in err
-    assert code != 0
+    assert handed_over(args, code, err)
+    assert code == 0 or not out
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows cannot remove the folder a process stands in")

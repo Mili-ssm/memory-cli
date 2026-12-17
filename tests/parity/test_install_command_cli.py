@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import assert_same_outcome
 from parity.write_cli_world import LAUNCHER
 
 if TYPE_CHECKING:
@@ -140,7 +141,7 @@ def check_handed_over(
     lone, beside = binaries
     python = run([str(LAUNCHER)], tmp_path / "python", argv, setup, options)
     handed = run(beside, tmp_path / "beside", argv, setup, options)
-    assert handed == python
+    assert_same_outcome(["install-command", *argv], handed, python)
     untouched = run(lone, tmp_path / "initial", ["--help"], setup)[3]
     alone = run(lone, tmp_path / "alone", argv, setup, options)
     assert not alone[1]
@@ -442,4 +443,5 @@ def test_what_the_binary_leaves_to_python_is_python_beside_mem_py(tmp_path, besi
     if python[2].startswith("Traceback"):  # each traceback names its own launcher's path (Windows)
         python = (*python[:2], python[2].splitlines()[-1], *python[3:])
         handed = (*handed[:2], handed[2].splitlines()[-1], *handed[3:])
-    assert handed == python
+    assert_same_outcome(["install-command", *argv], handed[:3], python[:3])
+    assert handed[3:] == python[3:]

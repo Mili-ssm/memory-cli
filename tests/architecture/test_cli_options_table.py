@@ -22,6 +22,12 @@ def test_the_committed_table_matches_the_argparse_parser() -> None:
     )
 
 
+def test_the_committed_usage_table_matches_the_argparse_parser() -> None:
+    assert gen.USAGE_TARGET.read_text(encoding="utf-8") == gen.render_usage(), (
+        "run python3 scripts/gen_cli_options.py"
+    )
+
+
 def test_a_new_option_in_argparse_changes_the_table(monkeypatch) -> None:
     def with_extra_option() -> argparse.ArgumentParser:
         parser = real()

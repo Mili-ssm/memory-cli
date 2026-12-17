@@ -24,6 +24,7 @@ import pytest
 from integrate.integrate_store import PART
 from memory_cli.core.platform import locks
 from memory_cli.syntheses import units
+from parity.usage_parity import assert_same_outcomes, handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -275,7 +276,7 @@ def run_one(lone, machine, tmp_path, setup, extra=(), *, busy=False, args=None):
         results = [(c, unrandom(o, group=group), unrandom(e, group=group)) for c, o, e in results]
         outcomes.append((results, usage_lines(masked(snapshot(work), group=group))))
     python, rust = outcomes
-    assert rust[0] == python[0]
+    assert_same_outcomes([call.args], rust[0], python[0])
     assert rust[1] == python[1]
     return rust[0][0], rust[1]
 
@@ -720,7 +721,7 @@ def defers(rig, setup, extra=(), args=None):
     call = Call(args(work) if args is not None else args_for(work, *extra))
     [(code, _, err)] = execute(lone, machine, work, [call])
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0, (code, err)
+    assert handed_over(call.args, code, err), (code, err)
 
 
 def raw_crlf(rel: str = "knowledge/queue/n3.md") -> Callable[[Path], None]:

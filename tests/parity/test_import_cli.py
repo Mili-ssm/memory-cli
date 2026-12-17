@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import parity.write_cli_world as world
 import pytest
 from memory_cli.commands import import_recovery
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     Call,
     Machine,
@@ -364,7 +365,7 @@ def defers(rig, args, setup=None, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 def odd_topics(work: Path) -> None:

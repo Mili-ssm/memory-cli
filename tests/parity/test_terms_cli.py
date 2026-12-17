@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import assert_same_outcome, handed_over, parser_exit
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -216,15 +217,20 @@ def defers(rig, args, setup=None, kind="unported", **options):
     calls = [Call(args, **options)]
     python = outcome([str(LAUNCHER)], machine, tmp_path / "m", calls, setup)
     relayed = outcome(beside, machine, tmp_path / "m", calls, setup)
-    assert relayed == python
+    if parser_exit(args) is None:
+        assert relayed == python
+    else:  # a line argparse refuses or helps keeps its properties only (`usage_parity`)
+        assert_same_outcome(args, relayed[0][0], python[0][0])
+        assert relayed[1] == python[1], "the relay changed the files"
     work = reset(machine, tmp_path / "m")
     if setup is not None:
         setup(work)
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
-    assert f"hand-over ({kind})" in err
+    assert handed_over(args, code, err)
+    if parser_exit(args) is None:
+        assert f"hand-over ({kind})" in err
 
 
 DEFERRED = {

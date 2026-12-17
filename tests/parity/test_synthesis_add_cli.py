@@ -22,6 +22,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     LAUNCHER,
     Call,
@@ -395,7 +396,7 @@ def defers(rig, args, text="x\n", *, oracle=True, **options):
     before = snapshot(work)
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 def log_is_a_folder(work: Path) -> None:
@@ -496,7 +497,8 @@ def test_a_line_python_refuses_is_not_named_as_a_missing_feature(
     work = reset(machine, tmp_path / "named")
     body(part())(work)
     [(_, _, err)] = execute(lone, machine, work, [Call(args)])
-    assert named in err, err
+    if "usage: " not in err:  # a refusal the binary answers itself names no feature at all
+        assert named in err, err
     assert absent not in err, err
 
 

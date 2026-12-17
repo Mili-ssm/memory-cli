@@ -25,6 +25,7 @@ import pytest
 from memory_cli.core import frontmatter
 from memory_cli.memories import write
 from parity import yaml_canon
+from parity.usage_parity import handed_over
 from parity.write_cli_world import (
     BYTE_RATE,
     LAUNCHER,
@@ -1069,7 +1070,7 @@ def test_what_the_binary_leaves_to_python_is_left_before_any_write(
     [(code, _, err)] = execute(lone, machine, work, calls)
     assert snapshot(work) == before, "the binary wrote before it deferred"
     assert sorted(work.rglob("memory-write.lock")) == locks, "the binary took the lock to defer"
-    assert "mem-py" in err and code != 0
+    assert handed_over(args, code, err)
 
 
 @pytest.mark.parametrize("args", [["--for", "3d"], ["--for", "default"]])
