@@ -281,6 +281,7 @@ def _masked(files: dict[str, Any], mask: re.Pattern[bytes] | None) -> dict[str, 
 
 def assert_refused_alike(rust: Sequence[Run], python: Sequence[Run], names: Sequence[str]) -> None:
     """What a refusal keeps when the binary words it itself: status, empty stdout, a `mem: ` message with the values."""
+    assert names, "a refusal that names nothing proves nothing: give the values it must name"
     assert len(rust) == len(python)
     for (code, out, err), (py_code, py_out, py_err) in zip(rust, python, strict=True):
         assert (code, out) == (py_code, py_out), (rust, python)

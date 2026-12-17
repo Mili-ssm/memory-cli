@@ -11,6 +11,7 @@ a store with syntheses are native (Task 12d3).
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -419,6 +420,13 @@ def link_to(rel: str, target: str) -> Callable[[Path], None]:
     return make
 
 
+def dangling_domain_folder(work: Path) -> None:
+    folder = work / "home" / "store" / "knowledge" / "cache"
+    if folder.is_dir() and not folder.is_symlink():
+        shutil.rmtree(folder)
+    link_to("knowledge/cache", "nowhere")(work)
+
+
 dangling_note = link_to("knowledge/cache/queues-need-limits.md", "nowhere.md")
 dangling_folder = link_to("research/2026-12-cache-study", "nowhere")
 
@@ -431,6 +439,7 @@ def folder_is_file(work: Path) -> None:
 
 DEFERRED = {
     "folder-is-a-file": (knowledge(topics="vault"), {}, folder_is_file),
+    "link-to-nothing-as-the-domain-folder": (knowledge(), {}, dangling_domain_folder),
     "control-character": (knowledge(claim="two\nlines"), {}, None),
     "bad-year": (literature(year="21"), {}, None),
     "negative-year": (literature(year="-5"), {}, None),
@@ -450,7 +459,8 @@ OWN_WORDS = {
     "unknown-topic": (knowledge(topics="nowhere"), ["nowhere"]),
     "topic-without-root": (knowledge(topics="loose"), ["loose"]),
     "instruction-name": (knowledge(slug="use-limits"), ["use"]),
-    "name-too-long": (knowledge(slug="a" * 81), ["81"]),
+    "name-too-long": (knowledge(slug="a" * 81), ["(81 characters)"]),
+    "name-too-long-in-characters-not-bytes": (knowledge(slug="é" * 81), ["(81 characters)"]),
     "bad-name": (knowledge(slug="Bad Name"), ["Bad Name"]),
     "blank-claim": (knowledge(claim="  "), ["claim"]),
     "bad-url": (literature(url="ftp://x"), ["ftp://x"]),

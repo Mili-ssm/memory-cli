@@ -266,6 +266,17 @@ def test_a_standard_input_the_binary_cannot_vouch_for_is_handed_to_python_with_i
     compare(beside, machine, tmp_path, [Call(["note", "edit", *args], stdin=text)])
 
 
+def test_a_note_with_a_byte_order_mark_is_edited_and_keeps_its_mark(lone, machine, tmp_path):
+    rel = "knowledge/cache/beta-note.md"
+    note = b"\xef\xbb\xbf" + knowledge("Beta holds", sections="x\n").encode()
+    args = ["beta-note", "--claim", "Beta changes", "--shrink"]
+    code, out, err = edited((lone, machine, tmp_path), args, stored(rel, note))
+    assert (code, out, err) == (0, "beta-note\tedited claim\n", "")
+    written = (store_of(tmp_path / "m") / rel).read_bytes()
+    assert written.startswith(b"\xef\xbb\xbf---\n"), "the mark was dropped"
+    assert b"claim: Beta changes\n" in written
+
+
 def test_the_claim_is_replaced_with_white_space_collapsed(lone, machine, tmp_path):
     args = ["alpha-note", "--claim", "  Alpha   holds the cache warm for every reader today "]
     code, out, err = edited((lone, machine, tmp_path), args)

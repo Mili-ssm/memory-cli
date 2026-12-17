@@ -101,12 +101,6 @@ pub(super) fn snapshot(root: &Path, path: &Path, rel: &str) -> Result<Snapshot, 
             "{rel} has CRLF line ends: convert it to LF first"
         )));
     }
-    // Python reads past the mark; an editor on another OS may not, so a note that starts with one is not edited
-    if text.starts_with('\u{feff}') {
-        return Err(refusal(&format!(
-            "{rel} starts with a byte-order mark: remove it first"
-        )));
-    }
     let kind = note_files(root)
         .into_iter()
         .find_map(|(kind, _, other)| (other == rel).then_some(kind));
@@ -114,7 +108,10 @@ pub(super) fn snapshot(root: &Path, path: &Path, rel: &str) -> Result<Snapshot, 
         return defer_unported("a note this port does not list");
     };
     let note: Note = read_note(kind, path, rel.to_owned());
-    if note.error.is_some() || !matches!(note.meta, Value::Map(_)) || note.text != text {
+    if note.error.is_some()
+        || !matches!(note.meta, Value::Map(_))
+        || note.text != text.strip_prefix('\u{feff}').unwrap_or(&text)
+    {
         return defer_unported("a note Python reads differently");
     }
     Ok(Snapshot {

@@ -256,10 +256,11 @@ fn knowledge(args: &Args, today: &str, domain: &str, topics: &[&str]) -> Result<
             "knowledge name reads as an instruction (\"{word}-...\"): name the claim as a statement, not an order"
         )));
     }
-    if slug.len() > MAX_KNOWLEDGE_NAME {
+    // `len(stem)` counts characters, not bytes
+    let length = slug.chars().count();
+    if length > MAX_KNOWLEDGE_NAME {
         return Err(refuses(format!(
-            "knowledge name too long ({} characters): shorten the filename to at most {MAX_KNOWLEDGE_NAME} characters (keep the full sentence in `claim`)",
-            slug.len()
+            "knowledge name too long ({length} characters): shorten the filename to at most {MAX_KNOWLEDGE_NAME} characters (keep the full sentence in `claim`)"
         )));
     }
     if !is_knowledge_stem(slug) {
