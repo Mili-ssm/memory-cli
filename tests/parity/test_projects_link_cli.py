@@ -452,25 +452,6 @@ DEFERRED = {
     "unicode-name": ([*LINK, "--name", "café"], None, {}),
     "empty-alias": ([*LINK, "--alias", ""], None, {}),
     "git-store": (LINK, git_store, {}),
-    "project-settings-float": (
-        LINK,
-        local(**{"mem-project.yaml": "lifetimes: {forget_after: 1.5}\n"}),
-        {},
-    ),
-    "project-settings-text-value": (
-        LINK,
-        local(**{"mem-project.yaml": "lifetimes: {a: 0o7}\n"}),
-        {},
-    ),
-    "project-settings-unparsed": (LINK, local(**{"mem-project.yaml": "a: [1\n"}), {}),
-    # PyYAML reads these as a bool, None and text: not whole numbers
-    "project-settings-bool": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: yes}\n"}), {}),
-    "project-settings-null": (LINK, local(**{"mem-project.yaml": "lifetimes: {a: ~}\n"}), {}),
-    "project-settings-quoted-number": (
-        LINK,
-        local(**{"mem-project.yaml": 'lifetimes: {a: "1"}\n'}),
-        {},
-    ),
     "store-settings": (
         LINK,
         in_store(
@@ -521,6 +502,13 @@ SETTINGS = {
     "not-utf-8": b"lifetimes: {a: \xff}\n",
     "too-large-to-link": f"lifetimes: {{forget_after: {'1' * 4000}}}\n",
     # YAML 1.1 forms PyYAML reads as whole numbers (80 and 1)
+    "lifetimes-float": "lifetimes: {forget_after: 1.5}\n",
+    "lifetimes-text-value": "lifetimes: {a: 0o7}\n",
+    "lifetimes-unparsed": "a: [1\n",
+    # PyYAML reads these as a bool, None and text: not whole numbers
+    "lifetimes-bool": "lifetimes: {a: yes}\n",
+    "lifetimes-null": "lifetimes: {a: ~}\n",
+    "lifetimes-quoted-number": 'lifetimes: {a: "1"}\n',
     "lifetimes-sexagesimal": "lifetimes: {a: 1:20}\n",
     "lifetimes-explicit-int-tag": "lifetimes: {a: !!int '1'}\n",
 }

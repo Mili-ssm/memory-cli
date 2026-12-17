@@ -2,12 +2,13 @@
 //! `_merge_project_file`, `KNOWN_KEYS`). Python keeps the store's keys, adds the keys of the repository's file it reads
 //! (`lifetimes`) and drops the rest, `link:` silently and any other key with a notice.
 //!
-//! Native for the settings this port writes as PyYAML does: `lifetimes` holding only whole numbers under plain names.
-//! A file with any other value, a key that is not plain text, or text this port cannot parse is Python's.
+//! Native for the settings this port writes as PyYAML does: `lifetimes` holding only scalars under plain names.
+//! A file with any other value, a key that is not plain text, or text this port cannot parse (unless libyaml surely
+//! refuses it: then it is left behind, as Python leaves it) is Python's.
 
 use super::PROJECT_FILE;
 use crate::platform::safe_io::replace_file;
-use crate::yaml::{Layout, Profile, Value, dump, load};
+use crate::yaml::{Layout, Profile, Value, dump, load, pyyaml_error};
 use std::path::Path;
 
 /// `project_file.MAX_BYTES`.
@@ -46,10 +47,19 @@ fn text_key(pair: &(Value, Value)) -> Option<&str> {
     }
 }
 
-/// `lifetimes` as a mapping of whole numbers under plain names, the form `safe_dump` writes back unchanged.
+/// A scalar the emitter writes as `safe_dump` does: a number, a boolean, null, or printable ASCII text.
+fn plain_scalar(value: &Value) -> bool {
+    match value {
+        Value::Int(_) | Value::Bool(_) | Value::Null | Value::Float(_) => true,
+        Value::Str(text) => text.bytes().all(|b| (0x20..0x7f).contains(&b)),
+        _ => false,
+    }
+}
+
+/// `lifetimes` as a mapping of scalars under plain names, the form `safe_dump` writes back unchanged.
 fn plain_lifetimes(value: &Value) -> bool {
     matches!(value, Value::Map(pairs) if !pairs.is_empty() && pairs.iter().all(|(k, v)| {
-        matches!(k, Value::Str(name) if plain_key(name)) && matches!(v, Value::Int(_))
+        matches!(k, Value::Str(name) if plain_key(name)) && plain_scalar(v)
     }))
 }
 
@@ -65,8 +75,13 @@ pub(super) fn read_local(local: &Path, present: bool) -> Option<Local> {
     let Ok(text) = String::from_utf8(std::fs::read(&path).ok()?) else {
         return Some(Local::Unreadable);
     };
-    // A text this port cannot parse may still be one PyYAML reads: Python's.
-    let Value::Map(pairs) = load(&text, Profile::Safe).ok()? else {
+    // A text this port cannot parse may still be one PyYAML reads: Python's, unless libyaml surely refuses it.
+    let loaded = match load(&text, Profile::Safe) {
+        Ok(loaded) => loaded,
+        Err(_) if pyyaml_error(&text).is_some() => return Some(Local::Unreadable),
+        Err(_) => return None,
+    };
+    let Value::Map(pairs) = loaded else {
         return Some(Local::Unreadable);
     };
     let mut added = Vec::new();
@@ -150,13 +165,29 @@ mod tests {
     }
 
     #[test]
+    fn scalar_lifetimes_of_any_type_are_added() {
+        for text in [
+            "lifetimes: {a: 1.5}\n",
+            "lifetimes: {a: yes}\n",
+            "lifetimes: {a: ~}\n",
+            "lifetimes: {a: '1'}\n",
+            "lifetimes: {a: 0o7}\n",
+        ] {
+            assert!(
+                matches!(read(text.as_bytes()), Some(Local::Readable { .. })),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn a_file_python_cannot_use_is_left_behind_and_one_this_port_cannot_read_is_python_s() {
         assert!(matches!(read(b"- a\n"), Some(Local::Unreadable)));
         assert!(matches!(read(b""), Some(Local::Unreadable)));
         assert!(matches!(read(b"a: \xff\n"), Some(Local::Unreadable)));
         assert!(matches!(read(&vec![b'#'; 5000]), Some(Local::Unreadable)));
-        assert!(read(b"lifetimes: {a: 1.5}\n").is_none());
-        assert!(read(b"a: [1\n").is_none());
+        assert!(matches!(read(b"a: [1\n"), Some(Local::Unreadable)));
+        assert!(read(b"lifetimes: {a: [1]}\n").is_none());
         assert!(read(b"1: x\n").is_none());
         assert!(matches!(
             read_local(Path::new("/none"), false),
